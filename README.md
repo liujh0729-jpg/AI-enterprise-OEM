@@ -136,7 +136,7 @@ AWBot 安卓端与桌面端同一思路——本机 Agent、界面模型数据�
 
 ## 📸 界面预览
 
-> 以下截图取自演示站 <https://enterprise.aiworkin.com>（超级管理员视角，左侧为「工作台 / 业务服务」菜单）。
+> 前五张截图取自演示站 <https://enterprise.aiworkin.com>（超级管理员视角，左侧为「工作台 / 业务服务」菜单）；其后为 AWBotDSH 桌面客户端与 AWBot 手机客户端界面。
 
 **Agent 工作台**：对话即产出图片 / 视频；页签覆盖对话、定时任务、助理、数字分身、技能、专家、MCP 连接器与工作流（「可自动执行的动作」授权闸挂在 MCP 连接器页签下；工作流发布后可按 `wf__编号` 被 Agent 调用；「工作流」页签收编原独立的「工作流」菜单）。
 <img src="docs/screenshots/agent.png" width="900" alt="Agent 工作台">
@@ -152,6 +152,34 @@ AWBot 安卓端与桌面端同一思路——本机 Agent、界面模型数据�
 
 **AI 客服**：会话、客服团队、接待设置、常用语与知识、站点与接入、渠道接入、统计一屏管理；接待状态分在线 / 离开 / 离线，在线才参与自动分配。
 <img src="docs/screenshots/ai-service-desk.png" width="900" alt="AI 客服">
+
+### AWBotDSH 桌面客户端
+
+**营销工具**：企微 SCRM、AI 获客、达人建联与销售异议信息库，全部本地独立运行。
+<img src="docs/screenshots/awbotdsh-marketing-tools.png" width="900" alt="AWBotDSH 营销工具">
+
+**日常工作**：查询招标信息、做标书、写 PPT、多维表格与 AI 邮箱，共用一套本地存储。
+<img src="docs/screenshots/awbotdsh-daily-work.png" width="900" alt="AWBotDSH 日常工作">
+
+**数字资产**：本地资产、云端资产（平台数字资产 / 阿里云 OSS / 腾讯云 COS / 火山引擎 TOS）与 P2P 资产搜索。
+<img src="docs/screenshots/awbotdsh-digital-assets.png" width="900" alt="AWBotDSH 数字资产">
+
+**智慧分析**：热点、趋势与电商情报，AI-FDE 实施分析、企业咨询诊断与潜客数据挖掘。
+<img src="docs/screenshots/awbotdsh-intelligent-work.png" width="900" alt="AWBotDSH 智慧分析">
+
+**技能与指令**：输入框点 `+` 或输入 `/`，指令、技能与子智能体分组列出，选中即用。
+<img src="docs/screenshots/awbotdsh-skill-menu.png" width="900" alt="AWBotDSH 技能与指令">
+
+### AWBot 手机客户端
+
+**首页**：新建对话、查看工作区、写个小脚本、新建项目或进入创作工具。
+<img src="docs/screenshots/awbot-mobile-home.jpg" width="240" alt="AWBot 手机端首页">
+
+**创作工具**：裁剪、旋转翻转、改尺寸压缩、格式转换、滤镜、马赛克、边框与拼图均可直接使用。
+<img src="docs/screenshots/awbot-mobile-creative-tools.jpg" width="240" alt="AWBot 手机端创作工具">
+
+**AI 图片与视频**：智能抠图、证件照、AI 消除 / 扩图 / 背景 / 生图 / 改文字与文字生视频、图片生视频、视频裁剪，标注「待接通」，接入模型渠道后开放。
+<img src="docs/screenshots/awbot-mobile-ai-tools.jpg" width="240" alt="AWBot 手机端 AI 图片与视频">
 
 ---
 

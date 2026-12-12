@@ -70,7 +70,7 @@ App Android cùng tư tưởng với desktop — agent cục bộ, giao diện /
 
 ## 📸 Xem trước giao diện
 
-> Ảnh chụp dưới đây lấy từ trang demo <https://enterprise.aiworkin.com>（góc nhìn siêu quản trị viên, bên trái là menu「Bàn làm việc / Dịch vụ nghiệp vụ」）.
+> Năm ảnh đầu lấy từ trang demo <https://enterprise.aiworkin.com>（góc nhìn siêu quản trị viên, bên trái là menu「Bàn làm việc / Dịch vụ nghiệp vụ」）. Các ảnh tiếp theo là giao diện ứng dụng máy tính AWBotDSH và ứng dụng di động AWBot.
 
 **Bàn làm việc Agent**：trò chuyện trực tiếp tạo ra hình ảnh / video；các thẻ bao gồm trò chuyện, tác vụ theo lịch, trợ lý, phân thân số, kỹ năng, chuyên gia và trình kết nối MCP（cổng ủy quyền「Thao tác được phép tự động thực thi」nằm dưới thẻ trình kết nối MCP）.
 <img src="docs/screenshots/agent.png" width="900" alt="Bàn làm việc Agent">
@@ -86,6 +86,34 @@ App Android cùng tư tưởng với desktop — agent cục bộ, giao diện /
 
 **CS tiếp thị AI**：các cuộc trò chuyện, nhóm agent, cài đặt tiếp nhận, câu trả lời mẫu & kiến thức, trang web & truy cập, kết nối kênh và thống kê trên một màn hình；trạng thái tiếp nhận là Trực tuyến / Vắng mặt / Ngoại tuyến, và chỉ agent trực tuyến mới tham gia phân công tự động.
 <img src="docs/screenshots/ai-service-desk.png" width="900" alt="CS tiếp thị AI">
+
+### Ứng dụng máy tính AWBotDSH
+
+**Công cụ marketing**: SCRM WeCom, tạo khách hàng tiềm năng bằng AI, kết nối nhà sáng tạo và kho xử lý phản đối bán hàng, tất cả chạy cục bộ.
+<img src="docs/screenshots/awbotdsh-marketing-tools.png" width="900" alt="Công cụ marketing AWBotDSH">
+
+**Công việc hằng ngày**: tra cứu gói thầu, hồ sơ dự thầu, PPT, bảng đa chiều và email AI dùng chung kho lưu trữ cục bộ.
+<img src="docs/screenshots/awbotdsh-daily-work.png" width="900" alt="Công việc hằng ngày AWBotDSH">
+
+**Tài sản số**: tài sản cục bộ, tài sản đám mây (nền tảng, Alibaba Cloud OSS, Tencent Cloud COS, Volcano Engine TOS) và tìm kiếm P2P.
+<img src="docs/screenshots/awbotdsh-digital-assets.png" width="900" alt="Tài sản số AWBotDSH">
+
+**Phân tích thông minh**: xu hướng và thông tin thương mại điện tử, phân tích triển khai AI-FDE, chẩn đoán tư vấn và khai thác khách hàng tiềm năng.
+<img src="docs/screenshots/awbotdsh-intelligent-work.png" width="900" alt="Phân tích thông minh AWBotDSH">
+
+**Kỹ năng và lệnh**: bấm `+` hoặc gõ `/` trong ô nhập để xem lệnh, kỹ năng và tác nhân con theo nhóm.
+<img src="docs/screenshots/awbotdsh-skill-menu.png" width="900" alt="Kỹ năng và lệnh AWBotDSH">
+
+### Ứng dụng di động AWBot
+
+**Trang chủ**: cuộc trò chuyện mới, không gian làm việc, viết script, tạo dự án hoặc mở công cụ sáng tạo.
+<img src="docs/screenshots/awbot-mobile-home.jpg" width="240" alt="Trang chủ AWBot">
+
+**Công cụ sáng tạo**: cắt, xoay, đổi kích thước và nén, chuyển định dạng, bộ lọc, mosaic, viền và ghép ảnh đã dùng được.
+<img src="docs/screenshots/awbot-mobile-creative-tools.jpg" width="240" alt="Công cụ sáng tạo AWBot">
+
+**AI ảnh và video**: tách nền, ảnh thẻ, xoá / mở rộng / đổi nền / tạo ảnh / sửa chữ bằng AI, văn bản thành video, ảnh thành video và cắt video, đang ghi «chờ kết nối» cho đến khi nối kênh mô hình.
+<img src="docs/screenshots/awbot-mobile-ai-tools.jpg" width="240" alt="AI ảnh và video AWBot">
 
 ---
 

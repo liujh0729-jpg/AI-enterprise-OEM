@@ -70,7 +70,7 @@ The Android app follows the same idea as the desktop client — a local agent wi
 
 ## 📸 UI Preview
 
-> The screenshots below are taken from the demo site <https://enterprise.aiworkin.com> (super-admin view; the left sidebar shows the "Workbench / Business Services" menus).
+> The first five screenshots are taken from the demo site <https://enterprise.aiworkin.com> (super-admin view; the left sidebar shows the "Workbench / Business Services" menus). The sections after them show the AWBotDSH desktop client and the AWBot mobile client.
 
 **Agent workbench**: chat produces images / videos directly; tabs cover conversations, scheduled tasks, assistants, digital avatars, skills, experts and MCP connectors (the "actions allowed to run automatically" authorization gate lives under the MCP connector tab).
 <img src="docs/screenshots/agent.png" width="900" alt="Agent workbench">
@@ -86,6 +86,34 @@ The Android app follows the same idea as the desktop client — a local agent wi
 
 **AI service desk**: conversations, agent teams, reception settings, canned phrases & knowledge, sites & access, channel access and statistics on one screen; reception status is Online / Away / Offline, and only online agents take part in auto-assignment.
 <img src="docs/screenshots/ai-service-desk.png" width="900" alt="AI service desk">
+
+### AWBotDSH desktop client
+
+**Marketing tools**: WeCom SCRM, AI lead generation, creator outreach, and a sales-objection knowledge base, all running locally.
+<img src="docs/screenshots/awbotdsh-marketing-tools.png" width="900" alt="AWBotDSH marketing tools">
+
+**Daily work**: tender search, bid documents, PPT decks, spreadsheets, and AI email share one local store.
+<img src="docs/screenshots/awbotdsh-daily-work.png" width="900" alt="AWBotDSH daily work">
+
+**Digital assets**: local assets, cloud assets (platform digital assets, Alibaba Cloud OSS, Tencent Cloud COS, Volcano Engine TOS), and P2P asset search.
+<img src="docs/screenshots/awbotdsh-digital-assets.png" width="900" alt="AWBotDSH digital assets">
+
+**Intelligent analysis**: hotspots, trends, and e-commerce intelligence, AI-FDE implementation analysis, consulting diagnosis, and prospect mining.
+<img src="docs/screenshots/awbotdsh-intelligent-work.png" width="900" alt="AWBotDSH intelligent analysis">
+
+**Skills and commands**: click `+` or type `/` in the composer to list commands, skills, and subagents in groups.
+<img src="docs/screenshots/awbotdsh-skill-menu.png" width="900" alt="AWBotDSH skills and commands">
+
+### AWBot mobile client
+
+**Home**: start a new chat, open the workspace, write a script, create a project, or jump into the creative tools.
+<img src="docs/screenshots/awbot-mobile-home.jpg" width="240" alt="AWBot mobile home">
+
+**Creative tools**: crop, rotate, resize and compress, convert formats, filters, mosaic, borders, and collages are ready to use.
+<img src="docs/screenshots/awbot-mobile-creative-tools.jpg" width="240" alt="AWBot mobile creative tools">
+
+**AI image and video**: cutout, ID photo, AI remove / expand / background / generate / text edit, text-to-video, image-to-video, and video trim are marked "pending" until a model channel is connected.
+<img src="docs/screenshots/awbot-mobile-ai-tools.jpg" width="240" alt="AWBot mobile AI image and video">
 
 ---
 

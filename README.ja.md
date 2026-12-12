@@ -72,7 +72,7 @@ Android 版もデスクトップ版と同じ思想——ローカル Agent で�
 
 ## 📸 インターフェースプレビュー
 
-> 以下のスクリーンショットはデモサイト <https://enterprise.aiworkin.com>（スーパー管理者の視点、左側は「ワークベンチ / 業務サービス」メニュー）から取得。
+> 最初の 5 枚はデモサイト <https://enterprise.aiworkin.com>（スーパー管理者の視点、左側は「ワークベンチ / 業務サービス」メニュー）から取得。以降は AWBotDSH デスクトップクライアントと AWBot モバイルクライアントの画面です。
 
 **エージェントワークベンチ**：会話だけで画像 / 動画を生成；タブは会話、定期タスク、アシスタント、デジタルツイン、スキル、エキスパート、MCP コネクタをカバー（「自動実行できるアクション」の認可ゲートは MCP コネクタタブに配置）。
 <img src="docs/screenshots/agent.png" width="900" alt="エージェントワークベンチ">
@@ -88,6 +88,34 @@ Android 版もデスクトップ版と同じ思想——ローカル Agent で�
 
 **AI カスタマーサービス**：会話、サービスチーム、受付設定、定型文とナレッジ、サイトと接続、チャネル接続、統計を一画面で管理；受付ステータスはオンライン / 退席 / オフラインに分かれ、オンラインのみ自動割り当ての対象。
 <img src="docs/screenshots/ai-service-desk.png" width="900" alt="AI カスタマーサービス">
+
+### AWBotDSH デスクトップクライアント
+
+**マーケティングツール**：WeCom SCRM、AI リード獲得、インフルエンサー開拓、営業異議情報ライブラリをすべてローカルで実行。
+<img src="docs/screenshots/awbotdsh-marketing-tools.png" width="900" alt="AWBotDSH マーケティングツール">
+
+**日常業務**：入札情報の検索、入札書作成、PPT 作成、多次元テーブル、AI メールが同じローカル保存先を共有。
+<img src="docs/screenshots/awbotdsh-daily-work.png" width="900" alt="AWBotDSH 日常業務">
+
+**デジタル資産**：ローカル資産、クラウド資産（プラットフォーム / Alibaba Cloud OSS / Tencent Cloud COS / Volcano Engine TOS）、P2P 資産検索。
+<img src="docs/screenshots/awbotdsh-digital-assets.png" width="900" alt="AWBotDSH デジタル資産">
+
+**インテリジェント分析**：ホットスポット、トレンド、EC インテリジェンス、AI-FDE 導入分析、企業コンサル診断、見込み客マイニング。
+<img src="docs/screenshots/awbotdsh-intelligent-work.png" width="900" alt="AWBotDSH インテリジェント分析">
+
+**スキルとコマンド**：入力欄で `+` をクリックするか `/` を入力すると、コマンド・スキル・サブエージェントがグループ表示され、選ぶだけで使えます。
+<img src="docs/screenshots/awbotdsh-skill-menu.png" width="900" alt="AWBotDSH スキルとコマンド">
+
+### AWBot モバイルクライアント
+
+**ホーム**：新規対話、ワークスペース表示、スクリプト作成、プロジェクト作成、創作ツールへの入口。
+<img src="docs/screenshots/awbot-mobile-home.jpg" width="240" alt="AWBot モバイルホーム">
+
+**創作ツール**：切り抜き、回転、サイズ変更・圧縮、形式変換、フィルター、モザイク、枠、コラージュが利用可能。
+<img src="docs/screenshots/awbot-mobile-creative-tools.jpg" width="240" alt="AWBot モバイル創作ツール">
+
+**AI 画像・動画**：切り抜き、証明写真、AI 消去 / 拡張 / 背景 / 生成 / 文字変更、テキスト→動画、画像→動画、動画トリミングは「接続待ち」で、モデルチャネル接続後に利用可能。
+<img src="docs/screenshots/awbot-mobile-ai-tools.jpg" width="240" alt="AWBot モバイル AI 画像・動画">
 
 ---
 

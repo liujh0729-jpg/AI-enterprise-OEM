@@ -72,7 +72,7 @@ La app de Android sigue la misma idea que el escritorio — agente local con int
 
 ## 📸 Vista previa de la interfaz
 
-> Las siguientes capturas provienen del sitio de demostración <https://enterprise.aiworkin.com> (vista del superadministrador; a la izquierda, el menú «Workbench / Servicios de negocio»).
+> Las cinco primeras capturas provienen del sitio de demostración <https://enterprise.aiworkin.com> (vista del superadministrador; a la izquierda, el menú «Workbench / Servicios de negocio»). Las siguientes muestran el cliente de escritorio AWBotDSH y el cliente móvil AWBot.
 
 **Workbench de Agent**: la conversación produce imágenes / vídeos al instante; las pestañas cubren conversación, tareas programadas, asistentes, avatares digitales, habilidades, expertos y conectores MCP (el umbral de autorización «Acciones ejecutables automáticamente» cuelga de la pestaña de conectores MCP).
 <img src="docs/screenshots/agent.png" width="900" alt="Workbench de Agent">
@@ -88,6 +88,34 @@ La app de Android sigue la misma idea que el escritorio — agente local con int
 
 **Atención al cliente IA**: conversaciones, equipo de atención, configuración de recepción, frases frecuentes y conocimiento, sitios e integración, canales y estadísticas en una sola pantalla; el estado de recepción se divide en en línea / ausente / desconectado y solo el estado en línea participa en la asignación automática.
 <img src="docs/screenshots/ai-service-desk.png" width="900" alt="Atención al cliente IA">
+
+### Cliente de escritorio AWBotDSH
+
+**Herramientas de marketing**: SCRM de WeCom, captación de leads con IA, contacto con creadores y base de objeciones de ventas, todo en local.
+<img src="docs/screenshots/awbotdsh-marketing-tools.png" width="900" alt="Herramientas de marketing de AWBotDSH">
+
+**Trabajo diario**: búsqueda de licitaciones, pliegos, presentaciones, hojas de cálculo y correo con IA sobre un mismo almacén local.
+<img src="docs/screenshots/awbotdsh-daily-work.png" width="900" alt="Trabajo diario de AWBotDSH">
+
+**Activos digitales**: activos locales, activos en la nube (plataforma, Alibaba Cloud OSS, Tencent Cloud COS, Volcano Engine TOS) y búsqueda P2P.
+<img src="docs/screenshots/awbotdsh-digital-assets.png" width="900" alt="Activos digitales de AWBotDSH">
+
+**Análisis inteligente**: tendencias y oportunidad e-commerce, análisis de implementación AI-FDE, diagnóstico de consultoría y minería de prospectos.
+<img src="docs/screenshots/awbotdsh-intelligent-work.png" width="900" alt="Análisis inteligente de AWBotDSH">
+
+**Habilidades y comandos**: pulsa `+` o escribe `/` en el cuadro de entrada para ver comandos, habilidades y subagentes agrupados.
+<img src="docs/screenshots/awbotdsh-skill-menu.png" width="900" alt="Habilidades y comandos de AWBotDSH">
+
+### Cliente móvil AWBot
+
+**Inicio**: nueva conversación, ver el espacio de trabajo, escribir un script, crear un proyecto o abrir las herramientas creativas.
+<img src="docs/screenshots/awbot-mobile-home.jpg" width="240" alt="Inicio de AWBot móvil">
+
+**Herramientas creativas**: recorte, rotación, redimensionar y comprimir, conversión de formato, filtros, mosaico, bordes y collage disponibles.
+<img src="docs/screenshots/awbot-mobile-creative-tools.jpg" width="240" alt="Herramientas creativas de AWBot móvil">
+
+**Imagen y vídeo con IA**: recorte de sujeto, foto de carné, eliminación / expansión / fondo / generación / edición de texto con IA, texto a vídeo, imagen a vídeo y recorte de vídeo, marcados como «pendientes» hasta conectar un canal de modelo.
+<img src="docs/screenshots/awbot-mobile-ai-tools.jpg" width="240" alt="Imagen y vídeo con IA de AWBot móvil">
 
 ---
 
