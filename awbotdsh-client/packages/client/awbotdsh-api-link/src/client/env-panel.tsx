@@ -33,7 +33,7 @@ const ITEM_LABELS: Record<string, string> = {
 
 const GROUPS: Array<{ id: EnvCheckItem['group']; label: string }> = [
   { id: 'runtime', label: '基础运行时' },
-  { id: 'drama', label: '短剧后端' },
+  { id: 'drama', label: '影视后端' },
   { id: 'render', label: '浏览器与渲染' },
   { id: 'vectcut', label: 'VectCut' },
   { id: 'credentials', label: '凭据' },

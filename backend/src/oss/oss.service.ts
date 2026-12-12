@@ -93,6 +93,16 @@ export class OssService {
     return ossPublicUrl(String(key || '').replace(/^\/+/, ''), this.current());
   }
 
+  /** 当前生效配置是否具备上传的最小条件（桶 + 凭据）；只读，不发网络请求。 */
+  async configured(): Promise<boolean> {
+    const config = this.settings
+      ? await this.settings.resolve()
+      : this.environment();
+    return Boolean(
+      config.bucket && config.accessKeyId && config.accessKeySecret,
+    );
+  }
+
   private credentials(config: OssRuntimeConfig) {
     const { accessKeyId, accessKeySecret, securityToken } = config;
     if (!accessKeyId || !accessKeySecret) {

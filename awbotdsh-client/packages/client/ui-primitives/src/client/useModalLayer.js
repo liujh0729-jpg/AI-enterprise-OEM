@@ -2,8 +2,10 @@
 import { useLayoutEffect, useRef } from 'react';
 import { observeComposition } from "./keyboard-composition.js";
 import { focusWithoutRing } from "./focus.js";
+/** Active menu popups, including search controls outside the menu's ARIA row group. */
+export const menuPopupSelector = '[data-menu-popup], [role="menu"]';
 /** Dialog and menu elements whose document order determines foreground shortcut ownership. */
-export const modalSelector = '[role="dialog"][aria-modal="true"], [role="menu"]';
+export const modalSelector = `[role="dialog"][aria-modal="true"], ${menuPopupSelector}`;
 const layers = new WeakMap();
 /**
  * Request closure of the foreground registered modal using its current onClose callback.
@@ -79,7 +81,7 @@ export function useModalLayer(dialog, open, onClose) {
             if (event.key !== 'Tab')
                 return;
             // Portaled menus own their traversal while they contain focus.
-            if (document.activeElement?.closest('[role="menu"]'))
+            if (document.activeElement?.closest(menuPopupSelector))
                 return;
             const items = [...element.querySelectorAll(focusable)]
                 .filter(item => !item.closest('[inert], [hidden]'));

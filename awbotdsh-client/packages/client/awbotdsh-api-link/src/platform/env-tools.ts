@@ -15,7 +15,7 @@ export function envCheckTools(monitor: EnvironmentMonitor): ToolDefinition[] {
   return [
     defineTool({
       name: 'awbotdsh_env_check',
-      description: 'Inspect this machine before using browser, drama or VectCut capabilities: Python 3.11–3.12, uv, FFmpeg/FFprobe, Node, Chrome/CDP, HyperFrames renderer, the bundled drama backend, VectCut editor folders, Ollama local models, IPv6 readiness, and whether required credentials are configured. The tool itself is read-only and never returns secret values; install and upgrade actions are available only through the owner-only settings panel. 中文：使用短剧、浏览器或 VectCut 前检查本机环境：Python、uv、FFmpeg/FFprobe、Node、Chrome/CDP、HyperFrames、随包短剧后端、剪映/CapCut、Ollama 本地模型、IPv6 与凭据是否存在；本工具只做检测、不返回密钥值，安装/升级只在宿主所有者可见的设置页执行。',
+      description: 'Inspect this machine before using browser, drama or VectCut capabilities: Python 3.11–3.12, uv, FFmpeg/FFprobe, Node, Chrome/CDP, HyperFrames renderer, the bundled drama backend, VectCut editor folders, Ollama local models, IPv6 readiness, and whether required credentials are configured. The tool itself is read-only and never returns secret values; install and upgrade actions are available only through the owner-only settings panel. 中文：使用影视、浏览器或 VectCut 前检查本机环境：Python、uv、FFmpeg/FFprobe、Node、Chrome/CDP、HyperFrames、随包影视后端、剪映/CapCut、Ollama 本地模型、IPv6 与凭据是否存在；本工具只做检测、不返回密钥值，安装/升级只在宿主所有者可见的设置页执行。',
       parameters: {
         action: { type: 'string' as const, enum: ['status', 'scan'], description: 'status uses the 20-second cache; scan forces a fresh check. Default status.' },
       },

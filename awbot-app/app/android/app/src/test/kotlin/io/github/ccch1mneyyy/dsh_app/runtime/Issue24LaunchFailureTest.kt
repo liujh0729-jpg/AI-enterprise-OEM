@@ -52,6 +52,17 @@ class Issue24LaunchFailureTest {
         assertEquals("startup failed: required row missing", classify(reported + fatal).summary)
     }
 
+    @Test fun aPlainProotLaunchFailureIsRetriedOnceWithoutSeccomp() {
+        val failure = classify()
+        // Only plain PRoot: Direct and tawcroot have their own fallbacks.
+        assertTrue(SafePolicy.prootSeccompSuspect(failure, direct = false, tawc = false))
+        assertFalse(SafePolicy.prootSeccompSuspect(failure, direct = true, tawc = false))
+        assertFalse(SafePolicy.prootSeccompSuspect(failure, direct = false, tawc = true))
+        // Not for other kinds, or a run that never reached the launch step.
+        assertFalse(SafePolicy.prootSeccompSuspect(classify(listOf("Killed")), direct = false, tawc = false))
+        assertFalse(SafePolicy.prootSeccompSuspect(classify(readyAt = 0L), direct = false, tawc = false))
+    }
+
     @Test fun doesNotCountOrAutomaticallyRestartAnExecFailure() {
         for (safe in listOf(false, true)) {
             val failure = classify(safe = safe)

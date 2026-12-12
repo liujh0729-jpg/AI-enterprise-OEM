@@ -1,0 +1,31 @@
+# Bilingual-pair consistency record for 2026-12-10-insight-p2p-public-service-and-asset-mail-merge.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-10-insight-p2p-public-service-and-asset-mail-merge.md
+/agent-note-insight-p2p-as-a-plugin-public-service-with-asset-and-mailbox-consolidation:
+  en: fc996af88e8a785c
+  zh: 823f9a4f5bfd3abd
+/agent-note-insight-p2p-as-a-plugin-public-service-with-asset-and-mailbox-consolidation/problem:
+  en: 144937d9a9373f8b
+  zh: 4391d2e3d683b8e7
+/agent-note-insight-p2p-as-a-plugin-public-service-with-asset-and-mailbox-consolidation/decision:
+  en: a15c7c13f167e5ac
+  zh: ff261e3705c47ff0
+/agent-note-insight-p2p-as-a-plugin-public-service-with-asset-and-mailbox-consolidation/decision/p2p-is-a-plugin-public-service:
+  en: d6023b6aaa512e36
+  zh: b2d1dd682b8548fd
+/agent-note-insight-p2p-as-a-plugin-public-service-with-asset-and-mailbox-consolidation/decision/mailbox-moved-to-insight:
+  en: ae309668a19d1c5a
+  zh: c8681e3593f862e2
+/agent-note-insight-p2p-as-a-plugin-public-service-with-asset-and-mailbox-consolidation/decision/digital-assets-moved-to-insight:
+  en: 58ca60eae7c062ce
+  zh: f2210e3ffcf3c17f
+/agent-note-insight-p2p-as-a-plugin-public-service-with-asset-and-mailbox-consolidation/decision/shared-helpers-extracted:
+  en: 5c67744be87a29c0
+  zh: 24aaea3f3bc96fb6
+/agent-note-insight-p2p-as-a-plugin-public-service-with-asset-and-mailbox-consolidation/alternatives-considered:
+  en: 844358cc0043b95a
+  zh: 21a977f73f6c13b6
+/agent-note-insight-p2p-as-a-plugin-public-service-with-asset-and-mailbox-consolidation/consequences:
+  en: e4cde987d1db379a
+  zh: b905dfbd727dbe2f

@@ -98,6 +98,9 @@ export class AuthService {
       user.userId,
       ssoSessionTokenVersion(token),
     );
+    if (user.impersonatedBy && user.switchJti) {
+      await this.assertAgentSwitchValid(user);
+    }
     const subId = user.subAccountId;
     if (typeof subId !== 'number' || subId <= 0) return user;
     // 子账号：每次请求回库取最新授权，停用/改权限/删除即时生效。
@@ -130,5 +133,48 @@ export class AuthService {
       sub.name,
       user.tokenVersion,
     );
+  }
+
+  /**
+   * 代理商切换会话：每次请求回库核对审计行仍有效（未结束、未过期），且对应授权关系
+   * 仍 ACTIVE、管理员未关闭切换许可。管理员一关开关，下一次请求即被拒绝，不必等令牌过期。
+   */
+  private async assertAgentSwitchValid(user: CurrentUser) {
+    const log = await this.prisma.agentSwitchLog.findUnique({
+      where: { tokenJti: user.switchJti },
+      select: {
+        agentUserId: true,
+        targetUserId: true,
+        endedAt: true,
+        expiresAt: true,
+      },
+    });
+    const invalid =
+      !log ||
+      log.endedAt !== null ||
+      log.expiresAt.getTime() <= Date.now() ||
+      log.agentUserId !== user.impersonatedBy ||
+      log.targetUserId !== user.userId;
+    if (invalid) {
+      throw new BusinessException(
+        ErrorCode.UNAUTHORIZED,
+        '代理商代理会话已结束，请重新切换',
+      );
+    }
+    const link = await this.prisma.agentEnterpriseLink.findUnique({
+      where: {
+        agentUserId_enterpriseUserId: {
+          agentUserId: log.agentUserId,
+          enterpriseUserId: log.targetUserId,
+        },
+      },
+      select: { switchAllowed: true, status: true },
+    });
+    if (!link || !link.switchAllowed || link.status !== 'ACTIVE') {
+      throw new BusinessException(
+        ErrorCode.FORBIDDEN,
+        '管理员已关闭代理商切换，请联系管理员',
+      );
+    }
   }
 }

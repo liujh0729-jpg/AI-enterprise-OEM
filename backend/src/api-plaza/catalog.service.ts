@@ -8,7 +8,7 @@ import { pageOf, pageParam, text } from '../common/api';
 import { aipddBaseUrl } from '../content/content-shared';
 import {
   AP_OPERATION_LABELS,
-  publicPathOf,
+  publicPathOfRow,
   AP_PLATFORM_LABELS,
   MEDIA_MATRIX,
   matrixOf,
@@ -110,6 +110,8 @@ export class ApiCatalogService {
     const base = {
       id: row.id,
       provider: row.provider,
+      templateKey: matrix?.templateKey ?? `${row.platform}:${row.operation}`,
+      method: matrix?.method ?? 'POST',
       platform: row.platform as ApPlatform,
       platformLabel:
         AP_PLATFORM_LABELS[row.platform as ApPlatform] || row.platform,
@@ -123,7 +125,11 @@ export class ApiCatalogService {
       locator: (row.locator || matrix?.locator || 'id_or_url') as ApLocator,
       idField: row.idField || matrix?.idField || '',
       listKey: row.listKey || matrix?.listKey || '',
-      path: publicPathOf(row.upstreamPath || matrix?.upstreamPath || ''),
+      path: publicPathOfRow({
+        platform: row.platform,
+        operation: row.operation,
+        upstreamPath: row.upstreamPath || matrix?.upstreamPath || '',
+      }),
       billingUnit: row.billingUnit,
       price: {
         billingUnit: row.billingUnit,
@@ -409,8 +415,16 @@ export class ApiCatalogService {
 
   async save(userId: string, body: Record<string, unknown>) {
     const id = Number(body.id || 0);
-    const platform = text(body.platform);
-    const operation = text(body.operation);
+    const templateKey = text(body.templateKey);
+    // 模板确定 Schema：给了模板键就以模板为准，平台/操作/路径/定位等字段一律取模板值，不允许自由改写。
+    const template = templateKey
+      ? MEDIA_MATRIX.find((item) => item.templateKey === templateKey)
+      : undefined;
+    if (templateKey && !template) {
+      throw new BusinessException(ErrorCode.BAD_REQUEST, '未知的接口模板');
+    }
+    const platform = template ? template.platform : text(body.platform);
+    const operation = template ? template.operation : text(body.operation);
     if (!platform || !operation) {
       throw new BusinessException(
         ErrorCode.BAD_REQUEST,
@@ -423,6 +437,18 @@ export class ApiCatalogService {
         '该组合不在内置接口矩阵里，请填写上游路径后再保存',
       );
     }
+    if (
+      !id &&
+      (await this.prisma.apiCatalog.findFirst({
+        where: { platform, operation },
+        select: { id: true },
+      }))
+    ) {
+      throw new BusinessException(
+        ErrorCode.CONFLICT,
+        '该接口已存在：每个接口只能添加一次，请直接修改它的价格',
+      );
+    }
     const priceRmb = Number(body.priceRmb ?? 0);
     if (!Number.isFinite(priceRmb) || priceRmb < 0) {
       throw new BusinessException(ErrorCode.BAD_REQUEST, '售价必须是非负数字');
@@ -430,13 +456,13 @@ export class ApiCatalogService {
     const matrix = matrixOf(platform, operation);
     const data = {
       upstreamId: Math.max(0, Math.floor(Number(body.upstreamId || 0))),
-      provider: text(body.provider) || 'AIPDD',
+      provider: text(body.provider) || matrix?.tags[0] || 'AIPDD',
       platform,
       operation,
       name: text(body.name) || matrix?.name || '',
       summary: text(body.summary) || matrix?.summary || '',
       docUrl: text(body.docUrl) || matrix?.docUrl || '',
-      tags: strings(body.tags),
+      tags: strings(body.tags).length ? strings(body.tags) : matrix?.tags || [],
       locator: text(body.locator) || matrix?.locator || 'id_or_url',
       idField: text(body.idField) || matrix?.idField || '',
       listKey: text(body.listKey) || matrix?.listKey || '',
@@ -451,6 +477,12 @@ export class ApiCatalogService {
       sort: Math.floor(Number(body.sort || 0)),
       remark: text(body.remark),
     };
+    if (platform === 'google' && !data.upstreamId) {
+      throw new BusinessException(
+        ErrorCode.BAD_REQUEST,
+        'Google 搜索使用 SerpAPI 凭据：请在「上游渠道」里新建一个 SerpAPI 渠道（Base URL + Key）并选择它',
+      );
+    }
     if (data.upstreamId) {
       const channel = await this.prisma.modelUpstream.findUnique({
         where: { id: data.upstreamId },
@@ -459,6 +491,12 @@ export class ApiCatalogService {
         throw new BusinessException(
           ErrorCode.NOT_FOUND,
           '上游渠道不存在，请重新选择',
+        );
+      }
+      if (platform === 'google' && !/serp/i.test(channel.provider)) {
+        throw new BusinessException(
+          ErrorCode.BAD_REQUEST,
+          `Google 搜索需要 SerpAPI 渠道，当前选择的是「${channel.provider}」`,
         );
       }
     }
@@ -566,6 +604,11 @@ export class ApiCatalogService {
     let created = 0;
     let skipped = 0;
     for (const item of MEDIA_MATRIX) {
+      // Google 搜索用 SerpAPI 渠道，不能按平台 AIPDD Key 建行（upstreamId=0 会调错上游）。
+      if (item.platform === 'google') {
+        skipped += 1;
+        continue;
+      }
       const existing = await this.prisma.apiCatalog.findFirst({
         where: {
           provider: 'AIPDD',

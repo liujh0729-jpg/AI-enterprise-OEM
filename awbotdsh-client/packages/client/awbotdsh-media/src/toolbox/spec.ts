@@ -26,9 +26,16 @@ export type ToolKind =
   | 'motion-blockbuster'
   | 'image-generate'
   | 'image-edit'
+  | 'image-restore'
+  | 'image-smart-erase'
+  | 'video-restore'
+  | 'dynamic-captions'
+  | 'viral-template'
+  | 'video-smart-erase'
+  | 'video-subtitle-erase'
 
 /** Model catalog a tool form reads its picker from. */
-export type ToolModelKind = 'video' | 'image' | 'audio' | 'music' | 'vision'
+export type ToolModelKind = 'video' | 'image' | 'audio' | 'music' | 'vision' | 'asr'
 
 /** Media kinds a tool accepts as batch input. */
 export type AcceptKind = 'image' | 'video' | 'audio' | 'video-or-image'
@@ -85,6 +92,8 @@ export const TOOLS: readonly ToolDef[] = [
   { kind: 'image-generate', titleKey: 'toolbox.tool.image-generate.title', descKey: 'toolbox.tool.image-generate.desc', modelKind: 'image', accept: null, taskTypes: ['freezone_image_gen'], category: 'image' },
   { kind: 'image-edit', titleKey: 'toolbox.tool.image-edit.title', descKey: 'toolbox.tool.image-edit.desc', modelKind: 'image', accept: 'image', taskTypes: ['freezone_edit'], category: 'image' },
   { kind: 'image-watermark', titleKey: 'toolbox.tool.image-watermark.title', descKey: 'toolbox.tool.image-watermark.desc', modelKind: 'image', accept: 'image', taskTypes: ['freezone_edit'], category: 'image' },
+  { kind: 'image-restore', titleKey: 'toolbox.tool.image-restore.title', descKey: 'toolbox.tool.image-restore.desc', modelKind: 'image', accept: 'image', taskTypes: ['freezone_edit'], category: 'image' },
+  { kind: 'image-smart-erase', titleKey: 'toolbox.tool.image-smart-erase.title', descKey: 'toolbox.tool.image-smart-erase.desc', modelKind: 'image', accept: 'image', taskTypes: ['freezone_edit'], category: 'image' },
   { kind: 'oral-script', titleKey: 'toolbox.tool.oral-script.title', descKey: 'toolbox.tool.oral-script.desc', modelKind: 'audio', accept: null, taskTypes: ['freezone_oral_script'] },
   { kind: 'article-video', titleKey: 'toolbox.tool.article-video.title', descKey: 'toolbox.tool.article-video.desc', modelKind: 'audio', accept: null, taskTypes: ['freezone_article_write'], group: 'content-creation' },
   { kind: 'channel-short-video', titleKey: 'toolbox.tool.channel-short-video.title', descKey: 'toolbox.tool.channel-short-video.desc', modelKind: 'audio', accept: null, taskTypes: ['freezone_channel_short_video'], group: 'content-creation' },
@@ -99,6 +108,11 @@ export const TOOLS: readonly ToolDef[] = [
   { kind: 'replace-person', titleKey: 'toolbox.tool.replace-person.title', descKey: 'toolbox.tool.replace-person.desc', modelKind: 'video', accept: 'video', taskTypes: ['freezone_video_gen'] },
   { kind: 'replace-product', titleKey: 'toolbox.tool.replace-product.title', descKey: 'toolbox.tool.replace-product.desc', modelKind: 'video', accept: 'video', taskTypes: ['freezone_video_gen'] },
   { kind: 'video-watermark', titleKey: 'toolbox.tool.video-watermark.title', descKey: 'toolbox.tool.video-watermark.desc', modelKind: 'video', accept: 'video', taskTypes: ['freezone_video_erase', 'freezone_video_gen'] },
+  { kind: 'video-restore', titleKey: 'toolbox.tool.video-restore.title', descKey: 'toolbox.tool.video-restore.desc', modelKind: 'video', accept: 'video', taskTypes: ['freezone_video_gen'] },
+  { kind: 'dynamic-captions', titleKey: 'toolbox.tool.dynamic-captions.title', descKey: 'toolbox.tool.dynamic-captions.desc', modelKind: 'asr', accept: 'video', taskTypes: ['freezone_video_gen'] },
+  { kind: 'viral-template', titleKey: 'toolbox.tool.viral-template.title', descKey: 'toolbox.tool.viral-template.desc', modelKind: 'video', accept: 'video', taskTypes: ['freezone_video_gen'] },
+  { kind: 'video-smart-erase', titleKey: 'toolbox.tool.video-smart-erase.title', descKey: 'toolbox.tool.video-smart-erase.desc', modelKind: 'image', accept: 'video', taskTypes: ['freezone_video_erase'] },
+  { kind: 'video-subtitle-erase', titleKey: 'toolbox.tool.video-subtitle-erase.title', descKey: 'toolbox.tool.video-subtitle-erase.desc', modelKind: 'video', accept: 'video', taskTypes: ['freezone_video_erase'] },
   { kind: 'video-reverse-script', titleKey: 'toolbox.tool.video-reverse-script.title', descKey: 'toolbox.tool.video-reverse-script.desc', modelKind: 'vision', accept: null, taskTypes: ['freezone_video_script_reverse'] },
   { kind: 'face-swap-live', titleKey: 'toolbox.tool.face-swap-live.title', descKey: 'toolbox.tool.face-swap-live.desc', modelKind: 'video', accept: null, taskTypes: [] },
   { kind: 'motion-blockbuster', titleKey: 'toolbox.tool.motion-blockbuster.title', descKey: 'toolbox.tool.motion-blockbuster.desc', modelKind: 'video', accept: null, taskTypes: ['freezone_motion_stills', 'freezone_motion_render', 'freezone_motion_draft'] },

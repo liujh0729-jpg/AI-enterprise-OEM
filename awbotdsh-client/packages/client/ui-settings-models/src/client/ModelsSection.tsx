@@ -78,6 +78,14 @@ export type ModelsSectionProps = Partial<InjectFace<ModelsSectionInjected>> & Pr
 
 type ModelsSectionFace = InjectFace<ModelsSectionInjected>
 
+/**
+ * Routes this product ships as first-class providers even though the pi-ai
+ * catalog does not describe them. They render like a shipped route (no custom
+ * tag) and their profile is owned by the platform, so the page offers no
+ * removal.
+ */
+const PRODUCT_PROVIDER_IDS: ReadonlySet<string> = new Set(['aipdd'])
+
 /** Provider identity shared by row actions and confirmation copy. */
 export interface ProviderIdentity {
   /** Stable provider route id. */
@@ -515,6 +523,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
             )
           }
           const open = !addOpen && editing?.provider === row.entry.provider
+          const productManaged = PRODUCT_PROVIDER_IDS.has(row.entry.provider)
           const credentialConfigured = row.credential?.configured === true
           const credentialMissing = !credentialConfigured
             && row.apiKeyEnv !== undefined
@@ -531,7 +540,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
                   {/* Only the adapter can tell a hand-declared route from a
                       shipped one it also has a stored profile for, so the tag
                       follows its answer and stays off when it gives none. */}
-                  {row.entry.declared === true
+                  {row.entry.declared === true && !productManaged
                     ? <span className={styles['rowTag']}>{t('customTag')}</span>
                     : null}
                   {/* The store keeps the account row only while the account lists models. */}
@@ -586,7 +595,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
                         {t('edit')}
                       </button>
                     )}
-                  {row.removable
+                  {row.removable && !productManaged
                     ? (
                       <button
                         type="button"

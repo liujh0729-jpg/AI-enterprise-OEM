@@ -143,6 +143,10 @@ final readListIdentityProvider = Provider<ReadListIdentity?>((ref) {
   }
 
   switch (selected.kind) {
+    case HostKind.direct:
+      // 每台直连电脑各一份缓存身份：主机 id 就是这台电脑的稳定标识。
+      if (selected.id.length > 256) return null;
+      return ReadListIdentity.of(['direct', selected.id, epoch]);
     case HostKind.local:
       final runtime = ref.watch(localRuntimeProvider);
       final rootEpoch = ref.watch(_rootEpochProvider);

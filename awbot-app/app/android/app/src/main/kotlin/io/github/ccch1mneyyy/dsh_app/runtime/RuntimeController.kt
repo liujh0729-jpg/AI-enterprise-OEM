@@ -81,6 +81,8 @@ class RuntimeController private constructor(private val app: Context) : DshProce
 
     /** Mode of the current (or last) launched process. */
     @Volatile private var runSafe = false
+    /** Runtime version whose PRoot launch failed and is now retried with seccomp acceleration off. */
+    @Volatile private var prootNoSeccompFailedRuntime: String? = prefs.getString(K_PROOT_NO_SECCOMP, null)
     @Volatile private var runGen = 0
     @Volatile private var stopGen = -1
     @Volatile private var resetting = false
@@ -188,6 +190,8 @@ class RuntimeController private constructor(private val app: Context) : DshProce
         check(!enabled || directEngineAvailable()) { "this bundled runtime does not support direct launch" }
         val edit = prefs.edit().putBoolean(K_DIRECT_ENGINE, enabled).remove(K_DIRECT_FAILED)
         if (enabled) edit.putBoolean(K_TAWC_ENGINE, false)
+        // The proot seccomp fallback only concerns plain PRoot starts.
+        if (enabled) { edit.remove(K_PROOT_NO_SECCOMP); prootNoSeccompFailedRuntime = null }
         edit.apply()
         emitStatus()
     }
@@ -201,6 +205,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
         check(!enabled || tawcEngineUnavailable() == null) { "this build does not include tawcroot" }
         val edit = prefs.edit().putBoolean(K_TAWC_ENGINE, enabled).remove(K_TAWC_FAILED)
         if (enabled) edit.putBoolean(K_DIRECT_ENGINE, false)
+        if (enabled) { edit.remove(K_PROOT_NO_SECCOMP); prootNoSeccompFailedRuntime = null }
         edit.apply()
         emitStatus()
     }
@@ -579,7 +584,8 @@ class RuntimeController private constructor(private val app: Context) : DshProce
                 val direct = directEngine()
                 val tawc = tawcEngine()
                 p.start(env, if (storage) PhoneStorage.binds() else emptyList(), safe, phone, direct.requested, direct.failed, searchOverlay, authOverlay, speechOverlay,
-                    tawcEngine = tawc.saved == true, tawcFailed = tawc.failed) { actualDirect ->
+                    tawcEngine = tawc.saved == true, tawcFailed = tawc.failed,
+                    prootNoSeccomp = prootNoSeccompFailedRuntime == manifest.runtimeVersion) { actualDirect ->
                     // SafeMode.prepare writes its own briefing; leave the original home untouched.
                     if (!safe) GuestSetup.writeAgentsMd(installer.rootfs, storage, phone && PhoneControl.switchedOn(app), pendingVisualReplies, actualDirect)
                 }
@@ -702,10 +708,11 @@ class RuntimeController private constructor(private val app: Context) : DshProce
                     mainFailure = null
                     safeState = SafeState.OFF
                     safeReason = null
+                    prootNoSeccompFailedRuntime = null
                 }
                 workspaceRecovery.set(false) { next ->
                     val edit = prefs.edit().remove(K_SAFE_STATE).remove(K_SAFE_REASON).remove(K_STRIKES).remove(K_FAILURE)
-                        .remove(K_MAIN_FAILURE).remove(K_MOVED)
+                        .remove(K_MAIN_FAILURE).remove(K_MOVED).remove(K_PROOT_NO_SECCOMP)
                     if (next) edit.putBoolean(K_WORKSPACE_RECOVERY, true) else edit.remove(K_WORKSPACE_RECOVERY)
                     edit.commit()
                 }
@@ -1085,6 +1092,21 @@ class RuntimeController private constructor(private val app: Context) : DshProce
                 DshService.stopSelfIfRunning(app, runGen)
                 return
             }
+            if (SafePolicy.prootSeccompSuspect(f, source.direct, source.tawc) &&
+                prootNoSeccompFailedRuntime != manifest.runtimeVersion
+            ) {
+                // PRoot's seccomp fast path broke on this kernel (getcwd ENOSYS, execve EFAULT):
+                // retry once as plain ptrace. If that also fails the normal failure path runs.
+                prefs.edit().putString(K_PROOT_NO_SECCOMP, manifest.runtimeVersion).apply()
+                prootNoSeccompFailedRuntime = manifest.runtimeVersion
+                // The failed attempt already raised the failure card; this retry replaces it, like
+                // the tawcroot fallback above, rather than leaving the user on an error screen.
+                error = null
+                setPhase(Phase.STARTING)
+                log("[dsh-app] proot launch failed (${f.summary}); retrying without its seccomp acceleration", "system")
+                restartNow("without proot seccomp")
+                return
+            }
             if (SafePolicy.directLaunchFailed(f, source.direct)) {
                 // Direct can't launch on this device: PRoot from now on with this runtime, no failure card,
                 // no strike. A new runtime, or the user turning Direct on again, gives it another try.
@@ -1186,6 +1208,8 @@ class RuntimeController private constructor(private val app: Context) : DshProce
         private const val K_TAWC_ENGINE = "tawcEngine"
         /** Runtime version tawcroot failed to start DSH with. */
         private const val K_TAWC_FAILED = "tawcEngineFailedRuntime"
+        /** Runtime version whose PRoot launch failed once; later PRoot starts run without seccomp. */
+        private const val K_PROOT_NO_SECCOMP = "prootNoSeccompRuntime"
         private const val MAIN_FAILURE_LOG = "failure-normal.log"
         private const val LATEST_FAILURE_LOG = "failure-latest.log"
 

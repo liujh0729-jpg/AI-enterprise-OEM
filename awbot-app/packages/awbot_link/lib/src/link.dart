@@ -206,7 +206,12 @@ class AWBotLink {
           _needGrant = true;
         }
       }
-      await models.apply(reply);
+      await models.apply(reply).catchError((Object error) {
+        // A model-sync failure (store or engine write) must not end the
+        // heartbeat loop; the next beat retries with needGrant.
+        _needGrant = true;
+        return false;
+      });
       _needGrant = models.lastError != null;
       for (final command in reply.commands) {
         // The platform re-sends what has no receipt yet, so the same code arrives on

@@ -31,6 +31,8 @@ export 'src/editors_api.dart';
 export 'src/errors.dart';
 export 'src/features_api.dart';
 export 'src/files_api.dart';
+// The id generator a carrier outside this package needs for wire request ids.
+export 'src/json.dart' show uuidV4;
 export 'src/media_meta.dart';
 export 'src/goals_api.dart';
 export 'src/messages_api.dart';
@@ -41,6 +43,7 @@ export 'src/plugins_api.dart';
 export 'src/providers_api.dart';
 export 'src/references_api.dart';
 export 'src/rpc.dart';
+export 'src/rpc_envelope.dart';
 export 'src/runtime_capabilities.dart';
 export 'src/schedule_list_api.dart';
 export 'src/session_api.dart';

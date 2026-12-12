@@ -587,6 +587,14 @@
     }
   },
   "stateHostRemoteLabel": "{name} · 远程",
+  "stateHostDirectLabel": "{name} · 直连",
+  "@stateHostDirectLabel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "@stateHostRemoteLabel": {
     "placeholders": {
       "name": {

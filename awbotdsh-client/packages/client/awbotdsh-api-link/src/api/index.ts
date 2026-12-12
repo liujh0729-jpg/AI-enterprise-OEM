@@ -14,8 +14,8 @@ import type {} from '@deepseek-ai/dsh-settings'
 import { createTransport } from './transport.ts'
 import { MediaApiService } from './service.ts'
 import { MEDIA_ROUTES } from './matrix.ts'
-import { mediaTools } from './tools.ts'
-import type { MediaChannel } from './types.ts'
+import { discoveredTool, mediaTools } from './tools.ts'
+import type { MediaPreference } from './types.ts'
 
 /** 路由处理器收到的 Peer 作用域（由 WebServer 路由签名派生，不另外引入依赖）。 */
 type Peer = Parameters<NonNullable<WebRoute['handler']>>[2]
@@ -24,8 +24,8 @@ export const inject = ['tools', 'credentials', 'settings']
 
 /** 装配所需的入口配置子集；命名空间与默认值由门面统一持有。 */
 export interface MediaApiEntryConfig {
-  /** 默认付费通道。 */
-  billing: Volatile<MediaChannel>
+  /** 通道偏好：auto 或显式通道。 */
+  billing: Volatile<MediaPreference>
   /** 接口能力总开关。 */
   enabled: Volatile<boolean>
   /** 是否在每次调用末尾附成本说明。 */
@@ -68,6 +68,8 @@ function sendJson(res: unknown, status: number, body: unknown): void {
  * @param entryId - 插件入口命名空间；设置写入落到这里。
  */
 export async function apply(ctx: Context, config: MediaApiEntryConfig, entryId: string): Promise<void> {
+  // 本次进程内已注册的发现接口（模板键），避免重复注册同名工具。
+  const registered = new Set<string>()
   const service = new MediaApiService(ctx, {
     enabled: () => config.enabled.get(),
     billing: () => config.billing.get(),
@@ -91,6 +93,22 @@ export async function apply(ctx: Context, config: MediaApiEntryConfig, entryId: 
   for (const definition of mediaTools(service)) {
     ctx.effect(() => ctx.tools.register(definition))
   }
+  // 平台目录发现到、本地矩阵没有的接口：同步后动态注册一个工具（同一接口只注册一次）。
+  // 发现是增强信息，失败只记日志，不影响内置工具。
+  ctx.effect(() => {
+    let disposed = false
+    void service.status(true).then((view) => {
+      if (disposed) return
+      const known = new Set(MEDIA_ROUTES.map(route => `${route.platform}:${route.operation}`))
+      for (const entry of view.discovered) {
+        if (known.has(`${entry.platform}:${entry.operation}`)) continue
+        if (registered.has(entry.templateKey)) continue
+        registered.add(entry.templateKey)
+        ctx.tools.register(discoveredTool(service, entry))
+      }
+    }).catch(() => undefined)
+    return () => { disposed = true }
+  })
 
   // 注入面的子上下文带 webServer（类型面由 dsh-host-webserver 的 Context 声明合并提供）。
   ctx.inject(['webServer'], (child: Context) => {

@@ -57,13 +57,17 @@ export interface InputTriggerControllerDeps {
  * inside; MenuView renders from {@link InputTriggerController.menu} and routes
  * pointer picks back through {@link InputTriggerController.pick}.
  */
+/** Launcher value naming a menu that spans every source of its trigger; the empty string cannot name a source. */
+const ALL_SOURCES = ''
+
 export class InputTriggerController {
   /** Menu state store (per-session; survives session switches, dies with the scope). */
   readonly menu: SnapshotStore<MenuState> = createSnapshotStore<MenuState>(MENU_CLOSED)
   /**
-   * Name of the source opened through the programmatic launcher, or null for
-   * trigger-detected/closed menus. Composer chrome subscribes to this store
-   * for the launcher's expanded state without owning a second menu model.
+   * Name of the source opened through the programmatic launcher, the empty
+   * string for a launcher menu spanning every source of its trigger, or null
+   * for trigger-detected/closed menus. Composer chrome subscribes to this
+   * store for the launcher's expanded state without owning a second menu model.
    */
   readonly launcher: SnapshotStore<string | null> = createSnapshotStore<string | null>(null)
   /**
@@ -171,6 +175,32 @@ export class InputTriggerController {
     if (launched || !prev.open || prev.hit === null || prev.hit.trigger !== hit.trigger) {
       this.menu.set(seedGroups(this.menu.getSnapshot(), roster))
     }
+    this.reduce({ type: 'hit', hit })
+    this.refreshHeaders(hit, roster)
+    this.fetchCandidates(hit, roster)
+  }
+
+  /**
+   * Toggle the launcher menu across every registered source of one trigger,
+   * exactly as typing the trigger character opens it. The composer's Add
+   * button uses this so its menu offers skills and subagents beside commands.
+   * @param hit - synthetic hit carrying position and pick-time draft CAS.
+   */
+  toggleMenu(hit: TriggerHit): void {
+    if (this.disposed) return
+    if (this.launcher.getSnapshot() === ALL_SOURCES && this.menu.getSnapshot().open) {
+      this.dismiss()
+      return
+    }
+    const roster = this.deps.roster.sources(hit.trigger)
+    if (roster.length === 0) {
+      this.dismiss()
+      return
+    }
+    this.stopFetch()
+    this.hit = hit
+    this.launcher.set(ALL_SOURCES)
+    this.menu.set(seedGroups(this.menu.getSnapshot(), roster))
     this.reduce({ type: 'hit', hit })
     this.refreshHeaders(hit, roster)
     this.fetchCandidates(hit, roster)
@@ -459,7 +489,7 @@ export class InputTriggerController {
     if (this.disposed || !this.menu.getSnapshot().open || this.hit === null) return
     const launched = this.launcher.getSnapshot()
     const roster = this.deps.roster.sources(this.hit.trigger)
-      .filter(source => launched === null || source.name === launched)
+      .filter(source => launched === null || launched === ALL_SOURCES || source.name === launched)
     if (roster.length === 0) return
     this.fetchCandidates(this.hit, roster)
   }

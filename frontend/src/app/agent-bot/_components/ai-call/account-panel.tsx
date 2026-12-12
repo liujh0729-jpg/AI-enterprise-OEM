@@ -528,7 +528,7 @@ export function AccountPanel({
             onChange={setAgentSelected}
           />
         ) : (
-          <EmptyState text="还没有可授权的 Agent：先在「AWBotDSH 主机」「AWBot 手机」页签配对设备，或在「WorkBuddy 企业云」登记企业账号" />
+          <EmptyState text="还没有可授权的 Agent：先在「AWBotDSH 主机」页签完成设备绑定、在「AWBot 手机」页签让手机登录平台，或在「WorkBuddy 企业云」登记企业账号" />
         )}
       </Modal>
       {modal}

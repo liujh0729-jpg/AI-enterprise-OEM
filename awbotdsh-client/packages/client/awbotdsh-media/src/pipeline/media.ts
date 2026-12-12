@@ -30,8 +30,14 @@ export interface MediaOptions {
   durationSec?: number
   /** 节点配置：视频分辨率（720p / 1080p）。 */
   resolution?: string
+  /** 节点配置：生成后用火山 AI MediaKit 做超清增强。 */
+  superResolution?: boolean
   /** 资产库生成的公开参考 URL（外链或本地签名链接）。 */
   references?: string[]
+  /** 节点配置：本次生成使用的图片模型 id；空则用设置里的默认模型。 */
+  imageModel?: string
+  /** 节点配置：本次生成使用的视频模型 id；空则用设置里的默认模型。 */
+  videoModel?: string
 }
 
 interface MediaOutcome {
@@ -104,7 +110,7 @@ export async function generatePortraits(pipe: PipelineContext, options: MediaOpt
   await pipe.save()
   const outcome: MediaOutcome = { done: 0, skipped: 0, failed: 0, files: [] }
   const failures: string[] = []
-  const model = await resolveMediaModel(pipe.ctx, 'image', settings.imageModel, pipe.signal)
+  const model = await resolveMediaModel(pipe.ctx, 'image', options.imageModel || settings.imageModel, pipe.signal)
   const size = options.size || imageSizeFor(options.ratio || project.style.aspectRatio)
   pipe.progress(0, project.characters.length, '生成人物定妆照')
   let index = 0
@@ -151,7 +157,7 @@ export async function generateSceneImages(pipe: PipelineContext, options: MediaO
   await pipe.save()
   const outcome: MediaOutcome = { done: 0, skipped: 0, failed: 0, files: [] }
   const failures: string[] = []
-  const model = await resolveMediaModel(pipe.ctx, 'image', settings.imageModel, pipe.signal)
+  const model = await resolveMediaModel(pipe.ctx, 'image', options.imageModel || settings.imageModel, pipe.signal)
   const size = options.size || imageSizeFor(options.ratio || project.style.aspectRatio)
   pipe.progress(0, project.scenes.length, '生成场景图')
   let index = 0
@@ -242,7 +248,7 @@ export async function generateFrames(pipe: PipelineContext, options: MediaOption
   await pipe.save()
   const outcome: MediaOutcome = { done: 0, skipped: 0, failed: 0, files: [] }
   const failures: string[] = []
-  const model = await resolveMediaModel(pipe.ctx, 'image', settings.imageModel, pipe.signal)
+  const model = await resolveMediaModel(pipe.ctx, 'image', options.imageModel || settings.imageModel, pipe.signal)
   const size = options.size || imageSizeFor(options.ratio || project.style.aspectRatio)
   let done = 0
   pipe.progress(0, total, '生成首帧')
@@ -298,8 +304,12 @@ export async function generateVideos(pipe: PipelineContext, options: MediaOption
   await pipe.save()
   const outcome: MediaOutcome = { done: 0, skipped: 0, failed: 0, files: [] }
   const failures: string[] = []
-  const model = await resolveMediaModel(pipe.ctx, 'video', settings.videoModel, pipe.signal)
+  const model = await resolveMediaModel(pipe.ctx, 'video', options.videoModel || settings.videoModel, pipe.signal)
   const resolution = options.resolution || '720p'
+  if (options.superResolution) {
+    const volc = await probeVolc(pipe.ctx)
+    if (!volc.available) throw new Error(`超清增强需要火山 AI MediaKit：${volc.detail ?? ''}`)
+  }
   let done = 0
   pipe.progress(0, items.length, '生成视频片段')
   await mapLimit(items, Math.max(1, Math.min(settings.mediaConcurrency, 2)), async (item) => {
@@ -354,7 +364,22 @@ export async function generateVideos(pipe: PipelineContext, options: MediaOption
         destWithoutExt,
         signal: pipe.signal,
       })
-      beat.videoFile = relativeOf(pipe, file)
+      let videoRel = relativeOf(pipe, file)
+      if (options.superResolution) {
+        pipe.progress(done, items.length, `超清增强 E${episode.index} Beat ${beat.index}`)
+        try {
+          const enhanced = await enhanceVideoFile(pipe.ctx, {
+            inputPath: join(projectDir(pipe.workspaceDir, project.id), videoRel),
+            destWithoutExt: `${destWithoutExt}-hd`,
+            signal: pipe.signal,
+            resolution: '1080p',
+          })
+          videoRel = relativeOf(pipe, enhanced)
+        } catch (error) {
+          pipe.log(`超清增强失败，保留原始片段：${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+      beat.videoFile = videoRel
       outcome.done += 1
       outcome.files.push(beat.videoFile)
       await pipe.save()

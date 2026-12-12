@@ -373,6 +373,7 @@ export const PROVIDER_CATEGORY_CODES = [
   "MARKETING",
   "ASSET_TRADE",
   "MICRO",
+  "PLATFORM_AGENT",
 ];
 
 /**

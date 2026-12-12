@@ -1,13 +1,19 @@
 /** 接口能力插件的共享类型：只有类型，不放运行时代码。 */
 
-/** 新媒体平台：小红书 / 抖音 / 微信公众号。 */
-export type MediaPlatform = 'xhs' | 'dy' | 'wx'
+/** 接口平台：小红书 / 抖音 / 微信公众号 / Google 搜索。 */
+export type MediaPlatform = 'xhs' | 'dy' | 'wx' | 'google'
 
 /** 归一操作名：搜索 / 详情 / 账号内容列表 / 评论。 */
 export type MediaOperation = 'search' | 'detail' | 'account_list' | 'comments'
 
 /** 付费通道：平台积分（API 广场）或上游 AIPDD 直连。 */
 export type MediaChannel = 'points' | 'awcoin'
+
+/**
+ * 通道偏好：auto 按可用性自动选择（已绑定平台则平台优先，否则 AIPDD 优先）；
+ * points / awcoin 是用户的显式设置，最优先，且不可用时报错而不是换通道。
+ */
+export type MediaPreference = 'auto' | MediaChannel
 
 /** 一次调用的归一结果（工具返回的规范值）。 */
 export interface MediaCallResult {
@@ -77,11 +83,29 @@ export interface ChannelReport {
 /** 设置面板与状态工具共用的整机视图。 */
 export interface MediaApiStatus {
   enabled: boolean
-  billing: MediaChannel
+  /** 用户的通道偏好（auto 或显式通道）。 */
+  preference: MediaPreference
+  /** auto 时本次实际会选中的通道；两条都不可用时为 null。 */
+  resolved: MediaChannel | null
   showCost: boolean
   catalogUrl: string
   channels: ChannelReport[]
   calls: MediaCallRecord[]
+  /** 从平台目录发现到的接口（同规格模板），旧平台或未同步时为空。 */
+  discovered: DiscoveredInterface[]
+}
+
+/** 平台目录发现到的一条接口：字段与平台 GET /v1/media 的 snake_case 一致。 */
+export interface DiscoveredInterface {
+  templateKey: string
+  method: 'GET' | 'POST'
+  platform: string
+  operation: string
+  path: string
+  name: string
+  billingUnit: string
+  priceRmb: number
+  unitPoints: number
 }
 
 /** 最近一次调用的本机记录（内存 + 落盘，用于把扣费摆在明处）。 */

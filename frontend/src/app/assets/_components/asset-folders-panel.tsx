@@ -513,7 +513,12 @@ export function FolderItemsModal({
                         <RawImg
                           src={item.previewUrl || item.url}
                           alt={item.name || "资产"}
-                          style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "cover" }}
+                          style={{
+                            display: "block",
+                            width: "100%",
+                            height: "100%",
+                            objectFit: "cover",
+                          }}
                         />
                       ) : (
                         typeIcon(item.type)

@@ -334,7 +334,7 @@ it.each(['handled', 'claim', 'message'] as const)('counts only a message after a
     launcher: { getSnapshot: () => null, subscribe: () => () => {} },
     lexicon: { getSnapshot: () => new Map(), subscribe: () => () => {} },
     track: () => {}, arbitrate: () => 'pass', onSpace: () => false,
-    serializeReference: async () => '', openReference: () => false, toggleSource: () => {},
+    serializeReference: async () => '', openReference: () => false, toggleMenu: () => {}, toggleSource: () => {},
     adjudicate: () => pending.promise,
     resolveClaim: () => Promise.resolve(undefined),
   }
@@ -372,7 +372,7 @@ it('retains occurrence time and Session facts across arbitration and failed send
       launcher: { getSnapshot: () => null, subscribe: () => () => {} },
       lexicon: { getSnapshot: () => new Map(), subscribe: () => () => {} },
       track: () => {}, arbitrate: () => 'pass', onSpace: () => false,
-      serializeReference: async () => '', openReference: () => false, toggleSource: () => {},
+      serializeReference: async () => '', openReference: () => false, toggleMenu: () => {}, toggleSource: () => {},
       adjudicate: () => pending.promise,
       resolveClaim: () => Promise.resolve(undefined),
     }),

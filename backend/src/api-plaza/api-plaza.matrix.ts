@@ -11,13 +11,23 @@ import { text } from '../common/api';
  * 本站对外网关 `/v1/media/**` 与上游同名同构，客户端换 base 与 Key 即可平迁。
  */
 
-export type ApPlatform = 'xhs' | 'dy' | 'wx';
+export type ApPlatform = 'xhs' | 'dy' | 'wx' | 'google';
 export type ApOperation = 'search' | 'detail' | 'account_list' | 'comments';
 export type ApLocator = 'keyword' | 'id' | 'url' | 'id_or_url';
+/** 上游请求方法：媒体接口一律 POST（JSON 体），Google 搜索是 GET（查询串）。 */
+export type ApMethod = 'GET' | 'POST';
+/** 凭据放在哪里：媒体接口用 Authorization 头，SerpAPI 用查询串 api_key。 */
+export type ApCredentialPlacement = 'header' | 'query';
 
 export type MatrixRow = {
   platform: ApPlatform;
   operation: ApOperation;
+  /** 模板键 `<platform>:<operation>`：目录唯一性与客户端发现都用它 */
+  templateKey: string;
+  /** 上游请求方法 */
+  method: ApMethod;
+  /** 凭据位置：header＝Authorization Bearer；query＝把 Key 拼进查询串 api_key */
+  credential: ApCredentialPlacement;
   /** 目录展示名（种子进 api_catalog.name，管理员可改） */
   name: string;
   summary: string;
@@ -45,19 +55,31 @@ const PLATFORM_NAMES: Record<ApPlatform, string> = {
   xhs: '小红书',
   dy: '抖音',
   wx: '微信公众号',
+  google: 'Google 搜索',
 };
 
 const PLATFORM_TAGS: Record<ApPlatform, string> = {
   xhs: '小红书',
   dy: '抖音',
   wx: '公众号',
+  google: 'Google',
 };
 
 function row(
-  input: Omit<MatrixRow, 'platform'> & { platform: ApPlatform },
+  input: Omit<
+    MatrixRow,
+    'platform' | 'templateKey' | 'method' | 'credential'
+  > & {
+    platform: ApPlatform;
+    method?: ApMethod;
+    credential?: ApCredentialPlacement;
+  },
 ): MatrixRow {
   return {
     ...input,
+    templateKey: `${input.platform}:${input.operation}`,
+    method: input.method ?? 'POST',
+    credential: input.credential ?? 'header',
     tags: [PLATFORM_TAGS[input.platform], ...input.tags],
     notices: [BILLING_NOTICE, ...input.notices],
   };
@@ -245,9 +267,29 @@ export const MEDIA_MATRIX: MatrixRow[] = [
       'comment_id 来自文章详情的 data.content.comment_id，查回复时一并传入可省一次文章读取。',
     ],
   }),
+
+  // ---------- Google 搜索（SerpAPI） ----------
+  row({
+    platform: 'google',
+    operation: 'search',
+    name: 'Google 网页搜索',
+    summary: '按关键词搜索 Google 网页结果，返回标题、链接与摘要，可附答案框。',
+    docUrl: 'https://serpapi.com/search-api',
+    tags: ['搜索'],
+    locator: 'keyword',
+    idField: '',
+    listKey: 'organic_results',
+    upstreamPath: '',
+    method: 'GET',
+    credential: 'query',
+    params: ['q', 'num', 'hl'],
+    notices: [
+      'num 取 1–20，默认 10；结果来自 organic_results，答案框/知识面板摘要单独给出。',
+      'Google 搜索按次计费，与其它接口相同：一次查询计一次。',
+    ],
+  }),
 ];
 
-export const AP_PLATFORMS: ApPlatform[] = ['xhs', 'dy', 'wx'];
 export const AP_OPERATIONS: ApOperation[] = [
   'search',
   'detail',
@@ -302,6 +344,13 @@ export function buildUpstreamPayload(
   input: TrialInput,
 ): Record<string, unknown> {
   const payload: Record<string, unknown> = {};
+  // Google 搜索（SerpAPI）是唯一走查询串的模板：参数名与上游一致（q/num/hl），不走媒体方言。
+  if (item.platform === 'google') {
+    payload.q = requireValue(input.keyword, '搜索关键词');
+    payload.num = '10';
+    payload.hl = 'zh-cn';
+    return payload;
+  }
   switch (item.operation) {
     case 'search': {
       payload.keyword = requireValue(input.keyword, '搜索关键词');
@@ -395,6 +444,12 @@ function applyLocator(
  * 详情类没有列表键时，data 有内容就算 1 条。
  */
 export function countItems(parsed: unknown, item: MatrixRow): number {
+  // Google 搜索（SerpAPI）不套本站 data 信封，列表直接在顶层 organic_results。
+  if (item.platform === 'google') {
+    const results = (parsed as { organic_results?: unknown } | null)
+      ?.organic_results;
+    return Array.isArray(results) ? results.length : 0;
+  }
   const data = (parsed as { data?: unknown } | null)?.data;
   if (!data || typeof data !== 'object') return 0;
   const bag = data as Record<string, unknown>;
@@ -430,4 +485,18 @@ export function publicPathOf(upstreamPath: string): string {
     ? upstreamPath
     : `/${upstreamPath}`;
   return `/v1${suffix}`;
+}
+
+/**
+ * 目录行的对外路径。Google 搜索的上游路径是 SerpAPI 的 `/search.json`，
+ * 直接镜像会得到与上游无关的 `/v1/search.json`，所以统一用 `/v1/<platform>/<operation>`
+ * （`/v1/google/search`）；其余接口保持与上游同名同构。
+ */
+export function publicPathOfRow(row: {
+  platform: string;
+  operation: string;
+  upstreamPath: string;
+}): string {
+  if (row.platform === 'google') return `/v1/${row.platform}/${row.operation}`;
+  return publicPathOf(row.upstreamPath);
 }

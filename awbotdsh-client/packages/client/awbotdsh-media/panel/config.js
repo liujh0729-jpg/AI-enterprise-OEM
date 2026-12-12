@@ -22,6 +22,7 @@
   var NODE_FIELDS = {
     image: [
       { key: 'prompt', type: 'textarea', label: 'canvas.fieldPrompt', hint: 'canvas.fieldPromptHint' },
+      { key: 'imageModel', type: 'model', modelKind: 'image', label: 'canvas.fieldImageModel' },
       {
         key: 'ratio', type: 'choice', label: 'canvas.fieldRatio',
         options: ['16:9', '9:16', '1:1', '4:3', '3:4']
@@ -30,9 +31,14 @@
     ],
     video: [
       { key: 'prompt', type: 'textarea', label: 'canvas.fieldPrompt', hint: 'canvas.fieldPromptHint' },
+      { key: 'videoModel', type: 'model', modelKind: 'video', label: 'canvas.fieldVideoModel' },
       {
         key: 'resolution', type: 'choice', label: 'canvas.fieldResolution',
         options: [{ value: '720p', text: '720P' }, { value: '1080p', text: '1080P' }]
+      },
+      {
+        key: 'superResolution', type: 'choice', label: 'canvas.fieldSuperResolution',
+        options: [{ value: '', text: 'canvas.superResolutionOff' }, { value: 'on', text: 'canvas.superResolutionOn' }]
       },
       {
         key: 'ratio', type: 'choice', label: 'canvas.fieldRatio',
@@ -107,17 +113,49 @@
 
     if (field.type === 'choice') {
       var group = el('div', 'dp-field-choices')
+      var currentValue = value === undefined || value === null ? '' : String(value)
       ;(field.options || []).forEach(function (option) {
         var parts = optionParts(option)
-        var chip = el('button', 'dp-choice' + (parts.value === String(value) ? ' is-on' : ''))
+        var chip = el('button', 'dp-choice' + (parts.value === currentValue ? ' is-on' : ''))
         chip.type = 'button'
         chip.dataset.key = field.key
         chip.dataset.value = parts.value
-        chip.textContent = parts.text
-        chip.title = DP.t(field.label) + ' ' + parts.text
+        chip.textContent = DP.t(parts.text)
+        chip.title = DP.t(field.label) + ' ' + DP.t(parts.text)
         group.appendChild(chip)
       })
       wrap.appendChild(group)
+      return wrap
+    }
+
+    if (field.type === 'model') {
+      var select = el('select', 'dp-field-input')
+      select.dataset.key = field.key
+      select.setAttribute('aria-label', DP.t(field.label))
+      var current = value === undefined || value === null ? '' : String(value)
+      var ids = DP.mediaModelIds ? DP.mediaModelIds(field.modelKind) : []
+      var seen = {}
+      var placeholder = el('option')
+      placeholder.value = ''
+      placeholder.textContent = DP.t('canvas.modelFollowSettings')
+      select.appendChild(placeholder)
+      ids.forEach(function (id) {
+        if (seen[id]) return
+        seen[id] = true
+        var option = el('option')
+        option.value = id
+        option.textContent = id
+        select.appendChild(option)
+      })
+      // Keep a saved value the catalog no longer lists so it is not silently dropped.
+      if (current && !seen[current]) {
+        var legacy = el('option')
+        legacy.value = current
+        legacy.textContent = current
+        select.appendChild(legacy)
+      }
+      select.value = current
+      wrap.appendChild(select)
       return wrap
     }
 
@@ -262,7 +300,12 @@
       mounted = null
       return
     }
-    var signature = def.id + ':' + fields.map(function (field) { return field.key }).join(',')
+    // Model fields need the media catalog; loading it re-renders once it arrives.
+    var hasModel = fields.some(function (field) { return field.type === 'model' })
+    if (hasModel && DP.loadMediaModels) DP.loadMediaModels(false)
+    // The catalog stamp is part of the signature so options fill in when it arrives.
+    var signature = def.id + ':' + fields.map(function (field) { return field.key }).join(',') +
+      (hasModel ? ':m' + (DP.state.mediaModelsAt || 0) : '')
     if (mounted !== signature) {
       build(def, fields)
       mounted = signature
@@ -594,9 +637,16 @@
   })
 
   document.addEventListener('change', function (event) {
+    var layer = DP.configLayer
+    var target = event.target
+    // Selects only emit change; text fields are handled by the input listener.
+    if (layer && layer.contains(target) && target.tagName === 'SELECT') {
+      var key = target.dataset && target.dataset.key
+      if (key) store(DP.state.selectedNode, key, target.value)
+      return
+    }
     var modal = document.getElementById('drama-asset-modal')
     if (!modal || !modal.contains(event.target)) return
-    var target = event.target
     if (target && target.classList && target.classList.contains('dp-asset-file')) {
       uploadFiles(target.files)
       target.value = ''

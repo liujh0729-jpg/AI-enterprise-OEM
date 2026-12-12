@@ -30,7 +30,7 @@ describe('环境级 P2P 配置', () => {
     const defaults = defaultP2PEnvSettings()
     expect(defaults.controlUrl).toBe('http://127.0.0.1:47654')
     expect(defaults.peerPort).toBe(47654)
-    expect(defaults.bootstrap.length).toBeGreaterThan(0)
+    expect(defaults.bootstrap).toEqual([])
   })
 
   it('非法值回落到旧值，合法值被保留', () => {

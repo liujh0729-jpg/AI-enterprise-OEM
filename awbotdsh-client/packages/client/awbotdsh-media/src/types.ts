@@ -136,7 +136,10 @@ export interface ProjectState {
   scenes: SceneCard[]
   props: PropCard[]
   episodes: EpisodeState[]
-  /** Canvas geometry revision; bump when node defaults change so old layouts reset. */
+  /**
+   * Canvas layout revision. Version 3 stores only nodes the user added explicitly;
+   * earlier versions persisted an auto-generated full layout and are cleared on load.
+   */
   canvasLayoutVersion?: number
   /** Per-project prompt preset overrides keyed by preset key; defaults live in prompt-presets.ts. */
   prompts?: Record<string, string>
@@ -165,9 +168,28 @@ export interface Job {
 
 export type DramaAppearance = 'follow' | 'light' | 'dark'
 
+/** 生成产物归档目标：影视项目资产库 / 本地数字资产管理 / 云数字资产管理。 */
+export interface ArtifactSyncTargets {
+  project: boolean
+  local: boolean
+  cloud: boolean
+}
+
+export type ArtifactSyncState = 'done' | 'skipped' | 'failed'
+
+/** 单个产物在各目标的同步结果；messages 给出失败原因，界面原样展示。 */
+export interface ArtifactSyncOutcome {
+  project: ArtifactSyncState
+  local: ArtifactSyncState
+  cloud: ArtifactSyncState
+  messages: string[]
+}
+
 export interface DramaSettings {
   appearance: DramaAppearance
   workspaceDir: string
+  /** 剪辑项目与草稿的存储根；空串按 `$DSH_HOME/awbotdsh-vectcut`。 */
+  vectcutDir: string
   textSelection: { provider: string; model: string } | null
   aspectRatio: string
   targetEpisodes: number
@@ -196,6 +218,8 @@ export interface DramaSettings {
   tencentCosRegion: string
   tencentCosBucket: string
   tencentCosPrefix: string
+  /** 生成产物自动同步到哪些资产库；默认全开，用户可逐项关闭。 */
+  artifactSync: ArtifactSyncTargets
 }
 
 export interface MediaStatus {

@@ -5,7 +5,6 @@ import { describe, expect, it, vi } from 'vitest'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { registerRoutes } from '../src/routes.ts'
 import { DramaService } from '../src/service.ts'
-import type { Job } from '../src/types.ts'
 
 type DramaHandler = WebRoute['handler']
 type DramaPeer = Parameters<DramaHandler>[2]
@@ -47,7 +46,7 @@ describe('drama media route', () => {
   it('forwards enhancement resolution and engine to the service', async () => {
     const ctx = new Context()
     const routes: DramaRoute[] = []
-    const startMedia = vi.fn(async (): Promise<Job> => ({
+    const startMedia = vi.fn((_id: string, _kind: string, _options?: Record<string, unknown>): Record<string, unknown> => ({
       id: 'job_test', projectId: 'project', type: 'enhance', status: 'running',
       createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
       progress: { done: 0, total: 1, label: '准备中' }, log: [],
@@ -87,7 +86,7 @@ describe('drama media route', () => {
   it('forwards node params untouched so the service can whitelist them', async () => {
     const ctx = new Context()
     const routes: DramaRoute[] = []
-    const startMedia = vi.fn(async (): Promise<Job> => ({
+    const startMedia = vi.fn((_id: string, _kind: string, _options?: Record<string, unknown>): Record<string, unknown> => ({
       id: 'job_test', projectId: 'project', type: 'video', status: 'running',
       createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
       progress: { done: 0, total: 1, label: '准备中' }, log: [],
@@ -124,8 +123,8 @@ describe('drama media route', () => {
       },
     } as never)
     const service = Object.create(DramaService.prototype) as DramaService
-    const startPlan = vi.fn(async () => { throw new Error('plan should not run') })
-    const startRun = vi.fn(async () => { throw new Error('run should not run') })
+    const startPlan = vi.fn((_id: string, _kind: 'characters' | 'scenes' | 'props') => { throw new Error('plan should not run') })
+    const startRun = vi.fn((_id: string, _options?: Record<string, unknown>) => { throw new Error('run should not run') })
     service.startPlan = startPlan
     service.startRun = startRun
     registerRoutes(ctx, service)

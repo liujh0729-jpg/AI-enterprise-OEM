@@ -367,7 +367,49 @@ export const serviceDeskSettingsSchema = z.object({
   libraryIds: z.array(z.number()),
   requireContact: z.boolean(),
   retentionDays: z.number(),
+  /** 防中转保护：默认开启；纯AI客服员工只继承账号级，不得覆盖 */
+  guardAntiProxy: z.boolean(),
+  /** STANDARD＝来源证据；STRICT＝额外要求浏览器一次性票据 */
+  guardLevel: z.string(),
+  /** 站点每日 AI 轮次上限：0＝不限，由站主自设 */
+  guardDailyTurnLimit: z.number(),
+  /** 单访客每日 AI 轮次上限：0＝不限 */
+  guardVisitorDailyTurnLimit: z.number(),
+  /** 单会话累计 AI 轮次上限：0＝不限 */
+  guardMaxTurnPerConversation: z.number(),
+  /** 域外意图硬拦（代码/翻译/写作/注入） */
+  guardBlockOffTopic: z.boolean(),
+  /** 平台统一强制开启：为真时租户侧开关只读（只读回显，保存体不收） */
+  guardForced: z.boolean().default(false),
 });
+
+export const SERVICE_DESK_GUARD_LEVELS = ["STANDARD", "STRICT"] as const;
+export const SERVICE_DESK_GUARD_LEVEL_LABELS: Record<string, string> = {
+  STANDARD: "标准：校验来源域名与客户端特征",
+  STRICT: "严格：额外要求浏览器一次性票据",
+};
+
+/** 防中转命中记录（只存类别与特征摘要，不含访客原文）。 */
+export const serviceDeskGuardHitSchema = z.object({
+  id: z.number(),
+  siteId: z.number(),
+  conversationId: z.number(),
+  category: z.string(),
+  categoryLabel: z.string(),
+  detail: z.string(),
+  createdAt: z.string(),
+});
+export type ServiceDeskGuardHit = z.infer<typeof serviceDeskGuardHitSchema>;
+
+/** 防中转消耗统计（近 N 天合计）。 */
+export const serviceDeskGuardUsageSchema = z.object({
+  days: z.number(),
+  aiTurns: z.number(),
+  blockedHits: z.number(),
+  tokensIn: z.number(),
+  tokensOut: z.number(),
+});
+export type ServiceDeskGuardUsage = z.infer<typeof serviceDeskGuardUsageSchema>;
 
 export const serviceDeskGroupSchema = z.object({
   id: z.number(),
@@ -1038,5 +1080,48 @@ export const serviceDeskEndpoints = {
     }),
     body: z.undefined(),
     response: envelope(serviceDeskStatsSchema),
+  },
+  /** 防中转面板：命中记录与消耗统计（只读）。 */
+  ServiceDesk_guardOverview: {
+    method: "get" as const,
+    path: "/enterprise/service-desk/guard",
+    params: z.object({}),
+    query: z.object({
+      days: z.coerce.number().int().min(1).max(90).default(7),
+    }),
+    body: z.undefined(),
+    response: envelope(
+      z.object({
+        usage: serviceDeskGuardUsageSchema,
+        hits: z.array(serviceDeskGuardHitSchema),
+      }),
+    ),
+  },
+  /** 一键停用访客通道：关掉该账号全部站点入口（超限处置的兜底动作）。 */
+  ServiceDesk_guardDisableChannel: {
+    method: "post" as const,
+    path: "/enterprise/service-desk/guard/disable",
+    params: z.object({}),
+    query: emptyQuery,
+    body: z.undefined(),
+    response: envelope(z.object({ disabled: z.number() })),
+  },
+  /** 平台管理端：读取「统一强制开启」位。 */
+  ServiceDesk_guardPlatform: {
+    method: "get" as const,
+    path: "/enterprise/service-desk/guard/platform",
+    params: z.object({}),
+    query: emptyQuery,
+    body: z.undefined(),
+    response: envelope(z.object({ forced: z.boolean() })),
+  },
+  /** 平台管理端：保存「统一强制开启」位（置强制后租户开关只读）。 */
+  ServiceDesk_saveGuardPlatform: {
+    method: "post" as const,
+    path: "/enterprise/service-desk/guard/platform",
+    params: z.object({}),
+    query: emptyQuery,
+    body: z.object({ forced: z.boolean() }),
+    response: envelope(z.object({ forced: z.boolean() })),
   },
 };

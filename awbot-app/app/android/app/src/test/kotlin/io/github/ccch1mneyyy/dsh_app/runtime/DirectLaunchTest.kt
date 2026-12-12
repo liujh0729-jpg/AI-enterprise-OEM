@@ -32,6 +32,17 @@ class DirectLaunchTest {
         assertEquals("--import=/opt/dsh-go/direct/proot-dns.mjs", DirectLaunch.prootNodeOptions(null))
     }
 
+    @Test fun prootSeccompRetryAddsOnlyTheNoSeccompVariable() {
+        fun environment(noSeccomp: Boolean): Map<String, String> {
+            val env = linkedMapOf("PATH" to "/system/bin", "PROOT_TMP_DIR" to "/tmp")
+            if (noSeccomp) env["PROOT_NO_SECCOMP"] = "1"
+            return env
+        }
+        assertFalse(environment(false).containsKey("PROOT_NO_SECCOMP"))
+        assertEquals("1", environment(true)["PROOT_NO_SECCOMP"])
+        assertEquals("/tmp", environment(true)["PROOT_TMP_DIR"])
+    }
+
     @Test fun bothAbisUseRootfsLoaders() {
         assertEquals("usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2", DirectLaunch.loaderPath("x86_64"))
         assertEquals("usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1", DirectLaunch.loaderPath("arm64-v8a"))

@@ -259,6 +259,17 @@ export const botHostModelGrantSchema = z.object({
 });
 export type BotHostModelGrant = z.infer<typeof botHostModelGrantSchema>;
 
+/* ---------------------------------------------------------------- 连接传输 */
+
+/**
+ * 客户端心跳自报的「这条连接走哪条路」（docs/一张网络-多端统一架构方案.md §4.3）：
+ * lan / p2p / turn 是点对点直连族（局域网、P2P、TURN 转发），relay 是平台中继节点，
+ * http 是只剩平台 HTTP 通道、没有点对点链路。
+ * 设备页只据此显示「直连 / 中继 / 未知」，不参与在线判定与指令调度。
+ */
+export const BOT_HOST_TRANSPORTS = ["lan", "p2p", "turn", "relay", "http"] as const;
+export type BotHostTransport = (typeof BOT_HOST_TRANSPORTS)[number];
+
 /* ---------------------------------------------------------------- 视图形状 */
 
 export const botHostViewSchema = z.object({
@@ -268,6 +279,11 @@ export const botHostViewSchema = z.object({
   status: z.enum(BOT_HOST_STATUSES),
   statusLabel: z.string(),
   online: z.boolean(),
+  /**
+   * 连接传输方式：直连族 lan/p2p/turn、中继 relay、平台 HTTP http。
+   * 旧客户端没上报、或本轮心跳没带上时为 null（界面显示「未知」）。
+   */
+  transport: z.enum(BOT_HOST_TRANSPORTS).nullable().optional(),
   lastSeenAt: z.string().nullable(),
   lastIp: z.string(),
   clientVersion: z.string(),
@@ -326,6 +342,8 @@ export const botCommandViewSchema = z.object({
   instruction: z.string(),
   status: z.string(),
   statusLabel: z.string(),
+  /** 执行中回传的进度文本（设备侧只写库时缺省）；终态以 resultText / error 为准。 */
+  progressText: z.string().optional(),
   resultText: z.string(),
   error: z.string(),
   canceled: z.boolean(),

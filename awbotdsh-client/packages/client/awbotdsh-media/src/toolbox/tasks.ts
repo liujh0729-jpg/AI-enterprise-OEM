@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
+import { submitJob, type JobStarter } from '../jobs-adapters.js'
 import type { ToolKind } from './spec.js'
 
 export type ToolTaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
@@ -19,6 +20,8 @@ export interface ToolTask {
   result?: unknown
   error?: string
   log: string[]
+  /** Id of the matching record in the harness task center, when one was opened. */
+  harnessJobId?: string
 }
 
 /** Per-task control surface handed to an executor. */
@@ -58,7 +61,11 @@ export class ToolTaskManager {
   private persistChain: Promise<void> = Promise.resolve()
   private lastPersist = 0
 
-  constructor(private readonly file: string, private readonly logger?: { warn?: (message: string) => void }) {}
+  constructor(
+    private readonly file: string,
+    private readonly jobs: JobStarter | null,
+    private readonly logger?: { warn?: (message: string) => void },
+  ) {}
 
   async init(): Promise<void> {
     try {
@@ -91,7 +98,14 @@ export class ToolTaskManager {
     return this.tasks.get(id)
   }
 
-  start(projectId: string, kind: ToolKind, taskType: string, input: Record<string, unknown>, work: ToolTaskWork): ToolTask {
+  start(
+    projectId: string,
+    kind: ToolKind,
+    taskType: string,
+    input: Record<string, unknown>,
+    owner: string | undefined,
+    work: ToolTaskWork,
+  ): ToolTask {
     if (this.disposed) throw new Error('插件已卸载，不能启动新任务')
     const now = new Date().toISOString()
     const task: ToolTask = {
@@ -109,6 +123,24 @@ export class ToolTaskManager {
     this.tasks.set(task.id, task)
     const controller = new AbortController()
     this.controllers.set(task.id, controller)
+    // 同一份任务记录进基座任务中心：人可在任务管理器里看到并取消，AI 完成后能收到通知。
+    const legacy = submitJob(this.jobs, {
+      projectId,
+      label: kind,
+      ...(owner === undefined ? {} : { owner }),
+      work: async (controls) => {
+        return work(task, {
+          signal: AbortSignal.any([controller.signal, controls.signal]),
+          progress: (done, total, label) => {
+            controls.progress(done, total, label)
+          },
+          log: (line) => {
+            controls.log(line)
+          },
+        })
+      },
+    })
+    task.harnessJobId = String(legacy.id)
     this.queue.push({ task, work, controller })
     this.pump()
     void this.persist(true)

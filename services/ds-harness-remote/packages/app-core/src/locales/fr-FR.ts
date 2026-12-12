@@ -1249,7 +1249,7 @@ const frFR = {
     singleHostHint: "DSH Remote se connecte à un seul hôte à la fois. En changer déconnecte le précédent.",
     singleHostShortHint: "Connexion à un hôte à la fois ; en changer déconnecte le précédent.",
     signOutShort: "Déconnexion",
-    webConsole: "Console distante web",
+    
     autoConnectTitle: "Se connecter au dernier hôte utilisé",
     autoConnectDetail: "Si désactivé, reste sur la liste des appareils au démarrage",
     currentHost: "Hôte actuel",

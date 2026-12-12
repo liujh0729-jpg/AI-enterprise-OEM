@@ -43,6 +43,31 @@ Client desktop AWBotDSH có thể dùng **các chat web đã đăng nhập** là
 
 ---
 
+## 🖥️ Cách dùng client desktop AWBotDSH ngay trên máy bạn
+
+AWBotDSH không chỉ là node thực thi cho nền tảng điều phối — cài client, thêm một kênh mô hình là bạn có ngay một bàn làm việc Agent chạy độc lập trên máy. Thanh điều hướng bên trái là toàn bộ lối vào; mỗi plugin chạy riêng và dữ liệu lưu trên máy bạn:
+
+- **Cuộc trò chuyện mới**: trang chat Agent cục bộ. Trên cùng chọn workspace và chế độ; cạnh ô nhập chọn mức quyền「Sửa trong phạm vi workspace」và mô hình (tương thích OpenAI / Anthropic, hoặc nguồn mô hình web). Trò chuyện tạo ra mã, tệp và ảnh ngay trong workspace.
+- **Kỹ năng (SkillHub)**: tìm kiếm trên chợ kỹ năng và cài bằng một cú nhấp (ví dụ các gói AIPDD: trợ lý dựng video, vận hành tự động tài khoản WeChat chính thức, bộ công cụ sản xuất phim / drama ngắn, tìm kỹ năng). Sau khi cài, agent gọi chúng trong chat; tab「Đã cài」quản lý tập trung và có thể thêm kỹ năng cục bộ thủ công.
+- **Tài sản số**: ba tab — **tài sản cục bộ** (tệp trên máy), **tài sản đám mây** (mặc định dùng kho nền tảng; chuyển được sang Alibaba Cloud OSS / Tencent Cloud COS / Volcano Engine TOS, kèm kiểm tra kết nối và tải lên) và **tìm kiếm tài sản P2P** trong mạng chia sẻ. Tìm theo tên, lọc ảnh / video / âm thanh / khác; mở tệp gốc, sao chép liên kết, xóa — chỉ thấy tài sản của chính tài khoản bạn.
+- **Công cụ marketing**: khởi chạy không cần nền tảng doanh nghiệp, lưu trữ cục bộ riêng. Nhóm khai thác khách hàng: **WeCom SCRM** (gương khách hàng và tag, gửi hàng loạt có xác nhận thủ công, SOP, từ nhạy cảm), **AI khai thác khách hàng** (radar đầu mối → điều phối tiếp cận → hồ sơ khách → kịch bản bán → bảng kiểm chất lượng), **kết nối KOL** (lọc theo creator / cộng đồng / doanh nghiệp vào kho dữ liệu cục bộ) và **thư viện phản đối bán hàng**; cùng các nhóm tối ưu công cụ sinh thành GEO theo dõi độ hiện diện của thương hiệu trong câu trả lời AI tạo sinh, xuất báo cáo và chủ đề.
+- **Phân tích thông minh**: dữ liệu chỉ nằm trên máy, truy hồi theo lô. Nhóm nội dung: **phân tích điểm nóng** (trang công khai gom thành điểm nóng nhiều tầng), **phân tích xu hướng** (sàn TMĐT → nguyên tố / màu sắc / dải giá và tứ đại dương đỏ - xanh), **tin tình thương mại điện tử** (xếp theo mức tương tác và suy giảm thời gian, gồm dữ liệu tầng chia sẻ P2P). Nhóm doanh nghiệp: **phân tích triển khai AI-FDE** (chẩn đoán, lộ trình, KPI), **chẩn đoán tư vấn doanh nghiệp** (chọn khung, kết luận từng phần rồi tổng hợp) và **khai thác khách hàng tiềm năng** (từ các phân mảnh big data chia sẻ; truy vấn đòi hỏi trước hết hoàn thành nghĩa vụ lưu trữ và seeding phân mảnh của mình — không hạ cấp, không giả mạo).
+- **Công việc hằng ngày**: một thẻ một công cụ, dùng chung kho lưu cục bộ và tài khoản nền tảng — **tra cứu đấu thầu** (nhiều nguồn, kết quả lưu vào bảng đa chiều cục bộ hoặc đám mây), **làm hồ sơ dự thầu** (duyệt dàn ý rồi sinh từng chương, xuất Markdown và Word), **viết PPT** (xuất PPTX chỉnh sửa được), **bảng đa chiều** (bảng đám mây và bảng cục bộ trùng kiểu trường, dữ liệu chuyển hai chiều), và **thư điện tử AI** (gửi nhận, tóm tắt tự động, nháp phản hồi).
+- **Thế giới nhỏ (小世界)**: thế giới xã hội ưu tiên cục bộ — bảng tin / video ngắn / thú linh / blog / album và livestream / tệp tài nguyên / bí cảnh / trò chuyện / AI trợ lý / sự kiện liên kết; ánh xạ thành viên chỉ lưu trên máy. Có tiền tệ Linh Tinh (灵晶) và điểm danh, RSS thế giới và chuyển ngôn ngữ.
+- **Lối vào còn lại**: plugin, nhiệm vụ của tôi, nhiệm vụ tự động, sáng tạo, kho tri thức, 「Thêm」, cùng trung tâm tin nhắn và phản hồi ở đáy; bí danh workspace chuyển thư mục dự án ngay lập tức.
+
+> Quan hệ với điều phối fleet: toàn bộ trên chạy hoàn toàn offline; sau khi ghép nối với nền tảng (xem chương Agent-Bot trong [README](README.md) bản tiếng Trung), cùng client đó còn nhận chat và lịch tác vụ từ nền tảng — hai chế độ không xung đột.
+
+## 📱 Cách dùng client điện thoại AWBot (Android)
+
+App Android cùng tư tưởng với desktop — agent cục bộ, giao diện / mô hình / dữ liệu đều của chính chúng ta (bộ cài tải kèm theo Release):
+
+- **Trang trò chuyện**: đầu trang hiển thị「Cuộc trò chuyện mới · máy này」; chọn chế độ chuẩn và mức「Sửa trong phạm vi workspace」rồi nhắn tin hoặc nhập giọng nói. Bốn thẻ nhanh — xem workspace / viết script nhỏ / dự án mới / công cụ sáng tạo; nhấn giữ thư mục ở thanh bên để mở chat ngay trong thư mục đó.
+- **Công cụ sáng tạo (nội dung plugin)**: các công cụ ảnh cơ bản đã khả dụng — cắt, xoay / lật, đổi kích thước và nén, chuyển định dạng (PNG / JPEG / WebP), bộ lọc, mosaic, viền, ghép ảnh. Chuỗi ảnh AI (tách chủ thể thông minh, ảnh thẻ, xóa vật thể, mở rộng ảnh, nền, tạo ảnh từ mô tả, sửa chữ trong ảnh) và nhóm video (văn bản → video, ảnh → video, cắt video) đang đánh dấu「chờ kết nối」— sẽ mở sau khi cấu hình kênh mô hình tương ứng trong Cài đặt.
+- **Dùng riêng hoặc quản tập trung**: điện thoại chạy agent cục bộ mà không cần đăng nhập nền tảng; sau khi đăng nhập và ghép nối, máy vào sổ quản lý「điện thoại AWBot」— trạng thái trực tuyến cùng pin / mạng theo từng máy, hàng đợi chat và lịch tác vụ theo từng máy, ủy quyền mô hình theo thiết bị; mật khẩu và dữ liệu cục bộ không rời khỏi điện thoại.
+
+---
+
 ## 📸 Xem trước giao diện
 
 > Ảnh chụp dưới đây lấy từ trang demo <https://enterprise.aiworkin.com>（góc nhìn siêu quản trị viên, bên trái là menu「Bàn làm việc / Dịch vụ nghiệp vụ」）.

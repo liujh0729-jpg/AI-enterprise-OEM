@@ -40,5 +40,10 @@
   "systemImePermissions": "手机操控权限设置（可选）",
   "systemImePermissionsHint": "可自行配置特权通道，无需为诊断强制开启。原有手机授权不代表同意本次采集。",
   "systemImeClear": "清除证据并取消采集",
-  "systemImeMemory": "证据仅存内存，重启清除；新采集会替换旧证据。仅手动“让 AI 看诊断”或导出 ZIP 时包含。清除不会撤回已写入的快照或导出文件。"
+  "systemImeMemory": "证据仅存内存，重启清除；新采集会替换旧证据。仅手动“让 AI 看诊断”或导出 ZIP 时包含。清除不会撤回已写入的快照或导出文件。",
+  "engineLogsShare": "分享运行日志",
+  "engineLogsShareHint": "把引擎最近的运行日志以纯文本发给其他应用，便于排查问题。",
+  "engineLogsSave": "保存运行日志到「下载」",
+  "engineLogsSaveHint": "存为 .log 文本文件，可直接打开查看。",
+  "engineLogsEmpty": "还没有可导出的引擎日志。"
 }

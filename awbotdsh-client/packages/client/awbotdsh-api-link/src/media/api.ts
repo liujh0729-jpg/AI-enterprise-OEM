@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { extname, isAbsolute, join, resolve } from 'node:path'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { fetchWithSelfHeal, retryNote, responseAttempts, SelfHealError } from './self-heal.js'
-import { abortReason, strOf } from './tool-kit.js'
+import { abortReason, AipddGuidanceError, authFailureMessage, strOf } from './tool-kit.js'
 import type { Context } from '@deepseek-ai/cordis'
 
 
@@ -56,7 +56,7 @@ export async function resolveAipddKey(ctx: Context): Promise<string> {
   const resolved = await ctx.credentials.resolve(credentialRef(AIPDD_KEY_REF)).catch(() => undefined)
   const key = strOf(resolved?.value).trim()
   if (!key) {
-    throw new Error('尚未配置 AIPDD API Key：请先在「通用设置 → API 聚合设置」（或 设置 → 模型 → AIPDD）填写并验证后重试')
+    throw new AipddGuidanceError('尚未配置 AIPDD API Key：请先在「基础设置 → API 聚合设置」（或 设置 → 模型 → AIPDD）填写并验证后重试')
   }
   return key
 }
@@ -133,8 +133,11 @@ function errorDetail(text: string): string {
 export async function apiJson(ctx: Context, path: string, request: ApiRequest): Promise<unknown> {
   const response = await apiResponse(ctx, path, request)
   const text = await response.text()
+  if (response.status === 401 || response.status === 403) {
+    throw new AipddGuidanceError(authFailureMessage('AIPDD', path, response.status, errorDetail(text)))
+  }
   if (response.status === 402) {
-    throw new Error(`AIPDD ${path} 余额不足（HTTP 402）：${errorDetail(text) || 'Insufficient wallet quota'}。请先到平台充值，或在「应用设置 → API 与平台连接」切换计费/模型后重试`)
+    throw new AipddGuidanceError(`AIPDD ${path} 余额不足（HTTP 402）：${errorDetail(text) || 'Insufficient wallet quota'}。请先到平台充值，或在「应用设置 → API 与平台连接」切换计费/模型后重试`)
   }
   if (!response.ok) throw new Error(`AIPDD ${path} 失败（HTTP ${response.status}）${retryNote(responseAttempts(response))}${errorDetail(text) ? `：${errorDetail(text)}` : ''}`)
   if (!text.trim()) return undefined
@@ -213,6 +216,8 @@ export async function chooseModel(ctx: Context, kind: AipddModelKind, explicit: 
   try {
     models = await listModels(ctx, signal)
   } catch (error) {
+    // 授权与额度这类原因自带操作指引，直接透传，别再补一句「显式传 model」把人带偏。
+    if (error instanceof AipddGuidanceError) throw error
     throw new Error(`无法读取 AIPDD 模型目录来自动选择模型，请显式传 model。${error instanceof Error ? ` ${error.message}` : ''}`)
   }
   const aliases = KIND_ALIASES[kind]

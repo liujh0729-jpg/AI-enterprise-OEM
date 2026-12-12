@@ -63,6 +63,7 @@ function triggers(claim: CommandClaim): InputTriggerController {
     adjudicate: () => Promise.resolve(undefined),
     resolveClaim: () => Promise.resolve(claim),
     openReference: () => false,
+    toggleMenu: () => {},
     toggleSource: () => {},
   }
 }

@@ -9,6 +9,12 @@ import { http } from "./http";
 export type EntitlementPlan =
   NonNullable<EndpointResponse<"Plan_plans">["data"]>[number];
 export type OrgEntitlement = NonNullable<EndpointResponse<"Plan_orgPlan">["data"]>;
+export type SubscriptionOrder =
+  NonNullable<EndpointResponse<"Plan_createOrder">["data"]>;
+export type SubscriptionQuote =
+  NonNullable<EndpointResponse<"Plan_quote">["data"]>;
+export type MySubscriptionPeriod =
+  NonNullable<EndpointResponse<"Plan_myPeriods">["data"]>[number];
 export type AppointmentEvent =
   NonNullable<EndpointResponse<"Apt_events">["data"]>[number];
 export type AppointmentSlot =
@@ -80,6 +86,14 @@ export const gapsApi = {
   orgPlan: endpoint(endpoints.Plan_orgPlan),
   assignEntitlement: endpoint(endpoints.Plan_assign),
   consumeEntitlement: endpoint(endpoints.Plan_consume),
+
+  // 账号套餐订阅（月/年 + 席位包）
+  quoteSubscription: endpoint(endpoints.Plan_quote),
+  createSubscriptionOrder: endpoint(endpoints.Plan_createOrder),
+  mySubscriptionOrders: endpoint(endpoints.Plan_myOrders),
+  querySubscriptionOrder: endpoint(endpoints.Plan_queryOrder),
+  mySubscriptionPeriods: endpoint(endpoints.Plan_myPeriods),
+  bindSubscriptionSeat: endpoint(endpoints.Plan_bindSeat),
 
   // B1#7 预约 / 忙闲
   appointmentEvents: endpoint(endpoints.Apt_events),

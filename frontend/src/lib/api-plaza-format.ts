@@ -44,6 +44,7 @@ export const AP_PLATFORM_COLOR: Record<ApPlatform, string> = {
   xhs: "red",
   dy: "geekblue",
   wx: "green",
+  google: "gold",
 };
 
 export const AP_OPERATION_COLOR: Record<ApOperation, string> = {

@@ -231,11 +231,18 @@ export function createRemoteServer(config: Config) {
   const server = createServer({ requestTimeout: 20000, headersTimeout: 10000 }, (req, res) => {
     void route(req, res).catch(error => {
       if (res.headersSent || res.destroyed) return
-      const e = error instanceof ApiError ? error : new ApiError('INTERNAL_ERROR', 500)
+      // 请求体校验失败是客户端问题：按 422 回，不要落成 INTERNAL_ERROR 500。
+      const e = error instanceof ApiError
+        ? error
+        : error instanceof z.ZodError
+          ? new ApiError('INVALID_MESSAGE', 422)
+          : new ApiError('INTERNAL_ERROR', 500)
       logger.warn('http_error', {
         code: e.code,
         status: e.status,
         errorName: (error as any)?.name,
+        method: req.method,
+        path: (req.url ?? '').split('?')[0],
         ...((error as any)?.issues ? { issues: (error as any).issues.map((i: any) => ({ path: i.path, code: i.code })) } : {}),
       })
       json(res, e.status, { error: { code: e.code, message: e.code, requestId: randomUUID(), retryable: e.status === 429 || e.status >= 500 } })

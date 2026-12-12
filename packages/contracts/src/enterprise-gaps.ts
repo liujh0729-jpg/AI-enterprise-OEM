@@ -36,6 +36,23 @@ export const entitlementQuotaSchema = z.object({
 });
 export type EntitlementQuota = z.infer<typeof entitlementQuotaSchema>;
 
+export const PLAN_BILLING_CYCLES = ["MONTH", "YEAR"] as const;
+export const PLAN_BILLING_CYCLE_LABELS: Record<string, string> = {
+  MONTH: "按月",
+  YEAR: "按年",
+};
+export const PLAN_REWARD_KINDS = ["FIXED", "PERCENT"] as const;
+export const PLAN_REWARD_KIND_LABELS: Record<string, string> = {
+  FIXED: "固定积分",
+  PERCENT: "按实付积分百分比",
+};
+
+/** 多席折扣阶梯：买够 minSeats 个席位即按 discountPercent 打折，取满足条件的最高档。 */
+export const planSeatTierSchema = z.object({
+  minSeats: z.number().int().min(1).max(10000),
+  discountPercent: z.number().int().min(0).max(100),
+});
+
 export const entitlementPlanSchema = z.object({
   id: z.number(),
   code: z.string(),
@@ -44,6 +61,17 @@ export const entitlementPlanSchema = z.object({
   audienceLabel: z.string(),
   description: z.string(),
   priceMonthly: z.number(),
+  priceYearly: z.number(),
+  yearlyDiscountPercent: z.number().int(),
+  billingCycles: z.array(z.enum(PLAN_BILLING_CYCLES)),
+  seatEnabled: z.boolean(),
+  minSeats: z.number().int(),
+  maxSeats: z.number().int(),
+  seatTiers: z.array(planSeatTierSchema),
+  userRewardKind: z.enum(PLAN_REWARD_KINDS),
+  userRewardValue: z.number(),
+  agentRewardKind: z.enum(PLAN_REWARD_KINDS),
+  agentRewardValue: z.number(),
   status: z.string(),
   quotas: z.array(entitlementQuotaSchema),
   updatedAt: z.string(),
@@ -57,6 +85,17 @@ export const saveEntitlementPlanBodySchema = z.object({
   audience: z.enum(ENTITLEMENT_AUDIENCES).default("ENTERPRISE"),
   description: z.string().max(500).default(""),
   priceMonthly: z.number().min(0).default(0),
+  priceYearly: z.number().min(0).default(0),
+  yearlyDiscountPercent: z.number().int().min(0).max(100).default(0),
+  billingCycles: z.array(z.enum(PLAN_BILLING_CYCLES)).min(1).default(["MONTH"]),
+  seatEnabled: z.boolean().default(false),
+  minSeats: z.number().int().min(1).max(10000).default(1),
+  maxSeats: z.number().int().min(1).max(10000).default(100),
+  seatTiers: z.array(planSeatTierSchema).max(12).default([]),
+  userRewardKind: z.enum(PLAN_REWARD_KINDS).default("FIXED"),
+  userRewardValue: z.number().min(0).default(0),
+  agentRewardKind: z.enum(PLAN_REWARD_KINDS).default("PERCENT"),
+  agentRewardValue: z.number().min(0).default(0),
   status: z.enum(["ACTIVE", "ARCHIVED"]).default("ACTIVE"),
   quotas: z
     .array(
@@ -95,6 +134,232 @@ export const assignEntitlementBodySchema = z.object({
   orgUserId: z.string().trim().max(64).default(""),
   planCode: z.string().trim().min(1).max(32),
   expiresAt: z.string().max(32).default(""),
+});
+
+// ---------------------------------------------------------------------------
+// 账号套餐订阅（月/年 + 席位包）
+// ---------------------------------------------------------------------------
+
+export const SUBSCRIPTION_PAY_METHODS = ["POINTS", "WECHAT", "STRIPE"] as const;
+export const SUBSCRIPTION_PAY_METHOD_LABELS: Record<string, string> = {
+  POINTS: "积分钱包",
+  WECHAT: "微信支付",
+  STRIPE: "Stripe",
+};
+export const SUBSCRIPTION_STATUSES = [
+  "CREATED",
+  "PAID",
+  "ACTIVATED",
+  "CLOSED",
+  "REFUNDED",
+] as const;
+export const SUBSCRIPTION_STATUS_LABELS: Record<string, string> = {
+  CREATED: "待支付",
+  PAID: "已支付",
+  ACTIVATED: "已开通",
+  CLOSED: "已关闭",
+  REFUNDED: "已退款",
+};
+export const SUBSCRIPTION_PERIOD_STATUSES = [
+  "ACTIVE",
+  "GRACE",
+  "EXPIRED",
+] as const;
+export const SUBSCRIPTION_PERIOD_STATUS_LABELS: Record<string, string> = {
+  ACTIVE: "生效中",
+  GRACE: "宽限期（只读）",
+  EXPIRED: "已到期",
+};
+
+export const subscriptionSeatSchema = z.object({
+  id: z.number(),
+  seatNo: z.number().int(),
+  planCode: z.string(),
+  memberUserId: z.string(),
+  memberUsername: z.string(),
+  status: z.enum(["OPEN", "BOUND", "REVOKED"]),
+  boundAt: z.string(),
+  expiresAt: z.string(),
+});
+export type SubscriptionSeat = z.infer<typeof subscriptionSeatSchema>;
+
+export const subscriptionOrderSchema = z.object({
+  id: z.number(),
+  orderNo: z.string(),
+  userId: z.string(),
+  planCode: z.string(),
+  planName: z.string(),
+  cycle: z.enum(PLAN_BILLING_CYCLES),
+  seats: z.number().int(),
+  unitPriceCents: z.number().int(),
+  discountPercent: z.number().int(),
+  totalCents: z.number().int(),
+  currency: z.string(),
+  payMethod: z.enum(SUBSCRIPTION_PAY_METHODS),
+  pointsAmount: z.number(),
+  channel: z.string(),
+  agentUserId: z.string(),
+  status: z.enum(SUBSCRIPTION_STATUSES),
+  periodStart: z.string(),
+  periodEnd: z.string(),
+  paidAt: z.string(),
+  activatedAt: z.string(),
+  remark: z.string(),
+  createdAt: z.string(),
+  seatsDetail: z.array(subscriptionSeatSchema),
+});
+export type SubscriptionOrder = z.infer<typeof subscriptionOrderSchema>;
+
+/** 下单试算：给前端实时显示单价 × 席位 × 折扣。 */
+export const quoteSubscriptionBodySchema = z.object({
+  planCode: z.string().trim().min(1).max(32),
+  cycle: z.enum(PLAN_BILLING_CYCLES),
+  seats: z.number().int().min(1).max(10000).default(1),
+});
+export const subscriptionQuoteSchema = z.object({
+  planCode: z.string(),
+  planName: z.string(),
+  cycle: z.enum(PLAN_BILLING_CYCLES),
+  seats: z.number().int(),
+  unitPriceCents: z.number().int(),
+  discountPercent: z.number().int(),
+  totalCents: z.number().int(),
+  currency: z.string(),
+  /** 按当前汇率折算的积分价（积分钱包支付时展示） */
+  pointsAmount: z.number(),
+});
+export type SubscriptionQuote = z.infer<typeof subscriptionQuoteSchema>;
+
+/** 现金支付下单回执：微信返回扫码 / H5 链接；积分钱包支付时为空。 */
+export const subscriptionCashPaySchema = z.object({
+  channel: z.enum(["WECHAT"]),
+  codeUrl: z.string(),
+  h5Url: z.string(),
+});
+
+export const createSubscriptionOrderBodySchema = z.object({
+  planCode: z.string().trim().min(1).max(32),
+  cycle: z.enum(PLAN_BILLING_CYCLES),
+  seats: z.number().int().min(1).max(10000).default(1),
+  payMethod: z.enum(SUBSCRIPTION_PAY_METHODS).default("POINTS"),
+});
+
+/** 席位绑定：把订单里的一个席位绑到一个独立账号（独立登录、独立数据；不绑子账号）。 */
+export const bindSubscriptionSeatBodySchema = z.object({
+  orderId: z.number().int().positive(),
+  seatNo: z.number().int().positive(),
+  memberUserId: z.string().trim().min(1).max(64),
+});
+
+export const mySubscriptionPeriodSchema = z.object({
+  id: z.number(),
+  planCode: z.string(),
+  planName: z.string(),
+  cycle: z.enum(PLAN_BILLING_CYCLES),
+  startAt: z.string(),
+  endAt: z.string(),
+  graceEndAt: z.string(),
+  status: z.enum(SUBSCRIPTION_PERIOD_STATUSES),
+  /** 宽限期剩余天数（非宽限期为 0） */
+  graceDaysLeft: z.number().int(),
+});
+export type MySubscriptionPeriod = z.infer<typeof mySubscriptionPeriodSchema>;
+
+// ---------------------------------------------------------------------------
+// 平台代理商
+// ---------------------------------------------------------------------------
+
+export const AGENT_STATUSES = ["ACTIVE", "SUSPENDED"] as const;
+export const AGENT_STATUS_LABELS: Record<string, string> = {
+  ACTIVE: "正常",
+  SUSPENDED: "已暂停",
+};
+export const AGENT_RELATIONS = ["REGISTERED", "AUTHORIZED"] as const;
+export const AGENT_RELATION_LABELS: Record<string, string> = {
+  REGISTERED: "代理商注册",
+  AUTHORIZED: "管理员授权",
+};
+
+/** 代理商档案（平台后台维护 + 代理商本人查看）。 */
+export const agentProfileSchema = z.object({
+  id: z.number(),
+  userId: z.string(),
+  agentNo: z.string(),
+  username: z.string(),
+  orgName: z.string(),
+  province: z.string(),
+  city: z.string(),
+  serviceRegions: z.array(z.object({ province: z.string(), city: z.string() })),
+  commissionPercent: z.number(),
+  openBonusPoints: z.number(),
+  status: z.enum(AGENT_STATUSES),
+  remark: z.string(),
+  enterpriseCount: z.number().int(),
+  createdAt: z.string(),
+});
+export type AgentProfile = z.infer<typeof agentProfileSchema>;
+
+export const saveAgentProfileBodySchema = z.object({
+  userId: z.string().trim().min(1).max(64),
+  province: z.string().max(48).default(""),
+  city: z.string().max(48).default(""),
+  serviceRegions: z
+    .array(z.object({ province: z.string().max(48), city: z.string().max(48) }))
+    .max(200)
+    .default([]),
+  /** -1＝跟随全局配置 */
+  commissionPercent: z.number().min(-1).max(100).default(-1),
+  openBonusPoints: z.number().min(-1).default(-1),
+  status: z.enum(AGENT_STATUSES).default("ACTIVE"),
+  remark: z.string().max(300).default(""),
+});
+
+/** 代理商关联的企业（含切换许可状态）。 */
+export const agentEnterpriseLinkSchema = z.object({
+  id: z.number(),
+  agentUserId: z.string(),
+  enterpriseUserId: z.string(),
+  enterpriseUsername: z.string(),
+  enterpriseName: z.string(),
+  relation: z.enum(AGENT_RELATIONS),
+  switchAllowed: z.boolean(),
+  status: z.string(),
+  switchDisabledBy: z.string(),
+  switchDisabledAt: z.string(),
+  createdAt: z.string(),
+});
+export type AgentEnterpriseLink = z.infer<typeof agentEnterpriseLinkSchema>;
+
+/** 代理商注册企业管理员：建号 + 企业档案 + 关联（relation=REGISTERED），invitedBy=代理商。 */
+export const agentProvisionBodySchema = z.object({
+  username: z.string().trim().min(3).max(32),
+  email: z.string().trim().email().optional().or(z.literal("")),
+  phone: z.string().trim().max(32).optional().or(z.literal("")),
+  password: z.string().min(6).max(64),
+  enterpriseName: z.string().trim().min(1).max(200),
+  uscc: z.string().trim().min(1).max(32),
+  subjectType: z.enum(["COMPANY", "INDIVIDUAL", "PERSONAL"]).default("COMPANY"),
+  province: z.string().max(48).default(""),
+  city: z.string().max(48).default(""),
+  industry: z.string().max(100).default(""),
+});
+
+/** 代理商切换进入某企业管理员账号：返回新会话（代理身份 + 目标账号）。 */
+export const agentSwitchBodySchema = z.object({
+  enterpriseUserId: z.string().trim().min(1).max(64),
+});
+export const agentSwitchResultSchema = z.object({
+  switched: z.boolean(),
+  targetUserId: z.string(),
+  targetUsername: z.string(),
+  expiresAt: z.string(),
+});
+export type AgentSwitchResult = z.infer<typeof agentSwitchResultSchema>;
+
+/** 管理员控制某代理商对本账号的切换许可。 */
+export const setAgentSwitchBodySchema = z.object({
+  agentUserId: z.string().trim().min(1).max(64),
+  allowed: z.boolean(),
 });
 
 export const consumeEntitlementBodySchema = z.object({
@@ -1213,6 +1478,142 @@ export const enterpriseGapEndpoints = {
     response: envelope(
       z.object({ allowed: z.boolean(), used: z.number(), limit: z.number() }),
     ),
+  },
+
+  // 账号套餐订阅：月/年 + 席位包
+  Plan_quote: {
+    method: "post" as const,
+    path: "/enterprise/subscriptions/quote",
+    params: z.object({}),
+    query: emptyQuery,
+    body: quoteSubscriptionBodySchema,
+    response: envelope(subscriptionQuoteSchema),
+  },
+  Plan_createOrder: {
+    method: "post" as const,
+    path: "/enterprise/subscriptions/orders",
+    params: z.object({}),
+    query: emptyQuery,
+    body: createSubscriptionOrderBodySchema,
+    response: envelope(
+      subscriptionOrderSchema.extend({
+        pay: subscriptionCashPaySchema.optional(),
+      }),
+    ),
+  },
+  Plan_myOrders: {
+    method: "get" as const,
+    path: "/enterprise/subscriptions/orders",
+    params: z.object({}),
+    query: emptyQuery,
+    body: z.undefined(),
+    response: envelope(z.array(subscriptionOrderSchema)),
+  },
+  Plan_queryOrder: {
+    method: "post" as const,
+    path: "/enterprise/subscriptions/orders/query",
+    params: z.object({}),
+    query: emptyQuery,
+    body: z.object({ orderNo: z.string().trim().min(1).max(32) }),
+    response: envelope(subscriptionOrderSchema),
+  },
+  Plan_myPeriods: {
+    method: "get" as const,
+    path: "/enterprise/subscriptions/periods",
+    params: z.object({}),
+    query: emptyQuery,
+    body: z.undefined(),
+    response: envelope(z.array(mySubscriptionPeriodSchema)),
+  },
+  Plan_bindSeat: {
+    method: "post" as const,
+    path: "/enterprise/subscriptions/seats/bind",
+    params: z.object({}),
+    query: emptyQuery,
+    body: bindSubscriptionSeatBodySchema,
+    response: envelope(subscriptionOrderSchema),
+  },
+
+  // 平台代理商
+  Agent_directory: {
+    method: "get" as const,
+    path: "/enterprise/agents/directory",
+    params: z.object({}),
+    query: z.object({ province: z.string().optional(), city: z.string().optional(), keyword: z.string().optional() }),
+    body: z.undefined(),
+    response: envelope(z.array(agentProfileSchema)),
+  },
+  Agent_myProfile: {
+    method: "get" as const,
+    path: "/enterprise/agents/me",
+    params: z.object({}),
+    query: emptyQuery,
+    body: z.undefined(),
+    response: envelope(agentProfileSchema.nullable()),
+  },
+  Agent_myEnterprises: {
+    method: "get" as const,
+    path: "/enterprise/agents/enterprises",
+    params: z.object({}),
+    query: emptyQuery,
+    body: z.undefined(),
+    response: envelope(z.array(agentEnterpriseLinkSchema)),
+  },
+  Agent_linksForMe: {
+    method: "get" as const,
+    path: "/enterprise/agents/my-links",
+    params: z.object({}),
+    query: emptyQuery,
+    body: z.undefined(),
+    response: envelope(z.array(agentEnterpriseLinkSchema)),
+  },
+  Agent_provision: {
+    method: "post" as const,
+    path: "/enterprise/agents/provision",
+    params: z.object({}),
+    query: emptyQuery,
+    body: agentProvisionBodySchema,
+    response: envelope(agentEnterpriseLinkSchema),
+  },
+  Agent_switch: {
+    method: "post" as const,
+    path: "/enterprise/agents/switch",
+    params: z.object({}),
+    query: emptyQuery,
+    body: agentSwitchBodySchema,
+    response: envelope(agentSwitchResultSchema),
+  },
+  Agent_leave: {
+    method: "post" as const,
+    path: "/enterprise/agents/leave",
+    params: z.object({}),
+    query: emptyQuery,
+    body: z.object({}),
+    response: envelope(z.object({ left: z.boolean() })),
+  },
+  Agent_setSwitch: {
+    method: "post" as const,
+    path: "/enterprise/agents/switch-permission",
+    params: z.object({}),
+    query: emptyQuery,
+    body: setAgentSwitchBodySchema,
+    response: envelope(agentEnterpriseLinkSchema),
+  },
+  Agent_adminList: {
+    method: "get" as const,
+    path: "/enterprise/agents/admin/list",
+    params: z.object({}),
+    query: z.object({ province: z.string().optional(), city: z.string().optional(), keyword: z.string().optional() }),
+    body: z.undefined(),
+    response: envelope(z.array(agentProfileSchema)),
+  },
+  Agent_adminSave: {
+    method: "post" as const,
+    path: "/enterprise/agents/admin/save",
+    params: z.object({}),
+    query: emptyQuery,
+    body: saveAgentProfileBodySchema,
+    response: envelope(agentProfileSchema),
   },
 
   // B1#7 预约 / 忙闲

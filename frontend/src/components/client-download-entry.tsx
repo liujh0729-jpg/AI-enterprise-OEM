@@ -1,51 +1,52 @@
 "use client";
 
-import { DesktopOutlined, MobileOutlined } from "@ant-design/icons";
+import { ChromeOutlined, DesktopOutlined, MobileOutlined } from "@ant-design/icons";
 import { Button, Tooltip } from "antd";
-import { useSiteBrand } from "@/lib/site-brand";
+import { useRouter } from "next/navigation";
 import { useI18n } from "@/lib/i18n/i18n";
 
 /**
- * 顶栏下载入口：手机端（AWBot）与 PC 端（AWBotDSH）各一个图标，管理员配了地址才出现，点击新窗口打开。
- * 地址由「站点设置 → 手机端下载地址 / PC 端下载地址」维护，未配置的那一项不渲染。
+ * 顶栏下载入口：手机端（AWBot）、PC 端（AWBotDSH）与 Chrome 插件各一个图标，点击进入站内下载页。
+ * 下载页里的实际下载地址由「站点设置 → 桌面端 / 手机端 / Chrome 插件下载地址」维护，未配置时下载页提示暂未提供。
  */
 export function ClientDownloadEntries() {
   const { t } = useI18n();
-  const { mobileDownloadUrl, pcDownloadUrl } = useSiteBrand();
+  const router = useRouter();
   const entries = [
     {
       key: "download-mobile",
       label: t("下载 AWBot 手机端"),
-      url: (mobileDownloadUrl || "").trim(),
+      href: "/downloads/mobile",
       icon: <MobileOutlined />,
     },
     {
       key: "download-pc",
       label: t("下载 AWBotDSH PC 端"),
-      url: (pcDownloadUrl || "").trim(),
+      href: "/downloads/desktop",
       icon: <DesktopOutlined />,
+    },
+    {
+      key: "download-chrome",
+      label: t("下载 Chrome 插件"),
+      href: "/downloads/chrome",
+      icon: <ChromeOutlined />,
     },
   ];
 
   return (
     <>
-      {entries
-        .filter((entry) => entry.url)
-        .map((entry) => (
-          <Tooltip title={entry.label} key={entry.key}>
-            <Button
-              type="text"
-              size="small"
-              icon={entry.icon}
-              style={{ opacity: 0.65 }}
-              aria-label={entry.label}
-              onClick={() =>
-                // 管理员填的是下载页或安装包地址：一律新窗口打开，避免把本站页面顶掉。
-                window.open(entry.url, "_blank", "noopener,noreferrer")
-              }
-            />
-          </Tooltip>
-        ))}
+      {entries.map((entry) => (
+        <Tooltip title={entry.label} key={entry.key}>
+          <Button
+            type="text"
+            size="small"
+            icon={entry.icon}
+            style={{ opacity: 0.65 }}
+            aria-label={entry.label}
+            onClick={() => router.push(entry.href)}
+          />
+        </Tooltip>
+      ))}
     </>
   );
 }

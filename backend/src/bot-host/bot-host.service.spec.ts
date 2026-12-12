@@ -2,6 +2,7 @@ import {
   BOT_COMMAND_DEFAULT_TIMEOUT_SEC,
   BOT_HEARTBEAT_BATCH,
   BOT_PENDING_QUEUE_LIMIT,
+  botHostViewSchema,
 } from '@enterprise/contracts';
 import { CurrentUser } from '../auth/current-user';
 import { ErrorCode } from '../common/error-code';
@@ -494,6 +495,69 @@ describe('BotHostService', () => {
     ).toBe(true);
   });
 
+  it('心跳只收契约里的传输方式：合法的落库，其余当没上报', async () => {
+    // 用主机副本：心跳会改写 caps，别把注入的坏值留在共用的 hostRow 上影响后面的用例。
+    const { service, workbuddyHost } = setup({
+      hosts: [{ ...hostRow, caps: { agent: { state: 'READY' } } }],
+    });
+
+    await service.heartbeat(
+      hostPrincipal,
+      { caps: { transport: 'p2p' } },
+      '10.0.0.8',
+    );
+    expect(workbuddyHost.rows[0]['caps']).toMatchObject({ transport: 'p2p' });
+
+    // 拼错的枚举、别的类型都当没上报：坏值不跟着 caps 快照写回去。
+    await service.heartbeat(
+      hostPrincipal,
+      { caps: { transport: 'satellite', battery: 42 } },
+      '10.0.0.8',
+    );
+    expect(workbuddyHost.rows[0]['caps']).toEqual({ battery: 42 });
+  });
+
+  it('设备页读上报的传输方式：桌面与手机同口径，老行与非法值都是 null', async () => {
+    const { service } = setup({
+      hosts: [
+        hostRow,
+        { ...hostRow, id: 2, name: '笔记本', caps: { transport: 'relay' } },
+        {
+          ...hostRow,
+          id: 3,
+          name: '旧客户端',
+          caps: { agent: { state: 'READY' } },
+        },
+        { ...hostRow, id: 4, name: '脏数据', caps: { transport: 'lan+' } },
+        {
+          ...hostRow,
+          id: 5,
+          name: 'AWBot 手机',
+          clientKind: 'AWBOT',
+          caps: { transport: 'turn' },
+        },
+      ],
+    });
+
+    const desktops = await service.list(user);
+    const transportById = new Map(
+      desktops.list.map((row) => [row.id, row.transport]),
+    );
+    expect(transportById.get(1)).toBeNull();
+    expect(transportById.get(2)).toBe('relay');
+    expect(transportById.get(3)).toBeNull();
+    expect(transportById.get(4)).toBeNull();
+
+    const awbots = await service.list(user, 'AWBOT');
+    expect(awbots.list[0].transport).toBe('turn');
+
+    // 没上报过 transport 的老行也要能过契约（页面按「未知」显示），不因缺字段报错。
+    const older = desktops.list.find((row) => row.id === 3);
+    expect(older).toBeDefined();
+    const withoutTransport = { ...older, transport: undefined };
+    expect(botHostViewSchema.parse(withoutTransport).transport).toBeUndefined();
+  });
+
   it('本机模型状态不设闸：客户端没上报、没配模型都照常入队', async () => {
     // 模型、技能、数字分身都归客户端本地，平台不看不拦；跑不起来由客户端回执失败。
     const absent = setup({
@@ -792,6 +856,87 @@ describe('BotHostService', () => {
     ).rejects.toMatchObject({ errorCode: ErrorCode.BAD_REQUEST });
   });
 
+  it('D1 代注册：主机签的挂账号票据能被既有扫码兑换接受，手机落在同账号下', async () => {
+    const { service, workbuddyHost, workbuddyHostPairCode } = setup({
+      hosts: [hostRow],
+    });
+
+    const mintedAt = Date.now();
+    const claim = await service.proxyClaimPhone(hostPrincipal, {
+      hostPeerId: 'peer-abc',
+      peerName: '小明的手机',
+      platform: 'android',
+    });
+    // 与站内/桌面扫码配对同一台机器：QR 前缀码，公开兑换接口才认。
+    expect(claim.claimCode).toMatch(/^QR[A-Z2-9]{10}$/);
+    const ttl = new Date(claim.expiresAt).getTime() - mintedAt;
+    expect(ttl).toBeGreaterThan(0);
+    expect(ttl).toBeLessThanOrEqual(5 * 60_000);
+    expect(workbuddyHostPairCode.rows[0]).toMatchObject({
+      code: claim.claimCode,
+      clientKind: 'AWBOT',
+      userId: 'u1',
+      deviceInfo: {
+        name: '小明的手机',
+        proxyOfHostId: 1,
+        hostPeerId: 'peer-abc',
+        proxyPlatform: 'android',
+      },
+    });
+
+    // 兑换侧一行没改：手机拿 claimCode 走既有 /pair/qr 就能挂到主机同账号下。
+    const redeemed = await service.redeemPairQr({ code: claim.claimCode });
+    expect(redeemed).toMatchObject({ paired: true, hostName: '小明的手机' });
+    expect(redeemed.token.startsWith('awb_')).toBe(true);
+    expect(
+      workbuddyHost.rows.find((row) => row.id === redeemed.hostId),
+    ).toMatchObject({
+      userId: 'u1',
+      clientKind: 'AWBOT',
+      name: '小明的手机',
+    });
+    expect(workbuddyHostPairCode.rows[0].usedAt).toBeTruthy();
+
+    // 一次性：同一张票据兑第二台手机直接 CONFLICT。
+    await expect(
+      service.redeemPairQr({ code: claim.claimCode }),
+    ).rejects.toMatchObject({ errorCode: ErrorCode.CONFLICT });
+
+    // 5 分钟一过就作废，必须重新走配对确认。
+    const second = await service.proxyClaimPhone(hostPrincipal, {
+      peerName: '备用机',
+    });
+    expect(workbuddyHostPairCode.rows[1].deviceInfo).toEqual({
+      name: '备用机',
+      proxyOfHostId: 1,
+    });
+    workbuddyHostPairCode.rows[1].expiresAt = new Date(Date.now() - 1_000);
+    await expect(
+      service.redeemPairQr({ code: second.claimCode }),
+    ).rejects.toMatchObject({ errorCode: ErrorCode.BAD_REQUEST });
+  });
+
+  it('同名手机不互相顶掉：第二台照样配对成功，台账两条、按 hostId 各自独立', async () => {
+    const { service, workbuddyHost } = setup({ hosts: [hostRow] });
+    // 手机自报的名字会重复：安卓机 Platform.localHostname 是 localhost，客户端统一报「AWBot · Android 手机」。
+    const first = await service.proxyClaimPhone(hostPrincipal, {
+      peerName: 'AWBot · Android 手机',
+    });
+    const a = await service.redeemPairQr({ code: first.claimCode });
+    const second = await service.proxyClaimPhone(hostPrincipal, {
+      peerName: 'AWBot · Android 手机',
+    });
+    const b = await service.redeemPairQr({ code: second.claimCode });
+
+    expect(a.hostName).toBe('AWBot · Android 手机');
+    expect(b.hostName).toBe('AWBot · Android 手机 · 2');
+    expect(b.hostId).not.toBe(a.hostId);
+    expect(a.token).not.toBe(b.token);
+    expect(
+      workbuddyHost.rows.filter((row) => row.clientKind === 'AWBOT'),
+    ).toHaveLength(2);
+  });
+
   it('平台下发的指令能经心跳交给手机，并接收进度与结果', async () => {
     const { service } = setup({ hosts: [] });
     const created = await service.createPairQr(user, {
@@ -841,7 +986,7 @@ describe('BotHostService', () => {
       after.commands.find(
         (row) => row.commandCode === sent.command.commandCode,
       ),
-    ).toMatchObject({ status: 'DONE', resultText: '做完了' });
+    ).toMatchObject({ status: 'DONE', resultText: '做完了', progressText: '做到一半' });
   });
 
   it('模型设置来源：客户端同步的覆盖项可见，清掉后回到跟随平台默认文本模型', async () => {

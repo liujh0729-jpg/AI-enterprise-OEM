@@ -312,7 +312,7 @@ export function AiAgentsPanel({ groups }: { groups: GroupOption[] }) {
     <>
       <Panel
         title="AI 客服"
-        titleExtra="与真人坐席并列的一类员工：自带人设、模型、知识库范围与转人工口径。"
+        titleExtra="与真人坐席并列的一类员工：自带人设、模型、知识库范围与转人工口径。防中转保护继承账号级设置，员工不单独覆盖。"
         extra={
           <Space>
             <Button onClick={() => void load()}>刷新</Button>

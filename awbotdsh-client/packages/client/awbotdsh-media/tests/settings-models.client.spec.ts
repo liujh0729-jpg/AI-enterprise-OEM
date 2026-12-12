@@ -45,6 +45,7 @@ interface SettingsState {
   hostTheme: string
   mediaModels?: unknown
   mediaModelsAt?: number
+  settingsSection?: string
 }
 
 /** The subset of the panel runtime this spec drives. */
@@ -154,11 +155,12 @@ describe('音视频设置的模型选择', () => {
     const root = rootOf(dp.renderSettings())
     expect((root.querySelector('#set-image-model') as HTMLSelectElement).tagName).toBe('SELECT')
     expect(valuesOf(root.querySelector('#set-image-model') as HTMLSelectElement)[0]).toBe('')
-    expect(root.textContent).toContain('模型目录来自媒体网关')
+    expect(root.textContent).toContain('模型目录来自「设置 → 模型」')
   })
 
   it('成片增强的 MediaKit Key 在设置页独立管理', () => {
     const dp = boot({ mediaModels: CATALOG, mediakit: { configured: true, masked: 'volc****5678', source: '本机凭据库' } })
+    dp.state.settingsSection = 'mediakit'
     const root = rootOf(dp.renderSettings())
     const input = root.querySelector('#set-mediakit-key') as HTMLInputElement
     expect(input).not.toBeNull()
@@ -170,10 +172,30 @@ describe('音视频设置的模型选择', () => {
 
   it('未配置 MediaKit 时不显示清除按钮，并给出独立配置说明', () => {
     const dp = boot({ mediaModels: CATALOG })
+    dp.state.settingsSection = 'mediakit'
     const root = rootOf(dp.renderSettings())
     expect(root.querySelector('[data-act="clear-mediakit"]')).toBeNull()
     expect(root.textContent).toContain('火山 MediaKit')
     expect(root.textContent).toContain('未配置')
+  })
+
+  it('左侧目录切换卡片，右侧只渲染当前卡片的设置', () => {
+    const dp = boot({ mediaModels: CATALOG })
+    const root = rootOf(dp.renderSettings())
+    expect(root.querySelectorAll('.settings-nav button').length).toBe(6)
+    expect(root.querySelectorAll('.settings-body > .panel').length).toBe(1)
+    expect(root.querySelector('#set-appearance')).not.toBeNull()
+    expect(root.querySelector('#set-mediakit-key')).toBeNull()
+
+    dp.state.settingsSection = 'tos'
+    const tos = rootOf(dp.renderSettings())
+    expect(tos.querySelector('#set-tos-bucket')).not.toBeNull()
+    expect(tos.querySelector('#set-appearance')).toBeNull()
+
+    dp.state.settingsSection = 'gateway'
+    const gateway = rootOf(dp.renderSettings())
+    expect(gateway.querySelector('.settings-note')?.textContent).toBe('该功能无需设置')
+    expect(gateway.querySelector('.settings-body .panel')).not.toBeNull()
   })
 
   it('外观主题由插件设置三态控制，跟随客户端时取宿主主题', () => {

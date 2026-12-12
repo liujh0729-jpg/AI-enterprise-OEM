@@ -5,8 +5,11 @@ import path from 'node:path'
 import { DeviceTokenVault } from './vault.js'
 import { ipv6GateFailure, type SmallWorldIpv6Gate } from './ipv6-gate.js'
 import { createPetAdapter } from './pet-adapter.js'
-import { createMailWiring, startMailTimer, type MailWiring } from './mail-wiring.js'
-import * as p2pCore from '@deepseek-ai/dsh-p2p-core'
+import { TaskBridge, type TaskHost } from './task-bridge.js'
+import { TaskBridgeFileStore } from './task-bridge-store.js'
+
+import { SupplyService } from './supply/service.js'
+import { dispatchSupplyAction } from './supply/routes.js'
 
 export interface SmallWorldRuntime {
   init(): Promise<SmallWorldRuntime>
@@ -20,13 +23,12 @@ export interface SmallWorldRuntime {
   restore(filename: string, password: string, confirmation: string): Promise<unknown>
   network(): Promise<unknown>
   listChats(input: Record<string, unknown>): unknown
-  drive(action: string, input?: Record<string, unknown>): unknown
+  listPendingComments(): unknown
   social(action: string, input?: Record<string, unknown>): Promise<unknown>
   themes(): unknown
   setTheme(id: string): unknown
   importTheme(content: string): unknown
   themeTemplate(): unknown
-  mailbox(action: string, input?: Record<string, unknown>): Promise<unknown>
   startLive(options?: Record<string, unknown>): Promise<unknown>
   stopLive(sessionId?: string): Promise<unknown>
   liveAccess(): Promise<{ token: string; port: number }>
@@ -73,7 +75,6 @@ export interface SmallWorldHome {
   contents: SmallWorldContent[]
   gallery: SmallWorldContent[]
   files: SmallWorldFile[]
-  driveTotal: number
   channels: SmallWorldChannel[]
   chats: SmallWorldChatThread[]
   live: { active?: boolean; mode?: string | null; supported?: boolean; message?: string }
@@ -83,7 +84,7 @@ type RuntimeStore = {
   setting(key: string, fallback?: string): string | null
   setSetting(key: string, value: string): void
   list(kind: string): SmallWorldContent[]
-  db: { prepare(sql: string): { all(): unknown[]; get(): unknown } }
+  db: { prepare(sql: string): { all(...params: unknown[]): unknown[]; get(...params: unknown[]): unknown } }
 }
 
 type NetworkReport = {
@@ -127,20 +128,12 @@ async function openRuntime(runtime: SmallWorldRuntime): Promise<unknown> {
 async function readHome(runtime: SmallWorldRuntime): Promise<SmallWorldHome> {
   const target = runtime as RuntimeWithStore
   const chats = await runtime.listChats({}) as { threads?: SmallWorldChatThread[] }
-  let driveTotal = 0
-  try {
-    const row = target.store.db.prepare('SELECT COUNT(*) AS count FROM drive_items WHERE trashed_at IS NULL').get() as { count?: number } | undefined
-    driveTotal = row?.count ?? 0
-  } catch {
-    driveTotal = 0
-  }
   return {
     name: target.store.setting('name', '小世界') || '小世界',
     visibility: target.store.setting('visibility', 'PUBLIC') || 'PUBLIC',
     contents: [...target.store.list('blog'), ...target.store.list('page')],
     gallery: [...target.store.list('gallery'), ...target.store.list('video')],
     files: target.store.db.prepare('SELECT id,size,mime,created_at FROM files ORDER BY created_at DESC').all() as SmallWorldFile[],
-    driveTotal,
     channels: target.store.db.prepare('SELECT id,name,icon,custom FROM channels ORDER BY position').all() as SmallWorldChannel[],
     chats: chats.threads || [],
     live: target.live?.status || target.room?.status || { active: false, supported: false },
@@ -151,8 +144,8 @@ export class SmallWorldSession {
   readonly runtime: Promise<SmallWorldRuntime>
   readonly initialization: Promise<SmallWorldRuntime>
   private readonly context: Context
-  private readonly vault: DeviceTokenVault
-  private mail?: MailWiring
+  private supply?: Promise<SupplyService>
+  private taskBridge?: TaskBridge
   private disposed = false
   private disposal?: Promise<void>
 
@@ -161,7 +154,6 @@ export class SmallWorldSession {
     const moduleUrl = new URL('lib/runtime.js', RUNTIME_ROOT).href
     const loaded = import(moduleUrl) as Promise<{ Runtime: new (options: Record<string, unknown>) => SmallWorldRuntime }>
     const vault = new DeviceTokenVault(DATA_DIR)
-    this.vault = vault
     const pet = createPetAdapter(ctx, {
       sky: {
         baseUrl: process.env.AIWORKIN_BASE_URL?.trim() || 'https://api.aiworkin.com',
@@ -174,7 +166,6 @@ export class SmallWorldSession {
       dataDir: vault.dataDir,
       baseUrl: process.env.AIWORKIN_BASE_URL?.trim() || 'https://api.aiworkin.com',
       sourceDir: fileURLToPath(RUNTIME_ROOT),
-      p2pCore,
       capabilities: {
         services: ['awbotdsh-small-world'], panel: false, menu: true, camera: false,
         electron: !!process.versions.electron, mediaAdapter: false, structuredRepair: false,
@@ -186,6 +177,11 @@ export class SmallWorldSession {
             const unified = await resolveCredentialRef(ctx, credentialRef('AIPDD_API_KEY')).catch(() => undefined)
             return (unified || '').trim() || null
           }
+          if (name === 'small-world-device-token') {
+            // 供需市场与社交只认 AIPDD API Key；设备 Token 是没有 Key 且已配对时的兜底，不是前置条件。
+            const unified = await resolveCredentialRef(ctx, credentialRef('AIPDD_API_KEY')).catch(() => undefined)
+            return (unified || '').trim() || vault.get(name)
+          }
           return vault.get(name)
         },
         setCredential: async (name: string, value: string) => {
@@ -196,45 +192,78 @@ export class SmallWorldSession {
       },
     }))
     this.initialization = this.runtime.then(runtime => runtime.init()).then(() => this.runtime)
+    this.startTaskBridge()
   }
 
   get available(): boolean {
     return !this.disposed
   }
 
+  /** 供需服务：首次使用时创建并复用；数据目录沿用并入前的 `$DSH_HOME/awbotdsh-supply`。 */
+  supplyService(): Promise<SupplyService> {
+    this.supply ??= SupplyService.create(this.context)
+    return this.supply
+  }
+
+  /** 供需动作入口：动作是原 `/api/supply/<action>` 的路径段，读接口的查询参数在 `query`，写接口的参数在其余字段里。 */
+  async supplyAction(input: Record<string, unknown>): Promise<unknown> {
+    const service = await this.supplyService()
+    const [path, search = ''] = text(input.supplyAction).split('?')
+    const action = (path ?? '').replace(/^\/?(?:api\/supply\/?)?/, '')
+    const query = new URLSearchParams(search)
+    const params = input.query
+    if (params && typeof params === 'object' && !Array.isArray(params)) {
+      for (const [key, value] of Object.entries(params as Record<string, unknown>)) {
+        if (value !== undefined && value !== null && value !== '') query.set(key, text(value))
+      }
+    }
+    const { action: _action, supplyAction: _supplyAction, query: _query, ...body } = input
+    return dispatchSupplyAction(service, action, query, body)
+  }
+
   /**
-   * 本地邮箱：账号、口令与处理记录都在插件数据目录里，不需要平台配对。
-   * 模型走宿主 `llm`，分身与知识条目走知识库对外服务；两者缺席时仍能收信，只是不生成内容。
+   * 任务桥：把 Bot 待审批、评论待审与备份提醒统一同步到宿主任务管理。
+   * 宿主 Schedule 服务缺席时桥退化为不可用，小世界本体照常工作。
    */
-  private mailbox(): MailWiring {
-    if (this.mail !== undefined) return this.mail
-    const knowledge = this.context.get('awbotdshKnowledge') as {
-      personas?: () => Promise<Array<{ id: string; name: string; prompt: string }>>
-      knowledge?: (query: string) => string
-    } | undefined
-    this.mail = createMailWiring({
-      dataDir: this.vault.dataDir,
-      vault: this.vault,
-      llm: () => this.context.get('llm') as never,
-      ...(knowledge === undefined ? {} : { knowledge: {
-        personas: () => knowledge.personas?.() ?? Promise.resolve([]),
-        knowledge: (query: string) => Promise.resolve(knowledge.knowledge?.(query) ?? ''),
-      } }),
-    })
-    return this.mail
+  tasks(): TaskBridge | undefined {
+    return this.taskBridge
   }
 
-  /** 到点收信的定时器；由插件生命周期持有。 */
-  startMailLoop(): () => void {
-    const wiring = this.mailbox()
-    return startMailTimer(wiring.engine, (message) => {
-      this.context.logger.warn(`小世界邮箱定时处理失败：${message}`)
+  private startTaskBridge(): void {
+    // 宿主任务管理是可选服务：没有它时桥退化为不可用，不阻塞小世界本体。
+    const host = this.context.get('schedule', false) as TaskHost | undefined
+    this.taskBridge = new TaskBridge({
+      runtime: {
+        social: async (action, input) => (await this.initialization).social(action, input),
+        listPendingComments: async () => {
+          const rows: unknown = (await this.initialization).listPendingComments()
+          return Array.isArray(rows) ? rows as Array<{ id: string; content_id: string; created_at: number }> : []
+        },
+        listPendingApprovals: async () => {
+          // 灵宠审批表是本地 SQLite：只读待批记录，不调用审批本身。
+          const runtime = await this.initialization as SmallWorldRuntime & RuntimeWithStore
+          const rows = runtime.store.db.prepare("SELECT id,tool_name,risk FROM companion_approvals WHERE state='PENDING' AND expires_at>? ORDER BY created_at DESC LIMIT 200").all(Date.now())
+          return Array.isArray(rows) ? rows as Array<{ id: string; tool_name?: string; risk?: string }> : []
+        },
+        listPendingSupplyMatches: async () => {
+          // 已发起匹配、尚未确认沟通预览的批次：每个批次在任务管理里只留一条任务。
+          const service = await this.supplyService()
+          return service.records()
+            .filter(record => record.matchRunId && record.status !== 'CONFIRMED')
+            .map(record => ({ listingId: record.listingId, matchRunId: record.matchRunId, title: record.title }))
+        },
+      },
+      host,
+      store: new TaskBridgeFileStore(path.join(DATA_DIR, 'task-bridge.json')),
+      intervalMs: 5 * 60 * 1000,
+      log: (level, message) => {
+        if (level === 'warn') this.context.logger.warn(message)
+        else this.context.logger.info(message)
+      },
     })
-  }
-
-  /** 面板的邮箱动作入口。 */
-  mailboxAction(action: string, input: Record<string, unknown>): Promise<unknown> {
-    return this.mailbox().engine.handle(action, input)
+    void this.taskBridge.start().then(() => this.taskBridge?.reconcile()).catch((error: unknown) => {
+      this.context.logger.warn(`任务桥启动失败：${error instanceof Error ? error.message : String(error)}`)
+    })
   }
 
   private async ipv6Gate(): Promise<SmallWorldIpv6Gate | null> {
@@ -272,13 +301,17 @@ export class SmallWorldSession {
         return gate ? { gate, runtime: report } : report
       }
       case 'small-world:home': return readHome(runtime)
-      case 'small-world:drive': return runtime.drive(text(input.driveAction), input)
       case 'small-world:social': return runtime.social(text(input.socialAction), input)
+      case 'small-world:tasks-status': return {
+        available: !!this.taskBridge?.available,
+        categories: ['bot-approval', 'comment-moderation', 'pet-approval', 'supply-preview', 'backup'],
+      }
+      case 'small-world:tasks-sync': return this.taskBridge ? this.taskBridge.reconcile() : { degraded: true }
       case 'small-world:themes': return runtime.themes()
       case 'small-world:theme-set': return runtime.setTheme(text(input.id))
       case 'small-world:theme-import': return runtime.importTheme(text(input.content))
       case 'small-world:theme-template': return runtime.themeTemplate()
-      case 'small-world:mailbox': return this.mailboxAction(text(input.mailAction), input)
+      case 'supply:api': return this.supplyAction(input)
       case 'small-world:live-start': {
         await this.requireIpv6()
         return runtime.startLive(input)
@@ -300,6 +333,7 @@ export class SmallWorldSession {
   dispose(): Promise<void> {
     if (this.disposal) return this.disposal
     this.disposed = true
+    this.taskBridge?.dispose()
     this.disposal = (async () => {
       await this.initialization.catch(() => undefined)
       const runtime = await this.runtime.catch(() => undefined)

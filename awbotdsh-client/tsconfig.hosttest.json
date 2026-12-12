@@ -1,5 +1,5 @@
 {
   "extends": "./tsconfig.base.json",
-  "compilerOptions": { "noEmit": true, "composite": false, "rootDir": "packages/client/awbotdsh-insight/src" },
-  "files": ["packages/client/awbotdsh-insight/src/knowledge/knowledge-import.ts"]
+  "compilerOptions": { "noEmit": true, "composite": false, "rootDir": "packages/client/awbotdsh-intelligent-work/src" },
+  "files": ["packages/client/awbotdsh-intelligent-work/src/knowledge/knowledge-import.ts"]
 }

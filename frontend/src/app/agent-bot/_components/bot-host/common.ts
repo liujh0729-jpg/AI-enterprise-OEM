@@ -13,13 +13,15 @@ import {
   type BotHostModelGrant,
   type BotWorkspaceDetail,
   type BotClientKind,
+  type BotHostTransport,
 } from "@enterprise/contracts";
 import { endpoint } from "@/api/endpoint";
 
 /**
- * Bot 主机界面层：一台主机＝本人机器上跑着的 AWBotDSH 客户端，与本站配对后
- * 按心跳领取指令并在本机执行。平台只下发「做什么」与「落到哪个工作区」，
- * 客户端里怎么配模型、有哪些技能与数字分身都归它自己，平台不展示也不修改。
+ * Bot 设备界面层：一台主机＝本人机器上跑着的 AWBotDSH 客户端，一台手机＝装着 AWBot 的设备。
+ * 平台账号（A）、主机电脑（B）、手机（C）三者两两独立绑定：设备绑定 A⇄B、手机登录平台 A⇄C、
+ * 手机与电脑配对 B⇄C，任意两条成立即自动补上第三条；通道走直连还是中继在配对后按可达性自动算。
+ * 平台只下发「做什么」与「落到哪个工作区」，客户端里怎么配模型、有哪些技能与数字分身都归它自己，平台不展示也不修改。
  * 后端 /enterprise/bot-hosts/*（登录态）；设备侧走 /api/public/bot-host/**（只认主机令牌）。
  */
 
@@ -54,6 +56,20 @@ function commandColor(status: string) {
   if (status === "DISPATCHED") return "processing";
   if (status === "FAILED" || status === "TIMEOUT") return "error";
   return "default";
+}
+
+/**
+ * 指令队列「结果」列：终态优先展示结果或错误，执行中展示最近一条进度。
+ * @param row - 指令视图。
+ * @returns 要展示的文本；没有可展示内容时为空串。
+ */
+export function commandOutcomeText(
+  row: Pick<BotCommandView, "status" | "resultText" | "error" | "progressText">,
+): string {
+  const settled = row.resultText || row.error;
+  if (settled) return settled;
+  if (row.status === "PENDING" || row.status === "DISPATCHED") return row.progressText || "";
+  return "";
 }
 
 export const hostStatusColor = hostColor;
@@ -107,7 +123,10 @@ export type HostConversation = {
 export const botHostApi = {
   hosts: (kind?: BotClientKind) =>
     load<{ list: BotHostView[] }>(api.list({ query: kind ? { kind } : {} })),
-  /** 扫码配对：站内生成一次性二维码，手机扫码后免登录取走设备令牌。 */
+  /**
+   * 手机登录平台（手机⇄平台）：站内生成一次性二维码，手机扫码后就用当前平台账号登录并取走设备令牌。
+   * 与「设备绑定」（电脑⇄平台）和「手机与电脑配对」（B⇄C，客户端内完成）是三条独立关系。
+   */
   createPairQr: (body: { name?: string; siteUrl?: string; hostId?: number }) =>
     mutate<{ code: string; expiresAt: string; payload: string; image: string }>(
       api.createPairQr({ body }),
@@ -196,4 +215,51 @@ export function hostHint(row: BotHostView) {
     if (row.awbot.engine) parts.push(`引擎 ${row.awbot.engine}`);
   }
   return parts.join(" · ");
+}
+
+/** 客户端自报的传输方式怎么读：直连族细分进 tooltip，中继与平台 HTTP 各说各的路。 */
+const TRANSPORT_HINT: Record<BotHostTransport, string> = {
+  lan: "局域网直连",
+  p2p: "P2P 直连（打洞成功）",
+  turn: "TURN 转发直连",
+  relay: "平台中继（直连不可达时经中继节点转发）",
+  http: "平台 HTTP 直连（还没建起点对点链路）",
+};
+
+/** 设备行上的连接状态徽标：只说「这条连接现在怎么走到平台」。 */
+export type HostTransportBadge = {
+  text: string;
+  /** Antd Tag 语义色，沿用设备页现有配色口径（不引入新色板）。 */
+  color: string;
+  /** 细分说明，悬停可见。 */
+  tip: string;
+};
+
+/**
+ * 连接状态：离线优先（心跳超时的行不再宣称上次的传输方式，免得把「上次直连」读成「现在直连」）；
+ * 在线但没有 transport＝旧客户端没上报或这轮心跳没带，显示「未知」。
+ * lan/p2p/turn 是直连族，relay 是中继，http 是只剩平台 HTTP 通道。
+ */
+export function hostTransportBadge(row: BotHostView): HostTransportBadge {
+  if (!row.online) {
+    return {
+      text: "离线",
+      color: "default",
+      tip: row.transport
+        ? `心跳超时；最近一次上报：${TRANSPORT_HINT[row.transport]}`
+        : "心跳超时",
+    };
+  }
+  if (!row.transport) {
+    return {
+      text: "未知",
+      color: "default",
+      tip: "客户端还没上报连接方式：旧版客户端，或这轮心跳没带上",
+    };
+  }
+  return {
+    text: row.transport === "relay" ? "中继" : "直连",
+    color: row.transport === "relay" ? "orange" : "blue",
+    tip: TRANSPORT_HINT[row.transport],
+  };
 }

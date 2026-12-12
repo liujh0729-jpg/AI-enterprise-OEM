@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { outputImages, outputVideos } from './media.js';
 import { uploadImage } from './reference.js';
 import { stopPolicy } from './manual-stop.js';
@@ -12,27 +13,77 @@ import {
 import { auditGraph, auditParams, auditWrites } from './audit.js';
 import { doctorReport } from './doctor.js';
 import { planWrites, writeEnvelope } from './write-plan.js';
+import type { McpToolSpec } from './tool-definitions.js';
 
-// Canvas writes are serialized by ComfyRuntime's write lease, taken inside runtime.command() at
-// the dispatch — not here. See WRITE_ACTIONS in runtime.js for which page actions count as writes.
-const asResult = value => ({ content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value });
+/** The runtime facts the MCP tool layer reads; ComfyRuntime satisfies it. */
+export interface McpRuntime {
+  url: string
+  token: string
+  mcpEnabled: boolean
+  bridgeVersion?: string | undefined
+  bridgeProtocol?: number | null
+  noteStore?: import('./notes.js').NoteStore
+  installer?: import('./installer.js').ComfyInstaller
+  media?: { describe(file: Record<string, unknown>, promptId: string, sessionId: string): unknown }
+  generations: import('./generation.js').GenerationMonitor
+  manualStopGuard?: import('./manual-stop.js').ManualStopGuard
+  status(sessionId?: string): Record<string, unknown>
+  request(path: string, init?: RequestInit, signal?: AbortSignal): Promise<any>
+  command(sessionId: string, action: string, args?: Record<string, unknown>, signal?: AbortSignal, clientId?: string): Promise<any>
+  taskResults(sessionId: string): unknown[]
+  leaseState(): Record<string, unknown>
+  acquireLease(sessionId: string, force?: boolean): Record<string, unknown>
+  releaseLease(sessionId: string, force?: boolean): Record<string, unknown>
+}
+
+/** One MCP content block as the tools reply with it. */
+interface McpContent { type: string; text?: string; data?: string; mimeType?: string }
+
+/** The MCP tool reply shape: content blocks plus optional structured payload. */
+export interface McpResult { content: McpContent[]; structuredContent: Record<string, unknown>; isError?: boolean }
+
+/** Per-call metadata: the dsh session the MCP adapter hands down. */
+export interface ToolMeta { dshSessionId?: string; [key: string]: unknown }
+
+/** Arguments arrive as caller-supplied JSON; each tool narrows them at its use site. */
+export type ToolArgs = Record<string, any>;
+
+/** The JSON-RPC request body the handler reads. */
+interface RpcRequest {
+  jsonrpc?: string
+  id?: string | number | null
+  method?: string
+  params?: { name?: string; arguments?: ToolArgs; _meta?: ToolMeta; requestId?: string | number | null }
+}
+
+/** An error carrying the structured tool-failure fields the reply forwards. */
+interface ToolError extends Error {
+  action?: unknown; nodeId?: unknown; widget?: unknown; widgetKind?: unknown
+  stage?: unknown; hint?: unknown; writeLeaseConflict?: unknown; lease?: unknown
+  example?: unknown; receivedKeys?: unknown; pageSide?: boolean
+}
+
+/** The HTTP-facing MCP entry point createMcpHandler returns. */
+export type McpHandler = (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+
+const asResult = (value: Record<string, unknown>): McpResult => ({ content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value });
 
 // The bridge action name is not always the tool name (audit_graph is a bridge action,
 // the tool is audit). A plain "Unknown MCP tool" leaves the caller guessing, so name the
 // closest tools and the whole legal list.
-export function unknownToolMessage(name) {
+export function unknownToolMessage(name: unknown): string {
   const wanted = String(name ?? '');
-  const names = MCP_TOOLS.map(t => t.name);
+  const names = MCP_TOOLS.map((t: McpToolSpec) => t.name);
   const bare = wanted.replace(/^(mcp__[^_]*__|comfy_|comfyui_)/, '');
-  const distance = (a, b) => {
-    const rows = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
-    for (let j = 0; j <= b.length; j++) rows[0][j] = j;
+  const distance = (a: string, b: string): number => {
+    const rows: number[][] = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array<number>(b.length).fill(0)]);
+    for (let j = 0; j <= b.length; j++) rows[0]![j] = j;
     for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
-      rows[i][j] = Math.min(rows[i - 1][j] + 1, rows[i][j - 1] + 1, rows[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      rows[i]![j] = Math.min(rows[i - 1]![j]! + 1, rows[i]![j - 1]! + 1, rows[i - 1]![j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
     }
-    return rows[a.length][b.length];
+    return rows[a.length]![b.length]!;
   };
-  const scored = names.map(candidate => ({ candidate, score: Math.min(
+  const scored = names.map((candidate: string) => ({ candidate, score: Math.min(
     distance(bare.toLowerCase(), candidate.toLowerCase()),
     candidate.toLowerCase().includes(bare.toLowerCase()) && bare ? 0 : 99) }))
     .sort((left, right) => left.score - right.score);
@@ -42,19 +93,31 @@ export function unknownToolMessage(name) {
     + '。可用的工具是 [' + names.join(', ') + ']；先 server_info 确认面板状态，再按 tools/list 的 schema 传参。';
 }
 /** Join runtime.status().clients (identity) with .syncClients (handshake) on clientId. */
-export function clientsWithHandshake(status) {
-  const handshake = new Map((status?.syncClients || []).map(client => [client.clientId, client]));
-  return (status?.clients || []).map(client => ({ ...(handshake.get(client.clientId) || {}), ...client }));
+export function clientsWithHandshake(status: Record<string, any> | undefined): Record<string, unknown>[] {
+  const handshake = new Map<string, Record<string, unknown>>(((status?.syncClients || []) as Record<string, unknown>[]).map(client => [client.clientId as string, client]));
+  return ((status?.clients || []) as Record<string, unknown>[]).map(client => ({ ...(handshake.get(client.clientId as string) || {}), ...client }));
 }
-export async function callComfyTool(runtime, name, args = {}, meta = {}, signal) {
+export async function callComfyTool(runtime: McpRuntime, name: string, args: ToolArgs = {}, meta: ToolMeta = {}, signal?: AbortSignal): Promise<McpResult> {
   if (!MCP_TOOLS.some(t => t.name === name)) throw new Error(unknownToolMessage(name));
-  const sessionId = meta.dshSessionId || args.sessionId;
+  const sessionId: string | undefined = meta.dshSessionId || args.sessionId;
   if (name === 'server_info') {
-    let connected = true, stats, error;
-    try { stats = await runtime.request('/system_stats', {}, signal); } catch(e) { connected = false; error = e.message; }
+    let connected = true, stats: Record<string, unknown> | undefined, error: string | undefined;
+    try { stats = await runtime.request('/system_stats', {}, signal); } catch(e) { connected = false; error = (e as Error).message; }
     return asResult({ ...runtime.status(sessionId), connected, ...(stats ? { stats } : { error }), protocol: 'MCP', realtimePreview: true, realtimeCompletion: true });
   }
   if (!runtime.mcpEnabled) throw new Error('MCP 已关闭，请在 ComfyUI 面板的“MCP 设置”中开启。');
+  // The installer works before any ComfyUI exists — it is the tool that makes one exist.
+  // It touches no canvas and needs no bridge page, so it stays ahead of the session gates.
+  if (name === 'install_comfyui') {
+    const installer = runtime.installer;
+    if (!installer) throw new Error('一键安装器不可用：请升级「创作」插件后重试。');
+    const op = args.op || 'status';
+    if (op === 'start') return asResult({ ...await installer.start({ dir: args.dir, url: args.url }) });
+    if (op === 'cancel') return asResult({ ...installer.cancel() });
+    if (op === 'wait') return asResult({ ...await installer.wait(Number(args.timeoutMs) || 60000) });
+    if (op === 'status') return asResult({ ...installer.getStatus() });
+    throw new Error('install_comfyui 的 op 只能是 start / status / wait / cancel');
+  }
   if (name === 'lease') {
     const op = args.op || 'who';
     if (op === 'who') return asResult(runtime.leaseState());
@@ -75,13 +138,13 @@ export async function callComfyTool(runtime, name, args = {}, meta = {}, signal)
     // op=params needs the serialized prompt as evidence; op=graph does not, and serializing a
     // large workflow for a structural check is pure cost. op=writes asks the page for a flags-only
     // census (no values, no graph) so a 177-control workflow costs a few KB.
-    let page;
+    let page: Record<string, any>;
     try {
       page = await runtime.command(sessionId, op === 'writes' ? 'audit_writes' : 'audit_graph', { op }, signal, args.clientId);
     } catch (error) {
       // A page loaded before this bridge build has no census action. Saying "unknown operation" would
       // read as a broken plugin; the truth is that the tab is one refresh away from answering.
-      if (op === 'writes' && /未知面板操作/.test(String(error?.message))) {
+      if (op === 'writes' && /未知面板操作/.test(String((error as Error)?.message))) {
         throw new Error('这个 ComfyUI 页面还没有可写性普查能力（页面里的 bridge.js 早于插件版本）：'
           + '刷新该页面（F5）后再用 audit(op=writes)，其它工具不受影响。');
       }
@@ -98,15 +161,15 @@ export async function callComfyTool(runtime, name, args = {}, meta = {}, signal)
   }
   if (name === 'doctor') {
     if (!sessionId) throw new Error('需要当前对话身份：体检要读本条对话的桥接状态，dsh 自动提供，独立 MCP 客户端先 server_info 取 sessionId。');
-    const status = runtime.status(sessionId);
-    const facts = {
+    const status = runtime.status(sessionId) as Record<string, any>;
+    const facts: import('./doctor.js').DoctorFacts = {
       mcpEnabled: runtime.mcpEnabled === true, pluginBridgeVersion: runtime.bridgeVersion,
       pluginBridgeProtocol: status.bridgeProtocol ?? runtime.bridgeProtocol,
       // clients carries identity (sessionId/allowAI/ready) while syncClients carries the handshake
       // facts (bridgeVersion/bridgeProtocol/refreshRequired). Neither alone answers "is this page
       // current?", so join them on clientId before judging.
-      clients: clientsWithHandshake(status), sessionId,
-      lease: status.writeLease,
+      clients: clientsWithHandshake(status) as import('./doctor.js').DoctorClient[], sessionId,
+      lease: status.writeLease as { holder?: string | null } | null,
       // R8-B: `prompt` is the audit's own prompt-serializable check, filled in below from the same page
       // reply that feeds `graph` — set here so a dead page leaves it explicitly unmeasured.
       comfy: {}, graph: null, prompt: null, promptQueued: null
@@ -114,7 +177,7 @@ export async function callComfyTool(runtime, name, args = {}, meta = {}, signal)
     try {
       const stats = await runtime.request('/system_stats', {}, signal);
       facts.comfy = { reachable: true, version: stats?.system?.comfyui_version ?? stats?.system?.python_version ?? 'reachable' };
-    } catch (error) { facts.comfy = { reachable: false, error: error.message }; }
+    } catch (error) { facts.comfy = { reachable: false, error: (error as Error).message }; }
     if (facts.comfy.reachable) {
       try {
         const queue = await runtime.request('/queue', {}, signal);
@@ -123,8 +186,8 @@ export async function callComfyTool(runtime, name, args = {}, meta = {}, signal)
     }
     // The canvas checks reuse the same audit the audit tool runs, so the doctor cannot
     // drift from the tool it vouches for. A dead page skips them instead of failing twice.
-    let notes = [];
-    if ((status.clients || []).some(client => client.sessionId === sessionId && client.ready && client.allowAI)) {
+    let notes: Record<string, unknown>[] = [];
+    if ((status.clients || []).some((client: Record<string, unknown>) => client.sessionId === sessionId && client.ready && client.allowAI)) {
       try {
         // R8-B: ask for the param audit's page facts, not the bare structural ones. That one reply
         // carries graphToPrompt()'s outcome beside the node table (audit_graph serializes the prompt
@@ -137,15 +200,15 @@ export async function callComfyTool(runtime, name, args = {}, meta = {}, signal)
         // without their definitions passes the first and throws in the second, and run / get_workflow /
         // audit(op=params) die with it. Before this, doctor answered kind:'ok' with 13 green lines over
         // exactly such a tab.
-        facts.prompt = (auditParams({ page, defs }).checks || []).find(item => item.id === 'prompt-serializable') ?? null;
+        facts.prompt = ((auditParams({ page, defs }).checks || []) as import('./doctor.js').DoctorAuditCheck[]).find(item => item.id === 'prompt-serializable') ?? null;
         // The same reply that audits the graph also measures the front-end draft store: one round
         // trip, so doctor can predict the "保存草稿失败" banner a write would produce.
         facts.draftStorage = page?.draftStorage ?? null;
-        notes = notesFor(runtime, page, page?.workflowPath ?? facts.graph.workflowPath);
+        notes = notesFor(runtime, page, page?.workflowPath ?? facts.graph?.workflowPath ?? null);
       } catch (error) { facts.graph = { verdict: 'unresolved', workflowPath: null,
-        checks: [{ id: 'audit-unavailable', verdict: 'unresolved', title: '画布体检未能执行', count: 1, evidence: [{ error: error.message }] }] };
+        checks: [{ id: 'audit-unavailable', verdict: 'unresolved', title: '画布体检未能执行', evidence: [{ error: (error as Error).message }] }] };
         // The page never answered, so the submission question is open — not passed.
-        facts.prompt = { verdict: 'unresolved', evidence: [{ note: '画布体检未能执行：' + error.message }] }; }
+        facts.prompt = { id: 'prompt-serializable', verdict: 'unresolved', evidence: [{ note: '画布体检未能执行：' + (error as Error).message }] }; }
     }
     return asResult({ tool: 'doctor', ...doctorReport(facts), ...(notes.length ? { usageNotes: notes } : {}) });
   }
@@ -174,7 +237,7 @@ export async function callComfyTool(runtime, name, args = {}, meta = {}, signal)
     const images = outputImages(history[args.promptId], args.nodeId);
     const selected = images[args.index ?? 0]; if (!selected) throw new Error('该任务尚无可读取的图片');
     const image = { ...selected, promptId: args.promptId };
-    const query = new URLSearchParams({ filename: image.filename, subfolder: image.subfolder || '', type: image.type || 'output' });
+    const query = new URLSearchParams({ filename: image.filename ?? '', subfolder: image.subfolder || '', type: image.type || 'output' });
     const res = await fetch(runtime.url + '/view?' + query, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000) });
     if (!res.ok) throw new Error('读取图片失败：' + res.status);
     const mimeType = res.headers.get('content-type')?.split(';')[0] || 'image/png';
@@ -184,14 +247,18 @@ export async function callComfyTool(runtime, name, args = {}, meta = {}, signal)
   }
   if (!sessionId) throw new Error('需要当前对话身份。dsh 自动提供；独立 MCP 客户端先 server_info 获取面板的 sessionId 和 clientId。');
   if (name === 'list_reference_images') throw new Error('参考图列表需要在 dsh 对话中使用；独立 MCP 请提供 upload_image 的 dataBase64/mediaType');
-  if (name === 'upload_image') return asResult(await uploadImage(runtime, { ...args, sessionId }, signal));
+  if (name === 'upload_image') {
+    const mediaType = typeof args.mediaType === 'string' ? args.mediaType : '';
+    if (!mediaType) throw new Error('upload_image 需要 mediaType（例如 image/png）');
+    return asResult(await uploadImage(runtime, { ...args, mediaType, sessionId }, signal));
+  }
   if (name === 'list_tasks') return asResult({ tasks: runtime.taskResults(sessionId) });
   if (name === 'cancel_task') {
     const record = runtime.generations.owned(args.promptId, sessionId);
     if (record.result) return asResult({ cancelled: false, status: record.status, message: '任务已结束' });
     const queue = await runtime.request('/queue', {}, signal);
-    if ((queue.queue_running || []).some(item => item[1] === args.promptId)) return asResult({ cancelled: false, status: 'running', message: '任务已开始；停止生成请显式使用 interrupt，会影响整个实例当前生成。' });
-    if (!(queue.queue_pending || []).some(item => item[1] === args.promptId)) {
+    if ((queue.queue_running || []).some((item: unknown[]) => item[1] === args.promptId)) return asResult({ cancelled: false, status: 'running', message: '任务已开始；停止生成请显式使用 interrupt，会影响整个实例当前生成。' });
+    if (!(queue.queue_pending || []).some((item: unknown[]) => item[1] === args.promptId)) {
       const history = await runtime.request('/history/' + encodeURIComponent(args.promptId), {}, signal);
       if (history[args.promptId]) runtime.generations.fromHistory(record, history[args.promptId]);
       else runtime.generations.schedule?.();
@@ -199,7 +266,7 @@ export async function callComfyTool(runtime, name, args = {}, meta = {}, signal)
     }
     await runtime.request('/queue', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ delete: [args.promptId] }) }, signal);
     const after = await runtime.request('/queue', {}, signal);
-    if ([...after.queue_running || [], ...after.queue_pending || []].some(item => item[1] === args.promptId)) return asResult({ cancelled: false, message: '任务可能已经开始，未中断生成，请查看 list_tasks。' });
+    if ([...after.queue_running || [], ...after.queue_pending || []].some((item: unknown[]) => item[1] === args.promptId)) return asResult({ cancelled: false, message: '任务可能已经开始，未中断生成，请查看 list_tasks。' });
     const history = await runtime.request('/history/' + encodeURIComponent(args.promptId), {}, signal);
     if (history[args.promptId]) { runtime.generations.fromHistory(record, history[args.promptId]); return asResult({ cancelled: false, status: record.status }); }
     runtime.generations.settle(record, { status: 'cancelled', finished: true, message: '已从等待队列删除' });
@@ -210,16 +277,17 @@ export async function callComfyTool(runtime, name, args = {}, meta = {}, signal)
     const videos = outputVideos(history[args.promptId]?.outputs).filter(file => !args.nodeId || file.nodeId === args.nodeId);
     const video = videos[args.index ?? 0];
     if (!video) throw new Error('该任务尚无可播放的视频');
-    return asResult(runtime.media.describe(video, args.promptId, sessionId));
+    if (!runtime.media) throw new Error('视频媒体服务尚未启动，请先连接 ComfyUI');
+    return asResult(runtime.media.describe(video, args.promptId, sessionId) as Record<string, unknown>);
   }
   if (name === 'wait_for_completion') return asResult(await runtime.generations.wait(args.promptId, sessionId, signal, args.timeoutMs ?? 60000));
   if (name === 'run') {
     runtime.manualStopGuard?.check(sessionId);
     await runtime.generations.connect(signal);
-    const result = await runtime.command(sessionId, 'run', {}, signal, args.clientId);
+    const result = await runtime.command(sessionId, 'run', {}, signal, args.clientId) as Record<string, any>;
     runtime.generations.track(result.prompt_id, sessionId);
-    let persistenceWarning;
-    try { await runtime.generations.flush(); } catch (error) { persistenceWarning = '任务已经提交，但恢复记录保存失败：' + error.message + '。请勿重复 run。'; }
+    let persistenceWarning: string | undefined;
+    try { await runtime.generations.flush(); } catch (error) { persistenceWarning = '任务已经提交，但恢复记录保存失败：' + (error as Error).message + '。请勿重复 run。'; }
     return asResult({ ...result, completionEvents: true, completionNotification: false, waitTool: 'wait_for_completion', ...(persistenceWarning ? { persistenceWarning } : {}) });
   }
   if (name === 'interrupt') {
@@ -259,14 +327,14 @@ export async function callComfyTool(runtime, name, args = {}, meta = {}, signal)
     const result = await runtime.command(sessionId, name, { filter: args.filter }, signal, args.clientId);
     // Older pages do not send workflowPath; notes then key on node type alone rather than
     // costing an extra round trip just to look up where the graph came from.
-    const notes = notesFor(runtime, result, result?.workflowPath ?? null);
+    const notes = notesFor(runtime, result, result?.workflowPath ?? null) as Array<Record<string, any>>;
     // Notes are attached to the node they are about as well as to the envelope: a caller reading
     // nodes[i] should not have to remember that a sibling field exists. Nothing is added when
     // there are no notes — a canvas with no history must come back byte-identical, not carrying
     // an empty field that the caller has to learn to ignore.
-    const withNotes = payload => {
+    const withNotes = (payload: Record<string, any>): Record<string, any> => {
       if (!notes.length) return payload;
-      const nodes = Array.isArray(payload?.nodes) ? payload.nodes : null;
+      const nodes: Record<string, any>[] | null = Array.isArray(payload?.nodes) ? payload.nodes : null;
       const perNode = nodes ? nodes.map(node => {
         const mine = notes.filter(group => group.target === 'node:' + node.type || group.target === 'workflow:' + (payload.workflowPath ?? ''));
         return mine.length ? { ...node, usageNotes: mine.flatMap(group => group.notes) } : node;
@@ -276,7 +344,7 @@ export async function callComfyTool(runtime, name, args = {}, meta = {}, signal)
     if (detail === 'values') return asResult(withNotes(result));
     const outcome = maybeProject(detail === 'skeleton' ? 'summary' : 'auto', result, {
       budgetBytes: FULL_NODES_BUDGET_BYTES, shape: '节点骨架', tool: 'list_nodes',
-      build: payload => ({ nodeCount: (payload.nodes || []).length, nodes: skeletonNodes(payload.nodes) }),
+      build: (payload: Record<string, any>) => ({ nodeCount: (payload.nodes || []).length, nodes: skeletonNodes(payload.nodes) }),
       reason: '整张画布的节点清单带着全部参数值',
       fullArgs: { detail: 'values', ...(args.filter ? { filter: args.filter } : {}) },
       hint: '骨架足够定位 nodeId、widget 名称和插槽序号；要取值先用 filter 缩到目标节点或类型，再按 fullCall 取 detail="values"，勿整张画布反复取。'
@@ -300,7 +368,7 @@ export async function callComfyTool(runtime, name, args = {}, meta = {}, signal)
         + (loose.length === 3
           ? '你传的 nodeId / widget / value 在顶层，要把这三项包进 changes 的一项里。'
           : '每项结构 {nodeId, widget, value}；nodeId 与控件名先用 list_nodes 取。')
-        + ' 画布尚未改动，把下面这个原样改好后整批重发：changes=' + JSON.stringify(example.changes));
+        + ' 画布尚未改动，把下面这个原样改好后整批重发：changes=' + JSON.stringify(example.changes)) as ToolError;
       error.hint = '整包参数就是这个对象：' + JSON.stringify(example) + '（update_nodes 只认 changes，其它键都是多余的）。';
       // structuredContent 也要能直接取用，不必从错误文案里抠 JSON。
       error.example = example;
@@ -313,13 +381,13 @@ export async function callComfyTool(runtime, name, args = {}, meta = {}, signal)
     const { page, ...plan } = await planCanvasWrites(runtime, sessionId, args, signal);
     // The notes for the node types in this batch, not for the whole canvas: a write to node 195
     // does not need to be told about a saver three nodes away.
-    const types = (args.changes || [])
-      .map(change => (page?.nodes || []).find(node => String(node.id) === String(change?.nodeId))?.type).filter(Boolean);
+    const types: string[] = (args.changes || [])
+      .map((change: any) => (page?.nodes || []).find((node: Record<string, any>) => String(node.id) === String(change?.nodeId))?.type).filter(Boolean);
     const notes = runtime.noteStore?.relevant?.({ workflowPath: page?.workflowPath ?? null, types: [...new Set(types)] }) || [];
     if (plan.status === 'needs_input') return asResult({ ...plan, tool: 'update_nodes', written: false, ...(notes.length ? { usageNotes: notes } : {}) });
     const result = await runtime.command(sessionId, name,
       { changes: args.changes, ...(args.force === true ? { force: true } : {}) }, signal, args.clientId);
-    const envelope = writeEnvelope(result, args.changes);
+    const envelope: Record<string, any> = writeEnvelope(result, args.changes);
     // Every write marks the canvas modified, and the front-end answers that with a localStorage
     // draft ~512ms later. When the store is full the user gets a red toast that has nothing to do
     // with the write itself; measure the store so the reply can say so instead of leaving the
@@ -327,19 +395,18 @@ export async function callComfyTool(runtime, name, args = {}, meta = {}, signal)
     const draftAutosave = await readDraftStorage(runtime, sessionId, signal, args.clientId);
     // Only speak when the store was actually measured: "unavailable" from a page that never
     // reported it is noise, not a finding.
-    if (draftAutosave?.usedChars !== undefined || draftAutosave?.available === false) envelope.draftAutosave = draftEnvelope(draftAutosave);
-    // R5-H — 「写完顺带保存」 has to answer which moment was saved. A pack can move the canvas right
+    if (draftAutosave?.usedChars !== undefined || draftAutosave?.available === false) envelope.draftAutosave = draftEnvelope(draftAutosave);    // R5-H — 「写完顺带保存」 has to answer which moment was saved. A pack can move the canvas right
     // after (AICG3D refills segments ~300 ms after a load), so `{saved:true}` is not proof that the file
     // matches what the canvas now holds. Save, then compare the canvas hash the page reported at save
     // time against a fresh one and report the difference instead of implying a guarantee.
     if (args.saveAfterWrite === true) {
       try {
-        const saved = await runtime.command(sessionId, 'save_workflow', {}, signal, args.clientId);
-        const record = { path: saved?.workflow?.path ?? null, savedStateHash: saved?.savedStateHash ?? null,
+        const saved = await runtime.command(sessionId, 'save_workflow', {}, signal, args.clientId) as Record<string, any>;
+        const record: Record<string, any> = { path: saved?.workflow?.path ?? null, savedStateHash: saved?.savedStateHash ?? null,
           canvasHashAtSave: saved?.canvasHash ?? null, canvasMatchesSaved: saved?.canvasMatchesSaved ?? null };
         if (envelope.status !== 'written') record.partialNote = '本批有未 verified 的项，保存的是当前画布状态（不是「这次写入成功」的凭证）。';
         await new Promise(resolve => setTimeout(resolve, 700));
-        const after = await runtime.command(sessionId, 'graph_fingerprint', {}, signal, args.clientId);
+        const after = await runtime.command(sessionId, 'graph_fingerprint', {}, signal, args.clientId) as Record<string, any>;
         if (after?.ok && record.savedStateHash) {
           record.canvasHashNow = after.canvasHash ?? null;
           record.driftedAfterSave = after.canvasHash !== record.savedStateHash;
@@ -351,7 +418,7 @@ export async function callComfyTool(runtime, name, args = {}, meta = {}, signal)
         }
         envelope.saved = record;
       } catch (error) {
-        envelope.saveError = '画布写入已成功，但顺带保存失败：' + (error?.message || error)
+        envelope.saveError = '画布写入已成功，但顺带保存失败：' + ((error as Error)?.message || error)
           + '；内容还在画布上，要留档单独再调 save_workflow。';
       }
     }
@@ -393,12 +460,12 @@ export async function callComfyTool(runtime, name, args = {}, meta = {}, signal)
 // workflowJson is a JSON string on purpose: the SDK adapter forwards MCP arguments
 // as-is, and an object used to die in JSON.parse with "\"undefined\" is not valid JSON",
 // which told the caller nothing about the fix.
-export function parseWorkflowJson(value) {
+export function parseWorkflowJson(value: unknown): Record<string, unknown> {
   if (typeof value === 'string') {
     if (!value.trim()) throw new Error('workflowJson 是空字符串。请传入普通 ComfyUI 工作流 JSON 的字符串形式（必须含 nodes 与 links，不是 API prompt）。');
     try { return JSON.parse(value); }
     catch (error) {
-      throw new Error('workflowJson 不是合法 JSON（' + error.message + '）。请传普通 ComfyUI 工作流 JSON 的字符串形式：{nodes:[...],links:[...]}，不是 API prompt。'
+      throw new Error('workflowJson 不是合法 JSON（' + (error as Error).message + '）。请传普通 ComfyUI 工作流 JSON 的字符串形式：{nodes:[...],links:[...]}，不是 API prompt。'
         + ' 手里已经有对象时先 JSON.stringify 再传；改磁盘工作流更稳的路线是「改文件 → load_workflow(字符串) → save_workflow」。');
     }
   }
@@ -408,14 +475,14 @@ export function parseWorkflowJson(value) {
   throw new Error('workflowJson 必须是 JSON 字符串，收到的是 ' + typeof value + '。');
 }
 
-export function backstopWorkflowProjection(args, result) {
+export function backstopWorkflowProjection(args: ToolArgs, result: Record<string, any> | null | undefined): any {
   const mode = resolveMode(args.mode, 'get_workflow');
   if (mode === 'full' || !result || result.projection || !result.workflow) return result;
   // Honour the requested mode here too: an explicit mode="summary" must summarize even when the
   // graph is small, and only "auto" is allowed to decide by size.
   const outcome = maybeProject(mode, result, {
     budgetBytes: FULL_GRAPH_BUDGET_BYTES, shape: '结构摘要', tool: 'get_workflow',
-    build: payload => summarizeWorkflow(payload.workflow, { promptNodes: Object.keys(payload.prompt || {}).length }),
+    build: (payload: Record<string, any>) => summarizeWorkflow(payload.workflow, { promptNodes: Object.keys(payload.prompt || {}).length }),
     reason: '面板返回了完整工作流'
   });
   if (!outcome.projected) return result;
@@ -432,13 +499,13 @@ export function backstopWorkflowProjection(args, result) {
 // stays valid for the life of the process. Caching per runtime keeps the write plan from adding
 // a burst of requests to every update_nodes, and keeps two calls in a row from disagreeing about
 // the same node type because a request flaked in between.
-const defsCache = new WeakMap();
+const defsCache = new WeakMap<object, Map<string, unknown>>();
 
 /** Authoritative per-type definitions straight from the server, not the page. */
-export async function authoritativeDefs(runtime, page, signal) {
-  const cache = typeof runtime === 'object' && runtime ? (defsCache.get(runtime) || defsCache.set(runtime, new Map()).get(runtime)) : new Map();
-  const defs = {}, unresolvedTypes = [];
-  for (const type of [...new Set((page?.nodes || []).map(node => node.type))]) {
+export async function authoritativeDefs(runtime: McpRuntime, page: Record<string, any> | null | undefined, signal?: AbortSignal): Promise<{ defs: Record<string, any>; unresolvedTypes: string[] }> {
+  const cache = typeof runtime === 'object' && runtime ? (defsCache.get(runtime) || defsCache.set(runtime, new Map()).get(runtime)!) : new Map<string, unknown>();
+  const defs: Record<string, any> = {}, unresolvedTypes: string[] = [];
+  for (const type of [...new Set((page?.nodes || []).map((node: Record<string, any>) => node.type))] as string[]) {
     if (cache.has(type)) { defs[type] = cache.get(type); continue; }
     try {
       const info = await runtime.request('/object_info/' + encodeURIComponent(type), {}, signal);
@@ -448,27 +515,27 @@ export async function authoritativeDefs(runtime, page, signal) {
   return { defs, unresolvedTypes };
 }
 
-const notesFor = (runtime, page, workflowPath) =>
-  runtime.noteStore?.relevant?.({ workflowPath, types: (page?.nodes || []).map(node => node.type) }) || [];
+const notesFor = (runtime: McpRuntime, page: Record<string, any> | null | undefined, workflowPath: string | null): Array<Record<string, any>> =>
+  (runtime.noteStore?.relevant?.({ workflowPath, types: (page?.nodes || []).map((node: Record<string, any>) => node.type as string) }) || []) as Array<Record<string, any>>;
 
 /** The active workflow's saved path, when the canvas has one. Notes keyed by workflow only
  *  make sense for a graph that has somewhere to be saved; an unsaved scratch graph is keyed by
  *  node type instead, which is why this returns null rather than a made-up name. */
-async function pageWorkflowPath(runtime, sessionId, signal, clientId) {
+async function pageWorkflowPath(runtime: McpRuntime, sessionId: string, signal?: AbortSignal, clientId?: string): Promise<string | null> {
   try {
     const page = await runtime.command(sessionId, 'audit_graph', {}, signal, clientId);
     return page?.workflowPath ?? null;
   } catch { return null; }
 }
 
-async function activeWorkflowTarget(runtime, sessionId, signal, clientId) {
+async function activeWorkflowTarget(runtime: McpRuntime, sessionId: string, signal?: AbortSignal, clientId?: string): Promise<string | null> {
   const path = await pageWorkflowPath(runtime, sessionId, signal, clientId);
   return path ? 'workflow:' + path : null;
 }
 
 /** localStorage drafts are the front-end's own autosave, not ours: a write cannot avoid them,
  *  but a full store is what turns "written" into a red banner on the user's screen. */
-async function readDraftStorage(runtime, sessionId, signal, clientId) {
+async function readDraftStorage(runtime: McpRuntime, sessionId: string, signal?: AbortSignal, clientId?: string): Promise<Record<string, any> | null> {
   try {
     const page = await runtime.command(sessionId, 'audit_graph', {}, signal, clientId);
     return page?.draftStorage ?? null;
@@ -476,7 +543,7 @@ async function readDraftStorage(runtime, sessionId, signal, clientId) {
 }
 
 /** One line a caller can act on, plus the numbers behind it. */
-export function draftEnvelope(storage) {
+export function draftEnvelope(storage: Record<string, any> | null | undefined): Record<string, unknown> {
   if (!storage || storage.available === false) return { ranAfterWrite: true, store: 'localStorage', unavailable: storage?.blocking ?? 'unknown' };
   const used = Number(storage.usedChars ?? 0);
   // The bridge's own undo snapshots live in the same quota, so "how full is the store" is the sum.
@@ -495,70 +562,77 @@ export function draftEnvelope(storage) {
 /** Gather the facts the planner needs, then plan. Fails open: if the canvas cannot be read
  *  (dead page, old bridge) the batch still goes to the page, which judges it as before —
  *  a planner that cannot see must not become a planner that refuses. */
-async function planCanvasWrites(runtime, sessionId, args, signal) {
+async function planCanvasWrites(runtime: McpRuntime, sessionId: string, args: ToolArgs, signal?: AbortSignal): Promise<Record<string, any>> {
   try {
     const page = await runtime.command(sessionId, 'list_nodes', {}, signal, args.clientId);
     const { defs } = await authoritativeDefs(runtime, page, signal);
     return { page, ...planWrites({ changes: args.changes, nodes: page?.nodes, defs, force: args.force === true }) };
   } catch (error) {
-    return { page: null, status: 'unknown', planned: [], blocked: [], note: '写前判定未能执行（' + error.message + '），本批改动交给页面侧校验。' };
+    return { page: null, status: 'unknown', planned: [], blocked: [], note: '写前判定未能执行（' + (error as Error).message + '），本批改动交给页面侧校验。' };
   }
 }
 
-export function createMcpHandler(runtime, readJson, json) {
-  const pending = new Map();
-  return async (req, res) => {
+/** The MCP connection the host registers tools from. */
+export interface McpConnection {
+  rpc(method: string, params?: unknown, signal?: AbortSignal): Promise<any>
+  initialized: boolean
+  tools: McpToolSpec[]
+}
+
+export function createMcpHandler(runtime: McpRuntime, readJson: (req: IncomingMessage, max?: number) => Promise<Record<string, any>>, json: (res: ServerResponse, code: number, data: unknown) => void): McpHandler {
+  const pending = new Map<string | number, AbortController>();
+  return async (req: IncomingMessage, res: ServerResponse) => {
     if (req.headers.authorization !== 'Bearer ' + runtime.token) { json(res, 401, { error: 'MCP authentication required' }); return; }
     if (req.method !== 'POST') { res.writeHead(405, { Allow: 'POST' }); res.end(); return; }
-    let message;
+    let message: RpcRequest;
     try { message = await readJson(req, 32 * 1024 * 1024); }
     catch { json(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); return; }
     const id = message.id;
     if (message.jsonrpc !== '2.0' || typeof message.method !== 'string') { json(res, 400, { jsonrpc: '2.0', id: id ?? null, error: { code: -32600, message: 'Invalid request' } }); return; }
     if (id === undefined) {
-      if (message.method === 'notifications/cancelled') pending.get(message.params?.requestId)?.abort(new Error('MCP 调用已取消'));
-      res.writeHead(202); res.end(); return;
+      if (message.method === 'notifications/cancelled') pending.get(message.params?.requestId as string | number)?.abort(new Error('MCP 调用已取消'));      res.writeHead(202); res.end(); return;
     }
-    const controller = new AbortController(); pending.set(id, controller);
+    const controller = new AbortController(); pending.set(id as string | number, controller);
     res.on('close', () => { if (!res.writableEnded) controller.abort(new Error('MCP connection closed')); });
     try {
-      let result;
+      let result: unknown;
       switch (message.method) {
         case 'initialize': result = { protocolVersion: '2025-06-18', capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'dsh-comfyui-web', version: runtime.bridgeVersion }, instructions: MCP_INSTRUCTIONS }; break;
         case 'ping': result = {}; break;
         case 'tools/list': result = { tools: MCP_TOOLS }; break;
         case 'tools/call': {
-          try { result = await callComfyTool(runtime, message.params?.name, message.params?.arguments, message.params?._meta, controller.signal); }
+          try { result = await callComfyTool(runtime, message.params?.name as string, message.params?.arguments, message.params?._meta, controller.signal); }
           catch(e) {
             // A tool failure has to stay machine-readable: callers need the stage, the
             // node/widget that failed and the suggested next step, not one flat sentence.
-            const detail = { error: e.message };
-            for (const key of ['action', 'nodeId', 'widget', 'widgetKind', 'stage', 'hint', 'writeLeaseConflict', 'lease', 'example', 'receivedKeys']) {
-              if (e[key] !== undefined) detail[key] = e[key];
+            const failure = e as ToolError;
+            const detail: Record<string, unknown> = { error: failure.message };
+            for (const key of ['action', 'nodeId', 'widget', 'widgetKind', 'stage', 'hint', 'writeLeaseConflict', 'lease', 'example', 'receivedKeys'] as const) {
+              if (failure[key] !== undefined) detail[key] = failure[key];
             }
-            if (e.pageSide && e.stack) detail.stack = String(e.stack).slice(0, 4000);
-            result = { isError: true, content: [{ type: 'text', text: e.message + (detail.hint ? '\n下一步：' + detail.hint : '') }], structuredContent: detail };
+            if (failure.pageSide && failure.stack) detail.stack = String(failure.stack).slice(0, 4000);
+            result = { isError: true, content: [{ type: 'text', text: failure.message + (detail.hint ? '\n下一步：' + String(detail.hint) : '') }], structuredContent: detail };
           }
           break;
         }
         default: json(res, 200, { jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } }); return;
       }
       json(res, 200, { jsonrpc: '2.0', id, result });
-    } finally { pending.delete(id); }
+    } finally { if (id !== null) pending.delete(id); }
   };
 }
 
-export async function connectMcp(endpoint, token) {
+export async function connectMcp(endpoint: string, token: string): Promise<McpConnection> {
   let initialized = false;
-  const rpc = async (method, params, signal) => {
+  const rpc = async (method: string, params?: unknown, signal?: AbortSignal): Promise<any> => {
     const res = await fetch(endpoint, { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' },
-      signal, body: JSON.stringify({ jsonrpc: '2.0', id: randomUUID(), method, params }) });
-    const response = await res.json();
+      ...(signal ? { signal } : {}), body: JSON.stringify({ jsonrpc: '2.0', id: randomUUID(), method, params }) });
+    const response = await res.json() as { error?: { message?: string }; result?: any };
     if (!res.ok || response.error) throw new Error(response.error?.message || 'MCP HTTP ' + res.status);
     return response.result;
   };
   await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'dsh-comfyui-web-adapter', version: '0.5.1' } }, AbortSignal.timeout(2000));
   await fetch(endpoint, { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }), signal: AbortSignal.timeout(2000) });
   initialized = true;
-  return { rpc, initialized, tools: (await rpc('tools/list', undefined, AbortSignal.timeout(2000))).tools };
+  return { rpc, initialized, tools: (await rpc('tools/list', undefined, AbortSignal.timeout(2000))).tools as McpToolSpec[] };
 }

@@ -29,6 +29,9 @@ NPMJS = "https://registry.npmjs.org/"
 DSH_WEB_PATCH = "/etc/dsh-app/dsh-web.patch.yml"
 # Where runtime/bridge/dsh-go-bridge lands in the rootfs (loaded by absolute path from the overlay).
 DSH_GO_BRIDGE = "/opt/dsh-go/dsh-go-bridge"
+# The creative-tools plugin shipped with the app, loaded by path from the overlay
+# so it is present (and on) on a fresh install without a market round trip.
+DSH_GO_CREATIVE_TOOLS = "/opt/dsh-go/dsh-go-creative-tools"
 # runtime/boot/boot-cache.mjs: path cache for `dsh web` while it boots, preloaded by the dsh shim.
 BOOT_CACHE = "/opt/dsh-go/boot-cache.mjs"
 BOOT_CACHE_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "boot", "boot-cache.mjs")
@@ -948,7 +951,7 @@ def bridge_shared_rows():
                         "name: %s/lib/companion/full-context.js" % DSH_GO_BRIDGE)
 
 
-def overlay_entries(runtime_info, with_python=False, with_pnpm=False, with_bridge=False):
+def overlay_entries(runtime_info, with_python=False, with_pnpm=False, with_bridge=False, with_creative_tools=False):
     """Files dsh-app adds to the rootfs. Kept here so the recipe lives in one place."""
     E = {}
 
@@ -1043,7 +1046,18 @@ def overlay_entries(runtime_info, with_python=False, with_pnpm=False, with_bridg
                       "    - id: dsh-go-bridge\n"
                       "      name: %s/lib/index.js\n" % DSH_GO_BRIDGE)
             patch += bridge_shared_rows()
+        if with_creative_tools:
+            patch += ("#\n"
+                      "# dsh-go creative tools: the app's own plugin, loaded by path like the bridge.\n"
+                      "- insert:\n"
+                      "    - id: dsh-go-creative-tools\n"
+                      "      name: %s/lib/index.js\n" % DSH_GO_CREATIVE_TOOLS)
         f(DSH_WEB_PATCH.lstrip("/"), patch)
+    if with_creative_tools:
+        # The plugin imports @deepseek-ai/dsh-tools from the engine's install; a
+        # plugin under /opt/dsh-go resolves modules from /opt/dsh-go and / only,
+        # so expose the engine's node_modules on that path.
+        s("opt/dsh-go/node_modules", "../dsh/node_modules")
     d("root/.dsh", 0o700)
     d("root/.l2s", 0o700)          # PROOT_L2S_DIR: hard-link backing files (kept with /root on upgrade)
     d("root/workspace", 0o755)
@@ -1549,10 +1563,12 @@ def cmd_assemble(args):
                  "pnpm", pnpm_drop_reason)
     if args.bridge:
         add_tree(args.bridge, DSH_GO_BRIDGE.lstrip("/"), "bridge", lambda rel, abi, prune: None)
+    if args.creative_tools:
+        add_tree(args.creative_tools, DSH_GO_CREATIVE_TOOLS.lstrip("/"), "bridge", lambda rel, abi, prune: None)
 
     # 4. dsh-app overlay (wins over everything above)
     for p, e in overlay_entries(runtime_info, with_python=bool(args.python), with_pnpm=bool(args.pnpm_prefix),
-                                with_bridge=bool(args.bridge)).items():
+                                with_bridge=bool(args.bridge), with_creative_tools=bool(args.creative_tools)).items():
         entries[p] = e
 
     # 5. ELF audit + arch/libc pruning; Termux-style fixes for node-pty helpers
@@ -1901,6 +1917,7 @@ def main():
     p.add_argument("--deb", action="append", help="extra .deb to unpack and register (no maintainer scripts)")
     p.add_argument("--python", help="python-build-standalone install_only tarball -> /opt/python")
     p.add_argument("--bridge", help="dsh-go-bridge package dir -> " + DSH_GO_BRIDGE + " (+ overlay row)")
+    p.add_argument("--creative-tools", help="dsh-go-creative-tools package dir -> " + DSH_GO_CREATIVE_TOOLS + " (+ overlay row)")
     p.set_defaults(fn=cmd_assemble)
 
     p = sub.add_parser("manifest")

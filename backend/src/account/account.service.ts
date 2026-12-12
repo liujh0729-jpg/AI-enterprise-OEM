@@ -11,6 +11,7 @@ import {
   type RegisterMode,
 } from './account-settings.service';
 import { NotifyChannelService } from './notify-channel.service';
+import { SERVICE_TYPES } from '../common/constants';
 import type { PointsService } from '../points/points.service';
 
 const USERNAME_PATTERN = /^[A-Za-z0-9_-]{3,32}$/;
@@ -1365,6 +1366,151 @@ export class AccountService {
       take: Math.min(Math.max(limit, 1), 100),
     });
     return rows.map((row) => this.toPublic(row));
+  }
+
+  /**
+   * 平台后台直接开通账号并一次性配置多种身份：
+   * - 基础账号（用户名/邮箱/手机/初始密码，首登强制改密）；
+   * - 企业档案（企业名 / 信用代码 / 主体类型 / 省市）；
+   * - 服务商备案（可多类目，直接 APPROVED；PLATFORM_AGENT 会顺带建代理商档案）；
+   * - 企业成员关系（加入某企业主账号）；
+   * - 平台管理员角色。
+   * 全部在一个事务内完成，失败整体回滚；最后写审计。
+   */
+  async adminProvision(user: CurrentUser, body: Record<string, unknown>) {
+    // 管理员校验在路由层 requireAdmin 完成（AccountService 不持有 IdentityService）。
+    const text = (value: unknown) =>
+      typeof value === 'string' ? value.trim() : '';
+    const username = text(body.username);
+    const password = typeof body.password === 'string' ? body.password : '';
+    if (username.length < 3 || password.length < 6) {
+      throw new BusinessException(
+        ErrorCode.BAD_REQUEST,
+        '用户名至少 3 位、初始密码至少 6 位',
+      );
+    }
+    if (!USERNAME_PATTERN.test(username)) {
+      throw new BusinessException(
+        ErrorCode.BAD_REQUEST,
+        '用户名需为 3-32 位字母、数字、下划线或连字符',
+      );
+    }
+    const email = text(body.email).toLowerCase() || null;
+    const phone = text(body.phone) || null;
+    await this.assertUnique({ username, email, phone });
+    const rawEnterprise = (
+      body.enterprise && typeof body.enterprise === 'object'
+        ? body.enterprise
+        : null
+    ) as Record<string, unknown> | null;
+    const enterprise = rawEnterprise
+      ? {
+          name: text(rawEnterprise.name).slice(0, 200),
+          uscc: text(rawEnterprise.uscc).slice(0, 32),
+          subjectType: ['COMPANY', 'INDIVIDUAL', 'PERSONAL'].includes(
+            text(rawEnterprise.subjectType),
+          )
+            ? text(rawEnterprise.subjectType)
+            : 'COMPANY',
+          province: text(rawEnterprise.province).slice(0, 48),
+          city: text(rawEnterprise.city).slice(0, 48),
+        }
+      : null;
+    const providerTypes = Array.isArray(body.providerTypes)
+      ? (body.providerTypes as unknown[])
+          .map((item) => text(item))
+          .filter(
+            (item) =>
+              SERVICE_TYPES.includes(item as never) ||
+              item === 'PLATFORM_AGENT',
+          )
+      : [];
+    const memberOf = text(body.memberOfOrgUserId);
+    const makeAdmin = body.makePlatformAdmin === true;
+    const passwordHash = await bcrypt.hash(password, 10);
+    const created = await this.prisma.$transaction(async (tx) => {
+      const account = await tx.account.create({
+        data: {
+          username,
+          email,
+          phone,
+          passwordHash,
+          emailVerified: email ? 1 : 0,
+          phoneVerified: phone ? 1 : 0,
+          mustChangePassword: 1,
+          role: makeAdmin ? 'PLATFORM_ADMIN' : 'USER',
+        },
+      });
+      const userId = String(account.id);
+      if (enterprise?.name) {
+        await tx.enterpriseProfile.create({
+          data: {
+            userId,
+            name: enterprise.name,
+            uscc: enterprise.uscc,
+            subjectType: enterprise.subjectType,
+            province: enterprise.province,
+            city: enterprise.city,
+            status: 'APPROVED',
+          },
+        });
+      }
+      for (const providerType of providerTypes) {
+        await tx.providerApplication.create({
+          data: {
+            userId,
+            providerType,
+            orgName: enterprise?.name || username,
+            status: 'APPROVED',
+            auditedAt: new Date(),
+            intro: '平台后台直接开通',
+          },
+        });
+        if (providerType === 'PLATFORM_AGENT') {
+          const seq = (await tx.agentProfile.count()) + 1;
+          await tx.agentProfile.create({
+            data: {
+              userId,
+              agentNo: `AG${String(seq).padStart(5, '0')}`,
+              province: enterprise?.province || '',
+              city: enterprise?.city || '',
+              createdBy: user.userId,
+            },
+          });
+        }
+      }
+      if (memberOf) {
+        const exists = await tx.orgStaff.findUnique({
+          where: {
+            orgType_orgUserId_memberUserId: {
+              orgType: 'ENTERPRISE',
+              orgUserId: memberOf,
+              memberUserId: userId,
+            },
+          },
+        });
+        if (!exists) {
+          await tx.orgStaff.create({
+            data: {
+              orgType: 'ENTERPRISE',
+              orgUserId: memberOf,
+              memberUserId: userId,
+              status: 'ACTIVE',
+              invitedBy: user.userId,
+              confirmedAt: new Date(),
+            },
+          });
+        }
+      }
+      return account;
+    });
+    await this.syncDirectory(created);
+    await this.audit(
+      user.userId,
+      'ADMIN_PROVISION',
+      `target=${created.id} roles=${providerTypes.join('/')}${makeAdmin ? ' admin' : ''}`,
+    );
+    return this.toPublic(created);
   }
 
   // ---------- 目录同步与审计 ----------

@@ -1,0 +1,14 @@
+.solid.solid {
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+}
+
+@media (hover: hover) {
+  .solid.solid:hover:not(:disabled) {
+    background: var(--dsw-alias-bg-layer-3);
+  }
+}
+
+.solid.solid:active:not(:disabled) {
+  background: var(--dsw-alias-bg-layer-3);
+}

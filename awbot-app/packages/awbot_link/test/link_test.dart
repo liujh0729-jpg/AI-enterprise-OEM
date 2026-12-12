@@ -89,6 +89,28 @@ void main() {
     expect(writer.upserted.single.apiKey, 'sk-test');
   });
 
+  test('模型同步抛异常时心跳不停，下一拍继续', () async {
+    await store.writeHostToken('awb_1');
+    heartbeat(
+      (_) => {
+        'modelGrant': {
+          'channelId': 0,
+          'baseUrl': 'https://api.example.com/v1',
+          'protocol': 'openai',
+          'apiKey': 'sk-test',
+          'model': 'deepseek-chat',
+          'source': 'default',
+        },
+      },
+    );
+
+    expect(await link.start(), isTrue);
+    // A thrown store read ends models.apply; the loop must survive it.
+    phone.failReads = 1;
+    await waitUntil(() => transport.callsTo(heartbeatPath).length >= 3, reason: '异常后仍在心跳');
+    expect(link.state.status, isNot(AWBotLinkStatus.stopped));
+  });
+
   test('没有设备令牌时不启动，状态停在未配对', () async {
     expect(await link.start(), isFalse);
     expect(link.state.status, AWBotLinkStatus.unpaired);

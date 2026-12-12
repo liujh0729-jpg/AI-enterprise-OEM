@@ -82,6 +82,9 @@ describe('normalizeDownloadUrl', () => {
     expect(normalizeDownloadUrl('/downloads/AWBotDSH.exe')).toBe(
       '/downloads/AWBotDSH.exe',
     );
+    expect(
+      normalizeDownloadUrl('https://cdn.example.com/aipdd-enterprise.zip'),
+    ).toBe('https://cdn.example.com/aipdd-enterprise.zip');
   });
 
   it('丢弃脚本协议、协议相对与空值', () => {

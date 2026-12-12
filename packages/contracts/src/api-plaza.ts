@@ -21,8 +21,13 @@ const idParams = z.object({ id: z.coerce.number().int().positive() });
  * - 转发一律使用平台级 AIPDD Key，用户自带的 `sk-` Key 仍留在「API Key 管理」，不进广场、不扣积分。
  */
 
-export const apPlatformSchema = z.enum(["xhs", "dy", "wx"]);
+export const apPlatformSchema = z.enum(["xhs", "dy", "wx", "google"]);
 export type ApPlatform = z.infer<typeof apPlatformSchema>;
+
+/** 平台筛选：ALL + 全部平台，枚举值只从 apPlatformSchema 派生，不在各处另抄清单。 */
+const apPlatformFilterSchema = z
+  .union([z.literal("ALL"), apPlatformSchema])
+  .default("ALL");
 
 export const apOperationSchema = z.enum([
   "search",
@@ -67,6 +72,7 @@ export const apPlatformLabels: Record<ApPlatform, string> = {
   xhs: "小红书",
   dy: "抖音",
   wx: "微信公众号",
+  google: "Google 搜索",
 };
 
 export const apOperationLabels: Record<ApOperation, string> = {
@@ -106,6 +112,10 @@ export type ApUsageStat = z.infer<typeof apUsageStatSchema>;
 export const apInterfaceSchema = z.object({
   id: z.number().int(),
   provider: z.string(),
+  /** 模板键（如 xhs:search、google:search）：目录里每个接口唯一一次，价格唯一 */
+  templateKey: z.string(),
+  /** 对外网关上该接口接受的 HTTP 方法：POST 走 JSON 体，GET 走查询串 */
+  method: z.enum(["GET", "POST"]),
   platform: apPlatformSchema,
   platformLabel: z.string(),
   operation: apOperationSchema,
@@ -313,6 +323,8 @@ const awcoinAmount = z.coerce.number().nonnegative().max(10000000);
 
 export const apCatalogSaveSchema = z.object({
   id: z.coerce.number().int().nonnegative().default(0),
+  /** 模板键：非空时表示从已知模板添加，platform/operation/路径等取模板值，不再自由编辑 */
+  templateKey: z.string().trim().max(64).default(""),
   /** 0＝AIPDD 平台 Key（与模型广场同一口径）；>0＝model_upstreams 里的渠道 */
   upstreamId: z.coerce.number().int().nonnegative().default(0),
   provider: z.string().trim().min(1).max(24).default("AIPDD"),
@@ -413,7 +425,7 @@ export type ApUpstream = z.infer<typeof apUpstreamSchema>;
 
 const usageFilter = {
   source: z.enum(["ALL", "IN_APP", "API", "DSH"]).default("ALL"),
-  platform: z.enum(["ALL", "xhs", "dy", "wx"]).default("ALL"),
+  platform: apPlatformFilterSchema,
   operation: z.enum(["ALL", "search", "detail", "account_list", "comments"]).default("ALL"),
   settleState: z.enum(["ALL", "FREE", "SETTLED", "PENDING", "REFUNDED", "UNKNOWN"]).default("ALL"),
   from: z.string().trim().max(32).default(""),
@@ -426,7 +438,7 @@ export const apiPlazaEndpoints = {
     path: "/enterprise/api-plaza/catalog",
     params: z.object({}),
     query: z.object({
-      platform: z.enum(["ALL", "xhs", "dy", "wx"]).default("ALL"),
+      platform: apPlatformFilterSchema,
       operation: z
         .enum(["ALL", "search", "detail", "account_list", "comments"])
         .default("ALL"),
@@ -507,7 +519,7 @@ export const apiPlazaAdminEndpoints = {
     params: z.object({}),
     query: pageQuerySchema.extend({
       keyword: z.string().trim().max(128).default(""),
-      platform: z.enum(["ALL", "xhs", "dy", "wx"]).default("ALL"),
+      platform: apPlatformFilterSchema,
       operation: z
         .enum(["ALL", "search", "detail", "account_list", "comments"])
         .default("ALL"),

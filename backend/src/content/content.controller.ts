@@ -502,6 +502,10 @@ export class ContentController {
     return ok(await this.digitalAssets.list(user, query));
   }
 
+  async digitalAssetStatus() {
+    return ok(await this.digitalAssets.storageStatus());
+  }
+
   async digitalAssetLabels(user: CurrentUser) {
     return ok(await this.digitalAssets.labels(user));
   }

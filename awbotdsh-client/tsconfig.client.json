@@ -52,13 +52,7 @@
       "path": "./packages/client/awbotdsh-media/tsconfig.client.json"
     },
     {
-      "path": "./packages/client/awbotdsh-insight/tsconfig.client.json"
-    },
-    {
-      "path": "./packages/client/awbotdsh-supply/tsconfig.client.json"
-    },
-    {
-      "path": "./packages/client/awbotdsh-marketing/tsconfig.client.json"
+      "path": "./packages/client/awbotdsh-intelligent-work/tsconfig.client.json"
     },
     {
       "path": "./packages/client/awbotdsh-small-world/tsconfig.client.json"
@@ -68,9 +62,6 @@
     },
     {
       "path": "./packages/client/awbotdsh-market/tsconfig.host.json"
-    },
-    {
-      "path": "./packages/client/awbotdsh-vectcut/tsconfig.client.json"
     },
     {
       "path": "./packages/client/awbotdsh-browser/tsconfig.client.json"

@@ -74,6 +74,7 @@ const PAGE_SIZE = 20;
 
 const EMPTY_CATALOG: ApCatalogSave = {
   id: 0,
+  templateKey: "",
   upstreamId: 0,
   provider: "AIPDD",
   platform: "xhs",
@@ -121,6 +122,7 @@ const EMPTY_BATCH: BatchDraft = {
 function rowToDraft(row: ApAdminInterface): ApCatalogSave {
   return {
     id: row.id,
+    templateKey: row.templateKey,
     upstreamId: row.upstreamId,
     provider: row.provider,
     platform: row.platform,
@@ -1214,7 +1216,11 @@ export function ApiPlazaAdminTab() {
                 style={{ width: "100%" }}
                 value={catalogDraft.platform}
                 onChange={(value) =>
-                  setCatalogDraft((prev) => ({ ...prev, platform: value }))
+                  setCatalogDraft((prev) => ({
+                    ...prev,
+                    platform: value,
+                    templateKey: `${value}:${prev.operation}`,
+                  }))
                 }
                 options={AP_PLATFORM_OPTIONS}
               />
@@ -1227,7 +1233,11 @@ export function ApiPlazaAdminTab() {
                 style={{ width: "100%" }}
                 value={catalogDraft.operation}
                 onChange={(value) =>
-                  setCatalogDraft((prev) => ({ ...prev, operation: value }))
+                  setCatalogDraft((prev) => ({
+                    ...prev,
+                    operation: value,
+                    templateKey: `${prev.platform}:${value}`,
+                  }))
                 }
                 options={AP_OPERATION_OPTIONS}
               />

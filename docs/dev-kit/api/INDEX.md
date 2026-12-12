@@ -13,6 +13,7 @@
 | `admin` | 平台管理后台 | 193 | `admin.md` |
 | `agent` | 智能体记忆 | 5 | `agent.md` |
 | `agent-dispatch` | agent-dispatch | 4 | `agent-dispatch.md` |
+| `agents` | agents | 10 | `agents.md` |
 | `ai` | AI 能力 | 26 | `ai.md` |
 | `ai-call` | AI 调用账号 | 10 | `ai-call.md` |
 | `ai-social` | ai-social | 1 | `ai-social.md` |
@@ -34,7 +35,7 @@
 | `collab` | 协作底座 | 16 | `collab.md` |
 | `community` | 创意社区 | 18 | `community.md` |
 | `connections` | 达人建联 | 10 | `connections.md` |
-| `content` | 内容创作与 Agent | 99 | `content.md` |
+| `content` | 内容创作与 Agent | 100 | `content.md` |
 | `contracts` | 签约管理 | 18 | `contracts.md` |
 | `crm` | CRM | 155 | `crm.md` |
 | `data-tables` | 多维表格 | 38 | `data-tables.md` |
@@ -106,7 +107,7 @@
 | `rpa` | RPA自动化 | 70 | `rpa.md` |
 | `rules` | 规则引擎 | 4 | `rules.md` |
 | `seo` | SEO 工作台 | 78 | `seo.md` |
-| `service-desk` | 客服工单 | 45 | `service-desk.md` |
+| `service-desk` | 客服工单 | 49 | `service-desk.md` |
 | `service-market` | service-market | 47 | `service-market.md` |
 | `services` | 服务发布 | 7 | `services.md` |
 | `shares` | 公开分享 | 4 | `shares.md` |
@@ -114,6 +115,7 @@
 | `smart` | IT服务 | 12 | `smart.md` |
 | `sns` | 站内消息 | 1 | `sns.md` |
 | `staff` | 职员与代理人 | 18 | `staff.md` |
+| `subscriptions` | subscriptions | 6 | `subscriptions.md` |
 | `supply` | 供销网络 | 48 | `supply.md` |
 | `surveys` | 问卷 | 9 | `surveys.md` |
 | `takeout` | takeout | 27 | `takeout.md` |

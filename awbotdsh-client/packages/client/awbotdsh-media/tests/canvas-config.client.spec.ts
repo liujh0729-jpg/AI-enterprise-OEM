@@ -7,7 +7,7 @@
  *  ① config.js 读的是 window.DP，而面板挂的是 window.DramaPanel；
  *  ② core.js 把 DP.configLayer 置回 null，配置层永远拿不到容器。
  * 因此这里不再自造 DP，而是验证真实装配后的行为：
- *  ① 输入过程中 DOM 不重建（焦点不丢）；② 参数全部展开，无 <select>；
+ *  ① 输入过程中 DOM 不重建（焦点不丢）；② 参数全部展开，模型字段是下拉；
  *  ③ 只有节点或字段集合变了才重建；④ 改动落盘到 /configs。
  */
 import { readFileSync } from 'node:fs'
@@ -32,6 +32,8 @@ interface CanvasState {
   currentId: string
   selectedNode: string
   configs: NodeConfigs
+  mediaModels: { media?: { groups?: Record<string, Array<{ id: string }>> } } | null
+  mediaModelsAt: number
 }
 
 /** The subset of the panel runtime this spec drives. */
@@ -79,21 +81,50 @@ const chipsOf = (layer: HTMLElement, key: string): HTMLElement[] =>
   Array.from(layer.querySelectorAll<HTMLElement>(`.dp-choice[data-key="${key}"]`))
 
 describe('画布配置层', () => {
-  it('真实装配后拿到容器，选中视频节点展开全部参数且没有下拉控件', () => {
+  it('真实装配后拿到容器，选中视频节点展开全部参数，模型是下拉', () => {
     const { dp } = boot()
     expect(dp.configLayer).toBe(document.getElementById('config-layer'))
     dp.renderConfig()
     const layer = dp.configLayer
     expect(layer.classList.contains('is-on')).toBe(true)
-    expect(layer.querySelectorAll('.dp-field').length).toBe(4)
-    expect(layer.querySelector('select')).toBeNull()
+    expect(layer.querySelectorAll('.dp-field').length).toBe(6)
+    const selects = layer.querySelectorAll('select')
+    expect(selects.length).toBe(1)
+    expect((selects[0] as HTMLSelectElement).dataset.key).toBe('videoModel')
     const text = layer.textContent
     expect(text).toContain('提示词')
     expect(text).toContain('分辨率')
     expect(text).toContain('画面比例')
     expect(text).toContain('时长（秒）')
+    expect(text).toContain('超清增强')
     expect(chipsOf(layer, 'resolution').map(chip => chip.dataset.value)).toEqual(['720p', '1080p'])
+    expect(chipsOf(layer, 'superResolution').map(chip => chip.dataset.value)).toEqual(['', 'on'])
     expect(chipsOf(layer, 'ratio').map(chip => chip.dataset.value)).toEqual(['16:9', '9:16', '1:1', '4:3', '3:4'])
+  })
+
+  it('模型目录到达后下拉填入选项，并保留目录外的历史值', () => {
+    const { dp } = boot({ configs: { video: { video: { videoModel: 'ap-legacy' } } } })
+    dp.state.mediaModels = {
+      media: { groups: { image: [{ id: 'ap-seedream-5.0-pro' }], video: [{ id: 'ap-minimax-h3' }, { id: 'ap-seedance-1.0' }] } },
+    }
+    dp.state.mediaModelsAt = Date.now()
+    dp.renderConfig()
+    const select = dp.configLayer.querySelector('[data-key="videoModel"]') as HTMLSelectElement
+    expect(Array.from(select.options).map(option => option.value)).toEqual(['', 'ap-minimax-h3', 'ap-seedance-1.0', 'ap-legacy'])
+    expect(select.value).toBe('ap-legacy')
+    select.value = 'ap-seedance-1.0'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(dp.state.configs.video!.video!.videoModel).toBe('ap-seedance-1.0')
+  })
+
+  it('没有模型目录时下拉只有「跟随设置」占位，不报错', () => {
+    const { dp } = boot()
+    dp.renderConfig()
+    const select = dp.configLayer.querySelector('[data-key="videoModel"]') as HTMLSelectElement
+    expect(select.options.length).toBe(1)
+    expect(select.options[0]!.value).toBe('')
+    expect(select.options[0]!.textContent).toBe('未选择（跟随设置）')
+    expect(dp.configLayer.querySelector('.dp-field-videoModel')).not.toBeNull()
   })
 
   it('已存配置回填到对应控件', () => {
@@ -151,7 +182,7 @@ describe('画布配置层', () => {
     expect(chipsOf(dp.configLayer, 'resolution')[0]!.classList.contains('is-on')).toBe(false)
   })
 
-  it('剧本节点不出配置层；图片节点出提示词、比例与尺寸', () => {
+  it('剧本节点不出配置层；图片节点出提示词、模型、比例与尺寸', () => {
     const { dp } = boot()
     dp.renderConfig()
     expect(dp.configLayer.classList.contains('is-on')).toBe(true)
@@ -163,7 +194,8 @@ describe('画布配置层', () => {
     dp.renderConfig()
     expect(dp.configLayer.classList.contains('is-on')).toBe(true)
     const keys = Array.from(dp.configLayer.querySelectorAll('.dp-field-input')).map(node => (node as HTMLElement).dataset.key)
-    expect(keys).toEqual(['prompt', 'size'])
+    expect(keys).toEqual(['prompt', 'imageModel', 'size'])
+    expect((dp.configLayer.querySelector('[data-key="imageModel"]') as HTMLSelectElement).tagName).toBe('SELECT')
     expect(chipsOf(dp.configLayer, 'ratio').length).toBe(5)
     expect(dp.configLayer.querySelector('[data-key="size"]')?.getAttribute('placeholder')).toBe('宽 x 高，例如 1024x1024')
   })
@@ -171,7 +203,8 @@ describe('画布配置层', () => {
   it('字段表内置：渲染不请求工具箱目录', () => {
     const { dp, api } = boot()
     dp.renderConfig()
-    expect(api).not.toHaveBeenCalled()
+    // Only the media catalog is loaded for model fields, never the toolbox catalog.
+    expect(api.mock.calls.map(call => call[0])).toEqual(['/media-models'])
   })
 
   it('关闭按钮收起配置层并取消选中', () => {

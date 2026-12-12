@@ -17,11 +17,8 @@ import '../../state/android_features.dart';
 import '../../state/plugins_state.dart';
 import '../common/feature_tile.dart';
 import '../agents/team_page.dart';
-import '../bots/bots_page.dart';
-import '../community/community_page.dart';
 import '../cordis/cordis_page.dart';
 import '../files/files_page.dart';
-import '../forum/forum_home_page.dart';
 import '../phone/phone_control_screen.dart';
 import '../plugins/plugin_detail_sheet.dart';
 import '../plugins/plugins_screen.dart';
@@ -31,7 +28,6 @@ import '../providers/providers_page.dart';
 import '../remote/remote_screen.dart';
 import '../session/session_artifacts.dart';
 import '../session/session_detail_page.dart';
-import '../share_code/profile_share_sheet.dart';
 import '../shell/session_search_page.dart';
 import '../terminal/terminal_page.dart';
 import '../theme/app_icons.dart';
@@ -147,10 +143,6 @@ class FeatureSection {
 }
 
 String _session(String? id) => id ?? '';
-
-/// 社区, with the forum card at its top opening the forum's home.
-Widget communityPage() =>
-    Builder(builder: (context) => CommunityPage(onOpenForum: () => Navigator.of(context).push(ForumHomePage.route())));
 
 /// Back to the chat, where the composer does the rest (`@`, the mic).
 void _backToChat(BuildContext context, WidgetRef ref, String? _) =>
@@ -321,37 +313,6 @@ final featureSections = <FeatureSection>[
       web: const DshWebTarget(pluginItem: ['语音输入', 'Voice input']),
     ),
   ]),
-  FeatureSection.localized((l10n) => l10n.catalogCommunitySharingSection, [
-    FeatureItem.localized(
-      id: 'forum',
-      title: (l10n) => l10n.catalogForum,
-      summary: (l10n) => l10n.catalogForumSummary,
-      icon: AppIcons.forum,
-      native: (_) => const ForumHomePage(),
-    ),
-    FeatureItem.localized(
-      id: 'community',
-      title: (l10n) => l10n.catalogCommunity,
-      summary: (l10n) => l10n.catalogCommunitySummary,
-      icon: AppIcons.community,
-      tile: FeatureKind.community,
-      native: (_) => communityPage(),
-    ),
-    FeatureItem.localized(
-      id: 'ds-bot',
-      title: (_) => 'DS Bot',
-      summary: (l10n) => l10n.catalogBotSummary,
-      icon: AppIcons.bot,
-      native: (_) => const BotsPage(),
-    ),
-    FeatureItem.localized(
-      id: 'share-profile',
-      title: (l10n) => l10n.catalogShareProfile,
-      summary: (l10n) => l10n.catalogShareProfileSummary,
-      icon: AppIcons.shareConfig,
-      action: (context, ref, _) => showShareProfileSheet(context),
-    ),
-  ]),
   FeatureSection.localized((l10n) => l10n.catalogToolsSection, [
     FeatureItem.localized(
       id: 'search',
@@ -372,13 +333,6 @@ final featureSections = <FeatureSection>[
       icon: AppIcons.workspace,
       tile: FeatureKind.workspace,
       native: (_) => const WorkspacesPage(),
-    ),
-    FeatureItem.localized(
-      id: 'web',
-      title: (l10n) => l10n.commonWeb,
-      summary: (l10n) => l10n.catalogWebSummary,
-      icon: AppIcons.webApp,
-      web: const DshWebTarget(),
     ),
   ]),
   // The same pages as in 设置 (one home, one name), for people who look

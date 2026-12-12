@@ -87,6 +87,7 @@
       '<div class="project-tabs"><button class="' + (state.projectTab === 'canvas' ? 'active' : '') + '" data-act="tab" data-tab="canvas">' + DP.t('project.canvas') + '</button>' +
       '<button class="' + (state.projectTab === 'episodes' ? 'active' : '') + '" data-act="tab" data-tab="episodes">' + DP.t('project.episodes') + '</button>' +
       '<button class="' + (state.projectTab === 'prompts' ? 'active' : '') + '" data-act="tab" data-tab="prompts">' + DP.t('project.prompts') + '</button>' +
+      '<button class="' + (state.projectTab === 'tasks' ? 'active' : '') + '" data-act="tab" data-tab="tasks">' + DP.t('project.tasks') + '</button>' +
       (embed ? '<button class="' + (state.projectTab === 'embed' ? 'active' : '') + '" data-act="tab" data-tab="embed">' + DP.t('project.embed') + '</button>' : '') + '</div>' +
       '<div class="spacer"></div>' +
       '<button class="btn small" data-act="open-import">' + DP.t('project.import') + '</button>' +
@@ -232,6 +233,25 @@
     return '<iframe src="' + DP.esc(url) + '" title="' + DP.esc(DP.t('embed.title')) + '" style="border:0;width:100%;height:100%;background:var(--drama-bg)"></iframe>'
   }
 
+  /** 任务页签：当前项目进行中的作业，附取消入口。 */
+  function renderTasks() {
+    var jobs = ((state.data && state.data.jobs) || []).filter(function (job) {
+      return job && job.projectId === state.currentId && (job.status === 'running' || job.status === 'stopping')
+    })
+    if (jobs.length === 0) return '<div class="episode-wrap"><div class="empty">' + DP.t('tasks.empty') + '</div></div>'
+    var rows = jobs.map(function (job) {
+      var label = String(job.label || '').replace(/^\[[^\]]+\]\s*/, '')
+      var progress = String(job.progress || '')
+      return '<div class="task-row">' +
+        '<div class="task-text"><strong>' + DP.esc(DP.runtimeText(label)) + '</strong>' +
+        '<span>' + DP.esc(progress || DP.t('job.running')) + '</span>' +
+        '<span>' + DP.t('tasks.started', { time: DP.esc(DP.fmtDate(job.startedAt)) }) + '</span></div>' +
+        '<button class="btn small" data-act="cancel-job" data-job="' + DP.esc(job.id) + '">' + DP.t('jobPill.cancel') + '</button></div>'
+    }).join('')
+    return '<div class="episode-wrap"><div class="panel"><div class="toolbar"><div><h2>' + DP.t('project.tasks') + '</h2>' +
+      '<div class="hint">' + DP.t('tasks.count', { count: jobs.length }) + '</div></div></div>' + rows + '</div></div>'
+  }
+
   function jobPill(job) {
     var total = Math.max(1, Number(job.progress && job.progress.total) || 1)
     var done = Math.max(0, Number(job.progress && job.progress.done) || 0)
@@ -250,15 +270,17 @@
       ? renderEpisodes(project)
       : state.projectTab === 'prompts'
           ? renderPromptPresets(project)
-          : state.projectTab === 'embed'
-              ? renderEmbed()
-              : DP.renderCanvas(project)
+          : state.projectTab === 'tasks'
+              ? renderTasks()
+              : state.projectTab === 'embed'
+                  ? renderEmbed()
+                  : DP.renderCanvas(project)
     return '<div class="project-shell">' + projectTop(project) + '<div class="project-body">' + body +
       (running ? jobPill(running) : '') +
       (state.message ? '<div class="project-toast"><div class="message ' + DP.esc(state.message.kind) + '">' + DP.esc(DP.messageText(state.message)) + '</div></div>' : '') + '</div></div>'
   }
 
-  /** 媒体模型下拉：取值集合来自媒体网关目录，自动档为空值。 */
+  /** 媒体模型下拉：取值集合来自「设置 → 模型」的目录，自动档为空值。 */
   function mediaModelOptions(kind, current) {
     var catalog = state.mediaModels || {}
     var groups = (catalog.media && catalog.media.groups) || {}
@@ -286,6 +308,16 @@
     return empty ? DP.t('settings.modelCatalogHint') : ''
   }
 
+  /** 设置页左侧目录：顺序与下方面板拼接顺序一一对应。 */
+  var SETTINGS_SECTIONS = [
+    { id: 'production', titleKey: 'settings.heading' },
+    { id: 'directory', titleKey: 'settings.directoryHeading' },
+    { id: 'mediakit', titleKey: 'mediakit.heading' },
+    { id: 'gateway', titleKey: 'gateway.heading', noConfig: true },
+    { id: 'assetChannel', titleKey: 'assetChannel.heading' },
+    { id: 'tos', titleKey: 'tos.heading' }
+  ]
+
   function renderSettings() {
     var data = state.data || {}
     var settings = data.settings || {}
@@ -307,7 +339,7 @@
       })
     })
     var media = data.media || { available: false, detail: DP.t('runtime.error.mediaNotConnected') }
-    return '<div class="panel"><h2>' + DP.t('settings.heading') + '</h2><div class="form">' +
+    var panelsHtml = '<div class="panel"><h2>' + DP.t('settings.heading') + '</h2><div class="form">' +
       '<div class="field"><label>' + DP.t('settings.appearance') + '</label><select id="set-appearance">' + ['follow', 'light', 'dark'].map(function (value) {
         return '<option value="' + value + '"' + (appearance === value ? ' selected' : '') + '>' + DP.t('appearance.' + value) + '</option>'
       }).join('') + '</select><div class="hint">' + DP.t('settings.appearanceHint') + '</div></div>' +
@@ -323,8 +355,18 @@
       (modelHint ? '<div class="hint" style="margin-top:-6px">' + DP.esc(modelHint) + '</div>' : '') +
       '<div class="row2"><div class="field"><label>' + DP.t('settings.ttsVoice') + '</label><input id="set-tts-voice" value="' + DP.esc(settings.ttsVoice || 'alloy') + '" /></div>' +
       '<div class="field"><label>' + DP.t('settings.mediaConcurrency') + '</label><input id="set-media-concurrency" type="number" min="1" max="8" value="' + DP.esc(settings.mediaConcurrency || 2) + '" /></div></div>' +
-      '<div class="field"><label>' + DP.t('settings.workspace') + '</label><input id="set-workspace" value="' + DP.esc(settings.workspaceDir || data.workspaceDir || '') + '" /></div>' +
       '<div class="field"><label>' + DP.t('settings.embed') + '</label><input id="set-embed" value="' + DP.esc(settings.embedUrl || '') + '" placeholder="' + DP.esc(DP.t('settings.embedPlaceholder')) + '" /><div class="hint">' + DP.t('settings.embedHint') + '</div></div>' +
+      '<div class="actions"><button class="btn primary" data-act="save-settings">' + DP.t('settings.save') + '</button></div></div></div>' +
+      '<div class="panel"><h2>' + DP.t('settings.directoryHeading') + '</h2><div class="hint" style="margin-bottom:12px">' + DP.t('settings.directoryHint') + '</div><div class="form">' +
+      '<div class="field"><label>' + DP.t('settings.workspace') + '</label><input id="set-workspace" value="' + DP.esc(settings.workspaceDir || data.workspaceDir || '') + '" /></div>' +
+      '<div class="field"><label>' + DP.t('settings.vectcutDir') + '</label><input id="set-vectcut-dir" value="' + DP.esc(settings.vectcutDir || '') + '" placeholder="' + DP.esc(DP.t('settings.vectcutDirPlaceholder')) + '" /><div class="hint">' + DP.t('settings.vectcutDirHint') + '</div></div>' +
+      '<div class="section-title"><strong>' + DP.t('settings.artifactSync') + '</strong></div>' +
+      '<div class="hint" style="margin-bottom:8px">' + DP.t('settings.artifactSyncHint') + '</div>' +
+      '<div class="row3">' +
+      ['project', 'local', 'cloud'].map(function (key) {
+        var on = !settings.artifactSync || settings.artifactSync[key] !== false
+        return '<label class="field"><span style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="set-sync-' + key + '"' + (on ? ' checked' : '') + ' />' + DP.t('settings.artifactSync.' + key) + '</span></label>'
+      }).join('') + '</div>' +
       '<div class="actions"><button class="btn primary" data-act="save-settings">' + DP.t('settings.save') + '</button></div></div></div>' +
       '<div class="panel"><h2>' + DP.t('mediakit.heading') + '</h2>' +
       '<div class="hint" style="margin-bottom:12px">' + DP.t('mediakit.hint') + '</div>' +
@@ -384,6 +426,24 @@
       '<button class="btn danger" data-act="clear-tos">' + DP.t('tos.clear') + '</button></div>' +
       '<div class="hint">' + DP.t('settings.status', { detail: DP.esc(DP.runtimeText(tos.detail || DP.t('option.disabled'))) }) + DP.t('tos.credentialHint') + '</div>' +
       '</div></div>'
+
+    var panels = panelsHtml.split('<div class="panel">').slice(1).map(function (chunk) {
+      return '<div class="panel">' + chunk
+    })
+    var activeId = state.settingsSection || 'production'
+    var activeAt = 0
+    for (var i = 0; i < SETTINGS_SECTIONS.length; i += 1) {
+      if (SETTINGS_SECTIONS[i].id === activeId) activeAt = i
+    }
+    var nav = SETTINGS_SECTIONS.map(function (section, index) {
+      return '<button type="button" class="' + (index === activeAt ? 'active' : '') + '" data-act="settings-section" data-section="' + section.id + '">' +
+        DP.t(section.titleKey) + '</button>'
+    }).join('')
+    var note = SETTINGS_SECTIONS[activeAt].noConfig
+      ? '<div class="settings-note">' + DP.t('settings.noConfig') + '</div>'
+      : ''
+    return '<div class="settings-shell"><nav class="settings-nav">' + nav + '</nav>' +
+      '<div class="settings-body">' + note + (panels[activeAt] || '') + '</div></div>'
   }
 
   function renderImport() {

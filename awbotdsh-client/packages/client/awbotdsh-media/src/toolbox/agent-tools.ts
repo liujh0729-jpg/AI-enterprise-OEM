@@ -44,6 +44,13 @@ const DESCRIPTION: Record<ToolKind, string> = {
   'image-generate': '文生图：提示词 → AIPDD 图像模型生成图片并保存到项目素材。',
   'image-edit': '图生图：1–4 张参考图 + 编辑提示词 → 改风格、换背景或局部修改。',
   'image-watermark': '图片去水印：批量图生图擦除水印、全部文字或图标。',
+  'image-restore': '图片超清修复：低清图片 → 超清与细节修复（通用/纹理/人像侧重）。',
+  'image-smart-erase': '图片智能全消：批量清理字幕、图标、角标、水印等叠加层，可限定范围。',
+  'video-restore': '视频超清修复：批量放大到 720P/1080P/2K，本地重编码并可选降噪；已是高分辨率则跳过。',
+  'dynamic-captions': '动态字幕：识别口播 → 生成带样式的字幕并烧录进视频，另存 SRT/ASS 供剪映使用。',
+  'viral-template': '网感模板：给视频加开场钩子卡、进度条与结尾引导，可选强调色。',
+  'video-smart-erase': '视频智能全消：逐帧擦除字幕、图标、角标、水印，可限定范围与抽帧间隔；较慢。',
+  'video-subtitle-erase': '视频去字幕：框选字幕区域，本地 delogo 快速擦除并保留原音轨。',
   'video-reverse-script': '视频反推剧本：关键帧 → 视觉模型 → 分镜 txt。',
   'face-swap-live': '换脸直播控制：查看/启停本机换脸引擎、上传人脸、修改参数。',
   'motion-blockbuster': '动效大片：文本写 MG 页面 → 随包 Chromium 逐帧 → ffmpeg 成片。',
@@ -110,7 +117,7 @@ export function toolboxTools(service: DramaService): ToolDefinition[] {
           if (field.multiple) input[field.key] = uploaded
           else if (uploaded[0] !== undefined) input[field.key] = uploaded[0]
         }
-        return safeJson(await service.toolboxRunNow(projectId, spec.kind, input, exec.signal))
+        return safeJson(await service.toolboxRunNow(projectId, spec.kind, input, exec.signal, exec.agent?.id))
       },
     })]
   })

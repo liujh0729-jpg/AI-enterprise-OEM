@@ -104,6 +104,124 @@ describe('RemoteBindService.createCode', () => {
   });
 });
 
+type Row = Record<string, unknown>;
+
+/**
+ * 内存绑定码表：让「手机签发票据 → 桌面既有 resolve 链路兑换」在同一次调用里真正走通，
+ * 而不是靠 mock 回填一张长得像的码。
+ */
+function bindStore() {
+  const rows: Row[] = [];
+  const audits: Row[] = [];
+  const prismaStub = {
+    remoteBindCode: {
+      create: ({ data }: { data: Row }) => {
+        rows.push({ id: `c${rows.length + 1}`, consumedAt: null, ...data });
+        return Promise.resolve(data);
+      },
+      findUnique: ({ where }: { where: Row }) =>
+        Promise.resolve(
+          rows.find((row) => row.codeHash === where.codeHash) ?? null,
+        ),
+      updateMany: ({ where, data }: { where: Row; data: Row }) => {
+        const hits = rows.filter(
+          (row) => row.id === where.id && row.consumedAt === null,
+        );
+        hits.forEach((row) => Object.assign(row, data));
+        return Promise.resolve({ count: hits.length });
+      },
+    },
+    auditLog: {
+      create: ({ data }: { data: Row }) => {
+        audits.push(data);
+        return Promise.resolve(data);
+      },
+    },
+    account: {
+      findUnique: () =>
+        Promise.resolve({
+          id: 42,
+          username: 'u',
+          role: 'USER',
+          status: 'ACTIVE',
+          tokenVersion: 0,
+        }),
+    },
+  };
+  const issuingBotHost = {
+    issueBindingHost: jest.fn().mockResolvedValue({
+      hostId: 9,
+      token: 'bot_x',
+      hostName: 'PC',
+    }),
+  };
+  const store = new RemoteBindService(
+    prismaStub as unknown as PrismaService,
+    issuingBotHost as unknown as BotHostService,
+  );
+  return { service: store, rows, audits, botHost: issuingBotHost };
+}
+
+describe('RemoteBindService.createHostClaimTicket', () => {
+  it('手机代主机签的票据是 5 分钟一次性 DESKTOP 码，既有绑定链路认它', async () => {
+    const minted = bindStore();
+    const issuedAt = Date.now();
+    const ticket = await minted.service.createHostClaimTicket(
+      { userId: '42' } as CurrentUser,
+      {
+        phoneHostId: 9,
+        hostPeerId: 'peer-abc',
+        hostName: '客厅主机',
+        siteUrl: 'https://aaa.com',
+      },
+    );
+
+    expect(ticket.bindCode).toMatch(/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
+    const ttl = new Date(ticket.expiresAt).getTime() - issuedAt;
+    expect(ttl).toBeGreaterThan(0);
+    expect(ttl).toBeLessThanOrEqual(300_000);
+    expect(minted.rows[0]).toMatchObject({
+      userId: '42',
+      kind: 'DESKTOP',
+      roles: ['host', 'client'],
+      serverUrl: 'https://aaa.com',
+    });
+    // 表里没有元数据列：来源走审计日志，兑换仍按 hash 命中。
+    expect(minted.audits[0]).toMatchObject({
+      userId: '42',
+      action: 'AWBOT_HOST_CLAIM_TICKET',
+    });
+    expect(String(minted.audits[0].detail)).toContain('phone=9');
+    expect(String(minted.audits[0].detail)).toContain('peer=peer-abc');
+    expect(String(minted.rows[0].codeHash)).not.toContain(ticket.bindCode);
+
+    const resolved = await minted.service.resolve(
+      input({ code: ticket.bindCode }),
+    );
+    expect(resolved.roles).toEqual(['host', 'client']);
+    expect(resolved.bot).toMatchObject({ hostId: 9 });
+    expect(minted.botHost.issueBindingHost).toHaveBeenCalled();
+
+    // 一次性：同一张票据兑第二台主机被拒。
+    await expect(
+      minted.service.resolve(input({ code: ticket.bindCode })),
+    ).rejects.toMatchObject({ code: 'BIND_CODE_USED' });
+  });
+
+  it('票据兑换仍受站点地址约束', async () => {
+    const minted = bindStore();
+    const ticket = await minted.service.createHostClaimTicket(
+      { userId: '42' } as CurrentUser,
+      { siteUrl: 'https://aaa.com' },
+    );
+    await expect(
+      minted.service.resolve(
+        input({ code: ticket.bindCode, serverUrl: 'https://bbb.com' }),
+      ),
+    ).rejects.toMatchObject({ code: 'BIND_CODE_INVALID' });
+  });
+});
+
 describe('RemoteBindService.resolve', () => {
   it('consumes a desktop code once and issues bot host credentials', async () => {
     const result = await service.resolve(input());

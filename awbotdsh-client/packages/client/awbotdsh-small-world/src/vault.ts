@@ -64,14 +64,11 @@ const SECRET_FILES = {
   [OWNER_SECRET]: 'owner-token.dpapi',
 } as const
 
-/** 邮箱应用密码按账号存放，命名固定，避免任意名字变成任意路径。 */
-const MAIL_SECRET = /^mailbox-[A-Za-z0-9_-]{1,40}-(incoming|outgoing)$/u
-
 type SecretName = keyof typeof SECRET_FILES
 
-/** 凭据名是否受支持：三种内置名称，或邮箱应用密码名称。 */
+/** 凭据名是否受支持：只认三种内置名称，任意名字都不能变成任意路径。 */
 function supportedSecret(name: string): boolean {
-  return name in SECRET_FILES || MAIL_SECRET.test(name)
+  return name in SECRET_FILES
 }
 
 export class DeviceTokenVault {
@@ -82,8 +79,7 @@ export class DeviceTokenVault {
   }
 
   private filename(name: string): string {
-    const file = MAIL_SECRET.test(name) ? `${name}.dpapi` : SECRET_FILES[name as SecretName]
-    return path.join(this.dataDir, 'keys', file)
+    return path.join(this.dataDir, 'keys', SECRET_FILES[name as SecretName])
   }
 
   private get legacyFilename(): string {

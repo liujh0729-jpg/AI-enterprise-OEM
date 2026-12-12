@@ -1,5 +1,6 @@
 /**
- * 新媒体接口矩阵：4 操作 × 3 平台 = 12 个接口，是「路径、上游字段名、列表键、评论文本字段」的唯一映射表。
+ * 接口矩阵：媒体接口 4 操作 × 3 平台 = 12 个，外加 Google 搜索（经平台 API 广场转发），
+ * 是「路径、上游字段名、列表键、评论文本字段」的唯一映射表。
  *
  * 两条付费通道（points 走平台 API 广场、awcoin 直连上游 AIPDD）**共用本表**：
  * 平台网关与上游同名同构，换通道只换 base URL 与凭据，不改解析分支。
@@ -37,6 +38,7 @@ const PLATFORM_LABELS: Record<MediaPlatform, string> = {
   xhs: '小红书',
   dy: '抖音',
   wx: '微信公众号',
+  google: 'Google 搜索',
 }
 
 const OPERATION_LABELS: Record<MediaOperation, string> = {
@@ -127,6 +129,14 @@ export const MEDIA_ROUTES: readonly MediaRoute[] = [
       'comment_id 来自文章详情的 data.content.comment_id，查回复时一并传入可省一次文章读取。',
     ],
   }),
+
+  // ---------- Google 搜索（平台 API 广场经 SerpAPI 转发） ----------
+  route({
+    platform: 'google', operation: 'search', path: '/google/search',
+    locator: 'keyword', idField: '', accountField: '', listKey: 'organic_results', textField: '',
+    params: ['q'],
+    notices: ['返回 organic_results 列表，可附答案框摘要；按次计费，一次查询计一次。'],
+  }),
 ]
 
 /** 平台中文名，供文案与引导使用。 */
@@ -167,7 +177,9 @@ export function buildRequestBody(route: MediaRoute, args: Record<string, unknown
     case 'search': {
       const keyword = clean(args.keyword)
       if (!keyword) throw new Error(`${routeLabel(route)} 需要 keyword（搜索关键词）`)
-      payload.keyword = keyword
+      // Google 搜索模板用上游的 q；平台网关同时接受 q 与 keyword。
+      payload[route.platform === 'google' ? 'q' : 'keyword'] = keyword
+      if (route.platform === 'google') break
       if (route.platform === 'wx') {
         const type = clean(args.type)
         if (type && type !== 'article' && type !== 'account') {

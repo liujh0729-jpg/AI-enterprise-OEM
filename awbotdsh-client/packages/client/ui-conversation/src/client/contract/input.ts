@@ -133,6 +133,8 @@ export interface InputTriggerController {
    * @returns whether a preview opened.
    */
   openReference(source: string | undefined, reference: Pick<ReferenceInsert, 'ref' | 'appearance'>): boolean
+  /** @param hit - synthetic trigger hit; opens the menu across every source of its trigger. */
+  toggleMenu(hit: InputTriggerHit): void
   /** @param source - source name. @param hit - synthetic trigger hit. */
   toggleSource(source: string, hit: InputTriggerHit): void
 }

@@ -1,0 +1,23 @@
+{
+  // 面板脚本以浏览器脚本（非模块）直接加载：沿用仓库基础选项，但用更宽的检查档位
+  // （面板是内嵌 IIFE，节点字段是自由对象；匿名回调参数不强制标注，其余严格检查保持开启），
+  // 只做类型检查、不产出 lib。文件内不得出现顶层 import/export 值语句；共享类型用 import type 或 types/kit.ts。
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": {
+    "strict": true,
+    "noImplicitAny": false,
+    "noEmit": true,
+    "composite": false,
+    "incremental": false,
+    "declaration": false,
+    "sourceMap": false,
+    "declarationMap": false,
+    "noUncheckedIndexedAccess": false,
+    "exactOptionalPropertyTypes": false,
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "useUnknownInCatchVariables": false,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"]
+  },
+  "include": ["*.ts", "types/*.ts"]
+}

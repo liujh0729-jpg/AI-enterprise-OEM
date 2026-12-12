@@ -79,6 +79,13 @@ object SafePolicy {
     fun directLaunchFailed(failure: RunFailure, direct: Boolean): Boolean =
         direct && failure.kind == FailureKind.LAUNCH_FAILED
 
+    /**
+     * A plain-PRoot run that could not launch: worth one retry with PRoot's seccomp
+     * acceleration off ([DshProcess]). Direct and tawcroot runs have their own fallbacks.
+     */
+    fun prootSeccompSuspect(failure: RunFailure, direct: Boolean, tawc: Boolean): Boolean =
+        !direct && !tawc && failure.kind == FailureKind.LAUNCH_FAILED
+
     const val REASON_MANUAL = "manual"
     const val REASON_AUTO = "auto"
     const val REASON_PROBATION = "probation"

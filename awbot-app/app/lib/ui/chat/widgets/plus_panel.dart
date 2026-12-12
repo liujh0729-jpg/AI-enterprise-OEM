@@ -22,10 +22,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../l10n/l10n.dart';
+import '../../../awbot/awbot_command.dart';
+import '../../../awbot/awbot_state.dart';
 import '../../../plugins/native/native_model.dart';
 import '../../../plugins/native/native_state.dart';
 import '../../../state/chat_state.dart';
 import '../../../state/connection_state.dart';
+import '../../awbot/host_command_page.dart';
 import '../../../state/features_state.dart';
 import '../../../state/hosts_state.dart';
 import '../../../state/phone_state.dart';
@@ -63,6 +66,11 @@ final class GenerateChoice extends PlusChoice {
 /// 「语音通话」: a call with this conversation (speech/call/).
 final class CallChoice extends PlusChoice {
   const CallChoice();
+}
+
+/// 「向主机发送指令」: hand text to the paired computer for it to execute.
+final class SendToHostChoice extends PlusChoice {
+  const SendToHostChoice();
 }
 
 /// A plugin's tool: the caller runs it, in front of the composer.
@@ -121,6 +129,139 @@ Future<void> showPermissionSheet(BuildContext context, String sessionId) {
   );
 }
 
+/// 「向主机发送指令」：手机输入，电脑用自己的默认工作区新建对话执行。
+Future<void> showSendToHostSheet(BuildContext context) {
+  return showAppSheet<void>(
+    context,
+    isScrollControlled: true,
+    builder: (_) => const SafeArea(top: false, child: SingleChildScrollView(child: _SendToHostSheet())),
+  );
+}
+
+class _SendToHostSheet extends ConsumerStatefulWidget {
+  const _SendToHostSheet();
+
+  @override
+  ConsumerState<_SendToHostSheet> createState() => _SendToHostSheetState();
+}
+
+class _SendToHostSheetState extends ConsumerState<_SendToHostSheet> {
+  final _input = TextEditingController();
+  bool _sending = false;
+  String? _error;
+  String _hostId = '';
+
+  @override
+  void initState() {
+    super.initState();
+    final hosts = ref.read(awbotProvider).directHosts;
+    for (final host in hosts) {
+      if (host.active) _hostId = host.id;
+    }
+    if (_hostId.isEmpty && hosts.isNotEmpty) _hostId = hosts.first.id;
+  }
+
+  @override
+  void dispose() {
+    _input.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    final text = _input.text.trim();
+    if (text.isEmpty) {
+      setState(() => _error = context.l10n.awbotSendToHostRequired);
+      return;
+    }
+    final hosts = ref.read(awbotProvider).directHosts;
+    if (hosts.isEmpty) {
+      setState(() => _error = context.l10n.awbotSendHostEmpty);
+      return;
+    }
+    final selected = hosts.any((host) => host.id == _hostId)
+        ? _hostId
+        : hosts.firstWhere((host) => host.active, orElse: () => hosts.first).id;
+    setState(() { _sending = true; _error = null; });
+    final navigator = Navigator.of(context, rootNavigator: true);
+    try {
+      await ref.read(awbotProvider.notifier).submitCommand(text, hostId: selected);
+      if (!mounted) return;
+      // 发送后进入这台电脑的会话页：能看到指令、进度与结果，也能继续发。
+      navigator.pop();
+      unawaited(navigator.push(HostCommandPage.route()));
+    } on Object catch (error) {
+      if (mounted) setState(() => _error = awbotCommandFailure(error));
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final theme = Theme.of(context);
+    final hosts = ref.watch(awbotProvider).directHosts;
+    final selected = hosts.any((host) => host.id == _hostId)
+        ? _hostId
+        : (hosts.isEmpty ? '' : hosts.firstWhere((host) => host.active, orElse: () => hosts.first).id);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 8, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SheetTitleBar(l10n.awbotSendToHost, maxLines: 1),
+          Text(l10n.awbotSendToHostHint, style: theme.textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary)),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Text(l10n.awbotSendHost),
+              const SizedBox(width: 12),
+              Expanded(
+                child: DropdownButton<String>(
+                  value: selected.isEmpty ? null : selected,
+                  isExpanded: true,
+                  isDense: true,
+                  hint: Text(l10n.awbotSendHostEmpty),
+                  items: [
+                    for (final host in hosts)
+                      DropdownMenuItem(
+                        value: host.id,
+                        // 单选，默认当前主机：当前那台带个标记，N 台时一眼看出默认发去哪。
+                        child: Text(
+                          host.active ? '${host.name} · ${l10n.remoteAwbotActive}' : host.name,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: _sending ? null : (value) => setState(() => _hostId = value ?? ''),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _input,
+            autofocus: true,
+            minLines: 3,
+            maxLines: 6,
+            decoration: InputDecoration(hintText: l10n.awbotSendToHostPlaceholder, border: const OutlineInputBorder()),
+          ),
+          if (_error case final error?) ...[
+            const SizedBox(height: 8),
+            Text(error, style: theme.textTheme.bodySmall?.copyWith(color: DshColors.of(context).danger)),
+          ],
+          const SizedBox(height: 12),
+          FilledButton(
+            onPressed: _sending ? null : () => unawaited(_send()),
+            child: Text(_sending ? l10n.awbotSendToHostSending : l10n.awbotDirectSend),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _PlusRoot extends ConsumerWidget {
   const _PlusRoot({required this.files, required this.generate, required this.call, required this.sessionId});
 
@@ -145,8 +286,20 @@ class _PlusRoot extends ConsumerWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // 发指令放在最上面：一眼能看到，不埋在附件与插件工具下面。
         Padding(
           padding: const EdgeInsets.fromLTRB(PlusPanelMetrics.side, 4, PlusPanelMetrics.side, 0),
+          child: SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () => Navigator.pop(context, const SendToHostChoice()),
+              icon: const Icon(AppIcons.computer, size: 18),
+              label: Text(l10n.awbotSendToHost),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(PlusPanelMetrics.side, 12, PlusPanelMetrics.side, 0),
           child: Row(
             spacing: PlusPanelMetrics.gap,
             children: [

@@ -17,11 +17,19 @@ const idParam = z.object({ id: z.string() });
 
 // ---------- 枚举 ----------
 
+/**
+ * 社媒平台闭集：契约基础集与 AWBotDSH 客户端采集集取并集（客户端功能 ⊇ 线上）。
+ * 新增平台只放宽闭集，不影响既有数据；线上采集闭集另由部署配置收窄。
+ */
 export const INSIGHT_PLATFORMS = [
   "xiaohongshu",
   "toutiao",
   "douyin",
   "shipinhao",
+  "weixin",
+  "weibo",
+  "bilibili",
+  "zhihu",
 ] as const;
 export type InsightPlatform = (typeof INSIGHT_PLATFORMS)[number];
 export const INSIGHT_PLATFORM_LABELS: Record<string, string> = {
@@ -29,6 +37,10 @@ export const INSIGHT_PLATFORM_LABELS: Record<string, string> = {
   toutiao: "头条",
   douyin: "抖音",
   shipinhao: "视频号",
+  weixin: "微信公众号",
+  weibo: "微博",
+  bilibili: "B站",
+  zhihu: "知乎",
 };
 
 /** 电商数据源平台：趋势·商业选品的采集源头只在这个闭集里选（页面对象决定打开列表页还是店铺页）。 */
@@ -206,11 +218,16 @@ export function validateInsightUrlTemplate(
   return issues;
 }
 
+/**
+ * 热点阶段闭集：英文 key 为唯一口径，展示文案经 *_LABELS 映射。
+ * stable 目前只由 AWBotDSH 客户端分析产出（增速介于上行与回落阈值之间），线上可后补。
+ */
 export const INSIGHT_STAGES = [
   "emerging",
   "rising",
   "peak",
   "declining",
+  "stable",
 ] as const;
 export type InsightStage = (typeof INSIGHT_STAGES)[number];
 export const INSIGHT_STAGE_LABELS: Record<string, string> = {
@@ -218,6 +235,7 @@ export const INSIGHT_STAGE_LABELS: Record<string, string> = {
   rising: "上升",
   peak: "峰值",
   declining: "衰退",
+  stable: "平稳",
 };
 
 export const INSIGHT_METRIC_TYPES = [
@@ -252,6 +270,62 @@ export const INSIGHT_RUN_STATUS_LABELS: Record<string, string> = {
   failed: "失败",
   skipped: "跳过",
 };
+
+// ---------- 分析域与工具布局（按需扩展：只登记已有工具，不预建空域）----------
+
+/**
+ * 分析域是最上层分类，工具挂在域下。按需添加：
+ * 先有工具才建域，域为空即删除；新增工具时补它的 domain。
+ */
+export const INSIGHT_DOMAINS = [
+  { key: "internet", label: "互联网分析" },
+  { key: "operation", label: "经营分析" },
+  { key: "investment", label: "投资分析" },
+] as const;
+export type InsightDomainKey = (typeof INSIGHT_DOMAINS)[number]["key"];
+
+/**
+ * 工具登记表：key 与 /insight/<key> 路由一致。
+ * availability 表示当前两端各自是否已实现——client 为 AWBotDSH 客户端，web 为企业平台。
+ * 目标是 client ⊇ web：web 有而 client 没有的条目是待补齐项。
+ */
+export const INSIGHT_TOOLS = [
+  { key: "hotspot", label: "全域内容热点分析", domain: "internet", availability: ["client", "web"] },
+  { key: "trends", label: "流行趋势分析", domain: "internet", availability: ["client", "web"] },
+  { key: "intel", label: "电商情报", domain: "internet", availability: ["client"] },
+  { key: "prospect", label: "潜客数据挖掘", domain: "internet", availability: ["client"] },
+  { key: "fde", label: "AI-FDE实施分析", domain: "operation", availability: ["client", "web"] },
+  { key: "consulting", label: "企业咨询", domain: "operation", availability: ["client", "web"] },
+  { key: "asset-research", label: "资产研究分析", domain: "investment", availability: ["client", "web"] },
+  { key: "portfolio", label: "组合与策略分析", domain: "investment", availability: ["client", "web"] },
+  { key: "credit", label: "信贷组合分析", domain: "investment", availability: ["client", "web"] },
+  { key: "credit-model", label: "信用建模与结构化融资", domain: "investment", availability: ["client", "web"] },
+  { key: "rwa", label: "链上资产分析", domain: "investment", availability: ["client", "web"] },
+] as const satisfies readonly {
+  key: string;
+  label: string;
+  domain: InsightDomainKey;
+  availability: readonly ("client" | "web")[];
+}[];
+export type InsightToolKey = (typeof INSIGHT_TOOLS)[number]["key"];
+export type InsightSurface = "client" | "web";
+
+export function insightToolsOfDomain(domain: InsightDomainKey) {
+  return INSIGHT_TOOLS.filter((tool) => tool.domain === domain);
+}
+
+/** 某端当前可用的工具（availability 判定用字符串比较，避免宽化断言）。 */
+export function insightToolsOn(surface: InsightSurface) {
+  return INSIGHT_TOOLS.filter((tool) =>
+    tool.availability.some((item) => String(item) === surface),
+  );
+}
+
+/** web 有而 client 缺的待补齐工具；目标是空集（client ⊇ web）。 */
+export function insightClientWebGap() {
+  const onClient = new Set(insightToolsOn("client").map((tool) => tool.key));
+  return insightToolsOn("web").filter((tool) => !onClient.has(tool.key));
+}
 
 // ---------- 预置多维表格列模板（单一实现点，后端建表 / 前端渲染共用）----------
 

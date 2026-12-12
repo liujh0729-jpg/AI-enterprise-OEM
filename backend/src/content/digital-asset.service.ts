@@ -194,6 +194,17 @@ export class DigitalAssetService {
     };
   }
 
+  /** 存储就绪状态：客户端在需要云资产的操作前先查，未就绪时引导配置而不是等到上传失败。 */
+  async storageStatus() {
+    const storageReady = await this.storage.isConfigured();
+    return {
+      storageReady,
+      detail: storageReady
+        ? '数字资产存储已配置'
+        : '数字资产存储未配置：请管理员在「平台管理后台 → 系统配置」配置 OSS',
+    };
+  }
+
   async labels(user: CurrentUser) {
     const rows = await this.ownedEntries(user);
     const seen = new Set<string>();

@@ -1258,7 +1258,7 @@ const zhTW = {
     singleHostHint: 'DSH Remote 一次僅連線一台主機，切換時會中斷上一台的連線',
     singleHostShortHint: '一次僅連線一台主機，切換時會中斷上一台',
     signOutShort: '登出',
-    webConsole: '網頁版遠端主控台',
+    
     autoConnectTitle: '連線至上次使用的主機',
     autoConnectDetail: '關閉後，啟動時停留在裝置清單',
     currentHost: '目前主機',

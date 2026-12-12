@@ -37,9 +37,9 @@
     },
     {
       "name": "@aipdd/dsh-awbotdsh-media",
-      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-media-0.4.3.tgz",
-      "version": "0.4.3",
-      "description": "AWBotDSH 创作：小说/剧集/画布、提示词预设与内置 ComfyUI 工作台",
+      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-media-0.5.0.tgz",
+      "version": "0.5.0",
+      "description": "AWBotDSH 创作：小说/剧集/画布、提示词预设、内置 ComfyUI 工作台与 VectCut 本地剪辑草稿",
       "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
       "tags": [
         "内置",
@@ -54,10 +54,10 @@
       ]
     },
     {
-      "name": "@aipdd/dsh-awbotdsh-insight",
-      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-insight-0.3.3.tgz",
-      "version": "0.3.3",
-      "description": "AWBotDSH 智慧分析：本机为主 + 共享大数据网络（P2P 分片）+ 官方数据通道；热点与趋势分析、潜客数据挖掘、营销数据小工具；含知识库面板与知识中心",
+      "name": "@aipdd/dsh-awbotdsh-intelligent-work",
+      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-intelligent-work-0.4.1.tgz",
+      "version": "0.4.1",
+      "description": "AWBotDSH 智慧工作：本机为主 + 共享大数据网络（P2P 分片）+ 官方数据通道；热点与趋势分析、潜客数据挖掘、营销数据小工具；含知识库、数字资产与 AI 邮箱",
       "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
       "tags": [
         "内置"
@@ -88,61 +88,10 @@
       ]
     },
     {
-      "name": "@aipdd/dsh-awbotdsh-marketing",
-      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-marketing-0.2.2.tgz",
-      "version": "0.2.2",
-      "description": "AWBotDSH 营销工具：独立运行的 GEO、营销技能库、出海导航、多平台内容分发、公众号内容创作与发送、达人建联（AIworkin）与 Google 潜客（SerpAPI）",
-      "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
-      "tags": [
-        "内置"
-      ],
-      "builtin": true,
-      "sources": [
-        {
-          "kind": "index",
-          "url": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/plugins-index.json"
-        }
-      ]
-    },
-    {
       "name": "@aipdd/dsh-awbotdsh-small-world",
-      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-small-world-0.6.2.tgz",
-      "version": "0.6.2",
-      "description": "AWBotDSH 小世界桌面导航与宿主适配",
-      "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
-      "tags": [
-        "内置"
-      ],
-      "builtin": true,
-      "sources": [
-        {
-          "kind": "index",
-          "url": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/plugins-index.json"
-        }
-      ]
-    },
-    {
-      "name": "@aipdd/dsh-awbotdsh-supply",
-      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-supply-0.2.2.tgz",
-      "version": "0.2.2",
-      "description": "AWBotDSH 供需服务：基于 AIworkin 公开供需市场与 MCP 通道的需求发布、服务发布、匹配、会话与沟通预览",
-      "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
-      "tags": [
-        "内置"
-      ],
-      "builtin": true,
-      "sources": [
-        {
-          "kind": "index",
-          "url": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/plugins-index.json"
-        }
-      ]
-    },
-    {
-      "name": "@aipdd/dsh-awbotdsh-vectcut",
-      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-vectcut-0.1.2.tgz",
-      "version": "0.1.2",
-      "description": "AIPDD-VectCut：纯本地视频剪辑草稿工具，可生成剪映/CapCut 草稿",
+      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-small-world-0.8.0.tgz",
+      "version": "0.8.0",
+      "description": "AWBotDSH 小世界桌面导航与宿主适配（社交、直播、供需服务；邮箱与数字云盘已迁至智慧工作）",
       "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
       "tags": [
         "内置"
@@ -180,8 +129,8 @@
     },
     {
       "name": "@aipdd/dsh-awbotdsh-api-link",
-      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-api-link-0.2.2.tgz",
-      "version": "0.2.2",
+      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-api-link-0.2.5.tgz",
+      "version": "0.2.5",
       "description": "AWBotDSH 平台接入：配对与远程连接码、平台模型渠道同步、AIPDD 多模态、API 广场新媒体接口、MCP 网关",
       "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
       "tags": [

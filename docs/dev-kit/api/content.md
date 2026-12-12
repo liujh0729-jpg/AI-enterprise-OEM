@@ -84,6 +84,7 @@
 | `Content_digitalAssetLabels` | GET | `/enterprise/content/digital-assets/labels` | 数字资产标签 | 读 | session(会话) |  |  |  | data |
 | `Content_presignDigitalAsset` | POST | `/enterprise/content/digital-assets/presign` | 直传签名数字资产 | 写 | session(会话) |  |  | filename, type, size, name, labels | data |
 | `Content_registerDigitalAsset` | POST | `/enterprise/content/digital-assets/register` | 登记数字资产 | 写 | session(会话) |  |  | key, filename, name, type, labels | data |
+| `Content_digitalAssetStatus` | GET | `/enterprise/content/digital-assets/status` | 数字资产状态 | 读 | session(会话) |  |  |  | data |
 | `Content_jobs` | GET | `/enterprise/content/jobs` | 生成任务 | 读 | session(会话) |  | page, pageSize, tool, source, media, status, canvasId, nodeId |  | data |
 | `Content_createJob` | POST | `/enterprise/content/jobs` | 新建生成任务 | 写 | session(会话) |  |  |  | data |
 | `Content_job` | GET | `/enterprise/content/jobs/:id` | 生成任务 | 读 | session(会话) | id |  |  | data |

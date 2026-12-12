@@ -45,9 +45,15 @@ final relayPairingSupportProvider = FutureProvider.autoDispose<bool>((ref) async
 });
 
 class RemotePairingPage extends ConsumerStatefulWidget {
-  const RemotePairingPage({super.key});
+  const RemotePairingPage({super.key, this.initialCode});
 
-  static Route<void> route() => MaterialPageRoute<void>(builder: (_) => const RemotePairingPage());
+  /// 已经读到的配对准入文本（统一扫码页用它接手）：第一次出界面就直接走识别，
+  /// 不再要用户对着同一张码再扫一次。
+  final String? initialCode;
+
+  /// Pops `true` once this phone is paired and switched to that computer.
+  static Route<bool> route({String? initialCode}) =>
+      MaterialPageRoute<bool>(builder: (_) => RemotePairingPage(initialCode: initialCode));
 
   @override
   ConsumerState<RemotePairingPage> createState() => _RemotePairingPageState();
@@ -67,6 +73,11 @@ class _RemotePairingPageState extends ConsumerState<RemotePairingPage> {
       onHide: () => ref.read(remotePairingProvider.notifier).setPaused(true),
       onShow: () => ref.read(remotePairingProvider.notifier).setPaused(false),
     );
+    final initial = widget.initialCode;
+    if (initial != null && initial.isNotEmpty) {
+      // 首帧之后再走：识别会用到 context 里的 Navigator 与提示。
+      WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_onScanned(initial)));
+    }
   }
 
   @override
@@ -77,11 +88,12 @@ class _RemotePairingPageState extends ConsumerState<RemotePairingPage> {
 
   /// 扫到 AWBotDSH 的组合码时先完成平台配对；其余码仍走原来的电脑配对。
   Future<void> _onScanned(String text) async {
+    if (!mounted) return;
     try {
       await ref.read(awbotProvider.notifier).pairFromScan(text);
       if (!mounted) return;
       showBriefNotice(context, context.l10n.awbotPaired);
-      Navigator.of(context).pop();
+      Navigator.of(context).pop(true);
       return;
     } on FormatException {
       // 不是 AWBot 的码：交给 DSH Remote 的配对流程。
@@ -113,7 +125,7 @@ class _RemotePairingPageState extends ConsumerState<RemotePairingPage> {
       _finishing = false;
     }
     if (ok) {
-      if (navigator.mounted) navigator.pop();
+      if (navigator.mounted) navigator.pop(true);
     } else if (mounted) {
       setState(() => _switchFailed = true);
     }

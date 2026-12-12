@@ -355,8 +355,8 @@ export function SchedulePanel({
         <EmptyState
           text={
             isMobile
-              ? "先在「设备」页签配对一台 AWBot 手机"
-              : "先在「主机」页签配对一台主机"
+              ? "先在「设备」页签生成登录码，让手机 AWBot 扫码登录平台"
+              : "先在「主机」页签完成设备绑定"
           }
         />
       </Panel>

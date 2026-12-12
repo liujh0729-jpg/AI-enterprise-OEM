@@ -13,6 +13,10 @@ export class CurrentUser {
     readonly subAccountName?: string,
     /** 会话令牌里的 tokenVersion（子账号换发时沿用主账号的值）。 */
     readonly tokenVersion?: number,
+    /** 代理商切换会话：发起切换的代理商 userId（普通会话为 undefined）。 */
+    readonly impersonatedBy?: string,
+    /** 代理商切换会话的审计 jti（对应 agent_switch_logs.token_jti）。 */
+    readonly switchJti?: string,
   ) {}
   isAdmin(): boolean {
     return this.role === 'admin' || this.role === 'super';

@@ -54,5 +54,7 @@ export 'src/server/server_api.dart';
 export 'src/state.dart';
 export 'src/transport/peer_connection.dart';
 export 'src/transport/relay_transport.dart';
+export 'src/transport/rtc_chunking.dart'
+    show RtcChunkCodec, RtcChunkError, rtcChunkPayloadBytes, rtcChunkHeaderBytes, rtcChunkMaxMessageBytes;
 export 'src/transport/transport.dart';
 export 'src/transport/webrtc_transport.dart';

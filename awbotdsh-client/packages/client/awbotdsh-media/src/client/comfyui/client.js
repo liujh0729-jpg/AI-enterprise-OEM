@@ -188,7 +188,27 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
   "同步代码已更新，请刷新 ComfyUI 页面": "Synchronization has been updated. Refresh the ComfyUI page.",
   "ComfyUI 当前工作流正在载入，请稍后再试": "The ComfyUI workflow is loading. Try again shortly.",
   "ComfyUI 当前工作流尚未就绪，请稍后再试": "The ComfyUI workflow is not ready. Try again shortly.",
-  "ComfyUI 未能载入工作流": "ComfyUI could not load the workflow"
+  "ComfyUI 未能载入工作流": "ComfyUI could not load the workflow",
+  "一键安装 ComfyUI": "Install ComfyUI in one click",
+  "安装目录": "Install folder",
+  "压缩包直链（.zip 或 .7z）": "Archive direct link (.zip or .7z)",
+  "到官方发布页复制便携包直链，或改用你信任的镜像地址。": "Copy the portable archive link from the official releases page, or paste a mirror you trust.",
+  "官方发布页": "Official releases",
+  "选择目录…": "Choose folder…",
+  "开始安装": "Install",
+  "取消安装": "Cancel install",
+  "安装已开始，可在下方查看进度。": "Installation started. Progress appears below.",
+  "正在下载 ComfyUI…": "Downloading ComfyUI…",
+  "正在解压 ComfyUI…": "Extracting ComfyUI…",
+  "正在校验安装结果…": "Verifying the installation…",
+  "安装完成，已自动选中安装目录，点击「启动」即可。": "Installed. The new ComfyUI is already selected; click Start.",
+  "让 AI 安装": "Let the AI install it",
+  "已把安装指令填入对话输入框。": "The install instruction is now in the chat input.",
+  "安装指令已复制，请粘贴到对话中发送。": "Install instruction copied. Paste it into a conversation and send.",
+  "安装日志：": "Install log: ",
+  "无法访问剪贴板，请手动复制上方目录与链接后告诉 AI。": "Clipboard is unavailable. Copy the folder and link above and tell the AI.",
+  "也可以直接在对话里让 AI 安装 ComfyUI（工具 install_comfyui）。": "You can also ask the AI in a conversation to install ComfyUI (tool: install_comfyui).",
+  "安装失败：{message}": "Install failed: {message}"
 };
   const ZH = Object.fromEntries(Object.keys(EN).map(key => [key, key]));
   let locale, translate, localeInstalled = false;
@@ -799,7 +819,7 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
         actionButton('上一页', { disabled: page === 0, onClick: () => go(page - 1) }),
         actionButton('下一页', { disabled: !data || (page + 1) * pageSize >= data.total, onClick: () => go(page + 1) })) : null);
   }
-  function LauncherControls({ connection, onChange }) {
+  function LauncherControls({ connection, onChange, askAgent, sessionId }) {
     const status = connection.launcher || {};
     const [path, setPath] = useState(status.selected?.path || '');
     const [choice, setChoice] = useState('');
@@ -858,9 +878,66 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
           : h('p', null, t('未找到安装目录，可选择文件夹或填写路径。')),
         selected?.kind === 'comfyui' ? h('p', null, t('需要沿用原来的启动设置？请选择平时使用的启动器或脚本。')) : null,
         h('div', { className: 'dsh-comfy-launch-actions' }, h('button', { type: 'button', disabled: busy || !selected || status.connected || launching,
-          onClick: () => action('launcherStart') }, busy ? t('正在处理…') : t('启动')))),
+          onClick: () => action('launcherStart') }, busy ? t('正在处理…') : t('启动'))),
+        h(InstallControls, { connection, askAgent, sessionId })),
       error || status.error ? h('p', { role: 'alert' }, userMessage(error || status.error)) : null,
       error || status.error || ['failed', 'stopped'].includes(status.phase) ? diagnostics(error || status.error, status.logPath) : null);
+  }
+  function InstallControls({ connection, askAgent, sessionId }) {
+    const inst = connection.installer || {};
+    const [dir, setDir] = useState('');
+    const [url, setUrl] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const [notice, setNotice] = useState('');
+    const controller = useRef(null);
+    const running = ['downloading', 'extracting', 'verifying'].includes(inst.phase);
+    async function action(op, extra = {}) {
+      controller.current?.abort();
+      const request = controller.current = new AbortController();
+      setBusy(true); setError('');
+      try {
+        const result = await api({ op, ...extra }, connection.token, request.signal);
+        if (request.signal.aborted) return;
+        if (op === 'installerPick' && result.path) setDir(result.path);
+        if (op === 'installerStart') setNotice(t('安装已开始，可在下方查看进度。'));
+      } catch (e) { if (!request.signal.aborted) setError(e.message); }
+      finally { if (!request.signal.aborted) setBusy(false); }
+    }
+    useEffect(() => () => controller.current?.abort(), []);
+    const mb = bytes => bytes ? (bytes / 1048576).toFixed(bytes >= 1073741824 ? 1 : 0) + ' MB' : '';
+    const percent = inst.total ? ' ' + Math.floor((inst.received || 0) / inst.total * 100) + '%（' + mb(inst.received) + ' / ' + mb(inst.total) + '）' : (inst.received ? ' ' + mb(inst.received) : '');
+    const askInstall = () => {
+      const instruction = '请帮我安装 ComfyUI：调用 mcp__comfyui__install_comfyui 工具，op=start，dir="' + dir.trim() + '"，url="' + url.trim() + '"；然后用 op=wait 等待完成（未完成就继续等，勿重复 start），完成后确认面板可以启动 ComfyUI。';
+      if (askAgent?.(sessionId, instruction) === true) { setNotice(t('已把安装指令填入对话输入框。')); return; }
+      navigator.clipboard?.writeText(instruction)
+        .then(() => setNotice(t('安装指令已复制，请粘贴到对话中发送。')), () => setNotice(t('无法访问剪贴板，请手动复制上方目录与链接后告诉 AI。')));
+    };
+    return h('details', { className: 'dsh-comfy-install' },
+      h('summary', null, t('一键安装 ComfyUI')),
+      inst.phase === 'done' ? h('p', { role: 'status' }, t('安装完成，已自动选中安装目录，点击「启动」即可。')) : null,
+      inst.phase !== 'done' ? h(React.Fragment, null,
+        h('label', null, t('安装目录'),
+          h('div', { className: 'dsh-comfy-launch-actions' },
+            h('input', { type: 'text', value: dir, disabled: running, placeholder: 'D:\\AI\\ComfyUI_windows_portable', onChange: e => setDir(e.target.value) }),
+            h('button', { type: 'button', disabled: busy || running, onClick: () => action('installerPick') }, t('选择目录…')))),
+        h('label', null, t('压缩包直链（.zip 或 .7z）'),
+          h('input', { type: 'url', value: url, disabled: running, placeholder: 'https://…/ComfyUI_windows_portable….zip', onChange: e => setUrl(e.target.value) })),
+        h('p', null, t('到官方发布页复制便携包直链，或改用你信任的镜像地址。'), ' ',
+          h('a', { href: 'https://github.com/Comfy-Org/ComfyUI/releases', target: '_blank', rel: 'noopener noreferrer' }, t('官方发布页'))),
+        h('div', { className: 'dsh-comfy-launch-actions' },
+          !running ? h('button', { type: 'button', disabled: busy || !dir.trim() || !url.trim(),
+            onClick: () => action('installerStart', { dir: dir.trim(), url: url.trim() }) }, t('开始安装'))
+            : h('button', { type: 'button', disabled: busy, onClick: () => action('installerCancel') }, t('取消安装')),
+          askAgent ? h('button', { type: 'button', disabled: busy || running || !dir.trim() || !url.trim(), onClick: askInstall }, t('让 AI 安装')) : null),
+        inst.phase === 'downloading' ? h('p', { role: 'status' }, t('正在下载 ComfyUI…') + percent) : null,
+        inst.phase === 'extracting' ? h('p', { role: 'status' }, t('正在解压 ComfyUI…')) : null,
+        inst.phase === 'verifying' ? h('p', { role: 'status' }, t('正在校验安装结果…')) : null,
+        !askAgent ? h('p', null, t('也可以直接在对话里让 AI 安装 ComfyUI（工具 install_comfyui）。')) : null) : null,
+      notice ? h('p', { role: 'status' }, notice) : null,
+      error ? h('p', { role: 'alert' }, localizedMessage(error)) : null,
+      inst.error && inst.phase !== 'idle' ? h('p', { role: 'alert' }, localizedMessage(inst.error)) : null,
+      inst.logPath && ['failed', 'cancelled'].includes(inst.phase) ? h('p', null, t('安装日志：'), h('code', null, inst.logPath)) : null);
   }
   async function addGalleryImage(ctx, sessionId, item, signal) {
     const binding = ctx.sessions?.binding(sessionId);
@@ -909,7 +986,7 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
     } finally { if (!accepted) conversation.releaseDraftAttachments(drafts); }
   }
 
-  function Body({ sessionId, useTabInfo, attachGalleryImage }) {
+  function Body({ sessionId, useTabInfo, attachGalleryImage, askAgent }) {
     useTranslations();
     const { tab } = useTabInfo();
     const frame = useRef(null);
@@ -944,7 +1021,7 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
       const controller = new AbortController();
       api(null, null, controller.signal).then(data => { setConnection(data); setUrl(data.url); }).catch(e => { if (!controller.signal.aborted) setError(e.message); });
       const refresh = setInterval(() => api(null, null, controller.signal).then(data => {
-        setConnection(previous => previous && previous.url === data.url && previous.frameOrigin === data.frameOrigin && previous.token === data.token && previous.mcp?.enabled === data.mcp?.enabled && JSON.stringify(previous.launcher) === JSON.stringify(data.launcher) ? previous : data);
+        setConnection(previous => previous && previous.url === data.url && previous.frameOrigin === data.frameOrigin && previous.token === data.token && previous.mcp?.enabled === data.mcp?.enabled && JSON.stringify(previous.launcher) === JSON.stringify(data.launcher) && JSON.stringify(previous.installer) === JSON.stringify(data.installer) ? previous : data);
       }).catch(() => {}), 3000);
       return () => { controller.abort(); clearInterval(refresh); };
     }, []);
@@ -1012,7 +1089,7 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
         h('button', { type: 'button', onClick: () => setLaunchSettings(v => !v), 'aria-expanded': launchSettings || connection?.launcher?.connected === false }, t('启动设置')),
         h('button', { type: 'button', onClick: () => { setSettings(v => !v); setCopied(false); }, 'aria-expanded': settings }, t('连接设置'))),
       connection?.launcher && (launchSettings || !connection.launcher.connected) ? h(LauncherControls, { connection,
-        onChange: launcher => setConnection(previous => ({ ...previous, launcher })) }) : null,
+        onChange: launcher => setConnection(previous => ({ ...previous, launcher })), askAgent, sessionId }) : null,
       settings ? h('div', { className: 'dsh-comfy-settings', 'aria-label': t('连接设置') },
         h('div', { className: 'dsh-comfy-settings-head' }, h('strong', null, t('连接与 AI 操作')),
           h('label', { className: 'dsh-comfy-switch' }, h('input', { type: 'checkbox', role: 'switch', checked: mcpEnabled, disabled: !connection || switching,
@@ -1077,7 +1154,18 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
       guide: [{ id: 'comfyui', order: 35, title: () => 'ComfyUI', description: () => t('节点编辑 · 实时预览 · AI 操作') }] }));
     ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({ name: 'sidebar.right.pane.tab', key: ID,
       inject: () => ({ attachGalleryImage: ctx.conversation?.createDrafts && ctx.sessions?.binding
-        ? (sessionId, item, signal) => addGalleryImage(ctx, sessionId, item, signal) : null }) }, Body)));
+        ? (sessionId, item, signal) => addGalleryImage(ctx, sessionId, item, signal) : null,
+        askAgent: ctx.sessions?.binding && ctx.conversation?.input?.for
+          ? (sessionId, text) => {
+              try {
+                const binding = ctx.sessions.binding(sessionId);
+                const input = binding && ctx.conversation.input.for(binding.ctx);
+                if (!input?.setDraft) return false;
+                input.setDraft(text);
+                return true;
+              } catch { return false; }
+            }
+          : null }) }, Body)));
     ctx.effect(() => ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({ name: 'conversation.session.header.utilities', id: ID, order: 35,
       inject: () => ({ open: () => ctx.sidebarRight.openTab(ID) }) }, Entry)));
   }
@@ -1095,5 +1183,5 @@ export function installLocale(ctx) {
 }
 
 export function ComfyUIPanel({ sessionId }) {
-  return h(Body, { sessionId, useTabInfo: () => ({ tab: { visible: true } }), attachGalleryImage: null });
+  return h(Body, { sessionId, useTabInfo: () => ({ tab: { visible: true } }), attachGalleryImage: null, askAgent: null });
 }

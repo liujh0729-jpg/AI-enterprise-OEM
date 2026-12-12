@@ -118,7 +118,7 @@ export async function createProject(
     props: [],
     episodes: [],
     prompts: {},
-    canvasLayoutVersion: 2,
+    canvasLayoutVersion: 3,
   }
   await saveProject(workspaceDir, project)
   return project

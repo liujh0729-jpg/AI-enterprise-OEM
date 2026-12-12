@@ -31,7 +31,6 @@ abstract final class AppInfo {
 
   static const deepseekPlatform = 'https://platform.deepseek.com/api_keys';
   static const aipddPlatform = 'https://www.aipdd.work';
-  static const remoteConsole = 'https://dsh.r2049.cn/app';
 
   /// DSH Remote's upstream, credited under the DSH Remote card as its GitHub
   /// handle and name.

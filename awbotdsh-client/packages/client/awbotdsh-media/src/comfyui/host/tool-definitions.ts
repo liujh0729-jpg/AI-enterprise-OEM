@@ -1,33 +1,79 @@
-const text = description => ({ type: 'string', ...(description ? { description } : {}) });
-const integer = (description, minimum = 0, maximum) => ({ type: 'integer', minimum, ...(maximum !== undefined ? { maximum } : {}), description });
+/** One JSON-schema-shaped field of a tool's input schema. */
+export interface ToolField {
+  type?: string | string[]
+  description?: string
+  minimum?: number
+  maximum?: number
+  minLength?: number
+  maxLength?: number
+  minItems?: number
+  maxItems?: number
+  enum?: string[]
+  const?: string
+  items?: ToolField
+  properties?: Record<string, ToolField>
+  required?: string[]
+  additionalProperties?: boolean
+  oneOf?: ToolField[]
+}
+
+export interface ToolAnnotations {
+  readOnlyHint?: boolean
+  destructiveHint?: boolean
+  idempotentHint?: boolean
+  openWorldHint?: boolean
+}
+
+/** One MCP tool definition as listed by `tools/list`. */
+export interface McpToolSpec {
+  name: string
+  title: string
+  description: string
+  inputSchema: ToolField & { type: 'object'; properties: Record<string, ToolField>; required?: string[] }
+  annotations: ToolAnnotations
+}
+
+interface SpecOptions { readOnly?: boolean; destructive?: boolean; idempotent?: boolean; openWorld?: boolean }
+
+const text = (description?: string): ToolField => ({ type: 'string', ...(description ? { description } : {}) })
+const integer = (description: string, minimum = 0, maximum?: number): ToolField => ({ type: 'integer', minimum, ...(maximum !== undefined ? { maximum } : {}), description })
 const target = {
   clientId: text('可选面板 ID，取自 server_info；同一对话有多个面板时指定。'),
-  sessionId: text('仅独立 MCP 客户端填写，取自 server_info；dsh 自动提供。')
-};
-const promptId = text('生成任务 ID，取自 run 的 prompt_id 或 history。');
-const nodeId = text('节点 ID，取自 list_nodes；不要把节点名称当作 ID。');
-const name = { ...text('工作流文件名，可省略 .json；不含目录或路径分隔符。'), minLength: 1, maxLength: 180 };
-const spec = (name, title, description, properties = {}, required = [], options = {}) => ({
+  sessionId: text('仅独立 MCP 客户端填写，取自 server_info；dsh 自动提供。'),
+}
+const promptId = text('生成任务 ID，取自 run 的 prompt_id 或 history。')
+const nodeId = text('节点 ID，取自 list_nodes；不要把节点名称当作 ID。')
+const name: ToolField = { ...text('工作流文件名，可省略 .json；不含目录或路径分隔符。'), minLength: 1, maxLength: 180 }
+const spec = (name: string, title: string, description: string, properties: Record<string, ToolField> = {}, required: string[] = [], options: SpecOptions = {}): McpToolSpec => ({
   name, title, description,
   inputSchema: { type: 'object', additionalProperties: false, properties, ...(required.length ? { required } : {}) },
   annotations: { readOnlyHint: !!options.readOnly, destructiveHint: !!options.destructive,
-    idempotentHint: !!options.readOnly || !!options.idempotent, openWorldHint: false }
-});
-const read = { readOnly: true };
-const position = { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: '画布坐标 [x, y]。' };
-const projectionMode = (tool, shapes) => ({
+    idempotentHint: !!options.readOnly || !!options.idempotent, openWorldHint: options.openWorld === true },
+})
+const read: SpecOptions = { readOnly: true }
+const position: ToolField = { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: '画布坐标 [x, y]。' }
+const projectionMode = (tool: string, shapes: string): ToolField => ({
   type: 'string', enum: tool === 'get_workflow' ? ['auto', 'full', 'summary'] : ['auto', 'full'],
   description: `${shapes}。默认 auto：内容在预算内原样返回，超过预算只回${tool === 'get_workflow' ? '结构摘要' : '摘要'}并说明如何取全量。`
-    + '确需整份内容时显式传 mode="full"，别无脑重复取。'
-});
-const operation = (op, fields, required) => ({ type: 'object', additionalProperties: false,
-  properties: { op: { type: 'string', const: op }, ...fields }, required: ['op', ...required] });
+    + '确需整份内容时显式传 mode="full"，别无脑重复取。',
+})
+const operation = (op: string, fields: Record<string, ToolField>, required: string[]): ToolField => ({ type: 'object', additionalProperties: false,
+  properties: { op: { type: 'string', const: op }, ...fields }, required: ['op', ...required] })
 
-export const MCP_TOOLS = [
+export const MCP_TOOLS: McpToolSpec[] = [
   spec('server_info', '连接状态', '检查 ComfyUI 服务、MCP 和当前对话面板。操作画布前确认面板 ready、allowAI；dsh 自动识别当前对话。', target, [], read),
   spec('doctor', '环境体检', '一次调用判定「现在能不能用」：返回 kind=ok|fail，逐项列出实际判据（MCP 开关、ComfyUI 是否可达、本条对话的桥接页面是否活着、页面心跳是否新鲜、页面里的 bridge.js 与插件版本是否一致、是否允许 AI 操作、画布写租约在谁手里、当前画布能否序列化、能否生成执行用的 prompt、有没有落盘输出节点、当前图是否有保存路径、队列是否空闲）。'
     + '「能序列化」与「能出 prompt」是两次不同的调用：子图代理节点丢了 definitions 时前者成功、后者抛错，run / get_workflow / audit(op=params) 都会跟着失败，所以 prompt-serializable 是独立的一条 check。失败时带 failedChecks 与 firstAction。开工前、报「坏了」之前先跑它，比逐字段读 server_info 便宜。',
     { ...target }, [], read),
+  spec('install_comfyui', '一键安装 ComfyUI', 'Windows 本机一键安装：把用户选定的 ComfyUI 便携版压缩包直链下载到用户选定的目录并解压，全程由插件宿主执行，不运行压缩包内任何程序；下载源由用户决定（官方 https://github.com/Comfy-Org/ComfyUI/releases 的 .zip/.7z 直链，或用户提供的镜像直链）。'
+    + 'op=start 传 dir+url 后立即返回（大文件下载在后台进行，勿重复 start）；op=status 读进度（phase: downloading/extracting/verifying/done/failed/cancelled，含 received/total）；'
+    + 'op=wait 最多等 timeoutMs（上限 120 秒）后回最新状态，适合等几分钟的下载解压；op=cancel 取消当前安装。done 后插件会自动检测并选中这个新安装，面板点「启动」即可（或直接 launcherStart 对应的 comfyui 目标）；桥接扩展会随启动自动写入。'
+    + '仅支持 Windows；macOS/Linux 或用户要手动安装时，给出官方安装说明而不是调用本工具。',
+    { op: { type: 'string', enum: ['start', 'status', 'wait', 'cancel'], description: '默认 status（只读进度）。start 需要 dir 与 url。' },
+      dir: text('start 必填：本机绝对安装目录（如 D:\\AI\\ComfyUI_windows_portable），不要直接指向盘符根。'),
+      url: text('start 必填：压缩包直链（.zip 或 .7z），http/https。由用户选择来源；不确定时先问用户要官方还是镜像。'),
+      timeoutMs: integer('wait 的等待上限毫秒，默认 60000，最大 120000；超时不代表安装失败，继续 wait 或 status。', 1, 120000) },
+    [], { destructive: true, openWorld: true }),
   spec('note_workflow', '记录或删除踩过的坑', '把一个「下次别再踩」的事实记到本机（按节点类型或工作流），之后 list_nodes、update_nodes、doctor、audit 的回执会自动带上它——新对话不必重新摸索同一个坑。target 用 "node:<节点类型>"（如 node:AICG3DPromptSegmentSplit）或 "workflow:<list_workflows 的 path>"。note 写一句能直接照做的话（「dom 控件要写 node.properties 里的 shadow 文档」而不是「有坑」）。同一 target 去重、只留最近 5 条，是笔记不是日志。记错了要改：forget:true 带 note 删掉那一句原文，不带 note 清空该 target 的全部笔记（不存在的句子会被拒绝并回显现有笔记，不会静默删错）。',
     { ...target, target: text('记录对象："node:<节点类型>" 或 "workflow:<工作流 path>"；省略时按当前画布的工作流记录。'),
       // minLength 只在 note 真的出现时才有意义，而 forget 允许省略它；空字符串留给 forget 表达
@@ -129,7 +175,7 @@ export const MCP_INSTRUCTIONS = [
   '面板连接不可用时停止本次写入，报告状态并等待恢复，不要另写脚本绕过面板修改或提交另一份工作流。'
 ].join('\n');
 
-export function nativeToolSchema(tool) {
+export function nativeToolSchema(tool: McpToolSpec): ToolField & { properties: Record<string, ToolField> } {
   const properties = { ...tool.inputSchema.properties };
   delete properties.sessionId;
   if (tool.name === 'upload_image') { delete properties.dataBase64; delete properties.mediaType; }

@@ -189,6 +189,7 @@ export function SiteSettingsTab() {
           extensionEntryEnabled: values.extensionEntryEnabled !== false,
           mobileDownloadUrl: String(values.mobileDownloadUrl || "").trim(),
           pcDownloadUrl: String(values.pcDownloadUrl || "").trim(),
+          chromeDownloadUrl: String(values.chromeDownloadUrl || "").trim(),
           // 后端只保留「协议 + 域名」，这里先把用户输入的原值交出去（清空即回落当前访问域名）
           siteUrl: String(values.siteUrl || "").trim(),
         },
@@ -287,9 +288,20 @@ export function SiteSettingsTab() {
             <Switch />
           </Form.Item>
           <Form.Item
+            name="pcDownloadUrl"
+            label="桌面端下载地址（AWBotDSH）"
+            extra="官网与管理后台「桌面端下载」页（/downloads/desktop）的下载按钮打开这个地址（如 https://cdn.example.com/AWBotDSH-Setup.exe 或站内 /downloads/xxx.exe）；只认 http/https 或站内路径，留空＝下载页提示暂未提供。"
+          >
+            <Input
+              placeholder="https://cdn.example.com/AWBotDSH-Setup.exe"
+              maxLength={512}
+              allowClear
+            />
+          </Form.Item>
+          <Form.Item
             name="mobileDownloadUrl"
             label="手机端下载地址（AWBot）"
-            extra="填了就在顶栏手机图标处新窗口打开这个地址（如 https://cdn.example.com/AWBot.apk 或站内 /downloads/xxx.apk）；只认 http/https 或站内路径，留空＝顶栏不显示手机端入口。"
+            extra="官网与管理后台「手机端下载」页（/downloads/mobile）的下载按钮打开这个地址（如 https://cdn.example.com/AWBot.apk 或站内 /downloads/xxx.apk）；只认 http/https 或站内路径，留空＝下载页提示暂未提供。"
           >
             <Input
               placeholder="https://cdn.example.com/AWBot.apk"
@@ -298,12 +310,12 @@ export function SiteSettingsTab() {
             />
           </Form.Item>
           <Form.Item
-            name="pcDownloadUrl"
-            label="PC 端下载地址（AWBotDSH）"
-            extra="填了就在顶栏电脑图标处新窗口打开这个地址（如 https://cdn.example.com/AWBotDSH-Setup.exe 或站内 /downloads/xxx.exe）；只认 http/https 或站内路径，留空＝顶栏不显示 PC 端入口。"
+            name="chromeDownloadUrl"
+            label="Chrome 插件下载地址"
+            extra="官网与管理后台「Chrome 插件下载」页（/downloads/chrome）的下载按钮打开这个地址（如 https://cdn.example.com/aipdd-enterprise.zip 或站内 /downloads/xxx.zip）；只认 http/https 或站内路径，留空＝下载页提示暂未提供。"
           >
             <Input
-              placeholder="https://cdn.example.com/AWBotDSH-Setup.exe"
+              placeholder="https://cdn.example.com/aipdd-enterprise.zip"
               maxLength={512}
               allowClear
             />

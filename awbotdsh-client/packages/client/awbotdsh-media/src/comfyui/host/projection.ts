@@ -13,11 +13,13 @@ export const FULL_QUEUE_BUDGET_BYTES = 8 * 1024;
 export const FULL_HISTORY_BUDGET_BYTES = 16 * 1024;
 export const FULL_NODES_BUDGET_BYTES = 12 * 1024;
 
-const json = value => { try { return JSON.stringify(value); } catch { return ''; } };
-export const byteLength = value => Buffer.byteLength(json(value) || '', 'utf8');
+import type { PageNode } from './contracts.js';
+
+const json = (value: unknown): string => { try { return JSON.stringify(value); } catch { return ''; } };
+export const byteLength = (value: unknown): number => Buffer.byteLength(json(value) || '', 'utf8');
 
 const MODES = ['auto', 'full', 'summary'];
-export function resolveMode(value, tool) {
+export function resolveMode(value: unknown, tool: string): string {
   const mode = value === undefined || value === null ? 'auto' : String(value).toLowerCase();
   const allowed = tool === 'get_workflow' ? MODES : MODES.filter(m => m !== 'summary');
   if (!allowed.includes(mode)) {
@@ -26,8 +28,19 @@ export function resolveMode(value, tool) {
   return mode;
 }
 
-/** Envelope telling the model the reply was projected and how to opt back in. */
-export function projectionNote({ tool, shape, bytes, budget, reason, fullArgs, hint }) {
+/** Options for maybeProject: the budget, the shape label and how to build the digest. */
+export interface ProjectOptions {
+  budgetBytes: number
+  shape: string
+  build: (payload: any) => unknown
+  tool: string
+  reason: string
+  fullArgs?: Record<string, unknown> | undefined
+  hint?: string | undefined
+}
+
+/** The envelope telling the model the reply was projected and how to opt back in. */
+export function projectionNote({ tool, shape, bytes, budget, reason, fullArgs, hint }: { tool: string; shape: string; bytes: number; budget: number; reason: string; fullArgs?: Record<string, unknown> | undefined; hint?: string | undefined }): Record<string, unknown> {
   return {
     projected: true, shape, bytes, budgetBytes: budget,
     reason: (bytes > budget ? `返回体 ${formatKb(bytes)} 超过 ${formatKb(budget)} 阈值，${reason}；` : '按请求返回摘要；')
@@ -37,17 +50,17 @@ export function projectionNote({ tool, shape, bytes, budget, reason, fullArgs, h
   };
 }
 
-export const formatKb = bytes => (bytes / 1024).toFixed(bytes >= 10 * 1024 ? 0 : 1) + ' KB';
+export const formatKb = (bytes: number): string => (bytes / 1024).toFixed(bytes >= 10 * 1024 ? 0 : 1) + ' KB';
 
 const DETAIL_MODES = ['auto', 'values', 'skeleton'];
-export function resolveDetail(value) {
+export function resolveDetail(value: unknown): string {
   const detail = value === undefined || value === null ? 'auto' : String(value).toLowerCase();
   if (!DETAIL_MODES.includes(detail)) throw new Error(`list_nodes 的 detail 只能是 ${DETAIL_MODES.join(' / ')}（当前：${value}）`);
   return detail;
 }
 
 /** Node inventory without values: identity, widget names and slot wiring only. */
-export function skeletonNodes(nodes) {
+export function skeletonNodes(nodes: PageNode[] | undefined): unknown[] {
   return (nodes || []).map(node => ({
     id: node.id, type: node.type,
     ...(node.title ? { title: node.title } : {}),
@@ -63,14 +76,14 @@ export function skeletonNodes(nodes) {
  * Structural skeleton of a serialized workflow: identity, wiring and widget NAMES.
  * Widget values, combo inventories and prompt text stay on the canvas.
  */
-export function summarizeWorkflow(workflow, { promptNodes } = {}) {
-  const nodes = (workflow?.nodes || []).map(node => ({
+export function summarizeWorkflow(workflow: Record<string, any> | undefined, { promptNodes }: { promptNodes?: number } = {}): Record<string, unknown> {
+  const nodes = (workflow?.nodes || []).map((node: Record<string, any>) => ({
     id: String(node.id), type: node.type,
     ...(node.title ? { title: node.title } : {}),
     ...(node.mode ? { mode: node.mode } : {}),
     ...(node.widgets_values?.length ? { widgetCount: node.widgets_values.length } : {})
   }));
-  const links = (workflow?.links || []).map(link => Array.isArray(link)
+  const links = (workflow?.links || []).map((link: any) => Array.isArray(link)
     ? { id: link[0], from: String(link[1]), fromSlot: link[2], to: String(link[3]), toSlot: link[4], type: link[5] }
     : link);
   return {
@@ -83,15 +96,15 @@ export function summarizeWorkflow(workflow, { promptNodes } = {}) {
 
 /** ComfyUI /queue: entry = [number, prompt_id, prompt graph, extra, output nodes].
  *  entry[2] is the whole graph — never send that to the model. */
-export function digestQueue(queue) {
-  const item = (entry, state) => ({
-    ...(Number.isInteger(entry?.[0]) ? { number: entry[0] } : {}),
+export function digestQueue(queue: Record<string, any> | undefined): Record<string, unknown> {
+  const item = (entry: any[] | undefined, state: string): Record<string, unknown> => ({
+    ...(Number.isInteger(entry?.[0]) ? { number: entry?.[0] } : {}),
     promptId: entry?.[1], state,
     nodeCount: entry?.[2] && typeof entry[2] === 'object' ? Object.keys(entry[2]).length : 0,
     ...(Array.isArray(entry?.[4]) && entry[4].length ? { outputNodes: entry[4] } : {})
   });
-  const running = (queue?.queue_running || []).map(entry => item(entry, 'running'));
-  const pending = (queue?.queue_pending || []).map(entry => item(entry, 'pending'));
+  const running = (queue?.queue_running || []).map((entry: any[]) => item(entry, 'running'));
+  const pending = (queue?.queue_pending || []).map((entry: any[]) => item(entry, 'pending'));
   return {
     counts: { running: running.length, pending: pending.length },
     running, pending,
@@ -100,22 +113,25 @@ export function digestQueue(queue) {
 }
 
 /** ComfyUI /history: one entry embeds the entire graph plus every output file. */
-export function digestHistory(history) {
+export function digestHistory(history: Record<string, any> | undefined): Record<string, unknown> {
   const entries = Object.entries(history || {});
   return {
     count: entries.length,
     items: entries.map(([promptId, record]) => {
       const status = record?.status || {};
       const messages = Array.isArray(status.messages) ? status.messages : [];
-      const errors = messages.filter(message => message?.[0] === 'execution_error').map(message => message[1]);
-      const outputs = Object.entries(record?.outputs || {}).map(([nodeId, output]) => ({
-        nodeId,
-        ...(output?.images?.length ? { images: output.images.map(file => ({
-          filename: file?.filename, subfolder: file?.subfolder || '', type: file?.type || 'output' })) } : {}),
-        ...(output?.videos?.length ? { videos: output.videos.map(file => ({
-          filename: file?.filename, subfolder: file?.subfolder || '', type: file?.type || 'output' })) } : {}),
-        ...(Object.keys(output || {}).some(key => !['images', 'videos'].includes(key)) ? { otherKeys: Object.keys(output).filter(key => !['images', 'videos'].includes(key)) } : {})
-      }));
+      const errors = messages.filter((message: unknown[]) => message?.[0] === 'execution_error').map((message: unknown[]) => message[1] as Record<string, any>);
+      const outputs = Object.entries(record?.outputs || {}).map(([nodeId, rawOutput]) => {
+        const output = rawOutput as Record<string, any> | undefined;
+        return {
+          nodeId,
+          ...(output?.images?.length ? { images: output.images.map((file: Record<string, any>) => ({
+            filename: file?.filename, subfolder: file?.subfolder || '', type: file?.type || 'output' })) } : {}),
+          ...(output?.videos?.length ? { videos: output.videos.map((file: Record<string, any>) => ({
+            filename: file?.filename, subfolder: file?.subfolder || '', type: file?.type || 'output' })) } : {}),
+          ...(Object.keys(output || {}).some(key => !['images', 'videos'].includes(key)) ? { otherKeys: Object.keys(output || {}).filter(key => !['images', 'videos'].includes(key)) } : {})
+        };
+      });
       return {
         promptId,
         status: status.status_str ?? (record ? 'unknown' : 'unknown'),
@@ -125,17 +141,17 @@ export function digestHistory(history) {
         ...(record?.prompt?.[3]?.extra_pnginfo?.workflow?.extra?.ds?.workflow_id
           ? { workflowId: record.prompt[3].extra_pnginfo.workflow.extra.ds.workflow_id } : {}),
         outputs,
-        ...(errors.length ? { errors: errors.slice(-2).map(error => ({
+        ...(errors.length ? { errors: errors.slice(-2).map((error: Record<string, any>) => ({
           nodeId: error?.node_id, nodeType: error?.node_type,
           message: String(error?.exception_message || '').slice(0, 400) })) } : {}),
-        ...(messages.some(message => message?.[0] === 'execution_interrupted') ? { interrupted: true } : {})
+        ...(messages.some((message: unknown[]) => message?.[0] === 'execution_interrupted') ? { interrupted: true } : {})
       };
     })
   };
 }
 
 /** Keep a raw payload when it is already cheap; project only what would hurt. */
-export function maybeProject(mode, payload, { budgetBytes, shape, build, tool, reason, fullArgs, hint }) {
+export function maybeProject(mode: string, payload: any, { budgetBytes, shape, build, tool, reason, fullArgs, hint }: ProjectOptions): { projected: boolean; bytes: number; value: any; projection?: Record<string, unknown> } {
   const bytes = byteLength(payload);
   if (mode === 'full' || (mode === 'auto' && bytes <= budgetBytes)) {
     return { projected: false, bytes, value: payload };

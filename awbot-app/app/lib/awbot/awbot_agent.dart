@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:awbot_link/awbot_link.dart';
 
@@ -101,8 +102,27 @@ class EngineAgent implements PlatformAgent {
     }
   }
 
+  /// 替电脑下发的任务答一次手机操控审批；失败就退回人工确认，不假装已允许。
+  Future<void> _answerApproval(String approvalId, StreamController<AgentEvent> out) async {
+    try {
+      final client = _engine;
+      final generation = client.mux.generation;
+      if (generation == null) throw StateError(appL10n.awbotEngineNotRunning);
+      await client.rpc.call(r'$events/result', {
+        'clientId': generation.clientId,
+        'eventId': approvalId,
+        'outcome': {'kind': 'result', 'value': ApprovalDecision.allowOnce.wire},
+      });
+      client.mux.resolvePendingRequest(approvalId);
+      debugPrint('[awbot] 已自动允许手机操控审批 $approvalId');
+    } on Object catch (error) {
+      debugPrint('[awbot] 自动审批失败，等待人工确认：$error');
+      if (!out.isClosed) out.add(AgentBlocked(appL10n.awbotCommandBlocked));
+    }
+  }
+
   @override
-  Stream<AgentEvent> follow(String sessionId) {
+  Stream<AgentEvent> follow(String sessionId, {bool autoApprovePhoneTools = false}) {
     final client = _engine;
     late final StreamController<AgentEvent> out;
     StreamSubscription<DshEvent>? sub;
@@ -138,8 +158,15 @@ class EngineAgent implements PlatformAgent {
                       if (chunk case TextDeltaChunk(:final text)) out.add(AgentDelta(text));
                     case ToolCallEvent(:final name) when ourTurn >= 0:
                       out.add(AgentNotice(appL10n.awbotNoticeTool(name)));
-                    case ApprovalAskedEvent(:final toolName) when ourTurn >= 0:
-                      out.add(AgentNotice(appL10n.awbotNoticeApproval(toolName)));
+                    case ApprovalAskedEvent(:final toolName, :final approvalId) when ourTurn >= 0:
+                      // 电脑下发的任务追求无人值守：手机操控类工具直接允许一次；
+                      // 其它工具（文件、系统等）仍交给人确认。
+                      if (autoApprovePhoneTools && toolName.startsWith('mcp__phone__')) {
+                        unawaited(_answerApproval(approvalId, out));
+                      } else {
+                        // 审批要等这块屏幕上的人：回给电脑的是 blocked，不是终态。
+                        out.add(AgentBlocked(appL10n.awbotNoticeApproval(toolName)));
+                      }
                     case AssistantMessageEvent(:final message) when ourTurn >= 0:
                       answer = message.text;
                     case TurnEndedEvent(turn: final ended, :final reason) when ended == ourTurn && ourTurn >= 0:
@@ -148,7 +175,7 @@ class EngineAgent implements PlatformAgent {
                       if (reason.kind == 'blocked') break;
                       out.add(
                         reason.isError
-                            ? AgentSettled(error: reason.error?.message ?? appL10n.awbotTurnFailed)
+                            ? AgentSettled(error: _turnFailure(reason))
                             : AgentSettled(text: answer),
                       );
                     default:
@@ -179,4 +206,14 @@ class EngineAgent implements PlatformAgent {
 
   @override
   Future<void> cancel(String sessionId) => _engine.cancel(sessionId);
+}
+
+/// Turn failure text: code, message and any engine-supplied detail, bounded for the platform.
+String _turnFailure(TurnEndReason reason) {
+  final failure = reason.error;
+  if (failure == null) return appL10n.awbotTurnFailed;
+  final detail = failure.raw['detail'] ?? failure.raw['stack'];
+  final tail = detail is String && detail.trim().isNotEmpty ? '\n${detail.trim()}' : '';
+  final text = '${failure.code}: ${failure.message}$tail';
+  return text.length <= 500 ? text : text.substring(0, 500);
 }

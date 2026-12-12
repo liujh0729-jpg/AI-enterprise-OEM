@@ -9,9 +9,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../state/app_info.dart';
 import '../state/artifacts.dart' show FilesChannel, filesChannelProvider;
 import '../l10n/l10n.dart';
 import 'diagnostics_bundle.dart';
+import 'diagnostics_channel.dart';
+import 'redact.dart';
 
 /// Where an export is; the UI says it in words.
 enum DiagnosticsStep { collecting, packing, sharing, saving }
@@ -109,6 +112,85 @@ String diagnosticsSavedText(String where) =>
 final diagnosticsExporterProvider = Provider<DiagnosticsExporter>(
   (ref) => DiagnosticsExporter(
     collect: (at) => collectDiagnostics(ref, at, includeSystemIme: true),
+    files: ref.watch(filesChannelProvider),
+  ),
+);
+
+/// The engine's on-disk log (the `dsh.log` tail that survives app restarts) as a
+/// plain-text `.log` file, for error reports. The native side already masks every
+/// line at write time; [redactLines] masks again before the file leaves the app.
+class EngineLogExporter {
+  EngineLogExporter({
+    required this.engineLog,
+    required this.files,
+    Future<Directory> Function()? cacheRoot,
+    DateTime Function()? clock,
+  }) : _cacheRoot = cacheRoot ?? getTemporaryDirectory,
+       _clock = clock ?? DateTime.now;
+
+  /// The native tail cap (`DiagnosticsPlugin.MAX_LOG_BYTES`).
+  static const maxBytes = 4 * 1024 * 1024;
+  static const mime = 'text/plain';
+
+  final Future<List<String>> Function(int maxBytes) engineLog;
+  final FilesChannel files;
+  final Future<Directory> Function() _cacheRoot;
+  final DateTime Function() _clock;
+
+  /// `dsh-go-engine-log-20261212-093012.log` (ASCII, like the bundle name).
+  static String fileName(DateTime at) {
+    String two(int n) => n.toString().padLeft(2, '0');
+    return 'dsh-go-engine-log-${at.year}${two(at.month)}${two(at.day)}-'
+        '${two(at.hour)}${two(at.minute)}${two(at.second)}.log';
+  }
+
+  /// Null when no engine log has been written yet.
+  Future<File?> build({Directory? target}) async {
+    final lines = await engineLog(maxBytes);
+    if (lines.isEmpty) return null;
+    final at = _clock();
+    final header = '# AWBot ${AppInfo.version} · exported ${at.toIso8601String()}\n'
+        '# last ${lines.length} engine log lines, secrets masked\n';
+    final dir = target ?? Directory('${(await _cacheRoot()).path}/diagnostics');
+    await dir.create(recursive: true);
+    final file = File('${dir.path}/${fileName(at)}');
+    await file.writeAsString(header + redactLines(lines).join('\n'), flush: true);
+    return file;
+  }
+
+  /// True when the share sheet took the log; false when there was none to send.
+  Future<bool> share() async {
+    final file = await build();
+    if (file == null) return false;
+    final name = file.uri.pathSegments.last;
+    final status = await SharePlus.instance.share(
+      ShareParams(files: [XFile(file.path, mimeType: mime, name: name)], fileNameOverrides: [name]),
+    );
+    return status.status == ShareResultStatus.success;
+  }
+
+  /// Where the copy landed (`Download/DSH-Go/…`); null when there was no log.
+  Future<String?> saveToDownloads() async {
+    final dir = await Directory('${(await _cacheRoot()).path}/diagnostics').create(recursive: true);
+    // Another export may still be streaming from the previous temp file.
+    final operation = await dir.createTemp('log-');
+    try {
+      final source = await build(target: operation);
+      if (source == null) return null;
+      return await files.saveToDownloads(source.path, name: source.uri.pathSegments.last, mime: mime);
+    } finally {
+      try {
+        await operation.delete(recursive: true);
+      } catch (_) {
+        // Failed cleanup leaves this operation in the temporary cache.
+      }
+    }
+  }
+}
+
+final engineLogExporterProvider = Provider<EngineLogExporter>(
+  (ref) => EngineLogExporter(
+    engineLog: (maxBytes) => ref.watch(diagnosticsChannelProvider).engineLog(maxBytes: maxBytes),
     files: ref.watch(filesChannelProvider),
   ),
 );

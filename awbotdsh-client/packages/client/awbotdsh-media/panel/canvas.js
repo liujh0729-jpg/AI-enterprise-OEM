@@ -149,6 +149,10 @@
         '<div class="cv-media-preview cv-video-preview">' + (firstVideo
           ? '<video src="' + DP.mediaUrl(project.id, firstVideo) + '" controls playsinline preload="metadata"></video>'
           : '<div class="cv-media-empty">' + DP.t('canvas.videoHint') + '</div>') + '</div>' +
+        '<div class="cv-media-actions cv-video-controls">' +
+        videoModelField() + superResolutionField() +
+        mediaButton(DP.t('canvas.generateVideos'), 'videos') +
+        '</div>' +
         '</div>'
     }
     if (def.id === 'audio') {
@@ -193,8 +197,85 @@
       '<div class="cv-node-body">' + nodeBody(def, project) + '</div></div>'
   }
 
+  /** 画布上存在的节点：只有已在布局里有位置的节点才画出来，新项目就是空画布。 */
+  DP.visibleDefs = function () {
+    return DP.NODE_DEFS.filter(function (def) { return Boolean(DP.state.positions[def.id]) })
+  }
+
+  /** 新节点的落点：优先当前视口中心，逐圈外扩到不与已放置节点重叠的空位。 */
+  DP.placeNode = function (def) {
+    var root = document.getElementById('cv-root')
+    var view = DP.state.viewport
+    var cx = def.x + def.w / 2
+    var cy = def.y + def.h / 2
+    if (root && root.clientWidth > 0) {
+      cx = (root.clientWidth / 2 - view.x) / view.z
+      cy = (root.clientHeight / 2 - view.y) / view.z
+    }
+    var gap = 24
+    var placed = DP.visibleDefs()
+    function free(x, y) {
+      return placed.every(function (other) {
+        var p = DP.state.positions[other.id]
+        if (!p) return true
+        return x >= p.x + other.w + gap || x + def.w + gap <= p.x ||
+          y >= p.y + other.h + gap || y + def.h + gap <= p.y
+      })
+    }
+    for (var ring = 0; ring <= 8; ring += 1) {
+      var ringCells = []
+      for (var dx = -ring; dx <= ring; dx += 1) {
+        for (var dy = -ring; dy <= ring; dy += 1) {
+          if (ring > 0 && Math.abs(dx) !== ring && Math.abs(dy) !== ring) continue
+          ringCells.push([dx, dy])
+        }
+      }
+      // 同一圈内优先右/下，避免新节点一路往左上漂。
+      ringCells.sort(function (a, b) { return (b[0] + b[1]) - (a[0] + a[1]) })
+      for (var cell = 0; cell < ringCells.length; cell += 1) {
+        var x = Math.round(cx - def.w / 2 + ringCells[cell][0] * 96)
+        var y = Math.round(cy - def.h / 2 + ringCells[cell][1] * 96)
+        if (free(x, y)) return { x: x, y: y }
+      }
+    }
+    return { x: Math.round(cx - def.w / 2), y: Math.round(cy - def.h / 2) }
+  }
+
+  function nodeConfigBag(nodeId) {
+    var all = DP.state.configs || {}
+    return (all[nodeId] && all[nodeId][nodeId]) || {}
+  }
+
+  function nodeConfigValue(nodeId, key) {
+    var value = nodeConfigBag(nodeId)[key]
+    return value === undefined || value === null ? '' : String(value)
+  }
+
+  function videoModelField() {
+    var current = nodeConfigValue('video', 'videoModel')
+    var ids = DP.mediaModelIds ? DP.mediaModelIds('video') : []
+    var html = '<option value="">' + DP.t('canvas.modelFollowSettings') + '</option>'
+    ids.forEach(function (id) {
+      html += '<option value="' + DP.esc(id) + '"' + (id === current ? ' selected' : '') + '>' + DP.esc(id) + '</option>'
+    })
+    if (current && ids.indexOf(current) < 0) {
+      html += '<option value="' + DP.esc(current) + '" selected>' + DP.esc(current) + '</option>'
+    }
+    return '<select data-node-config="video" data-key="videoModel" title="' + DP.esc(DP.t('canvas.fieldVideoModel')) + '">' + html + '</select>'
+  }
+
+  function superResolutionField() {
+    var on = nodeConfigValue('video', 'superResolution') === 'on'
+    return '<select data-node-config="video" data-key="superResolution" title="' + DP.esc(DP.t('canvas.fieldSuperResolution')) + '">' +
+      '<option value=""' + (on ? '' : ' selected') + '>' + DP.t('canvas.superResolutionOff') + '</option>' +
+      '<option value="on"' + (on ? ' selected' : '') + '>' + DP.t('canvas.superResolutionOn') + '</option>' +
+      '</select>'
+  }
+
   DP.renderCanvas = function (project) {
-    var nodes = DP.NODE_DEFS.map(function (def) {
+    if (DP.loadMediaModels) DP.loadMediaModels()
+    var visible = DP.visibleDefs()
+    var nodes = visible.map(function (def) {
       return nodeHtml(def, project, DP.state.selectedNode === def.id)
     }).join('')
     var addItems = DP.NODE_DEFS.map(function (def) {
@@ -207,6 +288,7 @@
       '<svg class="cv-edges" id="cv-edges" width="' + WORLD_W + '" height="' + WORLD_H + '"></svg>' +
       nodes + '</div></div>' +
       '<div class="cv-toolbar">' +
+      '<button class="tool" data-act="asset-library" title="' + DP.esc(DP.t('canvas.assetLibrary')) + '"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="6" height="16" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg></button>' +
       '<button class="tool primary" data-act="toggle-add"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>' + DP.t('canvas.addNode') + '</button>' +
       '<span class="divider"></span>' +
       '<button class="tool" data-act="zoom-in" title="' + DP.esc(DP.t('canvas.zoomIn')) + '"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M11 8v6M8 11h6"/></svg></button>' +
@@ -220,13 +302,9 @@
       '<button class="tool danger" data-act="organize" title="' + DP.esc(DP.t('canvas.resetLayout')) + '"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M4 12h16M4 17h10"/></svg></button>' +
       '</div>' +
       (DP.state.addPanel ? '<div class="cv-add"><h4>' + DP.t('canvas.addOrLocate') + '</h4><div class="cv-add-grid">' + addItems + '</div></div>' : '') +
-      '<div class="cv-quick">' +
-      '<button class="cv-quick-btn is-primary" data-act="toggle-add" title="' + DP.esc(DP.t('canvas.addNode')) + '"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>' +
-      '<button class="cv-quick-btn" data-act="asset-library" title="' + DP.esc(DP.t('canvas.assetLibrary')) + '"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="6" height="16" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg></button>' +
-      '</div>' +
       '<div class="cv-minimap" id="cv-minimap"></div>' +
       '<div class="cv-zoombar"><button data-act="zoom-out" title="' + DP.esc(DP.t('canvas.zoomOut')) + '">−</button><button class="cv-zoom-pct" data-act="fit" title="' + DP.esc(DP.t('canvas.fit')) + '">100%</button><button data-act="zoom-in" title="' + DP.esc(DP.t('canvas.zoomIn')) + '">+</button></div>' +
-      (project.sourceChars === 0 ? '<div class="cv-empty-hint">' + DP.t('canvas.emptyHint') + '</div>' : '') +
+      (visible.length === 0 ? '<div class="cv-empty-hint">' + DP.t('canvas.emptyHint') + '</div>' : '') +
       '</div>'
   }
 
@@ -251,6 +329,7 @@
       var from = DP.NODE_MAP[pair[0]]
       var to = DP.NODE_MAP[pair[1]]
       if (!from || !to) return ''
+      if (!DP.state.positions[from.id] || !DP.state.positions[to.id]) return ''
       var a = rectOf(from)
       var b = rectOf(to)
       var x1 = a.x + a.w
@@ -278,7 +357,7 @@
     if (!box) return
     var map = minimapRect()
     var html = ''
-    DP.NODE_DEFS.forEach(function (def) {
+    DP.visibleDefs().forEach(function (def) {
       var rect = rectOf(def)
       html += '<div class="cv-mini-node" style="left:' + (map.dx + rect.x * map.scale) + 'px;top:' + (map.dy + rect.y * map.scale) + 'px;width:' + (rect.w * map.scale) + 'px;height:' + (rect.h * map.scale) + 'px"></div>'
     })
@@ -295,8 +374,14 @@
   DP.fitView = function () {
     var root = document.getElementById('cv-root')
     if (!root || root.clientWidth === 0) return
+    var defs = DP.visibleDefs()
+    if (defs.length === 0) {
+      DP.state.viewport = { x: 40, y: 80, z: 0.8 }
+      DP.applyViewport()
+      return
+    }
     var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
-    DP.NODE_DEFS.forEach(function (def) {
+    defs.forEach(function (def) {
       var rect = rectOf(def)
       minX = Math.min(minX, rect.x)
       minY = Math.min(minY, rect.y)
@@ -461,7 +546,8 @@
   })
 
   DP.organize = function () {
-    DP.NODE_DEFS.forEach(function (def) {
+    // 只重排已在画布上的节点，不把没添加的节点塞回来。
+    DP.visibleDefs().forEach(function (def) {
       DP.state.positions[def.id] = { x: def.x, y: def.y }
     })
     DP.savePositions()

@@ -1,0 +1,24 @@
+{
+  // 访客网页脚本以浏览器全局脚本（非模块）直接加载：只用基础选项做类型检查、不产出 lib。
+  // 产物 app.js / admin.js … 由 runtime/web/build.ts 从同名 TS 编译得到，HTML 里的文件名保持不变。
+  "extends": "../../../../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "composite": false,
+    "incremental": false,
+    "declaration": false,
+    "sourceMap": false,
+    "declarationMap": false,
+    "noUncheckedIndexedAccess": false,
+    "exactOptionalPropertyTypes": false,
+    "noUnusedLocals": false,
+    "noImplicitAny": false,
+    "useUnknownInCatchVariables": false,
+    "noUncheckedIndexedAccess": false,
+    "exactOptionalPropertyTypes": false,
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"]
+  },
+  "include": ["*.ts", "*.d.ts"]
+}

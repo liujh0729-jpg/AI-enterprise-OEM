@@ -1068,6 +1068,18 @@ function PricingPane() {
                 ),
               },
               {
+                title: "计费口径说明",
+                width: 220,
+                render: (_, row) =>
+                  row.code === "ai_customer" ? (
+                    <span className="text-12 muted">
+                      每次实际调用模型扣 1 分（幂等键＝消息 id）；被防中转拦截与超限不扣。
+                    </span>
+                  ) : (
+                    <span className="text-12 muted">—</span>
+                  ),
+              },
+              {
                 title: "单价（积分）",
                 width: 130,
                 render: (_, row) => (

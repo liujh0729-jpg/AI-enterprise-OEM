@@ -51,7 +51,17 @@ type ResolvedTarget = {
   asrProtocol?: 'openspeech' | 'openai';
   model: string;
   channelId: number;
+  /** 客服用途的受限参数：短答上限（tokens）与是否允许工具调用 */
+  maxTokens?: number;
+  allowTools?: boolean;
 };
+
+/** 客服用途（防中转）的出站受限参数：短答、禁工具，套壳产物不可当通用接口。 */
+const SERVICE_DESK_MAX_TOKENS = 600;
+const purposeLimits = (purpose?: 'service-desk') =>
+  purpose === 'service-desk'
+    ? { maxTokens: SERVICE_DESK_MAX_TOKENS, allowTools: false }
+    : {};
 
 type ChannelRow = {
   id: number;
@@ -703,6 +713,7 @@ export class ContentModelSettingService {
     token?: string,
     override?: { channelId: number; model: string },
     guard = true,
+    purpose?: 'service-desk',
   ): Promise<ResolvedTarget> {
     // §5.7 安全三件套：主开关/限流先于取模型收口；递归取默认槽位时不重复占名额。
     if (guard) await assertAiAllowed(user.userId);
@@ -737,6 +748,7 @@ export class ContentModelSettingService {
             )),
             model: platform.modelKey,
             channelId: LOCALAPI_CHANNEL_ID,
+            ...purposeLimits(purpose),
           };
         }
         const inheritable = (
@@ -757,6 +769,7 @@ export class ContentModelSettingService {
         token,
         { channelId: slot.channelId, model: slot.model },
         false,
+        purpose,
       );
     }
     let target;
@@ -786,6 +799,7 @@ export class ContentModelSettingService {
         )),
         model: platform.modelKey,
         channelId: LOCALAPI_CHANNEL_ID,
+        ...purposeLimits(purpose),
       };
     }
     // Claude 原生协议只有文本/视觉能力，其余类型一律要求换渠道，避免用户拿到 404 猜原因
@@ -799,7 +813,12 @@ export class ContentModelSettingService {
         `「${label}」不能用 Claude（Anthropic）渠道：它只提供文本与视觉，请为这一类型选别的渠道`,
       );
     }
-    return { ...target, model: picked.model, channelId: picked.channelId };
+    return {
+      ...target,
+      model: picked.model,
+      channelId: picked.channelId,
+      ...purposeLimits(purpose),
+    };
   }
 
   /** 兼容旧调用：没有本轮选择时用默认槽位。 */

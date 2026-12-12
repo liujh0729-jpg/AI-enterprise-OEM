@@ -5,6 +5,7 @@ import {
   countItems,
   matrixOf,
   nextCursorOf,
+  publicPathOfRow,
   type TrialInput,
 } from './api-plaza.matrix';
 
@@ -33,9 +34,20 @@ function payload(
 }
 
 describe('新媒体接口矩阵', () => {
-  it('严格覆盖 4 操作 × 3 平台，路径与上游一致', () => {
-    expect(MEDIA_MATRIX).toHaveLength(12);
-    expect(new Set(MEDIA_MATRIX.map((row) => row.upstreamPath)).size).toBe(12);
+  it('覆盖 4 操作 × 3 平台 + Google 搜索，路径与上游一致', () => {
+    expect(MEDIA_MATRIX).toHaveLength(13);
+    expect(
+      MEDIA_MATRIX.filter((row) => row.platform !== 'google'),
+    ).toHaveLength(12);
+    // 模板键唯一：每个接口只能添加一次。
+    expect(new Set(MEDIA_MATRIX.map((row) => row.templateKey)).size).toBe(13);
+    expect(
+      new Set(
+        MEDIA_MATRIX.filter((row) => row.upstreamPath).map(
+          (row) => row.upstreamPath,
+        ),
+      ).size,
+    ).toBe(12);
     // 上游路径相对 baseUrl（已含 /v1），所以这里不带前缀；对外路径见 publicPathOf。
     expect(matrixOf('xhs', 'search')?.upstreamPath).toBe('/media/xhs/search');
     expect(matrixOf('xhs', 'detail')?.upstreamPath).toBe('/media/xhs/note');
@@ -54,9 +66,43 @@ describe('新媒体接口矩阵', () => {
 
   it('上游路径不带 /v1：凭据里的 baseUrl 已含前缀，两处各加一次会变成 /v1/v1 而 404', () => {
     for (const item of MEDIA_MATRIX) {
+      if (item.platform === 'google') continue;
       expect(item.upstreamPath.startsWith('/v1')).toBe(false);
       expect(item.upstreamPath.startsWith('/media/')).toBe(true);
     }
+  });
+
+  it('Google 搜索是 GET + 查询串鉴权，对外路径为 /v1/google/search', () => {
+    const google = matrixOf('google', 'search');
+    expect(google?.templateKey).toBe('google:search');
+    expect(google?.method).toBe('GET');
+    expect(google?.credential).toBe('query');
+    expect(
+      publicPathOfRow({
+        platform: 'google',
+        operation: 'search',
+        upstreamPath: '',
+      }),
+    ).toBe('/v1/google/search');
+    // 媒体接口仍与上游同名同构。
+    expect(
+      publicPathOfRow({
+        platform: 'xhs',
+        operation: 'search',
+        upstreamPath: '/media/xhs/search',
+      }),
+    ).toBe('/v1/media/xhs/search');
+  });
+
+  it('Google 搜索生成 SerpAPI 查询参数并统计 organic_results', () => {
+    const item = matrixOf('google', 'search')!;
+    expect(
+      buildUpstreamPayload(item, input({ keyword: ' 周末徒步 ' })),
+    ).toEqual({ q: '周末徒步', num: '10', hl: 'zh-cn' });
+    expect(() => buildUpstreamPayload(item, input())).toThrow();
+    expect(countItems({ organic_results: [1, 2, 3] }, item)).toBe(3);
+    expect(countItems({ organic_results: [] }, item)).toBe(0);
+    expect(countItems({}, item)).toBe(0);
   });
 
   it('对外路径统一补 /v1，且对已带前缀的值不重复补', () => {

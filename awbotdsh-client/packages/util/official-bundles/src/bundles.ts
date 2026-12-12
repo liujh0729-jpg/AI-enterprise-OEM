@@ -46,7 +46,7 @@ export const RETIRED_BUNDLES: ReadonlySet<string> = new Set([
   // 会继续尝试加载并报「包不可用」。
   '@aipdd/dsh-awbotdsh-free-model',
   '@aipdd/dsh-our-free-model',
-  // 数字分身与知识库现由 @aipdd/dsh-awbotdsh-insight 提供，欢迎页并入 @aipdd/dsh-awbotdsh-link。
+  // 数字分身与知识库现由 @aipdd/dsh-awbotdsh-intelligent-work 提供，欢迎页并入 @aipdd/dsh-awbotdsh-link。
   '@aipdd/dsh-awbotdsh-persona',
   '@aipdd/dsh-awbotdsh-welcome',
   // 2026-12-06：四个平台接入相关包合并为 @aipdd/dsh-awbotdsh-api-link。
@@ -57,9 +57,11 @@ export const RETIRED_BUNDLES: ReadonlySet<string> = new Set([
   // 2026-12-08：短剧包更名为 @aipdd/dsh-awbotdsh-media；不退役旧名，
   // 老 profile 会残留 drama 条目并报「包不可用」。
   '@aipdd/dsh-awbotdsh-drama',
-  // 2026-12-08 知识库与知识中心并入 @aipdd/dsh-awbotdsh-insight，2026-12-09 退役旧包。
+  // 2026-12-08 知识库与知识中心并入 @aipdd/dsh-awbotdsh-intelligent-work，2026-12-09 退役旧包。
   // 旧包同时注册 /kb 与同名侧栏项，会和 insight 抢 webserver 路由（重复路径直接抛错）。
   '@aipdd/dsh-awbotdsh-knowledge',
+  // 2026-12-09：VectCut 并入 @aipdd/dsh-awbotdsh-media，剪辑工具、草稿模板与技能由创作插件提供。
+  '@aipdd/dsh-awbotdsh-vectcut',
 ])
 
 /** The bundle list a `dsh plugin` init uses for a name with no shipped template. */

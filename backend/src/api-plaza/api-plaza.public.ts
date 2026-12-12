@@ -4,7 +4,7 @@ import type { OpenAPIHono } from '@hono/zod-openapi';
 import type { ApiEnv } from '../http/types';
 import type { Services } from '../http/services';
 import { ErrorCode } from '../common/error-code';
-import { publicPathOf } from './api-plaza.matrix';
+import { matrixOf, publicPathOfRow } from './api-plaza.matrix';
 import { text } from '../common/api';
 import { isLocalApiKey, parseLocalApiKey } from '../model-plaza/localapi';
 
@@ -18,21 +18,6 @@ import { isLocalApiKey, parseLocalApiKey } from '../model-plaza/localapi';
  *
  * 鉴权接受 `ek_`（平台签发 Key，受日限额与积分额度约束）与 `lk_`（站内派生令牌）。
  */
-const MEDIA_PATH =
-  /^\/v1\/media\/(xhs|dy|wx)\/(search|note|post|article|user\/notes|user\/posts|account\/articles|comments)$/;
-
-/** 上游路径段 → 目录里的 operation。 */
-const OPERATION_BY_SEGMENT: Record<string, string> = {
-  search: 'search',
-  note: 'detail',
-  post: 'detail',
-  article: 'detail',
-  'user/notes': 'account_list',
-  'user/posts': 'account_list',
-  'account/articles': 'account_list',
-  comments: 'comments',
-};
-
 type Principal = {
   userId: string;
   apiKeyId: number | null;
@@ -159,8 +144,9 @@ export function registerApiPlazaPublic(
     };
   };
 
-  app.post('/v1/media/*', async (c) => {
-    const path = c.req.path.replace(/\/+$/, '') || '/v1/media';
+  // 按目录动态匹配：媒体接口沿用上游同名路径，Google 搜索等模板为 /v1/<platform>/<operation>。
+  const dispatch = async (c: Context<ApiEnv>) => {
+    const path = c.req.path.replace(/\/+$/, '');
     const principal = await authenticate(c);
     if (principal instanceof Response) return principal;
     if (
@@ -173,46 +159,52 @@ export function registerApiPlazaPublic(
         'feature_closed',
       );
     }
-    const match = MEDIA_PATH.exec(path);
-    if (!match) {
+    const rows = await services.prisma.apiCatalog.findMany({
+      where: { enabled: true },
+      orderBy: { id: 'asc' },
+    });
+    const row = rows.find((item) => publicPathOfRow(item) === path);
+    if (!row) {
       return errorResponse(
         404,
-        `不支持的接口：POST ${path}；可用形如 /v1/media/xhs/search`,
+        `不支持的接口：${c.req.method} ${path}；可用接口见 GET /v1/media`,
         'invalid_request_error',
         'unknown_endpoint',
       );
     }
-    const platform = match[1];
-    const operation = OPERATION_BY_SEGMENT[match[2]] || '';
-    const row = await services.prisma.apiCatalog.findFirst({
-      where: { platform, operation, enabled: true },
-    });
-    if (!row) {
+    const item = matrixOf(row.platform, row.operation);
+    // 方法必须与模板一致：GET 模板不接受 JSON 体，POST 模板不接受查询串。
+    if (item && item.method !== c.req.method) {
       return errorResponse(
-        404,
-        `接口 ${platform}/${operation} 未上架，请先在「API 广场」上架或改用 GET /v1/media`,
+        405,
+        `接口 ${path} 只接受 ${item.method}`,
         'invalid_request_error',
-        'interface_not_found',
+        'method_not_allowed',
       );
     }
     let body: Record<string, unknown> = {};
-    try {
-      const raw = await c.req.text();
-      body = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
-    } catch {
-      return errorResponse(
-        400,
-        '请求体不是合法 JSON',
-        'invalid_request_error',
-        'invalid_json',
-      );
+    if (c.req.method === 'GET') {
+      body = { ...c.req.query() };
+    } else {
+      try {
+        const raw = await c.req.text();
+        body = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+      } catch {
+        return errorResponse(
+          400,
+          '请求体不是合法 JSON',
+          'invalid_request_error',
+          'invalid_json',
+        );
+      }
     }
     let outcome;
     try {
       outcome = await plaza.calls.invoke(
         row,
         {
-          keyword: text(body.keyword),
+          // 媒体接口用 keyword；Google 搜索模板用上游的 q。
+          keyword: text(body.keyword || body.q),
           id: text(
             body.note_id ||
               body.aweme_id ||
@@ -300,7 +292,10 @@ export function registerApiPlazaPublic(
       outcome.rawText ||
       JSON.stringify({ error: { message: outcome.message } });
     return json(body_, status);
-  });
+  };
+  // 媒体接口是 POST + JSON 体；Google 搜索模板是 GET + 查询串。两条都进同一个执行器。
+  app.post('/v1/media/*', dispatch);
+  app.get('/v1/google/search', dispatch);
 
   // 目录发现：与上游 /v1/models 同思路，只出已上架接口，字段用 snake_case 对外
   app.get('/v1/media', async (c) => {
@@ -324,9 +319,13 @@ export function registerApiPlazaPublic(
     return c.json({
       object: 'list',
       data: rows.map((row) => ({
+        template_key:
+          matrixOf(row.platform, row.operation)?.templateKey ??
+          `${row.platform}:${row.operation}`,
+        method: matrixOf(row.platform, row.operation)?.method ?? 'POST',
         platform: row.platform,
         operation: row.operation,
-        path: publicPathOf(row.upstreamPath),
+        path: publicPathOfRow(row),
         name: row.name,
         locator: row.locator,
         id_field: row.idField,

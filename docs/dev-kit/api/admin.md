@@ -18,7 +18,7 @@
 | `AdminAiCode_revert` | POST | `/enterprise/admin/ai-code/sessions/:id/revert` | REVERT | 写 | admin(平台管理员) | id |  | path | data |
 | `AdminAiCode_unlock` | POST | `/enterprise/admin/ai-code/unlock` | UNLOCK | 写 | admin(平台管理员) |  |  | password | data |
 | `AdminAp_listCatalog` | GET | `/enterprise/admin/api-plaza/catalog` | 列表目录 | 读 | admin(平台管理员) |  | page, pageSize, keyword, platform, operation, enabled |  | data |
-| `AdminAp_saveCatalog` | POST | `/enterprise/admin/api-plaza/catalog` | 保存目录 | 写 | admin(平台管理员) |  |  | id, upstreamId, provider, platform, operation, name, summary, docUrl, tags, locator, idField, listKey, upstreamPath, billingUnit, priceRmb, costAwcoin, costRmb, minimumRmb, freeCallsDaily, enabled, sort, remark | data |
+| `AdminAp_saveCatalog` | POST | `/enterprise/admin/api-plaza/catalog` | 保存目录 | 写 | admin(平台管理员) |  |  | id, templateKey, upstreamId, provider, platform, operation, name, summary, docUrl, tags, locator, idField, listKey, upstreamPath, billingUnit, priceRmb, costAwcoin, costRmb, minimumRmb, freeCallsDaily, enabled, sort, remark | data |
 | `AdminAp_removeCatalog` | DELETE | `/enterprise/admin/api-plaza/catalog/:id` | 删除目录 | 写 | admin(平台管理员) | id |  |  | data |
 | `AdminAp_toggleCatalog` | POST | `/enterprise/admin/api-plaza/catalog/:id/toggle` | 启停目录 | 写 | admin(平台管理员) | id |  | enabled | data |
 | `AdminAp_batchPrice` | POST | `/enterprise/admin/api-plaza/catalog/batch-price` | 批次价格 | 写 | admin(平台管理员) |  |  | priceRmb, costAwcoin, costRmb, freeCallsDaily, platforms, operations, enabled | data |

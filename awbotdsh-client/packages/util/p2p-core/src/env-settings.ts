@@ -25,7 +25,11 @@ export interface P2PEnvSettings {
   controlUrl: string
   /** 与控制面通信的协议版本。 */
   protocol: string
-  /** DHT bootstrap 种子地址列表（任意已知节点即可）。 */
+  /**
+   * DHT bootstrap 种子地址列表（任意已知节点即可）。
+   * 默认为空：对端来自局域网发现、入站连接与本机 P2P 控制服务，
+   * 不需要任何带域名的线上地址；用户可自行填入已知节点。
+   */
   bootstrap: string[]
   /** 做种监听端口。 */
   peerPort: number
@@ -42,7 +46,7 @@ export interface P2PEnvSettings {
 export const P2P_ENV_DEFAULTS = {
   controlUrl: 'http://127.0.0.1:47654',
   protocol: '2',
-  bootstrap: ['https://api.aiworkin.com'],
+  bootstrap: [],
   peerPort: 47654,
   peerBind: '0.0.0.0',
   advertiseEndpoint: '',

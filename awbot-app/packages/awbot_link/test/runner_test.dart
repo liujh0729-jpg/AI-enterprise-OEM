@@ -56,6 +56,22 @@ void main() {
     expect(result.containsKey('canceled'), isFalse);
   });
 
+  test('停在审批上时把等待确认的文案上报，不冒充完成', () async {
+    final running = runner.run(command('c-block', instruction: '发一条微信'));
+    await waitUntil(() => agent.sent.isNotEmpty, reason: '指令应送到本机 Agent');
+
+    agent.emit(const AgentDelta('准备发送'));
+    agent.emit(const AgentBlocked('等待在手机上的确认：send_message'));
+
+    await pumpEventQueue();
+    expect(progressOf('c-block').join(), contains('等待在手机上的确认：send_message'));
+    expect(resultOf('c-block'), isNull, reason: '审批没答之前这一轮不算结束');
+
+    agent.emit(const AgentSettled(text: '已取消'));
+    final report = await running.done;
+    expect(report.status, 'done');
+  });
+
   test('引擎起不来时回执 engine_off，不发指令', () async {
     agent.wakeResult = false;
     final report = await runner.run(command('c-1')).done;
@@ -176,5 +192,19 @@ void main() {
     final report = await running.done;
     expect(report.status, 'failed');
     expect(resultOf('c-error')!['errorMessage'], contains('模型不可用'));
+  });
+
+  test('引擎流报错时把堆栈带回平台回执', () async {
+    final running = runner.run(command('c-stream-error'));
+    await waitUntil(() => agent.sent.isNotEmpty);
+    agent.emitError(
+      StateError('订阅中断'),
+      StackTrace.fromString('#0 engine.listen (engine.dart:42)\n#1 link.run (link.dart:88)'),
+    );
+    final report = await running.done;
+    expect(report.status, 'failed');
+    final message = resultOf('c-stream-error')!['errorMessage']!;
+    expect(message, contains('订阅中断'));
+    expect(message, contains('engine.dart:42'));
   });
 }

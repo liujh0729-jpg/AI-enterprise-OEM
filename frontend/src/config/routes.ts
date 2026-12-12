@@ -193,6 +193,13 @@ export const ADMIN_SECTIONS: AdminSection[] = [
     group: "billing",
   },
   {
+    key: "platform-agents",
+    name: "平台代理商",
+    icon: "peoples",
+    desc: "平台代理商档案：按省市维护覆盖区域、返奖比例与开户奖励；代理商可帮企业注册管理员并按授权切换账号。",
+    group: "people",
+  },
+  {
     key: "features",
     name: "功能治理",
     icon: "safety",
@@ -884,7 +891,7 @@ export const PAGE_META: Record<
   "/agent-bot": {
     title: "Agent-Bot",
     description:
-      "四个页签把「跑活的 Agent」收在一处：AWBotDSH 主机（平台生成配对码，客户端设备绑定后成为在线主机，说人话下发指令、选工作区、排定时任务）、AWBot 手机（平台出二维码/配对码，手机扫码或手输后心跳领取 Prompt，由手机本地 Agent 执行回传）、WorkBuddy 企业云（一个腾讯云企业账号即一条执行通道：账号对话、定时任务、SecretId/SecretKey 密文保存）与 AI 调用账号（第三方平台口令 / API Key / Cookie 加密保存）。三类通道各自的「Agent 绑定账号」页签按设备授权：客户端凭主机令牌、任务侧凭平台 API Key 按 kind + Agent ID 取用，未绑定的一律取不到。模型密钥、技能与本机文件永不离开这台设备，平台只传「做什么」与「做到哪了」。",
+      "四个页签把「跑活的 Agent」收在一处：AWBotDSH 主机（平台生成设备绑定码，电脑登录平台账号后成为在线主机，说人话下发指令、选工作区、排定时任务）、AWBot 手机（平台出登录码，手机扫码或手输站点与 8 位码即登录平台账号，心跳领取 Prompt，由手机本地 Agent 执行回传；手机与电脑的配对在客户端「手机与主机」里单独一次完成，通道自动选直连或中继）、WorkBuddy 企业云（一个腾讯云企业账号即一条执行通道：账号对话、定时任务、SecretId/SecretKey 密文保存）与 AI 调用账号（第三方平台口令 / API Key / Cookie 加密保存）。三类通道各自的「Agent 绑定账号」页签按设备授权：客户端凭主机令牌、任务侧凭平台 API Key 按 kind + Agent ID 取用，未绑定的一律取不到。模型密钥、技能与本机文件永不离开这台设备，平台只传「做什么」与「做到哪了」。",
   },
   "/app-center": {
     title: "应用中心",

@@ -15,6 +15,7 @@ final class PlatformModel {
   });
 
   final String displayName;
+
   final String protocol;
   final String baseUrl;
   final String apiKey;
@@ -35,7 +36,7 @@ abstract interface class PlatformModelWriter {
 /// The stored fingerprint is also the ownership marker: a provider the user made by hand
 /// is never deleted, because we never recorded it.
 class AWBotModelSync {
-  AWBotModelSync({required this.writer, required this.store, this.displayName = 'AWBot 平台（自动同步）'});
+  AWBotModelSync({required this.writer, required this.store, this.displayName = 'AWBot 平台（自动同步）', this.acceptGrants = true});
 
   /// The only provider route this module writes; the bridge keys its self-heal copy on it.
   static const String route = 'awbot-platform';
@@ -44,11 +45,16 @@ class AWBotModelSync {
   final AWBotStore store;
   final String displayName;
 
+  /// 平台是否可以把模型授权写到本机。模型由手机自己决定时设为 false：
+  /// 心跳里的 modelGrant 仍会到达，但不写 provider、不改当前选择。
+  final bool acceptGrants;
+
   /// Last failure, shown on the connection page; cleared by a later success.
   String? lastError;
 
   /// Handles one heartbeat answer. `grantUnchanged` means the platform sent nothing new.
   Future<bool> apply(HeartbeatReply reply) async {
+    if (!acceptGrants) return false;
     if (reply.grantUnchanged) return false;
     final grant = reply.grant;
     if (grant == null) {

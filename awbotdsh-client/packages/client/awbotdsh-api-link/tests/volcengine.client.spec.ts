@@ -16,6 +16,7 @@ interface JsonObject { readonly [key: string]: Json }
 let server: ReturnType<typeof createServer>
 let baseUrl = ''
 let home = ''
+let previousHome: string | undefined
 const definitions: ToolDefinition[] = []
 const requests: Array<{ method: string; path: string; authorization: string; apiKey: string; body: Buffer }> = []
 const failures = new Map<string, { status: number; remaining: number }>()
@@ -182,6 +183,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), 'awbotdsh-volc-'))
+  previousHome ??= process.env.DSH_HOME
   process.env.DSH_HOME = home
   requests.length = 0
   failures.clear()
@@ -189,7 +191,9 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  delete process.env.DSH_HOME
+  // 还原而非删除：同一进程里后续 spec 不能退回真实用户目录。
+  if (previousHome === undefined) delete process.env.DSH_HOME
+  else process.env.DSH_HOME = previousHome
   await rm(home, { recursive: true, force: true })
 })
 

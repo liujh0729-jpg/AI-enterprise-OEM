@@ -290,7 +290,7 @@
     "apps/web/katex-fonts.ts",
     "apps/web/tests/awbotdsh-api-link.e2e.ts",
     "apps/web/tests/awbotdsh-drama.e2e.ts",
-    "apps/web/tests/awbotdsh-insight-bigdata.e2e.ts",
+    "apps/web/tests/awbotdsh-intelligent-work-bigdata.e2e.ts",
     "snapshots/session/headless.snapshot.ts",
     "apps/cli/tests/**/*.ts",
     "apps/plugin-market-generator/tests/**/*.ts",
@@ -358,16 +358,7 @@
       "path": "./packages/client/awbotdsh-media/tsconfig.host.json"
     },
     {
-      "path": "./packages/client/awbotdsh-vectcut/tsconfig.host.json"
-    },
-    {
-      "path": "./packages/client/awbotdsh-insight/tsconfig.host.json"
-    },
-    {
-      "path": "./packages/client/awbotdsh-supply/tsconfig.host.json"
-    },
-    {
-      "path": "./packages/client/awbotdsh-marketing/tsconfig.host.json"
+      "path": "./packages/client/awbotdsh-intelligent-work/tsconfig.host.json"
     },
     {
       "path": "./packages/client/awbotdsh-small-world/tsconfig.host.json"

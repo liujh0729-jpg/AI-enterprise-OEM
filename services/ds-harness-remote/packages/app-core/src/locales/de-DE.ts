@@ -1249,7 +1249,7 @@ const deDE = {
     singleHostHint: "DSH Remote verbindet nur mit einem Host gleichzeitig. Ein Wechsel trennt den vorherigen Host.",
     singleHostShortHint: "Verbindet nur mit einem Host; ein Wechsel trennt den vorherigen Host.",
     signOutShort: "Abmelden",
-    webConsole: "Web-Remote-Konsole",
+    
     autoConnectTitle: "Mit zuletzt verwendetem Host verbinden",
     autoConnectDetail: "Deaktiviert: Beim Start in der Geräteliste bleiben",
     currentHost: "Aktueller Host",

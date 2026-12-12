@@ -19,6 +19,7 @@ import * as platform from './platform/index.ts'
 import { mountRemote } from './remote/mount.ts'
 
 import type { AWBotDSHEnvironmentService, PlatformModelService } from './platform/index.ts'
+import type { DigitalAssetsConfig } from './platform/assets-service.ts'
 import type { AipddMediaService } from './media/index.ts'
 
 /**
@@ -55,8 +56,8 @@ export const inject: string[] = Array.from(new Set([
 
 /** 与 Host Config 同形的接口类型：volatile 字段在 Host 侧是实时引用。 */
 export interface Config {
-  /** 新媒体查询的默认付费通道；缺省 AWcoin 直连，用户可改为平台积分。 */
-  billing: Volatile<'points' | 'awcoin'>
+  /** 通道偏好：auto（已绑定平台则平台优先，否则 AIPDD 优先）或显式 points / awcoin。 */
+  billing: Volatile<'auto' | 'points' | 'awcoin'>
   /** 接口能力总开关。 */
   enabled: Volatile<boolean>
   /** 是否在每次调用末尾附成本说明。 */
@@ -65,6 +66,8 @@ export interface Config {
   path: Volatile<string>
   /** 外部 MCP 客户端调用工具时的授权方式（原 awbotdsh-mcp 配置项）。 */
   consent: Volatile<string>
+  /** 数字资产：本地同步文件夹与云端资产来源（平台或一家 OSS）。 */
+  digitalAssets: Volatile<DigitalAssetsConfig>
 }
 
 /**
@@ -75,11 +78,29 @@ export interface Config {
  * ② 用户要改端点只能去编辑 profile 档案。
  */
 export const Config = z.object({
-  billing: z.union([z.const('points'), z.const('awcoin')]).default('awcoin').volatile(),
+  billing: z.union([z.const('auto'), z.const('points'), z.const('awcoin')]).default('auto').volatile(),
   enabled: z.boolean().default(true).volatile(),
   showCost: z.boolean().default(true).volatile(),
   path: z.string().default('/mcp').volatile(),
   consent: z.string().default('elicit').volatile(),
+  digitalAssets: z.object({
+    /** 本地数字资产根文件夹（绝对路径；空表示未选择）。 */
+    localRoot: z.string().default(''),
+    /** 已废弃：旧版多文件夹列表。保留解析是为了旧档案能加载，首次保存根目录时清空。 */
+    localRoots: z.array(z.string()).default([]),
+    /** 开通 P2P 数字资产网络：开通后才能搜索并下载别人共享的资产。 */
+    p2pEnabled: z.boolean().default(false),
+    /** 云端资产来源：平台数字资产或一家 OSS，同一时间只有一个生效。 */
+    cloudSource: z.union([z.const('platform'), z.const('aliyun'), z.const('tencent'), z.const('volcengine')]).default('platform'),
+    /** 各 OSS 来源的连接配置；AccessKeySecret 不在这里，只进凭据库。 */
+    oss: z.dict(z.object({
+      region: z.string().default(''),
+      endpoint: z.string().default(''),
+      bucket: z.string().default(''),
+      prefix: z.string().default(''),
+      accessKeyId: z.string().default(''),
+    })).default({}),
+  }).default({}).volatile(),
 })
 
 /**
@@ -90,7 +111,7 @@ export const Config = z.object({
 export async function apply(ctx: Context, config: Config): Promise<void> {
   // 先搬旧配置，再用搬到的值装配：volatile 引用要等重载才更新，同 tick 直接读会拿到默认值。
   const migrated = await runConfigMigration(ctx)
-  await platform.apply(ctx as never)
+  await platform.apply(ctx as never, config.digitalAssets)
   media.apply(ctx)
   await api.apply(ctx, config, name)
   mountMcp(ctx, resolveMountConfig(migrated, { path: config.path.get(), consent: config.consent.get() }))

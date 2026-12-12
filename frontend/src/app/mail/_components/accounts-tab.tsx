@@ -1,6 +1,10 @@
 "use client";
 
-import type { MailAccount } from "@enterprise/contracts";
+import {
+  MAIL_PROVIDER_PRESETS,
+  type MailProviderPreset,
+  type MailAccount,
+} from "@enterprise/contracts";
 import {
   App,
   Button,
@@ -40,6 +44,8 @@ const REPLY_MODE_OPTIONS = [
 /** 表单草稿：端口与单轮封数是数字框，密码留空＝不修改。 */
 type AccountDraft = {
   id: number | null;
+  /** 选中的服务商预设 id；空串＝自定义 */
+  providerId: string;
   address: string;
   displayName: string;
   protocol: string;
@@ -64,6 +70,7 @@ type AccountDraft = {
 
 const EMPTY_DRAFT: AccountDraft = {
   id: null,
+  providerId: "",
   address: "",
   displayName: "",
   protocol: "imap",
@@ -89,6 +96,8 @@ const EMPTY_DRAFT: AccountDraft = {
 function draftOf(row: MailAccount): AccountDraft {
   return {
     id: row.id,
+    // 编辑已有账号不回填预设：参数以库里保存的为准，选了预设才会覆盖
+    providerId: "",
     address: row.address,
     displayName: row.displayName,
     protocol: row.protocol,
@@ -131,6 +140,36 @@ export function MailAccountsTab({
 
   const patch = (next: Partial<AccountDraft>) =>
     setDraft((prev) => (prev ? { ...prev, ...next } : prev));
+
+  /**
+   * 选中服务商预设后一次性带出全部基础参数。
+   * SSL 用加密端口，STARTTLS 走明文端口再升级；用户仍可在表单里逐项改。
+   */
+  const applyPreset = (preset: MailProviderPreset | null) => {
+    if (!preset) {
+      patch({ providerId: "" });
+      return;
+    }
+    patch({
+      providerId: preset.id,
+      protocol: preset.protocol,
+      incomingHost: preset.imap.host,
+      incomingPort:
+        preset.imap.security === "ssl" ? preset.imap.sslPort : preset.imap.plainPort,
+      incomingSecurity: preset.imap.security,
+      outgoingHost: preset.smtp.host,
+      outgoingPort:
+        preset.smtp.security === "ssl" ? preset.smtp.sslPort : preset.smtp.plainPort,
+      outgoingSecurity: preset.smtp.security,
+      inboxFolder: preset.folders.inbox,
+      draftsFolder: preset.folders.drafts,
+      sentFolder: preset.folders.sent,
+    });
+  };
+
+  const selectedPreset: MailProviderPreset | null =
+    MAIL_PROVIDER_PRESETS.find((item) => item.id === draft?.providerId) ??
+    null;
 
   const submit = async () => {
     if (!draft) return;
@@ -386,6 +425,48 @@ export function MailAccountsTab({
       >
         {draft ? (
           <div className="data-table-form">
+            <label
+              className="data-table-form-item"
+              style={{ gridColumn: "1 / -1" }}
+            >
+              <span className="data-table-form-label">邮箱服务商</span>
+              <Select
+                showSearch
+                optionFilterProp="label"
+                value={draft.providerId || "__custom__"}
+                onChange={(value) =>
+                  applyPreset(
+                    MAIL_PROVIDER_PRESETS.find((item) => item.id === value) ??
+                      null,
+                  )
+                }
+                options={[
+                  {
+                    label: "个人邮箱",
+                    options: MAIL_PROVIDER_PRESETS.filter(
+                      (item) => item.group === "personal",
+                    ).map((item) => ({ value: item.id, label: item.label })),
+                  },
+                  {
+                    label: "企业邮箱",
+                    options: MAIL_PROVIDER_PRESETS.filter(
+                      (item) => item.group === "business",
+                    ).map((item) => ({ value: item.id, label: item.label })),
+                  },
+                  {
+                    label: "其他",
+                    options: [{ value: "__custom__", label: "以上都不是，自定义" }],
+                  },
+                ]}
+              />
+              {selectedPreset ? (
+                <span className="text-12 muted">{selectedPreset.hint}</span>
+              ) : (
+                <span className="text-12 muted">
+                  选一个服务商会自动带出收/发信服务器、端口与文件夹；没有的再手动填。
+                </span>
+              )}
+            </label>
             <label className="data-table-form-item">
               <span className="data-table-form-label">
                 邮箱地址<b style={{ color: "var(--danger)" }}> *</b>

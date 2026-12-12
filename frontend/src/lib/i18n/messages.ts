@@ -317,7 +317,8 @@ const en: Record<string, string> = {
   "目录已不在": "Directory missing",
   // —— 顶栏下载入口 ——
   "下载 AWBot 手机端": "Download AWBot for mobile",
-  "下载 AWBotDSH PC 端": "Download AWBotDSH for PC",
+  "下载 AWBotDSH PC 端": "Download AWBotDSH for desktop",
+  "下载 Chrome 插件": "Download the Chrome extension",
 };
 
 const vi: Record<string, string> = {
@@ -560,7 +561,8 @@ const vi: Record<string, string> = {
   "已信任": "Đã tin cậy",
   "目录已不在": "Thư mục không còn tồn tại",
   "下载 AWBot 手机端": "Tải AWBot cho điện thoại",
-  "下载 AWBotDSH PC 端": "Tải AWBotDSH cho PC",
+  "下载 AWBotDSH PC 端": "Tải AWBotDSH cho máy tính",
+  "下载 Chrome 插件": "Tải tiện ích Chrome",
 };
 
 const ja: Record<string, string> = {
@@ -803,7 +805,8 @@ const ja: Record<string, string> = {
   "已信任": "信頼済み",
   "目录已不在": "ディレクトリが存在しません",
   "下载 AWBot 手机端": "AWBot スマホ版をダウンロード",
-  "下载 AWBotDSH PC 端": "AWBotDSH PC 版をダウンロード",
+  "下载 AWBotDSH PC 端": "AWBotDSH デスクトップ版をダウンロード",
+  "下载 Chrome 插件": "Chrome 拡張機能をダウンロード",
 };
 
 const ar: Record<string, string> = {
@@ -1046,7 +1049,8 @@ const ar: Record<string, string> = {
   "已信任": "موثوق",
   "目录已不在": "المجلد غير موجود",
   "下载 AWBot 手机端": "تنزيل AWBot للهاتف",
-  "下载 AWBotDSH PC 端": "تنزيل AWBotDSH للحاسوب",
+  "下载 AWBotDSH PC 端": "تنزيل AWBotDSH لسطح المكتب",
+  "下载 Chrome 插件": "تنزيل إضافة Chrome",
 };
 
 const fr: Record<string, string> = {
@@ -1289,7 +1293,8 @@ const fr: Record<string, string> = {
   "已信任": "Approuvé",
   "目录已不在": "Répertoire introuvable",
   "下载 AWBot 手机端": "Télécharger AWBot mobile",
-  "下载 AWBotDSH PC 端": "Télécharger AWBotDSH PC",
+  "下载 AWBotDSH PC 端": "Télécharger AWBotDSH bureau",
+  "下载 Chrome 插件": "Télécharger l'extension Chrome",
 };
 
 const es: Record<string, string> = {
@@ -1532,7 +1537,8 @@ const es: Record<string, string> = {
   "已信任": "De confianza",
   "目录已不在": "Directorio no encontrado",
   "下载 AWBot 手机端": "Descargar AWBot móvil",
-  "下载 AWBotDSH PC 端": "Descargar AWBotDSH para PC",
+  "下载 AWBotDSH PC 端": "Descargar AWBotDSH para escritorio",
+  "下载 Chrome 插件": "Descargar la extensión de Chrome",
 };
 
 const ru: Record<string, string> = {
@@ -1776,6 +1782,7 @@ const ru: Record<string, string> = {
   "目录已不在": "Каталог отсутствует",
   "下载 AWBot 手机端": "Скачать AWBot для телефона",
   "下载 AWBotDSH PC 端": "Скачать AWBotDSH для ПК",
+  "下载 Chrome 插件": "Скачать расширение Chrome",
 };
 
 /** 语言码 → 字典（zh-CN 恒缺省：t() 回落原文即正确译文）。 */

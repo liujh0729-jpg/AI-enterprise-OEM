@@ -10,8 +10,7 @@ import { credentialRef, resolveCredentialRef } from '@deepseek-ai/dsh-credential
 
 /** 平台各消费方共用的凭据名。 */
 export const AIPDD_KEY_REF = 'AIPDD_API_KEY'
-/** 与平台签发形态一致：sk- + 48 位十六进制。 */
-export const AIPDD_KEY_PATTERN = /^sk-[a-fA-F0-9]{48}$/
+/** 与平台签发形态无关：Key 是否有效交给平台验证接口，本地只拒绝空值与空白。 */
 export const AIWORKIN_DEFAULT_BASE_URL = 'https://api.aiworkin.com'
 /** 平台官网入口；接口主机不是用户认知里的「平台地址」，两个站点都在线。 */
 export const AIWORKIN_PLATFORM_SITES = 'https://www.aipdd.work / https://www.aiworkin.com'
@@ -166,7 +165,8 @@ export function platformBaseUrl(): string {
 export function validateKeyFormat(value: unknown): string {
   const key = typeof value === 'string' ? value.trim() : ''
   if (!key) throw new Error('请填写 AIPDD API Key')
-  if (!AIPDD_KEY_PATTERN.test(key)) throw new Error('AIPDD API Key 格式不正确（应为 sk- 开头的 51 位字符）')
+  // 不做长度或前缀判断：Key 的有效性以平台验证接口为准，避免合法 Key 被本地规则误拒。
+  if (/\s/u.test(key)) throw new Error('AIPDD API Key 不能包含空白字符')
   return key
 }
 
@@ -230,6 +230,24 @@ export async function describeKey(ctx: Context): Promise<KeyStatus> {
   }
 }
 
+/**
+ * 读 AIPDD API Key 明文：手机拉设置时要把本机已有 Key 下发到同一条加密连接上。
+ *
+ * 两端按字段对齐：电脑在 `AIPDD_API_KEY` 凭据里保存，手机写入自己同一个
+ * 「AIPDD API Key」字段（settingsProvider.apiKey，社交入口读的也是它）。
+ * 读取只判断字段有没有值，不做格式、长度或来源猜测。
+ * @param ctx - Host context carrying the shared AIPDD credential.
+ * @returns the trimmed raw key, or '' when absent or unreadable.
+ */
+export async function readAipddKeyRaw(ctx: Context): Promise<string> {
+  try {
+    return (await resolveCredentialRef(ctx, credentialRef(AIPDD_KEY_REF)) || '').trim()
+  } catch {
+    /* 凭据服务不可用：按未配置处理，不向上抛。 */
+    return ''
+  }
+}
+
 /** 先真实验证再写入凭据，避免把不可用的 Key 存成“已配置”。 */
 export async function saveKey(ctx: Context, value: unknown): Promise<KeyStatus> {
   const credentials = ctx.get('credentials')
@@ -244,7 +262,7 @@ export async function saveKey(ctx: Context, value: unknown): Promise<KeyStatus> 
 export async function testKey(ctx: Context): Promise<KeyStatus> {
   const value = await resolveCredentialRef(ctx, credentialRef(AIPDD_KEY_REF))
   const key = (value || '').trim()
-  if (!key) throw new Error('尚未配置 AIPDD API Key：请先在「通用设置 → API 聚合设置」填写')
+  if (!key) throw new Error('尚未配置 AIPDD API Key：请先在「基础设置 → API 聚合设置」填写')
   await verifyAipddKey(key)
   await writeKeyMeta({ masked: maskKey(key), verifiedAt: new Date().toISOString() }).catch(() => undefined)
   return describeKey(ctx)

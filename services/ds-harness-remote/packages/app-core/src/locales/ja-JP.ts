@@ -1249,7 +1249,7 @@ const jaJP = {
     singleHostHint: "DSH Remote は一度に1台のホストにのみ接続します。切り替えると以前のホストは切断されます。",
     singleHostShortHint: "一度に1台のホストにのみ接続します。切り替えると前のホストは切断されます。",
     signOutShort: "サインアウト",
-    webConsole: "Web リモートコンソール",
+    
     autoConnectTitle: "前回使用したホストに接続",
     autoConnectDetail: "オフの場合、起動時にデバイス一覧を表示します",
     currentHost: "現在のホスト",

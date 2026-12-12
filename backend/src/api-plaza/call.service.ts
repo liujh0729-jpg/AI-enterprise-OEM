@@ -90,6 +90,9 @@ export class ApiCallService {
     return {
       platform: row.platform as MatrixRow['platform'],
       operation: row.operation as MatrixRow['operation'],
+      templateKey: base?.templateKey ?? `${row.platform}:${row.operation}`,
+      method: base?.method ?? 'POST',
+      credential: base?.credential ?? 'header',
       name: row.provider,
       summary: '',
       docUrl: base?.docUrl || '',
@@ -130,7 +133,8 @@ export class ApiCallService {
       );
     }
     const item = this.matrixRow(row);
-    if (!item.upstreamPath) {
+    // SerpAPI 等自带固定端点的模板允许目录行不存上游路径，由转发层按模板给出。
+    if (!item.upstreamPath && item.platform !== 'google') {
       throw new BusinessException(
         ErrorCode.BAD_REQUEST,
         '该接口没有配置上游路径，请联系管理员在「API 广场」补齐',
@@ -338,19 +342,43 @@ export class ApiCallService {
     payload: Record<string, unknown>,
     signal?: AbortSignal,
   ): Promise<{ status: number; ok: boolean; text: string; headers: Headers }> {
+    const item = this.matrixRow(row);
     const credentials = await this.upstreams.credentials(row.upstreamId);
     const base = String(credentials.baseUrl || '').replace(/\/+$/, '');
-    const url = `${base}${path.startsWith('/') ? path : `/${path}`}`;
-    const result = await httpRequest<string>(url, {
-      method: 'POST',
+    // 模板自带固定端点（SerpAPI 的 /search.json）时，目录行可以不存上游路径。
+    const target = path || (item.platform === 'google' ? '/search.json' : '');
+    const url = new URL(
+      `${base}${target.startsWith('/') ? target : `/${target}`}`,
+    );
+    if (item.method === 'GET') {
+      for (const [key, value] of Object.entries(payload)) {
+        // 查询串只收标量；对象/数组参数属于 POST JSON 体，不在这里序列化。
+        if (
+          typeof value === 'string' ||
+          typeof value === 'number' ||
+          typeof value === 'boolean'
+        ) {
+          url.searchParams.set(key, String(value));
+        }
+      }
+      if (item.credential === 'query') {
+        url.searchParams.set('api_key', credentials.apiKey);
+      }
+    }
+    const result = await httpRequest<string>(url.toString(), {
+      method: item.method,
       headers: {
-        'Content-Type': 'application/json',
         Accept: 'application/json',
-        ...(credentials.protocol === 'anthropic'
-          ? { 'x-api-key': credentials.apiKey }
-          : { Authorization: `Bearer ${credentials.apiKey}` }),
+        ...(item.method === 'POST'
+          ? { 'Content-Type': 'application/json' }
+          : {}),
+        ...(item.credential === 'header'
+          ? credentials.protocol === 'anthropic'
+            ? { 'x-api-key': credentials.apiKey }
+            : { Authorization: `Bearer ${credentials.apiKey}` }
+          : {}),
       },
-      body: JSON.stringify(payload),
+      ...(item.method === 'POST' ? { body: JSON.stringify(payload) } : {}),
       signal,
       timeoutMs: this.timeoutOf(row.operation),
       readAs: 'text',

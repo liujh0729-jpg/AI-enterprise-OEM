@@ -1,0 +1,20 @@
+# Test-only overlay: boot the shipped headless profile, add the loopback web server,
+# and mount the real insight plugin so its registrations are exercised through the Loader.
+- id: headless-startup
+  disabled: true
+
+- id: headless-runner
+  disabled: true
+
+- insert:
+    - id: insight-boot-webserver
+      name: '@deepseek-ai/dsh-host-webserver'
+      config:
+        host: 127.0.0.1
+        port: 0
+
+    - id: insight-boot-credentials
+      name: './fake-credentials.ts'
+
+    - id: insight-boot-insight
+      name: '@aipdd/dsh-awbotdsh-intelligent-work'

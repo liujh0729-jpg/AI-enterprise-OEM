@@ -44,6 +44,8 @@ type Input = {
   /** 条款留痕 / 埋点需要；由请求头取，缺省空串。 */
   ip: string;
   userAgent: string;
+  /** 需要写响应头 / Cookie 的端点（如代理商切换签发会话）才用。 */
+  context: Context<ApiEnv>;
 };
 
 type Handler = (input: Input) => Promise<unknown>;
@@ -823,6 +825,8 @@ export function registerAutomationRoutes(
       c.contentController.listAssets(i.user, i.query),
     Content_digitalAssets: async (i) =>
       c.contentController.digitalAssetList(i.user, i.query),
+    Content_digitalAssetStatus: async () =>
+      c.contentController.digitalAssetStatus(),
     Content_digitalAssetLabels: async (i) =>
       c.contentController.digitalAssetLabels(i.user),
     Content_tagDigitalAsset: async (i) =>
@@ -1221,6 +1225,14 @@ export function registerAutomationRoutes(
       c.serviceDeskController.removeFaq(i.user, i.param['id']),
     ServiceDesk_stats: async (i) =>
       c.serviceDeskController.stats(i.user, i.query),
+    ServiceDesk_guardOverview: async (i) =>
+      c.serviceDeskController.guardOverview(i.user, i.query),
+    ServiceDesk_guardDisableChannel: async (i) =>
+      c.serviceDeskController.guardDisableChannel(i.user),
+    ServiceDesk_guardPlatform: async (i) =>
+      c.serviceDeskController.guardPlatform(i.user),
+    ServiceDesk_saveGuardPlatform: async (i) =>
+      c.serviceDeskController.saveGuardPlatform(i.user, i.json),
     // ---------- 活码引流 ----------
     MarketingQr_domains: async (i) => c.livecodeController.domains(i.user),
     MarketingQr_domainCreate: async (i) =>
@@ -1379,6 +1391,8 @@ export function registerAutomationRoutes(
     const out: Record<string, Handler> = {};
     for (const operationId of Object.keys(endpoints)) {
       if (!operationId.startsWith(prefix)) continue;
+      // 需要 Hono 上下文写响应头 / Cookie 的端点由调用方单独注册，这里不重复生成。
+      if (operationId === 'Agent_switch') continue;
       const suffix = operationId.slice(prefix.length);
       const methodName = suffix.charAt(0).toLowerCase() + suffix.slice(1);
       const definition = endpointDefs[operationId];
@@ -1567,6 +1581,12 @@ export function registerAutomationRoutes(
     // 工时审计 / 促销码 / 售后状态机 / 服务评价 / 三方任务同步 / 条款留痕 /
     // 入职引导 / 更新日志 / 主体切换 / 使用埋点。
     moduleHandlers('Plan_', c.entitlementController),
+    // 平台代理商：名录 / 档案 / 开户 / 切换 / 许可 / 后台维护；切换需要写会话 Cookie，单独接管。
+    moduleHandlers('Agent_', c.agentController),
+    {
+      Agent_switch: (async (i) =>
+        ok(await c.agentController.switch(i))) as Handler,
+    },
     moduleHandlers('Apt_', c.appointmentController),
     moduleHandlers('MailTpl_', c.mailTemplateController),
     moduleHandlers('Assistant_', c.assistantController),
@@ -1766,6 +1786,7 @@ export function registerAutomationRoutes(
             .trim()
             .slice(0, 64),
           userAgent: (context.req.header('user-agent') || '').slice(0, 300),
+          context,
         };
         const result = await handler(input);
         return context.json(

@@ -67,6 +67,12 @@ export function SettingsPanel() {
         libraryIds: Array.isArray(form.libraryIds) ? form.libraryIds : [],
         requireContact: Boolean(form.requireContact),
         retentionDays: Number(form.retentionDays || 180),
+        guardAntiProxy: Boolean(form.guardAntiProxy),
+        guardLevel: String(form.guardLevel || "STANDARD"),
+        guardDailyTurnLimit: Number(form.guardDailyTurnLimit || 0),
+        guardVisitorDailyTurnLimit: Number(form.guardVisitorDailyTurnLimit || 0),
+        guardMaxTurnPerConversation: Number(form.guardMaxTurnPerConversation || 0),
+        guardBlockOffTopic: Boolean(form.guardBlockOffTopic),
       };
       const data = await serviceDeskApi.saveSettings({ body: payload });
       setForm(data || {});
@@ -185,6 +191,89 @@ export function SettingsPanel() {
       <div className="muted text-12" style={{ marginTop: 8 }}>
         这里是账号级的默认口径；「客服团队」里的 AI 客服员工自带人设、模型、知识库范围与转人工口径，员工配了就以员工的为准，没配的才回落到这里。
       </div>
+      <h4 className="sd-form-title">防中转保护</h4>
+      {form.guardForced ? (
+        <div className="muted text-12" style={{ marginBottom: 6 }}>
+          由平台统一开启：该开关由平台管理端强制打开，此处只读。
+        </div>
+      ) : null}
+      <label className="sd-switch-row">
+        <span>开启防中转保护（防止第三方把客服通道套成自己的 AI 接口）</span>
+        <Switch
+          disabled={Boolean(form.guardForced)}
+          checked={form.guardForced || form.guardAntiProxy !== false}
+          onChange={(value) => {
+            if (!value) {
+              Modal.confirm({
+                title: "关闭防中转保护？",
+                content:
+                  "关闭后模型额度可被第三方脚本刷走：任何拿到站点标识与令牌的脚本都能无限调用你的 AI 客服。确定关闭吗？",
+                okText: "仍然关闭",
+                okButtonProps: { danger: true },
+                cancelText: "保持开启",
+                onOk: () => setForm({ ...form, guardAntiProxy: false }),
+              });
+              return;
+            }
+            setForm({ ...form, guardAntiProxy: true });
+          }}
+        />
+      </label>
+      {form.guardAntiProxy !== false ? (
+        <>
+          <Radio.Group
+            value={String(form.guardLevel || "STANDARD")}
+            onChange={(event) => setForm({ ...form, guardLevel: event.target.value })}
+          >
+            <Space orientation="vertical">
+              <Radio value="STANDARD">标准：校验来源域名与客户端特征</Radio>
+              <Radio value="STRICT">严格：额外要求浏览器一次性票据</Radio>
+            </Space>
+          </Radio.Group>
+          <div className="sd-form-grid" style={{ marginTop: 12 }}>
+            <label>
+              站点每日 AI 轮次上限（0＝不限）
+              <InputNumber
+                min={0}
+                value={form.guardDailyTurnLimit ?? 0}
+                placeholder="推荐 200～2000"
+                onChange={(value) => setForm({ ...form, guardDailyTurnLimit: value ?? 0 })}
+              />
+            </label>
+            <label>
+              单访客每日轮次上限（0＝不限）
+              <InputNumber
+                min={0}
+                value={form.guardVisitorDailyTurnLimit ?? 0}
+                placeholder="推荐 20～100"
+                onChange={(value) =>
+                  setForm({ ...form, guardVisitorDailyTurnLimit: value ?? 0 })
+                }
+              />
+            </label>
+            <label>
+              单会话累计轮次上限（0＝不限）
+              <InputNumber
+                min={0}
+                value={form.guardMaxTurnPerConversation ?? 0}
+                placeholder="推荐 10～50"
+                onChange={(value) =>
+                  setForm({ ...form, guardMaxTurnPerConversation: value ?? 0 })
+                }
+              />
+            </label>
+            <label className="sd-switch-row">
+              <span>拦截域外问题（写代码、翻译、写作、注入指令）</span>
+              <Switch
+                checked={form.guardBlockOffTopic !== false}
+                onChange={(value) => setForm({ ...form, guardBlockOffTopic: value })}
+              />
+            </label>
+          </div>
+          <GuardPanel />
+        </>
+      ) : null}
+
       <div className="sd-form-grid" style={{ marginTop: 12 }}>
         <label>
           转人工关键词（逗号分隔）
@@ -222,6 +311,82 @@ export function SettingsPanel() {
       </div>
       </div>
     </Panel>
+  );
+}
+
+/** 防中转面板：拦截记录与消耗统计只读展示，另给「停用访客通道」兜底按钮。 */
+function GuardPanel() {
+  const [usage, setUsage] = useState<{
+    days: number;
+    aiTurns: number;
+    blockedHits: number;
+    tokensIn: number;
+    tokensOut: number;
+  } | null>(null);
+  const [hits, setHits] = useState<
+    { id: number; categoryLabel: string; detail: string; createdAt: string }[]
+  >([]);
+
+  const load = async () => {
+    try {
+      const data = await serviceDeskApi.guardOverview({ query: { days: 7 } });
+      setUsage(data?.usage || null);
+      setHits(data?.hits || []);
+    } catch (error) {
+      message.error((error as Error).message || "加载防中转记录失败");
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  return (
+    <div style={{ marginTop: 16 }}>
+      <Space style={{ marginBottom: 8 }}>
+        <Button onClick={() => void load()}>刷新记录</Button>
+        <Button
+          danger
+          onClick={() =>
+            Modal.confirm({
+              title: "停用访客通道？",
+              content: "停用后所有官网客服入口立即关闭，访客无法新建会话；可在「站点与接入」里重新启用。",
+              okText: "停用",
+              okButtonProps: { danger: true },
+              onOk: async () => {
+                await serviceDeskApi.guardDisableChannel();
+                message.success("已停用访客通道");
+              },
+            })
+          }
+        >
+          停用访客通道
+        </Button>
+      </Space>
+      {usage ? (
+        <div className="muted" style={{ marginBottom: 8 }}>
+          近 {usage.days} 天：AI 轮次 {usage.aiTurns} · 拦截 {usage.blockedHits} · 输入{" "}
+          {usage.tokensIn} tokens · 输出 {usage.tokensOut} tokens
+        </div>
+      ) : null}
+      <Table
+        rowKey="id"
+        size="small"
+        dataSource={hits}
+        pagination={{ pageSize: 8 }}
+        locale={{ emptyText: "暂无拦截记录" }}
+        columns={[
+          { title: "类别", dataIndex: "categoryLabel", width: 140 },
+          { title: "特征", dataIndex: "detail", ellipsis: true },
+          {
+            title: "时间",
+            dataIndex: "createdAt",
+            width: 180,
+            render: (value: string) => (value ? String(value).slice(0, 19).replace("T", " ") : ""),
+          },
+        ]}
+      />
+    </div>
   );
 }
 
@@ -566,7 +731,14 @@ export function SitesPanel() {
             {`<script src="${origin}/api/public/service-desk/embed.js" data-site-key="${site.siteKey}" async></script>`}
           </Typography.Paragraph>
           <div className="muted">
-            允许的来源域名：{site.allowedOrigins.length ? site.allowedOrigins.join("、") : "不限"}
+            允许的来源域名：
+            {site.allowedOrigins.length ? (
+              site.allowedOrigins.join("、")
+            ) : (
+              <span style={{ color: "#cf1322" }}>
+                未填写：开启防中转后必须填写允许嵌入的域名，否则访客无法建立会话
+              </span>
+            )}
           </div>
         </div>
           ))

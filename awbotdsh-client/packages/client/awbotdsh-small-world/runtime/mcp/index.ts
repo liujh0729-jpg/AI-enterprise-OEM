@@ -5,7 +5,16 @@ import path from 'node:path'
 
 const BASE = (process.env.AWBOT_SMALL_WORLD_CONTROL_URL || 'http://127.0.0.1:17631').replace(/\/$/, '')
 const DATA = process.env.AWBOT_SMALL_WORLD_DATA_DIR || path.join(process.env.APPDATA || process.env.HOME || process.cwd(), 'AWBotDSH', 'data', 'plugins', 'xiaoshijie')
-const tools = [
+
+/** One JSON Schema property map entry; the control API validates the real shape. */
+type SchemaProperties = Record<string, Record<string, unknown>>
+type ToolRow = [name: string, description: string, properties: SchemaProperties, required?: string[]]
+interface ToolDefinition {
+  name: string
+  description: string
+  inputSchema: { type: 'object', properties: SchemaProperties, required?: string[], additionalProperties: false }
+}
+const tools: ToolDefinition[] = ([
   ['small_world.pair', 'Pair with a six-digit code. Stores the token securely; never returns it.', { code:{type:'string',pattern:'^[0-9]{6}$'}, name:{type:'string',maxLength:80} }, ['code','name']],
   ['small_world.status', 'Report actual local world and host capabilities.', {}],
   ['small_world.open', 'Open only after a global-unicast IPv6 is configured.', {}],
@@ -36,22 +45,38 @@ const tools = [
   ['small_world.network.apply', 'Apply an exact previously previewed action after user confirmation.', { previewId:{type:'string'}, confirmation:{type:'string'} }, ['previewId','confirmation']],
   ['small_world.network.apply_fix', 'Apply an exact previously previewed repair after explicit user confirmation.', { previewId:{type:'string'}, confirmation:{type:'string'} }, ['previewId','confirmation']],
   ['small_world.network.rollback', 'Roll back one action after explicit confirmation.', { action:{type:'string'}, confirmation:{type:'string',const:'ROLLBACK'} }, ['action','confirmation']],
-].map(([name, description, properties, required = []]) => ({ name, description, inputSchema:{ type:'object', properties, ...(required.length ? { required } : {}), additionalProperties:false } }))
+] satisfies ToolRow[]).map(([name, description, properties, required = []]) => ({ name, description, inputSchema:{ type:'object', properties, ...(required.length ? { required } : {}), additionalProperties:false } }))
 
-const send = (value) => process.stdout.write(`${JSON.stringify(value)}\n`)
-function response(id, value, isError = false) { send({ jsonrpc:'2.0', id, result:{ content:[{type:'text',text:typeof value === 'string' ? value : JSON.stringify(value,null,2)}], isError } }) }
-async function api(route, options = {}) {
-  let session
+/** Arguments arrive as untrusted JSON from the MCP client. */
+type ToolArgs = Record<string, unknown>
+type JsonRpcId = string | number | null
+interface JsonRpcParams {
+  protocolVersion?: string
+  name?: string
+  arguments?: ToolArgs
+}
+interface JsonRpcMessage {
+  id?: JsonRpcId
+  method?: string
+  params?: JsonRpcParams
+}
+
+const send = (value: unknown): void => { process.stdout.write(`${JSON.stringify(value)}\n`) }
+function response (id: JsonRpcId | undefined, value: unknown, isError = false): void { send({ jsonrpc:'2.0', id, result:{ content:[{type:'text',text:typeof value === 'string' ? value : JSON.stringify(value,null,2)}], isError } }) }
+interface ApiOptions { method?: string, body?: string, headers?: Record<string, string> }
+async function api (route: string, options: ApiOptions = {}): Promise<unknown> {
+  let session: string
   try { session = (await readFile(path.join(DATA, 'keys', 'control-session'), 'utf8')).trim() } catch { throw new Error('小世界控制服务未启动 / Small World control runtime is not running') }
   const result = await fetch(`${BASE}${route}`, { ...options, headers:{ 'content-type':'application/json', 'x-awbot-session-token':session, ...options.headers }, signal:AbortSignal.timeout(15000) })
-  const data = await result.json().catch(() => null)
+  const data = await result.json().catch(() => null) as { error?: string } | null
   if (!result.ok) throw new Error(data?.error || `control API ${result.status}`)
   return data
 }
-function redact(value) { if (value && typeof value === 'object') { const { token, password, ...safe } = value; return { ...safe, ...(token ? {tokenStored:true} : {}), ...(password ? {passwordRedacted:true} : {}) } } return value }
-async function invoke(name, args) {
-  const method = (route, body) => api(route, { method:'POST', body:JSON.stringify(body) })
-  switch(name) {
+function redact (value: unknown): unknown { if (value && typeof value === 'object') { const { token, password, ...safe } = value as Record<string, unknown>; return { ...safe, ...(token ? {tokenStored:true} : {}), ...(password ? {passwordRedacted:true} : {}) } } return value }
+function optionObject (value: unknown): Record<string, unknown> { return value && typeof value === 'object' ? { ...value as Record<string, unknown> } : {} }
+async function invoke (name: string, args: ToolArgs): Promise<unknown> {
+  const method = (route: string, body: unknown): Promise<unknown> => api(route, { method:'POST', body:JSON.stringify(body) })
+  switch (name) {
     case 'small_world.pair': return redact(await method('/api/control/pair', args))
     case 'small_world.status': return api('/api/control/status')
     case 'small_world.open': return method('/api/control/open', {})
@@ -61,15 +86,15 @@ async function invoke(name, args) {
     case 'small_world.content.update': return method('/api/control/contents/update', args)
     case 'small_world.asset.import': return method('/api/control/assets/import', args)
     case 'small_world.channel.manage': return method('/api/control/channels/manage', args)
-    case 'small_world.chat.list': return api(`/api/control/chats${args.threadId ? `?threadId=${encodeURIComponent(args.threadId)}` : ''}`)
+    case 'small_world.chat.list': return api(`/api/control/chats${args.threadId ? `?threadId=${encodeURIComponent(String(args.threadId))}` : ''}`)
     case 'small_world.live.start': {
-      const options = { ...args.options }
+      const options = optionObject(args.options)
       for (const key of ['title','bitrateKbps','upstreamKbps']) if (args[key] !== undefined) options[key] = args[key]
       return method('/api/control/media/start', { mode:'LIVE', options })
     }
     case 'small_world.live.stop': return method('/api/control/media/stop', { mode:'LIVE' })
-    case 'small_world.call.start': return method('/api/control/media/start', { mode:'CALL', options:{ ...args.options, participants:[args.participantUserId] } })
-    case 'small_world.meeting.start': return method('/api/control/media/start', { mode:'MEETING', options:{ ...args.options, participants:args.participantUserIds } })
+    case 'small_world.call.start': return method('/api/control/media/start', { mode:'CALL', options:{ ...optionObject(args.options), participants:[args.participantUserId] } })
+    case 'small_world.meeting.start': return method('/api/control/media/start', { mode:'MEETING', options:{ ...optionObject(args.options), participants:args.participantUserIds } })
     case 'small_world.media.start': return method('/api/control/media/start', args)
     case 'small_world.media.join': return method('/api/control/media/join', args)
     case 'small_world.media.stop': return method('/api/control/media/stop', {})
@@ -89,10 +114,11 @@ async function invoke(name, args) {
     default: throw new Error('unknown tool')
   }
 }
+const errorText = (error: unknown): string => error instanceof Error ? error.message : String(error)
 const reader = createInterface({ input:process.stdin })
-reader.on('line', async (line) => {
-  let message
-  try { message = JSON.parse(line) } catch { send({jsonrpc:'2.0',id:null,error:{code:-32700,message:'parse error'}}); return }
+reader.on('line', async (line: string) => {
+  let message: JsonRpcMessage
+  try { message = JSON.parse(line) as JsonRpcMessage } catch { send({jsonrpc:'2.0',id:null,error:{code:-32700,message:'parse error'}}); return }
   const { id, method, params } = message
   try {
     if (method === 'initialize') return response(id, {protocolVersion:params?.protocolVersion || '2025-06-18',capabilities:{tools:{}},serverInfo:{name:'aiworkin-small-world',version:'0.1.0'}})
@@ -100,10 +126,11 @@ reader.on('line', async (line) => {
     if (method === 'ping') return response(id,{})
     if (method === 'tools/list') return response(id,{tools})
     if (method === 'tools/call') {
-      if (!tools.some((t) => t.name === params?.name)) throw new Error('unknown tool')
-      try { response(id, redact(await invoke(params.name, params.arguments || {}))) } catch (error) { response(id, error.message, true) }
+      const name = params?.name
+      if (!name || !tools.some((t) => t.name === name)) throw new Error('unknown tool')
+      try { response(id, redact(await invoke(name, params?.arguments || {}))) } catch (error) { response(id, errorText(error), true) }
       return
     }
     if (id !== undefined) send({jsonrpc:'2.0',id,error:{code:-32601,message:'method not found'}})
-  } catch (error) { if (id !== undefined) send({jsonrpc:'2.0',id,error:{code:-32603,message:error.message}}) }
+  } catch (error) { if (id !== undefined) send({jsonrpc:'2.0',id,error:{code:-32603,message:errorText(error)}}) }
 })

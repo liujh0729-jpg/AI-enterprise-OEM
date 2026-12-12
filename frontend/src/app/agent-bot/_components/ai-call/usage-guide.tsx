@@ -19,7 +19,7 @@ const STEP_ITEMS = [
   {
     title: "Agent 侧取用（两种通道）",
     content:
-      "① 已配对的客户端（AWBotDSH / AWBot）带主机令牌 x-bot-token 直接取：GET /api/public/bot-host/ai-call/accounts（手机是 /api/public/awbot/…），身份就是本机，不用传设备 ID。\n② 外部任务/脚本用平台 API Key（「模型服务 → API Key 管理」生成，头 x-api-key）取：GET /api/v1/ai-call/accounts?kind=DESKTOP&agentId=<主机ID>。kind 取 DESKTOP / AWBOT / WORKBUDDY。",
+      "① 已登录本平台的客户端（AWBotDSH / AWBot）带主机令牌 x-bot-token 直接取：GET /api/public/bot-host/ai-call/accounts（手机是 /api/public/awbot/…），身份就是本机，不用传设备 ID。\n② 外部任务/脚本用平台 API Key（「模型服务 → API Key 管理」生成，头 x-api-key）取：GET /api/v1/ai-call/accounts?kind=DESKTOP&agentId=<主机ID>。kind 取 DESKTOP / AWBOT / WORKBUDDY。",
   },
   {
     title: "运行时按列表取凭据",

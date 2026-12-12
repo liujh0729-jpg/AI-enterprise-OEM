@@ -123,6 +123,7 @@ export default function PublicAssetFolderPage() {
                   gap: 10,
                   alignContent: "start",
                   boxShadow: "0 2px 8px rgba(0,0,0,0.04)",
+                  minWidth: 0,
                 }}
               >
                 <div
@@ -139,14 +140,19 @@ export default function PublicAssetFolderPage() {
                     <RawImg
                       src={item.previewUrl || item.url}
                       alt={item.name || "资产"}
-                      style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }}
+                      style={{
+                        display: "block",
+                        width: "100%",
+                        height: "100%",
+                        objectFit: "contain",
+                      }}
                     />
                   ) : item.type === "video" ? (
                     <video
                       src={item.url}
                       controls
                       preload="metadata"
-                      style={{ maxWidth: "100%", maxHeight: "100%" }}
+                      style={{ display: "block", width: "100%", height: "100%", objectFit: "contain" }}
                     />
                   ) : item.type === "audio" ? (
                     <div style={{ display: "grid", gap: 8, justifyItems: "center", width: "100%", padding: 10 }}>

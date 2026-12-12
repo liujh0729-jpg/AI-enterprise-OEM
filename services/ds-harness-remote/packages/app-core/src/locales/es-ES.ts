@@ -1249,7 +1249,7 @@ const esES = {
     singleHostHint: "DSH Remote se conecta a un host a la vez. Al cambiar se desconectará el anterior.",
     singleHostShortHint: "Conecta a un solo host a la vez; cambiar desconecta el anterior.",
     signOutShort: "Cerrar sesión",
-    webConsole: "Consola remota web",
+    
     autoConnectTitle: "Conectar al último host usado",
     autoConnectDetail: "Si se desactiva, permanece en la lista de dispositivos al iniciar",
     currentHost: "Host actual",

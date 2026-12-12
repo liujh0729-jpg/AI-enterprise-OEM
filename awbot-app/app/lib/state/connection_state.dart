@@ -4,7 +4,10 @@ import 'dart:collection';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../awbot/awbot_state.dart';
+import '../awbot/awbot_stores.dart';
 import '../l10n/l10n.dart';
+import '../remote/direct/direct_host_link.dart';
 import '../remote/link_status.dart';
 import '../remote/network_watch.dart';
 import '../remote/relay/relay_backend.dart';
@@ -208,6 +211,22 @@ final hostLinkProvider = Provider.autoDispose.family<HostLink?, HostRef>((ref, h
       });
       ref.onDispose(() => unawaited(link.close()));
       return link;
+    case HostKind.direct:
+      final link = DirectHostLink(
+        hostId: host.id,
+        // 配对记录在安全存储里：链路自己读，主机页不必先载入凭据。
+        resolveHost: () async {
+          for (final record in await const DirectHostStore().read()) {
+            if (record.hostId == host.id) return record;
+          }
+          return null;
+        },
+        // PC 端每台手机只有一条数据通道：隧道借 AWBot 已经开好的那条。
+        openChannel: (client) => ref.read(awbotProvider.notifier).openDirectChannel(client),
+        kicks: ref.read(networkKicksProvider),
+      );
+      ref.onDispose(() => unawaited(link.close()));
+      return link;
     case HostKind.relay:
       final backend = ref.watch(relayBackendProvider);
       final link = RelayHostLink(
@@ -254,6 +273,7 @@ final hostNameProvider = Provider.autoDispose.family<String?, HostRef>((ref, hos
     HostKind.local => appL10n.commonThisPhone,
     HostKind.ssh => ref.watch(hostsProvider.select((s) => s.sshById(host.id)?.name)),
     HostKind.relay => ref.watch(relayAccountProvider.select((a) => a.value?.hostById(host.id)?.name)) ?? host.name,
+    HostKind.direct => host.name,
   };
 });
 
@@ -553,6 +573,7 @@ AsyncValue<HostConnection?> _connectionForHost(Ref ref, HostRef host) {
       if (!loaded) return const AsyncLoading();
       return ref.watch(remoteConnectionProvider(host));
     case HostKind.relay:
+    case HostKind.direct:
       return ref.watch(remoteConnectionProvider(host));
   }
 }

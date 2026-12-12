@@ -6,7 +6,6 @@ describe('small-world home payload normalization', () => {
     const home = normalizeHome({ name: '旧世界', contents: [], gallery: [] })
     expect(home.name).toBe('旧世界')
     expect(home.files).toEqual([])
-    expect(home.driveTotal).toBe(0)
     expect(home.visibility).toBe('PUBLIC')
     expect(home.channels).toEqual([])
     expect(home.chats).toEqual([])
@@ -32,14 +31,12 @@ describe('small-world home payload normalization', () => {
       contents: [{ id: 'c1', kind: 'article', title: '标题', body: '', visibility: 'PUBLIC', updated_at: 1 }],
       gallery: [],
       files: [{ id: 'f1', size: 1, mime: 'text/plain', created_at: 1 }],
-      driveTotal: 9,
       channels: [{ id: 'ch1', name: '频道', icon: null, custom: 0 }],
       chats: [{ id: 't1', kind: 'PRIVATE', message_count: 2, last_message_at: 3 }],
       live,
     })
     expect(home.name).toBe('完整世界')
     expect(home.visibility).toBe('FRIENDS')
-    expect(home.driveTotal).toBe(9)
     expect(home.files).toHaveLength(1)
     expect(home.contents[0]?.title).toBe('标题')
     expect(home.live).toEqual(live)

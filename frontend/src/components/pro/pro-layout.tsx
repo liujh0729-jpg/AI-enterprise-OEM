@@ -53,6 +53,7 @@ import { ProLayout } from "@ant-design/pro-components";
 import { App, Button, Dropdown, Result, Spin, Tooltip } from "antd";
 import Link from "next/link";
 import { NotificationBell } from "@/components/notification-bell";
+import { AgentSwitchBanner } from "@/components/agent-switch-banner";
 import { WechatMpBindingEntry } from "@/components/wechat-mp-binding";
 import { ClientDownloadEntries } from "@/components/client-download-entry";
 import { ExtensionEntry } from "@/components/extension-entry";
@@ -401,6 +402,7 @@ export function EnterpriseProLayout({ children }: { children: ReactNode }) {
 
   return (
     <div id="enterprise-pro-layout" className="enterprise-pro-layout">
+      <AgentSwitchBanner />
       <IdentitySelectModal />
       <UsageTracker />
       <TermsGate />

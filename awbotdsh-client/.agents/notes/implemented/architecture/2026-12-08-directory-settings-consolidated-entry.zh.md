@@ -6,6 +6,8 @@ Status: implemented
 
 ## Problem
 
+本笔记已被 [设置界面归属真正持有配置的功能入口](2026-12-09-feature-settings-surfaces-own-their-values.zh.md) 取代。
+
 各工具插件各自在自己的配置里保存存储目录：音视频在 `settings.json` 里存 `workspaceDir`，VectCut 在 `$DSH_HOME` 下用一个根目录，下一个工具又会多一份。想查看或迁移这些目录的用户只能逐个打开工具面板去找字段，也没有一个地方能回答「这个应用把文件放在哪」。最直观的修法是做一张集中存储所有目录的设置卡，但那会造出第二个真源：工具读自己的配置，卡片写一份副本，任一侧一改就漂移。
 
 ## Decision

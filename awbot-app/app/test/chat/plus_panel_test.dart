@@ -146,6 +146,31 @@ void main() {
       expect(find.byType(ListPageCard), findsNothing);
     });
 
+    testWidgets('向主机发送指令 closes the panel with its choice', (tester) async {
+      PlusChoice? picked;
+      tester.view.devicePixelRatio = 2;
+      tester.view.physicalSize = const Size(780, 1688);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        testApp(
+          Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () async => picked = await showPlusPanel(context),
+                child: const Text('打开'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('打开'));
+      await pumpFrames(tester);
+      expect(find.text(appL10n.awbotSendToHost), findsOneWidget);
+      await tester.tap(find.text(appL10n.awbotSendToHost));
+      await pumpFrames(tester);
+      expect(picked, isA<SendToHostChoice>());
+    });
+
     testWidgets('生成 closes the panel with its choice', (tester) async {
       PlusChoice? picked;
       tester.view.devicePixelRatio = 2;

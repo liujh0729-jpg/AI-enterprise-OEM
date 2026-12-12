@@ -14,6 +14,11 @@
     return Number.isFinite(value) && value > 0 ? Math.round(value) : undefined
   }
 
+  function checkedValue(id) {
+    var node = document.getElementById(id)
+    return node ? node.checked === true : false
+  }
+
   function promptInputOf(key) {
     return document.querySelector('[data-prompt-input="' + key + '"]')
   }
@@ -181,6 +186,7 @@
         DP.hideConfig()
       }
       if (tab === 'prompts') DP.loadPromptLibrary(state.currentId)
+      if (tab === 'tasks') DP.refresh()
       DP.render()
       return
     }
@@ -271,10 +277,18 @@
     if (action === 'asset-library') { if (DP.openAssetLibrary) DP.openAssetLibrary(state.selectedNode); return }
     if (action === 'add-node') {
       var nodeId = button.getAttribute('data-node') || ''
+      var def = DP.NODE_MAP[nodeId]
       state.addPanel = false
       state.selectedNode = nodeId
+      // 加入画布 = 在布局里落下位置；已存在的节点只定位，不重置坐标。
+      if (def && !state.positions[nodeId]) {
+        state.positions[nodeId] = DP.placeNode(def)
+        DP.savePositions()
+      }
       DP.render()
-      setTimeout(function () { DP.centerNode(nodeId) }, 0)
+      // 添加后把视图对准新节点；同时标记已适配，避免随后的 fitView 把视图缩回全局。
+      DP.state.fittedFor = DP.state.currentId
+      DP.centerNode(nodeId)
       return
     }
     if (action === 'zoom-in') { DP.zoomBy(1.15); return }
@@ -336,6 +350,11 @@
       DP.act('tos', { clearSecrets: true }, 'message.tosCleared')
       return
     }
+    if (action === 'settings-section') {
+      state.settingsSection = button.getAttribute('data-section') || 'production'
+      DP.render()
+      return
+    }
     if (action === 'save-settings') {
       var picked = readValue('set-model')
       var selection = null
@@ -345,6 +364,7 @@
       }
       DP.act('settings', {
         workspaceDir: readValue('set-workspace'),
+        vectcutDir: readValue('set-vectcut-dir'),
         textSelection: selection,
         aspectRatio: readValue('set-aspect'),
         targetEpisodes: numberValue('set-episodes'),
@@ -355,9 +375,31 @@
         videoModel: readValue('set-video-model'),
         ttsModel: readValue('set-tts-model'),
         ttsVoice: readValue('set-tts-voice'),
-        mediaConcurrency: numberValue('set-media-concurrency')
+        mediaConcurrency: numberValue('set-media-concurrency'),
+        artifactSync: {
+          project: checkedValue('set-sync-project'),
+          local: checkedValue('set-sync-local'),
+          cloud: checkedValue('set-sync-cloud')
+        }
       }, 'message.settingsSaved')
     }
+  })
+
+  // 画布节点内的轻量控件（视频模型 / 超清）：与配置层写同一份 configs。
+  DP.app.addEventListener('change', function (event) {
+    var field = event.target.closest('[data-node-config]')
+    if (!field) return
+    var nodeId = field.getAttribute('data-node-config') || ''
+    var key = field.getAttribute('data-key') || ''
+    if (!nodeId || !key) return
+    var configs = DP.state.configs || {}
+    configs[nodeId] = configs[nodeId] || {}
+    configs[nodeId][nodeId] = configs[nodeId][nodeId] || {}
+    configs[nodeId][nodeId][key] = field.value
+    DP.state.configs = configs
+    DP.api('/configs', { projectId: state.currentId, configs: configs }).catch(function (error) {
+      DP.setMessage('error', error.message)
+    })
   })
 
   setInterval(function () {

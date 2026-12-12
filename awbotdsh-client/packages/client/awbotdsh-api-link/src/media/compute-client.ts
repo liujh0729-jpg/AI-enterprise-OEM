@@ -5,7 +5,7 @@ import {
   modelKindFromId,
 } from './compute-sources.js'
 import { fetchWithSelfHeal, retryNote, responseAttempts, SelfHealError } from './self-heal.js'
-import { abortReason, strOf } from './tool-kit.js'
+import { abortReason, AipddGuidanceError, authFailureMessage, strOf } from './tool-kit.js'
 
 
 const KIND_ENDPOINTS: Readonly<Record<ComputeModelKind, readonly string[]>> = {
@@ -65,7 +65,6 @@ const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 const MAX_REDIRECTS = 5
 
 async function request(source: ComputeSourceConfig, path: string, init: ComputeCall): Promise<Response> {
-  const route = endpointPath(path)
   const timeoutMs = init.timeoutMs ?? 120_000
   const headers: Record<string, string> = {
     accept: 'application/json',
@@ -76,14 +75,22 @@ async function request(source: ComputeSourceConfig, path: string, init: ComputeC
     headers[name.toLowerCase()] = value
   }
   let method = init.method ?? 'POST'
+  let target = new URL(`${source.baseUrl}${endpointPath(path)}`)
   let body: BodyInit | undefined
   if (init.json !== undefined) {
-    headers['content-type'] = 'application/json'
-    body = JSON.stringify(init.json)
+    // GET/HEAD 不能带请求体：json 参数改为查询串。
+    if (method === 'GET') {
+      for (const [key, value] of Object.entries(init.json as Record<string, unknown>)) {
+        if (value === undefined || value === null || typeof value === 'object') continue
+        target.searchParams.set(key, String(value))
+      }
+    } else {
+      headers['content-type'] = 'application/json'
+      body = JSON.stringify(init.json)
+    }
   } else if (init.form !== undefined) {
     body = init.form
   }
-  let target = new URL(`${source.baseUrl}${route}`)
   try {
     for (let redirects = 0; ; redirects += 1) {
       if (init.signal.aborted) throw init.signal.reason
@@ -125,6 +132,9 @@ export async function computeJson(source: ComputeSourceConfig, path: string, ini
   const response = await request(source, path, init)
   const text = await response.text()
   if (!response.ok) {
+    if (response.status === 401 || response.status === 403) {
+      throw new AipddGuidanceError(authFailureMessage(source.label, path, response.status, errorDetail(text)))
+    }
     throw new Error(`${source.label} ${path} 失败（HTTP ${response.status}）${retryNote(responseAttempts(response))}${errorDetail(text) ? `：${errorDetail(text)}` : ''}`)
   }
   if (!text.trim()) return undefined

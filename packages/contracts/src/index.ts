@@ -121,6 +121,7 @@ export * from "./agent";
 export * from "./mcp";
 export * from "./content";
 export * from "./mail";
+export * from "./mail-providers";
 export * from "./notifications";
 export * from "./feedback";
 export * from "./org-staff";

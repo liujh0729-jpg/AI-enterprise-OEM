@@ -1,5 +1,10 @@
+import type { Context } from 'hono';
 import type { CurrentUser } from '../auth/current-user';
+import type { ApiEnv } from '../http/types';
+import { writeSessionCookie } from '../auth/session';
 import type { EntitlementService } from './entitlement.service';
+import type { SubscriptionService } from './subscription.service';
+import type { AgentService } from './agent.service';
 import type { AppointmentService } from './appointment.service';
 import type { MailTemplateService } from './mail-template.service';
 import type { PageAssistantService } from './assistant.service';
@@ -22,10 +27,39 @@ import { asInt, asText, type Row } from './gaps.helpers';
  * （`Plan_plans` → `plans`），由 `moduleHandlers` 统一映射。
  */
 export class EntitlementController {
-  constructor(private readonly service: EntitlementService) {}
+  constructor(
+    private readonly service: EntitlementService,
+    private readonly subscriptions: SubscriptionService,
+  ) {}
 
   plans(user: CurrentUser) {
     return this.service.listPlans(user);
+  }
+
+  // 账号套餐订阅（月/年 + 席位包）
+  quote(user: CurrentUser, body: Row) {
+    return this.subscriptions.quote(user, body);
+  }
+
+  createOrder(user: CurrentUser, body: Row) {
+    return this.subscriptions.createOrder(user, body);
+  }
+
+  queryOrder(user: CurrentUser, body: Row) {
+    const orderNo = typeof body.orderNo === 'string' ? body.orderNo : '';
+    return this.subscriptions.queryOrder(user, orderNo);
+  }
+
+  myOrders(user: CurrentUser) {
+    return this.subscriptions.myOrders(user);
+  }
+
+  myPeriods(user: CurrentUser) {
+    return this.subscriptions.myPeriods(user);
+  }
+
+  bindSeat(user: CurrentUser, body: Row) {
+    return this.subscriptions.bindSeat(user, body);
   }
 
   savePlan(user: CurrentUser, body: Row) {
@@ -46,6 +80,63 @@ export class EntitlementController {
 
   consume(user: CurrentUser, body: Row) {
     return this.service.consume(user, body);
+  }
+}
+
+/**
+ * 平台代理商控制器：名录 / 本人档案 / 名下企业 / 注册企业管理员 / 切换进入 / 离开 /
+ * 切换许可 / 平台后台列表与保存。`switch` 需要写会话 Cookie，故接收 Hono 上下文。
+ */
+export class AgentController {
+  constructor(private readonly service: AgentService) {}
+
+  directory(user: CurrentUser, query: Row) {
+    return this.service.directory(user, query);
+  }
+
+  myProfile(user: CurrentUser) {
+    return this.service.myProfile(user);
+  }
+
+  myEnterprises(user: CurrentUser) {
+    return this.service.myEnterprises(user);
+  }
+
+  linksForMe(user: CurrentUser) {
+    return this.service.linksForMe(user);
+  }
+
+  provision(user: CurrentUser, body: Row) {
+    return this.service.provision(user, body);
+  }
+
+  async switch(input: {
+    user: CurrentUser;
+    json: Row;
+    context: Context<ApiEnv, string, Record<string, never>>;
+  }) {
+    const { token, result } = await this.service.switchTo(
+      input.user,
+      input.json,
+    );
+    writeSessionCookie(input.context, token);
+    return result;
+  }
+
+  leave(user: CurrentUser) {
+    return this.service.leave(user);
+  }
+
+  setSwitch(user: CurrentUser, body: Row) {
+    return this.service.setSwitchPermission(user, body);
+  }
+
+  adminList(user: CurrentUser, query: Row) {
+    return this.service.adminList(user, query);
+  }
+
+  adminSave(user: CurrentUser, body: Row) {
+    return this.service.adminSave(user, body);
   }
 }
 

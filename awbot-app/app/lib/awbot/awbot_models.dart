@@ -29,31 +29,9 @@ class EngineModelWriter implements PlatformModelWriter {
     return ClientProviderBackend(client, isLocal: true, hostLabel: appL10n.commonThisPhone);
   }
 
-  /// 方案 §11.5：引擎只列出有凭据的供应商，所以目录为空就是这台手机还跑不了任何
-  /// 模型——只有这时才由这次同步替它选默认，已有模型的手机不动用户的选择。
-  Future<bool> _hadNoModel(ClientProviderBackend backend) async {
-    try {
-      final catalog = await backend.client.listModels();
-      return catalog.groups.every((group) => group.models.isEmpty);
-    } on Object {
-      // 读不到目录不是替用户做选择的理由。
-      return false;
-    }
-  }
-
-  Future<void> _pickDefault(ClientProviderBackend backend, PlatformModel model) async {
-    try {
-      // 路由在 profile 写下后才注册，没选中就留给用户自己挑，和这次同步之前一样。
-      await backend.client.setModel(await session(), provider: AWBotModelSync.route, model: model.model);
-    } on Object catch (_) {
-      // Not chosen, not an error: the grant itself is in place.
-    }
-  }
-
   @override
   Future<void> upsert(PlatformModel model) async {
     final backend = _backend();
-    final hadNothing = await _hadNoModel(backend);
     final keyRef = deriveProviderKeyRef(AWBotModelSync.route);
     final api = model.protocol == 'anthropic' ? ProviderApi.anthropicMessages : ProviderApi.openaiCompletions;
     final models = [ProviderModelSpec(id: model.model, name: model.model)];
@@ -86,7 +64,6 @@ class EngineModelWriter implements PlatformModelWriter {
     // The same self-heal copy a hand-typed provider key gets: after a restart the
     // engine finds its key again without the platform re-sending the grant.
     await _ref.read(settingsProvider.notifier).saveProviderKey(AWBotModelSync.route, model.apiKey);
-    if (hadNothing) await _pickDefault(backend, model);
     _refresh();
   }
 

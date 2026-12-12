@@ -74,6 +74,10 @@ export const serviceDeskApi = {
   saveFaq: endpoint(endpoints.ServiceDesk_saveFaq),
   removeFaq: endpoint(endpoints.ServiceDesk_removeFaq),
   stats: endpoint(endpoints.ServiceDesk_stats),
+  guardOverview: endpoint(endpoints.ServiceDesk_guardOverview),
+  guardDisableChannel: endpoint(endpoints.ServiceDesk_guardDisableChannel),
+  guardPlatform: endpoint(endpoints.ServiceDesk_guardPlatform),
+  saveGuardPlatform: endpoint(endpoints.ServiceDesk_saveGuardPlatform),
 };
 
 export const livecodeApi = {
@@ -106,6 +110,12 @@ const publicEnvelope = z.object({
 
 /** 访客客服窗口的公开接口：不需要登录，只认 siteKey + 访客令牌。 */
 export const publicDeskApi = {
+  /** 防中转 STRICT 档：建会话前取一次性票据（STANDARD 档可不取）。 */
+  ticket: (siteKey: string) =>
+    http("/api/public/service-desk/open/ticket", publicEnvelope, {
+      method: "POST",
+      body: { siteKey },
+    }).then((result) => result.data.data as { ticket?: string } | null),
   session: (body: Record<string, unknown>) =>
     http("/api/public/service-desk/open/session", publicEnvelope, {
       method: "POST",

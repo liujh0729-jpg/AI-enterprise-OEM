@@ -10,6 +10,7 @@ import { createToolRun } from './run.js'
 import { toolboxModels } from './models.js'
 import type { ToolTaskManager } from './tasks.js'
 import { saveUpload, importLocalFile } from './assets.js'
+import { ensureCloudAssets, syncToolArtifacts } from '../artifacts.js'
 
 const MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 
@@ -61,7 +62,7 @@ export class DramaToolbox {
     return this.tasks.cancel(id)
   }
 
-  submit(projectId: string, kind: unknown, input: unknown): ReturnType<ToolTaskManager['start']> {
+  submit(projectId: string, kind: unknown, input: unknown, owner?: string): ReturnType<ToolTaskManager['start']> {
     if (!projectId.trim()) throw new Error('请先选择项目')
     if (!isToolKind(kind)) throw new Error(`未知工具：${String(kind)}`)
     const executor = EXECUTORS[kind]
@@ -69,20 +70,26 @@ export class DramaToolbox {
     const payload = input !== null && typeof input === 'object' && !Array.isArray(input) ? input as Record<string, unknown> : {}
     const workspace = this.workspaceDir()
     const media = optionalMediaGateway(this.ctx)
-    return this.tasks.start(projectId, kind, toolByKind(kind).taskTypes[0] ?? kind, payload, async (_task, controls) => {
+    const settings = this.getSettings()
+    return this.tasks.start(projectId, kind, toolByKind(kind).taskTypes[0] ?? kind, payload, owner, async (_task, controls) => {
       await this.ensureProject(projectId)
+      // 生成类工具产出媒体，要同步云端时先确认就绪，避免跑完才失败。
+      if (settings.artifactSync.cloud) await ensureCloudAssets(this.ctx)
       const run = createToolRun({
         ctx: this.ctx,
         workspaceDir: workspace,
         projectId,
-        settings: this.getSettings(),
+        settings,
         llm: this.llm,
         ...(media === undefined ? {} : { media }),
         signal: controls.signal,
         progress: (done, total, label) => { controls.progress(done, total, label) },
         log: (line) => { controls.log(line) },
       })
-      return executor.run(payload, run)
+      const result = await executor.run(payload, run)
+      const sync = await syncToolArtifacts(this.ctx, { workspaceDir: workspace, projectId, settings, result })
+      if (sync.length === 0) return result
+      return { ...(result && typeof result === 'object' && !Array.isArray(result) ? result : { result }), artifactSync: sync }
     })
   }
 
@@ -117,8 +124,8 @@ export class DramaToolbox {
     }
   }
 
-  async runNow(projectId: string, kind: unknown, input: unknown, signal?: AbortSignal): Promise<unknown> {
-    const task = this.submit(projectId, kind, input)
+  async runNow(projectId: string, kind: unknown, input: unknown, signal?: AbortSignal, owner?: string): Promise<unknown> {
+    const task = this.submit(projectId, kind, input, owner)
     const done = await this.tasks.wait(task.id, signal)
     if (done.status !== 'done') throw new Error(done.error || `工具任务${done.status}`)
     return done.result

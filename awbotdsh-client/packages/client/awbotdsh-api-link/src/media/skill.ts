@@ -63,7 +63,7 @@ NewAPI 是自建 OpenAI 兼容聚合网关，接口与算力广场同形：'/v1/
 - 擦字幕：成片交付用 volc_erase_subtitle_pro；快速预览用 volc_erase_subtitle。
 - 提字幕：画面硬字幕用 volc_video_ocr_subtitle；语音转字幕用 volc_doubao_asr 或 aipdd_transcribe。
 - 切分：镜头边界用 volc_segment_scenes；按语义主题用 volc_semantic_segment / volc_semantic_segment_pro。
-- 找爆点：短剧用 volc_highlights_microdrama；影视拆条用 volc_highlights_movie。
+- 找爆点：影视用 volc_highlights_microdrama；影视拆条用 volc_highlights_movie。
 - 抠像：绿幕用 volc_matte_greenscreen；实景人物用 volc_matte_portrait。
 - 剧情：结构分析用 volc_analyze_storyline；还原剧本用 volc_drama_script；生成横版/竖版解说用 volc_drama_recap / volc_drama_recap_vertical。
 - 增强：常规修复用 volc_video_enhance；需要生成补细节用 volc_video_enhance_generative；极智超清用 volc_martencode_video。
@@ -127,7 +127,7 @@ NewAPI 是自建 OpenAI 兼容聚合网关，接口与算力广场同形：'/v1/
 
 ## 错误处理
 
-- 缺少 AIPDD_API_KEY：提示用户到「通用设置 → API 聚合设置」填写（或 设置 → 模型 → AIPDD），并可用 aipdd_capabilities 复验。
+- 缺少 AIPDD_API_KEY：提示用户到「基础设置 → API 聚合设置」填写（或 设置 → 模型 → AIPDD），并可用 aipdd_capabilities 复验。
 - 缺少 VOLCENGINE_MEDIAKIT_API_KEY：提示用户到「设置 → 创作 → 火山 MediaKit」填写，再跑 volc_mediakit_capabilities。
 - 缺少 ARK_API_KEY：提示 Seedance/Seedream 需要方舟 Key，不能用 MediaKit Key 代替。
 - 算力广场未配置：提示先在 AWBotDSH 登录并配对平台账号；或到「API Key 管理」签发 ek_，并设置 AWBOTDSH_PLATFORM_KEY。

@@ -3788,6 +3788,156 @@ abstract class L10n {
   /// **'请先填写站点地址'**
   String get awbotSiteMissing;
 
+  /// No description provided for @awbotDirectMissing.
+  ///
+  /// In zh, this message translates to:
+  /// **'请先与电脑完成直连配对'**
+  String get awbotDirectMissing;
+
+  /// No description provided for @awbotDirectPair.
+  ///
+  /// In zh, this message translates to:
+  /// **'扫码直连电脑'**
+  String get awbotDirectPair;
+
+  /// No description provided for @awbotDirectRepair.
+  ///
+  /// In zh, this message translates to:
+  /// **'扫码添加电脑'**
+  String get awbotDirectRepair;
+
+  /// No description provided for @awbotDirectHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'不依赖平台：扫电脑「手机 AWBot 与主机绑定」里的直连码即可配对'**
+  String get awbotDirectHint;
+
+  /// No description provided for @awbotDirectMultiHost.
+  ///
+  /// In zh, this message translates to:
+  /// **'已配对的电脑都留在列表里；指令与消息只属于当前主机，切换后各看各的'**
+  String get awbotDirectMultiHost;
+
+  /// No description provided for @awbotDirectTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'直连电脑'**
+  String get awbotDirectTitle;
+
+  /// No description provided for @awbotDirectSectionTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'配对电脑（同一网络即可，不需要平台）'**
+  String get awbotDirectSectionTitle;
+
+  /// No description provided for @awbotBadgePlatform.
+  ///
+  /// In zh, this message translates to:
+  /// **'平台'**
+  String get awbotBadgePlatform;
+
+  /// No description provided for @awbotBadgeComputer.
+  ///
+  /// In zh, this message translates to:
+  /// **'电脑'**
+  String get awbotBadgeComputer;
+
+  /// No description provided for @awbotBadgeReachable.
+  ///
+  /// In zh, this message translates to:
+  /// **'互通'**
+  String get awbotBadgeReachable;
+
+  /// No description provided for @awbotOfferTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台电脑请求把你登录到 {site}'**
+  String awbotOfferTitle(String site);
+
+  /// No description provided for @awbotOfferHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'用电脑备好的一次性票据完成平台登录，不需要账号密码。'**
+  String get awbotOfferHint;
+
+  /// No description provided for @awbotOfferAccept.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录'**
+  String get awbotOfferAccept;
+
+  /// No description provided for @awbotOfferIgnore.
+  ///
+  /// In zh, this message translates to:
+  /// **'忽略'**
+  String get awbotOfferIgnore;
+
+  /// No description provided for @awbotOfferExpired.
+  ///
+  /// In zh, this message translates to:
+  /// **'该登录请求已过期，请重新配对电脑。'**
+  String get awbotOfferExpired;
+
+  /// No description provided for @awbotHostClaimSent.
+  ///
+  /// In zh, this message translates to:
+  /// **'已把本手机的平台绑定提供给电脑（待电脑确认）'**
+  String get awbotHostClaimSent;
+
+  /// No description provided for @awbotDirectHost.
+  ///
+  /// In zh, this message translates to:
+  /// **'电脑'**
+  String get awbotDirectHost;
+
+  /// No description provided for @awbotDirectSend.
+  ///
+  /// In zh, this message translates to:
+  /// **'发送'**
+  String get awbotDirectSend;
+
+  /// No description provided for @awbotDirectPlaceholder.
+  ///
+  /// In zh, this message translates to:
+  /// **'要交给电脑执行的指令'**
+  String get awbotDirectPlaceholder;
+
+  /// No description provided for @awbotDirectUnpair.
+  ///
+  /// In zh, this message translates to:
+  /// **'断开直连'**
+  String get awbotDirectUnpair;
+
+  /// No description provided for @awbotDirectEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'暂无消息。电脑发来的消息会显示在这里。'**
+  String get awbotDirectEmpty;
+
+  /// No description provided for @awbotDirectPaired.
+  ///
+  /// In zh, this message translates to:
+  /// **'直连已建立，可与电脑互发消息'**
+  String get awbotDirectPaired;
+
+  /// No description provided for @awbotDirectReplyFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'本机引擎未运行，消息已收到但未执行'**
+  String get awbotDirectReplyFailed;
+
+  /// No description provided for @awbotPeerLinked.
+  ///
+  /// In zh, this message translates to:
+  /// **'消息经电脑的 DSH Remote 连接传输'**
+  String get awbotPeerLinked;
+
+  /// No description provided for @awbotPeerConnecting.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在接入电脑的 DSH Remote 连接…'**
+  String get awbotPeerConnecting;
+
   /// No description provided for @awbotScanPair.
   ///
   /// In zh, this message translates to:
@@ -3797,7 +3947,7 @@ abstract class L10n {
   /// No description provided for @awbotScanPairHint.
   ///
   /// In zh, this message translates to:
-  /// **'用手机扫描平台或 AWBotDSH 上的二维码：平台码只连接平台；AWBotDSH 码会同时连接平台和这台电脑。'**
+  /// **'用手机扫描平台或电脑上的二维码：电脑码把这台电脑的消息、任务与远程会话都连过来；平台码只连接平台。'**
   String get awbotScanPairHint;
 
   /// No description provided for @awbotManualPair.
@@ -3821,19 +3971,19 @@ abstract class L10n {
   /// No description provided for @awbotScanTitle.
   ///
   /// In zh, this message translates to:
-  /// **'扫码配对'**
+  /// **'扫码配对电脑'**
   String get awbotScanTitle;
 
   /// No description provided for @awbotScanHint.
   ///
   /// In zh, this message translates to:
-  /// **'对准平台「AWBot 手机」页或 AWBotDSH「设备绑定」里显示的二维码。'**
+  /// **'对准电脑上的二维码：配对后这台电脑的消息、任务与远程会话都连到本机。平台的账号二维码也从这里扫。'**
   String get awbotScanHint;
 
   /// No description provided for @awbotScanInvalid.
   ///
   /// In zh, this message translates to:
-  /// **'不是有效的 AWBot 配对二维码'**
+  /// **'不是有效的配对二维码'**
   String get awbotScanInvalid;
 
   /// No description provided for @awbotScanUnavailable.
@@ -3865,6 +4015,192 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'同时连接的 AWBotDSH 主机'**
   String get awbotDesktopHost;
+
+  /// No description provided for @awbotCommandsSent.
+  ///
+  /// In zh, this message translates to:
+  /// **'发给电脑的指令'**
+  String get awbotCommandsSent;
+
+  /// No description provided for @awbotCommandSubmitted.
+  ///
+  /// In zh, this message translates to:
+  /// **'已提交'**
+  String get awbotCommandSubmitted;
+
+  /// No description provided for @awbotCommandRunning.
+  ///
+  /// In zh, this message translates to:
+  /// **'执行中'**
+  String get awbotCommandRunning;
+
+  /// No description provided for @awbotCommandBlocked.
+  ///
+  /// In zh, this message translates to:
+  /// **'等待手机确认'**
+  String get awbotCommandBlocked;
+
+  /// No description provided for @awbotApprovalTimeout.
+  ///
+  /// In zh, this message translates to:
+  /// **'等待手机确认超时，指令未执行'**
+  String get awbotApprovalTimeout;
+
+  /// No description provided for @awbotInboundInterrupted.
+  ///
+  /// In zh, this message translates to:
+  /// **'上次执行中断，未重复执行'**
+  String get awbotInboundInterrupted;
+
+  /// No description provided for @awbotSendToHost.
+  ///
+  /// In zh, this message translates to:
+  /// **'向主机发送指令'**
+  String get awbotSendToHost;
+
+  /// No description provided for @awbotSendToHostHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'发给已配对的电脑执行'**
+  String get awbotSendToHostHint;
+
+  /// No description provided for @awbotSendHost.
+  ///
+  /// In zh, this message translates to:
+  /// **'发送到电脑'**
+  String get awbotSendHost;
+
+  /// No description provided for @awbotSendHostEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有配对的电脑，请先扫码直连'**
+  String get awbotSendHostEmpty;
+
+  /// No description provided for @awbotSendToHostPlaceholder.
+  ///
+  /// In zh, this message translates to:
+  /// **'要电脑做的事'**
+  String get awbotSendToHostPlaceholder;
+
+  /// No description provided for @awbotSendToHostRequired.
+  ///
+  /// In zh, this message translates to:
+  /// **'请先输入要发送的指令'**
+  String get awbotSendToHostRequired;
+
+  /// No description provided for @awbotSendToHostSending.
+  ///
+  /// In zh, this message translates to:
+  /// **'发送中…'**
+  String get awbotSendToHostSending;
+
+  /// No description provided for @awbotCommandWaiting.
+  ///
+  /// In zh, this message translates to:
+  /// **'等待电脑确认'**
+  String get awbotCommandWaiting;
+
+  /// No description provided for @awbotCommandTooLong.
+  ///
+  /// In zh, this message translates to:
+  /// **'指令最长 {count} 字'**
+  String awbotCommandTooLong(int count);
+
+  /// No description provided for @awbotComputerOpen.
+  ///
+  /// In zh, this message translates to:
+  /// **'电脑工作区'**
+  String get awbotComputerOpen;
+
+  /// No description provided for @awbotComputerOpenHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'只读浏览电脑上的工作区、会话与文本记录，不会在电脑上执行任何操作。'**
+  String get awbotComputerOpenHint;
+
+  /// No description provided for @awbotComputerWorkspaces.
+  ///
+  /// In zh, this message translates to:
+  /// **'电脑上的工作区'**
+  String get awbotComputerWorkspaces;
+
+  /// No description provided for @awbotComputerSessions.
+  ///
+  /// In zh, this message translates to:
+  /// **'最近会话'**
+  String get awbotComputerSessions;
+
+  /// No description provided for @awbotComputerTranscript.
+  ///
+  /// In zh, this message translates to:
+  /// **'文本记录'**
+  String get awbotComputerTranscript;
+
+  /// No description provided for @awbotComputerReadOnlyHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'只读镜像：内容是电脑那边的，电脑是唯一事实来源。'**
+  String get awbotComputerReadOnlyHint;
+
+  /// No description provided for @awbotComputerRefresh.
+  ///
+  /// In zh, this message translates to:
+  /// **'刷新'**
+  String get awbotComputerRefresh;
+
+  /// No description provided for @awbotComputerNoWorkspaces.
+  ///
+  /// In zh, this message translates to:
+  /// **'电脑上还没有工作区。'**
+  String get awbotComputerNoWorkspaces;
+
+  /// No description provided for @awbotComputerNoSessions.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个工作区里还没有会话。'**
+  String get awbotComputerNoSessions;
+
+  /// No description provided for @awbotComputerNoTranscript.
+  ///
+  /// In zh, this message translates to:
+  /// **'这条会话还没有文本记录。'**
+  String get awbotComputerNoTranscript;
+
+  /// No description provided for @awbotComputerReadFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'读取失败'**
+  String get awbotComputerReadFailed;
+
+  /// No description provided for @awbotComputerRoleUser.
+  ///
+  /// In zh, this message translates to:
+  /// **'你'**
+  String get awbotComputerRoleUser;
+
+  /// No description provided for @awbotComputerRoleAssistant.
+  ///
+  /// In zh, this message translates to:
+  /// **'助手'**
+  String get awbotComputerRoleAssistant;
+
+  /// No description provided for @awbotHostConversationTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'与 {host} 的会话'**
+  String awbotHostConversationTitle(String host);
+
+  /// No description provided for @awbotHostConversationEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有向这台电脑发送过指令'**
+  String get awbotHostConversationEmpty;
+
+  /// No description provided for @awbotHostConversationHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'继续给这台电脑发指令'**
+  String get awbotHostConversationHint;
 
   /// No description provided for @botsFolderGone.
   ///
@@ -6824,54 +7160,6 @@ abstract class L10n {
   /// **'输入框里的麦克风'**
   String get catalogVoiceInputSummary;
 
-  /// No description provided for @catalogCommunitySharingSection.
-  ///
-  /// In zh, this message translates to:
-  /// **'社区与分享'**
-  String get catalogCommunitySharingSection;
-
-  /// No description provided for @catalogForum.
-  ///
-  /// In zh, this message translates to:
-  /// **'论坛'**
-  String get catalogForum;
-
-  /// No description provided for @catalogForumSummary.
-  ///
-  /// In zh, this message translates to:
-  /// **'提问、分享、找同好'**
-  String get catalogForumSummary;
-
-  /// No description provided for @catalogCommunity.
-  ///
-  /// In zh, this message translates to:
-  /// **'社区'**
-  String get catalogCommunity;
-
-  /// No description provided for @catalogCommunitySummary.
-  ///
-  /// In zh, this message translates to:
-  /// **'精选与交流群'**
-  String get catalogCommunitySummary;
-
-  /// No description provided for @catalogBotSummary.
-  ///
-  /// In zh, this message translates to:
-  /// **'Bot 团队与群聊'**
-  String get catalogBotSummary;
-
-  /// No description provided for @catalogShareProfile.
-  ///
-  /// In zh, this message translates to:
-  /// **'分享配置'**
-  String get catalogShareProfile;
-
-  /// No description provided for @catalogShareProfileSummary.
-  ///
-  /// In zh, this message translates to:
-  /// **'插件、设置与技能'**
-  String get catalogShareProfileSummary;
-
   /// No description provided for @catalogHostsSettingsSection.
   ///
   /// In zh, this message translates to:
@@ -6979,12 +7267,6 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'导出诊断包'**
   String get catalogDiagnosticsSummary;
-
-  /// No description provided for @catalogWebSummary.
-  ///
-  /// In zh, this message translates to:
-  /// **'DSH 官方界面'**
-  String get catalogWebSummary;
 
   /// No description provided for @catalogPluginPanel.
   ///
@@ -11407,6 +11689,36 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'证据仅存内存，重启清除；新采集会替换旧证据。仅手动“让 AI 看诊断”或导出 ZIP 时包含。清除不会撤回已写入的快照或导出文件。'**
   String get systemImeMemory;
+
+  /// No description provided for @engineLogsShare.
+  ///
+  /// In zh, this message translates to:
+  /// **'分享运行日志'**
+  String get engineLogsShare;
+
+  /// No description provided for @engineLogsShareHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'把引擎最近的运行日志以纯文本发给其他应用，便于排查问题。'**
+  String get engineLogsShareHint;
+
+  /// No description provided for @engineLogsSave.
+  ///
+  /// In zh, this message translates to:
+  /// **'保存运行日志到「下载」'**
+  String get engineLogsSave;
+
+  /// No description provided for @engineLogsSaveHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'存为 .log 文本文件，可直接打开查看。'**
+  String get engineLogsSaveHint;
+
+  /// No description provided for @engineLogsEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有可导出的引擎日志。'**
+  String get engineLogsEmpty;
 
   /// No description provided for @engineNewChatDefaultsLast.
   ///
@@ -27398,6 +27710,18 @@ abstract class L10n {
   /// **'插件'**
   String get plugslotsChatEntry;
 
+  /// No description provided for @plugslotsCreativeUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'创作工具现在打不开，检查插件是否已安装并启用。'**
+  String get plugslotsCreativeUnavailable;
+
+  /// No description provided for @plugslotsCreativeLoading.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在打开创作工具…'**
+  String get plugslotsCreativeLoading;
+
   /// No description provided for @plugslotsChatWebFrom.
   ///
   /// In zh, this message translates to:
@@ -29132,17 +29456,47 @@ abstract class L10n {
   /// **'改回默认服务器 dsh.r2049.cn'**
   String get remoteRestoreServer;
 
-  /// No description provided for @remoteConsole.
-  ///
-  /// In zh, this message translates to:
-  /// **'远程控制台'**
-  String get remoteConsole;
-
   /// No description provided for @remoteHostsIntro.
   ///
   /// In zh, this message translates to:
   /// **'在手机上接着用电脑或服务器上的 DSH'**
   String get remoteHostsIntro;
+
+  /// No description provided for @remoteAwbotOnlyHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'远程主机使用 AWBot 直连；可配对多台电脑，选中的一台是当前主机'**
+  String get remoteAwbotOnlyHint;
+
+  /// No description provided for @remoteAwbotSection.
+  ///
+  /// In zh, this message translates to:
+  /// **'AWBot 直连电脑'**
+  String get remoteAwbotSection;
+
+  /// No description provided for @remoteAwbotEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有连接电脑：用手机 AWBot 扫描电脑上的直连码即可'**
+  String get remoteAwbotEmpty;
+
+  /// No description provided for @remoteAwbotActive.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前主机'**
+  String get remoteAwbotActive;
+
+  /// No description provided for @remoteAwbotPaired.
+  ///
+  /// In zh, this message translates to:
+  /// **'已配对，点按切换'**
+  String get remoteAwbotPaired;
+
+  /// No description provided for @remoteDirectTunnelFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'直连隧道没连上：这台电脑没有给出可用的通道'**
+  String get remoteDirectTunnelFailed;
 
   /// No description provided for @remoteSshHosts.
   ///
@@ -29167,24 +29521,6 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'不经过第三方服务器'**
   String get remoteSshDirect;
-
-  /// No description provided for @remoteOtherMethods.
-  ///
-  /// In zh, this message translates to:
-  /// **'其他方式'**
-  String get remoteOtherMethods;
-
-  /// No description provided for @remoteWebConsole.
-  ///
-  /// In zh, this message translates to:
-  /// **'网页版远程控制台'**
-  String get remoteWebConsole;
-
-  /// No description provided for @remoteWebConsoleProvider.
-  ///
-  /// In zh, this message translates to:
-  /// **'dsh.r2049.cn · 第三方页面'**
-  String get remoteWebConsoleProvider;
 
   /// No description provided for @remoteActiveHost.
   ///
@@ -36577,6 +36913,12 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'{name} · 远程'**
   String stateHostRemoteLabel(String name);
+
+  /// No description provided for @stateHostDirectLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'{name} · 直连'**
+  String stateHostDirectLabel(String name);
 
   /// No description provided for @stateMarketHttpError.
   ///
@@ -44852,17 +45194,17 @@ abstract class L10n {
   /// **'在工作区新建一个 Node.js 项目，配好 TypeScript 和一个最小的单元测试。'**
   String get viewSuggestNodePrompt;
 
-  /// No description provided for @viewSuggestGit.
+  /// No description provided for @viewCreativeTools.
   ///
   /// In zh, this message translates to:
-  /// **'讲讲 Git'**
-  String get viewSuggestGit;
+  /// **'创作工具'**
+  String get viewCreativeTools;
 
-  /// No description provided for @viewSuggestGitPrompt.
+  /// No description provided for @viewCreativeToolsHint.
   ///
   /// In zh, this message translates to:
-  /// **'用一个具体例子解释 git rebase 和 git merge 的区别，各自什么时候用。'**
-  String get viewSuggestGitPrompt;
+  /// **'修图、抠图、视频'**
+  String get viewCreativeToolsHint;
 
   /// No description provided for @viewSuggestWorkspaceHint.
   ///
@@ -44881,12 +45223,6 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'Node.js 带测试'**
   String get viewSuggestNodeHint;
-
-  /// No description provided for @viewSuggestGitHint.
-  ///
-  /// In zh, this message translates to:
-  /// **'rebase 和 merge'**
-  String get viewSuggestGitHint;
 
   /// No description provided for @viewTipNext.
   ///
@@ -47005,6 +47341,12 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'经 DSH Remote 中转时打不开网页版，请在那台电脑上打开'**
   String get webRelayUnavailable;
+
+  /// No description provided for @webDirectUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'直连主机的网页版只能在那台电脑上打开'**
+  String get webDirectUnavailable;
 
   /// No description provided for @webSshHost.
   ///

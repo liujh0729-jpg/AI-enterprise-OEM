@@ -19,6 +19,18 @@ export interface ToolFile {
   readonly bytes?: number
 }
 
+/** Media capability whose default model can be resolved from the host catalog. */
+export type ToolMediaKind = 'image' | 'video' | 'audio' | 'asr' | 'vision'
+
+/** User-facing name of each media capability in "configure a model" errors. */
+const MODEL_KIND_LABEL: Record<ToolMediaKind, string> = {
+  image: '图片',
+  video: '视频',
+  audio: '语音',
+  asr: '字幕识别',
+  vision: '视觉理解',
+}
+
 /** Everything one toolbox executor may use while running a submission. */
 export interface ToolRun {
   readonly ctx: Context
@@ -28,6 +40,14 @@ export interface ToolRun {
   readonly signal: AbortSignal
   progress(done: number, total: number, label: string): void
   log(line: string): void
+  /**
+   * Resolve the model for one media call: an explicit pick wins, then the host
+   * model catalog (platform model settings first), then the media gateway.
+   * @param kind - media capability the call needs.
+   * @param explicit - model the user picked, if any.
+   * @returns the model id to send with the request.
+   */
+  pickModel(kind: ToolMediaKind, explicit?: string): Promise<string>
   text(input: { system?: string; user: string; model?: string; maxTokens?: number }): Promise<string>
   vision(input: { prompt: string; images: Array<{ name: string; bytes: Buffer }>; system?: string; model?: string }): Promise<string>
   image(input: {
@@ -68,6 +88,8 @@ export interface ToolRun {
   save(name: string, bytes: Uint8Array): Promise<ToolFile>
   /** Save under a fixed asset name so a later stage can find the same file. */
   saveNamed(name: string, bytes: Uint8Array): Promise<ToolFile>
+  /** Write text to an absolute path inside the project (manifests, ASS/SRT sidecars). */
+  writeText(path: string, content: string): Promise<void>
   asset(name: string): Promise<ToolFile>
   publicUrl(relative: string): Promise<string>
   download(url: string, name: string): Promise<ToolFile>
@@ -212,6 +234,53 @@ function textContent(raw: unknown): string {  if (typeof raw === 'string') retur
   return ''
 }
 
+/** Text model ids that advertise image input. */
+const VISION_MODEL = /vision|vl|omni|multimodal|gpt-4o|gemini/i
+
+/** Music ids share the audio capability in the gateway catalog. */
+const MUSIC_MODEL = /music|minimax|suno|udio/i
+
+/** Platform model-settings bridge: per-capability default model ids. */
+interface PlatformModelDefaults {
+  defaults?(): Partial<Record<ToolMediaKind | 'text', string>>
+}
+
+/** Whether one host catalog entry can serve a media capability. */
+function fitsKind(model: { id: string; inputModalities?: readonly string[] }, kind: ToolMediaKind): boolean {
+  if (kind === 'vision') return (model.inputModalities ?? []).includes('image') || VISION_MODEL.test(model.id)
+  // The host catalog only distinguishes text from image input, so other media
+  // capabilities are matched by name and a music id never serves speech.
+  if (kind === 'audio') return /tts|speech|audio/i.test(model.id) && !MUSIC_MODEL.test(model.id)
+  return new RegExp(kind, 'i').test(model.id)
+}
+
+/**
+ * Pick a model for one media capability from the host model catalog, so tools
+ * follow the models configured in 模型设置 instead of a fixed gateway default.
+ * @param ctx - host context exposing `llm` and the optional platform bridge.
+ * @param kind - media capability the call needs.
+ * @returns a model id, or undefined when the host catalog has nothing usable.
+ */
+async function hostModelFor(ctx: Context, kind: ToolMediaKind): Promise<string | undefined> {
+  const preferred = (ctx.get('awbotdshPlatformModel') as PlatformModelDefaults | undefined)?.defaults?.()[kind]?.trim()
+  // The platform default comes from 模型设置, so it outranks a catalog guess.
+  if (preferred) return preferred
+  try {
+    for (const provider of ctx.llm.listProviders()) {
+      try {
+        for (const model of await ctx.llm.listModels(provider.id)) {
+          if (fitsKind(model, kind)) return model.id
+        }
+      } catch {
+        // One broken provider catalog must not hide the others.
+      }
+    }
+  } catch {
+    // Host model directory unavailable: the caller reports that no model was found.
+  }
+  return undefined
+}
+
 function parseModel(value: string | undefined): { provider: string; model: string } | null {
   const raw = (value ?? '').trim()
   if (!raw) return null
@@ -294,6 +363,15 @@ export function createToolRun(options: ToolRunOptions): ToolRun {
     return options.media
   }
 
+  async function pickModel(kind: ToolMediaKind, explicit?: string): Promise<string> {
+    const requested = (explicit ?? '').trim()
+    if (requested) return requested
+    const host = await hostModelFor(ctx, kind)
+    if (host) return host
+    // Models come only from Settings → Models; there is no separate media host.
+    throw new Error(`还没有可用的${MODEL_KIND_LABEL[kind]}模型：请到「设置 → 模型」添加并选择一个${MODEL_KIND_LABEL[kind]}模型后重试`)
+  }
+
   async function complete(input: { system?: string; user: string; model?: string; maxTokens?: number }): Promise<string> {
     const picked = parseModel(input.model)
     if (picked === null) {
@@ -334,7 +412,7 @@ export function createToolRun(options: ToolRunOptions): ToolRun {
   }): Promise<string> {
     if (input.images.length === 0) throw new Error('请提供至少一张参考图')
     const api = gateway().api
-    const model = (input.model ?? '').trim() || await api.chooseModel(ctx, 'text', undefined, signal)
+    const model = await pickModel('vision', input.model)
     const content: Array<Record<string, unknown>> = [{ type: 'text', text: input.prompt }]
     for (const image of input.images) content.push({ type: 'image_url', image_url: { url: dataUrl(image.name, image.bytes) } })
     const result = await api.apiJson(ctx, api.AIPDD_ENDPOINTS.chat, {
@@ -386,6 +464,10 @@ export function createToolRun(options: ToolRunOptions): ToolRun {
     return { ...file, bytes: bytes.byteLength }
   }
 
+  async function writeText(path: string, content: string): Promise<void> {
+    await writeFile(path, content, 'utf8')
+  }
+
   async function publicUrl(relativePath: string): Promise<string> {
     const filePath = join(root, relativePath)
     const assets = ctx.get('awbotdshPlatformAssets') as { upload(input: { path: string; filename?: string }): Promise<{ url: string }> } | undefined
@@ -425,7 +507,7 @@ export function createToolRun(options: ToolRunOptions): ToolRun {
     const api = gateway().api
     const prompt = input.prompt.trim()
     if (!prompt) throw new Error('请填写图片提示词')
-    const model = (input.model ?? '').trim() || await api.chooseModel(ctx, 'image', undefined, signal)
+    const model = await pickModel('image', input.model)
     let result: unknown
     if (input.images && input.images.length > 0) {
       const form = new FormData()
@@ -474,7 +556,7 @@ export function createToolRun(options: ToolRunOptions): ToolRun {
     const api = gateway().api
     const prompt = input.prompt.trim()
     if (!prompt) throw new Error('请填写视频提示词')
-    const model = (input.model ?? '').trim() || await api.chooseModel(ctx, 'video', undefined, signal)
+    const model = await pickModel('video', input.model)
     const result = await api.apiJson(ctx, api.AIPDD_ENDPOINTS.videos, {
       json: {
         model,
@@ -584,7 +666,7 @@ export function createToolRun(options: ToolRunOptions): ToolRun {
     const api = gateway().api
     const text = input.text.trim()
     if (!text) throw new Error('请填写配音文本')
-    const model = (input.model ?? '').trim() || await api.chooseModel(ctx, 'audio', undefined, signal)
+    const model = await pickModel('audio', input.model)
     const format = ['mp3', 'wav', 'opus', 'aac', 'flac'].includes(input.format ?? '') ? input.format : 'mp3'
     const response = await api.apiResponse(ctx, api.AIPDD_ENDPOINTS.speech, {
       json: {
@@ -614,7 +696,7 @@ export function createToolRun(options: ToolRunOptions): ToolRun {
 
   async function transcribe(input: { name: string; bytes: Buffer; model?: string; language?: string; prompt?: string; format?: 'json' | 'text' | 'srt' | 'vtt' }): Promise<{ text: string; raw?: unknown }> {
     const api = gateway().api
-    const model = (input.model ?? '').trim() || await api.chooseModel(ctx, 'asr', undefined, signal)
+    const model = await pickModel('asr', input.model)
     const form = new FormData()
     form.append('file', new Blob([new Uint8Array(input.bytes)], { type: mimeOf(input.name) }), input.name)
     form.append('model', model)
@@ -771,6 +853,7 @@ export function createToolRun(options: ToolRunOptions): ToolRun {
     signal,
     progress: (done, total, label) => { options.progress(done, total, label) },
     log: (line) => { options.log(line) },
+    pickModel,
     text: complete,
     vision,
     image,
@@ -780,6 +863,7 @@ export function createToolRun(options: ToolRunOptions): ToolRun {
     transcribe,
     save,
     saveNamed,
+    writeText,
     asset,
     publicUrl,
     download,

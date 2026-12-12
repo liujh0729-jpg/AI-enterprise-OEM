@@ -9,6 +9,7 @@ import {
   clearKey,
   describeKey,
   maskKey,
+  readAipddKeyRaw,
   readKeyMeta,
   saveKey,
   testKey,
@@ -52,14 +53,18 @@ function stubFetch (status: number): ReturnType<typeof vi.fn> {
 
 describe('aggregate AIPDD key', () => {
   let home = ''
+  let previousHome: string | undefined
 
   beforeAll(async () => {
     home = await mkdtemp(join(tmpdir(), 'awbotdsh-link-key-'))
+    previousHome = process.env.DSH_HOME
     process.env.DSH_HOME = home
   })
 
   afterAll(async () => {
-    delete process.env.DSH_HOME
+    // 还原而非删除：同一进程里后续 spec 不能退回真实用户目录。
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
     await rm(home, { recursive: true, force: true })
   })
 
@@ -81,13 +86,15 @@ describe('aggregate AIPDD key', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('rejects a malformed key before any network or storage', async () => {
+  it('本地只拒绝空值与空白，非空 Key 交给平台验证', async () => {
+    expect(() => validateKeyFormat('   ')).toThrow('请填写')
+    expect(() => validateKeyFormat('sk-has space')).toThrow('不能包含空白字符')
+    // 本地不按长度/前缀判断：短 Key 也送去验证，验证通过就保存。
     const fetchMock = stubFetch(200)
     const vault: Vault = { setCalls: [], unsetCalls: 0 }
-    expect(() => validateKeyFormat('sk-short')).toThrow('格式不正确')
-    await expect(saveKey(contextWith(vault), 'sk-short')).rejects.toThrow('格式不正确')
-    expect(fetchMock).not.toHaveBeenCalled()
-    expect(vault.setCalls).toEqual([])
+    await saveKey(contextWith(vault), 'custom-key-format')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(vault.setCalls).toEqual(['custom-key-format'])
   })
 
   it('verifies then stores the key and never returns the plaintext', async () => {
@@ -155,5 +162,23 @@ describe('aggregate AIPDD key', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 500 })))
     expect(await awcoinBalance(contextWith({ value: KEY, setCalls: [], unsetCalls: 0 })))
       .toEqual({ value: null, source: 'unavailable' })
+  })
+
+  it('hands the raw key to the phone settings bridge, trimmed', async () => {
+    expect(await readAipddKeyRaw(contextWith({ value: `  ${KEY}  `, setCalls: [], unsetCalls: 0 }))).toBe(KEY)
+  })
+
+  it('does not judge the key by length or prefix: the field is authoritative', async () => {
+    const custom = 'custom-format-key'
+    expect(await readAipddKeyRaw(contextWith({ value: custom, setCalls: [], unsetCalls: 0 }))).toBe(custom)
+  })
+
+  it('reports an absent or unreadable key as empty instead of throwing', async () => {
+    expect(await readAipddKeyRaw(contextWith({ setCalls: [], unsetCalls: 0 }))).toBe('')
+    const ctx = new Context()
+    ctx.provide('credentials', {
+      resolve: async () => { throw new Error('凭据库不可读') },
+    } as never)
+    await expect(readAipddKeyRaw(ctx)).resolves.toBe('')
   })
 })

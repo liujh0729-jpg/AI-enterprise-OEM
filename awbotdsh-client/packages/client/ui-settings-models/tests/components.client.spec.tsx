@@ -2073,6 +2073,38 @@ describe('ModelsSection', () => {
     expect(within(row).getByRole('button', { name: openaiCopy(en.removeProvider) })).toBeTruthy()
   })
 
+  it('renders the built-in AIPDD route without the custom tag or a remove action', async () => {
+    const scripted = scriptedFace()
+    const views = wireNamespaces()
+    const piAi = views.find(view => view.ns === 'llm-pi-ai')!
+    const profile: JsonValue = {
+      displayName: 'AIPDD',
+      apiKeyEnv: 'AIPDD_API_KEY',
+      api: 'openai-completions',
+      baseURL: 'https://app.aipdd.work/v1',
+      models: [{ id: 'aipdd-chat', name: 'aipdd-chat' }],
+    }
+    const piAiValue = piAi.value as { providers: Record<string, JsonValue> }
+    const providers: Record<string, JsonValue> = { ...piAiValue.providers, aipdd: profile }
+    const withAipdd = views.map((view): SettingsNamespaceView => view !== piAi ? view : {
+      ...view,
+      value: { ...piAiValue, providers },
+      user: { providers },
+    })
+    scripted.face.settings.describe.mockResolvedValue(remoteOk({ writable: true, hasDocument: false, namespaces: withAipdd }))
+    const directory = await scripted.face.llm.listConfigurableProviders()
+    scripted.face.llm.listConfigurableProviders.mockResolvedValue(remoteOk([
+      ...directory.value,
+      { provider: 'aipdd', displayName: 'AIPDD', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'aipdd'], declared: true },
+    ]))
+    await mountFace(scripted)
+    const row = screen.getByText('AIPDD').closest('li')!
+    const target = { provider: 'aipdd', displayName: 'AIPDD' }
+    expect(within(row).queryByText(en.customTag)).toBeNull()
+    expect(within(row).queryByRole('button', { name: providerCopy(en.removeProvider, target) })).toBeNull()
+    expect(within(row).getByRole('button', { name: providerCopy(en.editProvider, target) })).toBeTruthy()
+  })
+
   it('folds the model list and the advanced settings without discarding what they hold', async () => {
     await mountDeepSeekCard()
     const models = screen.getByRole('button', { name: en.models })

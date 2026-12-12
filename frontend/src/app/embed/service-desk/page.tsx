@@ -54,12 +54,18 @@ export default function ServiceDeskEmbedPage() {  const [siteKey, setSiteKey] = 
       return;
     }
     const token = window.localStorage.getItem(`sd_${key}`) || "";
+    // 防中转：先取一次性票据再建会话；取票失败不阻断（STANDARD 档不要求票据）
     publicDeskApi
-      .session({
-        siteKey: key,
-        token: token || undefined,
-        sourceUrl: sourceUrl(),
-      })
+      .ticket(key)
+      .catch(() => null)
+      .then((t) =>
+        publicDeskApi.session({
+          siteKey: key,
+          token: token || undefined,
+          sourceUrl: sourceUrl(),
+          ...(t?.ticket ? { ticket: t.ticket } : {}),
+        }),
+      )
       .then((value) => {
         const data = value as Session;
         window.localStorage.setItem(`sd_${key}`, data.token);
@@ -105,11 +111,13 @@ export default function ServiceDeskEmbedPage() {  const [siteKey, setSiteKey] = 
 
   const start = async () => {
     try {
+      const t = await publicDeskApi.ticket(siteKey).catch(() => null);
       const data = (await publicDeskApi.session({
         siteKey,
         nickname,
         contact,
         sourceUrl: sourceUrl(),
+        ...(t?.ticket ? { ticket: t.ticket } : {}),
       })) as Session;
       window.localStorage.setItem(`sd_${siteKey}`, data.token);
       setSession(data);

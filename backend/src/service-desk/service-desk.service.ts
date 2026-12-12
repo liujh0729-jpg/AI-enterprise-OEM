@@ -18,6 +18,14 @@ import {
   type AssistantReceive,
 } from '../content/agent-assistant.channel';
 import { ServiceDeskCrypto } from './service-desk-crypto';
+import {
+  GUARD_BLOCK_TEXT,
+  ServiceDeskGuard,
+  guardError,
+  originOf,
+  type GuardAccess,
+} from './service-desk.guard';
+import { ipRangeOf, uaFingerprint } from './service-desk.guard-ticket';
 import { pageOf, pageParam, text } from '../common/api';
 import { BusinessException } from '../common/business.exception';
 import { ErrorCode } from '../common/error-code';
@@ -83,6 +91,38 @@ const hashToken = (token: string) =>
   createHash('sha256').update(token).digest('hex');
 
 const newToken = () => randomBytes(24).toString('hex');
+
+/**
+ * 客户端自带的令牌只接受服务端签发的形态（48 位十六进制）。
+ * 防中转开启时，非该形态的 token 一律作废重建访客，避免套壳方自带任意 token 续用他人会话。
+ */
+const guardTokenUsable = (token: string | undefined) =>
+  !!token && /^[0-9a-f]{48}$/i.test(token);
+
+/** 零宽字符指纹：每个会话一个，附在 AI 出站答案尾部，用于反查「答案从哪被搬走」。 */
+const FINGERPRINT_MARKS = ['\u200b', '\u200c', '\u200d', '\u2060'];
+const fingerprintOf = (conversationId: number) => {
+  const hex = createHash('sha256')
+    .update(`sd-fp:${conversationId}`)
+    .digest('hex')
+    .slice(0, 8);
+  return [...hex]
+    .map((ch) =>
+      Number.parseInt(ch, 16)
+        .toString(2)
+        .padStart(4, '0')
+        .split('')
+        .map((bit, i) => FINGERPRINT_MARKS[(Number(bit) + i) % 4])
+        .join(''),
+    )
+    .join('');
+};
+const stripFingerprint = (value: string) => {
+  let end = String(value || '').length;
+  while (end > 0 && FINGERPRINT_MARKS.includes(String(value)[end - 1]))
+    end -= 1;
+  return String(value).slice(0, end);
+};
 
 const asStringArray = (value: unknown): string[] => {
   if (Array.isArray(value))
@@ -235,13 +275,18 @@ export class ServiceDeskService {
         mediaType: 'text',
         token?: string,
         override?: { channelId: number; model: string },
+        guard?: boolean,
+        purpose?: 'service-desk',
       ) => Promise<{
         baseUrl: string;
         apiKey?: string;
         protocol?: string;
         model?: string;
+        maxTokens?: number;
+        allowTools?: boolean;
       }>;
     },
+    private readonly guard: ServiceDeskGuard,
   ) {}
 
   // ---------------------------------------------------------------- 事件总线
@@ -328,6 +373,12 @@ export class ServiceDeskService {
     libraryIds: unknown;
     requireContact: boolean;
     retentionDays: number;
+    guardAntiProxy: boolean;
+    guardLevel: string;
+    guardDailyTurnLimit: number;
+    guardVisitorDailyTurnLimit: number;
+    guardMaxTurnPerConversation: number;
+    guardBlockOffTopic: boolean;
   }) {
     return {
       businessHours:
@@ -350,12 +401,22 @@ export class ServiceDeskService {
         .filter((item) => Number.isFinite(item)),
       requireContact: row.requireContact,
       retentionDays: row.retentionDays,
+      guardAntiProxy: row.guardAntiProxy,
+      guardLevel: row.guardLevel,
+      guardDailyTurnLimit: row.guardDailyTurnLimit,
+      guardVisitorDailyTurnLimit: row.guardVisitorDailyTurnLimit,
+      guardMaxTurnPerConversation: row.guardMaxTurnPerConversation,
+      guardBlockOffTopic: row.guardBlockOffTopic,
     };
   }
 
   async settings(user: CurrentUser) {
     const row = await this.ensureSetting(user.userId);
-    return this.settingView(row);
+    // 平台强制位：置强制时前端开关只读，并说明「由平台统一开启」
+    return {
+      ...this.settingView(row),
+      guardForced: await this.guard.platformForced(),
+    };
   }
 
   async saveSettings(user: CurrentUser, body: Record<string, unknown>) {
@@ -408,9 +469,48 @@ export class ServiceDeskService {
               retentionDays: Math.min(3650, Math.max(7, body.retentionDays)),
             }
           : {}),
+        ...(typeof body.guardAntiProxy === 'boolean'
+          ? { guardAntiProxy: body.guardAntiProxy }
+          : {}),
+        ...(typeof body.guardLevel === 'string' &&
+        ['STANDARD', 'STRICT'].includes(body.guardLevel)
+          ? { guardLevel: body.guardLevel }
+          : {}),
+        ...(typeof body.guardDailyTurnLimit === 'number'
+          ? {
+              guardDailyTurnLimit: Math.min(
+                1_000_000,
+                Math.max(0, Math.floor(body.guardDailyTurnLimit)),
+              ),
+            }
+          : {}),
+        ...(typeof body.guardVisitorDailyTurnLimit === 'number'
+          ? {
+              guardVisitorDailyTurnLimit: Math.min(
+                1_000_000,
+                Math.max(0, Math.floor(body.guardVisitorDailyTurnLimit)),
+              ),
+            }
+          : {}),
+        ...(typeof body.guardMaxTurnPerConversation === 'number'
+          ? {
+              guardMaxTurnPerConversation: Math.min(
+                1_000_000,
+                Math.max(0, Math.floor(body.guardMaxTurnPerConversation)),
+              ),
+            }
+          : {}),
+        ...(typeof body.guardBlockOffTopic === 'boolean'
+          ? { guardBlockOffTopic: body.guardBlockOffTopic }
+          : {}),
       },
     });
-    return this.settingView(updated);
+    // 防中转状态有 15 秒缓存：保存后显式失效，开关立刻生效
+    this.guard.invalidate(user.userId);
+    return {
+      ...this.settingView(updated),
+      guardForced: await this.guard.platformForced(),
+    };
   }
 
   // ---------------------------------------------------------------- 站点
@@ -970,14 +1070,7 @@ export class ServiceDeskService {
       if (!pureAi) {
         await this.assignIfPossible(channel.ownerUserId, conversation.id);
       }
-      if (this.pointsChargeSafely) {
-        await this.pointsChargeSafely(
-          channel.ownerUserId,
-          'ai_customer',
-          1,
-          String(conversation.id),
-        ).catch(() => undefined);
-      }
+      // 计费已改到「实际调用模型」处按轮扣（幂等键＝消息 id），建会话不再扣一次
     } else if (Object.keys(eventExtras).length) {
       // 自定义渠道的会话级额外字段随每条入站消息刷新，出站模板据此带回
       conversation = await this.prisma.serviceDeskConversation.update({
@@ -1551,7 +1644,9 @@ export class ServiceDeskService {
               ? '系统'
               : names.get(row.senderUserId) || row.senderUserId,
       contentType: row.contentType,
-      content: row.content,
+      // 闸5：出站答案带零宽会话指纹；坐席在工作台查看/复制时由服务端剥掉，不给坐席添噪
+      content:
+        row.senderType === 'ai' ? stripFingerprint(row.content) : row.content,
       attachmentUrl: row.attachmentUrl,
       attachmentName: row.attachmentName,
       attachmentSize: row.attachmentSize,
@@ -2366,6 +2461,9 @@ export class ServiceDeskService {
       'text',
       undefined,
       targetOverride,
+      // 客服用途：受限取目标（短答上限、禁工具），站主通用渠道 Key 不外露
+      true,
+      'service-desk',
     );
     return { setting, target };
   }
@@ -2385,12 +2483,65 @@ export class ServiceDeskService {
       .join('\n\n');
   }
 
+  /**
+   * 模型调用点：防中转的五道闸都收在这里，坐席侧试用与访客侧共用，不给任何一侧留旁路。
+   * 顺序：闸3 预算预检 → 闸4 入站规则 → 出模型 → 计数 → 闸4 出站兜底 → 闸5 指纹。
+   */
   private async callModel(
     ownerUserId: string,
     system: string,
     history: ChatMessage[],
     override?: { channelId?: number; model?: string },
+    scope?: {
+      siteId: number;
+      visitorId: number;
+      conversationId: number;
+      /** 扣费幂等键：触发本次调用的消息 id（同一消息重放不重复扣） */
+      chargeRef?: string;
+    },
   ) {
+    const guardState = await this.guard.state(ownerUserId);
+    const lastUser = [...history]
+      .reverse()
+      .find((item) => item.role === 'user');
+    const inbound = text(lastUser?.content);
+    if (guardState.enabled && scope) {
+      // 闸3：预算预检，超限即不出模型
+      const budget = await this.guard.checkBudget(
+        ownerUserId,
+        guardState,
+        scope,
+      );
+      if (!budget.ok) {
+        await this.guard.recordHit({
+          ownerUserId,
+          siteId: scope.siteId,
+          visitorId: scope.visitorId,
+          conversationId: scope.conversationId,
+          category: budget.category,
+          detail: budget.detail,
+        });
+        await this.guard.consume(ownerUserId, scope, { blockedHits: 1 });
+        throw guardError(budget.category);
+      }
+    }
+    if (guardState.enabled && guardState.blockOffTopic && inbound) {
+      // 闸4 入站：域外请求不调模型、不扣积分（坐席侧试用同一闸，无旁路）
+      const rule = this.guard.classifyInbound(inbound, MAX_MESSAGE);
+      if (rule.block) {
+        await this.guard.recordHit({
+          ownerUserId,
+          siteId: scope?.siteId || 0,
+          visitorId: scope?.visitorId || 0,
+          conversationId: scope?.conversationId || 0,
+          category: 'OFF_TOPIC',
+          detail: rule.reason,
+        });
+        if (scope)
+          await this.guard.consume(ownerUserId, scope, { blockedHits: 1 });
+        return GUARD_BLOCK_TEXT;
+      }
+    }
     const { setting, target } = await this.ownerTarget(ownerUserId, override);
     const reply = await geoChatMulti({
       baseUrl: target.baseUrl,
@@ -2401,7 +2552,10 @@ export class ServiceDeskService {
         target.model ||
         '',
       messages: [{ role: 'system', content: system }, ...history],
-      maxTokens: 800,
+      // 闸5：防中转开启时输出压到短回答上限（客服口径本身也是短答），抬高套壳产物成本
+      maxTokens: guardState.enabled
+        ? Math.min(800, target.maxTokens || guardState.shortAnswerTokens)
+        : 800,
       timeoutMs: 60000,
       userId: ownerUserId,
       purpose: 'chat',
@@ -2412,6 +2566,41 @@ export class ServiceDeskService {
       operation: 'ai-reply',
       model: target.model || '',
     });
+    // 闸4 出站兜底：答案里出现代码围栏/连续代码行 → 换成引导话术并记 OUTBOUND_CODE，
+    // 且不扣积分（给出的是固定话术，不是模型产物）。
+    if (guardState.enabled) {
+      const outbound = this.guard.classifyOutbound(reply.reply);
+      if (outbound.block) {
+        await this.guard.recordHit({
+          ownerUserId,
+          siteId: scope?.siteId || 0,
+          visitorId: scope?.visitorId || 0,
+          conversationId: scope?.conversationId || 0,
+          category: 'OUTBOUND_CODE',
+          detail: outbound.reason,
+        });
+        if (scope)
+          await this.guard.consume(ownerUserId, scope, { blockedHits: 1 });
+        return GUARD_BLOCK_TEXT;
+      }
+    }
+    // 计费口径：按实际调用模型扣 1 分（幂等键＝触发这次调用的消息 id），
+    // 被拦与超限都在上面提前返回、不扣；坐席侧手动动作（suggest 等）不扣。
+    if (scope) {
+      await this.guard.consume(ownerUserId, scope, {
+        aiTurns: 1,
+        tokensIn: reply.promptTokens || 0,
+        tokensOut: reply.completionTokens || 0,
+      });
+      if (this.pointsChargeSafely && scope.chargeRef) {
+        await this.pointsChargeSafely(
+          ownerUserId,
+          'ai_customer',
+          1,
+          scope.chargeRef,
+        ).catch(() => undefined);
+      }
+    }
     return reply.reply;
   }
 
@@ -2864,6 +3053,7 @@ export class ServiceDeskService {
       runtime.persona,
       agent.name,
     );
+    // 业务域引用（含健康小程序 AI 医护）与访客通道共用同一闸：无站点/会话上下文，只做域外与出站兜底
     const reply = await this.callModel(
       input.ownerUserId,
       system,
@@ -2995,8 +3185,43 @@ export class ServiceDeskService {
     );
     let reply = '';
     try {
-      reply = await this.callModel(ownerUserId, system, history, runtime.model);
+      reply = await this.callModel(
+        ownerUserId,
+        system,
+        history,
+        runtime.model,
+        {
+          siteId: row.siteId,
+          visitorId: row.visitorId,
+          conversationId,
+          chargeRef: `msg:${lastVisitor.id}`,
+        },
+      );
     } catch (error) {
+      // 防中转拦截：不报错、不断线，用引导话术回落，真人坐席仍可继续接待
+      if (
+        error instanceof BusinessException &&
+        (error.errorCode === ErrorCode.FORBIDDEN ||
+          error.errorCode === ErrorCode.RATE_LIMITED)
+      ) {
+        if (pureAi) {
+          await this.appendAi(
+            ownerUserId,
+            conversationId,
+            GUARD_BLOCK_TEXT,
+            'ai',
+            channelTarget,
+            label,
+          );
+          return;
+        }
+        await this.handoff(
+          ownerUserId,
+          conversationId,
+          '防中转保护已拦截自动应答',
+        );
+        return;
+      }
       if (pureAi) {
         await this.appendAi(
           ownerUserId,
@@ -3031,10 +3256,12 @@ export class ServiceDeskService {
       return;
     }
     const finalText = reply.trim().slice(0, 2000);
+    // 闸5：出站答案尾部带零宽会话指纹（对外可见内容不变，工作台查看时剥掉）
+    const guarded = (await this.guard.state(ownerUserId)).enabled;
     await this.appendAi(
       ownerUserId,
       conversationId,
-      finalText,
+      guarded ? `${finalText}${fingerprintOf(conversationId)}` : finalText,
       'ai',
       channelTarget,
       label,
@@ -3247,6 +3474,88 @@ export class ServiceDeskService {
     );
   }
 
+  // ---------------------------------------------------------------- 防中转面板
+
+  /** 公开通道的来源判定：Origin 命中站点白名单才回显跨域头。 */
+  async publicOriginAllowed(siteKey: string, origin: string) {
+    if (!siteKey || !origin) return false;
+    const site = await this.prisma.serviceDeskSite.findUnique({
+      where: { siteKey: text(siteKey) },
+      select: { allowedOrigins: true, enabled: true },
+    });
+    if (!site || !site.enabled) return false;
+    const allowed = asStringArray(site.allowedOrigins)
+      .map(originOf)
+      .filter(Boolean);
+    return allowed.includes(originOf(origin));
+  }
+
+  /** STRICT 档取票：只给白名单来源、非脚本 UA 的请求签发一次性票据。 */
+  async issueGuardTicket(
+    siteKey: string,
+    origin: string,
+    userAgent: string,
+    ip: string,
+  ) {
+    const site = await this.prisma.serviceDeskSite.findUnique({
+      where: { siteKey: text(siteKey) },
+    });
+    if (!site || !site.enabled) {
+      throw new BusinessException(
+        ErrorCode.NOT_FOUND,
+        '客服站点不存在或已停用',
+      );
+    }
+    const allowed = asStringArray(site.allowedOrigins);
+    const entry = this.guard.checkEntry(allowed, { origin, userAgent, ip });
+    if (!entry.ok) {
+      await this.guard.recordHit({
+        ownerUserId: site.ownerUserId,
+        siteId: site.id,
+        category: entry.category,
+        detail: entry.detail,
+      });
+      throw guardError(entry.category);
+    }
+    return this.guard.ticket.issue(site.siteKey, ipRangeOf(ip));
+  }
+
+  /** 防中转面板：命中记录 + 消耗统计（只读）。 */
+  async guardOverview(user: CurrentUser, days = 7) {
+    const [usage, hits] = await Promise.all([
+      this.guard.usageStats(user.userId, Math.min(90, Math.max(1, days))),
+      this.guard.recentHits(user.userId, 50),
+    ]);
+    return { usage, hits };
+  }
+
+  /** 一键停用访客通道（超限后的兜底处置，不自动封）。 */
+  async guardDisableChannel(user: CurrentUser) {
+    return this.guard.disableVisitorChannel(user.userId);
+  }
+
+  /** 平台管理端：读取/保存「统一强制开启」位（置强制时租户开关只读）。 */
+  async guardPlatform(user: CurrentUser) {
+    if (!user.isAdmin()) {
+      throw new BusinessException(
+        ErrorCode.FORBIDDEN,
+        '只有平台管理员可以设置',
+      );
+    }
+    return { forced: await this.guard.platformForced() };
+  }
+
+  async saveGuardPlatform(user: CurrentUser, body: Record<string, unknown>) {
+    if (!user.isAdmin()) {
+      throw new BusinessException(
+        ErrorCode.FORBIDDEN,
+        '只有平台管理员可以设置',
+      );
+    }
+    const forced = await this.guard.setPlatformForced(body.forced === true);
+    return { forced };
+  }
+
   // ---------------------------------------------------------------- 访客公开通道
 
   async openSession(input: {
@@ -3257,6 +3566,11 @@ export class ServiceDeskService {
     sourceUrl?: string;
     userAgent?: string;
     origin?: string;
+    referer?: string;
+    secFetchSite?: string;
+    secFetchMode?: string;
+    ip?: string;
+    ticket?: string;
   }) {
     const site = await this.prisma.serviceDeskSite.findUnique({
       where: { siteKey: input.siteKey },
@@ -3267,15 +3581,45 @@ export class ServiceDeskService {
         '客服站点不存在或已停用',
       );
     }
+    const setting = await this.ensureSetting(site.ownerUserId);
+    const guardState = await this.guard.state(site.ownerUserId);
     const allowed = asStringArray(site.allowedOrigins);
-    if (allowed.length && input.origin) {
-      const okOrigin = allowed.some((item) => {
-        try {
-          return new URL(item).origin === new URL(input.origin || '').origin;
-        } catch {
-          return item === input.origin;
-        }
-      });
+    const access: GuardAccess = {
+      origin: input.origin,
+      referer: input.referer,
+      secFetchSite: input.secFetchSite,
+      secFetchMode: input.secFetchMode,
+      userAgent: input.userAgent,
+      ip: input.ip,
+      ticket: input.ticket,
+    };
+    if (guardState.enabled) {
+      // 闸1：防中转开启时 Origin 必填且必须命中白名单（白名单为空不再放行）
+      const entry = this.guard.checkEntry(allowed, access);
+      if (!entry.ok) {
+        await this.guard.recordHit({
+          ownerUserId: site.ownerUserId,
+          siteId: site.id,
+          category: entry.category,
+          detail: entry.detail,
+        });
+        throw guardError(entry.category);
+      }
+      // 闸2：STRICT 档强制一次性票据
+      const ticket = this.guard.checkTicket(guardState, site.siteKey, access);
+      if (!ticket.ok) {
+        await this.guard.recordHit({
+          ownerUserId: site.ownerUserId,
+          siteId: site.id,
+          category: ticket.category,
+          detail: ticket.detail,
+        });
+        throw guardError(ticket.category);
+      }
+    } else if (allowed.length && input.origin) {
+      const okOrigin = allowed.some(
+        (item) => originOf(item) === originOf(input.origin || ''),
+      );
       if (!okOrigin) {
         throw new BusinessException(
           ErrorCode.FORBIDDEN,
@@ -3283,12 +3627,45 @@ export class ServiceDeskService {
         );
       }
     }
-    const setting = await this.ensureSetting(site.ownerUserId);
-    const plainToken = input.token || newToken();
+    // 防中转开启时只接受服务端签发给同一绑定的令牌：客户端自带 token 一律作废，重建访客
+    const incomingToken =
+      input.token && (!guardState.enabled || guardTokenUsable(input.token))
+        ? input.token
+        : '';
+    let visitor = incomingToken
+      ? await this.prisma.serviceDeskVisitor.findUnique({
+          where: { tokenHash: hashToken(incomingToken) },
+        })
+      : null;
+    if (
+      visitor &&
+      guardState.enabled &&
+      !this.guard.bindingMatches(visitor, site.id, {
+        siteId: site.id,
+        origin: input.origin || '',
+        ua: input.userAgent || '',
+        ip: input.ip || '',
+      })
+    ) {
+      await this.guard.recordHit({
+        ownerUserId: site.ownerUserId,
+        siteId: site.id,
+        visitorId: visitor.id,
+        category: 'TOKEN_BINDING',
+        detail: 'origin/ua/ip mismatch',
+      });
+      // 绑定不符：当作身份失效，下面按新访客处理
+      visitor = null;
+    }
+    const plainToken = visitor ? incomingToken : newToken();
+    // 防中转开启时，新建访客的 token 由服务端生成；后续续用只认同一绑定的令牌
     const tokenHash = hashToken(plainToken);
-    let visitor = await this.prisma.serviceDeskVisitor.findUnique({
-      where: { tokenHash },
-    });
+    const binding = {
+      boundOrigin: originOf(input.origin || ''),
+      boundUaHash: uaFingerprint(input.userAgent || ''),
+      boundIpRange: ipRangeOf(input.ip || ''),
+      tokenExpiresAt: new Date(Date.now() + 24 * 3600_000),
+    };
     if (!visitor) {
       if (setting.requireContact && !text(input.contact)) {
         throw new BusinessException(ErrorCode.BAD_REQUEST, '请先填写联系方式');
@@ -3301,6 +3678,7 @@ export class ServiceDeskService {
           nickname: text(input.nickname).slice(0, 60),
           contact: text(input.contact).slice(0, 120),
           userAgent: text(input.userAgent).slice(0, 255),
+          ...binding,
         },
       });
     } else {
@@ -3308,6 +3686,7 @@ export class ServiceDeskService {
         where: { id: visitor.id },
         data: {
           lastSeenAt: new Date(),
+          ...binding,
           ...(text(input.nickname)
             ? { nickname: text(input.nickname).slice(0, 60) }
             : {}),
@@ -3316,6 +3695,22 @@ export class ServiceDeskService {
             : {}),
         },
       });
+    }
+    // 令牌农场特征：同一 IP 段大量新建令牌 → 只记命中告警，不自动封
+    if (guardState.enabled) {
+      const distinct = this.guard.noteToken(
+        ipRangeOf(input.ip || ''),
+        tokenHash,
+      );
+      if (distinct > 20) {
+        await this.guard.recordHit({
+          ownerUserId: site.ownerUserId,
+          siteId: site.id,
+          visitorId: visitor.id,
+          category: 'TOKEN_BINDING',
+          detail: `token-farm:${distinct}/hour`,
+        });
+      }
     }
     let conversation = await this.prisma.serviceDeskConversation.findFirst({
       where: {
@@ -3352,14 +3747,7 @@ export class ServiceDeskService {
       if (!pureAi) {
         await this.assignIfPossible(site.ownerUserId, conversation.id);
       }
-      if (this.pointsChargeSafely) {
-        await this.pointsChargeSafely(
-          site.ownerUserId,
-          'ai_customer',
-          1,
-          String(conversation.id),
-        ).catch(() => undefined);
-      }
+      // 计费已改到「实际调用模型」处按轮扣（幂等键＝消息 id），建会话不再扣一次
     }
     const messages = await this.prisma.serviceDeskMessage.findMany({
       where: { conversationId: conversation.id },
@@ -3504,12 +3892,41 @@ export class ServiceDeskService {
     });
   }
 
-  private async visitorConversation(token: string, conversationId: number) {
+  private async visitorConversation(
+    token: string,
+    conversationId: number,
+    access?: { origin?: string; userAgent?: string; ip?: string },
+  ) {
     const visitor = await this.prisma.serviceDeskVisitor.findUnique({
       where: { tokenHash: hashToken(token) },
     });
     if (!visitor)
       throw new BusinessException(ErrorCode.UNAUTHORIZED, '访客身份已失效');
+    // 防中转：令牌绑定来源，跨域/换 UA/换网段复用一律按身份失效处理
+    const guardState = await this.guard.state(visitor.ownerUserId);
+    if (
+      guardState.enabled &&
+      access &&
+      !this.guard.bindingMatches(visitor, visitor.siteId, {
+        siteId: visitor.siteId,
+        origin: access.origin || '',
+        ua: access.userAgent || '',
+        ip: access.ip || '',
+      })
+    ) {
+      await this.guard.recordHit({
+        ownerUserId: visitor.ownerUserId,
+        siteId: visitor.siteId,
+        visitorId: visitor.id,
+        conversationId,
+        category: 'TOKEN_BINDING',
+        detail: 'conversation access mismatch',
+      });
+      throw new BusinessException(
+        ErrorCode.UNAUTHORIZED,
+        '访客身份已失效，请重新发起咨询',
+      );
+    }
     const conversation = await this.prisma.serviceDeskConversation.findFirst({
       where: { id: conversationId, visitorId: visitor.id },
     });
@@ -3539,10 +3956,12 @@ export class ServiceDeskService {
     token: string,
     conversationId: number,
     body: Record<string, unknown>,
+    access?: { origin?: string; userAgent?: string; ip?: string },
   ) {
     const { visitor, conversation } = await this.visitorConversation(
       token,
       conversationId,
+      access,
     );
     if (conversation.status === 'closed') {
       throw new BusinessException(
@@ -3640,10 +4059,15 @@ export class ServiceDeskService {
     return visitor;
   }
 
-  async visitorConversationOf(token: string, conversationId: number) {
+  async visitorConversationOf(
+    token: string,
+    conversationId: number,
+    access?: { origin?: string; userAgent?: string; ip?: string },
+  ) {
     const { conversation } = await this.visitorConversation(
       token,
       conversationId,
+      access,
     );
     return conversation;
   }

@@ -12,21 +12,35 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 // Type-only: pulls the settings slot map (settings.section, settings.onboarding).
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
+import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 // Type-only: declares the account page's top slot this plugin contributes to.
 import type {} from '@deepseek-ai/dsh-client-ui-settings-account/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import { strOf } from '../narrow.js'
 import { EnvPanel } from './env-panel.js'
+import { PhoneBindingCard } from './phone-binding.js'
+import { TaskBoardCard, TaskBoardPanel } from './task-board.js'
 import { ApiLinkCard } from './card.js'
 import { AppSettings, createAppCardsSource } from './app-settings.js'
-import { DirectoriesCard } from './directories.js'
 import { BrandMark, BrandName, createLinkBrandSource } from './brand.js'
 import { createMessageCenterSource } from './message-center-source.js'
 import { LinkAccountRow } from './account-row.js'
 import { en, NS, zh } from './locales.js'
 import { Welcome } from './welcome.js'
+import { openSendToPhoneDialog } from './send-to-phone-dialog.js'
 
-export const inject = ['slots', 'locale']
+export const inject = ['slots', 'locale', 'uiWorkspace']
+
+/** 客户端命令面只用到 register；结构类型避免把基础设施包变成运行时依赖。 */
+type CommandUiLike = {
+  register: (contribution: {
+    name: string
+    label: () => string
+    description: () => string
+    available: () => boolean
+    ui: { kind: 'action'; run: () => void }
+  }) => () => void
+}
 
 /** 链路接口（/api/platform/link/*）返回的 JSON 对象；面板只读它用到的字段，其余原样透传。 */
 type LinkRecord = Record<string, unknown>
@@ -90,12 +104,14 @@ function Panel(): ReturnType<typeof h> {
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState('')
   const [message, setMessage] = useState('')
+  const [missing, setMissing] = useState<Record<string, string>>({})
 
   const load = async (): Promise<void> => {
     try {
       const data = await api('status')
       setStatus(data)
-      if (!baseUrl) setBaseUrl(strOf(data.baseUrl))
+      // 回填只在用户还没输入时生效：这里读到的是挂载时的旧 state，直接判断会把刚敲的地址清空。
+      setBaseUrl(previous => previous || strOf(data.baseUrl))
     } catch (error: unknown) {
       setMessage(failureOf(error))
     }
@@ -114,14 +130,16 @@ function Panel(): ReturnType<typeof h> {
     try {
       const data = await api(action, payload)
       setMessage(ok(data))
+      setMissing({})
       if (action === 'login') setPassword('')
       if (action === 'logout') { setUsername(''); setPassword(''); setCode('') }
-      await load()
-      window.dispatchEvent(new Event('awbotdsh-link-changed'))
     } catch (error: unknown) {
       setMessage(failureOf(error))
     } finally {
       setBusy('')
+      // 失败也可能改了状态（401 清档案、登录半成功），一律重读并广播，界面身份不滞留。
+      await load()
+      window.dispatchEvent(new Event('awbotdsh-link-changed'))
     }
   }
 
@@ -142,8 +160,49 @@ function Panel(): ReturnType<typeof h> {
   }
   const muted = { fontSize: 12, color: 'var(--dsw-alias-label-tertiary,#6b7280)' }
   const danger = { ...button, color: 'var(--dsw-alias-state-error-primary,#b91c1c)' }
-  const codeValid = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code)
-  const canSubmit = Boolean(baseUrl) && (method === 'account' ? Boolean(username.trim()) && Boolean(password) : codeValid)
+  const errorText = { fontSize: 12, color: 'var(--dsw-alias-state-error-primary,#b91c1c)', paddingLeft: 64 }
+  const codeValid = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code.trim())
+  /** 必填项的缺项原因：按字段给出，点提交时才落屏。 */
+  const validate = (): Record<string, string> => {
+    const reasons: Record<string, string> = {}
+    const address = baseUrl.trim()
+    if (!address) reasons.baseUrl = '请填写平台地址'
+    else if (!/^https?:\/\//i.test(address)) reasons.baseUrl = '平台地址要以 http:// 或 https:// 开头'
+    if (method === 'account') {
+      if (!username.trim()) reasons.username = '请填写平台账号'
+      if (!password) reasons.password = '请填写平台密码'
+    } else if (!codeValid) {
+      reasons.code = '请填写平台生成的绑定码（形如 XXXX-XXXX）'
+    }
+    return reasons
+  }
+  const submit = (): void => {
+    if (busy) return
+    const reasons = validate()
+    setMissing(reasons)
+    if (Object.keys(reasons).length) {
+      setMessage('还有必填项没填完：' + Object.values(reasons).join('；'))
+      return
+    }
+    void (method === 'account'
+      ? run('login', { baseUrl, username, password }, data => '已登录：' + labelOf(data))
+      : run('claim', { baseUrl, code }, data => '已绑定：' + labelOf(data)))
+  }
+  /** 清掉一个字段的缺项提示，其余字段的提示保持可见。 */
+  const clearMissing = (key: string): void => {
+    setMissing(prev => Object.fromEntries(Object.entries(prev).filter(([name]) => name !== key)))
+  }
+  const edit = (key: string, apply: (value: string) => void) => (event: ChangeEvent<HTMLInputElement>): void => {
+    apply(event.target.value)
+    if (missing[key] !== undefined) clearMissing(key)
+  }
+  const required = (text: string) => h('span', { style: label }, text,
+    h('span', { style: { color: 'var(--dsw-alias-state-error-primary,#b91c1c)', marginLeft: 2 } }, '*'))
+  const column = { display: 'flex', flexDirection: 'column' as const, gap: 8 }
+  /** 一行必填字段：标签带星号，缺项时紧跟一条红色说明。 */
+  const field = (text: string, key: string, control: ReturnType<typeof h>) => h('div', null,
+    h('div', { style: row }, required(text), control),
+    missing[key] ? h('div', { style: errorText }, missing[key]) : null)
   const servers = status !== null && isList(status.servers) ? status.servers : []
   const currentBase = strOf(status?.baseUrl)
   const currentName = strOf(status?.username)
@@ -158,72 +217,69 @@ function Panel(): ReturnType<typeof h> {
     style: value === method
       ? { ...button, background: 'var(--dsw-alias-button-primary-fill,#111827)', color: 'var(--dsw-alias-label-primary-inverted,#fff)', borderColor: 'transparent' }
       : button,
-    onClick: () => { setMethod(value); setMessage('') },
+    onClick: () => { setMethod(value); setMessage(''); setMissing({}) },
   }, text)
 
   return h(
     'div',
-    {
-      style: {
-        display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 680, padding: 16, borderRadius: 12,
-        border: '1px solid var(--dsw-alias-border-l2,#e5e7eb)', background: 'var(--dsw-alias-bg-layer-2,#fff)',
+    { style: { display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 680 } },
+    h(
+      'div',
+      {
+        style: {
+          display: 'flex', flexDirection: 'column', gap: 10, padding: 16, borderRadius: 12,
+          border: '1px solid var(--dsw-alias-border-l2,#e5e7eb)', background: 'var(--dsw-alias-bg-layer-2,#fff)',
+        },
       },
-    },
     h('div', { style: row },
       h('strong', { style: { fontSize: 16 } }, '设备绑定'),
-      h('span', { style: muted }, '先填平台地址，再用账号密码登录或使用平台配对码绑定')),
+      h('span', { style: muted }, '先填平台地址，再用账号密码登录或使用平台配对码绑定；带 * 的是必填项')),
     h('div', { style: row }, tab('account', '账号密码登录'), tab('code', '绑定码登录')),
-    h('div', { style: row },
-      h('span', { style: label }, '平台地址'),
-      h('input', {
-        style: input,
-        value: baseUrl,
-        placeholder: 'https://your-platform.example.com',
-        onChange: (event: ChangeEvent<HTMLInputElement>) => { setBaseUrl(event.target.value) },
-      })),
+    field('平台地址', 'baseUrl', h('input', {
+      style: input,
+      value: baseUrl,
+      placeholder: 'https://your-platform.example.com',
+      'aria-invalid': missing.baseUrl !== undefined,
+      onChange: edit('baseUrl', setBaseUrl),
+    })),
     method === 'account'
-      ? h('div', null,
-        h('div', { style: row },
-          h('span', { style: label }, '账号'),
-          h('input', {
-            style: input,
-            value: username,
-            autoComplete: 'username',
-            placeholder: '平台账号或邮箱',
-            onChange: (event: ChangeEvent<HTMLInputElement>) => { setUsername(event.target.value) },
-          })),
-        h('div', { style: { ...row, marginTop: 8 } },
-          h('span', { style: label }, '密码'),
-          h('input', {
-            style: input, type: 'password', value: password, autoComplete: 'current-password', placeholder: '平台密码',
-            onChange: (event: ChangeEvent<HTMLInputElement>) => { setPassword(event.target.value) },
-            onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
-              if (event.key !== 'Enter' || !canSubmit || busy) return
-              void run('login', { baseUrl, username, password }, data => '已登录：' + labelOf(data))
-            },
-          })),
-        h('div', { style: { ...muted, marginTop: 6 } }, '账号密码只用于换平台会话一次，不在本机保存。'),
+      ? h('div', { style: column },
+        field('账号', 'username', h('input', {
+          style: input,
+          value: username,
+          autoComplete: 'username',
+          placeholder: '平台账号或邮箱',
+          'aria-invalid': missing.username !== undefined,
+          onChange: edit('username', setUsername),
+        })),
+        field('密码', 'password', h('input', {
+          style: input, type: 'password', value: password, autoComplete: 'current-password', placeholder: '平台密码',
+          'aria-invalid': missing.password !== undefined,
+          onChange: edit('password', setPassword),
+          onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
+            if (event.key === 'Enter') submit()
+          },
+        })),
+        h('div', { style: muted }, '账号密码只用于换平台会话一次，不在本机保存。'),
       )
-      : h('div', null,
-        h('div', { style: row },
-          h('span', { style: label }, '绑定码'),
-          h('input', {
-            style: input, value: code, maxLength: 9, autoComplete: 'one-time-code',
-            placeholder: 'XXXX-XXXX（平台「Agent-Bot → AWBotDSH 主机」生成）',
-            onChange: (event: ChangeEvent<HTMLInputElement>) => {
-              setCode(event.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, ''))
-            },
-          })),
-        h('div', { style: { ...muted, marginTop: 6 } },
+      : h('div', { style: column },
+        field('绑定码', 'code', h('input', {
+          style: input, value: code, maxLength: 9, autoComplete: 'one-time-code',
+          placeholder: 'XXXX-XXXX（平台「Agent-Bot → AWBotDSH 主机」生成）',
+          'aria-invalid': missing.code !== undefined,
+          onChange: edit('code', (value) => { setCode(value.toUpperCase().replace(/[^A-Z0-9-]/g, '')) }),
+          onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
+            if (event.key === 'Enter') submit()
+          },
+        })),
+        h('div', { style: muted },
           '绑定码由平台生成：Agent-Bot → AWBotDSH 主机 → 生成配对码。主机名由客户端自报，不需要在平台填写。'),
       ),
     h('div', { style: row },
       h('button', {
         style: primary,
-        disabled: !!busy || !canSubmit,
-        onClick: () => void (method === 'account'
-          ? run('login', { baseUrl, username, password }, data => '已登录：' + labelOf(data))
-          : run('claim', { baseUrl, code }, data => '已绑定：' + labelOf(data))),
+        disabled: !!busy,
+        onClick: submit,
       }, busy === 'login' ? '登录中…' : busy === 'claim' ? '绑定中…' : method === 'account' ? '登录' : '绑定')),
     h('div', { style: { fontSize: 12, color: message.includes('成功') || message.startsWith('已') ? 'var(--dsw-alias-state-success-primary,#047857)' : 'var(--dsw-alias-state-error-primary,#b91c1c)' } }, message || ''),
     servers.length
@@ -251,10 +307,23 @@ function Panel(): ReturnType<typeof h> {
           : '尚未绑定'),
       signedIn
         ? h('button', { style: danger, disabled: !!busy, onClick: signOut }, busy === 'logout' ? '退出中…' : '退出登录')
-        : null))
+        : null)),
+    // 账户页下方：手机与主机（B↔C），与上面的平台↔主机（R_AB）各自独立成卡。
+    h(PhoneBindingCard))
 }
 
 export function apply(ctx: Context): void {
+  // “+” → 指令：客户端命令可以精确显示中文标签；host 命令名只允许小写 ASCII。
+  ctx.inject(['commandUi'], (scope: Context) => {
+    const command = scope.get('commandUi') as CommandUiLike
+    scope.effect(() => command.register({
+      name: 'send-to-phone',
+      label: () => '向手机发指令',
+      description: () => '把内容发给已配对的手机执行',
+      available: () => true,
+      ui: { kind: 'action', run: () => { openSendToPhoneDialog() } },
+    }))
+  })
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'awbotdsh-api-link: dictionaries')
   const t = ctx.locale.bind(NS)
   const brand = createLinkBrandSource()
@@ -264,7 +333,7 @@ export function apply(ctx: Context): void {
     ctx.slots.register({ name: 'sidebar.brand.mark', priority: 1, inject: brandInject }, BrandMark))
   ctx.slots.inject('sidebar.brand.name', () =>
     ctx.slots.register({ name: 'sidebar.brand.name', priority: 1, inject: brandInject }, BrandName))
-  // 应用设置：所有应用与通用设置的小卡片都从这里进入；卡片内容由各插件注册。
+  // 应用设置：所有应用与基础设置的小卡片都从这里进入；卡片内容由各插件注册。
   const appCards = createAppCardsSource(ctx)
   ctx.slots.inject('settings.section', () =>
     ctx.slots.register({
@@ -286,13 +355,33 @@ export function apply(ctx: Context): void {
       name: 'settings.app.general', id: 'awbotdsh-api-link', order: 1, label: () => t('nav.api'), locale: NS,
     }, ApiLinkCard),
   )
-  // 目录设置：各工具的存储目录在一张卡里总览与修改；具体行由各工具注册。
+  // 手机与主机：B↔C 的独立卡片（配对、平台手机台账、手机绑定票据确认），由账户页设备绑定下方渲染。
+  // 新建任务交给 Agent：跳转新会话并预填指令，任务经 awbotdsh_mytask 工具落进同一张表。
+  const startTaskDraft = (): void => {
+    ctx.uiWorkspace.startSession(undefined, {
+      prompt: '我想在「我的任务」里新增一条任务。请根据我的说明整理任务标题与要点，用 awbotdsh_mytask 工具（action=create）创建；信息不够就先问我。',
+      whenDraftExists: 'append',
+    })
+  }
   ctx.slots.inject('settings.app.application', () =>
     ctx.slots.register({
-      name: 'settings.app.application', id: 'awbotdsh-directories', order: 9, label: () => t('directories.card'), locale: NS,
-      children: { 'settings.app.directories': { kind: 'list', scope: 'root' } },
-    }, DirectoriesCard),
+      name: 'settings.app.application', id: 'awbotdsh-tasks', order: 5, label: '我的任务', locale: NS,
+      inject: () => ({ onNewTask: startTaskDraft }),
+    }, TaskBoardCard),
   )
+  // 侧栏面板：「我的任务」排在「自动化任务」（order 10）之上——它是这个人的任务，位置要在系统调度入口前面。
+  const TasksPanelIcon = ({ size = 18 }: { size?: number }) => h(
+    'svg',
+    { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, 'aria-hidden': true },
+    h('path', { d: 'M4 6h10M4 12h10M4 18h7M17 15.5l2 2 3.2-3.6' }),
+  )
+  ctx.slots.inject('main', () => ctx.slots.register({
+    name: 'main', key: 'awbotdsh-tasks', locale: NS,
+    inject: () => ({ onNewTask: startTaskDraft }),
+  }, TaskBoardPanel))
+  ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+    name: 'sidebar.panellist', id: 'awbotdsh-tasks', order: 9, label: '我的任务',
+  }, TasksPanelIcon))
   ctx.slots.inject('settings.onboarding', () =>
     ctx.slots.register({ name: 'settings.onboarding', id: 'awbotdsh-api-link-welcome', order: -200 },
       (props: PropsRuntime<'settings.onboarding'>) => h(Welcome, { ...props, t })),
@@ -308,6 +397,8 @@ export function apply(ctx: Context): void {
     ctx.slots.register({ name: 'settings.section.icon', id: 'awbotdsh-api-link-env' },
       ({ size }: PropsRuntime<'settings.section.icon'>) => h(IconSettingsOutlineRegular, { size })),
   )
+  // 数字资产面板已迁至智慧工作（awbotdsh-intelligent-work）；设置（本地根目录、云端来源、P2P 开通）统一在面板的「设置」页签，
+  // api-link 只保留后端接口与共享配置，不再在基础设置里另开入口。
   // 左下角账户行：显示设备绑定的平台账户（登录后为用户名），右侧固定小铃铛与提建议灯泡。
   // 以 priority -1 覆盖内核账号菜单（single 槽位最低 priority 渲染）。
   const messages = createMessageCenterSource()

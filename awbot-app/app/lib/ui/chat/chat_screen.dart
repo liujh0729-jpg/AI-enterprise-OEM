@@ -59,6 +59,7 @@ import '../../state/voice_model_state.dart';
 import '../../state/voice_settings.dart';
 import '../../state/workspaces_state.dart' show selectedWorkspaceProvider, workspaceTitle;
 import '../../usage/usage_stats.dart';
+import '../common/app_dialog.dart';
 import '../common/app_sheet.dart';
 import '../common/brief_notice.dart';
 import '../common/fluid_bits.dart';
@@ -71,8 +72,11 @@ import '../features/session_export_page.dart';
 import '../onboarding/local_install.dart';
 import '../pets/pet_perch.dart';
 import '../pets/pet_stage.dart';
+import '../../plugins/native/native_model.dart' show NativePanel;
+import '../../plugins/native/native_state.dart' show nativePanelsProvider;
 import '../plugins/native/composer_strip.dart' show ComposerStripSlot;
 import '../plugins/native/native_composer_bar.dart';
+import '../plugins/native/native_panel.dart' show openNativePanel;
 import '../plugins/native/native_taps.dart' show NativeComposerHost, NativeComposerScope, runNativeAction;
 import '../plugins/seats/plugin_overlay_layer.dart';
 import '../safe_mode/engine_failure_card.dart';
@@ -1066,6 +1070,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         if (ownsDraft() && mounted) await _startCall(ownsDraft);
         return;
       }
+      if (choice is SendToHostChoice) {
+        if (ownsDraft() && mounted) await showSendToHostSheet(context);
+        return;
+      }
       if (choice is GenerateChoice) {
         if (ownsDraft()) _enterGenerate();
         return;
@@ -1521,11 +1529,46 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   }
 
   void _onSuggestion(ChatSuggestion suggestion) {
+    final panelId = suggestion.panelId;
+    if (panelId != null) {
+      NativePanel? panel = ref.read(nativePanelsProvider).where((p) => p.id == panelId).firstOrNull;
+      if (panel != null) {
+        unawaited(openNativePanel(context, panel, sessionId: ref.read(currentSessionProvider)));
+      } else {
+        // The engine (and with it the plugin list) may still be starting:
+        // show a spinner and open the panel as soon as it shows up.
+        unawaited(_openPanelWhenReady(panelId));
+      }
+      return;
+    }
     _input.value = TextEditingValue(
       text: suggestion.prompt,
       selection: TextSelection.collapsed(offset: suggestion.prompt.length),
     );
     _focus.requestFocus();
+  }
+
+  Future<void> _openPanelWhenReady(String panelId) async {
+    var closed = false;
+    final loading = showAppDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const _PanelLoading(),
+    );
+    unawaited(loading.whenComplete(() => closed = true));
+    NativePanel? panel;
+    for (var i = 0; i < 60 && !closed; i++) {
+      panel = ref.read(nativePanelsProvider).where((p) => p.id == panelId).firstOrNull;
+      if (panel != null) break;
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    if (!mounted || closed) return;
+    Navigator.of(context, rootNavigator: true).pop();
+    if (panel != null) {
+      await openNativePanel(context, panel, sessionId: ref.read(currentSessionProvider));
+    } else {
+      _composerToast(appL10n.plugslotsCreativeUnavailable);
+    }
   }
 
   Future<void> _showModelSheet() {
@@ -2640,4 +2683,42 @@ class _ChatScaler extends TextScaler {
 
   @override
   int get hashCode => Object.hash(base, factor);
+}
+
+/// The spinner shown while the plugin list is still loading and the
+/// creative-tools panel is about to open.
+class _PanelLoading extends StatelessWidget {
+  const _PanelLoading();
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 280),
+          child: Material(
+            color: Theme.of(context).colorScheme.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(16),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                  const SizedBox(width: 12),
+                  Flexible(
+                    child: Text(
+                      appL10n.plugslotsCreativeLoading,
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

@@ -13,6 +13,7 @@ import { nativeToolSchema } from './tool-definitions.js';
 import { readFile, writeFile } from 'node:fs/promises';
 
 import { ComfyLauncher, pickWindowsPath } from './launcher.js';
+import { ComfyInstaller } from './installer.js';
 
 export const name = 'dsh-comfyui-web';
 export const inject = ['tools', 'webServer'];
@@ -41,6 +42,17 @@ export async function apply(ctx) {
     }
     runtime.extensionInstallation = await installComfyExtension(config, runtime.frameOrigin);
   } }).init();
+  const installer = runtime.installer = new ComfyInstaller(dirname(runtime.configFile), {
+    // A finished download is an installation the launcher can already see; select it so the
+    // panel's next refresh offers 启动 without another manual pick.
+    onDone: async status => {
+      const detected = await launcher.detect();
+      const prefix = String(status.dir || '').toLowerCase().replace(/[\\/]+$/, '');
+      const target = (detected.targets || []).find(item => item.kind === 'comfyui'
+        && (!prefix || resolve(item.path).toLowerCase().startsWith(prefix)));
+      if (target) await launcher.select(target.path, target.kind).catch(() => undefined);
+    },
+  });
   const ensureController = createJobControllerLoader(ctx);
   const sessions = new Map();
   const stopGuard = runtime.manualStopGuard = new ManualStopGuard(runtime,
@@ -50,6 +62,7 @@ export async function apply(ctx) {
   ctx.effect(() => () => { runtime.taskListeners.delete(captureStops); sessions.clear(); });
   runtime.completionNotificationsAvailable = !!ctx.get?.('jobs');
   const settings = async () => ({ ...runtime.status(), token: runtime.token, protocol: 'MCP', launcher: await launcher.status(),
+    installer: installer.getStatus(),
     mcp: { enabled: runtime.mcpEnabled, endpoint: runtime.frameOrigin + '/mcp',
       clientConfig: { mcpServers: { comfyui: { command: 'node', args: [comfyAssetPath('mcp-stdio.mjs')],
         env: { DSH_HOME: home } } } } } });
@@ -90,6 +103,18 @@ export async function apply(ctx) {
           res.on?.('close', closed);
           try { json(res, 200, await launcher.pick(body.kind, controller.signal)); }
           finally { res.off?.('close', closed); }
+        }
+        else if (body.op === 'installerStart') json(res, 200, await installer.start({ dir: body.dir, url: body.url }));
+        else if (body.op === 'installerCancel') json(res, 200, installer.cancel());
+        else if (body.op === 'installerPick') {
+          const capability = ctx.get?.('directoryPicker')?.capability?.();
+          const controller = new AbortController();
+          const closed = () => { if (!res.writableEnded) controller.abort(); };
+          res.on?.('close', closed);
+          try {
+            const path = capability?.kind === 'native' ? await capability.pick(controller.signal) : await pickWindowsPath('folder', controller.signal);
+            json(res, 200, path ? { path } : { cancelled: true });
+          } finally { res.off?.('close', closed); }
         }
         else if (body.op === 'check') { const stats = await runtime.request('/system_stats'); json(res, 200, { connected: true, system: stats.system }); void ensureMcp(); }
         else if (['galleryList', 'galleryDetails', 'galleryRemove'].includes(body.op)) {

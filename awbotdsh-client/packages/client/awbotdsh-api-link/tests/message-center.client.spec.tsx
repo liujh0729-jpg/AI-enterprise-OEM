@@ -125,6 +125,7 @@ describe('左下角账户行', () => {
     const ctx = new Context()
     const entries: Array<{ options: { name: string; priority?: number; inject?: () => unknown }; component: unknown }> = []
     ctx.provide('locale', new LocaleRuntime(ctx))
+    ctx.provide('uiWorkspace', { startSession: vi.fn() } as never)
     ctx.provide('slots', {
       inject(_name: string, setup: () => unknown) { setup(); return () => {} },
       register(options: { name: string }, component: unknown, injectFn?: () => unknown) {

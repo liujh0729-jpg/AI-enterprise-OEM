@@ -24,12 +24,15 @@ export '../remote/ssh/ssh_transport.dart' show PresentedHostKey;
 export '../remote/relay/relay_backend.dart' show RelayHost, RelayTrust, RelayUser;
 export '../remote/ssh/ssh_host_config.dart';
 
-/// The three kinds of DSH host the app can talk to.
-enum HostKind { local, ssh, relay }
+/// The kinds of DSH host the app can talk to: the on-device engine, a saved
+/// SSH host, a relay (ds-harness-remote) device, or a computer paired over
+/// AWBot's own direct link.
+enum HostKind { local, ssh, relay, direct }
 
-/// Identifies a host: the on-device engine, a saved SSH host, or a relay
-/// (ds-harness-remote) device. Equality is by kind + id; [name] is only a
-/// cached display name for relay hosts (their list lives on the server).
+/// Identifies a host: the on-device engine, a saved SSH host, a relay
+/// (ds-harness-remote) device, or an AWBot direct computer. Equality is by
+/// kind + id; [name] is only a cached display name for relay and direct hosts
+/// (the direct one comes from the pairing record).
 class HostRef {
   const HostRef._(this.kind, this.id, [this.name]);
 
@@ -38,6 +41,10 @@ class HostRef {
   const HostRef.ssh(String id) : this._(HostKind.ssh, id);
 
   const HostRef.relay(String id, {String? name}) : this._(HostKind.relay, id, name);
+
+  /// A computer this phone paired over AWBot's direct link; [id] is its
+  /// `DirectHostRecord.hostId`.
+  const HostRef.direct(String id, {String? name}) : this._(HostKind.direct, id, name);
 
   final HostKind kind;
   final String id;
@@ -58,6 +65,7 @@ class HostRef {
       return switch (map['kind']) {
         'ssh' => HostRef.ssh(id),
         'relay' => HostRef.relay(id, name: name is String ? name : null),
+        'direct' => HostRef.direct(id, name: name is String ? name : null),
         _ => local,
       };
     } catch (_) {
@@ -80,6 +88,7 @@ String hostLabel(HostKind kind, String? name) => switch (kind) {
   HostKind.local => appL10n.commonThisPhone,
   HostKind.ssh => '${_short(name ?? appL10n.stateSshHost)} · SSH',
   HostKind.relay => appL10n.stateHostRemoteLabel(_short(name ?? appL10n.commonRemoteHost)),
+  HostKind.direct => appL10n.stateHostDirectLabel(_short(name ?? appL10n.commonRemoteHost)),
 };
 
 String _short(String name) {

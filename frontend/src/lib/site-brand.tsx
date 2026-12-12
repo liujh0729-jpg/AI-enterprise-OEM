@@ -14,6 +14,7 @@ const EMPTY: SiteConfig = {
   hiddenBoardTabs: [],
   mobileDownloadUrl: "",
   pcDownloadUrl: "",
+  chromeDownloadUrl: "",
 };
 const SiteBrandContext = createContext<SiteConfig>(EMPTY);
 

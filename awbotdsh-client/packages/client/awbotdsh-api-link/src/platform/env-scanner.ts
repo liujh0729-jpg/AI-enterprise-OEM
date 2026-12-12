@@ -212,7 +212,7 @@ export async function scanEnvironment(options: ScanOptions = {}): Promise<EnvRep
       {
         version: python.version,
         path: python.command,
-        ...(!supported ? { hint: text('短剧后端要求 Python 3.11–3.12；当前版本可能无法安装依赖', 'The drama backend requires Python 3.11–3.12; this version may fail dependency installation') } : {}),
+        ...(!supported ? { hint: text('影视后端要求 Python 3.11–3.12；当前版本可能无法安装依赖', 'The drama backend requires Python 3.11–3.12; this version may fail dependency installation') } : {}),
       }))
   }
 
@@ -229,7 +229,7 @@ export async function scanEnvironment(options: ScanOptions = {}): Promise<EnvRep
     ? item('ffmpeg', 'runtime', 'ok', true, text(`FFmpeg ${ffmpegVersion}`, `FFmpeg ${ffmpegVersion}`), { version: ffmpegVersion, path: ffmpegCommand })
     : item('ffmpeg', 'runtime', 'missing', true,
       text('未找到 FFmpeg', 'FFmpeg was not found'),
-      { hint: text('短剧合成、MG 与音频处理依赖 FFmpeg；也可在「应用设置 → 创作」填写 FFmpeg 路径', 'Compose, MG and audio pipelines require FFmpeg; you can also set its path in Settings → App settings → Create') }))
+      { hint: text('影视合成、MG 与音频处理依赖 FFmpeg；也可在「应用设置 → 创作」填写 FFmpeg 路径', 'Compose, MG and audio pipelines require FFmpeg; you can also set its path in Settings → App settings → Create') }))
 
   const ffprobeLine = firstLine(ffprobe)
   const ffprobeVersion = /ffprobe version\s+(\S+)/i.exec(ffprobeLine)?.[1] || ''

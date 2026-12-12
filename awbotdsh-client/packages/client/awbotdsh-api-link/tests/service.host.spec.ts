@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MediaApiService } from '../src/api/service.ts'
 import { API_PLAZA_KEY_REF } from '../src/api/plaza.ts'
 import type { ChannelSource, MediaOperation, MediaTransport, MediaTransportResponse } from '../src/api/types.ts'
@@ -13,6 +13,7 @@ import type { ChannelSource, MediaOperation, MediaTransport, MediaTransportRespo
 const EK = `ek_${'a'.repeat(40)}`
 const SK = `sk-${'b'.repeat(48)}`
 let home = ''
+let previousHome: string | undefined
 const spawned: MediaApiService[] = []
 
 interface QueuedResponse {
@@ -87,6 +88,7 @@ async function seedPlaza(): Promise<void> {
 
 beforeAll(async () => {
   home = await mkdtemp(join(tmpdir(), 'awbotdsh-media-api-service-'))
+  previousHome = process.env.DSH_HOME
   process.env.DSH_HOME = home
 })
 
@@ -100,6 +102,12 @@ beforeEach(async () => {
     return new Response(JSON.stringify({ code: 0, data: { awcoin: 88 } }), { status: 200 })
   }))
   await seedPlaza()
+})
+
+afterAll(() => {
+  // 还原而非删除：同一进程里后续 spec 仍需要测试专用目录，绝不能退回真实用户目录。
+  if (previousHome === undefined) delete process.env.DSH_HOME
+  else process.env.DSH_HOME = previousHome
 })
 
 afterEach(async () => {
@@ -242,7 +250,7 @@ describe('settings writes', () => {
   it('rejects an unknown key or an out-of-range value before writing', async () => {
     const { service, mutations } = harness([success])
     await expect(service.setSetting('channel', 'points')).rejects.toThrow('未知设置项')
-    await expect(service.setSetting('billing', 'free')).rejects.toThrow('billing 只接受')
+    await expect(service.setSetting('billing', 'free')).rejects.toThrow('通道偏好只接受')
     await expect(service.setSetting('enabled', 'yes')).rejects.toThrow('enabled 只接受 true 或 false')
     expect(mutations).toHaveLength(0)
   })
@@ -252,7 +260,7 @@ describe('status report', () => {
   it('reports both channels with balances and never a key', async () => {
     const { service } = harness([success])
     const status = await service.status(false)
-    expect(status).toMatchObject({ enabled: true, billing: 'points', showCost: true, catalogUrl: 'https://platform.test/api-plaza' })
+    expect(status).toMatchObject({ enabled: true, preference: 'points', resolved: 'points', showCost: true, catalogUrl: 'https://platform.test/api-plaza' })
     const [points, awcoin] = status.channels
     expect(points).toMatchObject({ available: true, baseUrl: 'https://platform.test/v1', masked: 'ek_****aaaa', balanceSource: '/api/public/awbotdsh/session' })
     expect(awcoin).toMatchObject({ available: true, keyConfigured: true, balance: 88, credentialRef: 'AIPDD_API_KEY' })
@@ -267,5 +275,21 @@ describe('status report', () => {
     const status = await service.status(false)
     expect(status.channels[0]).toMatchObject({ available: false, reason: '平台已关闭 API 广场' })
     expect(status.channels[1]?.available).toBe(true)
+  })
+})
+
+describe('discovered interfaces', () => {
+  it('calls a platform-discovered interface on the catalog path through the same billing ledger', async () => {
+    const { service, calls } = harness([{ status: 200, body: { organic_results: [{ title: 'a' }, { title: 'b' }] } }])
+    const result = await service.callDiscovered(
+      'media_api_google_search',
+      { templateKey: 'google:search', method: 'GET', platform: 'google', operation: 'search', path: '/v1/google/search', name: 'Google', billingUnit: 'call', priceRmb: 0.1, unitPoints: 1 },
+      { q: '周末徒步' },
+      undefined,
+      new AbortController().signal,
+    )
+    // 通道 baseUrl 已含 /v1，工具路径去掉网关前缀后直发。
+    expect(calls[0]).toMatchObject({ path: '/google/search', body: { q: '周末徒步' } })
+    expect(result).toMatchObject({ platform: 'google', item_count: 2, empty_result: false })
   })
 })

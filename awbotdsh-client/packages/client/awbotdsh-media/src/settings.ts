@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import type { DramaSettings } from './types.js'
+import type { ArtifactSyncTargets, DramaSettings } from './types.js'
 
 export function dshHome(): string {
   return process.env.DSH_HOME || join(homedir(), '.dsh')
@@ -19,6 +19,7 @@ export function defaultSettings(): DramaSettings {
   return {
     appearance: 'follow',
     workspaceDir: join(pluginRoot(), 'projects'),
+    vectcutDir: '',
     textSelection: null,
     aspectRatio: '9:16',
     targetEpisodes: 12,
@@ -45,6 +46,7 @@ export function defaultSettings(): DramaSettings {
     tencentCosRegion: 'ap-guangzhou',
     tencentCosBucket: '',
     tencentCosPrefix: 'drama-assets/',
+    artifactSync: { project: true, local: true, cloud: true },
   }
 }
 
@@ -74,9 +76,11 @@ export function normalizeSettings(raw: unknown, base: DramaSettings = defaultSet
   const provider = cleanText(selection?.provider, 200)
   const model = cleanText(selection?.model, 200)
   const workspace = (typeof input.workspaceDir === 'string' && input.workspaceDir ? input.workspaceDir : base.workspaceDir).trim()
+  const drafts = (typeof input.vectcutDir === 'string' ? input.vectcutDir : base.vectcutDir).trim()
   return {
     appearance: input.appearance === 'light' || input.appearance === 'dark' || input.appearance === 'follow' ? input.appearance : base.appearance,
     workspaceDir: workspace || base.workspaceDir,
+    vectcutDir: drafts,
     textSelection: provider && model ? { provider, model } : null,
     aspectRatio: cleanRatio(input.aspectRatio ?? base.aspectRatio),
     targetEpisodes: cleanCount(input.targetEpisodes, 1, 200, base.targetEpisodes),
@@ -103,7 +107,16 @@ export function normalizeSettings(raw: unknown, base: DramaSettings = defaultSet
     tencentCosRegion: cleanText(input.tencentCosRegion ?? base.tencentCosRegion, 80) || 'ap-guangzhou',
     tencentCosBucket: cleanText(input.tencentCosBucket ?? base.tencentCosBucket, 200),
     tencentCosPrefix: cleanText(input.tencentCosPrefix ?? base.tencentCosPrefix, 200) || 'drama-assets/',
+    artifactSync: cleanArtifactSync(input.artifactSync, base.artifactSync),
   }
+}
+
+/** 同步目标只认显式布尔值；缺省或非法时沿用已有配置，避免一次坏请求把所有目标关掉。 */
+export function cleanArtifactSync(value: unknown, fallback: ArtifactSyncTargets): ArtifactSyncTargets {
+  const input = value && typeof value === 'object' ? value as Record<string, unknown> : {}
+  const pick = (key: keyof ArtifactSyncTargets): boolean =>
+    typeof input[key] === 'boolean' ? input[key] as boolean : fallback[key]
+  return { project: pick('project'), local: pick('local'), cloud: pick('cloud') }
 }
 
 export async function loadSettings(): Promise<DramaSettings> {

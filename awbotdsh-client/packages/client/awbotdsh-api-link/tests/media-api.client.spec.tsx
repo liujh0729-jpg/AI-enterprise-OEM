@@ -30,7 +30,7 @@ const checkbox = (name: string): HTMLInputElement => screen.getByRole<HTMLInputE
 const refreshButton = (name: string): HTMLButtonElement => screen.getByRole<HTMLButtonElement>('button', { name })
 
 function statusView(billing: Channel, catalogUrl = 'https://platform.test/api-plaza'): Record<string, unknown> {
-  return { enabled: true, billing, showCost: true, catalogUrl, channels: CHANNELS, calls: [] }
+  return { enabled: true, billing, resolved: billing, showCost: true, catalogUrl, channels: CHANNELS, calls: [], discovered: [] }
 }
 
 /**

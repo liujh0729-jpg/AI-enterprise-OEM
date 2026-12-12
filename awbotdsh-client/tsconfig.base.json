@@ -28,13 +28,13 @@
     // not declaration path aliases, keep each package/vendor source compiled
     // under its own tsconfig boundary.
     "paths": {
-      "@aipdd/dsh-awbotdsh-vectcut": ["./packages/client/awbotdsh-vectcut/src/index.ts"],
       "@aipdd/dsh-awbotdsh-aipdd": ["./packages/client/awbotdsh-aipdd/src/index.ts"],
       "@aipdd/dsh-awbotdsh-host-kit": ["./packages/host/awbotdsh-host-kit/src/index.ts"],
-      "@aipdd/dsh-awbotdsh-insight": ["./packages/client/awbotdsh-insight/src/index.ts"],
-      "@aipdd/dsh-awbotdsh-insight/client": ["./packages/client/awbotdsh-insight/src/client/index.ts"],
-      "@aipdd/dsh-awbotdsh-supply": ["./packages/client/awbotdsh-supply/src/index.ts"],
-      "@aipdd/dsh-awbotdsh-supply/client": ["./packages/client/awbotdsh-supply/src/client/index.ts"],
+      "@aipdd/dsh-awbotdsh-intelligent-work": ["./packages/client/awbotdsh-intelligent-work/src/index.ts"],
+      "@aipdd/dsh-awbotdsh-intelligent-work/client": ["./packages/client/awbotdsh-intelligent-work/src/client/index.ts"],
+      "@dsh-remote/crypto": ["./packages/remote/crypto/src/index.ts"],
+      "@dsh-remote/protocol": ["./packages/remote/protocol/src/index.ts"],
+      "@dsh-remote/webrtc": ["./packages/remote/webrtc/src/index.ts"],
       "@deepseek-ai/dsh-desktop-publisher/*": ["./apps/desktop-publisher/src/*"],
       "@deepseek-ai/dsh-client-script-realm": ["./packages/client/script-realm/src/index.ts"],
       "@deepseek-ai/dsh-client-script-realm/client": ["./packages/client/script-realm/src/client/index.ts"],

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/l10n.dart';
 import '../../pets/pet_signals.dart' show petTakesWhaleProvider;
 import '../common/expand_reveal.dart';
+import '../common/typing_indicator.dart';
 import '../common/fade_in.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
@@ -32,7 +33,7 @@ class ChatSuggestion {
         0 => appL10n.viewSuggestWorkspace,
         1 => appL10n.viewSuggestWordCount,
         2 => appL10n.viewSuggestNode,
-        _ => appL10n.viewSuggestGit,
+        _ => appL10n.viewCreativeTools,
       };
 
   /// One line under the title: what the suggestion will do.
@@ -42,7 +43,7 @@ class ChatSuggestion {
           0 => appL10n.viewSuggestWorkspaceHint,
           1 => appL10n.viewSuggestWordCountHint,
           2 => appL10n.viewSuggestNodeHint,
-          _ => appL10n.viewSuggestGitHint,
+          _ => appL10n.viewCreativeToolsHint,
         };
 
   String get prompt =>
@@ -51,15 +52,18 @@ class ChatSuggestion {
         0 => appL10n.viewSuggestWorkspacePrompt,
         1 => appL10n.viewSuggestWordCountPrompt,
         2 => appL10n.viewSuggestNodePrompt,
-        _ => appL10n.viewSuggestGitPrompt,
+        _ => '',
       };
+
+  /// The plugin panel this card opens instead of filling the composer.
+  String? get panelId => _defaultIndex == 3 ? 'creative-hub' : null;
 }
 
 const defaultSuggestions = <ChatSuggestion>[
   ChatSuggestion._default(AppIcons.folderOpen, 0, SuggestionTint.teal),
   ChatSuggestion._default(AppIcons.code, 1, SuggestionTint.violet),
   ChatSuggestion._default(AppIcons.terminal, 2, SuggestionTint.amber),
-  ChatSuggestion._default(AppIcons.tip, 3, SuggestionTint.blue),
+  ChatSuggestion._default(AppIcons.theme, 3, SuggestionTint.blue),
 ];
 
 /// Tips about using DSH Go, one at a time under the suggestions. Each names
@@ -131,10 +135,12 @@ String greetingFor(DateTime now) {
 ///
 ///   ┌ ▣ 看看工作区   ┐ ┌ ▣ 写个小脚本    ┐
 ///   └ 列出文件和项目 ┘ └ 统计词频并跑一次 ┘
-///   ┌ ▣ 新建项目     ┐ ┌ ▣ 讲讲 Git      ┐
-///   └ Node.js + TS   ┘ └ rebase 和 merge ┘
+///   ┌ ▣ 新建项目     ┐ ┌ ▣ 创作工具      ┐
+///   └ Node.js + TS   ┘ └ 修图、抠图、视频 ┘
 ///    💡 输入 @ 可以引用工作区里的文件…   3/12 ›
 /// ```
+///
+/// 第四张卡不填输入条：它打开创作工具插件的面板（见 [ChatSuggestion.panelId]）。
 ///
 /// 左右与顶栏、输入条一样离屏幕 12,宽屏时与输入条同宽居中;第一次出现时
 /// 由上到下依次淡入。连不上引擎时建议、选项和小技巧都收起,只留「重新连接」。
@@ -231,6 +237,7 @@ class ChatEmptyState extends StatelessWidget {
         ? l10n.viewEmptyConnecting
         : l10n.viewEmptyDisconnected;
 
+    final busy = !connected && retry == null && idle == null && (starting || connecting);
     var order = 0;
     Widget enter(Widget child) => FadeSlideIn(index: order++, child: child);
     final tipList = tips ?? defaultTips();
@@ -298,11 +305,25 @@ class ChatEmptyState extends StatelessWidget {
               enter(
                 AnimatedSwitcher(
                   duration: AppMotion.of(context, AppMotion.quick),
-                  child: Text(
-                    subtitle,
+                  // While the engine starts or the link connects, the line
+                  // carries the same breathing orb as a pending reply.
+                  child: Row(
                     key: ValueKey(subtitle),
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.bodyLarge?.copyWith(color: dsh.textTertiary),
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      if (busy) ...[
+                        const TypingIndicator(),
+                        const SizedBox(width: 8),
+                      ],
+                      Flexible(
+                        child: Text(
+                          subtitle,
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodyLarge?.copyWith(color: dsh.textTertiary),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),

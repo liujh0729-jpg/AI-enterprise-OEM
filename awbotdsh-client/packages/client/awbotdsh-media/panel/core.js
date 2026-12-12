@@ -313,19 +313,22 @@
     style: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 4v16M4 12h16"/></svg>'
   }
 
+  // 默认布局两两不重叠：节点按钮都在节点内部，重叠会让下层按钮点不到。
   DP.NODE_DEFS = [
-    { id: 'upload', titleKey: 'node.upload', icon: 'upload', x: 60, y: 150, w: 320, h: 350, surface: 'input' },
-    { id: 'style', titleKey: 'node.style', icon: 'style', x: 60, y: 560, w: 220, h: 124, surface: 'input' },
-    { id: 'screenplay', titleKey: 'node.screenplay', icon: 'screenplay', x: 440, y: 120, w: 480, h: 320, surface: 'panel' },
-    { id: 'script', titleKey: 'node.script', icon: 'script', x: 980, y: 120, w: 480, h: 320, surface: 'panel' },
-    { id: 'storyboard', titleKey: 'node.storyboard', icon: 'storyboard', x: 1520, y: 100, w: 800, h: 600, surface: 'panel' },
-    { id: 'image', titleKey: 'node.image', icon: 'image', x: 440, y: 500, w: 580, h: 360, surface: 'input' },
-    { id: 'video', titleKey: 'node.video', icon: 'video', x: 1080, y: 500, w: 580, h: 380, surface: 'input' },
-    { id: 'audio', titleKey: 'node.audio', icon: 'audio', x: 440, y: 930, w: 480, h: 210, surface: 'panel' },
-    { id: 'compose', titleKey: 'node.compose', icon: 'compose', x: 1720, y: 760, w: 240, h: 136, surface: 'input' }
+    { id: 'upload', titleKey: 'node.upload', icon: 'upload', x: 60, y: 60, w: 320, h: 350, surface: 'input' },
+    { id: 'style', titleKey: 'node.style', icon: 'style', x: 60, y: 460, w: 220, h: 124, surface: 'input' },
+    { id: 'screenplay', titleKey: 'node.screenplay', icon: 'screenplay', x: 420, y: 60, w: 480, h: 320, surface: 'panel' },
+    { id: 'script', titleKey: 'node.script', icon: 'script', x: 940, y: 60, w: 480, h: 320, surface: 'panel' },
+    { id: 'storyboard', titleKey: 'node.storyboard', icon: 'storyboard', x: 1460, y: 60, w: 800, h: 600, surface: 'panel' },
+    { id: 'image', titleKey: 'node.image', icon: 'image', x: 320, y: 460, w: 580, h: 360, surface: 'input' },
+    { id: 'video', titleKey: 'node.video', icon: 'video', x: 940, y: 720, w: 580, h: 380, surface: 'input' },
+    { id: 'audio', titleKey: 'node.audio', icon: 'audio', x: 940, y: 460, w: 480, h: 210, surface: 'panel' },
+    { id: 'compose', titleKey: 'node.compose', icon: 'compose', x: 1560, y: 720, w: 240, h: 136, surface: 'input' }
   ]
   DP.NODE_MAP = {}
   DP.NODE_DEFS.forEach(function (def) { DP.NODE_MAP[def.id] = def })
+  /** 画布布局版本：3 起布局只记录用户添加的节点。 */
+  DP.CANVAS_LAYOUT_VERSION = 3
   DP.EDGES = [
     ['upload', 'screenplay'], ['screenplay', 'script'], ['script', 'storyboard'],
     ['screenplay', 'image'], ['image', 'video'], ['storyboard', 'video'],
@@ -342,6 +345,7 @@
     mediaModels: null,
     mediaModelsAt: 0,
     mediaModelsLoading: false,
+    mediaModelsPending: null,
     message: null,
     projectTab: 'canvas',
     promptLibrary: null,
@@ -350,6 +354,7 @@
     promptLibraryLoading: false,
     configs: {},
     openEpisode: 0,
+    settingsSection: 'production',
     showCreate: false,
     createMode: 'simple',
     importOpen: false,
@@ -363,6 +368,12 @@
     loadedFor: '',
     fittedFor: '',
     saveTimer: null,
+  }
+
+  /** 作业标签带 `[项目 id]` 前缀，展示时去掉。 */
+  function jobTypeText(job) {
+    var label = String((job && (job.label || job.type)) || '')
+    return label.replace(/^\[[^\]]+\]\s*/, '')
   }
 
   DP.esc = function (value) {
@@ -416,13 +427,15 @@
     document.documentElement.dataset.theme = effective
   }
 
-  /** 媒体网关的模型目录（图片/视频/语音）：设置页用下拉选择，不让人手输。 */
+  /** 媒体网关的模型目录（图片/视频/语音）：设置页与画布节点都用下拉选择，不让人手输。 */
   DP.loadMediaModels = function (force) {
     var now = Date.now()
-    if (!force && DP.state.mediaModels !== null && now - DP.state.mediaModelsAt < 60_000) return
-    if (DP.state.mediaModelsLoading) return
+    if (!force && DP.state.mediaModels !== null && now - DP.state.mediaModelsAt < 60_000) {
+      return Promise.resolve(DP.state.mediaModels)
+    }
+    if (DP.state.mediaModelsLoading && DP.state.mediaModelsPending) return DP.state.mediaModelsPending
     DP.state.mediaModelsLoading = true
-    DP.api('/media-models').then(function (data) {
+    var pending = DP.api('/media-models').then(function (data) {
       DP.state.mediaModels = data || { media: { groups: {} } }
       DP.state.mediaModelsAt = Date.now()
     }).catch(function (error) {
@@ -430,8 +443,23 @@
       DP.state.mediaModelsAt = Date.now()
     }).then(function () {
       DP.state.mediaModelsLoading = false
-      if (DP.state.view === 'settings') DP.render()
+      DP.state.mediaModelsPending = null
+      // 设置页与画布（视频节点模型下拉）都依赖这份目录。
+      if (DP.state.view === 'settings' || DP.state.currentId) DP.render()
+      else if (DP.renderConfig) DP.renderConfig()
+      return DP.state.mediaModels
     })
+    DP.state.mediaModelsPending = pending
+    return pending
+  }
+
+  /** 模型目录里某一能力的模型 id（image / video / audio），没有目录时为空数组。 */
+  DP.mediaModelIds = function (kind) {
+    var catalog = DP.state.mediaModels || {}
+    var groups = (catalog.media && catalog.media.groups) || {}
+    return (groups[kind] || []).map(function (model) {
+      return model && model.id ? String(model.id) : ''
+    }).filter(Boolean)
   }
 
   /** 项目级提示词预设：进入「提示词预设」tab 时按项目读取一次。 */
@@ -472,11 +500,17 @@ DP.refresh = function () {
         if (DP.state.loadedFor !== DP.state.currentId) {
           DP.state.positions = {}
           var layoutVersion = detail.project && detail.project.canvasLayoutVersion
-          var saved = layoutVersion === 2 ? (detail.canvas || {}) : {}
-          DP.NODE_DEFS.forEach(function (def) {
-            var point = saved[def.id]
-            DP.state.positions[def.id] = point ? { x: Number(point.x), y: Number(point.y) } : { x: def.x, y: def.y }
-          })
+          if (layoutVersion === DP.CANVAS_LAYOUT_VERSION) {
+            // 节点只由用户「添加节点」产生：布局里没有位置的节点不画。
+            var saved = detail.canvas || {}
+            DP.NODE_DEFS.forEach(function (def) {
+              var point = saved[def.id]
+              if (point) DP.state.positions[def.id] = { x: Number(point.x), y: Number(point.y) }
+            })
+          } else {
+            // v2 及更早版本把整套默认节点写进了布局，那是系统初始化而不是用户添加，升级时清空。
+            DP.savePositions(DP.CANVAS_LAYOUT_VERSION)
+          }
           DP.state.loadedFor = DP.state.currentId
           DP.state.fittedFor = ''
           DP.state.selectedNode = ''
@@ -484,7 +518,6 @@ DP.refresh = function () {
           DP.state.promptLibrary = null
           DP.state.promptLibraryFor = ''
           DP.state.promptLibraryError = ''
-          if (layoutVersion !== 2) DP.savePositions(2)
         }
         DP.render()
       }).catch(function (error) {
@@ -497,13 +530,46 @@ DP.refresh = function () {
     })
   }
 
+  /** 盯住刚启动的作业：结束时刷新并直接显示失败原因（画布没有作业失败区）。 */
+  DP.watchJob = function (jobId, type) {
+    if (!jobId) return
+    var projectId = DP.state.currentId
+    var attempts = 0
+    function tick() {
+      if (DP.state.currentId !== projectId) return
+      attempts += 1
+      if (attempts > 900) return
+      DP.api('/status?jobId=' + encodeURIComponent(jobId)).then(function (data) {
+        var job = data && data.job
+        if (!job) return
+        if (job.status === 'running' || job.status === 'stopping') {
+          setTimeout(tick, 1200)
+          return
+        }
+        if (job.status === 'failed') {
+          DP.state.message = {
+            kind: 'error',
+            key: 'message.jobFailed',
+            params: { type: DP.runtimeText(type || jobTypeText(job)), error: DP.runtimeText(job.detail || '') }
+          }
+        }
+        DP.refresh()
+      }).catch(function () {
+        setTimeout(tick, 3000)
+      })
+    }
+    setTimeout(tick, 1000)
+  }
+
   DP.act = function (path, body, okKey, okParams) {
     DP.state.message = null
     DP.render()
     return DP.api('/' + path, body).then(function (data) {
-      DP.state.message = data && data.job
+      var job = data && data.job
+      DP.state.message = job
         ? { kind: 'ok', key: 'message.jobStarted', params: { type: data.job.type, id: data.job.id } }
         : { kind: 'ok', key: okKey || 'message.done', params: okParams || {} }
+      if (job && job.id) DP.watchJob(job.id, job.type || jobTypeText(job))
       return DP.refresh().then(function () { return data })
     }).catch(function (error) {
       DP.state.message = { kind: 'error', text: error.message }
@@ -563,13 +629,13 @@ DP.refresh = function () {
   DP.savePositions = function (layoutVersion) {
     if (!DP.state.currentId) return
     if (DP.state.saveTimer) clearTimeout(DP.state.saveTimer)
-    var version = layoutVersion === 2 ? 2 : undefined
+    var version = Number(layoutVersion)
     DP.state.saveTimer = setTimeout(function () {
       DP.state.saveTimer = null
       DP.api('/canvas', {
         projectId: DP.state.currentId,
         positions: DP.state.positions,
-        ...(version ? { layoutVersion: version } : {})
+        ...(Number.isFinite(version) && version >= 2 ? { layoutVersion: version } : {})
       }).catch(function () {})
     }, 450)
   }

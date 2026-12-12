@@ -480,6 +480,49 @@ describe('programmatic source launcher', () => {
   })
 })
 
+describe('programmatic full menu launcher', () => {
+  const hit = {
+    trigger: '/' as const,
+    query: '',
+    quoted: false,
+    position: 'leading' as const,
+    span: { start: 0, end: 0, draftRev: 1 },
+  }
+
+  it('opens every source of the trigger so skills sit beside commands', async () => {
+    const command = readySource('/', 'command', [{ name: 'goal' }])
+    const skill = readySource('/', 'skill', [{ name: 'review' }])
+    const { controller } = controllerBench([command.source, skill.source])
+
+    controller.toggleMenu(hit)
+    await tick()
+
+    expect(controller.launcher.getSnapshot()).toBe('')
+    expect(controller.menu.getSnapshot().groups.map(group => group.source)).toEqual(['command', 'skill'])
+    expect(controller.menu.getSnapshot()).toMatchObject({ open: true, hit })
+    controller.pick('skill', 0)
+    expect(skill.picks[0]).toMatchObject({ via: 'menu', span: hit.span })
+    expect(controller.launcher.getSnapshot()).toBeNull()
+  })
+
+  it('toggles closed and returns to the full roster on typed tracking', async () => {
+    const command = readySource('/', 'command', [{ name: 'goal' }])
+    const skill = readySource('/', 'skill', [{ name: 'review' }])
+    const { controller } = controllerBench([command.source, skill.source])
+
+    controller.toggleMenu(hit)
+    controller.toggleMenu(hit)
+    expect(controller.menu.getSnapshot().open).toBe(false)
+    expect(controller.launcher.getSnapshot()).toBeNull()
+
+    controller.toggleMenu(hit)
+    controller.track('/g', 2, { tier: 'plain' }, 2)
+    await tick()
+    expect(controller.launcher.getSnapshot()).toBeNull()
+    expect(controller.menu.getSnapshot().groups.map(group => group.source)).toEqual(['command', 'skill'])
+  })
+})
+
 describe('scope-birth warm', () => {
   it('construction warms every source once with the session projection', () => {
     const cmd = deferredSource('/', 'command')

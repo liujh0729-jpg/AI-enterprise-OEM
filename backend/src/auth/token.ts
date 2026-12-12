@@ -26,6 +26,8 @@ export function issueSsoSession(
     subAccountId?: number;
     scopes?: string[];
     subAccountName?: string;
+    impersonatedBy?: string;
+    switchJti?: string;
   },
 ): string {
   const ttl =
@@ -45,6 +47,10 @@ export function issueSsoSession(
       ...(extra?.subAccountName
         ? { subAccountName: extra.subAccountName }
         : {}),
+      ...(extra?.impersonatedBy
+        ? { impersonatedBy: extra.impersonatedBy }
+        : {}),
+      ...(extra?.switchJti ? { switchJti: extra.switchJti } : {}),
     },
     ssoSecret(),
     {
@@ -165,6 +171,10 @@ export function parseAccessToken(token?: string): CurrentUser {
       typeof payload.tokenVersion === 'number'
         ? payload.tokenVersion
         : undefined,
+      typeof payload.impersonatedBy === 'string'
+        ? payload.impersonatedBy
+        : undefined,
+      typeof payload.switchJti === 'string' ? payload.switchJti : undefined,
     );
   } catch (error) {
     if (error instanceof BusinessException) {

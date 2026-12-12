@@ -5,19 +5,20 @@ import type { SmallWorldSession } from './bridge.js'
 
 const PATH = '/api/awbotdsh/small-world'
 const MAX_BODY = 80 * 1024
+const SUPPLY_MAX_BODY = 2 * 1024 * 1024
 
 function send(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
   res.end(JSON.stringify(body))
 }
 
-async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+async function readBody(req: IncomingMessage, max: number = MAX_BODY): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = []
   let size = 0
   for await (const chunk of req) {
     const buffer: Buffer = Buffer.from(chunk as Uint8Array)
     size += buffer.length
-    if (size > MAX_BODY) throw new Error('request too large')
+    if (size > max) throw new Error('request too large')
     chunks.push(buffer)
   }
   const value: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
@@ -48,7 +49,9 @@ export function registerRoutes(ctx: Context, session: SmallWorldSession): void {
           send(res, 405, { error: '不支持的方法' })
           return
         }
-        const body = await readBody(req)
+        // 供需面板在并入前允许 2MB 草稿正文，其余小世界动作保持 80KB；上限必须在读完正文前确定。
+        const limit = req.headers['x-small-world-max-body'] === 'supply' ? SUPPLY_MAX_BODY : MAX_BODY
+        const body = await readBody(req, limit)
         if (typeof body.action !== 'string') {
           send(res, 400, { error: '缺少操作名称' })
           return

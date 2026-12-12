@@ -102,6 +102,11 @@ const sources: Record<string, { table: string; column: string }> = {
     table: 'point_card_orders',
     column: 'order_no',
   },
+  // 账号套餐订阅订单（月/年 + 席位包）：号段 SSYYYYMMDD-0001。
+  SS: {
+    table: 'subscription_orders',
+    column: 'order_no',
+  },
   // 服务市集：商品 SV、订单 SM、结算 SD、提现 SW、售后 SF。
   SV: {
     table: 'service_market_products',

@@ -8,7 +8,6 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dsh_remote/dsh_remote.dart';
-import 'package:dsh_remote/src/transport/rtc_chunking.dart';
 import 'package:test/test.dart';
 
 import 'support/fake_remote.dart';

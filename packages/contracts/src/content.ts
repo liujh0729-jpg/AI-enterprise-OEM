@@ -360,6 +360,15 @@ export const contentAssetModerateSchema = z.object({
   mode: z.enum(["green", "off"]),
 });
 
+/**
+ * 数字资产存储就绪状态：云上数字资产管理（本站 OSS）是否已配置。
+ * 客户端在引用参考资产、新建影视项目、同步产物到云端前先查这里，未就绪时引导用户先配置。
+ */
+export const contentDigitalAssetStatusSchema = z.object({
+  storageReady: z.boolean(),
+  detail: z.string(),
+});
+
 /** 浏览器直传签名（PostObject 表单）：前端据此把字节直接传到桶，不过后端。 */
 export const contentAssetPresignSchema = z.object({
   url: z.string(),
@@ -2112,6 +2121,15 @@ export const ContentEndpoints = {
     query: pageQuery(20),
     body: z.undefined(),
     response: envelope(contentAssetsSchema),
+  },
+  /** 数字资产存储就绪状态：只读探测，不写对象、不登记台账。 */
+  Content_digitalAssetStatus: {
+    method: "get" as const,
+    path: "/enterprise/content/digital-assets/status",
+    params: z.object({}),
+    query: emptyQuery,
+    body: z.undefined(),
+    response: envelope(contentDigitalAssetStatusSchema),
   },
   Content_digitalAssets: {
     method: "get" as const,

@@ -287,6 +287,17 @@ void main() {
       expect(semantics.label, '${s.label}, ${s.detail}');
     });
 
+    testWidgets('the last card is the creative tools and opens its panel, not the composer', (tester) async {
+      final last = defaultSuggestions.last;
+      expect(last.panelId, 'creative-hub');
+      expect(last.prompt, '');
+      final picked = <ChatSuggestion>[];
+      await _pumpState(tester, ChatEmptyState(connected: true, onSuggestion: picked.add));
+      await tester.tap(find.text(last.label));
+      await tester.pump();
+      expect(picked.single.panelId, 'creative-hub');
+    });
+
     testWidgets('tip line: one tip at a time, a tap rises in the next', (tester) async {
       await _pumpState(
         tester,

@@ -4,9 +4,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage } from 'node:http'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-host-webserver'
-import type { Job } from './types.js'
 import type { DramaSettings, MediaStatus, ProjectState } from './types.js'
-import { JobManager, type JobControls } from './jobs.js'
+import { jobSummary, projectIdOf, submitJob, type JobStarter, type LegacyJobControls } from './jobs-adapters.js'
 import { createLlmRunner, type LlmRunner } from './llm.js'
 import { researchMedia, type MediaApiBridge } from './media-research.js'
 import { probeMediaGateway, probeMediaGateways } from './media/backend.js'
@@ -15,6 +14,8 @@ import { assetChannelStatus as assetChannelStatusOf, saveAssetChannelCredentials
 import { createAssetToken, localAssetUrl } from './assets/link.js'
 import { attachExternal, createFolder, deleteFolder, listLibrary, removeEntry, syncMainline, upsertEntry, type AssetKind } from './assets/library.js'
 import { saveUploadStream } from './assets/files.js'
+import { ensureCloudAssets } from './artifacts.js'
+import { cleanArtifactSync } from './settings.js'
 import { clearMediaKitKey, mediaKitKeyStatus, saveMediaKitKey, type MediaKitKeyStatus } from './media/mediakit.js'
 import {
   generatePrompts,
@@ -39,13 +40,14 @@ import {
   generateVideos,
 } from './pipeline/media.js'
 import { loadSettings, normalizeSettings, pluginRoot, saveSettings } from './settings.js'
+import { bindRoot } from './vectcut-paths.js'
 import {
   promptPresetPayload,
   resetPromptPreset,
   savePromptPreset as applyPromptPreset,
   type PromptPresetPayload,
 } from './prompt-presets.js'
-import { requireMediaGateway } from './media/gateway.js'
+import { hostMediaModels } from './toolbox/models.js'
 import { DramaToolbox } from './toolbox/service.js'
 import { ToolTaskManager } from './toolbox/tasks.js'
 import {
@@ -83,7 +85,7 @@ export interface DramaState {
   mediakit: MediaKitKeyStatus
   defaultSelection: { provider: string; model: string } | null
   projects: Array<Record<string, unknown>>
-  jobs: Job[]
+  jobs: Array<Record<string, unknown>>
 }
 
 export class DramaService {
@@ -93,22 +95,33 @@ export class DramaService {
 
   private constructor(
     private readonly ctx: Context,
-    private readonly jobs: JobManager,
+    private readonly jobs: JobStarter | null,
     toolTasks: ToolTaskManager,
     settings: DramaSettings,
   ) {
     this.settings = settings
+    bindRoot(settings.vectcutDir)
     this.llm = createLlmRunner(ctx, () => this.settings)
     this.toolbox = new DramaToolbox(ctx, () => this.workspaceDir, () => this.settings, this.llm, toolTasks)
   }
 
   static async create(ctx: Context): Promise<DramaService> {
     const settings = await loadSettings()
-    const jobs = new JobManager(join(pluginRoot(), 'jobs.json'), ctx.logger)
-    await jobs.init()
-    const toolTasks = new ToolTaskManager(join(pluginRoot(), 'tool-tasks.json'), ctx.logger)
+    const jobs = ctx.get('jobs') as JobStarter | undefined
+    const toolTasks = new ToolTaskManager(join(pluginRoot(), 'tool-tasks.json'), jobs ?? null, ctx.logger)
     await toolTasks.init()
-    return new DramaService(ctx, jobs, toolTasks, settings)
+    return new DramaService(ctx, jobs ?? null, toolTasks, settings)
+  }
+
+  /** Start one drama job with the calling session as owner when the call has an agent. */
+  private submit(
+    projectId: string,
+    label: string,
+    work: (controls: LegacyJobControls) => Promise<unknown>,
+    owner?: string,
+  ): Record<string, unknown> {
+    const job = submitJob(this.jobs, { projectId, label, work, ...(owner === undefined ? {} : { owner }) })
+    return { ...job, projectId }
   }
 
   getSettings(): DramaSettings {
@@ -117,6 +130,7 @@ export class DramaService {
 
   async updateSettings(patch: Partial<DramaSettings>): Promise<DramaSettings> {
     this.settings = await saveSettings(normalizeSettings({ ...this.settings, ...patch }, this.settings))
+    bindRoot(this.settings.vectcutDir)
     return this.getSettings()
   }
 
@@ -164,7 +178,7 @@ export class DramaService {
       mediakit: await mediaKitKeyStatus(this.ctx),
       defaultSelection: this.defaultSelection(),
       projects,
-      jobs: this.jobs.list(),
+      jobs: this.jobs?.list().map(jobSummary) ?? [],
     }
   }
 
@@ -211,12 +225,14 @@ export class DramaService {
       detail: project,
       canvas: await loadCanvas(this.workspaceDir, project.id),
       configs: await loadConfigs(this.workspaceDir, project.id),
-      jobs: this.jobs.list(project.id),
+      jobs: this.jobs?.list().filter(job => projectIdOf(job.label) === project.id).map(jobSummary) ?? [],
       media: await probeMediaGateway(this.ctx),
     }
   }
 
   async create(input: Record<string, unknown>): Promise<ProjectState> {
+    // 影视项目的资产库以云端数字资产为底座：建项目前先验证云资产已配置。
+    await ensureCloudAssets(this.ctx)
     const source = asText(input.source)
     const rawId = typeof input.projectId === 'string' ? input.projectId : typeof input.id === 'string' ? input.id : undefined
     const project = await createProject(this.workspaceDir, {
@@ -244,7 +260,13 @@ export class DramaService {
 
   async deleteProject(id: string, confirm: boolean): Promise<Record<string, unknown>> {
     if (!confirm) throw new Error('删除项目需要显式传 confirm=true')
-    await this.jobs.cancelProject(id)
+    // 先停掉该项目在途任务，并等生产者真正释放资源后再删目录。
+    const jobs = this.jobs
+    if (jobs !== null) {
+      for (const job of jobs.list().filter(item => projectIdOf(item.label) === id && (item.status === 'running' || item.status === 'stopping'))) {
+        jobs.kill(job.id, undefined, '删除项目')
+      }
+    }
     await removeProject(this.workspaceDir, id)
     return { ok: true, id }
   }
@@ -274,8 +296,9 @@ export class DramaService {
   async saveCanvasOf(id: string, positions: unknown, layoutVersion?: unknown): Promise<Record<string, unknown>> {
     const project = await loadProject(this.workspaceDir, id)
     const saved = await saveCanvas(this.workspaceDir, id, positions)
-    if (Number(layoutVersion) === 2 && project.canvasLayoutVersion !== 2) {
-      project.canvasLayoutVersion = 2
+    const version = Number(layoutVersion)
+    if (Number.isFinite(version) && version >= 2 && project.canvasLayoutVersion !== version) {
+      project.canvasLayoutVersion = version
       await saveProject(this.workspaceDir, project)
     }
     return { projectId: id, positions: saved }
@@ -314,21 +337,26 @@ export class DramaService {
     return abs
   }
 
+  /** Media picker catalogs grouped by capability, read from Settings → Models. */
   async mediaModels(): Promise<Record<string, unknown>> {
     const text = this.defaultSelection()
     try {
-      const api = requireMediaGateway(this.ctx).api
-      const models = await api.listModels(this.ctx, AbortSignal.timeout(20_000))
+      const lists = await hostMediaModels(this.ctx)
       const groups: Record<string, Array<Record<string, unknown>>> = {}
-      for (const model of models) {
-        const kind = model.kind
-        groups[kind] = [...(groups[kind] ?? []), { id: model.id, endpoints: model.endpoints }]
+      for (const [kind, options] of Object.entries(lists)) {
+        if (options.length > 0) groups[kind] = options.map(option => ({ id: option.id, name: option.name }))
       }
-      return { text, media: { baseUrl: api.aipddBaseUrl(), keyRef: api.AIPDD_KEY_REF, groups }, selected: this.getSettings() }
+      const empty = Object.keys(groups).length === 0
+      return {
+        text,
+        media: { groups },
+        selected: this.getSettings(),
+        ...(empty ? { error: '未发现可用的媒体模型：请到「设置 → 模型」检查已配置的模型与渠道' } : {}),
+      }
     } catch (error) {
       return {
         text,
-        media: { baseUrl: '', keyRef: 'AIPDD_API_KEY', groups: {} },
+        media: { groups: {} },
         error: error instanceof Error ? error.message : String(error),
       }
     }
@@ -357,6 +385,7 @@ export class DramaService {
     if (typeof input.tosPrefix === 'string') patch.tosPrefix = input.tosPrefix
     if (typeof input.tosPublicBaseUrl === 'string') patch.tosPublicBaseUrl = input.tosPublicBaseUrl
     if (typeof input.tosUseForVideoFrame === 'boolean') patch.tosUseForVideoFrame = input.tosUseForVideoFrame
+    if (input.artifactSync && typeof input.artifactSync === 'object') patch.artifactSync = cleanArtifactSync(input.artifactSync, this.settings.artifactSync)
     if (Object.keys(patch).length > 0) await this.updateSettings(patch)
     await saveTosCredentials(this.ctx, {
       accessKeyId: input.accessKeyId,
@@ -547,9 +576,12 @@ export class DramaService {
     return { ok: true, channel: external.channel, url: external.url, key: external.key }
   }
 
-  async startRun(id: string, options: { through?: 'text' | 'media' | 'final'; force?: boolean; targetEpisodes?: number; targetBeats?: number } = {}): Promise<Job> {
+  startRun(
+    id: string,
+    options: { through?: 'text' | 'media' | 'final'; force?: boolean; targetEpisodes?: number; targetBeats?: number; owner?: string } = {},
+  ): Record<string, unknown> {
     const through = options.through || 'text'
-    return this.jobs.start(id, '一键生产', (_job, controls) => this.withProject(id, controls, async (pipe) => {
+    return this.submit(id, '一键生产', controls => this.withProject(id, controls, async (pipe) => {
       const project = pipe.project
       if (!project.bible) await ingestSource(pipe)
       if (project.episodes.length === 0 || options.force) {
@@ -579,20 +611,24 @@ export class DramaService {
       await generateAudio(pipe, mediaOptions)
       if (through === 'final') await composeEpisodes(pipe, mediaOptions)
       return { through, project: projectSummary(project) }
-    }))
+    }), options.owner)
   }
 
-  async startIngest(id: string): Promise<Job> {
-    return this.jobs.start(id, '小说解析', (_job, controls) => this.withProject(id, controls, pipe => ingestSource(pipe)))
+
+
+
+
+  startIngest(id: string): Record<string, unknown> {
+    return this.submit(id, '小说解析', controls => this.withProject(id, controls, pipe => ingestSource(pipe)))
   }
 
-  async startEpisodes(id: string, count?: number): Promise<Job> {
-    return this.jobs.start(id, '分集规划', (_job, controls) => this.withProject(id, controls, pipe =>
+  startEpisodes(id: string, count?: number): Record<string, unknown> {
+    return this.submit(id, '分集规划', controls => this.withProject(id, controls, pipe =>
       planEpisodes(pipe, Number(count) || pipe.project.style.targetEpisodes)))
   }
 
-  async startStory(id: string, episode?: number, notes?: string): Promise<Job> {
-    return this.jobs.start(id, notes ? '故事优化' : '故事生成', async (_job, controls) => {
+  startStory(id: string, episode?: number, notes?: string): Record<string, unknown> {
+    return this.submit(id, notes ? '故事优化' : '故事生成', async (controls) => {
       const project = await loadProject(this.workspaceDir, id)
       const targets = episode ? [episode] : project.episodes.map(item => item.index)
       if (targets.length === 0) throw new Error('还没有分集，请先规划分集')
@@ -620,8 +656,8 @@ export class DramaService {
     return { episode: saved.index, storyChars: saved.story.length, project: projectSummary(project) }
   }
 
-  async startScript(id: string, episode?: number, beats?: number): Promise<Job> {
-    return this.jobs.start(id, '剧本生成', async (_job, controls) => {
+  startScript(id: string, episode?: number, beats?: number): Record<string, unknown> {
+    return this.submit(id, '剧本生成', async (controls) => {
       const project = await loadProject(this.workspaceDir, id)
       const targets = episode ? [episode] : project.episodes.map(item => item.index)
       if (targets.length === 0) throw new Error('还没有分集，请先规划分集')
@@ -640,8 +676,8 @@ export class DramaService {
     })
   }
 
-  async startPlan(id: string, kind: 'characters' | 'scenes' | 'props'): Promise<Job> {
-    return this.jobs.start(id, kind === 'characters' ? '人物规划' : kind === 'scenes' ? '场景规划' : '道具规划', (_job, controls) =>
+  startPlan(id: string, kind: 'characters' | 'scenes' | 'props'): Record<string, unknown> {
+    return this.submit(id, kind === 'characters' ? '人物规划' : kind === 'scenes' ? '场景规划' : '道具规划', controls =>
       this.withProject(id, controls, async (pipe) => {
         if (kind === 'characters') return { characters: (await planCharacters(pipe)).length }
         if (kind === 'scenes') return { scenes: (await planScenes(pipe)).length }
@@ -649,15 +685,15 @@ export class DramaService {
       }))
   }
 
-  async startPrompts(id: string): Promise<Job> {
-    return this.jobs.start(id, '分镜提示词', (_job, controls) => this.withProject(id, controls, pipe => generatePrompts(pipe)))
+  startPrompts(id: string): Record<string, unknown> {
+    return this.submit(id, '分镜提示词', controls => this.withProject(id, controls, pipe => generatePrompts(pipe)))
   }
 
-  async startMedia(
+  startMedia(
     id: string,
     kind: string,
     options: { episode?: number; force?: boolean; resolution?: string; engine?: string; params?: Record<string, unknown> } = {},
-  ): Promise<Job> {
+  ): Record<string, unknown> {
     const labels: Record<string, string> = {
       portraits: '人物定妆照',
       scenes: '场景图',
@@ -670,7 +706,7 @@ export class DramaService {
     if (!labels[kind]) throw new Error('kind 只能是 portraits / scenes / frames / videos / audio / compose / enhance')
     const episodes = options.episode ? [options.episode] : undefined
     const nodeOptions = mediaParamsOf(options.params)
-    return this.jobs.start(id, labels[kind], (_job, controls) => this.withProject(id, controls, async (pipe) => {
+    return this.submit(id, labels[kind], controls => this.withProject(id, controls, async (pipe) => {
       const mediaOptions = {
         ...(episodes ? { episodes } : {}),
         ...(options.force ? { force: true } : {}),
@@ -700,22 +736,20 @@ export class DramaService {
   }
 
   status(projectId?: string, jobId?: string): Record<string, unknown> {
-    if (jobId) {
-      const job = this.jobs.get(jobId)
-      if (!job) throw new Error(`任务 ${jobId} 不存在`)
-      return { job }
-    }
-    return { jobs: this.jobs.list(projectId) }
+    const jobs = this.jobs
+    if (jobs === null) return jobId ? { job: null } : { jobs: [] }
+    if (jobId) return { job: jobs.get(jobId as Parameters<typeof jobs.get>[0]) }
+    return { jobs: jobs.list().filter(job => projectId === undefined || projectIdOf(job.label) === projectId).map(jobSummary) }
   }
 
   cancelJob(jobId: string): Record<string, unknown> {
-    const job = this.jobs.cancel(jobId)
-    if (!job) throw new Error(`任务 ${jobId} 不存在`)
-    return { job }
+    const jobs = this.jobs
+    if (jobs === null) throw new Error(`任务 ${jobId} 不存在`)
+    const job = jobs.get(jobId as Parameters<typeof jobs.get>[0])
+    return { job: { ...job, cancel: jobs.kill(job.id, undefined, '用户取消') } }
   }
 
   async dispose(): Promise<void> {
-    await this.jobs.dispose()
     await this.toolbox.dispose()
   }
 
@@ -755,11 +789,11 @@ export class DramaService {
     return this.toolbox.importFile(projectId, localPath)
   }
 
-  toolboxRunNow(projectId: string, kind: unknown, input: unknown, signal?: AbortSignal): Promise<unknown> {
-    return this.toolbox.runNow(projectId, kind, input, signal)
+  toolboxRunNow(projectId: string, kind: unknown, input: unknown, signal?: AbortSignal, owner?: string): Promise<unknown> {
+    return this.toolbox.runNow(projectId, kind, input, signal, owner)
   }
 
-  private pipe(project: ProjectState, controls: JobControls | null): PipelineContext {
+  private pipe(project: ProjectState, controls: LegacyJobControls | null): PipelineContext {
     const signal = controls?.signal ?? new AbortController().signal
     return {
       workspaceDir: this.workspaceDir,
@@ -774,7 +808,7 @@ export class DramaService {
     }
   }
 
-  private async withProject<T>(id: string, controls: JobControls, work: (pipe: PipelineContext) => Promise<T>): Promise<T> {
+  private async withProject<T>(id: string, controls: LegacyJobControls, work: (pipe: PipelineContext) => Promise<T>): Promise<T> {
     const project = await loadProject(this.workspaceDir, id)
     return work(this.pipe(project, controls))
   }
@@ -794,18 +828,37 @@ export function mediaParamsOf(raw: Record<string, unknown> | undefined): {
   ratio?: string
   durationSec?: number
   resolution?: string
+  superResolution?: boolean
   references?: string[]
+  imageModel?: string
+  videoModel?: string
 } {
-  const result: { prompt?: string; size?: string; ratio?: string; durationSec?: number; resolution?: string; references?: string[] } = {}
+  const result: {
+    prompt?: string
+    size?: string
+    ratio?: string
+    durationSec?: number
+    resolution?: string
+    superResolution?: boolean
+    references?: string[]
+    imageModel?: string
+    videoModel?: string
+  } = {}
   if (!raw || typeof raw !== 'object') return result
   const prompt = typeof raw.prompt === 'string' ? raw.prompt.trim() : ''
   if (prompt) result.prompt = prompt.slice(0, 4000)
+  // Model ids come from the host catalog; only a plain id-shaped string is forwarded.
+  for (const key of ['imageModel', 'videoModel'] as const) {
+    const value = typeof raw[key] === 'string' ? raw[key].trim() : ''
+    if (value && value.length <= 200 && /^[\w.:\/-]+$/u.test(value)) result[key] = value
+  }
   const size = typeof raw.size === 'string' ? raw.size.trim() : ''
   if (/^\d{2,4}x\d{2,4}$/u.test(size)) result.size = size
   const ratio = typeof raw.ratio === 'string' ? raw.ratio.trim() : ''
   if ((RATIOS as readonly string[]).includes(ratio)) result.ratio = ratio
   const resolution = typeof raw.resolution === 'string' ? raw.resolution.trim() : ''
   if (resolution === '720p' || resolution === '1080p') result.resolution = resolution
+  if (raw.superResolution === true || raw.superResolution === 'on') result.superResolution = true
   const referenceUrl = (item: unknown): string => {
     if (typeof item === 'string') return item.trim()
     if (item && typeof item === 'object' && typeof (item as { url?: unknown }).url === 'string') return (item as { url: string }).url.trim()

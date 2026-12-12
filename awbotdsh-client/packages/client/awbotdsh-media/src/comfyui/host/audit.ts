@@ -10,6 +10,18 @@
 // the value on the canvas is NOT one of the server's authoritative options. That is legal
 // until the front-end stops converting — the model needs to be told, not to guess.
 
+import type { DefInput, NodeDef, NodeDefs, PageFacts, PageNode } from './contracts.js'
+
+/** One audit finding: a verdict with the evidence behind it. */
+interface AuditCheck {
+  id: string
+  verdict: 'supported' | 'refuted' | 'unresolved'
+  title: string
+  count: number
+  evidence: Record<string, unknown>[]
+  hint?: string
+}
+
 const WIDGET_KINDS = new Set(['int', 'float', 'string', 'boolean', 'combo']);
 // Names that end in a file the user can open. `sequencecombine` is not a generic word: it is
 // comfyui-AICG3D's `AICG3D_H3SequenceCombine`, verified in that pack's own source
@@ -31,13 +43,13 @@ const PREVIEW_HINTS = /previewimage|previewaudio|videopreview|previewany|preview
 /** Normalize an /object_info class definition into { name: {kind, options, min, max, type} }.
  *  Inputs live under `def.input`, not at the top level: reading the wrong layer leaves the
  *  map empty, and an empty map makes every value check pass without looking at anything. */
-export function defInputs(def) {
-  const inputs = {};
-  for (const group of ['required', 'optional']) {
+export function defInputs(def: NodeDef | undefined): Record<string, DefInput> {
+  const inputs: Record<string, DefInput> = {}
+  for (const group of ['required', 'optional'] as const) {
     for (const [name, spec] of Object.entries(def?.input?.[group] || {})) {
-      const tuple = Array.isArray(spec) ? spec : [spec];
-      const first = tuple[0];
-      const rest = (tuple[1] && typeof tuple[1] === 'object' && !Array.isArray(tuple[1])) ? tuple[1] : {};
+      const tuple = Array.isArray(spec) ? spec : [spec]
+      const first = tuple[0]
+      const rest = (tuple[1] && typeof tuple[1] === 'object' && !Array.isArray(tuple[1])) ? tuple[1] as Record<string, unknown> : {}
       // Option lists arrive three ways: as the first element (classic combo), as `options`
       // (io.Combo, and V3 dynamic combos whose entries are { key, inputs }), or as `values`.
       // An empty list still means a widget — the server just fills it at run time — so it
@@ -64,15 +76,16 @@ export function defInputs(def) {
   return inputs;
 }
 
-const check = (id, verdict, title, evidence = [], hint) => ({ id, verdict, title, count: evidence.length, evidence: evidence.slice(0, 25), ...(hint ? { hint } : {}) });
-const overall = checks => checks.some(c => c.verdict === 'refuted') ? 'refuted'
-  : checks.some(c => c.verdict === 'unresolved') ? 'unresolved' : 'supported';
+const check = (id: string, verdict: AuditCheck['verdict'], title: string, evidence: Record<string, unknown>[] = [], hint?: string): AuditCheck =>
+  ({ id, verdict, title, count: evidence.length, evidence: evidence.slice(0, 25), ...(hint ? { hint } : {}) })
+const overall = (checks: AuditCheck[]): AuditCheck['verdict'] => checks.some(c => c.verdict === 'refuted') ? 'refuted'
+  : checks.some(c => c.verdict === 'unresolved') ? 'unresolved' : 'supported'
 // A node with nothing wired in AND nothing wired out cannot take part in the run at all,
 // so a missing definition for it (Markdown notes, labels, isolated leftovers) is
 // information rather than an open question. Requiring both sides keeps a saver from an
 // unloaded pack — which does have inputs — from being silently excused.
-const isolated = node => !(node.outputs || []).some(output => (output.links || []).length)
-  && !(node.inputs || []).some(input => input.link != null);
+const isolated = (node: PageNode): boolean => !(node.outputs || []).some(output => (output.links || []).length)
+  && !(node.inputs || []).some(input => input.link != null)
 
 /** Which nodes actually put a file on disk, and which only preview in the browser.
  *  A save-shaped type name is the only positive evidence a client can get: `output_node: true`
@@ -86,8 +99,8 @@ const isolated = node => !(node.outputs || []).some(output => (output.links || [
  *  verified by reading their source belong in OUTPUT_HINTS, not in this third bucket; the ones
  *  verified to write nothing belong in NOT_SAVERS (see the measurement recorded there — an empty
  *  output list is NOT the test, because five genuine savers on this machine declare one). */
-export function outputNodes(nodes, defs) {
-  const savers = [], uncertain = [], previews = [], roots = [];
+export function outputNodes(nodes: PageNode[], defs: NodeDefs) {
+  const savers: Record<string, unknown>[] = [], uncertain: Record<string, unknown>[] = [], previews: Record<string, unknown>[] = [], roots: Record<string, unknown>[] = []
   // What the queue actually executes: every node the server marks as an output, plus the
   // file savers a pack may hide behind a name the server does not know. Bypassed (mode 4) and
   // muted (mode 2) nodes are dropped by graphToPrompt, so they cannot be an execution root.
@@ -101,7 +114,8 @@ export function outputNodes(nodes, defs) {
     // declare it too. A candidate has to terminate in a media type — the page's slot types when
     // it has them, the server definition otherwise — before it is worth asking about.
     const slotTypes = (node.outputs || []).map(output => String(output?.type || ''));
-    const defTypes = Array.isArray(defs[node.type]?.output) ? defs[node.type].output.map(String) : [];
+    const outputTypes = defs[node.type]?.output;
+    const defTypes: string[] = Array.isArray(outputTypes) ? outputTypes.map(String) : [];
     const media = [...slotTypes, ...defTypes].some(type => /^(video|image|audio|file|animatedimage|webp|png|gif)$/i.test(type));
     const displayOnly = NOT_SAVERS.test(node.type);
     if (preview || displayOnly) previews.push({ ...entry, source: preview ? 'preview-type' : 'display-only',
@@ -122,131 +136,131 @@ export function outputNodes(nodes, defs) {
  *  two ends as peers instead (the first version did) makes every link bidirectional: the closure then
  *  swallows each producer's other consumers, and a sibling branch that feeds nothing was reported as
  *  a missing required dependency of the save node — the blocker raised in review on #10. */
-function executionReach(nodes, defs) {
-  const outputs = outputNodes(nodes, defs);
-  const producers = new Map();   // linkId -> node ids that list it as an output
-  const upstream = new Map();    // nodeId -> node ids it consumes from
+function executionReach(nodes: PageNode[], defs: NodeDefs): Set<string> {
+  const outputs = outputNodes(nodes, defs)
+  const producers = new Map<string, string[]>()   // linkId -> node ids that list it as an output
+  const upstream = new Map<string, string[]>()    // nodeId -> node ids it consumes from
   for (const node of nodes) {
-    const id = String(node.id);
+    const id = String(node.id)
     for (const output of node.outputs || []) for (const linkId of output.links || []) {
-      const key = String(linkId);
-      if (!producers.has(key)) producers.set(key, []);
-      if (!producers.get(key).includes(id)) producers.get(key).push(id);
+      const key = String(linkId)
+      if (!producers.has(key)) producers.set(key, [])
+      if (!producers.get(key)?.includes(id)) producers.get(key)?.push(id)
     }
   }
   for (const node of nodes) {
-    const id = String(node.id);
-    const list = upstream.get(id) || [];
+    const id = String(node.id)
+    const list = upstream.get(id) || []
     for (const input of node.inputs || []) {
-      if (input.link == null) continue;
+      if (input.link == null) continue
       for (const producer of producers.get(String(input.link)) || []) {
-        if (producer !== id && !list.includes(producer)) list.push(producer);
+        if (producer !== id && !list.includes(producer)) list.push(producer)
       }
     }
-    if (list.length) upstream.set(id, list);
+    if (list.length) upstream.set(id, list)
   }
-  const seen = new Set(outputs.roots.map(entry => String(entry.nodeId)));
-  const queue = [...seen];
+  const seen = new Set(outputs.roots.map(entry => String(entry.nodeId)))
+  const queue: string[] = [...seen]
   while (queue.length) {
-    for (const producer of upstream.get(queue.shift()) || []) {
-      if (seen.has(producer)) continue;
-      seen.add(producer); queue.push(producer);
+    for (const producer of upstream.get(queue.shift() as string) || []) {
+      if (seen.has(producer)) continue
+      seen.add(producer); queue.push(producer)
     }
   }
-  return seen;
+  return seen
 }
 
 /** Required connectable inputs with nothing wired into them. */
-function danglingInputs(nodes, defs) {
-  const found = [];
+function danglingInputs(nodes: PageNode[], defs: NodeDefs) {
+  const found: Record<string, unknown>[] = []
   for (const node of nodes) {
-    if (node.mode === 2 || node.mode === 4) continue;                     // muted / bypassed on purpose
-    const def = defs[node.type];
-    if (!def) continue;
-    const inputs = defInputs(def);
+    if (node.mode === 2 || node.mode === 4) continue                     // muted / bypassed on purpose
+    const def = defs[node.type]
+    if (!def) continue
+    const inputs = defInputs(def)
     for (const slot of node.inputs || []) {
-      const spec = inputs[slot.name];
-      if (!spec || spec.group !== 'required' || spec.kind !== 'connect' || slot.link != null) continue;
-      found.push({ nodeId: node.id, type: node.type, title: node.title, input: slot.name, needs: spec.type });
+      const spec = inputs[slot.name]
+      if (!spec || spec.group !== 'required' || spec.kind !== 'connect' || slot.link != null) continue
+      found.push({ nodeId: node.id, type: node.type, title: node.title, input: slot.name, needs: spec.type })
     }
   }
-  return found;
+  return found
 }
 
 /** The value the page would actually submit for one widget, when graphToPrompt() succeeded.
  *  That serialization runs the front-end's own conversion, so its value is the truth and the
  *  canvas value is only a display label. No entry means no evidence — not "same as canvas". */
-function submittedValue(serialized, truncated, nodeId, name) {
+function submittedValue(serialized: Record<string, Record<string, unknown>> | null | undefined, truncated: string[] | undefined, nodeId: string, name: string): { known: boolean; truncated?: boolean; value?: unknown } {
   // A value the page cut at its cap is not evidence of anything: comparing the prefix to an
   // option list refuted long-but-valid enums. The bridge names the truncated fields.
-  if (Array.isArray(truncated) && truncated.includes(String(nodeId) + '.' + name)) return { known: false, truncated: true };
-  const inputs = serialized?.[String(nodeId)];
+  if (Array.isArray(truncated) && truncated.includes(String(nodeId) + '.' + name)) return { known: false, truncated: true }
+  const inputs = serialized?.[String(nodeId)]
   return inputs && Object.prototype.hasOwnProperty.call(inputs, name)
-    ? { known: true, value: inputs[name] } : { known: false };
+    ? { known: true, value: inputs[name] } : { known: false }
 }
 
 /** Widgets whose current value the server's own definition would reject.
  *  Returns definite violations (`bad`) apart from values the canvas shows but the submission
  *  cannot be judged on (`unverified`): a localized label with no serialized evidence may still
  *  convert at queue time, so it is a question, not a failure. */
-export function paramViolations(nodes, defs, serialized, truncated) {
-  const bad = [], unverified = [], converted = [], unknown = [], ignored = new Set();
-  const cutAtCap = value => typeof value === 'string' && value.length >= 201 && value.endsWith('…');
+export function paramViolations(nodes: PageNode[], defs: NodeDefs, serialized: Record<string, Record<string, unknown>> | null | undefined, truncated: string[] | undefined) {
+  const bad: Record<string, unknown>[] = [], unverified: Record<string, unknown>[] = [], converted: Record<string, unknown>[] = [], unknown: Record<string, unknown>[] = [], ignored = new Set<string>()
+  const cutAtCap = (value: unknown): boolean => typeof value === 'string' && value.length >= 201 && value.endsWith('…')
   for (const node of nodes) {
-    const def = defs[node.type];
+    const def = defs[node.type]
     if (!def) {
-      if (isolated(node)) ignored.add(node.type);
-      else unknown.push({ nodeId: node.id, type: node.type, title: node.title, reason: 'object_info 里没有该类型' });
-      continue;
+      if (isolated(node)) ignored.add(node.type)
+      else unknown.push({ nodeId: node.id, type: node.type, title: node.title, reason: 'object_info 里没有该类型' })
+      continue
     }
-    const inputs = defInputs(def);
+    const inputs = defInputs(def)
     for (const widget of node.widgets || []) {
-      const spec = inputs[widget.name];
-      if (!spec || spec.kind === 'connect') continue;
-      const value = widget.value;
-      if (value === null || value === undefined) continue;
-      const submitted = submittedValue(serialized, truncated, node.id, widget.name);
-      const truth = submitted.known ? submitted.value : value;
-      const evidence = (accepted, likely) => ({
+      const spec = inputs[widget.name]
+      if (!spec || spec.kind === 'connect') continue
+      const value = widget.value
+      if (value === null || value === undefined) continue
+      const submitted = submittedValue(serialized, truncated, node.id, widget.name)
+      const truth = submitted.known ? submitted.value : value
+      const evidence = (accepted: unknown, likely: string): Record<string, unknown> => ({
         nodeId: node.id, type: node.type, title: node.title, widget: widget.name, value: truth,
         accepted, widgetKind: widget.kind,
         ...(submitted.known ? { canvasValue: value, source: 'graphToPrompt' } : {}),
-        likely
-      });
+        likely,
+      })
       if (spec.options && cutAtCap(value) && !submitted.known) {
-        unverified.push(evidence(spec.options.slice(0, 20), '画布值超过了回执的截断上限，无法与权威域比对；缩短这个值或直接看该任务实际提交的 API prompt。'));
-        continue;
+        unverified.push(evidence(spec.options.slice(0, 20), '画布值超过了回执的截断上限，无法与权威域比对；缩短这个值或直接看该任务实际提交的 API prompt。'))
+        continue
       }
       if (submitted.truncated) {
-        unverified.push(evidence(spec.options ? spec.options.slice(0, 20) : [], '序列化后的提交值超过了回执的截断上限，无法判定；不要因为这条去改画布值。'));
-        continue;
+        unverified.push(evidence(spec.options ? spec.options.slice(0, 20) : [], '序列化后的提交值超过了回执的截断上限，无法判定；不要因为这条去改画布值。'))
+        continue
       }
       if (spec.options && !spec.options.includes(value)) {
-        const accepted = spec.options.slice(0, 20);
+        const accepted = spec.options.slice(0, 20)
         if (!submitted.known) {
-          unverified.push(evidence(accepted, '画布显示值不在服务端权威域内，但没有序列化证据说明提交的是什么：前端可能在排队时转换（本地化枚举常见如此）。先 run 看回执，不要把画布值当 API 值改写。'));
+          unverified.push(evidence(accepted, '画布显示值不在服务端权威域内，但没有序列化证据说明提交的是什么：前端可能在排队时转换（本地化枚举常见如此）。先 run 看回执，不要把画布值当 API 值改写。'))
         } else if (spec.options.includes(submitted.value)) {
           // The submitted value is legal, so the queue will accept it. The canvas string is a
           // display layer, not a value to repair: report it as information, not as an open question.
-          converted.push(evidence(accepted, '画布值只是显示层；序列化后的提交值在权威域内，前端已在排队时转换，本次能正常跑。只有绕过前端直接提交 API prompt 时才会用到画布值，那时要写权威值。'));
+          converted.push(evidence(accepted, '画布值只是显示层；序列化后的提交值在权威域内，前端已在排队时转换，本次能正常跑。只有绕过前端直接提交 API prompt 时才会用到画布值，那时要写权威值。'))
         } else {
           // Not a definite failure: a node that declares `VALIDATE_INPUTS(**kwargs)` skips
           // ComfyUI's own combo check, so a value outside the advertised set can still queue.
           // 26 such definitions exist on this machine, 10 of them the kwargs form — refuting
           // here tells the model to repair a workflow that runs.
-          unverified.push(evidence(accepted, '序列化后的提交值也不在权威枚举里，但这不足以判定会被拒绝：带 VALIDATE_INPUTS(**kwargs) 的节点会跳过 ComfyUI 的枚举校验。先 run 看该节点的回执，再决定要不要改。'));
+          unverified.push(evidence(accepted, '序列化后的提交值也不在权威枚举里，但这不足以判定会被拒绝：带 VALIDATE_INPUTS(**kwargs) 的节点会跳过 ComfyUI 的枚举校验。先 run 看该节点的回执，再决定要不要改。'))
         }
       } else if (typeof truth === 'number' && ((spec.min != null && truth < spec.min) || (spec.max != null && truth > spec.max))) {
         bad.push(evidence([spec.min ?? null, spec.max ?? null],
-          submitted.known ? '序列化后的提交值超出服务端允许范围' : '超出服务端允许范围'));
+          submitted.known ? '序列化后的提交值超出服务端允许范围' : '超出服务端允许范围'))
       }
     }
   }
-  return { bad, unverified, converted, unknown, ignoredTypes: [...ignored] };
+  return { bad, unverified, converted, unknown, ignoredTypes: [...ignored] }
 }
 
-export function auditGraph({ page, defs }) {
-  const nodes = page?.nodes || [];
+export function auditGraph({ page, defs }: { page?: PageFacts | null; defs: NodeDefs }) {
+  const nodes = page?.nodes || []
   // A missing wire only blocks when the node is on the way to an output node. Unreachable
   // leftovers are reported as advice: they are not part of what the submission executes.
   const reachable = executionReach(nodes, defs);
@@ -310,15 +324,15 @@ export function auditGraph({ page, defs }) {
  *  be written at all through the tool face. It exists because the alternative was a `node.properties`
  *  write channel (round 6, R6-6): a channel that writes pack-private state with nothing to validate it
  *  against is more dangerous than telling the caller up front where the value really lives. */
-export function auditWrites({ page, defs = {}, filter }) {
+export function auditWrites({ page, defs = {}, filter }: { page?: PageFacts | null; defs?: NodeDefs; filter?: string }): Record<string, unknown> {
   let nodes = page?.nodes || [];
   if (filter) {
     const needle = String(filter).toLowerCase();
     nodes = nodes.filter(node => (node.type + ' ' + (node.title || '') + ' ' + node.id).toLowerCase().includes(needle));
   }
-  const blocked = [], conditional = [];
-  const reasons = {};
-  const count = (key, entry) => { reasons[key] = (reasons[key] || 0) + 1; return entry; };
+  const blocked: Record<string, unknown>[] = [], conditional: Record<string, unknown>[] = []
+  const reasons: Record<string, number> = {}
+  const count = <T>(key: string, entry: T): T => { reasons[key] = (reasons[key] || 0) + 1; return entry }
   let controls = 0;
   let buttons = 0;
   for (const node of nodes) {
@@ -430,7 +444,7 @@ export function auditWrites({ page, defs = {}, filter }) {
   return totals;
 }
 
-export function auditParams({ page, defs, filter }) {
+export function auditParams({ page, defs, filter }: { page?: PageFacts | null; defs: NodeDefs; filter?: string }): Record<string, unknown> {
   let nodes = page?.nodes || [];
   if (filter) {
     const needle = String(filter).toLowerCase();
@@ -466,7 +480,7 @@ export function auditParams({ page, defs, filter }) {
 }
 
 /** Compact model-facing envelope: verdict first, evidence after, never the whole graph. */
-export function auditReply(body) {
+export function auditReply(body: Record<string, unknown>): { content: Array<{ type: string; text: string }>; structuredContent: Record<string, unknown> } {
   const text = JSON.stringify(body);
   return { content: [{ type: 'text', text }], structuredContent: body };
 }

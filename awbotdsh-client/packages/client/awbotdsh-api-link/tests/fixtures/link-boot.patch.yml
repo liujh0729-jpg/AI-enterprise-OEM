@@ -1,0 +1,20 @@
+# Test-only overlay: boot the shipped headless profile with a loopback web server
+# and mount the real api-link plugin so model-channel sync runs through the Loader.
+- id: headless-startup
+  disabled: true
+
+- id: headless-runner
+  disabled: true
+
+- insert:
+    - id: link-boot-webserver
+      name: '@deepseek-ai/dsh-host-webserver'
+      config:
+        host: 127.0.0.1
+        port: 0
+
+    - id: link-boot-credentials
+      name: './fake-credentials.ts'
+
+    - id: link-boot-api-link
+      name: '@aipdd/dsh-awbotdsh-api-link'

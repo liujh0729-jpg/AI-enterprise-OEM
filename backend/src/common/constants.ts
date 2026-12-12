@@ -310,6 +310,7 @@ export const CATEGORY_LABELS: Record<string, string> = {
   COMPUTE: '算力服务',
   HARDWARE: '硬件服务',
   DATA_SERVICE: '数据服务',
+  PLATFORM_AGENT: '平台代理商',
 };
 /**
  * 板块启停开关（system_settings.key）：平台管理员在管理后台控制，

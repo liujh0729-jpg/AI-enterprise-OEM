@@ -1997,10 +1997,87 @@ class L10nZh extends L10n {
   String get awbotSiteMissing => '请先填写站点地址';
 
   @override
+  String get awbotDirectMissing => '请先与电脑完成直连配对';
+
+  @override
+  String get awbotDirectPair => '扫码直连电脑';
+
+  @override
+  String get awbotDirectRepair => '扫码添加电脑';
+
+  @override
+  String get awbotDirectHint => '不依赖平台：扫电脑「手机 AWBot 与主机绑定」里的直连码即可配对';
+
+  @override
+  String get awbotDirectMultiHost => '已配对的电脑都留在列表里；指令与消息只属于当前主机，切换后各看各的';
+
+  @override
+  String get awbotDirectTitle => '直连电脑';
+
+  @override
+  String get awbotDirectSectionTitle => '配对电脑（同一网络即可，不需要平台）';
+
+  @override
+  String get awbotBadgePlatform => '平台';
+
+  @override
+  String get awbotBadgeComputer => '电脑';
+
+  @override
+  String get awbotBadgeReachable => '互通';
+
+  @override
+  String awbotOfferTitle(String site) {
+    return '这台电脑请求把你登录到 $site';
+  }
+
+  @override
+  String get awbotOfferHint => '用电脑备好的一次性票据完成平台登录，不需要账号密码。';
+
+  @override
+  String get awbotOfferAccept => '登录';
+
+  @override
+  String get awbotOfferIgnore => '忽略';
+
+  @override
+  String get awbotOfferExpired => '该登录请求已过期，请重新配对电脑。';
+
+  @override
+  String get awbotHostClaimSent => '已把本手机的平台绑定提供给电脑（待电脑确认）';
+
+  @override
+  String get awbotDirectHost => '电脑';
+
+  @override
+  String get awbotDirectSend => '发送';
+
+  @override
+  String get awbotDirectPlaceholder => '要交给电脑执行的指令';
+
+  @override
+  String get awbotDirectUnpair => '断开直连';
+
+  @override
+  String get awbotDirectEmpty => '暂无消息。电脑发来的消息会显示在这里。';
+
+  @override
+  String get awbotDirectPaired => '直连已建立，可与电脑互发消息';
+
+  @override
+  String get awbotDirectReplyFailed => '本机引擎未运行，消息已收到但未执行';
+
+  @override
+  String get awbotPeerLinked => '消息经电脑的 DSH Remote 连接传输';
+
+  @override
+  String get awbotPeerConnecting => '正在接入电脑的 DSH Remote 连接…';
+
+  @override
   String get awbotScanPair => '扫码配对';
 
   @override
-  String get awbotScanPairHint => '用手机扫描平台或 AWBotDSH 上的二维码：平台码只连接平台；AWBotDSH 码会同时连接平台和这台电脑。';
+  String get awbotScanPairHint => '用手机扫描平台或电脑上的二维码：电脑码把这台电脑的消息、任务与远程会话都连过来；平台码只连接平台。';
 
   @override
   String get awbotManualPair => '手动输入配对码';
@@ -2012,13 +2089,13 @@ class L10nZh extends L10n {
   String get awbotPairSubmit => '配对';
 
   @override
-  String get awbotScanTitle => '扫码配对';
+  String get awbotScanTitle => '扫码配对电脑';
 
   @override
-  String get awbotScanHint => '对准平台「AWBot 手机」页或 AWBotDSH「设备绑定」里显示的二维码。';
+  String get awbotScanHint => '对准电脑上的二维码：配对后这台电脑的消息、任务与远程会话都连到本机。平台的账号二维码也从这里扫。';
 
   @override
-  String get awbotScanInvalid => '不是有效的 AWBot 配对二维码';
+  String get awbotScanInvalid => '不是有效的配对二维码';
 
   @override
   String get awbotScanUnavailable => '相机不可用，可改用相册里的二维码截图';
@@ -2034,6 +2111,103 @@ class L10nZh extends L10n {
 
   @override
   String get awbotDesktopHost => '同时连接的 AWBotDSH 主机';
+
+  @override
+  String get awbotCommandsSent => '发给电脑的指令';
+
+  @override
+  String get awbotCommandSubmitted => '已提交';
+
+  @override
+  String get awbotCommandRunning => '执行中';
+
+  @override
+  String get awbotCommandBlocked => '等待手机确认';
+
+  @override
+  String get awbotApprovalTimeout => '等待手机确认超时，指令未执行';
+
+  @override
+  String get awbotInboundInterrupted => '上次执行中断，未重复执行';
+
+  @override
+  String get awbotSendToHost => '向主机发送指令';
+
+  @override
+  String get awbotSendToHostHint => '发给已配对的电脑执行';
+
+  @override
+  String get awbotSendHost => '发送到电脑';
+
+  @override
+  String get awbotSendHostEmpty => '还没有配对的电脑，请先扫码直连';
+
+  @override
+  String get awbotSendToHostPlaceholder => '要电脑做的事';
+
+  @override
+  String get awbotSendToHostRequired => '请先输入要发送的指令';
+
+  @override
+  String get awbotSendToHostSending => '发送中…';
+
+  @override
+  String get awbotCommandWaiting => '等待电脑确认';
+
+  @override
+  String awbotCommandTooLong(int count) {
+    return '指令最长 $count 字';
+  }
+
+  @override
+  String get awbotComputerOpen => '电脑工作区';
+
+  @override
+  String get awbotComputerOpenHint => '只读浏览电脑上的工作区、会话与文本记录，不会在电脑上执行任何操作。';
+
+  @override
+  String get awbotComputerWorkspaces => '电脑上的工作区';
+
+  @override
+  String get awbotComputerSessions => '最近会话';
+
+  @override
+  String get awbotComputerTranscript => '文本记录';
+
+  @override
+  String get awbotComputerReadOnlyHint => '只读镜像：内容是电脑那边的，电脑是唯一事实来源。';
+
+  @override
+  String get awbotComputerRefresh => '刷新';
+
+  @override
+  String get awbotComputerNoWorkspaces => '电脑上还没有工作区。';
+
+  @override
+  String get awbotComputerNoSessions => '这个工作区里还没有会话。';
+
+  @override
+  String get awbotComputerNoTranscript => '这条会话还没有文本记录。';
+
+  @override
+  String get awbotComputerReadFailed => '读取失败';
+
+  @override
+  String get awbotComputerRoleUser => '你';
+
+  @override
+  String get awbotComputerRoleAssistant => '助手';
+
+  @override
+  String awbotHostConversationTitle(String host) {
+    return '与 $host 的会话';
+  }
+
+  @override
+  String get awbotHostConversationEmpty => '还没有向这台电脑发送过指令';
+
+  @override
+  String get awbotHostConversationHint => '继续给这台电脑发指令';
 
   @override
   String get botsFolderGone => '这个文件夹已经不在了';
@@ -3687,30 +3861,6 @@ class L10nZh extends L10n {
   String get catalogVoiceInputSummary => '输入框里的麦克风';
 
   @override
-  String get catalogCommunitySharingSection => '社区与分享';
-
-  @override
-  String get catalogForum => '论坛';
-
-  @override
-  String get catalogForumSummary => '提问、分享、找同好';
-
-  @override
-  String get catalogCommunity => '社区';
-
-  @override
-  String get catalogCommunitySummary => '精选与交流群';
-
-  @override
-  String get catalogBotSummary => 'Bot 团队与群聊';
-
-  @override
-  String get catalogShareProfile => '分享配置';
-
-  @override
-  String get catalogShareProfileSummary => '插件、设置与技能';
-
-  @override
   String get catalogHostsSettingsSection => '主机与设置';
 
   @override
@@ -3763,9 +3913,6 @@ class L10nZh extends L10n {
 
   @override
   String get catalogDiagnosticsSummary => '导出诊断包';
-
-  @override
-  String get catalogWebSummary => 'DSH 官方界面';
 
   @override
   String get catalogPluginPanel => '插件面板';
@@ -6131,6 +6278,21 @@ class L10nZh extends L10n {
 
   @override
   String get systemImeMemory => '证据仅存内存，重启清除；新采集会替换旧证据。仅手动“让 AI 看诊断”或导出 ZIP 时包含。清除不会撤回已写入的快照或导出文件。';
+
+  @override
+  String get engineLogsShare => '分享运行日志';
+
+  @override
+  String get engineLogsShareHint => '把引擎最近的运行日志以纯文本发给其他应用，便于排查问题。';
+
+  @override
+  String get engineLogsSave => '保存运行日志到「下载」';
+
+  @override
+  String get engineLogsSaveHint => '存为 .log 文本文件，可直接打开查看。';
+
+  @override
+  String get engineLogsEmpty => '还没有可导出的引擎日志。';
 
   @override
   String get engineNewChatDefaultsLast => '新对话默认（上次选择）';
@@ -14889,6 +15051,12 @@ class L10nZh extends L10n {
   String get plugslotsChatEntry => '插件';
 
   @override
+  String get plugslotsCreativeUnavailable => '创作工具现在打不开，检查插件是否已安装并启用。';
+
+  @override
+  String get plugslotsCreativeLoading => '正在打开创作工具…';
+
+  @override
   String plugslotsChatWebFrom(String names) {
     return '网页插件 · $names';
   }
@@ -15887,10 +16055,25 @@ class L10nZh extends L10n {
   String get remoteRestoreServer => '改回默认服务器 dsh.r2049.cn';
 
   @override
-  String get remoteConsole => '远程控制台';
+  String get remoteHostsIntro => '在手机上接着用电脑或服务器上的 DSH';
 
   @override
-  String get remoteHostsIntro => '在手机上接着用电脑或服务器上的 DSH';
+  String get remoteAwbotOnlyHint => '远程主机使用 AWBot 直连；可配对多台电脑，选中的一台是当前主机';
+
+  @override
+  String get remoteAwbotSection => 'AWBot 直连电脑';
+
+  @override
+  String get remoteAwbotEmpty => '还没有连接电脑：用手机 AWBot 扫描电脑上的直连码即可';
+
+  @override
+  String get remoteAwbotActive => '当前主机';
+
+  @override
+  String get remoteAwbotPaired => '已配对，点按切换';
+
+  @override
+  String get remoteDirectTunnelFailed => '直连隧道没连上：这台电脑没有给出可用的通道';
 
   @override
   String get remoteSshHosts => 'SSH 主机';
@@ -15903,15 +16086,6 @@ class L10nZh extends L10n {
 
   @override
   String get remoteSshDirect => '不经过第三方服务器';
-
-  @override
-  String get remoteOtherMethods => '其他方式';
-
-  @override
-  String get remoteWebConsole => '网页版远程控制台';
-
-  @override
-  String get remoteWebConsoleProvider => 'dsh.r2049.cn · 第三方页面';
 
   @override
   String remoteActiveHost(String name) {
@@ -19888,6 +20062,11 @@ class L10nZh extends L10n {
   @override
   String stateHostRemoteLabel(String name) {
     return '$name · 远程';
+  }
+
+  @override
+  String stateHostDirectLabel(String name) {
+    return '$name · 直连';
   }
 
   @override
@@ -24574,10 +24753,10 @@ class L10nZh extends L10n {
   String get viewSuggestNodePrompt => '在工作区新建一个 Node.js 项目，配好 TypeScript 和一个最小的单元测试。';
 
   @override
-  String get viewSuggestGit => '讲讲 Git';
+  String get viewCreativeTools => '创作工具';
 
   @override
-  String get viewSuggestGitPrompt => '用一个具体例子解释 git rebase 和 git merge 的区别，各自什么时候用。';
+  String get viewCreativeToolsHint => '修图、抠图、视频';
 
   @override
   String get viewSuggestWorkspaceHint => '列出文件和项目';
@@ -24587,9 +24766,6 @@ class L10nZh extends L10n {
 
   @override
   String get viewSuggestNodeHint => 'Node.js 带测试';
-
-  @override
-  String get viewSuggestGitHint => 'rebase 和 merge';
 
   @override
   String get viewTipNext => '下一条小技巧';
@@ -25798,6 +25974,9 @@ class L10nZh extends L10n {
 
   @override
   String get webRelayUnavailable => '经 DSH Remote 中转时打不开网页版，请在那台电脑上打开';
+
+  @override
+  String get webDirectUnavailable => '直连主机的网页版只能在那台电脑上打开';
 
   @override
   String get webSshHost => 'SSH 主机';

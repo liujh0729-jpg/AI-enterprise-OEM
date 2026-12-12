@@ -144,8 +144,6 @@ export { formatQuoteText } from './markdown/quote-text.ts'
 
 export type { MarkdownMenuTarget } from './markdown/MarkdownDelegate.tsx'
 // AWBotDSH：目录设置行由各自工具注册，这里提供共享的展示组件。
-export { DirectoryRow } from './DirectoryRow.tsx'
-export type { DirectoryRowLabels, DirectoryRowProps } from './DirectoryRow.tsx'
 
 /** Browser plugin body of the `immediately` row, which registers nothing; other bundles require the exports of this module. */
 export function apply(): void {}

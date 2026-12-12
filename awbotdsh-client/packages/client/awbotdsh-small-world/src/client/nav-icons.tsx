@@ -1,7 +1,5 @@
 import type { ReactNode } from 'react'
 import {
-  IconDataOutlineMedium,
-  IconMailUnreadOutlineMedium,
   IconUserOutlineMedium,
   IconUsersOutlineMedium,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -33,18 +31,18 @@ export function WorldGlyph({ size = 16 }: GlyphProps) {
   </Glyph>
 }
 
-export function MailGlyph({ size = 16 }: GlyphProps) {
-  return <IconMailUnreadOutlineMedium size={size} />
-}
-
-export function DriveGlyph({ size = 16 }: GlyphProps) {
-  return <IconDataOutlineMedium size={size} />
-}
-
 export function LiveGlyph({ size = 16 }: GlyphProps) {
   return <Glyph size={size}>
     <rect x="3" y="6.5" width="12.5" height="11" rx="2.5" />
     <path d="M15.5 10.4l4.1-2.3a.8.8 0 0 1 1.2.7v6.4a.8.8 0 0 1-1.2.7l-4.1-2.3" />
+  </Glyph>
+}
+
+export function SupplyGlyph({ size = 16 }: GlyphProps) {
+  return <Glyph size={size}>
+    <path d="M3.5 7.5h11l-2.5-2.5M20.5 16.5h-11l2.5 2.5" />
+    <circle cx="18" cy="7.5" r="2.6" />
+    <circle cx="6" cy="16.5" r="2.6" />
   </Glyph>
 }
 

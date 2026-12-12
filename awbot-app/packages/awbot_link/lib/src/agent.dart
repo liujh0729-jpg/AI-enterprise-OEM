@@ -21,6 +21,15 @@ final class AgentNotice extends AgentEvent {
   final String text;
 }
 
+/// The turn stopped on an approval only a person can give. It is not a failure and
+/// not the end: the turn stays open until someone answers on this phone, so a remote
+/// caller reports `blocked` instead of a terminal status.
+final class AgentBlocked extends AgentEvent {
+  const AgentBlocked(this.text);
+
+  final String text;
+}
+
 /// The turn ended. Exactly one of [text] / [error] carries the outcome.
 final class AgentSettled extends AgentEvent {
   const AgentSettled({this.text = '', this.error = ''});

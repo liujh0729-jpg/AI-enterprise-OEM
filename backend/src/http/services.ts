@@ -427,6 +427,7 @@ import { OrgStaffService } from '../org-staff/org-staff.service';
 import { OrgStaffController } from '../org-staff/org-staff.controller';
 import { ServiceDeskService } from '../service-desk/service-desk.service';
 import { ServiceDeskController } from '../service-desk/service-desk.controller';
+import { ServiceDeskGuard } from '../service-desk/service-desk.guard';
 import { FeedbackService } from '../feedback/feedback.service';
 import { FeedbackController } from '../feedback/feedback.controller';
 import { LivecodeService } from '../livecode/livecode.service';
@@ -663,6 +664,8 @@ import { CollabService } from '../collab/collab.service';
 import { CollabController } from '../collab/collab.controller';
 import { GapScopeService } from '../gaps/gaps.scope';
 import { EntitlementService } from '../gaps/entitlement.service';
+import { SubscriptionService } from '../gaps/subscription.service';
+import { AgentService } from '../gaps/agent.service';
 import { AppointmentService } from '../gaps/appointment.service';
 import { MailTemplateService } from '../gaps/mail-template.service';
 import { PageAssistantService } from '../gaps/assistant.service';
@@ -680,6 +683,7 @@ import { OrgContextService } from '../gaps/org-context.service';
 import { UsageService } from '../gaps/usage.service';
 import {
   EntitlementController,
+  AgentController,
   AppointmentController,
   MailTemplateController,
   AssistantController,
@@ -2416,6 +2420,7 @@ export function createServices() {
   );
   const imController = new ImController(imService);
 
+  const serviceDeskGuard = new ServiceDeskGuard(prismaService);
   const serviceDeskService = new ServiceDeskService(
     prismaService,
     identityService,
@@ -2423,6 +2428,7 @@ export function createServices() {
     notificationService,
     systemAssetService,
     contentModelSettingService,
+    serviceDeskGuard,
   );
   const serviceDeskController = new ServiceDeskController(serviceDeskService);
   const feedbackService = new FeedbackService(
@@ -3710,6 +3716,13 @@ export function createServices() {
     prismaService,
     gapScopeService,
   );
+  const subscriptionService = new SubscriptionService(
+    prismaService,
+    gapScopeService,
+    pointsService,
+    pointsSettingsService,
+    wechatPayClient,
+  );
   const appointmentService = new AppointmentService(
     prismaService,
     gapScopeService,
@@ -3771,7 +3784,16 @@ export function createServices() {
     gapScopeService,
   );
   const usageService = new UsageService(prismaService, gapScopeService);
-  const entitlementController = new EntitlementController(entitlementService);
+  const entitlementController = new EntitlementController(
+    entitlementService,
+    subscriptionService,
+  );
+  const agentService = new AgentService(
+    prismaService,
+    gapScopeService,
+    notificationService,
+  );
+  const agentController = new AgentController(agentService);
   const appointmentController = new AppointmentController(appointmentService);
   const mailTemplateController = new MailTemplateController(
     mailTemplateService,
@@ -4446,6 +4468,7 @@ export function createServices() {
     // 附录 B 补齐项：公开预约 / 报价 PDF / 条款正文在根 app 上直接取用。
     gaps: {
       entitlements: entitlementService,
+      subscription: subscriptionService,
       appointments: appointmentService,
       mailTemplates: mailTemplateService,
       assistant: pageAssistantService,
@@ -4701,6 +4724,7 @@ export function createServices() {
       scrmController,
       collabController,
       entitlementController,
+      agentController,
       appointmentController,
       mailTemplateController,
       assistantController,

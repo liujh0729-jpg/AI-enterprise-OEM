@@ -22,6 +22,10 @@ import {
   CHANGELOG_CATEGORY_LABELS,
   ENTITLEMENT_AUDIENCES,
   ENTITLEMENT_AUDIENCE_LABELS,
+  PLAN_BILLING_CYCLES,
+  PLAN_BILLING_CYCLE_LABELS,
+  PLAN_REWARD_KINDS,
+  PLAN_REWARD_KIND_LABELS,
   TERMS_CATEGORIES,
   TERMS_CATEGORY_LABELS,
 } from "@enterprise/contracts";
@@ -101,10 +105,37 @@ export function GapsEntitlementsTab() {
         audience: editing.audience,
         description: editing.description,
         priceMonthly: editing.priceMonthly,
+        priceYearly: editing.priceYearly,
+        yearlyDiscountPercent: editing.yearlyDiscountPercent,
+        billingCycles: editing.billingCycles,
+        seatEnabled: editing.seatEnabled,
+        minSeats: editing.minSeats,
+        maxSeats: editing.maxSeats,
+        seatTiers: editing.seatTiers.map((tier) => ({ ...tier })),
+        userRewardKind: editing.userRewardKind,
+        userRewardValue: editing.userRewardValue,
+        agentRewardKind: editing.agentRewardKind,
+        agentRewardValue: editing.agentRewardValue,
         status: editing.status,
         quotas: editing.quotas.map((quota) => ({ ...quota })),
       }
-    : { audience: "ENTERPRISE", status: "ACTIVE", priceMonthly: 0, quotas: [] };
+    : {
+        audience: "ENTERPRISE",
+        status: "ACTIVE",
+        priceMonthly: 0,
+        priceYearly: 0,
+        yearlyDiscountPercent: 0,
+        billingCycles: ["MONTH"],
+        seatEnabled: false,
+        minSeats: 1,
+        maxSeats: 100,
+        seatTiers: [],
+        userRewardKind: "FIXED",
+        userRewardValue: 0,
+        agentRewardKind: "PERCENT",
+        agentRewardValue: 0,
+        quotas: [],
+      };
 
   const save = async () => {
     try {
@@ -147,6 +178,26 @@ export function GapsEntitlementsTab() {
       title: "月费",
       width: 110,
       render: (_, row) => `¥${Number(row.priceMonthly || 0).toFixed(2)}`,
+    },
+    {
+      title: "年费",
+      width: 110,
+      render: (_, row) =>
+        row.priceYearly > 0
+          ? `¥${Number(row.priceYearly).toFixed(2)}${row.yearlyDiscountPercent ? `（${row.yearlyDiscountPercent}% 折）` : ""}`
+          : "—",
+    },
+    {
+      title: "计费周期",
+      width: 120,
+      render: (_, row) =>
+        row.billingCycles.map((c) => PLAN_BILLING_CYCLE_LABELS[c] || c).join(" / "),
+    },
+    {
+      title: "席位包",
+      width: 120,
+      render: (_, row) =>
+        row.seatEnabled ? `${row.minSeats}–${row.maxSeats} 席（${row.seatTiers.length} 档）` : "不支持",
     },
     {
       title: "配额项",
@@ -317,6 +368,52 @@ export function GapsEntitlementsTab() {
             <Form.Item name="priceMonthly" label="月费" style={{ width: 130 }}>
               <InputNumber min={0} style={{ width: "100%" }} prefix="¥" />
             </Form.Item>
+            <Form.Item name="priceYearly" label="年费" style={{ width: 130 }}>
+              <InputNumber min={0} style={{ width: "100%" }} prefix="¥" />
+            </Form.Item>
+            <Form.Item name="yearlyDiscountPercent" label="年付折扣%" style={{ width: 120 }}>
+              <InputNumber min={0} max={100} style={{ width: "100%" }} />
+            </Form.Item>
+            <Form.Item name="billingCycles" label="计费周期" style={{ width: 180 }}>
+              <Select
+                mode="multiple"
+                options={PLAN_BILLING_CYCLES.map((value) => ({
+                  value,
+                  label: PLAN_BILLING_CYCLE_LABELS[value],
+                }))}
+              />
+            </Form.Item>
+            <Form.Item name="seatEnabled" label="支持席位包" valuePropName="checked" style={{ width: 120 }}>
+              <Switch />
+            </Form.Item>
+            <Form.Item name="minSeats" label="最少席位" style={{ width: 110 }}>
+              <InputNumber min={1} style={{ width: "100%" }} />
+            </Form.Item>
+            <Form.Item name="maxSeats" label="最多席位" style={{ width: 110 }}>
+              <InputNumber min={1} style={{ width: "100%" }} />
+            </Form.Item>
+            <Form.Item name="userRewardKind" label="购方奖励方式" style={{ width: 170 }}>
+              <Select
+                options={PLAN_REWARD_KINDS.map((value) => ({
+                  value,
+                  label: PLAN_REWARD_KIND_LABELS[value],
+                }))}
+              />
+            </Form.Item>
+            <Form.Item name="userRewardValue" label="购方奖励值" style={{ width: 130 }}>
+              <InputNumber min={0} style={{ width: "100%" }} />
+            </Form.Item>
+            <Form.Item name="agentRewardKind" label="代理商奖励方式" style={{ width: 170 }}>
+              <Select
+                options={PLAN_REWARD_KINDS.map((value) => ({
+                  value,
+                  label: PLAN_REWARD_KIND_LABELS[value],
+                }))}
+              />
+            </Form.Item>
+            <Form.Item name="agentRewardValue" label="代理商奖励值" style={{ width: 130 }}>
+              <InputNumber min={0} style={{ width: "100%" }} />
+            </Form.Item>
             <Form.Item name="status" label="状态" style={{ width: 110 }}>
               <Select
                 options={[
@@ -365,6 +462,35 @@ export function GapsEntitlementsTab() {
                 ))}
                 <Button type="dashed" block onClick={() => add({ access: "allowed", limitCount: -1 })}>
                   添加配额项
+                </Button>
+              </>
+            )}
+          </Form.List>
+          <Form.List name="seatTiers">
+            {(fields, { add, remove }) => (
+              <>
+                <div style={{ marginTop: 12, marginBottom: 6, color: "rgba(0,0,0,0.65)" }}>
+                  席位折扣阶梯（买够最少席位数即按该折扣，取满足条件的最高档）
+                </div>
+                {fields.map((field) => (
+                  <Space key={field.key} align="baseline" style={{ display: "flex", marginBottom: 6 }} wrap>
+                    <Form.Item
+                      name={[field.name, "minSeats"]}
+                      rules={[{ required: true, message: "最少席位" }]}
+                      style={{ width: 140, marginBottom: 0 }}
+                    >
+                      <InputNumber min={1} style={{ width: "100%" }} placeholder="最少席位" />
+                    </Form.Item>
+                    <Form.Item name={[field.name, "discountPercent"]} style={{ width: 140, marginBottom: 0 }}>
+                      <InputNumber min={0} max={100} style={{ width: "100%" }} placeholder="折扣 %" />
+                    </Form.Item>
+                    <Button type="link" danger onClick={() => remove(field.name)}>
+                      移除
+                    </Button>
+                  </Space>
+                ))}
+                <Button type="dashed" block onClick={() => add({ minSeats: 10, discountPercent: 5 })}>
+                  添加席位折扣档
                 </Button>
               </>
             )}

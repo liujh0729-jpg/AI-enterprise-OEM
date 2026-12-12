@@ -85,7 +85,7 @@ export function enhancementTools(ctx: Context): ToolDefinition[] {
     }),
     tool({
       name: 'volc_video_enhance',
-      description: '画质增强标准版/专业版：修复清晰度、降噪、去压缩块、提升色彩与细节，可指定分辨率、码率、帧率、编码和输出位置。适合老片修复、UGC 提质、短剧/影视交付；要求生成式补细节时改用 volc_video_enhance_generative。支持本机视频或 URL，返回可查询的 taskId。',
+      description: '画质增强标准版/专业版：修复清晰度、降噪、去压缩块、提升色彩与细节，可指定分辨率、码率、帧率、编码和输出位置。适合老片修复、UGC 提质、影视交付；要求生成式补细节时改用 volc_video_enhance_generative。支持本机视频或 URL，返回可查询的 taskId。',
       parameters: {
         video: { type: 'string', required: true, description: '本机绝对路径，或 http(s)/mediakit://、vod://、tos:// 地址' },
         toolVersion: { type: 'string', enum: ['standard', 'professional'], description: '标准版或专业版，默认 standard' },

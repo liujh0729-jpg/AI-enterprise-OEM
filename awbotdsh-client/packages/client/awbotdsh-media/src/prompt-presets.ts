@@ -14,7 +14,7 @@ export const PROMPT_PRESETS: readonly PromptPresetDefinition[] = [
   {
     key: 'story.style',
     group: 'text',
-    default: '竖屏短剧节奏：开场三秒抓人，对白短促口语化，结尾落在钩子上。',
+    default: '竖屏影视节奏：开场三秒抓人，对白短促口语化，结尾落在钩子上。',
   },
   {
     key: 'script.style',

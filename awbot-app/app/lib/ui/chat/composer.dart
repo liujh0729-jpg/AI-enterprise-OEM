@@ -421,7 +421,7 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
                     : widget.waitHint ??
                           (widget.running && !waiting
                               ? l10n.chatGeneratingSteerHint
-                              : widget.placeholder ?? l10n.chatComposerHint),
+                              : widget.placeholder ?? ''),
             };
             final leading = dictating
                 ? VoiceCancelKey(key: const ValueKey('voice-cancel'), onPressed: voice!.cancel)

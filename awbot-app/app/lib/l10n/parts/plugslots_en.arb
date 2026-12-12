@@ -228,5 +228,7 @@
   "plugslotsPlaceElsewhere": "Elsewhere",
   "plugslotsPlaceUnknown": "Its web interface",
   "plugslotsChatEntry": "Plugins",
+  "plugslotsCreativeUnavailable": "Creative tools can’t open right now; check that the plugin is installed and on.",
+  "plugslotsCreativeLoading": "Opening creative tools…",
   "plugslotsChatWebFrom": "Web plugins · {names}"
 }

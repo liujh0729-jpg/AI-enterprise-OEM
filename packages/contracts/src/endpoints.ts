@@ -7142,6 +7142,21 @@ const localEndpoints = {
               platformFlags: z
                 .object({ flexPayrollEnabled: z.boolean() })
                 .passthrough(),
+              /** 代理会话：代理商切换进入时的发起方与到期信息；普通会话为 null。 */
+              agentContext: z
+                .union([
+                  z.null(),
+                  z
+                    .object({
+                      agentUserId: z.string(),
+                      agentUsername: z.string(),
+                      targetUserId: z.string(),
+                      expiresAt: z.string(),
+                      startedAt: z.string(),
+                    })
+                    .passthrough(),
+                ])
+                .optional(),
             })
             .passthrough(),
         ]),
@@ -11067,6 +11082,21 @@ const localEndpoints = {
               platformFlags: z
                 .object({ flexPayrollEnabled: z.boolean() })
                 .passthrough(),
+              /** 代理会话：代理商切换进入时的发起方与到期信息；普通会话为 null。 */
+              agentContext: z
+                .union([
+                  z.null(),
+                  z
+                    .object({
+                      agentUserId: z.string(),
+                      agentUsername: z.string(),
+                      targetUserId: z.string(),
+                      expiresAt: z.string(),
+                      startedAt: z.string(),
+                    })
+                    .passthrough(),
+                ])
+                .optional(),
             })
             .passthrough(),
         ]),

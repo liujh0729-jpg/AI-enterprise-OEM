@@ -8,24 +8,29 @@
 import { credentialRef, resolveCredentialRef } from '@deepseek-ai/dsh-credentials'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-settings'
-import { AIPDD_LABEL, channelOf, POINTS_LABEL, resolveChannel } from './channels.ts'
+import { AIPDD_LABEL, channelReadiness, pickAutoChannel, POINTS_LABEL, preferenceOf, resolveChannel } from './channels.ts'
 import { CallLog } from './call-log.ts'
-import { buildRequestBody, countItems, normalizeItems, operationLabel, platformLabel, routeOf } from './matrix.ts'
-import { AIPDD_KEY_REF, awcoinBalance, awcoinMediaBase, maskSecret, platformCatalogUrl, PlazaProbe, readLinkProfile } from './plaza.ts'
+import { buildRequestBody, countItems, normalizeItems, operationLabel, platformLabel, routeOf, type MediaRoute } from './matrix.ts'
+import { AIPDD_KEY_REF, awcoinBalance, awcoinMediaBase, maskSecret, normalizeGatewayBase, platformCatalogUrl, PlazaProbe, readLinkProfile } from './plaza.ts'
 import type {
 
   ChannelReport,
+  DiscoveredInterface,
   MediaApiStatus,
   MediaCallRecord,
   MediaCallResult,
   MediaChannel,
+  MediaOperation,
+  MediaPlatform,
+  MediaPreference,
   MediaTransport,
 } from './types.ts'
 import { strOf } from '../narrow.js'
 
 /** 设置命名空间 `media-api` 的三项。 */
 export interface MediaApiSettings {
-  billing: MediaChannel
+  /** 通道偏好：auto / points / awcoin（显式设置最优先）。 */
+  billing: MediaPreference
   enabled: boolean
   showCost: boolean
 }
@@ -36,7 +41,7 @@ export type MediaSettingKey = keyof MediaApiSettings
 /** 服务读取的实时设置取值器（Host 侧由 volatile Config 引用提供，测试可注入常量）。 */
 export interface MediaConfigReader {
   enabled(): boolean
-  billing(): MediaChannel
+  billing(): MediaPreference
   showCost(): boolean
   /** 把一项设置写回入口命名空间；由门面绑定 volatile Config 的落盘通道。 */
   write(key: MediaSettingKey, value: MediaApiSettings[MediaSettingKey]): Promise<void>
@@ -53,8 +58,8 @@ function booleanOf(name: string) {
 /** 可写入的设置项校验：越界值在落盘前拒掉。 */
 const SETTING_VALUES: Record<MediaSettingKey, (value: unknown) => MediaApiSettings[MediaSettingKey]> = {
   billing: (value) => {
-    const parsed = channelOf(value)
-    if (parsed === undefined) throw new Error('billing 只接受 points 或 awcoin')
+    const parsed = preferenceOf(value)
+    if (parsed === undefined) throw new Error('通道偏好只接受 auto / points / awcoin')
     return parsed
   },
   enabled: booleanOf('enabled'),
@@ -69,9 +74,9 @@ const SETTING_VALUES: Record<MediaSettingKey, (value: unknown) => MediaApiSettin
  */
 export function statusHint(status: number): string {
   if (status === 400) return '参数不合规，未发起查询，不扣费'
-  if (status === 401) return '凭据无效或已失效，未发起查询，不扣费'
+  if (status === 401) return '凭据无效或已失效，未发起查询，不扣费：请重新完成设备绑定，或在「应用设置 → API 与平台连接」更新并测试 AIPDD API Key'
   if (status === 402) return '余额不足，本次未扣费：请到平台充值，或在「设置 → 接口能力」改用已绑定的 AIPDD 直连通道'
-  if (status === 403) return '平台拒绝该调用（未启用或无权限），不扣费'
+  if (status === 403) return '平台拒绝该调用（未启用或无权限），不扣费：请到「设置 → 接口能力」启用该通道，或改用已授权的通道'
   if (status === 404) return '该接口未上架，不扣费'
   if (status === 429) return '上游限流，本次按未受理处理；不要连续重提'
   if (status === 502) return '查询失败但可能已扣费，严禁自动重提；请到平台「API 广场 → 我的用量」按 request_id 核对'
@@ -182,13 +187,55 @@ export class MediaApiService {
     signal: AbortSignal,
   ): Promise<MediaCallResult> {
     const route = routeOf(platform, operation)
-    const body = buildRequestBody(route, args)
-    const requested = channelOf(billing) ?? this.config.billing()
+    return this.callRoute(tool, route, buildRequestBody(route, args), billing, signal)
+  }
+
+  /**
+   * 调用平台发现到、但本地矩阵没有的接口：按目录返回的路径与参数直发。
+   * 计费、台账与错误口径与内置接口相同，只少了本地方言归一（字段原样返回）。
+   * @param tool - 工具名，写进调用台账。
+   * @param entry - 发现条目（平台 / 操作 / 对外路径）。
+   * @param args - 上游参数（已按发现到的参数名整理）。
+   * @param billing - 本次通道覆盖。
+   * @param signal - 调用取消信号。
+   * @returns 归一结果，含实际通道与成本说明。
+   */
+  async callDiscovered(
+    tool: string,
+    entry: DiscoveredInterface,
+    args: Record<string, unknown>,
+    billing: unknown,
+    signal: AbortSignal,
+  ): Promise<MediaCallResult> {
+    const route: MediaRoute = {
+      platform: entry.platform as MediaPlatform,
+      operation: entry.operation as MediaOperation,
+      // 对外路径去掉网关的 /v1 前缀（通道 baseUrl 已含 /v1）。
+      path: entry.path.replace(/^\/v1(?=\/)/, ''),
+      locator: 'keyword',
+      idField: '',
+      accountField: '',
+      listKey: 'organic_results',
+      textField: '',
+      params: Object.keys(args),
+      notices: ['该接口来自平台目录，按平台返回的原样字段展示。'],
+    }
+    return this.callRoute(tool, route, args, billing, signal)
+  }
+
+  /** 内置与发现接口共用的执行体：解析通道 → 出站 → 计费台账 → 归一结果。 */
+  private async callRoute(
+    tool: string,
+    route: MediaRoute,
+    body: Record<string, unknown>,
+    billing: unknown,
+    signal: AbortSignal,
+  ): Promise<MediaCallResult> {
     const source = await resolveChannel(this.ctx, {
       enabled: this.config.enabled(),
-      defaultChannel: this.config.billing(),
+      preference: this.config.billing(),
       plaza: this.plaza,
-    }, requested)
+    }, billing)
     const paged = typeof body.cursor === 'string' && body.cursor !== ''
     let response: Awaited<ReturnType<MediaTransport['post']>>
     try {
@@ -210,7 +257,8 @@ export class MediaApiService {
       throw new Error(`${platformLabel(route.platform)} ${operationLabel(route.operation)} 调用失败（HTTP ${String(response.status)}，通道：${source.label}）`
         + `${detail ? `：${detail}` : ''}。${note}`)
     }
-    const data = parsed.data
+    // Google 搜索经网关返回 SerpAPI 的扁平 JSON（无本站 data 信封），整包即是数据。
+    const data = route.platform === 'google' ? (parsed.data ?? parsed) : parsed.data
     const nextCursor = typeof parsed.next_cursor === 'string' ? parsed.next_cursor : ''
     const itemCount = countItems(route, data)
     const costNote = this.config.showCost()
@@ -277,29 +325,25 @@ export class MediaApiService {
    * @returns 设置面板与 `media_status` 共用的视图。
    */
   async status(refresh = false): Promise<MediaApiStatus> {
-    const [plaza, points, awcoin, aipdd] = await Promise.all([
+    const [plaza, points, awcoin, aipdd, readiness] = await Promise.all([
       refresh ? this.plaza.sync(true) : this.plaza.cached(),
       this.plaza.pointsBalance(),
       awcoinBalance(this.ctx),
       this.aipddKeyState(),
+      channelReadiness(this.ctx, this.plaza),
     ])
     const settings = this.settings()
     const link = await readLinkProfile()
     const awcoinBase = awcoinMediaBase()
+    // 只配一项时，另一项灰显（available=false）并给原因；总开关关闭时两项都灰显。
     const channels: ChannelReport[] = [
       {
         channel: 'points',
         label: POINTS_LABEL,
-        available: settings.enabled && plaza.paired && plaza.enabled && plaza.keyConfigured,
+        available: settings.enabled && readiness.points.ready,
         reason: !settings.enabled
           ? '接口能力总开关已关闭：到「设置 → 接口能力」打开'
-          : !plaza.paired
-            ? plaza.reason || '未配对平台账号：到「设置 → 账号与余额」用平台地址 + 绑定码完成配对'
-            : !plaza.enabled
-              ? plaza.reason || '平台未启用 API 广场：平台后台「API 广场 → 策略」打开对接开关，或在「设置 → 接口能力」改用 AIPDD 直连通道'
-              : !plaza.keyConfigured
-                ? '缺少平台签发的 ek_ Key：在平台「API Key 管理」签发后重新配对，或点本页「重新读取平台配置」'
-                : '',
+          : readiness.points.reason,
         baseUrl: plaza.baseUrl,
         keyConfigured: plaza.keyConfigured,
         masked: plaza.masked,
@@ -310,12 +354,10 @@ export class MediaApiService {
       {
         channel: 'awcoin',
         label: AIPDD_LABEL,
-        available: settings.enabled && aipdd.bound,
+        available: settings.enabled && readiness.awcoin.ready,
         reason: !settings.enabled
           ? '接口能力总开关已关闭：到「设置 → 接口能力」打开'
-          : aipdd.bound
-            ? ''
-            : '未绑定 sk- AIPDD Key：到「设置 → API 聚合设置」填写并验证',
+          : readiness.awcoin.reason,
         baseUrl: awcoinBase,
         keyConfigured: aipdd.bound,
         masked: aipdd.masked,
@@ -324,13 +366,67 @@ export class MediaApiService {
         balanceSource: awcoin.source,
       },
     ]
+    // auto 时按「已绑定平台则平台优先，否则 AIPDD 优先」解析出本次会走的通道；显式设置不可用时为 null。
+    const resolved = !settings.enabled
+      ? null
+      : settings.billing === 'auto'
+        ? pickAutoChannel(readiness)
+        : readiness[settings.billing].ready
+          ? settings.billing
+          : null
     return {
       enabled: settings.enabled,
-      billing: settings.billing,
+      preference: settings.billing,
+      resolved,
       showCost: settings.showCost,
       catalogUrl: platformCatalogUrl(link.baseUrl),
       channels,
       calls: this.calls.list(),
+      discovered: await this.discover(plaza),
+    }
+  }
+
+  /**
+   * 从平台目录发现已上架接口（同规格模板）。
+   * @param plaza - 当前平台授权状态；未配对或未启用时返回空，不发请求。
+   * @returns 平台 GET /v1/media 的条目（已归一）。
+   */
+  private async discover(plaza: Awaited<ReturnType<PlazaProbe['cached']>>): Promise<DiscoveredInterface[]> {
+    if (!plaza.paired || !plaza.enabled) return []
+    const baseUrl = normalizeGatewayBase(plaza.baseUrl)
+    const key = await this.plaza.plazaKey()
+    if (!baseUrl || !key) return []
+    const media = this.ctx.get('aipddMedia')
+    if (media === undefined) return []
+    try {
+      const body = await media.compute.json(
+        { id: 'newapi', label: '平台目录', baseUrl, key, keyRefs: ['AWBOTDSH_API_PLAZA_KEY'] },
+        '/media',
+        { method: 'GET', signal: AbortSignal.timeout(15_000), timeoutMs: 15_000, attempts: 1, headers: { 'x-client': 'awbotdsh' } },
+      )
+      const list = body !== null && typeof body === 'object' && Array.isArray((body as { data?: unknown }).data)
+        ? (body as { data: unknown[] }).data
+        : []
+      return list.flatMap((entry): DiscoveredInterface[] => {
+        if (entry === null || typeof entry !== 'object') return []
+        const row = entry as Record<string, unknown>
+        const templateKey = strOf(row.template_key)
+        if (!templateKey) return []
+        return [{
+          templateKey,
+          method: row.method === 'GET' ? 'GET' : 'POST',
+          platform: strOf(row.platform),
+          operation: strOf(row.operation),
+          path: strOf(row.path),
+          name: strOf(row.name),
+          billingUnit: strOf(row.billing_unit) || 'call',
+          priceRmb: Number(row.price_rmb) || 0,
+          unitPoints: Number(row.unit_points) || 0,
+        }]
+      })
+    } catch {
+      // 发现是增强信息：平台不可达时不影响调用与状态展示，下次刷新再试。
+      return []
     }
   }
 

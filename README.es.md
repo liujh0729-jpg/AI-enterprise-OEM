@@ -45,6 +45,31 @@ El cliente de escritorio AWBotDSH puede usar tus **chats web con sesión iniciad
 
 ---
 
+## 🖥️ Cómo usar el cliente de escritorio AWBotDSH en tu máquina
+
+AWBotDSH no es solo un nodo ejecutado por la plataforma: instálalo, configura un canal de modelo y se convierte en un banco de trabajo Agent local y autónomo. La barra lateral izquierda es todo el acceso; cada plugin funciona de forma independiente y los datos se quedan en tu máquina:
+
+- **Nueva conversación**: chat con el agente local. Arriba eliges espacio de trabajo y modo; junto al campo de entrada, el nivel de permisos «editar dentro del espacio de trabajo» y el modelo (compatible con OpenAI / Anthropic, o la fuente de modelo web). El chat produce código, archivos e imágenes directamente en el espacio de trabajo.
+- **Habilidades (SkillHub)**: busca en la plaza de habilidades e instálalas con un clic (p. ej. los paquetes AIPDD: asistente de edición de vídeo, operación automática de cuentas oficiales de WeChat, kit de creación audiovisual/drama corto, buscador de habilidades). Una vez instaladas, el agente las invoca en el chat; la pestaña «Instaladas» las gestiona y también puedes añadir habilidades locales manualmente.
+- **Activos digitales**: tres pestañas — **activos locales** (archivos de la máquina), **activos en la nube** (por defecto activos los de la plataforma; puedes cambiar a tu Alibaba Cloud OSS / Tencent Cloud COS / Volcano Engine TOS, con prueba de conexión y subida) y **búsqueda P2P de activos** en la red compartida. Búsqueda por nombre y filtro imagen / vídeo / audio / otros; abrir el original, copiar enlace o eliminar, y solo se listan los activos de tu cuenta.
+- **Herramientas de marketing**: arrancan sin la plataforma empresarial, con almacenamiento local propio. Grupo de captación: **SCRM de WeCom** (espejo de clientes y etiquetas, envíos masivos con confirmación manual, SOP, palabras sensibles), **captación con IA** (radar de leads → orquestación de contactos → fichas → guiones de venta → panel de calidad), **conexión con influencers** (filtrado por creadores / comunidades / empresas hacia una base local) y **biblioteca de objeciones de venta**; además grupos de optimización GEO que vigilan la visibilidad de marca en las respuestas de la IA generativa y producen informes y temas.
+- **Análisis inteligente**: los datos solo se guardan en la máquina y son auditables por lote. Grupo de contenido: **análisis de temas candentes** (páginas públicas agregadas en capas), **análisis de tendencias** (listados de e-commerce → elementos / colores / franjas de precio y cuadrantes océano rojo/azul), **inteligencia de e-commerce** (orden por interacción y decaimiento temporal, incluye la capa compartida P2P). Grupo empresarial: **análisis de implementación AI-FDE** (diagnóstico, hoja de ruta y KPIs), **diagnóstico de consultoría** (eliges marcos, conclusiones por punto y resumen) y **minería de prospectos** (desde fragmentos de big data compartidos; consultar exige primero cumplir tu obligación de almacenar y sembrar fragmentos — sin degradar ni falsificar).
+- **Trabajo diario**: un botón por herramienta, compartiendo el mismo almacenamiento local y cuenta de plataforma — **búsqueda de licitaciones** (multi-fuente, resultados a tablas multidimensionales locales o en la nube), **preparación de ofertas** (esquema confirmado y generación por capítulos, exportación a Markdown y Word), **creación de PPT** (PPTX editable), **tablas multidimensionales** (tabla en la nube y local con tipos de campo idénticos, datos transportables en ambos sentidos) y **correo con IA** (envío/recepción, resúmenes automáticos y borradores de respuesta).
+- **Mini-mundo**: un mundo social de prioridad local — feed / vídeos cortos / mascotas / blog / álbumes y directos / activos de archivos / zonas secretas / chat / asistente IA / eventos conjuntos; los mapas de miembros solo se guardan en tu máquina. Incluye fichas de cristal-espíritu con check-in, RSS del mundo y cambio de idioma.
+- **Otros accesos**: plugins, mis tareas, tareas automatizadas, creación, base de conocimiento, «Más», y abajo el centro de mensajes y la entrada de feedback; los alias de espacios de trabajo cambian de carpeta de proyecto al instante.
+
+> Relación con el control de flotas: todo lo anterior funciona sin conexión; tras emparejar con la plataforma (capítulo Agent-Bot del [README](README.md) en chino), el mismo cliente también recibe chats y tareas programadas de la plataforma, sin conflicto entre modos.
+
+## 📱 Cómo usar el cliente Android AWBot
+
+La app de Android sigue la misma idea que el escritorio — agente local con interfaz, modelos y datos propios (el instalador se publica con el Release):
+
+- **Inicio de chat**: la cabecera muestra «Nueva conversación · este dispositivo»; elige el modo estándar y el nivel «editar dentro del espacio de trabajo» y envía por texto o voz. Cuatro tarjetas rápidas — explorar el espacio de trabajo / escribir un script / nuevo proyecto / herramientas de creación; mantén pulsada una carpeta del panel lateral para abrir un chat directamente en ella.
+- **Herramientas de creación (contenido del plugin)**: las utilidades básicas de imagen ya están disponibles — recortar, rotar/voltear, redimensionar y comprimir, conversión de formato (PNG / JPEG / WebP), filtros, mosaico, bordes y collages. La serie de IA de imagen (recorte inteligente, foto de carné, borrado, expandir, fondo, generar imagen, editar texto) y las de vídeo (texto a vídeo, imagen a vídeo, recorte de vídeo) aparecen marcadas «pendiente de conexión»: se activan al configurar el canal de modelo correspondiente en Ajustes.
+- **Uso propio o en flota**: puedes usar el teléfono como agente local sin iniciar sesión; al iniciar sesión y emparejar entra en el registro de flota «teléfonos AWBot» — estado en línea, batería y red por dispositivo, colas de chat y tareas programadas por dispositivo, y autorización de modelos por dispositivo; las contraseñas y los datos locales nunca salen del teléfono.
+
+---
+
 ## 📸 Vista previa de la interfaz
 
 > Las siguientes capturas provienen del sitio de demostración <https://enterprise.aiworkin.com> (vista del superadministrador; a la izquierda, el menú «Workbench / Servicios de negocio»).

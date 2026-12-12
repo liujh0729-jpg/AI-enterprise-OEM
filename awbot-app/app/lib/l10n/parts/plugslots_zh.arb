@@ -228,6 +228,8 @@
   "plugslotsPlaceElsewhere": "其他位置",
   "plugslotsPlaceUnknown": "它的网页界面",
   "plugslotsChatEntry": "插件",
+  "plugslotsCreativeUnavailable": "创作工具现在打不开，检查插件是否已安装并启用。",
+  "plugslotsCreativeLoading": "正在打开创作工具…",
   "plugslotsChatWebFrom": "网页插件 · {names}",
   "@plugslotsChatWebFrom": {
     "placeholders": {

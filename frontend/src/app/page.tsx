@@ -14,6 +14,13 @@ const LOGIN_HREF = "/login";
 const ICP_HREF = "https://beian.miit.gov.cn/";
 const CURRENT_YEAR = new Date().getFullYear();
 
+/** 官网下载入口：桌面端 / 手机端 / Chrome 插件，各自跳到站内下载页（下载地址由管理员在后台配置）。 */
+const DOWNLOAD_LINKS = [
+  { label: "桌面端下载", href: "/downloads/desktop" },
+  { label: "手机端下载", href: "/downloads/mobile" },
+  { label: "Chrome 插件", href: "/downloads/chrome" },
+];
+
 const CODE_SAMPLE = [
   '{ "jsonrpc": "2.0", "id": 1,',
   '  "method": "tools/call",',
@@ -91,6 +98,11 @@ export default function HomePage() {
           <span>{brand.siteName || PRODUCT_NAME}</span>
         </Link>
         <nav className={styles.actions} aria-label="账号入口">
+          {DOWNLOAD_LINKS.map((link) => (
+            <Link key={link.href} className={styles.ghostButton} href={link.href}>
+              {link.label}
+            </Link>
+          ))}
           <a className={styles.ghostButton} href={LOGIN_HREF}>
             登录
           </a>
@@ -293,6 +305,13 @@ export default function HomePage() {
             <p className={styles.footerSlogan}>{config.footer.slogan}</p>
           </div>
           <div className={styles.footerMeta}>
+            <nav className={styles.footerLinks} aria-label="下载入口">
+              {DOWNLOAD_LINKS.map((link) => (
+                <Link key={link.href} href={link.href}>
+                  {link.label}
+                </Link>
+              ))}
+            </nav>
             {footerLinks.length > 0 && (
               <nav className={styles.footerLinks} aria-label="页脚链接">
                 {footerLinks.map((link) => (

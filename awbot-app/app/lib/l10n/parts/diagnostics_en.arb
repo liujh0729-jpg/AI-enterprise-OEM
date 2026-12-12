@@ -40,5 +40,10 @@
   "systemImePermissions": "Phone-control permissions (optional)",
   "systemImePermissionsHint": "Configure a privileged channel only if you wish; it is not required for diagnostics. Existing phone permissions are not consent for this capture.",
   "systemImeClear": "Clear evidence and cancel capture",
-  "systemImeMemory": "Memory only; cleared on restart. A new capture replaces old evidence. Included only in manual AI diagnostics or ZIP exports. Clearing does not retract snapshots or files already exported."
+  "systemImeMemory": "Memory only; cleared on restart. A new capture replaces old evidence. Included only in manual AI diagnostics or ZIP exports. Clearing does not retract snapshots or files already exported.",
+  "engineLogsShare": "Share engine log",
+  "engineLogsShareHint": "Send the recent engine log to another app as plain text for troubleshooting.",
+  "engineLogsSave": "Save engine log to Downloads",
+  "engineLogsSaveHint": "A plain .log file you can open directly.",
+  "engineLogsEmpty": "No engine log to export yet."
 }

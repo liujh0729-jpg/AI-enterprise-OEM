@@ -128,15 +128,6 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
      * this declaration, preserving existing plugin registrations.
      */
     'settings.general.item': { kind: 'list'; scope: 'root'; owner: SettingsGeneralItemOwnerProps }
-    /**
-     * One directory row inside the App settings 「目录设置」card: a tool's
-     * storage location (workspace, drafts, output) shown and edited in one
-     * place. Contributed by the tool that owns the directory, so the card is a
-     * consolidated entry while each value keeps a single owner. Options: `id`
-     * (row key), `order` (row position). A row draws its own internals,
-     * including its label and write path, through its own inject face.
-     */
-    'settings.app.directories': { kind: 'list'; scope: 'root'; owner: SettingsDirectoryRowOwnerProps }
     /** Content anchored above the account page's identity and balances, contributed by a feature plugin. */
     'settings.account.top': { kind: 'single'; scope: 'root' }
   }
@@ -165,12 +156,6 @@ export interface SettingsGeneralItemOwnerProps {
 export interface SettingsAppCardOwnerProps {
   /** Leave settings altogether; forwarded from the App settings page. */
   close: () => void
-}
-
-/** Owner share of one directory row (the card supplies nothing). */
-export interface SettingsDirectoryRowOwnerProps {
-  /** Marker field: directory row owner props are intentionally empty. */
-  children?: never
 }
 
 /** Caller props of the `settings.section.view` Factory. */

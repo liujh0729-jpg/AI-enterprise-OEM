@@ -164,7 +164,8 @@ class SessionsDrawer extends ConsumerWidget {
                       const Expanded(
                         child: Align(
                           alignment: AlignmentDirectional.centerStart,
-                          child: FittedBox(fit: BoxFit.scaleDown, child: BrandLockup(height: 19)),
+                          // 左上角只放品牌图形，不写「AWBot」字样。
+                          child: BrandMark(size: 24),
                         ),
                       ),
                       // 模式 and 网页模式, quietly: the one solid element stays 新对话.

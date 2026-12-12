@@ -2,6 +2,7 @@ import type { Context } from 'hono';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import { streamSSE } from 'hono/streaming';
 import { randomBytes } from 'node:crypto';
+import { text } from '../common/api';
 import { BusinessException } from '../common/business.exception';
 import { ErrorCode } from '../common/error-code';
 import type { ApiEnv } from '../http/types';
@@ -54,11 +55,38 @@ export function registerServiceDeskPublic(
         '请求过于频繁',
       );
     }
-    const body = await c.req.json<Record<string, unknown>>().catch(() => ({}));
-    const data = await desk.openSession(
-      body,
+    const body: Record<string, unknown> = await c.req
+      .json<Record<string, unknown>>()
+      .catch(() => ({}));
+    const data = await desk.openSession({
+      ...body,
+      origin: c.req.header('origin') || '',
+      userAgent: c.req.header('user-agent') || '',
+      referer: c.req.header('referer') || '',
+      secFetchSite: c.req.header('sec-fetch-site') || '',
+      secFetchMode: c.req.header('sec-fetch-mode') || '',
+      ip: clientIp(c),
+      ticket: text(body.ticket) || c.req.header('x-sd-ticket') || '',
+    });
+    return json(data);
+  });
+
+  /** 防中转 · STRICT 档的浏览器一次性票据：页面先取票，建会话时带回。 */
+  app.post('/api/public/service-desk/open/ticket', async (c) => {
+    if (limited(`sd:ticket:${clientIp(c)}`, 120)) {
+      throw new BusinessException(
+        ErrorCode.SERVICE_UNAVAILABLE,
+        '请求过于频繁',
+      );
+    }
+    const body: Record<string, unknown> = await c.req
+      .json<Record<string, unknown>>()
+      .catch(() => ({}));
+    const data = await services.serviceDesk.issueGuardTicket(
+      text(body.siteKey) || c.req.query('key') || '',
       c.req.header('origin') || '',
       c.req.header('user-agent') || '',
+      clientIp(c),
     );
     return json(data);
   });
@@ -75,17 +103,29 @@ export function registerServiceDeskPublic(
   });
 
   app.post('/api/public/service-desk/open/messages/:id', async (c) => {
-    if (limited(`sd:msg:${clientIp(c)}`, 60)) {
+    const body: Record<string, unknown> = await c.req
+      .json<Record<string, unknown>>()
+      .catch(() => ({}));
+    const token = typeof body.token === 'string' ? body.token : '';
+    // 三维限流：IP + 站点 + 令牌，换 IP 不再等于免限流
+    if (
+      limited(`sd:msg:ip:${clientIp(c)}`, 60) ||
+      limited(
+        `sd:msg:site:${text(body.siteKey) || c.req.query('key') || ''}:${clientIp(c)}`,
+        120,
+      ) ||
+      limited(`sd:msg:token:${token.slice(0, 16)}`, 40)
+    ) {
       throw new BusinessException(
         ErrorCode.SERVICE_UNAVAILABLE,
         '发送过于频繁',
       );
     }
-    const body: Record<string, unknown> = await c.req
-      .json<Record<string, unknown>>()
-      .catch(() => ({}));
-    const token = typeof body.token === 'string' ? body.token : '';
-    const data = await desk.openSend(token, Number(c.req.param('id')), body);
+    const data = await desk.openSend(token, Number(c.req.param('id')), body, {
+      origin: c.req.header('origin') || '',
+      userAgent: c.req.header('user-agent') || '',
+      ip: clientIp(c),
+    });
     return json(data);
   });
 
@@ -196,18 +236,27 @@ export function registerServiceDeskPublic(
       );
     }
     const data = await desk.publicSite(String(c.req.query('key') || ''));
+    // ACAO 不再恒为 *：只回显命中白名单的 Origin，未命中不带跨域头
+    const origin = c.req.header('origin') || '';
+    const acao = (await services.serviceDesk.publicOriginAllowed(
+      String(c.req.query('key') || ''),
+      origin,
+    ))
+      ? origin
+      : '';
     return new Response(JSON.stringify({ code: 0, message: 'ok', data }), {
       status: 200,
       headers: {
         'content-type': 'application/json; charset=utf-8',
         'cache-control': 'public, max-age=60',
-        'access-control-allow-origin': '*',
+        vary: 'Origin',
+        ...(acao ? { 'access-control-allow-origin': acao } : {}),
       },
     });
   });
 
   /** 官网接入脚本：圆形图标入口 + 同域 iframe，右上角单色关闭图标收回窗口。 */
-  app.get('/api/public/service-desk/embed.js', () => {
+  app.get('/api/public/service-desk/embed.js', async (c) => {
     const script = `(function(){
 var s=document.currentScript||document.querySelector('script[data-site-key]');
 if(!s)return;var key=s.getAttribute('data-site-key')||'';if(!key)return;
@@ -267,23 +316,53 @@ paint();
 })
 .catch(function(){});
 })();`;
+    // 脚本本身要被任意页面加载，但站点外观配置的跨域读取只放行白名单来源
+    const origin = c.req.header('origin') || '';
+    const key = c.req.query('key') || '';
+    const acao =
+      key && (await services.serviceDesk.publicOriginAllowed(key, origin))
+        ? origin
+        : '';
     return new Response(script, {
       status: 200,
       headers: {
         'content-type': 'application/javascript; charset=utf-8',
         'cache-control': 'public, max-age=300',
-        'access-control-allow-origin': '*',
+        vary: 'Origin',
+        ...(acao ? { 'access-control-allow-origin': acao } : {}),
       },
     });
   });
 
+  // SSE 长连接：单 IP 并发上限与建立频率都限，否则套壳方挂满连接不花一分钱
+  const streamSlots = new Map<string, number>();
+  const MAX_STREAMS_PER_IP = 8;
   app.get('/api/public/service-desk/open/stream/:id', async (c) => {
     const token = String(c.req.query('token') || '');
     const conversationId = Number(c.req.param('id'));
+    const ip = clientIp(c);
+    if (limited(`sd:stream:${ip}`, 30)) {
+      throw new BusinessException(
+        ErrorCode.SERVICE_UNAVAILABLE,
+        '连接建立过于频繁',
+      );
+    }
+    if ((streamSlots.get(ip) || 0) >= MAX_STREAMS_PER_IP) {
+      throw new BusinessException(
+        ErrorCode.SERVICE_UNAVAILABLE,
+        '同时连接数过多',
+      );
+    }
     const conversation = await services.serviceDesk.visitorConversationOf(
       token,
       conversationId,
+      {
+        origin: c.req.header('origin') || '',
+        userAgent: c.req.header('user-agent') || '',
+        ip,
+      },
     );
+    streamSlots.set(ip, (streamSlots.get(ip) || 0) + 1);
     return streamSSE(c, async (stream) => {
       let closed = false;
       const ping = setInterval(() => {
@@ -307,6 +386,9 @@ paint();
       await new Promise<void>((resolve) => {
         stream.onAbort(resolve);
       });
+      const left = (streamSlots.get(ip) || 1) - 1;
+      if (left > 0) streamSlots.set(ip, left);
+      else streamSlots.delete(ip);
     });
   });
 }

@@ -5,7 +5,7 @@
 // 账号凭据始终留在浏览器里，后台只搬运内容与结果，不做任何平台登录、不读取 Cookie。
 // 站点权限：manifest 声明 `<all_urls>`，浏览器代理可在任意页面接管，无需逐站点信任。
 // MV3 经典 Service Worker：importScripts 必须在顶层同步执行，获客模块与分发共用同一全局作用域。
-importScripts("acquisition.js", "outreach.js", "chrome-rpa.js", "chrome-agent.js");
+importScripts("sender-guard.js", "acquisition.js", "outreach.js", "chrome-rpa.js", "chrome-agent.js");
 
 // 能力 → 允许执行平台动作的站点模式（与契约 EXTENSION_CAPABILITIES[*].sitePermissions 同源）。
 // 插件是纯 JS 不能直接引用契约，这里按能力登记；发布新平台时两处同步，README「打包发布」有检查项。
@@ -464,6 +464,8 @@ async function runPlatform(code, task, sourceTabId) {  const url = PUBLISH_TARGE
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  // 来源护栏：只接受本插件自身上下文的消息；本地自动化控制指令还要求来自插件页面（无 sender.tab）。
+  if (!self.AIPDD_SENDER_GUARD.allow(message, sender)) return false;
   // 本地 Chrome RPA 指令（登录/心跳/确认/停止/状态）：设备令牌通道，与分发/获客互不干扰。
   if (String(message?.type || "").startsWith("AIPDD_RPA_")) {
     return self.AIPDD_RPA.handle(message, sender, sendResponse);

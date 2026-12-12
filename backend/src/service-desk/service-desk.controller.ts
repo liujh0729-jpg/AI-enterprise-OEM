@@ -241,6 +241,22 @@ export class ServiceDeskController {
     return ok(await this.service.removeFaq(user, Number(id)));
   }
 
+  async guardOverview(user: CurrentUser, query: Record<string, unknown>) {
+    return ok(await this.service.guardOverview(user, Number(query.days || 7)));
+  }
+
+  async guardDisableChannel(user: CurrentUser) {
+    return ok(await this.service.guardDisableChannel(user));
+  }
+
+  async guardPlatform(user: CurrentUser) {
+    return ok(await this.service.guardPlatform(user));
+  }
+
+  async saveGuardPlatform(user: CurrentUser, body: Record<string, unknown>) {
+    return ok(await this.service.saveGuardPlatform(user, body));
+  }
+
   async stats(user: CurrentUser, query: Record<string, unknown>) {
     const owner = await this.service.workOwner(user);
     const days = Number(query.days || 7);
@@ -254,15 +270,23 @@ export class ServiceDeskController {
     return this.service.publicSite(siteKey);
   }
 
-  async openSession(body: Record<string, unknown>, origin: string, ua: string) {
+  /** 公开建会话：body 与请求证据（来源/抓取元数据/IP/票据）原样交给服务层判定。 */
+  async openSession(body: Record<string, unknown>) {
     return this.service.openSession({
       siteKey: typeof body.siteKey === 'string' ? body.siteKey : '',
       token: typeof body.token === 'string' ? body.token : undefined,
       nickname: typeof body.nickname === 'string' ? body.nickname : '',
       contact: typeof body.contact === 'string' ? body.contact : '',
       sourceUrl: typeof body.sourceUrl === 'string' ? body.sourceUrl : '',
-      userAgent: ua,
-      origin,
+      userAgent: typeof body.userAgent === 'string' ? body.userAgent : '',
+      origin: typeof body.origin === 'string' ? body.origin : '',
+      referer: typeof body.referer === 'string' ? body.referer : '',
+      secFetchSite:
+        typeof body.secFetchSite === 'string' ? body.secFetchSite : '',
+      secFetchMode:
+        typeof body.secFetchMode === 'string' ? body.secFetchMode : '',
+      ip: typeof body.ip === 'string' ? body.ip : '',
+      ticket: typeof body.ticket === 'string' ? body.ticket : '',
     });
   }
 
@@ -274,8 +298,9 @@ export class ServiceDeskController {
     token: string,
     conversationId: number,
     body: Record<string, unknown>,
+    access?: { origin?: string; userAgent?: string; ip?: string },
   ) {
-    return this.service.openSend(token, conversationId, body);
+    return this.service.openSend(token, conversationId, body, access);
   }
 
   async openRate(

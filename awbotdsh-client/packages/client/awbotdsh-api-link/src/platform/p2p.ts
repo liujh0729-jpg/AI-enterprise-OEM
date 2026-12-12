@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Service } from '@deepseek-ai/cordis'
 import type { Context } from '@deepseek-ai/cordis'
-import { credentialRef } from '@deepseek-ai/dsh-credentials'
+import { credentialRef, resolveCredentialRef } from '@deepseek-ai/dsh-credentials'
 import {
 
   loadP2PEnvSettings,
@@ -90,14 +90,39 @@ async function describePairing(ctx: Context): Promise<P2PState['pairing']> {
   return { configured: fallback.source !== 'none', masked: mask(fallback.key), source: fallback.source }
 }
 
-async function probe(settings: P2PEnvSettings): Promise<P2PState['reachable']> {
+/** 实际可用的配对密钥：凭据服务优先，环境变量/状态目录兜底。 */
+async function pairingKeyOf(ctx: Context): Promise<string> {
+  try {
+    const value = await resolveCredentialRef(ctx, credentialRef(P2P_PAIRING_KEY_REF))
+    if (value) return value
+  } catch {
+    // 凭据服务不可用：继续用兜底来源
+  }
+  return fallbackPairingKey().key
+}
+
+async function probe(settings: P2PEnvSettings, pairingKey: string): Promise<P2PState['reachable']> {
   const checkedAt = new Date().toISOString()
   const base = settings.controlUrl.replace(/\/+$/, '')
+  const headers: Record<string, string> = { accept: 'application/json' }
+  // 控制服务要求配对密钥；不带它必然 401。
+  if (pairingKey) {
+    headers['x-pairing-key'] = pairingKey
+    headers['x-p2p-protocol'] = settings.protocol
+  }
   try {
-    const response = await fetch(`${base}/status`, { signal: AbortSignal.timeout(2500) })
-    return response.ok
-      ? { ok: true, detail: `P2P 服务在线（HTTP ${response.status}）`, checkedAt }
-      : { ok: false, detail: `P2P 服务返回 HTTP ${response.status}`, checkedAt }
+    const response = await fetch(`${base}/status`, { headers, signal: AbortSignal.timeout(2500) })
+    if (response.ok) return { ok: true, detail: `P2P 服务在线（HTTP ${response.status}）`, checkedAt }
+    if (response.status === 401) {
+      return {
+        ok: false,
+        detail: pairingKey
+          ? 'P2P 服务拒绝了配对密钥（HTTP 401）：请在下方更新配对密钥'
+          : 'P2P 服务需要配对密钥（HTTP 401）：请在下方填写配对密钥',
+        checkedAt,
+      }
+    }
+    return { ok: false, detail: `P2P 服务返回 HTTP ${response.status}`, checkedAt }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     return { ok: false, detail: `无法连接 ${base}：${message}。请先启动 awbotdsh-p2p 后台服务。`, checkedAt }
@@ -106,8 +131,8 @@ async function probe(settings: P2PEnvSettings): Promise<P2PState['reachable']> {
 
 export async function readP2PState(ctx: Context): Promise<P2PState> {
   const settings = ctx.get('p2pEnv')?.get() ?? await loadP2PEnvSettings()
-  const [pairing, reachable] = await Promise.all([describePairing(ctx), probe(settings)])
-  return { settings, settingsFile: p2pEnvSettingsFile(), pairing, reachable }
+  const [pairing, pairingKey] = await Promise.all([describePairing(ctx), pairingKeyOf(ctx)])
+  return { settings, settingsFile: p2pEnvSettingsFile(), pairing, reachable: await probe(settings, pairingKey) }
 }
 
 /** 保存配置；配对密钥只写凭据服务，不回显明文。 */

@@ -31,6 +31,7 @@ const SHELL_FREE_PREFIXES = ["/m/", "/embed/", "/survey/", "/book/", "/terms/", 
 
 /** 访客公开页（官网客服窗口、注册协议等法务页、资产文件夹公开页）：连登录态都不需要，不能等 me 或报「无法确认身份」。 */
 const LOGIN_FREE_PREFIXES = [
+  "/downloads/",
   "/embed/",
   "/agreement/",
   "/survey/",

@@ -33,6 +33,7 @@ import { isValidAcpBackendId } from './acp/method-policy.js'
 import { defaultCheckExecutable, installOrConfigureBackend, isBuiltinAcpBackend, lookupSystemPath } from './acp/backend-installer.js'
 import type { AcpAuthDiagnostic } from '@dsh-remote/protocol'
 import type { HostLogSnapshot, HostLogStore, PluginLogFilter } from './host-log-store.js'
+import { HostRpcRegistry, type HostRpcHandler } from './host-rpc.js'
 import { PLUGIN_VERSION } from './version.js'
 
 export interface PluginSettingsView {
@@ -91,6 +92,8 @@ export class PluginControlRuntime {
   private serverSwitchFlight?: Promise<PluginSettingsView>
   private startupFailure?: unknown
   private storageAvailable = true
+  /** `awbot.*` 扩展注册表，与每个 Host 运行时共用同一个实例；见构造参数。 */
+  private readonly hostRpc: HostRpcRegistry
 
   setStartupFailure(error: unknown, options?: { storageAvailable?: boolean }): void {
     this.startupFailure = error
@@ -131,7 +134,34 @@ export class PluginControlRuntime {
     },
     private readonly useDefaultStorage = false,
     private readonly logStore?: HostLogStore,
-  ) {}
+    /**
+     * `awbot.*` 扩展注册表；必须是同一个实例传给了每个 Host 运行时，
+     * 否则注册的方法不会挂到客户端连接上（换 Server 后旧实例会被丢弃）。
+     */
+    hostRpc?: HostRpcRegistry,
+  ) {
+    this.hostRpc = hostRpc ?? new HostRpcRegistry()
+  }
+
+  /**
+   * 注册一个 `awbot.*` 主机 RPC 方法：手机经 Remote 连接调用，与远程会话同一条安全通道。
+   * @param name - 方法名，必须匹配 `awbot.<name>`；其他命名空间抛 FEATURE_NOT_SUPPORTED。
+   * @param handler - 收到线上参数，返回 `rpc.response` 的 result。
+   * @returns 解除注册的函数；插件停用后调用即可让方法消失。
+   */
+  registerHostRpc(name: string, handler: HostRpcHandler): () => void {
+    return this.hostRpc.register(name, handler)
+  }
+
+  /**
+   * 广播一条 `awbot.*` 事件给已连接的客户端。
+   * @param topic - 事件主题，必须匹配 `awbot.<name>`。
+   * @param payload - 事件负载，作为 protocol event 的 `data` 下发。
+   * @returns 触达的客户端数；没有 Host 运行时（本机只作 Client）时为 0。
+   */
+  emitHostEvent(topic: string, payload: unknown): number {
+    return this.host?.emitHostEvent?.(topic, payload) ?? 0
+  }
 
   register(connection: HostConnectionHandle, webServer?: HostWebServerLike): () => Promise<void> {
     const statusStream = new ControlStatusStream(() => this.streamStatus())
@@ -397,6 +427,27 @@ export class PluginControlRuntime {
   /** 设备绑定面板切换服务器：复用排他切换，保留各 origin 的既有身份与凭据。 */
   async activateServer(serverUrl: string): Promise<PluginSettingsView> {
     return this.setServer({ serverUrl })
+  }
+
+  /**
+   * Host-side Remote QR pairing, sharing one dispatch with the loopback
+   * `host.pairing.*` endpoints. Other local pairing channels (the phone direct
+   * link) reuse it so one scan also establishes the Remote pairing.
+   * @param action - `start` opens a session and yields the text a phone scans,
+   * `status` reads it, `confirm` submits the phone's verification code, `cancel` drops it.
+   * @param input - `sessionId` / `verificationCode`; any other field is rejected by the endpoint.
+   * @returns the pairing view (the `HostPairingView` fields; `created` carries `qrPayload`).
+   * @throws {ClientModeError} when the endpoint fails, carrying its error code and message.
+   */
+  async hostPairing(action: 'start' | 'status' | 'confirm' | 'cancel', input: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const result = await this.handle(`host.pairing.${action}`, input, new AbortController().signal)
+    if (result.ok) return isRecord(result.value) ? result.value : {}
+    // fail() keeps the real code in details.remoteCode and fixes the top-level code at internal.
+    const remoteCode = result.error?.details?.remoteCode
+    throw new ClientModeError(
+      typeof remoteCode === 'string' ? remoteCode : 'PAIRING_UNAVAILABLE',
+      result.error?.message ?? 'Host device pairing failed.',
+    )
   }
 
   private async setServer(payload: unknown): Promise<PluginSettingsView> {

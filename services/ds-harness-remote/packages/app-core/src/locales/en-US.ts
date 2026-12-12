@@ -1260,7 +1260,7 @@ const enUS = {
     singleHostHint: 'DSH Remote connects to one host at a time. Switching disconnects the previous host.',
     singleHostShortHint: 'Connects to one host at a time; switching disconnects the previous host.',
     signOutShort: 'Sign out',
-    webConsole: 'Web remote console',
+    
     autoConnectTitle: 'Connect to last used host',
     autoConnectDetail: 'Stay on the device list on startup when turned off',
     currentHost: 'Current host',

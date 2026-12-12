@@ -1,11 +1,14 @@
 import http from 'node:http';
+import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
 import https from 'node:https';
+import type { Duplex } from 'node:stream';
 import { randomUUID } from 'node:crypto';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { dirname, join as joinPath } from 'node:path';
 import { gunzipSync, inflateSync, brotliDecompressSync } from 'node:zlib';
 import { comfyAssetPath } from '../assets.js';
 import { createMcpHandler } from './mcp.js';
+import type { McpHandler } from './mcp.js';
 import { WorkflowSync } from './sync.js';
 import { GenerationMonitor } from './generation.js';
 import { VideoMedia } from './media.js';
@@ -14,30 +17,68 @@ import { TaskStore } from './state.js';
 import { NoteStore } from './notes.js';
 
 export const BRIDGE_PROTOCOL = 6;
-const liveClient = client => !!(client.stream && !client.stream.destroyed && !client.stream.writableEnded) || Date.now() - client.seen < 10000;
 
-export function normalizeUrl(value) {
+/** One command waiting for its page-side answer. */
+interface QueuedCommand { id: string; action: string; args: Record<string, unknown>; expiresAt: number }
+
+/** One connected bridge page, as /commands, /poll and /state build it. */
+export interface ClientEntry {
+  id: string
+  sessionId: string
+  queue: QueuedCommand[]
+  seen: number
+  ready?: boolean
+  allowAI?: boolean
+  visible?: boolean
+  stream?: ServerResponse | null
+  bridgeProtocol?: number | null
+  bridgeVersion?: string | null
+  workflowTabs?: number | null
+  hasActiveWorkflow?: boolean | null
+  stalledCommands?: number
+  timeouts?: number
+  synchronization?: Record<string, number> | null
+}
+
+/** One dispatched command awaiting its page reply. */
+interface PendingCommand { clientId: string; resolve: (value: unknown) => void; reject: (error: unknown) => void }
+
+/** The single write lease over the shared canvas. */
+interface WriteLease { holder: string | null; takenAt: number; renewedAt: number; ttlMs: number }
+
+/** An Error carrying the lease conflict facts the MCP layer forwards verbatim. */
+interface LeaseConflictError extends Error { writeLeaseConflict?: boolean; lease?: unknown }
+
+/** Options ComfyRuntime.start() takes. */
+export interface ComfyRuntimeOptions { url?: string; port?: number }
+
+const liveClient = (client: ClientEntry): boolean => !!(client.stream && !client.stream.destroyed && !client.stream.writableEnded) || Date.now() - client.seen < 10000;
+
+export function normalizeUrl(value: string): string {
   const url = new URL(value);
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || url.pathname !== '/') {
     throw new Error('请填写 ComfyUI 的 http/https 根地址，例如 http://127.0.0.1:8188');
   }
   return url.origin;
 }
-export async function readJson(req, max = 12 * 1024 * 1024) {
-  let size = 0; const chunks = [];
+export async function readJson(req: IncomingMessage, max = 12 * 1024 * 1024): Promise<Record<string, unknown>> {
+  let size = 0; const chunks: Buffer[] = [];
   for await (const chunk of req) {
-    size += chunk.length;
+    const bytes = chunk as Buffer;
+    size += bytes.length;
     if (size > max) throw new Error('请求超过 12 MB');
-    chunks.push(chunk);
+    chunks.push(bytes);
   }
   return JSON.parse(Buffer.concat(chunks).toString() || '{}');
 }
-export function json(res, code, data) {
+export function json(res: ServerResponse, code: number, data: unknown): void {
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(data));
 }
 const hop = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade']);
-function headersOf(headers) { return Object.fromEntries(Object.entries(headers).filter(([k]) => !hop.has(k.toLowerCase()))); }
+function headersOf(headers: IncomingHttpHeaders | Record<string, string | string[] | undefined>): Record<string, string | string[] | undefined> {
+  return Object.fromEntries(Object.entries(headers).filter(([k]) => !hop.has(k.toLowerCase())));
+}
 
 // Canvas-mutating page actions. The write lease is taken here — at the one point every caller
 // (MCP tools, the host's upload-and-bind, tests) actually dispatches to a live page — instead of
@@ -48,7 +89,35 @@ const WRITE_ACTIONS = new Set(['update_nodes', 'edit_graph', 'load_workflow', 'b
   'save_as_workflow', 'switch_workflow', 'new_workflow', 'undo', 'redo', 'restore_edit', 'run']);
 
 export class ComfyRuntime {
-  constructor(configFile, options = {}) {
+  configFile: string
+  url: string
+  gallery: ImageGallery
+  preferredPort: number
+  token: string
+  clients: Map<string, ClientEntry>
+  pending: Map<string, PendingCommand>
+  sockets: Set<Duplex>
+  sync: WorkflowSync
+  generations: GenerationMonitor
+  mcpEnabled: boolean
+  taskListeners: Set<() => void>
+  completionNotificationStates: Map<string, boolean>
+  completionNotificationsAvailable?: boolean
+  extensionInstallation: import('./extension-install.js').ComfyExtensionResult | null
+  installer?: import('./installer.js').ComfyInstaller
+  lease: WriteLease
+  deadHolderGraceMs: number
+  mcpHandler: McpHandler
+  bridgeCode?: string
+  bridgeVersion?: string
+  frameOrigin?: string
+  media?: VideoMedia
+  taskStore?: TaskStore
+  noteStore?: NoteStore
+  manualStopGuard?: import('./manual-stop.js').ManualStopGuard
+  server?: http.Server
+
+  constructor(configFile: string, options: ComfyRuntimeOptions = {}) {
     this.configFile = configFile; this.url = options.url || 'http://127.0.0.1:8188';
     this.gallery = new ImageGallery(this);
     this.preferredPort = options.port ?? 18188;
@@ -75,16 +144,16 @@ export class ComfyRuntime {
   // holder that has no live client at all cannot write again, so its lease stops being patience
   // after `deadHolderGraceMs` and becomes a lock nobody can use. Liveness is also reported
   // (`holderAlive`) so a conflict reply can say whether the holder could be told about it.
-  leaseAlive() {
+  leaseAlive(): boolean {
     const holder = this.lease.holder;
     return !!holder && [...this.clients.values()].some(client => client.sessionId === holder && liveClient(client));
   }
-  leaseExpired() {
+  leaseExpired(): boolean {
     if (!this.lease.holder) return false;
     const idle = Date.now() - this.lease.renewedAt;
     return idle > this.lease.ttlMs || (idle > this.deadHolderGraceMs && !this.leaseAlive());
   }
-  leaseState() {
+  leaseState(): { holder: string | null; held: boolean; holderAlive: boolean; idleMs?: number; heldForMs?: number; ttlMs: number; abandonedAfterMs: number } {
     if (this.leaseExpired()) { this.lease = { ...this.lease, holder: null, takenAt: 0, renewedAt: 0 }; }
     const holder = this.lease.holder;
     return { holder: holder || null, held: !!holder, holderAlive: this.leaseAlive(),
@@ -95,7 +164,7 @@ export class ComfyRuntime {
       // fifteen seconds.
       ttlMs: this.lease.ttlMs, abandonedAfterMs: this.deadHolderGraceMs };
   }
-  acquireLease(sessionId, force = false) {
+  acquireLease(sessionId: string, force = false): ReturnType<ComfyRuntime['leaseState']> {
     if (!sessionId) throw new Error('写操作需要对话身份。');
     this.leaseState();
     const holder = this.lease.holder;
@@ -104,7 +173,7 @@ export class ComfyRuntime {
       // keeps the lease until its write silence reaches the TTL, a dead one gives it back after the
       // abandonment grace. Saying "5 minutes" when it is 15 seconds sends the model to wait it out.
       const reachable = this.leaseAlive();
-      const error = new Error('写租约被另一条对话持有（' + holder + '，空闲 '
+      const error: LeaseConflictError = new Error('写租约被另一条对话持有（' + holder + '，空闲 '
         + Math.round((Date.now() - this.lease.renewedAt) / 1000) + ' 秒），本次写入未执行。'
         + (reachable
           ? '对方页面仍在线，闲置到 ' + Math.round(this.lease.ttlMs / 1000) + ' 秒才会自动释放。'
@@ -128,19 +197,19 @@ export class ComfyRuntime {
     this.lease.renewedAt = Date.now();
     return this.leaseState();
   }
-  releaseLease(sessionId, force = false) {
+  releaseLease(sessionId: string, force = false): ReturnType<ComfyRuntime['leaseState']> {
     const holder = this.lease.holder;
     if (holder && holder !== sessionId && !force) {
-      const error = new Error('写租约由另一条对话持有（' + holder + '），不能替它释放。确需接管用 force:true 直接写入。');
+      const error: LeaseConflictError = new Error('写租约由另一条对话持有（' + holder + '），不能替它释放。确需接管用 force:true 直接写入。');
       error.writeLeaseConflict = true;
       throw error;
     }
     this.lease = { ...this.lease, holder: null, takenAt: 0, renewedAt: 0 };
     return this.leaseState();
   }
-  async start() {
+  async start(): Promise<this> {
     try { const config = JSON.parse(await readFile(this.configFile, 'utf8')); this.url = normalizeUrl(config.url || this.url); this.mcpEnabled = config.mcpEnabled !== false; }
-    catch (e) { if (e.code !== 'ENOENT') throw e; }
+    catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
     this.bridgeCode = await readFile(comfyAssetPath('bridge.js'), 'utf8');
     this.bridgeVersion = JSON.parse(await readFile(comfyAssetPath('version.json'), 'utf8')).version;
     this.media = await new VideoMedia(this).start(joinPath(dirname(this.configFile), 'media-key'));
@@ -148,28 +217,28 @@ export class ComfyRuntime {
     // Usage notes are per-install, not per-conversation: what one conversation learns about a
     // pack is exactly what the next one needs, and it must survive a DSH restart.
     this.noteStore = await new NoteStore(joinPath(dirname(this.configFile), 'usage-notes.json')).start();
-    this.server = http.createServer((req, res) => this.handle(req, res).catch(e => { if (!res.headersSent) json(res, 502, { error: e.message }); else res.destroy(e); }));
-    this.server.on('connection', socket => { this.sockets.add(socket); socket.on('close', () => this.sockets.delete(socket)); });
-    this.server.on('upgrade', (req, socket, head) => this.upgrade(req, socket, head));
-    const listen = port => new Promise((resolve, reject) => {
-      const fail = e => { this.server.off('listening', ready); reject(e); };
-      const ready = () => { this.server.off('error', fail); resolve(); };
-      this.server.once('error', fail).once('listening', ready).listen(port, '127.0.0.1');
+    const server = this.server = http.createServer((req, res) => this.handle(req, res).catch((e: Error) => { if (!res.headersSent) json(res, 502, { error: e.message }); else res.destroy(e); }));
+    server.on('connection', socket => { this.sockets.add(socket); socket.on('close', () => this.sockets.delete(socket)); });
+    server.on('upgrade', (req, socket, head) => this.upgrade(req, socket, head));
+    const listen = (port: number) => new Promise<void>((resolve, reject) => {
+      const fail = (e: Error) => { server.off('listening', ready); reject(e); };
+      const ready = () => { server.off('error', fail); resolve(); };
+      server.once('error', fail).once('listening', ready).listen(port, '127.0.0.1');
     });
-    try { await listen(this.preferredPort); } catch(e) { if(e.code !== 'EADDRINUSE') throw e; await listen(0); }
-    this.frameOrigin = `http://127.0.0.1:${this.server.address().port}`;
+    try { await listen(this.preferredPort); } catch(e) { if ((e as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw e; await listen(0); }
+    this.frameOrigin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
     await mkdir(dirname(this.configFile), { recursive: true });
     await writeFile(joinPath(dirname(this.configFile), 'connection.json'), JSON.stringify({ endpoint: this.frameOrigin + '/mcp', token: this.token }) + '\n', { mode: 0o600 });
     await this.generations.restore(this.taskStore);
     return this;
   }
-  async stop() {
+  async stop(): Promise<void> {
     await this.generations.stop();
     for (const p of this.pending.values()) p.reject(new Error('ComfyUI 插件已关闭'));
     for (const socket of this.sockets) socket.destroy();
-    if (this.server?.listening) await new Promise(resolve => this.server.close(resolve));
+    if (this.server?.listening) await new Promise<void>(resolve => { this.server?.close(() => resolve()); });
   }
-  async setUrl(value) {
+  async setUrl(value: string): Promise<void> {
     const next = normalizeUrl(value);
     if (new URL(next).origin === this.frameOrigin) throw new Error('不能连接插件自身的代理端口');
     await mkdir(dirname(this.configFile), { recursive: true });
@@ -178,12 +247,12 @@ export class ComfyRuntime {
     await this.generations.stop();
     this.url = next;
     this.generations = new GenerationMonitor(this);
-    await this.generations.restore(this.taskStore);
+    await this.generations.restore(this.taskStore as TaskStore);
     this.sync = new WorkflowSync();
     for (const p of this.pending.values()) p.reject(new Error('ComfyUI 地址已更改，请重新打开面板'));
     this.clients.clear();
   }
-  async setMcpEnabled(enabled) {
+  async setMcpEnabled(enabled: boolean): Promise<void> {
     if (typeof enabled !== 'boolean') throw new Error('MCP 开关必须是布尔值');
     const previous = JSON.parse(await readFile(this.configFile, 'utf8').catch(() => '{}'));
     await writeFile(this.configFile, JSON.stringify({ ...previous, url: this.url, mcpEnabled: enabled }, null, 2) + '\n', { mode: 0o600 });
@@ -192,7 +261,7 @@ export class ComfyRuntime {
       if (this.clients.get(pending.clientId)?.queue.some(command => command.id === id)) pending.reject(new Error('MCP 已关闭'));
     }
   }
-  status(sessionId) {
+  status(sessionId?: string): Record<string, unknown> {
     const recent = [...this.clients.values()].filter(c => liveClient(c) || Date.now() - c.seen < 60000);
     return { url: this.url, frameOrigin: this.frameOrigin, mcpEnabled: this.mcpEnabled,
       bridgeVersion: this.bridgeVersion, bridgeProtocol: BRIDGE_PROTOCOL,
@@ -227,17 +296,18 @@ export class ComfyRuntime {
         connected: !!liveClient(c), heartbeatAgeMs: Date.now() - c.seen, visible: c.visible,
         stalledCommands: c.stalledCommands ?? 0, timeouts: c.timeouts ?? 0 })) };
   }
-  tasksChanged() { for (const listener of this.taskListeners) { try { listener(); } catch { /* Isolate a closed event stream. */ } } }
-  taskResults(sessionId) {
+  tasksChanged(): void { for (const listener of this.taskListeners) { try { listener(); } catch { /* Isolate a closed event stream. */ } } }
+  taskResults(sessionId: string): unknown[] {
+    const files = (value: unknown): Record<string, unknown>[] => Array.isArray(value) ? value as Record<string, unknown>[] : [];
     return [...this.generations.records.values()].filter(record => record.sessionId === sessionId).map(record => ({
       promptId: record.promptId, status: record.status, created: record.created, progress: record.progress,
       result: record.result, media: record.result?.status === 'completed' ?
-        [...record.result.images || [], ...record.result.videos || []].flatMap(file => {
-          try { return [this.media.describe(file, record.promptId, sessionId)]; } catch { return []; }
+        [...files(record.result.images), ...files(record.result.videos)].flatMap(file => {
+          try { return [this.media?.describe(file, record.promptId, sessionId)]; } catch { return []; }
         }) : []
     }));
   }
-  async request(path, init = {}, signal) {
+  async request(path: string, init: RequestInit = {}, signal?: AbortSignal): Promise<any> {
     const timeout = AbortSignal.timeout(20000);
     const res = await fetch(this.url + path, { ...init, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
     const text = await res.text();
@@ -245,7 +315,7 @@ export class ComfyRuntime {
     if (!res.ok) throw new Error(`ComfyUI ${res.status}: ${JSON.stringify(data).slice(0, 1500)}`);
     return data;
   }
-  command(sessionId, action, args = {}, signal, clientId) {
+  command(sessionId: string, action: string, args: Record<string, unknown> = {}, signal?: AbortSignal, clientId?: string): Promise<unknown> {
     if (!this.mcpEnabled) throw new Error('MCP 已关闭，请在面板的“连接设置”中开启。');
     const own = [...this.clients.values()].filter(c => c.sessionId === sessionId);
     const candidates = own.filter(c => c.ready && c.allowAI && liveClient(c));
@@ -300,12 +370,12 @@ export class ComfyRuntime {
   // Split out from `command()` so a test can fake the page at the transport seam while the
   // identity guards and the write lease above it stay in play — faking `command()` itself meant
   // the lease rules were only ever exercised by the HTTP-layer tests.
-  dispatch(client, action, args = {}, signal) {
+  dispatch(client: ClientEntry, action: string, args: Record<string, unknown> = {}, signal?: AbortSignal): Promise<unknown> {
     return new Promise((resolve, reject) => {
-      const id = randomUUID(); let timer;
-      const finish = (fn, value) => { clearTimeout(timer); signal?.removeEventListener('abort', abort); this.pending.delete(id); client.queue = client.queue.filter(c => c.id !== id); fn(value); };
-      const abort = () => finish(reject, signal.reason || new Error('已取消。若指令已送达，请检查面板后再操作。'));
-      this.pending.set(id, { clientId: client.id, resolve: value => finish(resolve, value), reject: error => finish(reject, error) });
+      const id = randomUUID(); let timer: NodeJS.Timeout;
+      const finish = (fn: (value: unknown) => void, value: unknown) => { clearTimeout(timer); signal?.removeEventListener('abort', abort); this.pending.delete(id); client.queue = client.queue.filter(c => c.id !== id); fn(value); };
+      const abort = () => finish(reject, signal?.reason || new Error('已取消。若指令已送达，请检查面板后再操作。'));
+      this.pending.set(id, { clientId: client.id, resolve: (value: unknown) => finish(resolve, value), reject: (error: unknown) => finish(reject, error) });
       timer = setTimeout(() => {
         client.timeouts = (client.timeouts || 0) + 1;
         finish(reject, new Error('面板响应超时。页面可能在执行这条指令（保存类动作常已落盘），先读当前图和队列再决定是否重发；'
@@ -315,12 +385,12 @@ export class ComfyRuntime {
       client.queue.push({ id, action, args, expiresAt: Date.now() + 25000 }); this.deliverCommands(client);
     });
   }
-  deliverCommands(client) {
+  deliverCommands(client: ClientEntry): void {
     if (!this.mcpEnabled || !client.ready || !client.allowAI || !client.stream || client.stream.destroyed) return;
     const commands = client.queue.splice(0);
     if (commands.length) client.stream.write('data: ' + JSON.stringify({ commands }) + '\n\n');
   }
-  async handle(req, res) {
+  async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (!req.url?.startsWith('/') || req.url.startsWith('//')) { json(res, 400, { error: 'Invalid request path' }); return; }
     const path = new URL(req.url, this.frameOrigin).pathname;
     const originalOrigin = new URL(this.url).origin;
@@ -343,8 +413,8 @@ export class ComfyRuntime {
       // The token sits bare in the source, so it needs JSON.stringify; the version sits inside
       // quotes already, so it is injected raw — quoting it too would hand the page a version
       // string wrapped in literal quote characters and keep doctor's version check red forever.
-      res.end(this.bridgeCode.replace('__DSH_BRIDGE_TOKEN__', JSON.stringify(this.token))
-        .replace('__DSH_BRIDGE_VERSION__', () => this.bridgeVersion)); return;
+      res.end(this.bridgeCode!.replace('__DSH_BRIDGE_TOKEN__', JSON.stringify(this.token))
+        .replace('__DSH_BRIDGE_VERSION__', () => this.bridgeVersion as string)); return;
     }
     if (path === '/__dsh_comfyui/commands' && req.method === 'GET') {
       const query = new URL(req.url, this.frameOrigin).searchParams;
@@ -353,22 +423,24 @@ export class ComfyRuntime {
       let client = this.clients.get(id);
       if (client && client.sessionId !== sessionId) { json(res, 403, { error: 'Session mismatch' }); return; }
       if (!client) { client = { id, sessionId, queue: [], seen: Date.now(), ready: false, allowAI: false }; this.clients.set(id, client); }
-      client.stream?.end(); client.stream = res;
+      const entry = client;
+      entry.stream?.end(); entry.stream = res;
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
-      res.write(': connected\n\n'); this.deliverCommands(client);
+      res.write(': connected\n\n'); this.deliverCommands(entry);
       const heartbeat = setInterval(() => { if (!res.destroyed) res.write(': heartbeat\n\n'); }, 15000);
-      res.on('close', () => { clearInterval(heartbeat); if (client.stream === res) client.stream = null; });
+      res.on('close', () => { clearInterval(heartbeat); if (entry.stream === res) entry.stream = null; });
       return;
     }
     if (path === '/__dsh_comfyui/poll' || path === '/__dsh_comfyui/result' || path === '/__dsh_comfyui/sync' || path === '/__dsh_comfyui/state') {
       if (req.method !== 'POST' || req.headers['x-dsh-comfy-token'] !== this.token) { json(res, 403, { error: 'Bridge authentication failed' }); return; }
-      const data = await readJson(req);
+      const data = await readJson(req) as Record<string, any>;
       if (typeof data.clientId !== 'string' || typeof data.sessionId !== 'string') throw new Error('Invalid client identity');
       if (path.endsWith('/sync') || path.endsWith('/poll') || path.endsWith('/state')) {
         let client = this.clients.get(data.clientId);
         if (client && client.sessionId !== data.sessionId) throw new Error('Session mismatch');
-        if (!client) { client = { id: data.clientId, sessionId: data.sessionId, queue: [] }; this.clients.set(client.id, client); }
-        Object.assign(client, { ready: data.ready === true && data.bridgeProtocol === BRIDGE_PROTOCOL,
+        if (!client) { client = { id: data.clientId, sessionId: data.sessionId, queue: [], seen: Date.now() }; this.clients.set(client.id, client); }
+        const entry = client;
+        Object.assign(entry, { ready: data.ready === true && data.bridgeProtocol === BRIDGE_PROTOCOL,
           allowAI: data.allowAI === true, visible: data.visible === true, seen: Date.now(),
           bridgeProtocol: data.bridgeProtocol, bridgeVersion: data.bridgeVersion,
           workflowTabs: Number.isInteger(data.workflowTabs) ? data.workflowTabs : null,
@@ -391,8 +463,8 @@ export class ComfyRuntime {
           }); return;
         }
         if (path.endsWith('/sync')) { json(res, 200, this.sync.exchange(data)); return; }
-        this.deliverCommands(client);
-        const commands = client.allowAI && client.ready ? client.queue.splice(0) : [];
+        this.deliverCommands(entry);
+        const commands = entry.allowAI && entry.ready ? entry.queue.splice(0) : [];
         json(res, 200, { commands }); return;
       }
       const pending = this.pending.get(data.id);
@@ -400,7 +472,7 @@ export class ComfyRuntime {
         if (data.error) {
           // Page-side failures carry a stack, the failing stage and a next-step hint;
           // dropping them here is what made "Cannot destructure property 'e'" a dead end.
-          const failure = new Error(String(data.error));
+          const failure = new Error(String(data.error)) as Error & Record<string, unknown> & { pageSide?: boolean };
           for (const key of ['stack', 'action', 'nodeId', 'widget', 'widgetKind', 'stage', 'hint']) {
             if (data[key] !== undefined && data[key] !== null && data[key] !== '') failure[key] = data[key];
           }
@@ -412,39 +484,40 @@ export class ComfyRuntime {
     }
     if (path.startsWith('/__dsh_comfyui/')) { json(res, 404, { error: 'Not found' }); return; }
     const target = new URL(req.url, this.url); const transport = target.protocol === 'https:' ? https : http;
-    const headers = headersOf(req.headers); headers.host = target.host;
-    if (headers.origin) headers.origin = target.origin;
-    if (headers.referer?.startsWith(this.frameOrigin)) headers.referer = headers.referer.replace(this.frameOrigin, target.origin);
+    const headers: http.OutgoingHttpHeaders = headersOf(req.headers); headers.host = target.host;
+    if (typeof headers.origin === 'string') headers.origin = target.origin;
+    const frameOrigin = this.frameOrigin;
+    if (typeof headers.referer === 'string' && frameOrigin && headers.referer.startsWith(frameOrigin)) headers.referer = headers.referer.replace(frameOrigin, target.origin);
     const inject = path === '/' && req.method === 'GET';
     if (inject) { headers['accept-encoding'] = 'identity'; delete headers['if-none-match']; delete headers['if-modified-since']; }
     const upstream = transport.request(target, { method: req.method, headers }, response => {
-      const outHeaders = headersOf(response.headers);
+      const outHeaders: http.OutgoingHttpHeaders = headersOf(response.headers);
       if (inject && response.statusCode === 200 && String(outHeaders['content-type']).includes('text/html')) {
-        const parts = []; response.on('data', chunk => parts.push(chunk));
+        const parts: Buffer[] = []; response.on('data', (chunk: Buffer) => parts.push(chunk));
         response.on('end', () => {
           try {
-            let buffer = Buffer.concat(parts); const encoding = outHeaders['content-encoding'];
+            let buffer = Buffer.concat(parts); const encoding = String(outHeaders['content-encoding'] ?? '');
             if (encoding === 'gzip') buffer = gunzipSync(buffer); else if (encoding === 'deflate') buffer = inflateSync(buffer); else if (encoding === 'br') buffer = brotliDecompressSync(buffer);
             const html = buffer.toString().replace(/<\/body>/i, '<script defer src="/__dsh_comfyui/bridge.js"></script></body>');
             delete outHeaders['content-length']; delete outHeaders['content-encoding']; delete outHeaders.etag;
             outHeaders['cache-control'] = 'no-store';
             res.writeHead(200, outHeaders); res.end(html);
-          } catch(e) { res.destroy(e); }
+          } catch(e) { res.destroy(e as Error); }
         }); response.on('error', e => res.destroy(e));
-      } else { res.writeHead(response.statusCode, outHeaders); response.pipe(res); }
+      } else { res.writeHead(response.statusCode ?? 502, outHeaders); response.pipe(res); }
     });
     upstream.setTimeout(60000, () => upstream.destroy(new Error('ComfyUI 连接超时')));
     upstream.on('error', e => { if (!res.headersSent) json(res, 502, { error: '连接不到 ComfyUI：' + e.message }); else res.destroy(e); });
     res.on('close', () => { if (!res.writableEnded) upstream.destroy(); });
     req.pipe(upstream);
   }
-  upgrade(req, socket, head) {
+  upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
     if (!req.url?.startsWith('/') || req.url.startsWith('//')) { socket.destroy(); return; }
     if (req.headers.origin && req.headers.origin !== this.frameOrigin) { socket.destroy(); return; }
     const target = new URL(req.url, this.url); const transport = target.protocol === 'https:' ? https : http;
     const headers = { ...req.headers, host: target.host, origin: target.origin };
     const upstream = transport.request(target, { headers });
-    upstream.on('upgrade', (response, peer, upstreamHead) => {
+    upstream.on('upgrade', (response, peer: Duplex, upstreamHead: Buffer) => {
       this.sockets.add(peer); peer.on('close', () => this.sockets.delete(peer));
       socket.write(`HTTP/1.1 ${response.statusCode} ${response.statusMessage}\r\n` + Object.entries(response.headers).map(([key, value]) => `${key}: ${value}\r\n`).join('') + '\r\n');
       if (upstreamHead.length) socket.write(upstreamHead); if (head.length) peer.write(head);

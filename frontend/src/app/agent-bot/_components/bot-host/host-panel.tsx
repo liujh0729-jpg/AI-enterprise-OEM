@@ -28,13 +28,16 @@ import {
   fmtTime,
   hostHint,
   hostStatusColor,
+  hostTransportBadge,
   botHostApi,
 } from "./common";
 
 /**
- * Bot 主机台账：一台主机＝本人机器上跑着的 AWBotDSH 客户端。
- * 配对码由平台生成、客户端输入；库内只存令牌 sha256，界面只显前缀。
- * 重置配对会作废旧令牌，客户端需用新的平台配对码重新绑定。
+ * 设备台账（主机 / 手机共用一个面板）：一台主机＝本人机器上跑着的 AWBotDSH 客户端。
+ * 本页只承载两条「登录到平台账号」的关系，互不为前提：
+ * - 「设备绑定」＝电脑登录平台账号（平台生成绑定码，客户端「设置 → 账号与余额 → 设备绑定」填入）；
+ * - 「手机登录平台」＝手机扫登录码直接登录平台账号（不经电脑）。
+ * 手机与电脑之间的配对在客户端「账户与余额 → 手机与主机」里完成，本页不生成那一份码。库内只存令牌 sha256，界面只显前缀。
  */
 export function HostPanel({
   hosts,
@@ -52,7 +55,7 @@ export function HostPanel({
   const { t } = useI18n();
   const { request, modal } = usePasswordConfirm();
   const [origin, setOrigin] = useState("");
-  /** 桌面配对码：平台生成、AWBotDSH 输入，弹窗打开时自动出码。 */
+  /** 设备绑定码（电脑⇄平台）：平台生成、AWBotDSH 输入，弹窗打开时自动出码。 */
   const [bindOpen, setBindOpen] = useState(false);
   const [bindBusy, setBindBusy] = useState(false);
   const [bindError, setBindError] = useState("");
@@ -62,7 +65,7 @@ export function HostPanel({
     expiresAt: string;
   } | null>(null);
   const bindStart = useRef<Map<number, string>>(new Map());
-  /** 扫码配对：一次性二维码与手输码同源，5 分钟内有效。 */
+  /** 手机登录平台（手机⇄平台）：一次性二维码与手输码同源，5 分钟内有效。 */
   const [qrOpen, setQrOpen] = useState(false);
   const [qrBusy, setQrBusy] = useState(false);
   const [qr, setQr] = useState<{
@@ -88,7 +91,7 @@ export function HostPanel({
     if (!origin) return;
     try {
       await navigator.clipboard.writeText(origin);
-      message.success("设备连接域名已复制");
+      message.success("平台地址已复制");
     } catch {
       message.warning("复制失败，请手动选择域名复制");
     }
@@ -170,7 +173,7 @@ export function HostPanel({
       const result = await remoteBindApi.createCode({
         body: { kind: "DESKTOP", siteUrl: window.location.origin },
       });
-      if (!result?.code) throw new Error("生成配对码失败");
+      if (!result?.code) throw new Error("生成绑定码失败");
       setBind(result.code);
     } catch (error) {
       setBind(null);
@@ -180,8 +183,15 @@ export function HostPanel({
     }
   }, []);
 
-  const openBindDialog = () => {
-    bindStart.current = new Map(hosts.map((row) => [row.id, row.tokenPrefix]));
+  /**
+   * 打开设备绑定弹窗并自动出码。
+   * `seed` 用于「重置设备绑定后立即出码」：把该主机的令牌前缀按新值记入快照，
+   * 否则重置已改了前缀会让自动收口误判为「已绑定」而瞬间关窗。
+   */
+  const openBindDialog = (seed?: { id: number; tokenPrefix: string }) => {
+    const start = new Map(hosts.map((row) => [row.id, row.tokenPrefix]));
+    if (seed) start.set(seed.id, seed.tokenPrefix);
+    bindStart.current = start;
     setBind(null);
     setBindError("");
     setBindOpen(true);
@@ -191,14 +201,14 @@ export function HostPanel({
   const copyBind = async () => {
     if (!bind) return;
     try {
-      await navigator.clipboard.writeText(`${bind.serverUrl}\n${bind.code}`);
-      message.success("已复制站点地址和配对码");
+      await navigator.clipboard.writeText(bind.code);
+      message.success("已复制绑定码");
     } catch {
       message.warning("复制失败，请手动选择复制");
     }
   };
 
-  // 配对码有效期内轻量轮询台账：新主机或令牌变化即视为 AWBotDSH 已完成绑定。
+  // 绑定码有效期内轻量轮询台账：新主机或令牌变化即视为 AWBotDSH 已完成设备绑定。
   useEffect(() => {
     if (!bindOpen) return;
     const timer = window.setInterval(() => void reload(), 3000);
@@ -213,7 +223,7 @@ export function HostPanel({
     if (!paired) return;
     setBindOpen(false);
     setBind(null);
-    message.success(`已配对「${paired.name}」`);
+    message.success(`已绑定「${paired.name}」`);
   }, [hosts, bindOpen, message]);
 
   const generateQr = useCallback(async () => {
@@ -241,7 +251,7 @@ export function HostPanel({
     void generateQr();
   };
 
-  // 手机扫码兑换后，设备台账会多出一台 AWBOT；看到新机就收掉二维码。
+  // 手机扫码登录后，设备台账会多出一台 AWBOT；看到新机就收掉二维码。
   useEffect(() => {
     if (!qrOpen) return;
     const fresh = hosts.find(
@@ -251,10 +261,10 @@ export function HostPanel({
     if (!fresh) return;
     setQrOpen(false);
     setQr(null);
-    message.success(`已配对「${fresh.name}」`);
+    message.success(`「${fresh.name}」已登录本平台账号`);
   }, [hosts, qrOpen, message]);
 
-  // 二维码有效期内轻量轮询台账，配对成功由上一段收口。
+  // 二维码有效期内轻量轮询台账，登录成功由上一段收口。
   useEffect(() => {
     if (!qrOpen) return;
     const timer = window.setInterval(() => void reload(), 3000);
@@ -273,33 +283,45 @@ export function HostPanel({
 
   const rotate = (row: BotHostView) => {
     request({
-      title: isMobile ? "重置 AWBot 配对（需密码）" : "重置主机配对（需密码）",
+      title: isMobile ? "重置手机登录（需密码）" : "重置设备绑定（需密码）",
       content: (
         <div>
-          重置后旧配对立即失效，{isMobile ? "手机" : "AWBotDSH"} 会掉线；请重新生成配对码并重新绑定。
+          {isMobile
+            ? "重置后这台手机的平台登录立即失效、随即掉线；完成后会直接生成新的登录码，用它重新扫码登录。"
+            : "重置后这台电脑的设备绑定立即失效、随即掉线；完成后会直接生成新的绑定码，在客户端「设备绑定」里重新填一次。"}
           <br />
-          确认重置「{row.name}」的配对？
+          {isMobile
+            ? "电脑的设备绑定、手机与电脑的配对都不受影响。"
+            : "手机登录平台、手机与电脑的配对都不受影响。"}
+          <br />
+          确认重置「{row.name}」？
         </div>
       ),
-      okText: "重置配对",
+      okText: isMobile ? "重置登录" : "重置绑定",
       onOk: async () => {
-        await botHostApi.rotateToken(row.id);
-        message.success(
-          isMobile
-            ? "已重置配对，请在 AWBot 重新扫码或输入配对码"
-            : "已重置配对，请生成新的配对码并在 AWBotDSH 设备绑定里重新提交",
-        );
+        const rotated = await botHostApi.rotateToken(row.id);
         await reload();
+        message.success(isMobile ? "已重置登录，新的登录码已生成" : "已重置绑定，新的绑定码已生成");
+        // 重置即出码：桌面打开设备绑定弹窗（自动生成新绑定码），手机打开登录码弹窗。
+        if (isMobile) {
+          openQrDialog();
+        } else {
+          openBindDialog({ id: row.id, tokenPrefix: rotated?.tokenPrefix || "" });
+        }
       },
     });
   };
 
   const remove = (row: BotHostView) => {
     request({
-      title: "删除主机（需密码）",
+      title: isMobile ? "删除手机（需密码）" : "删除主机（需密码）",
       content: (
         <div>
-          删除会一并清掉这台主机的对话、指令队列、定时任务与运行记录，客户端随即掉线。
+          删除会一并清掉这台{isMobile ? "手机" : "主机"}的对话、指令队列、定时任务与运行记录，客户端随即掉线。
+          <br />
+          {isMobile
+            ? "平台账号、其他电脑的设备绑定、手机与电脑的配对都不受影响。"
+            : "手机登录平台、手机与这台电脑的配对都不受影响。"}
           <br />
           确认删除「{row.name}」？
         </div>
@@ -315,7 +337,7 @@ export function HostPanel({
 
   const columns: ColumnsType<BotHostView> = [
     {
-      title: "主机",
+      title: isMobile ? "手机" : "主机",
       dataIndex: "name",
       key: "name",
       width: 220,
@@ -330,22 +352,31 @@ export function HostPanel({
       title: "状态",
       dataIndex: "status",
       key: "status",
-      width: 160,
-      render: (value: string, row) => (
-        <Space orientation="vertical" size={2}>
-          <Space size={6}>
-            <Tag color={hostStatusColor(value)}>
-              {HOST_STATUS_LABEL[value] || value}
-            </Tag>
-            {row.online ? null : (
-              <span className="text-12 muted">不在线时指令照排队</span>
-            )}
+      width: 210,
+      render: (value: string, row) => {
+        // 连接状态与在线态分开看：在线但没上报传输方式＝未知，离线一律按离线显示。
+        // 离线时状态标签已经写明「离线」，连接徽标就不再重复一遍同样的字。
+        const transport = hostTransportBadge(row);
+        const statusLabel = HOST_STATUS_LABEL[value] || value;
+        return (
+          <Space orientation="vertical" size={2}>
+            <Space size={6}>
+              <Tag color={hostStatusColor(value)}>{statusLabel}</Tag>
+              {transport.text === statusLabel ? null : (
+                <Tooltip title={transport.tip}>
+                  <Tag color={transport.color}>{transport.text}</Tag>
+                </Tooltip>
+              )}
+              {row.online ? null : (
+                <span className="text-12 muted">不在线时指令照排队</span>
+              )}
+            </Space>
+            <span className="text-12 muted">
+              {row.lastSeenAt ? `心跳 ${fmtTime(row.lastSeenAt)}` : "尚未接入"}
+            </span>
           </Space>
-          <span className="text-12 muted">
-            {row.lastSeenAt ? `心跳 ${fmtTime(row.lastSeenAt)}` : "尚未接入"}
-          </span>
-        </Space>
-      ),
+        );
+      },
     },
     ...(isMobile
       ? [
@@ -463,13 +494,12 @@ export function HostPanel({
     },
     {
       title: "启用",
-      dataIndex: "enabled",
       key: "enabled",
       width: 70,
-      render: (value: boolean, row) => (
+      render: (_: boolean, row) => (
         <Switch
           size="small"
-          checked={value}
+          checked={row.status !== "DISABLED"}
           onChange={(next) => void toggleEnabled(row, next)}
         />
       ),
@@ -487,7 +517,7 @@ export function HostPanel({
             title="打开对话"
           />
           <Button size="small" onClick={() => rotate(row)}>
-            重置配对
+            {isMobile ? "重置登录" : "重置绑定"}
           </Button>
           <Button size="small" danger onClick={() => remove(row)}>
             删
@@ -504,11 +534,11 @@ export function HostPanel({
       extra={
         isMobile ? (
           <Button type="primary" onClick={openQrDialog}>
-            配对手机
+            生成手机登录码
           </Button>
         ) : (
-          <Button type="primary" onClick={openBindDialog}>
-            生成配对码
+          <Button type="primary" onClick={() => openBindDialog()}>
+            生成设备绑定码
           </Button>
         )
       }
@@ -531,12 +561,26 @@ export function HostPanel({
           }
           description={
             <div className="text-12">
-              配对码由本站生成：点右上角「生成配对码」，在 AWBotDSH 打开「设置 → 账号与余额 → 设备绑定」，
-              填弹窗里的平台地址和配对码即可。配对码 10 分钟内有效、一码一设备；配对成功后本页状态变为「在线」。
+              这里只管「设备绑定」＝这台电脑登录你的平台账号：点右上角「生成设备绑定码」，在 AWBotDSH
+              打开「设置 → 账号与余额 → 设备绑定」，填弹窗里的平台地址和绑定码即可。绑定码 10 分钟内有效、一码一设备；
+              绑定成功后本页状态变为「在线」。它与手机无关——手机登录平台在「AWBot 手机」页签，手机与电脑配对在客户端「账户与余额 → 手机与主机」里。
             </div>
           }
         />
-      ) : null}
+      ) : (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 12 }}
+          title={
+            <div className="text-12">
+              这里只管「手机登录平台」：手机扫一次登录码，就用当前平台账号登录手机，不需要在手机上输密码。
+              手机与电脑之间的配对是在客户端「账户与余额 → 手机与主机」里完成的另一件事。手机已登录平台、电脑也登录同一账号时，两者会自动衔接；
+              反过来，手机先与电脑配对时，会按手机上的提示一并登录平台。
+            </div>
+          }
+        />
+      )}
       {hosts.length ? (
         <Table<BotHostView>
           rowKey="id"
@@ -550,17 +594,17 @@ export function HostPanel({
         <EmptyState
           text={
             isMobile
-              ? "还没有 AWBot 手机：点「配对手机」生成二维码和配对码，用手机 AWBot「连接平台」扫码，或手动输入站点地址和配对码。"
-              : "还没有 AWBotDSH 主机：点「生成配对码」，在客户端「设置 → 账号与余额 → 设备绑定」填入平台地址和配对码。"
+              ? "还没有手机登录平台：点「生成手机登录码」，让手机 AWBot 扫码或手输站点地址和 8 位码即可登录。"
+              : "还没有 AWBotDSH 主机：点「生成设备绑定码」，在客户端「设置 → 账号与余额 → 设备绑定」填入平台地址和绑定码。"
           }
           action={
             isMobile ? (
               <Button type="primary" onClick={openQrDialog}>
-                配对手机
+                生成手机登录码
               </Button>
             ) : (
-              <Button type="primary" onClick={openBindDialog}>
-                生成配对码
+              <Button type="primary" onClick={() => openBindDialog()}>
+                生成设备绑定码
               </Button>
             )
           }
@@ -569,7 +613,7 @@ export function HostPanel({
 
       <Modal
         open={bindOpen}
-        title="生成 AWBotDSH 配对码"
+        title="设备绑定 · 生成绑定码"
         onCancel={() => setBindOpen(false)}
         footer={
           <Space>
@@ -588,7 +632,7 @@ export function HostPanel({
           <Alert
             type="info"
             showIcon
-            title="在 AWBotDSH 打开「设置 → 账号与余额 → 设备绑定」，填下面的平台地址和配对码即可；主机名由客户端自报，不用手填。"
+            title="在 AWBotDSH 打开「设置 → 账号与余额 → 设备绑定」，填下面的平台地址和绑定码：这台电脑就登录到当前平台账号，成为本账号名下一台在线设备。主机名由客户端自报，不用手填；手机登录平台与手机和电脑的配对都不受影响。"
           />
           {bindError ? <Alert type="error" showIcon title={bindError} /> : null}
           {bind ? (
@@ -597,7 +641,7 @@ export function HostPanel({
               <Typography.Text code copyable={{ text: bind.serverUrl }}>
                 {bind.serverUrl}
               </Typography.Text>
-              <div className="text-12 muted">配对码</div>
+              <div className="text-12 muted">绑定码</div>
               <div
                 style={{
                   fontSize: 28,
@@ -608,15 +652,15 @@ export function HostPanel({
                 {bind.code}
               </div>
               <Button icon={<CopyOutlined aria-hidden />} onClick={() => void copyBind()}>
-                复制地址和配对码
+                复制绑定码
               </Button>
               <div className="text-12 muted">
-                有效期至 {fmtTime(bind.expiresAt)}，一码一设备；配对成功后本弹窗会自动收掉。
+                有效期至 {fmtTime(bind.expiresAt)}，一码一设备；绑定成功后本弹窗会自动收掉。
               </div>
             </>
           ) : (
             <div className="text-12 muted">
-              {bindBusy ? "正在生成配对码…" : "还没有生成配对码"}
+              {bindBusy ? "正在生成绑定码…" : "还没有生成绑定码"}
             </div>
           )}
         </Space>
@@ -624,7 +668,7 @@ export function HostPanel({
 
       <Modal
         open={qrOpen}
-        title="配对 AWBot 手机"
+        title="手机登录平台"
         onCancel={() => setQrOpen(false)}
         footer={
           <Space>
@@ -645,7 +689,7 @@ export function HostPanel({
               <Alert
                 type="info"
                 showIcon
-                title="手机打开 AWBot →「连接平台」→「扫码配对」扫描二维码；扫不了时手动输入站点地址和配对码。主机名由手机自报，不用手填。"
+                title="手机打开 AWBot → 登录平台 → 扫码：就用当前平台账号登录手机，不必再输密码。扫不了码时手输下面的站点地址和 8 位码；主机名由手机自报，不用手填。手机若已与电脑配对，登录后会自动衔接到该电脑的账号。"
               />
               <div className="text-12 muted">站点地址</div>
               <Typography.Text code copyable={{ text: qr.siteUrl }}>
@@ -654,14 +698,14 @@ export function HostPanel({
               <div style={{ display: "flex", justifyContent: "center" }}>
                 <Image
                   src={qr.image}
-                  alt="AWBot 扫码配对二维码"
+                  alt="手机登录平台二维码"
                   width={240}
                   height={240}
                   preview={false}
                 />
               </div>
               <div className="text-12 muted" style={{ textAlign: "center" }}>
-                扫不了码时手动输入配对码：
+                扫不了码时手动输入登录码：
                 <Typography.Text code>
                   {qr.code.replace(/(.{4})/g, "$1 ").trim()}
                 </Typography.Text>

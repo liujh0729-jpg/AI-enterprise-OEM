@@ -10,6 +10,7 @@ import {
   BOT_HEARTBEAT_SECONDS,
   BOT_HOST_STATUS_LABELS,
   BOT_HOST_TOKEN_PREFIX,
+  BOT_HOST_TRANSPORTS,
   BOT_CLIENT_KINDS,
   BOT_CLIENT_KIND_LABELS,
   AWBOT_HOST_TOKEN_PREFIX,
@@ -24,6 +25,7 @@ import {
   type BotCommandView,
   type BotFingerprintDetail,
   type BotHostView,
+  type BotHostTransport,
   type BotMessageView,
   type BotScheduleRunView,
   type BotScheduleView,
@@ -80,12 +82,18 @@ const QR_PAIR_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 /** 已派发但一直没回执的指令，隔这么久再投一次；客户端用 claim 幂等跳过重复执行。 */
 const REPEAT_DISPATCH_AFTER_MS = 30_000;
 const PROGRESS_MAX = 20_000;
+/** 视图里回给界面的进度尾部长度：只够显示最近几行。 */
+const PROGRESS_VIEW_MAX = 4_000;
 const INSTRUCTION_MAX = 4_000;
 /** 一次列表拉取的会话消息/指令上限：对话框不做无限滚动。 */
 const CONVERSATION_MESSAGE_LIMIT = 200;
 const CONVERSATION_COMMAND_LIMIT = 50;
 const SCHEDULE_DUE_LIMIT = 10;
 const PLATFORMS = ['win', 'mac', 'android', 'ios'];
+/** 设备显示名上限（与 workbuddy_hosts.name 的 varchar(80) 对齐）。 */
+const HOST_NAME_MAX = 80;
+/** 同名设备加序号的尝试次数：超过就要求用户自己改名，不再无限加后缀。 */
+const HOST_NAME_ATTEMPTS = 20;
 /** 平台模型来源：跟随默认槽位 / 平台授权 / 客户端同步。 */
 type GrantSource = 'default' | 'platform' | 'client';
 type GrantSummary = NonNullable<BotHostView['modelGrant']>;
@@ -143,6 +151,34 @@ function clip(value: unknown, max: number) {
 function normalizePlatform(raw: unknown) {
   const value = clip(raw, 16).toLowerCase();
   return PLATFORMS.includes(value) ? value : '';
+}
+
+/**
+ * 心跳 caps.transport 只认契约里的五种取值（lan/p2p/turn/relay/http）。
+ * 缺字段、旧客户端、拼错的枚举一律当「没上报」：读出来是 null（界面显示「未知」），
+ * 落库前把坏值剔掉，免得脏数据跟着 caps 快照写回。
+ */
+function transportOf(raw: unknown): BotHostTransport | null {
+  const value = text(raw).trim();
+  for (const item of BOT_HOST_TRANSPORTS) {
+    if (item === value) return item;
+  }
+  return null;
+}
+
+/** 心跳 caps 落库前的 transport 收口：合法才算上报，不合法直接删掉这一项。 */
+function readCapsTransport(
+  caps: Prisma.InputJsonObject,
+): Prisma.InputJsonObject {
+  if (!('transport' in caps)) return caps;
+  const transport = transportOf(caps.transport);
+  const next: Record<string, Prisma.InputJsonValue | null> = {};
+  for (const [key, value] of Object.entries(caps)) {
+    if (key === 'transport' || value === undefined) continue;
+    next[key] = value;
+  }
+  if (transport) next.transport = transport;
+  return next;
 }
 
 function timeoutSecOf(raw: unknown) {
@@ -408,18 +444,48 @@ export class BotHostService {
       });
       return { host: created.host, token: created.token };
     } catch (error) {
-      // 同名主机受 @@unique([userId, name]) 约束：转成可读提示，而不是 500。
+      // 名字先按账号去重（见 uniqueHostName），走到这里只可能是并发撞名：转成可读提示，而不是 500。
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       ) {
         throw new BusinessException(
           ErrorCode.CONFLICT,
-          `已有同名主机「${name}」，请换个名字再认领`,
+          `同一时刻在认领同名主机「${name}」，请稍后重试`,
         );
       }
       throw error;
     }
+  }
+
+  /**
+   * 分配一个账号内未被占用的设备显示名。
+   * `@@unique([userId, name])` 只保证名字不撞车，不该变成「一个账号只能有一台同名设备」的限制：
+   * 设备自报的名字本来就会重复（同型号两台安卓机都报「AWBot · Android 手机」、两台电脑主机名相同），
+   * 所以后来者加序号「· 2」「· 3」。设备身份一律是 hostId，名字只用于界面识别。
+   */
+  private async uniqueHostName(
+    userId: string,
+    rawName: string,
+    db: Pick<Prisma.TransactionClient, 'workbuddyHost'>,
+  ) {
+    const base =
+      clip(rawName, HOST_NAME_MAX) ||
+      `设备 · ${randomBytes(2).toString('hex')}`;
+    let candidate = base;
+    for (let serial = 2; serial <= HOST_NAME_ATTEMPTS; serial += 1) {
+      const clash = await db.workbuddyHost.findFirst({
+        where: { userId, name: candidate },
+        select: { id: true },
+      });
+      if (!clash) return candidate;
+      const tail = ` · ${serial}`;
+      candidate = `${base.slice(0, HOST_NAME_MAX - tail.length)}${tail}`;
+    }
+    throw new BusinessException(
+      ErrorCode.CONFLICT,
+      `同名设备已有 ${HOST_NAME_ATTEMPTS - 1} 台，请给这台设备换个名字再配对`,
+    );
   }
 
   private async createHost(
@@ -433,10 +499,11 @@ export class BotHostService {
     > = this.prisma,
   ) {
     const token = newHostToken(clientKind);
+    const hostName = await this.uniqueHostName(user.userId, name, db);
     const row = await db.workbuddyHost.create({
       data: {
         userId: user.userId,
-        name,
+        name: hostName,
         platform,
         clientKind,
         tokenHash: hashToken(token),
@@ -445,7 +512,7 @@ export class BotHostService {
       },
     });
     await db.workbuddyHostChannel.create({
-      data: { hostId: row.id, userId: user.userId, name: `${name} · 通信` },
+      data: { hostId: row.id, userId: user.userId, name: `${hostName} · 通信` },
     });
     return { host: this.hostView(row, 0, 1), token };
   }
@@ -1396,6 +1463,20 @@ export class BotHostService {
     return { code, expiresAt: expiresAt.toISOString() };
   }
 
+  /** 摇一个没被占用的扫码配对码：最多重摇 5 次，仍冲突就由 code 唯一键兜底。 */
+  private async newUniqueQrPairCode() {
+    let code = newQrPairCode();
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const exists = await this.prisma.workbuddyHostPairCode.findUnique({
+        where: { code },
+        select: { id: true },
+      });
+      if (!exists) break;
+      code = newQrPairCode();
+    }
+    return code;
+  }
+
   /**
    * 站内生成扫码配对码：码绑当前账号，手机扫到后免登录兑换设备令牌。
    * 与 6 位码共用一张表，用 QR 前缀区分，公开兑换接口只认该前缀。
@@ -1435,15 +1516,7 @@ export class BotHostService {
         '主机不存在或不属于当前账号',
       );
     }
-    let code = newQrPairCode();
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      const exists = await this.prisma.workbuddyHostPairCode.findUnique({
-        where: { code },
-        select: { id: true },
-      });
-      if (!exists) break;
-      code = newQrPairCode();
-    }
+    const code = await this.newUniqueQrPairCode();
     const expiresAt = new Date(Date.now() + QR_PAIR_TTL_MS);
     await this.prisma.workbuddyHostPairCode.create({
       data: {
@@ -1466,6 +1539,35 @@ export class BotHostService {
       margin: 1,
     });
     return { code, expiresAt: expiresAt.toISOString(), payload, image };
+  }
+
+  /**
+   * 三方绑定推导 D1：已绑平台的主机替刚配对的手机申请一次性挂账号票据。
+   * 出码与「扫码配对」同一台机器（QR 前缀 + 10 位无歧义字符、5 分钟、单次有效），
+   * 手机拿到后直接走既有 redeemPairQr 兑换，兑换侧不改；peerName 即兑换后手机设备行的名字。
+   * hostPeerId / platform 只是来源元数据，写进已有的 deviceInfo 列，平台不解释、不参与校验。
+   */
+  async proxyClaimPhone(host: BotHostPrincipal, body: Record<string, unknown>) {
+    const peerName = clip(body.peerName, 80);
+    const hostPeerId = clip(body.hostPeerId, 64);
+    const platform = clip(body.platform, 40);
+    const code = await this.newUniqueQrPairCode();
+    const expiresAt = new Date(Date.now() + QR_PAIR_TTL_MS);
+    await this.prisma.workbuddyHostPairCode.create({
+      data: {
+        code,
+        clientKind: 'AWBOT',
+        deviceInfo: {
+          ...(peerName ? { name: peerName } : {}),
+          proxyOfHostId: host.id,
+          ...(hostPeerId ? { hostPeerId } : {}),
+          ...(platform ? { proxyPlatform: platform } : {}),
+        },
+        expiresAt,
+        userId: host.userId,
+      },
+    });
+    return { claimCode: code, expiresAt: expiresAt.toISOString() };
   }
 
   /** 手机扫到码后免登录兑换：一次一码，成功后直接拿到设备令牌。 */
@@ -1542,13 +1644,14 @@ export class BotHostService {
         hostId: created.host.id,
       };
     } catch (error) {
+      // 名字先按账号去重（见 uniqueHostName），走到这里只可能是并发撞名：转成可读提示，而不是 500。
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       ) {
         throw new BusinessException(
           ErrorCode.CONFLICT,
-          `已有同名主机「${name}」，请换个名字后再配对`,
+          `同一时刻在配对同名设备「${name}」，请稍后重新扫码`,
         );
       }
       throw error;
@@ -1635,7 +1738,7 @@ export class BotHostService {
     ip: string,
   ) {
     const now = new Date();
-    const caps = toJsonObject(body.caps);
+    const caps = readCapsTransport(toJsonObject(body.caps));
     const platform = normalizePlatform(body.platform);
     const clientVersion = clip(body.clientVersion, 24);
     const workingDir = clip(body.workingDir, 300);
@@ -2426,6 +2529,7 @@ export class BotHostService {
       status,
       statusLabel: BOT_HOST_STATUS_LABELS[status] || status,
       online,
+      transport: transportOf(rawCaps.transport),
       lastSeenAt: iso(row.lastSeenAt),
       lastIp: row.lastIp,
       clientVersion: row.clientVersion,
@@ -2468,6 +2572,7 @@ export class BotHostService {
     payload: Prisma.JsonValue;
     status: string;
     error: string;
+    progressText: string;
     result: Prisma.JsonValue;
     cancelRequested: boolean;
     createdAt: Date;
@@ -2489,6 +2594,8 @@ export class BotHostService {
       instruction: text(payload.instruction),
       status: row.status,
       statusLabel,
+      // 队列里展示最近的执行进度；完整进度可能很长，只回尾部一段。
+      progressText: row.progressText.slice(-PROGRESS_VIEW_MAX),
       resultText: text(toJsonObject(row.result).text),
       error: row.error,
       canceled: row.cancelRequested,

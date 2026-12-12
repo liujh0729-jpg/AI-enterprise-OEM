@@ -58,8 +58,8 @@ docs/                文档（架构、子系统、开发规则）
 
 ```json
 "dsh": {
-  "id": "awbotdsh-insight",
-  "name": "智慧分析",
+  "id": "awbotdsh-intelligent-work",
+  "name": "智慧工作",
   "version": "0.3.2",
   "client": {
     "platform": "web",
@@ -101,13 +101,10 @@ Web 客户端的界面由 `@deepseek-ai/dsh-client-ui-slots` 的槽位系统组�
 
 - **awbotdsh-api-link**：底层插件。承载 API 连接、模型网关、P2P 环境配置、平台资产与消息中心等共享能力，很多插件依赖它的配置与服务。
 - **awbotdsh-browser**：浏览器与 RPA。
-- **awbotdsh-media**（原 awbotdsh-drama）：音视频创作。
-- **awbotdsh-insight**：智慧分析（含知识库、知识中心与共享大数据；原 awbotdsh-knowledge 已并入）。
+- **awbotdsh-media**（原 awbotdsh-drama）：音视频创作（含 AIPDD-VectCut 本地剪辑草稿，原独立插件已并入）。
+- **awbotdsh-intelligent-work**：智慧工作（含知识库、知识中心、共享大数据、数字资产与 AI 邮箱；原 awbotdsh-knowledge、awbotdsh-marketing 已并入）。本插件的 `src/p2p/` 同时是插件内公共 P2P 服务（`awbotdshP2P`）：大数据分片按声明可用母机（Origin），数字资产记录自签、无母机。
 - **awbotdsh-market**：AIPDD 技能与插件市场。
-- **awbotdsh-marketing**：营销工具。
-- **awbotdsh-small-world**：小世界（社交、直播、云盘）。
-- **awbotdsh-supply**：供需服务。
-- **awbotdsh-vectcut**：AIPDD-VectCut 剪辑。
+- **awbotdsh-small-world**：小世界（社交、直播、供需服务）。供需服务是其中一个页签，宿主服务、Agent 工具与技能都在同一个插件里。AI 邮箱与数字云盘已移至智慧工作。
 - **aipdd-ds-harness-remote**：平台远程接入。
 
 ### 5.1 awbotdsh-api-link 是底层插件
@@ -139,8 +136,8 @@ Web 客户端的界面由 `@deepseek-ai/dsh-client-ui-slots` 的槽位系统组�
 ## 7. 数据与凭据
 
 - 插件数据默认在 `$DSH_HOME/<插件目录>`（`DSH_HOME` 缺省为 `~/.dsh`）。
-- 密钥只存宿主凭据服务（`ctx.credentials`），界面只回显掩码。
-- 环境级 P2P 配置在 `$DSH_HOME/awbotdsh-p2p/settings.json`，由 `@deepseek-ai/dsh-p2p-core` 读写，供大数据与小世界等共用。
+- 密钥只存宿主凭据服务（`ctx.credentials`），界面只回显掩码；唯一例外是已配对的手机经 Noise 加密连接调用 `awbot.settings.get` 时，AIPDD Key 明文下发给这台手机并只存手机安全存储。
+- 环境级 P2P 配置在 `$DSH_HOME/awbotdsh-p2p/settings.json`，由 `@deepseek-ai/dsh-p2p-core` 读写，供智慧分析的大数据与数字资产等共用。
 
 ## 8. 组装与启动
 

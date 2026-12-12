@@ -116,10 +116,15 @@ export interface SiteSettings {
    */
   mobileDownloadUrl: string;
   /**
-   * 顶部「AWBotDSH PC 端」下载入口地址：管理员填了才在顶栏展示图标，点击新窗口打开该地址。
-   * 留空＝不展示入口；只接受 http(s) 绝对地址或站内路径。
+   * 「AWBotDSH 桌面端」下载地址：官网与管理后台的桌面端下载页（/downloads/desktop）下载按钮打开它。
+   * 留空＝下载页提示暂未提供；只接受 http(s) 绝对地址或站内路径。
    */
   pcDownloadUrl: string;
+  /**
+   * 「Chrome 插件」下载地址：官网与管理后台的插件下载页（/downloads/chrome）下载按钮打开它。
+   * 留空＝下载页提示暂未提供；只接受 http(s) 绝对地址或站内路径。
+   */
+  chromeDownloadUrl: string;
 }
 
 /**
@@ -161,6 +166,9 @@ export class SiteSettingsService {
       ),
       pcDownloadUrl: normalizeDownloadUrl(
         process.env.AWBOT_DSH_DOWNLOAD_URL || process.env.CLIENT_DOWNLOAD_URL,
+      ),
+      chromeDownloadUrl: normalizeDownloadUrl(
+        process.env.AWBOT_EXTENSION_DOWNLOAD_URL,
       ),
     };
   }
@@ -224,6 +232,10 @@ export class SiteSettingsService {
             : stored.clientDownloadUrl !== undefined
               ? normalizeDownloadUrl(stored.clientDownloadUrl)
               : base.pcDownloadUrl,
+        chromeDownloadUrl:
+          stored.chromeDownloadUrl !== undefined
+            ? normalizeDownloadUrl(stored.chromeDownloadUrl)
+            : base.chromeDownloadUrl,
       };
     } catch {
       return base;
@@ -298,6 +310,10 @@ export class SiteSettingsService {
         body.pcDownloadUrl !== undefined
           ? normalizeDownloadUrl(body.pcDownloadUrl)
           : current.pcDownloadUrl,
+      chromeDownloadUrl:
+        body.chromeDownloadUrl !== undefined
+          ? normalizeDownloadUrl(body.chromeDownloadUrl)
+          : current.chromeDownloadUrl,
     };
     await this.prisma.systemSetting.upsert({
       where: { key: SiteSettingsService.SITE_KEY },

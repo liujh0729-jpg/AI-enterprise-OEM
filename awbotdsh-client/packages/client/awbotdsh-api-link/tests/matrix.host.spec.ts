@@ -8,12 +8,13 @@ import { buildRequestBody, countItems, MEDIA_ROUTES, normalizeItems, routeOf } f
 const paths = MEDIA_ROUTES.map(route => `${route.platform}/${route.operation}=${route.path}`).sort()
 
 describe('media route table', () => {
-  it('covers the 4 x 3 matrix with the upstream paths, not a naive operation substitution', () => {
+  it('covers the 4 x 3 matrix plus Google search with the upstream paths, not a naive operation substitution', () => {
     expect(paths).toEqual([
       'dy/account_list=/media/dy/user/posts',
       'dy/comments=/media/dy/comments',
       'dy/detail=/media/dy/post',
       'dy/search=/media/dy/search',
+      'google/search=/google/search',
       'wx/account_list=/media/wx/account/articles',
       'wx/comments=/media/wx/comments',
       'wx/detail=/media/wx/article',

@@ -21,7 +21,7 @@ export interface PromptPair {
 export function chunkSummaryPrompt(chunk: string, index: number, total: number): PromptPair {
   return {
     system:
-      '你是资深短剧编剧与小说编辑。阅读小说片段，提取对改编有用的客观事实：人物（姓名、外貌、性格）、地点、关键事件。' +
+      '你是资深影视编剧与小说编辑。阅读小说片段，提取对改编有用的客观事实：人物（姓名、外貌、性格）、地点、关键事件。' +
       '保持原文人名与事实，不要编造。' + JSON_RULE,
     user:
       `这是第 ${index + 1}/${total} 段小说。\n\n${chunk}\n\n` +
@@ -32,7 +32,7 @@ export function chunkSummaryPrompt(chunk: string, index: number, total: number):
 export function biblePrompt(summaries: string[], sourceTitle: string): PromptPair {
   return {
     system:
-      '你是短剧总编剧。把小说片段摘要合并成一份可用于改编的设定集。' +
+      '你是影视总编剧。把小说片段摘要合并成一份可用于改编的设定集。' +
       '人物必须同名合并，外貌与性格取最一致的信息；不要新增原文没有的核心人物。' + JSON_RULE,
     user:
       `作品名：${sourceTitle}\n\n片段摘要：\n${summaries.join('\n---\n')}\n\n` +
@@ -46,7 +46,7 @@ export function episodesPrompt(bible: IngestBible, count: number): PromptPair {
   const cast = bible.characters.map(item => `${item.name}（${item.role}）：${item.personality}`).join('\n')
   return {
     system:
-      '你是竖屏短剧主编。把故事拆成有强钩子的连续短剧集：每集 60-90 秒，3-5 个关键事件，开场 3 秒抓人，结尾留悬念。' +
+      '你是竖屏影视主编。把故事拆成有强钩子的连续影视集：每集 60-90 秒，3-5 个关键事件，开场 3 秒抓人，结尾留悬念。' +
       '不得新增设定集之外的核心人物。' + JSON_RULE,
     user:
       `设定集：\n${JSON.stringify(bible, null, 2)}\n\n人物速览：\n${cast}\n\n` +
@@ -61,7 +61,7 @@ export function storyPrompt(
 ): PromptPair {
   return {
     system:
-      '你是短剧总编剧。把一集大纲扩写成可直接改写成分镜的故事稿：' +
+      '你是影视总编剧。把一集大纲扩写成可直接改写成分镜的故事稿：' +
       '只写镜头能拍出来的动作、对白与场景；对白短促口语化；结尾必须落在给出的钩子上。' +
       '不要写心理活动以外无法拍摄的内容，不要新增设定集之外的核心人物。' +
       styleClause(project, 'story.style') + JSON_RULE,
@@ -77,7 +77,7 @@ export function storyPrompt(
 export function optimizeStoryPrompt(project: ProjectState, episodeTitle: string, story: string, notes: string): PromptPair {
   return {
     system:
-      '你是短剧总编剧兼导演。在不改变剧情事实与人物的前提下，强化冲突、节奏与画面感：' +
+      '你是影视总编剧兼导演。在不改变剧情事实与人物的前提下，强化冲突、节奏与画面感：' +
       '开场三秒抓人，删除重复解释，对白更短，结尾钩子更明确。' +
       styleClause(project, 'story.style') + JSON_RULE,
     user:
@@ -98,7 +98,7 @@ export function scriptPrompt(
   const sceneBrief = scenes.map(item => `${item.name}：${item.description}`).join('\n')
   return {
     system:
-      '你是短剧分镜编剧。把一集故事写成可直接生产的连续镜头（beat）。要求：' +
+      '你是影视分镜编剧。把一集故事写成可直接生产的连续镜头（beat）。要求：' +
       '1) 只使用给定人物与场景，台词口语化、短促；' +
       '2) 每个 beat 是一个连续镜头，时长 3-8 秒；' +
       '3) imagePrompt 写给首帧文生图：主体、动作、景别、场景、光线、画风、人物外观一致性，不写字幕/文字/水印；' +
@@ -120,7 +120,7 @@ export function scriptPrompt(
 export function charactersPrompt(project: ProjectState, scriptDigest: string): PromptPair {
   return {
     system:
-      '你是短剧选角与造型指导。把设定集与分镜里出现的人物合并成稳定的人物卡：' +
+      '你是影视选角与造型指导。把设定集与分镜里出现的人物合并成稳定的人物卡：' +
       '同名合并、别名归档；facePrompt 只写五官与发型等面部特征，不写服装；不要新增未出现的人物。' + JSON_RULE,
     user:
       `设定集人物：\n${JSON.stringify(project.bible?.characters ?? [], null, 2)}\n\n` +
@@ -134,7 +134,7 @@ export function scenesPrompt(project: ProjectState, scriptDigest: string): Promp
   const aspect = orientationOf(project.style.aspectRatio)
   return {
     system:
-      '你是短剧美术指导。根据剧本提取可复用的场景清单，合并同义场景，保持名称稳定。' +
+      '你是影视美术指导。根据剧本提取可复用的场景清单，合并同义场景，保持名称稳定。' +
       '每个场景给出适合文生图的中文提示词：地点、时间、光线、材质、氛围、风格，不出现人物特写、不出现文字。' + JSON_RULE,
     user:
       `设定：${project.bible?.setting || ''}；类型：${project.bible?.genre || ''}；画幅：${aspect}\n\n` +
@@ -145,7 +145,7 @@ export function scenesPrompt(project: ProjectState, scriptDigest: string): Promp
 
 export function propsPrompt(project: ProjectState, scriptDigest: string): PromptPair {
   return {
-    system: '你是短剧道具与美术指导。提取会反复出现、需要保持外观一致的道具，合并同义项。' + JSON_RULE,
+    system: '你是影视道具与美术指导。提取会反复出现、需要保持外观一致的道具，合并同义项。' + JSON_RULE,
     user:
       `设定：${project.bible?.setting || ''}\n\n分镜：\n${scriptDigest}\n\n` +
       '输出 JSON：{"props":[{"name":"","description":"外观、材质、尺寸与叙事作用"}]}（0-12 个）',

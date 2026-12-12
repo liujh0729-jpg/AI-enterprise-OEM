@@ -76,7 +76,7 @@ export const videoReverseScriptExecutor: ToolExecutor = {
       key: 'prompt',
       type: 'textarea',
       label: { zh: '补充要求', en: 'Extra instructions' },
-      placeholder: { zh: '可选：如「突出人物对白」「按短剧节奏拆分」', en: 'Optional: e.g. emphasize dialogue, cut like a short drama' },
+      placeholder: { zh: '可选：如「突出人物对白」「按影视节奏拆分」', en: 'Optional: e.g. emphasize dialogue, cut like a short drama' },
     },
   ],
   run: runVideoReverseScript,

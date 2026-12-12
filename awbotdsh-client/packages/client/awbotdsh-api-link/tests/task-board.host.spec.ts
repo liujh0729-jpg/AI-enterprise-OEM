@@ -1,0 +1,91 @@
+/**
+ * 我的任务表：本机/平台任务同表、来源标记、状态机（用户关闭优先于迟到的平台回执）与落盘。
+ */
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { TaskBoard, statusOf } from '../src/platform/task-board.ts'
+
+let home = ''
+let previousHome: string | undefined
+let last: TaskBoard | null = null
+
+beforeAll(async () => {
+  home = await mkdtemp(join(tmpdir(), 'awbotdsh-tasks-'))
+  previousHome = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+})
+
+afterAll(async () => {
+  await last?.idle()
+  // 还原而非删除：同一进程里后续 spec 不能退回真实用户目录。
+  if (previousHome === undefined) delete process.env.DSH_HOME
+  else process.env.DSH_HOME = previousHome
+  await rm(home, { recursive: true, force: true })
+})
+
+beforeEach(async () => {
+  // 上一个用例的异步落盘要先结束，Windows 上目录被占用时删除会失败。
+  await last?.idle()
+  last = null
+  await rm(join(home, 'awbotdsh-link'), { recursive: true, force: true })
+})
+
+async function fresh(): Promise<TaskBoard> {
+  const board = new TaskBoard()
+  await board.load()
+  last = board
+  return board
+}
+
+describe('我的任务', () => {
+  it('本机任务带来源标记，平台任务按指令编号只保留一条', async () => {
+    const board = await fresh()
+    const local = board.create({ title: '整理素材' })
+    expect(local).toMatchObject({ source: 'local', sourceLabel: '本机', status: 'queued' })
+    board.syncPlatform({ commandCode: 'cmd-1', title: '平台指令', hostName: 'PC-1', status: 'queued' })
+    board.syncPlatform({ commandCode: 'cmd-1', title: '平台指令', hostName: 'PC-1', status: 'running' })
+    const platform = board.list().filter(task => task.source === 'platform')
+    expect(platform).toHaveLength(1)
+    expect(platform[0]).toMatchObject({ status: 'running', sourceLabel: '平台 · PC-1', commandCode: 'cmd-1' })
+  })
+
+  it('用户关掉任务后，迟到的平台回执不能把它改回完成', async () => {
+    const board = await fresh()
+    const task = board.syncPlatform({ commandCode: 'cmd-2', title: '长任务', hostName: 'PC-1', status: 'running' })
+    board.close(task!.id)
+    expect(board.get(task!.id)?.status).toBe('canceled')
+    board.syncPlatform({ commandCode: 'cmd-2', title: '长任务', hostName: 'PC-1', status: 'done' })
+    expect(board.get(task!.id)?.status).toBe('canceled')
+  })
+
+  it('更新只接受合法状态，未结束的任务可改标题与说明', async () => {
+    const board = await fresh()
+    const task = board.create({ title: '初始' })
+    board.update(task.id, { status: 'running', title: '改名', detail: '第 1 步' })
+    expect(board.get(task.id)).toMatchObject({ status: 'running', title: '改名', detail: '第 1 步' })
+    expect(statusOf('bogus')).toBeUndefined()
+    const bogus = statusOf('bogus')
+    board.update(task.id, bogus === undefined ? {} : { status: bogus })
+    expect(board.get(task.id)?.status).toBe('running')
+  })
+
+  it('记录落盘后可读回，订阅者收到快照', async () => {
+    const board = await fresh()
+    const seen: string[] = []
+    const off = board.subscribe((tasks) => { seen.push(tasks.map(task => task.title).join(',')) })
+    board.create({ title: '持久任务' })
+    off()
+    await board.idle()
+    const reopened = await fresh()
+    expect(reopened.list().map(task => task.title)).toContain('持久任务')
+    expect(seen.at(-1)).toContain('持久任务')
+  })
+
+  it('不存在的任务给出明确错误', async () => {
+    const board = await fresh()
+    expect(() => board.close('nope')).toThrow('任务不存在或已被删除')
+    expect(() => board.update('nope', { title: 'x' })).toThrow('任务不存在或已被删除')
+  })
+})

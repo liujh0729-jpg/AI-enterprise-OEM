@@ -72,7 +72,10 @@ function setup(row: Row = entry()) {
     },
   };
   const identity = { audit: jest.fn() };
-  const storage = { read: jest.fn() };
+  const storage = {
+    read: jest.fn(),
+    isConfigured: jest.fn().mockResolvedValue(true),
+  };
   const service = new DigitalAssetService(
     stub<PrismaService>(prisma),
     stub<IdentityService>(identity),
@@ -159,5 +162,23 @@ describe('DigitalAssetService.autoTag', () => {
     const out = await service.autoTag(user, '9', { persist: false });
     expect(out.mode).toBe('rule');
     expect(mockedChat).not.toHaveBeenCalled();
+  });
+});
+
+describe('DigitalAssetService.storageStatus', () => {
+  it('存储已配置时就绪', async () => {
+    const { service, storage } = setup();
+    storage.isConfigured = jest.fn().mockResolvedValue(true);
+    await expect(service.storageStatus()).resolves.toMatchObject({
+      storageReady: true,
+    });
+  });
+
+  it('存储未配置时给出配置入口', async () => {
+    const { service, storage } = setup();
+    storage.isConfigured = jest.fn().mockResolvedValue(false);
+    const status = await service.storageStatus();
+    expect(status.storageReady).toBe(false);
+    expect(status.detail).toContain('平台管理后台');
   });
 });

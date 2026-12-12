@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for 2026-12-09-feature-settings-surfaces-own-their-values.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-09-feature-settings-surfaces-own-their-values.md
+/agent-note-settings-surfaces-stay-with-the-feature-that-owns-them:
+  en: e1e38a3dab12da8a
+  zh: ba0f704f0ab7fbb7
+/agent-note-settings-surfaces-stay-with-the-feature-that-owns-them/problem:
+  en: f8bd1df8ae3d8bd0
+  zh: 916fafb261876a70
+/agent-note-settings-surfaces-stay-with-the-feature-that-owns-them/decision:
+  en: 0f1a03a365d4ad7e
+  zh: 84d25172e1e75f40
+/agent-note-settings-surfaces-stay-with-the-feature-that-owns-them/alternatives-considered:
+  en: 25e8952a843a67bb
+  zh: 06741255331cd7df
+/agent-note-settings-surfaces-stay-with-the-feature-that-owns-them/consequences:
+  en: 804fcef8c9c86940
+  zh: 32c8fccb37505d87

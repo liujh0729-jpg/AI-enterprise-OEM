@@ -11,6 +11,7 @@ library;
 
 export 'src/agent.dart';
 export 'src/api.dart';
+export 'src/direct.dart';
 export 'src/link.dart';
 export 'src/model_sync.dart';
 export 'src/models.dart';

@@ -1150,19 +1150,96 @@
   "awbotSessionTitle": "AWBot 平台",
   "awbotProviderName": "AWBot 平台（自动同步）",
   "awbotSiteMissing": "请先填写站点地址",
+  "awbotDirectMissing": "请先与电脑完成直连配对",
+  "awbotDirectPair": "扫码直连电脑",
+  "awbotDirectRepair": "扫码添加电脑",
+  "awbotDirectHint": "不依赖平台：扫电脑「手机 AWBot 与主机绑定」里的直连码即可配对",
+  "awbotDirectMultiHost": "已配对的电脑都留在列表里；指令与消息只属于当前主机，切换后各看各的",
+  "awbotDirectTitle": "直连电脑",
+  "awbotDirectSectionTitle": "配对电脑（同一网络即可，不需要平台）",
+  "awbotBadgePlatform": "平台",
+  "awbotBadgeComputer": "电脑",
+  "awbotBadgeReachable": "互通",
+  "awbotOfferTitle": "这台电脑请求把你登录到 {site}",
+  "@awbotOfferTitle": {
+    "placeholders": {
+      "site": {
+        "type": "String"
+      }
+    }
+  },
+  "awbotOfferHint": "用电脑备好的一次性票据完成平台登录，不需要账号密码。",
+  "awbotOfferAccept": "登录",
+  "awbotOfferIgnore": "忽略",
+  "awbotOfferExpired": "该登录请求已过期，请重新配对电脑。",
+  "awbotHostClaimSent": "已把本手机的平台绑定提供给电脑（待电脑确认）",
+  "awbotDirectHost": "电脑",
+  "awbotDirectSend": "发送",
+  "awbotDirectPlaceholder": "要交给电脑执行的指令",
+  "awbotDirectUnpair": "断开直连",
+  "awbotDirectEmpty": "暂无消息。电脑发来的消息会显示在这里。",
+  "awbotDirectPaired": "直连已建立，可与电脑互发消息",
+  "awbotDirectReplyFailed": "本机引擎未运行，消息已收到但未执行",
+  "awbotPeerLinked": "消息经电脑的 DSH Remote 连接传输",
+  "awbotPeerConnecting": "正在接入电脑的 DSH Remote 连接…",
   "awbotScanPair": "扫码配对",
-  "awbotScanPairHint": "用手机扫描平台或 AWBotDSH 上的二维码：平台码只连接平台；AWBotDSH 码会同时连接平台和这台电脑。",
+  "awbotScanPairHint": "用手机扫描平台或电脑上的二维码：电脑码把这台电脑的消息、任务与远程会话都连过来；平台码只连接平台。",
   "awbotManualPair": "手动输入配对码",
   "awbotPairCode": "配对码",
   "awbotPairSubmit": "配对",
-  "awbotScanTitle": "扫码配对",
-  "awbotScanHint": "对准平台「AWBot 手机」页或 AWBotDSH「设备绑定」里显示的二维码。",
-  "awbotScanInvalid": "不是有效的 AWBot 配对二维码",
+  "awbotScanTitle": "扫码配对电脑",
+  "awbotScanHint": "对准电脑上的二维码：配对后这台电脑的消息、任务与远程会话都连到本机。平台的账号二维码也从这里扫。",
+  "awbotScanInvalid": "不是有效的配对二维码",
   "awbotScanUnavailable": "相机不可用，可改用相册里的二维码截图",
   "awbotScanPermission": "没有相机权限，请在系统设置里允许后重试",
   "awbotScanPairing": "正在配对…",
   "awbotScanGallery": "从相册选择二维码",
   "awbotDesktopHost": "同时连接的 AWBotDSH 主机",
+  "awbotCommandsSent": "发给电脑的指令",
+  "awbotCommandSubmitted": "已提交",
+  "awbotCommandRunning": "执行中",
+  "awbotCommandBlocked": "等待手机确认",
+  "awbotApprovalTimeout": "等待手机确认超时，指令未执行",
+  "awbotInboundInterrupted": "上次执行中断，未重复执行",
+  "awbotSendToHost": "向主机发送指令",
+  "awbotSendToHostHint": "发给已配对的电脑执行",
+  "awbotSendHost": "发送到电脑",
+  "awbotSendHostEmpty": "还没有配对的电脑，请先扫码直连",
+  "awbotSendToHostPlaceholder": "要电脑做的事",
+  "awbotSendToHostRequired": "请先输入要发送的指令",
+  "awbotSendToHostSending": "发送中…",
+  "awbotCommandWaiting": "等待电脑确认",
+  "awbotCommandTooLong": "指令最长 {count} 字",
+  "@awbotCommandTooLong": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "awbotComputerOpen": "电脑工作区",
+  "awbotComputerOpenHint": "只读浏览电脑上的工作区、会话与文本记录，不会在电脑上执行任何操作。",
+  "awbotComputerWorkspaces": "电脑上的工作区",
+  "awbotComputerSessions": "最近会话",
+  "awbotComputerTranscript": "文本记录",
+  "awbotComputerReadOnlyHint": "只读镜像：内容是电脑那边的，电脑是唯一事实来源。",
+  "awbotComputerRefresh": "刷新",
+  "awbotComputerNoWorkspaces": "电脑上还没有工作区。",
+  "awbotComputerNoSessions": "这个工作区里还没有会话。",
+  "awbotComputerNoTranscript": "这条会话还没有文本记录。",
+  "awbotComputerReadFailed": "读取失败",
+  "awbotComputerRoleUser": "你",
+  "awbotComputerRoleAssistant": "助手",
+  "awbotHostConversationTitle": "与 {host} 的会话",
+  "@awbotHostConversationTitle": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "awbotHostConversationEmpty": "还没有向这台电脑发送过指令",
+  "awbotHostConversationHint": "继续给这台电脑发指令",
   "botsFolderGone": "这个文件夹已经不在了",
   "botsFolderReadFailed": "没能读取这个文件夹",
   "botsFolderOpenFailed": "打不开这个文件夹",
@@ -2282,14 +2359,6 @@
   "catalogCotTranslationSummary": "展开思考后点「翻译」",
   "catalogVoiceInput": "语音输入",
   "catalogVoiceInputSummary": "输入框里的麦克风",
-  "catalogCommunitySharingSection": "社区与分享",
-  "catalogForum": "论坛",
-  "catalogForumSummary": "提问、分享、找同好",
-  "catalogCommunity": "社区",
-  "catalogCommunitySummary": "精选与交流群",
-  "catalogBotSummary": "Bot 团队与群聊",
-  "catalogShareProfile": "分享配置",
-  "catalogShareProfileSummary": "插件、设置与技能",
   "catalogHostsSettingsSection": "主机与设置",
   "catalogSearch": "搜索对话",
   "catalogSearchSummary": "按标题和正文查找",
@@ -2308,7 +2377,6 @@
   "catalogEngineSummary": "本机引擎状态与日志",
   "catalogDiagnostics": "诊断",
   "catalogDiagnosticsSummary": "导出诊断包",
-  "catalogWebSummary": "DSH 官方界面",
   "catalogPluginPanel": "插件面板",
   "catalogHostPluginMissing": "这台主机没有这个插件",
   "catalogAllFeatures": "全部功能",
@@ -3637,6 +3705,11 @@
   "systemImePermissionsHint": "可自行配置特权通道，无需为诊断强制开启。原有手机授权不代表同意本次采集。",
   "systemImeClear": "清除证据并取消采集",
   "systemImeMemory": "证据仅存内存，重启清除；新采集会替换旧证据。仅手动“让 AI 看诊断”或导出 ZIP 时包含。清除不会撤回已写入的快照或导出文件。",
+  "engineLogsShare": "分享运行日志",
+  "engineLogsShareHint": "把引擎最近的运行日志以纯文本发给其他应用，便于排查问题。",
+  "engineLogsSave": "保存运行日志到「下载」",
+  "engineLogsSaveHint": "存为 .log 文本文件，可直接打开查看。",
+  "engineLogsEmpty": "还没有可导出的引擎日志。",
   "engineNewChatDefaultsLast": "新对话默认（上次选择）",
   "engineNewChatDefaultsFixed": "新对话默认（固定）",
   "engineNewChatUseLast": "沿用上次",
@@ -8765,6 +8838,8 @@
   "plugslotsPlaceElsewhere": "其他位置",
   "plugslotsPlaceUnknown": "它的网页界面",
   "plugslotsChatEntry": "插件",
+  "plugslotsCreativeUnavailable": "创作工具现在打不开，检查插件是否已安装并启用。",
+  "plugslotsCreativeLoading": "正在打开创作工具…",
   "plugslotsChatWebFrom": "网页插件 · {names}",
   "@plugslotsChatWebFrom": {
     "placeholders": {
@@ -9542,15 +9617,17 @@
   "remoteEmail": "邮箱",
   "remotePassword": "密码",
   "remoteRestoreServer": "改回默认服务器 dsh.r2049.cn",
-  "remoteConsole": "远程控制台",
   "remoteHostsIntro": "在手机上接着用电脑或服务器上的 DSH",
+  "remoteAwbotOnlyHint": "远程主机使用 AWBot 直连；可配对多台电脑，选中的一台是当前主机",
+  "remoteAwbotSection": "AWBot 直连电脑",
+  "remoteAwbotEmpty": "还没有连接电脑：用手机 AWBot 扫描电脑上的直连码即可",
+  "remoteAwbotActive": "当前主机",
+  "remoteAwbotPaired": "已配对，点按切换",
+  "remoteDirectTunnelFailed": "直连隧道没连上：这台电脑没有给出可用的通道",
   "remoteSshHosts": "SSH 主机",
   "remoteSshRequirements": "需要那台主机开着 SSH，并装好 DSH",
   "remoteAddSshHost": "添加 SSH 主机",
   "remoteSshDirect": "不经过第三方服务器",
-  "remoteOtherMethods": "其他方式",
-  "remoteWebConsole": "网页版远程控制台",
-  "remoteWebConsoleProvider": "dsh.r2049.cn · 第三方页面",
   "remoteActiveHost": "正在使用「{name}」",
   "@remoteActiveHost": {
     "placeholders": {
@@ -11798,6 +11875,14 @@
   },
   "stateHostRemoteLabel": "{name} · 远程",
   "@stateHostRemoteLabel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "stateHostDirectLabel": "{name} · 直连",
+  "@stateHostDirectLabel": {
     "placeholders": {
       "name": {
         "type": "String"
@@ -15194,12 +15279,11 @@
   "viewSuggestWordCountPrompt": "写一个 Python 脚本：统计一个文本文件里出现最多的 20 个词，并运行一次给我看结果。",
   "viewSuggestNode": "新建项目",
   "viewSuggestNodePrompt": "在工作区新建一个 Node.js 项目，配好 TypeScript 和一个最小的单元测试。",
-  "viewSuggestGit": "讲讲 Git",
-  "viewSuggestGitPrompt": "用一个具体例子解释 git rebase 和 git merge 的区别，各自什么时候用。",
+  "viewCreativeTools": "创作工具",
+  "viewCreativeToolsHint": "修图、抠图、视频",
   "viewSuggestWorkspaceHint": "列出文件和项目",
   "viewSuggestWordCountHint": "统计词频并跑一次",
   "viewSuggestNodeHint": "Node.js 带测试",
-  "viewSuggestGitHint": "rebase 和 merge",
   "viewTipNext": "下一条小技巧",
   "viewTipLabel": "小技巧：{value}",
   "@viewTipLabel": {
@@ -16109,6 +16193,7 @@
   "webTitle": "DSH 网页版",
   "webSshAppOnly": "经 SSH 隧道的地址只能在 App 内打开",
   "webRelayUnavailable": "经 DSH Remote 中转时打不开网页版，请在那台电脑上打开",
+  "webDirectUnavailable": "直连主机的网页版只能在那台电脑上打开",
   "webSshHost": "SSH 主机",
   "webLocalAppOnly": "本机地址带启动令牌，只能在 App 内打开",
   "webEngineStatus": "引擎状态",

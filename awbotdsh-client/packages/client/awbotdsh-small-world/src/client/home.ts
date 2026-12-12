@@ -8,7 +8,6 @@ export type Home = {
   contents: Content[]
   gallery: Content[]
   files: Asset[]
-  driveTotal: number
   channels: Channel[]
   chats: ChatThread[]
   live: { active?: boolean; mode?: string | null; supported?: boolean; message?: string }
@@ -23,22 +22,18 @@ function list<T>(value: unknown): T[] {
 }
 
 /**
- * Older hosts return a home payload without `files`, `driveTotal`, or `live`;
+ * Older hosts return a home payload without `files` or `live`;
  * a new client must not let that version skew crash the whole main slot.
  */
 export function normalizeHome(value: unknown): Home {
   const source = record(value) ? value : {}
   const files = list<Asset>(source.files)
-  const driveTotal = typeof source.driveTotal === 'number' && Number.isFinite(source.driveTotal)
-    ? source.driveTotal
-    : files.length
   return {
     name: typeof source.name === 'string' && source.name ? source.name : '小世界',
     visibility: typeof source.visibility === 'string' && source.visibility ? source.visibility : 'PUBLIC',
     contents: list<Content>(source.contents),
     gallery: list<Content>(source.gallery),
     files,
-    driveTotal,
     channels: list<Channel>(source.channels),
     chats: list<ChatThread>(source.chats),
     live: record(source.live) ? source.live : { active: false, supported: false },

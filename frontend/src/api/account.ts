@@ -15,6 +15,10 @@ const profileSchema = apiEnvelope(
     .passthrough(),
 );
 
+const provisionSchema = apiEnvelope(
+  z.object({ id: z.string(), username: z.string() }).passthrough(),
+);
+
 export const accountApi = {
   /** 保存当前账号的界面语言码（fire-and-forget 场景失败不打扰用户）。 */
   saveLang: (lang: string, options?: HttpOptions) =>
@@ -23,4 +27,23 @@ export const accountApi = {
       profileSchema,
       { ...options, method: "PUT", body: { lang } },
     ),
+  /** 平台后台直接开通账号并配置多种身份。 */
+  adminProvision: (
+    body: {
+      username: string;
+      password: string;
+      email?: string;
+      phone?: string;
+      enterprise?: { name: string; uscc: string; subjectType?: string; province?: string; city?: string } | null;
+      providerTypes?: string[];
+      memberOfOrgUserId?: string;
+      makePlatformAdmin?: boolean;
+    },
+    options?: HttpOptions,
+  ) =>
+    http("/api/backend/enterprise/admin/account/users", provisionSchema, {
+      ...options,
+      method: "POST",
+      body,
+    }),
 };

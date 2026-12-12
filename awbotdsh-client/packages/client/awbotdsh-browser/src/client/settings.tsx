@@ -255,8 +255,8 @@ function BrowserSettings({
                   </div>
                 </div>
                 <div className={css.actions}>
-                  <button className={`${css.btn} ${css.sm}`} onClick={() => void openProfile(profile.id)} disabled={busy === 'window.opened'}>{t('common.open')}</button>
-                  <button className={`${css.btn} ${css.sm}`} onClick={() => {
+                  <button className={`${css.btn}`} onClick={() => void openProfile(profile.id)} disabled={busy === 'window.opened'}>{t('common.open')}</button>
+                  <button className={`${css.btn}`} onClick={() => {
                     setEditing(profile)
                     setEditName(profile.name)
                     setEditProxyEnabled(Boolean(profile.proxyEnabled))
@@ -267,8 +267,8 @@ function BrowserSettings({
                     setEditCanvas(profile.canvasNoise || 'off')
                     setEditAudio(profile.audioNoise || 'off')
                   }}>{t('common.edit')}</button>
-                  {state?.defaultProfileId !== profile.id && <button className={`${css.btn} ${css.sm}`} onClick={() => void run('window.defaultSet', 'default', { profileId: profile.id })}>{t('window.defaultSetAction')}</button>}
-                  <button className={`${css.btn} ${css.sm} ${css.danger}`} onClick={() => void run('window.deleted', 'profiles/' + profile.id, { remove: true })}>{t('common.delete')}</button>
+                  {state?.defaultProfileId !== profile.id && <button className={`${css.btn}`} onClick={() => void run('window.defaultSet', 'default', { profileId: profile.id })}>{t('window.defaultSetAction')}</button>}
+                  <button className={`${css.btn} ${css.danger}`} onClick={() => void run('window.deleted', 'profiles/' + profile.id, { remove: true })}>{t('common.delete')}</button>
                 </div>
               </div>
             })}
@@ -290,7 +290,7 @@ function BrowserSettings({
               <div className={css.extMeta}>{t('extensions.version', { version: extension.version })}{extension.builtin ? ' · ' + t('extensions.builtin') : ' · ' + t('runtime.localImported')}</div>
             </div>
             <span className={`${css.tag}${extension.disabled ? '' : ` ${css.ok}`}`}>{extension.disabled ? t('extensions.disabled') : t('extensions.enabled')}</span>
-            <button className={`${css.btn} ${css.sm}`} disabled={busy === 'extensions'} onClick={() => void run(extension.disabled ? 'extensions.enabled' : 'extensions.disabled', 'extensions/' + extension.id, { enabled: Boolean(extension.disabled) })}>
+            <button className={`${css.btn}`} disabled={busy === 'extensions'} onClick={() => void run(extension.disabled ? 'extensions.enabled' : 'extensions.disabled', 'extensions/' + extension.id, { enabled: Boolean(extension.disabled) })}>
               {extension.disabled ? t('common.enable') : t('common.disable')}
             </button>
           </div>)}
@@ -392,8 +392,8 @@ function BrowserSettings({
               <span className={`${css.tag}${state?.rpa?.channels?.desktop?.providerReady ? ` ${css.ok}` : state?.rpa?.channels?.desktop?.enabled ? ` ${css.warn}` : ''}`}>
                 {state?.rpa?.channels?.desktop?.providerReady ? t('rpa.cuaProviderReady') : state?.rpa?.channels?.desktop?.permissionReady ? t('rpa.cuaPermissionReady') : state?.rpa?.channels?.desktop?.enabled ? t('rpa.cuaEnabled') : t('rpa.cuaDisabled')}
               </span>
-              {!state?.rpa?.channels?.desktop?.enabled && <button className={`${css.btn} ${css.sm}`} disabled={busy === 'cua/enable'} onClick={() => void run('rpa.cuaEnabled', 'cua/enable')}>{t('rpa.cuaEnable')}</button>}
-              <button className={`${css.btn} ${css.sm}`} onClick={() => void load()}>{t('rpa.cuaRecheck')}</button>
+              {!state?.rpa?.channels?.desktop?.enabled && <button className={`${css.btn}`} disabled={busy === 'cua/enable'} onClick={() => void run('rpa.cuaEnabled', 'cua/enable')}>{t('rpa.cuaEnable')}</button>}
+              <button className={`${css.btn}`} onClick={() => void load()}>{t('rpa.cuaRecheck')}</button>
             </div>
           </section>
           <section className={css.card} data-browser-layout>
@@ -412,7 +412,7 @@ function BrowserSettings({
             {(state?.rpa?.tasks || []).map(task => <div className={css.task} data-browser-layout key={task.id || task.title}>
               <div className={css.taskMain}>{t('rpa.task', { id: task.id || '—' })} · {task.title}</div>
               <span className={`${css.tag}${task.done ? ` ${css.ok}` : ''}`}>{task.done ? t('rpa.done') : task.running ? t('rpa.running') : t('rpa.pending')}</span>
-              {!task.done && <button className={`${css.btn} ${css.sm}`} disabled={busy === 'rpa'} onClick={() => void run('rpa.executed', 'rpa', { taskId: task.id })}>{t('rpa.run')}</button>}
+              {!task.done && <button className={`${css.btn}`} disabled={busy === 'rpa'} onClick={() => void run('rpa.executed', 'rpa', { taskId: task.id })}>{t('rpa.run')}</button>}
             </div>)}
             {(state?.rpa?.tasks || []).length === 0 && <div className={css.empty}>{t('rpa.empty')}</div>}
           </section>
@@ -442,7 +442,7 @@ function BrowserSettings({
             {state?.kernels.map(kernel => <div className={css.task} data-browser-layout key={kernel.id}>
               <div className={css.taskMain}>{kernel.name}<div className={css.windowMeta}>{kernel.path}</div></div>
               <span className={`${css.tag}${state.currentKernel === kernel.path ? ` ${css.ok}` : ''}`}>{state.currentKernel === kernel.path ? t('runtime.ready') : t('runtime.localImported')}</span>
-              <button className={`${css.btn} ${css.sm} ${css.danger}`} onClick={() => void run('runtime.kernelDeleted', 'kernels/' + kernel.id)}>{t('common.delete')}</button>
+              <button className={`${css.btn} ${css.danger}`} onClick={() => void run('runtime.kernelDeleted', 'kernels/' + kernel.id)}>{t('common.delete')}</button>
             </div>)}
           </section>}
           <section className={css.card} data-browser-layout>
@@ -457,7 +457,7 @@ function BrowserSettings({
 
       {editing && <div className={css.dialog} role="dialog" aria-modal="true" aria-label={t('edit.title')} onMouseDown={(event) => { if (event.target === event.currentTarget) setEditing(null) }}>
         <div className={css.dialogCard}>
-          <div className={css.dialogHead}><h3 className={css.dialogTitle}>{t('edit.title')}</h3><button className={`${css.btn} ${css.sm}`} onClick={() =>{  setEditing(null) }}>{t('common.cancel')}</button></div>
+          <div className={css.dialogHead}><h3 className={css.dialogTitle}>{t('edit.title')}</h3><button className={`${css.btn}`} onClick={() =>{  setEditing(null) }}>{t('common.cancel')}</button></div>
           <div className={css.grid}>
             <div className={css.field}><span className={css.label}>{t('edit.name')}</span><input className={css.input} value={editName} onChange={(event) =>{  setEditName(event.target.value) }} /></div>
             <div className={css.field}><span className={css.label}>{t('edit.system')}</span><input className={css.input} readOnly value={editing.platform} /></div>

@@ -95,7 +95,7 @@ export function dramaTools(service: DramaService): ToolDefinition[] {
     }),
     tool({
       name: 'drama_episodes',
-      description: '把设定集拆成短剧分集。后台任务，返回 jobId；用 drama_status 查询。',
+      description: '把设定集拆成影视分集。后台任务，返回 jobId；用 drama_status 查询。',
       parameters: {
         projectId: { type: 'string', required: true, description: '项目 id' },
         count: { type: 'integer', description: '集数；省略用项目设置' },
@@ -294,7 +294,7 @@ export function dramaTools(service: DramaService): ToolDefinition[] {
     }),
     tool({
       name: 'drama_cancel',
-      description: '取消一个正在运行的短剧任务。',
+      description: '取消一个正在运行的影视任务。',
       parameters: {
         jobId: { type: 'string', required: true, description: '任务 id' },
       },

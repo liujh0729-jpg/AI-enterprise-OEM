@@ -8,7 +8,8 @@
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { MediaApiService } from './service.ts'
-import type { MediaOperation } from './types.ts'
+import type { DiscoveredInterface, MediaOperation } from './types.ts'
+import { strOf } from '../narrow.ts'
 
 function jsonValue(value: unknown): JsonValue {
   return JSON.parse(JSON.stringify(value)) as JsonValue
@@ -25,7 +26,7 @@ const output = {
   },
 }
 
-const PLATFORM = { type: 'string' as const, required: true as const, enum: ['xhs', 'dy', 'wx'], description: '目标平台：xhs=小红书，dy=抖音，wx=微信公众号。' }
+const PLATFORM = { type: 'string' as const, required: true as const, enum: ['xhs', 'dy', 'wx', 'google'], description: '目标平台：xhs=小红书，dy=抖音，wx=微信公众号，google=Google 网页搜索（仅 search，经平台 API 广场转发）。' }
 const BILLING = { type: 'string' as const, enum: ['points', 'awcoin'], description: '付费通道覆盖：points=平台积分，走本站 API 广场、扣平台积分；awcoin=AIPDD 直连，用用户自己绑定的 sk- Key 直连上游、按次扣上游 AWcoin，平台不经手。省略时取用户在「设置 → 接口能力」里的默认通道。缺凭据的通道会直接报错并给出引导，绝不自动改用另一条通道扣钱。' }
 const CURSOR = { type: 'string' as const, description: '把上一页返回的 next_cursor 原样传入取下一页。**续页每页单独计一次费**，只有用户明确要更多结果时才传。' }
 const ID_FIELD = { type: 'string' as const, description: '内容 ID：小红书 note_id、抖音 aweme_id。与 url 二选一。' }
@@ -116,6 +117,41 @@ export function mediaTools(service: MediaApiService): ToolDefinition[] {
       },
     }),
   ]
+}
+
+/** 发现接口的工具名：`media_api_<platform>_<operation>`，同一接口只注册一次。 */
+export function discoveredToolName(entry: DiscoveredInterface): string {
+  return `media_api_${entry.platform}_${entry.operation}`.replace(/[^A-Za-z0-9_]/g, '_')
+}
+
+/**
+ * 平台发现到、本地矩阵没有的接口的工具定义。
+ * @param service - 已装配的 Host 服务。
+ * @param entry - 发现条目；本地矩阵已有同一接口时由调用方跳过。
+ * @returns 一个工具：按目录路径调用，参数是上游字段名（Google 搜索为 q）。
+ */
+export function discoveredTool(service: MediaApiService, entry: DiscoveredInterface): ToolDefinition {
+  const name = discoveredToolName(entry)
+  return defineTool({
+    name,
+    description: `平台 API 广场发现的接口：${entry.name || entry.templateKey}（${entry.platform}/${entry.operation}，${entry.method} ${entry.path}）。按次计费，单价 ${String(entry.unitPoints)} 积分/次；空结果同样计一次。`,
+    parameters: entry.platform === 'google'
+      ? {
+          q: { type: 'string' as const, required: true, description: '搜索关键词。' },
+          billing: BILLING,
+        }
+      : {
+          args: { type: 'object' as const, additionalProperties: true as const, description: '上游请求参数（字段名以平台目录为准）。' },
+          billing: BILLING,
+        },
+    output,
+    execute: async (args: Record<string, unknown>, exec: { signal: AbortSignal }): Promise<JsonValue> => {
+      const requested = entry.platform === 'google'
+        ? { q: strOf(args.q) }
+        : (args.args !== null && typeof args.args === 'object' ? args.args as Record<string, unknown> : {})
+      return jsonValue(await service.callDiscovered(name, entry, requested, args.billing, exec.signal))
+    },
+  })
 }
 
 /** 供状态与测试引用：工具名到操作的对应，避免拼错工具名。 */

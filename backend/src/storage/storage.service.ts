@@ -13,6 +13,11 @@ export class StorageService {
     return this.oss.isOwnHost(hostname);
   }
 
+  /** 存储底座是否已配置（只读，不写对象）；未配置时上传会失败。 */
+  isConfigured(): Promise<boolean> {
+    return this.oss.configured();
+  }
+
   /** path 是相对上传目录的对象路径；返回的 key 已含目录前缀，可直接用于 remove/stat。 */
   put(path: string, content: Buffer): Promise<OssUploadResult> {
     return this.oss.upload(path, content);

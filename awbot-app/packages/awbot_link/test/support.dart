@@ -53,8 +53,17 @@ Object? Function(FakeCall call) accepted([Map<String, Object?> extra = const {}]
 class MemoryStore implements AWBotKeyValueStore, AWBotSecretStore {
   final Map<String, String> values = {};
 
+  /// The next [failReads] reads throw, as a keystore error would.
+  int failReads = 0;
+
   @override
-  Future<String?> read(String key) async => values[key];
+  Future<String?> read(String key) async {
+    if (failReads > 0) {
+      failReads -= 1;
+      throw StateError('keystore unavailable');
+    }
+    return values[key];
+  }
 
   @override
   Future<void> write(String key, String? value) async {
@@ -115,6 +124,9 @@ class FakeAgent implements PlatformAgent {
   String get enginePhase => enginePhaseValue;
 
   void emit(AgentEvent event) => _events.add(event);
+
+  /// Fails the followed stream the way a broken engine subscription does.
+  void emitError(Object error, StackTrace stack) => _events.addError(error, stack);
 
   Future<void> dispose() => _events.close();
 }

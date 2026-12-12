@@ -478,6 +478,11 @@ export class IdentityService {
     const q = this.qualificationsFrom(snapshot);
     const roles = this.effectiveRoles(user, q.roles);
     const member = this.tenants ? await this.tenants.memberScopes(user) : null;
+    // 代理会话：代理商切换进入时，令牌带 impersonatedBy/switchJti，横幅据此提示。
+    const agentContext =
+      user.impersonatedBy && user.switchJti
+        ? await this.agentSwitchContext(user)
+        : null;
     return {
       userId: user.userId,
       username: directory.username,
@@ -521,8 +526,29 @@ export class IdentityService {
       platformFlags: {
         flexPayrollEnabled: snapshot.flexPayrollEnabled,
       },
+      // 代理会话：代理商切换进入时的发起方与到期；普通会话为 null。
+      agentContext,
     };
   }
+  /** 代理会话横幅信息：发起代理商用户名与到期时间；审计行缺失时返回 null（会话随即被中间件拒绝）。 */
+  private async agentSwitchContext(user: CurrentUser) {
+    const log = await this.prisma.agentSwitchLog.findUnique({
+      where: { tokenJti: user.switchJti },
+      select: { expiresAt: true, startedAt: true },
+    });
+    const agent = await this.prisma.account.findUnique({
+      where: { id: Number(user.impersonatedBy) },
+      select: { username: true },
+    });
+    return {
+      agentUserId: user.impersonatedBy || '',
+      agentUsername: agent?.username || user.impersonatedBy || '',
+      targetUserId: user.userId,
+      expiresAt: log ? log.expiresAt.toISOString() : '',
+      startedAt: log ? log.startedAt.toISOString() : '',
+    };
+  }
+
   async switchIdentity(user: CurrentUser, identity: string) {
     const q = await this.qualifications(user.userId);
     const allowed = this.effectiveRoles(user, q.roles);

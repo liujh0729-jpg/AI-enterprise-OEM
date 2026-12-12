@@ -2097,11 +2097,91 @@ class L10nEn extends L10n {
   String get awbotSiteMissing => 'Set the platform site address first';
 
   @override
+  String get awbotDirectMissing => 'Pair with a computer first';
+
+  @override
+  String get awbotDirectPair => 'Scan to link a computer';
+
+  @override
+  String get awbotDirectRepair => 'Scan to add a computer';
+
+  @override
+  String get awbotDirectHint => 'No platform needed: scan the direct code in the computer\'s phone binding card';
+
+  @override
+  String get awbotDirectMultiHost =>
+      'Paired computers stay in the list; only the current one receives this phone\'s commands and messages';
+
+  @override
+  String get awbotDirectTitle => 'Direct link';
+
+  @override
+  String get awbotDirectSectionTitle => 'Pair a computer (same network, no platform needed)';
+
+  @override
+  String get awbotBadgePlatform => 'Platform';
+
+  @override
+  String get awbotBadgeComputer => 'Computer';
+
+  @override
+  String get awbotBadgeReachable => 'Reachable';
+
+  @override
+  String awbotOfferTitle(String site) {
+    return 'This computer asks you to sign in to $site';
+  }
+
+  @override
+  String get awbotOfferHint =>
+      'Finish the platform sign-in with the one-time code the computer prepared; no password needed.';
+
+  @override
+  String get awbotOfferAccept => 'Sign in';
+
+  @override
+  String get awbotOfferIgnore => 'Ignore';
+
+  @override
+  String get awbotOfferExpired => 'This sign-in request expired; pair the computer again.';
+
+  @override
+  String get awbotHostClaimSent =>
+      'This phone\'s platform binding was offered to the computer (awaiting its confirmation)';
+
+  @override
+  String get awbotDirectHost => 'Computer';
+
+  @override
+  String get awbotDirectSend => 'Send';
+
+  @override
+  String get awbotDirectPlaceholder => 'Instruction for the computer to run';
+
+  @override
+  String get awbotDirectUnpair => 'Disconnect';
+
+  @override
+  String get awbotDirectEmpty => 'No messages yet. Messages from the computer appear here.';
+
+  @override
+  String get awbotDirectPaired => 'Direct link established; messages go both ways';
+
+  @override
+  String get awbotDirectReplyFailed => 'The local engine is not running: the message arrived but was not executed';
+
+  @override
+  String get awbotPeerLinked => 'Messages use the computer\'s DSH Remote connection';
+
+  @override
+  String get awbotPeerConnecting => 'Joining the computer\'s DSH Remote connection…';
+
+  @override
   String get awbotScanPair => 'Scan to pair';
 
   @override
   String get awbotScanPairHint =>
-      'Scan the QR on the platform or AWBotDSH: a platform code links the platform only; an AWBotDSH code links both the platform and that computer.';
+      'Scan the QR on the platform or the computer: a computer code brings that computer\'s messages, tasks and remote sessions here; a platform code links the platform only.';
 
   @override
   String get awbotManualPair => 'Enter the pairing code';
@@ -2113,14 +2193,14 @@ class L10nEn extends L10n {
   String get awbotPairSubmit => 'Pair';
 
   @override
-  String get awbotScanTitle => 'Scan to pair';
+  String get awbotScanTitle => 'Scan to pair a computer';
 
   @override
   String get awbotScanHint =>
-      'Point the camera at the QR shown on the platform\'s AWBot phone page or in AWBotDSH → Device binding.';
+      'Point the camera at the QR on the computer: once paired, its messages, tasks and remote sessions reach this phone. Platform account codes scan here too.';
 
   @override
-  String get awbotScanInvalid => 'This is not a valid AWBot pairing code';
+  String get awbotScanInvalid => 'This is not a valid pairing code';
 
   @override
   String get awbotScanUnavailable => 'Camera unavailable; pick a screenshot from the gallery instead';
@@ -2136,6 +2216,105 @@ class L10nEn extends L10n {
 
   @override
   String get awbotDesktopHost => 'AWBotDSH computer paired together';
+
+  @override
+  String get awbotCommandsSent => 'Instructions sent to the computer';
+
+  @override
+  String get awbotCommandSubmitted => 'Submitted';
+
+  @override
+  String get awbotCommandRunning => 'Running';
+
+  @override
+  String get awbotCommandBlocked => 'Waiting for approval on the phone';
+
+  @override
+  String get awbotApprovalTimeout => 'Timed out waiting for approval on the phone; the command did not run';
+
+  @override
+  String get awbotInboundInterrupted => 'The previous run was interrupted; it was not executed again';
+
+  @override
+  String get awbotSendToHost => 'Send instruction to computer';
+
+  @override
+  String get awbotSendToHostHint => 'Send to the paired computer to run';
+
+  @override
+  String get awbotSendHost => 'Send to computer';
+
+  @override
+  String get awbotSendHostEmpty => 'No paired computer yet; scan a direct code first';
+
+  @override
+  String get awbotSendToHostPlaceholder => 'What the computer should do';
+
+  @override
+  String get awbotSendToHostRequired => 'Enter an instruction first';
+
+  @override
+  String get awbotSendToHostSending => 'Sending…';
+
+  @override
+  String get awbotCommandWaiting => 'Waiting for confirmation on the computer';
+
+  @override
+  String awbotCommandTooLong(int count) {
+    return 'Instructions are at most $count characters';
+  }
+
+  @override
+  String get awbotComputerOpen => 'Computer workspaces';
+
+  @override
+  String get awbotComputerOpenHint =>
+      'Browse the computer\'s workspaces, sessions and text records read-only; nothing runs on the computer from here.';
+
+  @override
+  String get awbotComputerWorkspaces => 'Workspaces on the computer';
+
+  @override
+  String get awbotComputerSessions => 'Recent sessions';
+
+  @override
+  String get awbotComputerTranscript => 'Text record';
+
+  @override
+  String get awbotComputerReadOnlyHint =>
+      'A read-only mirror: the content lives on the computer, which stays the only source of truth.';
+
+  @override
+  String get awbotComputerRefresh => 'Refresh';
+
+  @override
+  String get awbotComputerNoWorkspaces => 'The computer has no workspaces yet.';
+
+  @override
+  String get awbotComputerNoSessions => 'This workspace has no sessions yet.';
+
+  @override
+  String get awbotComputerNoTranscript => 'This session has no text record yet.';
+
+  @override
+  String get awbotComputerReadFailed => 'Couldn\'t read it';
+
+  @override
+  String get awbotComputerRoleUser => 'You';
+
+  @override
+  String get awbotComputerRoleAssistant => 'Assistant';
+
+  @override
+  String awbotHostConversationTitle(String host) {
+    return 'Chat with $host';
+  }
+
+  @override
+  String get awbotHostConversationEmpty => 'No instruction sent to this computer yet';
+
+  @override
+  String get awbotHostConversationHint => 'Send another instruction to this computer';
 
   @override
   String get botsFolderGone => 'This folder is gone';
@@ -3866,30 +4045,6 @@ class L10nEn extends L10n {
   String get catalogVoiceInputSummary => 'Microphone in the composer';
 
   @override
-  String get catalogCommunitySharingSection => 'Community and sharing';
-
-  @override
-  String get catalogForum => 'Forum';
-
-  @override
-  String get catalogForumSummary => 'Ask, share and meet others';
-
-  @override
-  String get catalogCommunity => 'Community';
-
-  @override
-  String get catalogCommunitySummary => 'Highlights and group chats';
-
-  @override
-  String get catalogBotSummary => 'Bot teams and group chats';
-
-  @override
-  String get catalogShareProfile => 'Share configuration';
-
-  @override
-  String get catalogShareProfileSummary => 'Plugins, settings and skills';
-
-  @override
   String get catalogHostsSettingsSection => 'Hosts and settings';
 
   @override
@@ -3942,9 +4097,6 @@ class L10nEn extends L10n {
 
   @override
   String get catalogDiagnosticsSummary => 'Export diagnostics bundle';
-
-  @override
-  String get catalogWebSummary => 'Official DSH interface';
 
   @override
   String get catalogPluginPanel => 'Plugin panel';
@@ -6486,6 +6638,21 @@ class L10nEn extends L10n {
   @override
   String get systemImeMemory =>
       'Memory only; cleared on restart. A new capture replaces old evidence. Included only in manual AI diagnostics or ZIP exports. Clearing does not retract snapshots or files already exported.';
+
+  @override
+  String get engineLogsShare => 'Share engine log';
+
+  @override
+  String get engineLogsShareHint => 'Send the recent engine log to another app as plain text for troubleshooting.';
+
+  @override
+  String get engineLogsSave => 'Save engine log to Downloads';
+
+  @override
+  String get engineLogsSaveHint => 'A plain .log file you can open directly.';
+
+  @override
+  String get engineLogsEmpty => 'No engine log to export yet.';
 
   @override
   String get engineNewChatDefaultsLast => 'New chat defaults (last choice)';
@@ -15641,6 +15808,13 @@ class L10nEn extends L10n {
   String get plugslotsChatEntry => 'Plugins';
 
   @override
+  String get plugslotsCreativeUnavailable =>
+      'Creative tools can’t open right now; check that the plugin is installed and on.';
+
+  @override
+  String get plugslotsCreativeLoading => 'Opening creative tools…';
+
+  @override
   String plugslotsChatWebFrom(String names) {
     return 'Web plugins · $names';
   }
@@ -16686,10 +16860,26 @@ class L10nEn extends L10n {
   String get remoteRestoreServer => 'Restore default server dsh.r2049.cn';
 
   @override
-  String get remoteConsole => 'Remote console';
+  String get remoteHostsIntro => 'Keep using DSH from your computer or server on your phone';
 
   @override
-  String get remoteHostsIntro => 'Keep using DSH from your computer or server on your phone';
+  String get remoteAwbotOnlyHint =>
+      'Remote hosts use AWBot direct links; pair several computers and the selected one is the current host';
+
+  @override
+  String get remoteAwbotSection => 'AWBot direct computer';
+
+  @override
+  String get remoteAwbotEmpty => 'No computer yet: scan the direct code on the computer with AWBot';
+
+  @override
+  String get remoteAwbotActive => 'Current host';
+
+  @override
+  String get remoteAwbotPaired => 'Paired; tap to switch';
+
+  @override
+  String get remoteDirectTunnelFailed => 'The direct tunnel is down: this computer offered no usable channel';
 
   @override
   String get remoteSshHosts => 'SSH hosts';
@@ -16702,15 +16892,6 @@ class L10nEn extends L10n {
 
   @override
   String get remoteSshDirect => 'No third-party server';
-
-  @override
-  String get remoteOtherMethods => 'Other methods';
-
-  @override
-  String get remoteWebConsole => 'Web remote console';
-
-  @override
-  String get remoteWebConsoleProvider => 'dsh.r2049.cn · Third-party page';
 
   @override
   String remoteActiveHost(String name) {
@@ -20985,6 +21166,11 @@ class L10nEn extends L10n {
   @override
   String stateHostRemoteLabel(String name) {
     return '$name · Remote';
+  }
+
+  @override
+  String stateHostDirectLabel(String name) {
+    return '$name · Direct';
   }
 
   @override
@@ -25912,11 +26098,10 @@ class L10nEn extends L10n {
       'Create a Node.js project in the workspace with TypeScript and a minimal unit test.';
 
   @override
-  String get viewSuggestGit => 'Explain Git';
+  String get viewCreativeTools => 'Creative tools';
 
   @override
-  String get viewSuggestGitPrompt =>
-      'Use a concrete example to explain the difference between git rebase and git merge, and when to use each.';
+  String get viewCreativeToolsHint => 'Edit photos, video';
 
   @override
   String get viewSuggestWorkspaceHint => 'List files and projects';
@@ -25926,9 +26111,6 @@ class L10nEn extends L10n {
 
   @override
   String get viewSuggestNodeHint => 'Node.js with tests';
-
-  @override
-  String get viewSuggestGitHint => 'Rebase or merge?';
 
   @override
   String get viewTipNext => 'Next tip';
@@ -27179,6 +27361,9 @@ class L10nEn extends L10n {
 
   @override
   String get webRelayUnavailable => 'DSH Web isn’t available through DSH Remote. Open it on that computer.';
+
+  @override
+  String get webDirectUnavailable => 'A direct host’s DSH Web opens on that computer only.';
 
   @override
   String get webSshHost => 'SSH host';

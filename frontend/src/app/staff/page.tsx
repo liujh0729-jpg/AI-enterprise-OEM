@@ -18,6 +18,7 @@ import { MyWorkPanels } from "./_components/my-work-panel";
 import { StaffPanel } from "./_components/staff-panel";
 import { TeamOverview } from "./_components/team-overview";
 import { OrgStaffPanel } from "./_components/org-staff-panel";
+import { AgentAccessPanel } from "./_components/agent-access-panel";
 import { FunctionsPanel } from "./_components/functions-panel";
 import {
   StaffImWorkspace,
@@ -153,7 +154,10 @@ export default function StaffPage() {
           onTabChange={(key) => setView(key as StaffView)}
         />
         {view === "manage" ? (
-          <OrgStaffPanel />
+          <>
+            <OrgStaffPanel />
+            <AgentAccessPanel />
+          </>
         ) : view === "functions" ? (
           <FunctionsPanel orgType="ENTERPRISE" />
         ) : (

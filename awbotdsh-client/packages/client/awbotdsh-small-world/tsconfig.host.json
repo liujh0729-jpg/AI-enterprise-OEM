@@ -9,8 +9,12 @@
   "exclude": ["src/client"],
   "references": [
     { "path": "../../../vendor/cordis" },
+    { "path": "../../core/tools" },
     { "path": "../../credentials/credentials" },
+    { "path": "../../host/awbotdsh-host-kit" },
     { "path": "../../host/webserver" },
-    { "path": "../../util/p2p-core" }
+    { "path": "../../schedule/schedule" },
+    { "path": "../../skill/skill" },
+    { "path": "../../util/values" }
   ]
 }

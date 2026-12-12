@@ -471,6 +471,7 @@ export default function DigitalAssetsPage() {
                 display: "grid",
                 gap: 8,
                 alignContent: "start",
+                minWidth: 0,
               }}
             >
               <div
@@ -487,14 +488,19 @@ export default function DigitalAssetsPage() {
                   <RawImg
                     src={asset.previewUrl || asset.url}
                     alt={asset.name || "资产"}
-                    style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }}
+                    style={{
+                      display: "block",
+                      width: "100%",
+                      height: "100%",
+                      objectFit: "contain",
+                    }}
                   />
                 ) : asset.type === "video" ? (
                   <video
                     src={asset.url}
                     controls
                     preload="metadata"
-                    style={{ maxWidth: "100%", maxHeight: "100%" }}
+                    style={{ display: "block", width: "100%", height: "100%", objectFit: "contain" }}
                   />
                 ) : asset.type === "audio" ? (
                   <div style={{ display: "grid", gap: 8, justifyItems: "center", width: "100%", padding: 10 }}>
@@ -791,7 +797,12 @@ export default function DigitalAssetsPage() {
                   <RawImg
                     src={item.previewUrl || item.url}
                     alt={item.name || "资产"}
-                    style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "cover" }}
+                    style={{
+                      display: "block",
+                      width: "100%",
+                      height: "100%",
+                      objectFit: "cover",
+                    }}
                   />
                 ) : (
                   <FileOutlined aria-hidden />

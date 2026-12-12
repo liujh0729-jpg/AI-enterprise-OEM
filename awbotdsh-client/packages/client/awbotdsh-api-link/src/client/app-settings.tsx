@@ -1,7 +1,6 @@
 /**
- * Consolidated 「应用设置」 page: every app and shared setting as a card,
- * grouped into 通用设置 (shared infrastructure) and 应用设置 (product apps).
- * Cards are owned by their feature plugins through the two settings.app slots.
+ * Consolidated 「基础设置」 page: shared infrastructure settings as cards.
+ * 应用设置分组已下线：各应用不再从这里进入设置。
  */
 import { createElement as h, useState, type ReactNode } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
@@ -31,7 +30,7 @@ export interface AppSettingsInjected {
 
 /** Props of the App settings section entry. */
 export type AppSettingsProps = PropsRuntime<'settings.section'>
-  & PropsRenderSlots<'settings.app.general' | 'settings.app.application'>
+  & PropsRenderSlots<'settings.app.general'>
   & InjectFace<AppSettingsInjected>
   & PropsLocale<typeof NS>
 
@@ -97,11 +96,9 @@ export function AppSettings({ t, renderSlot, useAppCards, close }: AppSettingsPr
   const cards = useAppCards(value => value)
   const [selected, setSelected] = useState<string | undefined>(undefined)
   const general = cards.general
-  const application = cards.application
-  const activeInGeneral = selected !== undefined && general.some(row => row.id === selected)
   const active = selected === undefined
     ? undefined
-    : general.find(row => row.id === selected) ?? application.find(row => row.id === selected)
+    : general.find(row => row.id === selected)
 
   const card = (row: AppCardRow): ReactNode => h('button', {
     type: 'button',
@@ -118,16 +115,10 @@ export function AppSettings({ t, renderSlot, useAppCards, close }: AppSettingsPr
       h('h2', { className: css.title }, t('app.title')),
       h('p', { className: css.hint }, t('app.hint'))),
     active === undefined && general.length > 0 && h('section', { className: css.group },
-      h('h3', { className: css.groupTitle }, t('app.general')),
       h('div', { className: css.grid }, ...general.map(row => h('span', { key: row.id, className: css.cardCell }, card(row))))),
-    active === undefined && application.length > 0 && h('section', { className: css.group },
-      h('h3', { className: css.groupTitle }, t('app.application')),
-      h('div', { className: css.grid }, ...application.map(row => h('span', { key: row.id, className: css.cardCell }, card(row))))),
-    active === undefined && general.length === 0 && application.length === 0 && h('div', { className: css.empty }, t('app.empty')),
+    active === undefined && general.length === 0 && h('div', { className: css.empty }, t('app.empty')),
     active !== undefined && h('section', { className: css.detail },
       h('button', { type: 'button', className: css.back, onClick: () =>{  setSelected(undefined) } }, '← ' + t('app.back')),
       h('div', { className: css.detailBody },
-        activeInGeneral
-          ? renderSlot('settings.app.general', { close }, { only: active.id })
-          : renderSlot('settings.app.application', { close }, { only: active.id }))))
+        renderSlot('settings.app.general', { close }, { only: active.id }))))
 }

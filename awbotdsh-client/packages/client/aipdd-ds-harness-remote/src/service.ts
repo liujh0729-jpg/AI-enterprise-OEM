@@ -24,6 +24,7 @@ import {
 } from './harness-version.js'
 import type { SafeLogger } from './logging.js'
 import { RpcRouter } from './rpc-router.js'
+import { emitHostEventTo, HostRpcRegistry, type HostRpcHandler } from './host-rpc.js'
 import {
   HostServerApi,
   ServerApiError,
@@ -107,6 +108,11 @@ export class HostPluginRuntime {
    * not on a connection: disconnecting a client must not abort a compaction.
    */
   private readonly compactionOperations: RemoteCompactionOperations
+  /**
+   * `awbot.*` RPC methods shared with the connection routers. Owned by the
+   * plugin runtime, so a registration survives client reconnects.
+   */
+  private readonly hostRpc: HostRpcRegistry
   private localCodexPeer?: CodexPeerBridge
   private localCodexPublish: PublishCodexFrame = async () => undefined
   private localAcpPeer?: AcpPeerBridge
@@ -129,7 +135,10 @@ export class HostPluginRuntime {
     resolveDshWeb?: () => DshWebRuntime | undefined,
     private readonly codexStartupGraceMs: number = CODEX_STARTUP_GRACE_MS,
     attachmentHostPath?: (ref: MessageFileAttachment) => string | undefined,
+    /** Shared `awbot.*` registry; the control surface registers into the same instance. */
+    hostRpc?: HostRpcRegistry,
   ) {
+    this.hostRpc = hostRpc ?? new HostRpcRegistry()
     this.terminalEnabled = config.terminal.enabled
     this.loopbackPorts = [...config.loopback.ports]
     this.sessionListCache = localGateway?.supportsCarrier === true ? new HostSessionListCache(localGateway) : undefined
@@ -315,6 +324,7 @@ export class HostPluginRuntime {
           context.connectionId,
           event => send(createEvent('attention.follow.event', event)),
         ),
+        this.hostRpc,
       )
     }, this.logger)
     if (config.serverUrl !== undefined) {
@@ -393,6 +403,31 @@ export class HostPluginRuntime {
 
   attentionTracker(): HostAttentionTracker {
     return this.attention
+  }
+
+  /**
+   * Register one `awbot.*` RPC method on every client connection of this Host.
+   * @param name - method name; must match `awbot.<name>`.
+   * @param handler - receives the wire params and returns the response result.
+   * @returns a disposer that removes the method.
+   * @throws {RpcError} `FEATURE_NOT_SUPPORTED` when the name is outside `awbot.*`.
+   */
+  registerHostRpc(name: string, handler: HostRpcHandler): () => void {
+    return this.hostRpc.register(name, handler)
+  }
+
+  /**
+   * Broadcast one `awbot.*` event to every connected client.
+   * @param topic - event topic; must match `awbot.<name>`.
+   * @param payload - delivered as the protocol event's `data`.
+   * @returns the number of clients the event was queued for; 0 when none are connected.
+   * @throws {RpcError} `FEATURE_NOT_SUPPORTED` when the topic is outside `awbot.*`.
+   */
+  emitHostEvent(topic: string, payload: unknown): number {
+    return emitHostEventTo({
+      clientCount: () => this.connections.connectionCount(),
+      send: message => this.connections.send(message),
+    }, topic, payload, this.logger)
   }
 
   currentIdentity(): HostIdentity {

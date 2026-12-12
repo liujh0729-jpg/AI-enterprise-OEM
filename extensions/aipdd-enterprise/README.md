@@ -177,6 +177,12 @@ v1.5.2 是在 v1.5.1 上原地升级，**不是第二个插件**：已安装的�
 `AIPDD_ACQ_STATUS`（页面 → background），`AIPDD_COLLECT`（background → collector.js），
 `AIPDD_ACQ_EVENT`（background → bridge → 页面）。
 
+消息来源护栏（`sender-guard.js`）：后台 `onMessage` 分发前先校验 `sender.id === chrome.runtime.id`，
+只接受本插件自身上下文的消息。本地自动化控制指令（`AIPDD_RPA_*` / `AIPDD_AGENT_*`）还要求来自插件页面
+（侧边栏，无 `sender.tab`）；例外是执行器在自己被控页面上发出的 `AIPDD_RPA_STOP`（用户点「停止」）
+与 `AIPDD_AGENT_RECORD_EVENT`（录制事件）。内容脚本发起的业务指令（`AIPDD_DISTRIBUTE` /
+`AIPDD_METRICS_REFRESH` / `AIPDD_ACQ_*` / 回执补传等）不受影响。
+
 ### 统一通信协议（v1.4.0 引入，v1.5.1 升到 v2，§10.7）
 
 上面两套消息名是存量链路，插件同时提供**统一能力协议**：页面只发「能力标识 + 动作 + 参数」，
@@ -224,6 +230,7 @@ v1.5.2 是在 v1.5.1 上原地升级，**不是第二个插件**：已安装的�
 |---|---|
 | `manifest.json` | MV3 声明：`<all_urls>` host 权限、Service Worker、按站点挂载的业务 content script |
 | `background.js` | 按声明平台站点动态登记 `aipdd-bridge`；分发调度 + 把 `AIPDD_ACQ_*` 指令转给获客模块 |
+| `sender-guard.js` | 消息来源护栏：只放行本插件上下文的消息，自动化控制指令限插件页面发起 |
 | `acquisition.js` | 获客后台：领任务/续期/暂停停止/串行随机间隔/增量回执 |
 | `bridge.js` | 只在声明的平台站点注入，同源同帧护栏下双向转发 postMessage；含统一任务/回执通道与旧消息名适配 |
 | `publisher.js` | 平台创作页填充与发布（分发） |

@@ -15,6 +15,7 @@ import type { RechargeRefundService } from './recharge-refund.service';
 import type { PaymentReconciliationService } from './payment-reconciliation.service';
 import type { StripeWebhookService } from './stripe-webhook.service';
 import type { CardService } from './card.service';
+import type { SubscriptionService } from '../gaps/subscription.service';
 import type { AwcoinClient } from './awcoin.client';
 import type { AipddIntegrationService } from '../platform/aipdd-integration.service';
 
@@ -28,6 +29,7 @@ export class PointsModule {
   readonly reconciliation: PaymentReconciliationService;
   readonly stripeWebhook: StripeWebhookService;
   readonly card: CardService;
+  readonly subscription: SubscriptionService;
   readonly awcoin: AwcoinClient;
   readonly integration: AipddIntegrationService;
 
@@ -40,6 +42,7 @@ export class PointsModule {
     this.reconciliation = services.points.reconciliation;
     this.stripeWebhook = services.points.stripeWebhook;
     this.card = services.gaps.card;
+    this.subscription = services.gaps.subscription;
     this.awcoin = services.points.awcoin;
     this.integration = services.aipddIntegration;
   }
@@ -574,6 +577,13 @@ export function registerPointsPublicRoutes(
       module.card.handleNotify(rawBody, wechatHeaders(c)),
     );
   });
+  // 账号套餐订阅回调独立地址：微信侧需再配一个通知 URL。
+  app.post('/api/pay/subscription/notify', (c) =>
+    ackNotify(c, async () => {
+      const rawBody = await c.req.text();
+      return module.subscription.handleWechatNotify(rawBody, wechatHeaders(c));
+    }),
+  );
   // 充值退款回调独立地址：不影响支付回调；退款结果由退款单收敛。
   app.post('/api/pay/wechat/refund-notify', async (c) => {
     const rawBody = await c.req.text();

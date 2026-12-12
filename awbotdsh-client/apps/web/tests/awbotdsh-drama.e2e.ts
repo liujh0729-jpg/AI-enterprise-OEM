@@ -82,7 +82,9 @@ describe('web e2e: AWBotDSH drama integration', () => {
       await dialog.getByRole('button', { name: appSettings, exact: true }).click()
       await dialog.getByRole('button', { name: title }).click()
       const frame = page.frameLocator(`iframe[title="${locale === 'zh' ? '创作设置' : 'Create settings'}"]`)
-      await frame.getByRole('heading', { name: locale === 'zh' ? '短剧生产设置' : 'Drama production settings', exact: true }).waitFor({ timeout: 30_000 })
+      await frame.getByRole('heading', { name: locale === 'zh' ? '影视生产设置' : 'Film production settings', exact: true }).waitFor({ timeout: 30_000 })
+      // 设置改成左目录 + 右内容后，资产外链需要从目录切过去。
+      await frame.locator('.settings-nav button', { hasText: locale === 'zh' ? '资产外链' : 'Asset links' }).click()
       await frame.locator('#set-asset-channel').waitFor()
       await expectFrameLocale(frame, locale)
       expect(tripwire.pageErrors).toEqual([])
@@ -117,6 +119,10 @@ describe('web e2e: AWBotDSH drama integration', () => {
         await DP.refresh()
       })
       await page.locator('#cv-root').waitFor({ timeout: 30_000 })
+      // 新项目打开是空画布，先从「添加节点」把视频节点放进来再点它。
+      expect(await page.locator('.cv-node').count()).toBe(0)
+      await page.locator('#cv-root [data-act="toggle-add"]').first().click()
+      await page.locator('.cv-add [data-act="add-node"][data-node="video"]').click()
       await page.locator('[data-node="video"] .cv-node-head').click()
       await page.locator('#config-layer.is-on').waitFor({ timeout: 5_000 })
       expect(await page.locator('#config-layer .dp-field').count()).toBe(4)

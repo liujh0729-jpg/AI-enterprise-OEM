@@ -14,6 +14,7 @@ import { markAllMessagesRead, markMessageRead, readMessageCenter } from '../src/
 
 const KEY = `sk-${'b'.repeat(48)}`
 let home = ''
+let previousHome: string | undefined
 
 function contextWith(key?: string): Context {
   const ctx = new Context()
@@ -48,11 +49,14 @@ function stubRoutes(routes: Route[]): Array<{ url: string; method: string }> {
 
 beforeAll(async () => {
   home = await mkdtemp(join(tmpdir(), 'awbotdsh-message-center-'))
+  previousHome = process.env.DSH_HOME
   process.env.DSH_HOME = home
 })
 
 afterAll(async () => {
-  delete process.env.DSH_HOME
+  // 还原而非删除：同一进程里后续 spec 不能退回真实用户目录。
+  if (previousHome === undefined) delete process.env.DSH_HOME
+  else process.env.DSH_HOME = previousHome
   await rm(home, { recursive: true, force: true })
 })
 

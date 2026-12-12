@@ -1258,7 +1258,7 @@ const zhCN = {
     singleHostHint: '一次连接一台主机，切换会断开原连接',
     singleHostShortHint: '切换主机会断开原连接',
     signOutShort: '退出',
-    webConsole: '网页版远程控制台',
+    
     autoConnectTitle: '连接上次使用的主机',
     autoConnectDetail: '关闭后启动停留在设备列表',
     currentHost: '当前主机',

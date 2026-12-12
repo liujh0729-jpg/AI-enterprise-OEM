@@ -29,10 +29,12 @@ export interface SiteConfig {
   siteUrl?: string;
   /** 顶部统一 Chrome 插件入口总开关 */
   extensionEntryEnabled?: boolean;
-  /** 顶部「AWBot 手机端」下载入口地址（http(s) 或站内路径）：留空即不显示图标 */
+  /** 「AWBot 手机端」下载地址（http(s) 或站内路径）：官网与后台的手机端下载页按此跳转，留空＝暂未提供 */
   mobileDownloadUrl?: string;
-  /** 顶部「AWBotDSH PC 端」下载入口地址（http(s) 或站内路径）：留空即不显示图标 */
+  /** 「AWBotDSH 桌面端」下载地址（http(s) 或站内路径）：官网与后台的桌面端下载页按此跳转，留空＝暂未提供 */
   pcDownloadUrl?: string;
+  /** 「Chrome 插件」下载地址（http(s) 或站内路径）：官网与后台的插件下载页按此跳转，留空＝暂未提供 */
+  chromeDownloadUrl?: string;
 }
 
 export type ExtensionInfo = {
@@ -78,6 +80,7 @@ const siteSchema = apiEnvelope(
     extensionEntryEnabled: z.boolean().optional(),
     mobileDownloadUrl: z.string().optional(),
     pcDownloadUrl: z.string().optional(),
+    chromeDownloadUrl: z.string().optional(),
   }),
 );
 

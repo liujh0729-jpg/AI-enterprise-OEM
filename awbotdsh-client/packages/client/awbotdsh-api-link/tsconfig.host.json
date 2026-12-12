@@ -13,11 +13,15 @@
     { "path": "../../core/tools" },
     { "path": "../../credentials/credentials" },
     { "path": "../../host/webserver" },
+    { "path": "../connection/tsconfig.host.json" },
     { "path": "../../mcp/mcp-server" },
     { "path": "../../settings/settings" },
     { "path": "../../skill/skill" },
     { "path": "../../util/values" },
     { "path": "../../util/p2p-core" },
+    { "path": "../../remote/webrtc" },
+    { "path": "../../remote/protocol" },
+    { "path": "../../remote/crypto" },
     { "path": "../../host/awbotdsh-host-kit" }
   ]
 }

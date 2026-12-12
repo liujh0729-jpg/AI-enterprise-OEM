@@ -10,7 +10,7 @@
 | `Plan_consume` | POST | `/enterprise/entitlements/consume` | 扣减权益配额 | 写 | session(会话) |  |  | featureCode, quantity | data |
 | `Plan_orgPlan` | GET | `/enterprise/entitlements/org` | 组织计划 | 读 | session(会话) |  | orgType, orgUserId |  | data |
 | `Plan_plans` | GET | `/enterprise/entitlements/plans` | 计划 | 读 | session(会话) |  |  |  | data |
-| `Plan_savePlan` | POST | `/enterprise/entitlements/plans` | 保存计划 | 写 | session(会话) |  |  | id, code, name, audience, description, priceMonthly, status, quotas | data |
+| `Plan_savePlan` | POST | `/enterprise/entitlements/plans` | 保存计划 | 写 | session(会话) |  |  | id, code, name, audience, description, priceMonthly, priceYearly, yearlyDiscountPercent, billingCycles, seatEnabled, minSeats, maxSeats, seatTiers, userRewardKind, userRewardValue, agentRewardKind, agentRewardValue, status, quotas | data |
 | `Plan_removePlan` | POST | `/enterprise/entitlements/plans/remove` | 删除计划 | 写 | session(会话) |  |  | id | data |
 
 返回 `INDEX.md`。

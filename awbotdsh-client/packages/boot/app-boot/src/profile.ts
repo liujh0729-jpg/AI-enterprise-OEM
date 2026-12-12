@@ -224,15 +224,12 @@ autoInstallPeers: false
  * `@deepseek-ai/dsh-cua-bundle` 跟随 dsh 发版号。
  */
 export const DEFAULT_PROFILE_PLUGINS: Readonly<Record<string, string>> = {
-  '@aipdd/dsh-awbotdsh-media': '0.4.3',
-  '@aipdd/dsh-awbotdsh-insight': '0.3.3',
+  '@aipdd/dsh-awbotdsh-media': '0.5.0',
+  '@aipdd/dsh-awbotdsh-intelligent-work': '0.4.1',
   '@aipdd/dsh-awbotdsh-market': '0.2.5',
-  '@aipdd/dsh-awbotdsh-marketing': '0.2.2',
-  '@aipdd/dsh-awbotdsh-vectcut': '0.1.2',
   '@aipdd/dsh-awbotdsh-browser': '0.3.2',
-  '@aipdd/dsh-awbotdsh-api-link': '0.2.2',
-  '@aipdd/dsh-awbotdsh-small-world': '0.6.2',
-  '@aipdd/dsh-awbotdsh-supply': '0.2.2',
+  '@aipdd/dsh-awbotdsh-api-link': '0.2.5',
+  '@aipdd/dsh-awbotdsh-small-world': '0.8.0',
   '@aipdd/aipdd-ds-harness-remote': '0.2.2',
   // Computer Use 属于默认桌面自动化面；权限仍按应用单独授予。
   '@deepseek-ai/dsh-cua-bundle': '1.8.2',

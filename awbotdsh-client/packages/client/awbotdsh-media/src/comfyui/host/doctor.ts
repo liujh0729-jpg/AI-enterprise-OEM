@@ -4,7 +4,73 @@
 //
 // Every check reports the value it actually measured, so a passing report is evidence too.
 
-const check = (id, ok, value, note) => ({ id, ok, value, ...(note ? { note } : {}) });
+/** One doctor check line. `ok: null` means the fact was not measured (skipped or open question). */
+export interface DoctorCheck {
+  id: string
+  ok: boolean | null
+  value: unknown
+  note?: string
+}
+
+const check = (id: string, ok: boolean | null, value: unknown, note?: string): DoctorCheck => ({ id, ok, value, ...(note ? { note } : {}) });
+
+/** One joined client entry (identity + handshake) as the doctor reads it. */
+export interface DoctorClient {
+  sessionId?: string
+  connected?: boolean
+  heartbeatAgeMs?: number | null
+  stalledCommands?: number
+  timeouts?: number
+  refreshRequired?: boolean
+  bridgeVersion?: unknown
+  bridgeProtocol?: unknown
+  allowAI?: boolean
+  ready?: boolean
+}
+
+/** One audit check as the doctor reuses it. */
+export interface DoctorAuditCheck {
+  id: string
+  verdict?: string
+  title?: string
+  evidence?: Array<Record<string, unknown>>
+}
+
+/** The canvas verdict the doctor reports. */
+export interface DoctorGraph {
+  verdict?: string
+  workflowPath?: string | null
+  checks?: DoctorAuditCheck[]
+}
+
+/** The draft-store measurement the bridge reports. */
+export interface DoctorDraftStorage {
+  available?: boolean
+  unavailable?: boolean
+  blocking?: string
+  usedChars?: unknown
+  ownChars?: unknown
+  totalChars?: unknown
+  staleChars?: unknown
+  staleKeys?: unknown
+  ownKeys?: unknown[]
+  keys?: unknown[]
+}
+
+/** Everything the caller measures before the doctor decides. */
+export interface DoctorFacts {
+  mcpEnabled?: boolean | undefined
+  pluginBridgeVersion?: string | undefined
+  pluginBridgeProtocol?: unknown
+  comfy?: { reachable?: boolean; version?: unknown; error?: unknown } | undefined
+  clients?: DoctorClient[] | undefined
+  sessionId?: string | undefined
+  lease?: { holder?: string | null } | null | undefined
+  graph?: DoctorGraph | null | undefined
+  prompt?: DoctorAuditCheck | null | undefined
+  draftStorage?: DoctorDraftStorage | null | undefined
+  promptQueued?: { running?: number; pending?: number } | null | undefined
+}
 
 // R8-B: serialize() and graphToPrompt() are two different calls, and only the second one is what the
 // queue receives. A canvas can serialize cleanly and still throw inside graphToPrompt() (measured on
@@ -13,7 +79,7 @@ const check = (id, ok, value, note) => ({ id, ok, value, ...(note ? { note } : {
 // structural audit walks the node table and never builds a submission, so doctor used to report 13
 // green lines over a tab that could submit nothing. The verdict is NOT re-derived here: lib/mcp.js
 // hands over the very `prompt-serializable` check the audit tool produces, so the two cannot disagree.
-const promptCheck = fact => {
+const promptCheck = (fact: DoctorAuditCheck | null | undefined): DoctorCheck => {
   // A page that never reported the fact is not judged for it (same convention as graph-serializable),
   // but it is not a silent pass either: the value says it was not measured.
   if (!fact || typeof fact !== 'object') return check('prompt-serializable', null, 'not reported',
@@ -29,13 +95,21 @@ const promptCheck = fact => {
     '画布能否生成 prompt 尚未定论' + (reason ? '（' + reason + '）' : '') + '：先按 audit(op=params) 的证据修，别把这个当成已确认可用。');
 };
 
+/** The doctor's verdict envelope. */
+export interface DoctorReport {
+  kind: 'ok' | 'fail'
+  failedChecks?: string[]
+  firstAction?: string | null
+  checks: DoctorCheck[]
+}
+
 /** Build the verdict from measured facts. Pure: the caller gathers, this decides. */
-export function doctorReport(facts) {
+export function doctorReport(facts: DoctorFacts): DoctorReport {
   const {
     mcpEnabled, pluginBridgeVersion, pluginBridgeProtocol, comfy = {}, clients = [], sessionId,
     lease, graph, prompt, draftStorage, promptQueued
   } = facts;
-  const checks = [];
+  const checks: DoctorCheck[] = [];
   checks.push(check('mcp-enabled', mcpEnabled === true, mcpEnabled === true ? 'enabled' : 'disabled',
     mcpEnabled === true ? undefined : 'MCP 已关闭：在 ComfyUI 面板的「MCP 设置」里开启，其余工具都不能用。'));
   checks.push(check('comfyui-reachable', comfy.reachable === true,
@@ -151,7 +225,7 @@ export function doctorReport(facts) {
   const failed = checks.filter(item => item.ok === false);
   return {
     kind: failed.length ? 'fail' : 'ok',
-    ...(failed.length ? { failedChecks: failed.map(item => item.id), firstAction: failed[0].note ?? null } : {}),
+    ...(failed.length ? { failedChecks: failed.map(item => item.id), firstAction: failed[0]?.note ?? null } : {}),
     checks
   };
 }

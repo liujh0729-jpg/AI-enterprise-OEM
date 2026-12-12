@@ -1,5 +1,4 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { optionalMediaGateway } from '../media/gateway.js'
 
 /** One selectable model in a toolbox picker. */
 export interface ToolModelOption {
@@ -24,6 +23,96 @@ export interface ToolboxModelCatalog {
 
 function isMusic(id: string): boolean {
   return /music|minimax|suno|udio/i.test(id)
+}
+
+/** Media pickers fed from the host model directory. */
+export type MediaKind = 'image' | 'video' | 'audio' | 'music' | 'asr' | 'vision'
+
+const MEDIA_KINDS: readonly MediaKind[] = ['image', 'video', 'audio', 'music', 'asr', 'vision']
+
+type MediaLists = Record<MediaKind, ToolModelOption[]>
+
+function emptyMedia(): MediaLists {
+  return { image: [], video: [], audio: [], music: [], asr: [], vision: [] }
+}
+
+/**
+ * Classify one model id into a media capability, mirroring the AIPDD kind rules.
+ * @param id - model id as advertised by the provider.
+ * @returns the media capability, `text` for a plain chat model, or undefined when unknown.
+ */
+function inferMediaKind(id: string): MediaKind | 'text' | undefined {
+  if (/whisper|transcrib|\basr\b/i.test(id)) return 'asr'
+  if (/image|dall|flux|seedream|imagen|t2i/i.test(id)) return 'image'
+  if (/video|veo|sora|kling|seedance|t2v|i2v/i.test(id)) return 'video'
+  if (/tts|speech|audio/i.test(id) || isMusic(id)) return isMusic(id) ? 'music' : 'audio'
+  if (/chat|llm|gpt|gemini|claude|deepseek|qwen|glm|kimi|doubao|hunyuan/i.test(id)) {
+    return /vision|vl|omni|multimodal|gpt-4o|gemini/i.test(id) ? 'vision' : 'text'
+  }
+  return undefined
+}
+
+/**
+ * Collect media-capable models from the host model directory, which is the
+ * provider/model list configured under Settings → Models.
+ * @param ctx - host context exposing the llm service.
+ * @returns one option list per media capability; empty when nothing matches.
+ */
+export async function hostMediaModels(ctx: Context): Promise<MediaLists> {
+  const lists = emptyMedia()
+  try {
+    for (const provider of ctx.llm.listProviders()) {
+      try {
+        for (const item of await ctx.llm.listModels(provider.id)) {
+          const kind = inferMediaKind(item.id)
+          if (kind === undefined || kind === 'text') continue
+          if (lists[kind].some(option => option.id === item.id)) continue
+          lists[kind].push({ id: item.id, name: `${provider.name || provider.id} / ${item.name || item.id}` })
+        }
+      } catch {
+        // One provider directory failing must not hide the others.
+      }
+    }
+  } catch {
+    // No model directory in this deployment: callers report that no model is configured.
+  }
+  return lists
+}
+
+/** Per-capability defaults configured in the platform model settings. */
+function platformModelDefaults(ctx: Context): Record<string, string> {
+  return (ctx.get('awbotdshPlatformModel') as { defaults?: () => Record<string, string> } | undefined)?.defaults?.() ?? {}
+}
+
+/**
+ * Pick one model for a media capability from Settings → Models.
+ * @param ctx - host context exposing the llm service.
+ * @param kind - media capability the call needs.
+ * @returns the platform-configured default or the first matching model; undefined when none is configured.
+ */
+export async function pickHostModel(ctx: Context, kind: MediaKind): Promise<string | undefined> {
+  const preferred = platformModelDefaults(ctx)[kind]?.trim()
+  if (preferred) return preferred
+  const lists = await hostMediaModels(ctx)
+  return lists[kind][0]?.id
+}
+
+/** Preselect the platform-configured text model when the catalog offers it. */
+function textDefaultId(models: readonly ToolModelOption[], fallback: string, wanted: string | undefined): string {
+  if (wanted === undefined) return fallback
+  return models.find(option => option.id === wanted || option.id.endsWith(`|${wanted}`))?.id ?? fallback
+}
+
+/**
+ * Catalog failure text for an unavailable or empty media directory.
+ * URLs are stripped so the message never names a hardcoded host.
+ * @param error - the underlying failure, when one was raised.
+ * @returns a message that points the user at the model settings.
+ */
+function mediaDirectoryError(error?: Error): string {
+  const reason = (error?.message ?? '').replace(/https?:\/\/\S+/gi, '').trim()
+  const hint = '请到「设置 → 模型」检查已配置的模型与渠道'
+  return reason ? `未发现可用的媒体模型（${reason}）：${hint}` : `未发现可用的媒体模型：${hint}`
 }
 
 async function textModels(ctx: Context): Promise<{ models: ToolModelOption[]; defaultText: ToolboxModelCatalog['defaultText'] }> {
@@ -53,84 +142,42 @@ async function textModels(ctx: Context): Promise<{ models: ToolModelOption[]; de
   return { models, defaultText }
 }
 
+/** Whether the host directory classified any model into a media picker. */
+function hasMedia(lists: MediaLists): boolean {
+  return MEDIA_KINDS.some(kind => lists[kind].length > 0)
+}
+
+/** Preselect the first listed option of every non-empty media kind. */
+function mediaDefaults(lists: MediaLists): ToolboxModelCatalog['defaults'] {
+  const defaults: ToolboxModelCatalog['defaults'] = {}
+  for (const kind of MEDIA_KINDS) {
+    const first = lists[kind][0]
+    if (first !== undefined) defaults[kind] = first.id
+  }
+  return defaults
+}
+
 /**
  * Read every picker catalog the native tools page needs.
- * Text comes from the DSH model gateway; media kinds come from the AIPDD service.
+ * Text and media kinds both come from the host model directory (Settings → Models);
+ * nothing is fetched from a separate media gateway here.
+ * @param ctx - host context exposing the llm service.
+ * @returns the picker catalog, with an error only when no media model was found.
  */
 export async function toolboxModels(ctx: Context): Promise<ToolboxModelCatalog> {
   const text = await textModels(ctx)
-  const empty = { image: [], video: [], audio: [], music: [], asr: [], vision: [] } as const
   const textDefault = text.defaultText ? `${text.defaultText.provider}|${text.defaultText.model}` : (text.models[0]?.id ?? '')
-  const media = optionalMediaGateway(ctx)
-  if (media === undefined) {
-    return { text: text.models, ...empty, defaultText: text.defaultText, defaults: { text: textDefault }, error: '媒体网关未接入：请安装并启用 AIPDD 多模态插件' }
+  const platformDefaults = platformModelDefaults(ctx)
+  const defaults: ToolboxModelCatalog['defaults'] = { text: textDefaultId(text.models, textDefault, platformDefaults.text) }
+  const host = await hostMediaModels(ctx)
+  const base = { text: text.models, defaultText: text.defaultText }
+  if (hasMedia(host)) {
+    Object.assign(defaults, mediaDefaults(host))
+    for (const kind of MEDIA_KINDS) {
+      const id = platformDefaults[kind]
+      if (id !== undefined && host[kind].some(option => option.id === id)) defaults[kind] = id
+    }
+    return { ...base, ...host, defaults }
   }
-  try {
-    const models = await media.api.listModels(ctx, AbortSignal.timeout(20_000))
-    const image: ToolModelOption[] = []
-    const video: ToolModelOption[] = []
-    const audio: ToolModelOption[] = []
-    const music: ToolModelOption[] = []
-    const asr: ToolModelOption[] = []
-    const vision: ToolModelOption[] = []
-    for (const model of models) {
-      const option = { id: model.id, name: model.id }
-      if (model.kind === 'image') image.push(option)
-      else if (model.kind === 'video') video.push(option)
-      else if (model.kind === 'audio') (isMusic(model.id) ? music : audio).push(option)
-      else if (model.kind === 'asr') asr.push(option)
-      else if (model.kind === 'text' && /vision|vl|omni|multimodal|gpt-4o|gemini/i.test(model.id)) vision.push(option)
-    }
-    if (music.length === 0) {
-      for (const source of ['newapi', 'plaza'] as const) {
-        try {
-          const config = await media.compute.resolveSource(ctx, source)
-          const listed = await media.compute.listModels(config, AbortSignal.timeout(15_000))
-          for (const model of listed) {
-            if (isMusic(model.id) && !music.some(item => item.id === model.id)) music.push({ id: model.id, name: `${model.id} (${source})` })
-          }
-        } catch {
-          // 单个算力源不可用时继续尝试下一个
-        }
-      }
-    }
-    const defaults: ToolboxModelCatalog['defaults'] = {
-      text: textDefault,
-      ...(vision[0] !== undefined ? { vision: vision[0].id } : {}),
-      ...(music[0] !== undefined ? { music: music[0].id } : {}),
-    }
-    const resolve = async (kind: 'image' | 'video' | 'audio' | 'asr', options: readonly ToolModelOption[]): Promise<void> => {
-      try {
-        const id = await media.api.chooseModel(ctx, kind, undefined, AbortSignal.timeout(15_000))
-        if (options.some(option => option.id === id)) defaults[kind] = id
-      } catch {
-        // No default for this capability; the page keeps the picker empty.
-      }
-    }
-    await Promise.all([
-      resolve('image', image),
-      resolve('video', video),
-      resolve('audio', audio),
-      resolve('asr', asr),
-    ])
-    // 平台「模型设置」里按能力配置的默认模型优先于目录首项。
-    const platformDefaults = (ctx.get('awbotdshPlatformModel') as { defaults?: () => Record<string, string> } | undefined)?.defaults?.() ?? {}
-    const byKind = { image, video, audio, asr, vision } as const
-    for (const kind of ['image', 'video', 'audio', 'asr', 'vision'] as const) {
-      const wanted = platformDefaults[kind]
-      if (wanted && byKind[kind].some(option => option.id === wanted)) defaults[kind] = wanted
-    }
-    const textWanted = platformDefaults.text
-    const textHit = textWanted === undefined ? undefined : text.models.find(option => option.id === textWanted || option.id.endsWith(`|${textWanted}`))
-    if (textHit !== undefined) defaults.text = textHit.id
-    return { text: text.models, image, video, audio, music, asr, vision, defaultText: text.defaultText, defaults }
-  } catch (error) {
-    return {
-      text: text.models,
-      ...empty,
-      defaultText: text.defaultText,
-      defaults: { text: textDefault },
-      error: error instanceof Error ? error.message : String(error),
-    }
-  }
+  return { ...base, ...emptyMedia(), defaults, error: mediaDirectoryError() }
 }

@@ -1,0 +1,92 @@
+{
+  "name": "dsh-go-creative-tools",
+  "version": "0.2.1",
+  "private": true,
+  "description": "A creative-tools hub for dsh-go: crop, rotate, resize/compress, format convert, filter, mosaic, frame, collage, on-device enhance/upscale with real file output (sharp when present, PNG fallback), plus clearly-marked tools waiting on the model service.",
+  "author": "aiworkin-enterprise",
+  "license": "MIT",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./catalog": "./lib/catalog.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "README.md",
+    "README.en.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "check": "node ../../sdk/plugin-kit/bin/check.mjs . --load"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "dshGo": {
+    "v": 1,
+    "title": {
+      "zh": "创作工具",
+      "en": "Creative tools"
+    },
+    "icon": "palette",
+    "capabilities": [
+      "files"
+    ],
+    "contributes": {
+      "composer.tools": [
+        {
+          "id": "creative-tools",
+          "label": {
+            "zh": "创作工具",
+            "en": "Create"
+          },
+          "icon": "palette",
+          "panel": "creative-hub",
+          "requires": [
+            "files"
+          ]
+        }
+      ],
+      "panels": [
+        {
+          "id": "creative-hub",
+          "title": {
+            "zh": "创作工具",
+            "en": "Creative tools"
+          },
+          "icon": "palette",
+          "placement": [
+            "features",
+            "chat.panel"
+          ],
+          "presentation": "sheet"
+        },
+        {
+          "id": "creative-tool",
+          "title": {
+            "zh": "工具",
+            "en": "Tool"
+          },
+          "icon": "wrench",
+          "placement": [
+            "features",
+            "chat.panel"
+          ],
+          "presentation": "sheet"
+        }
+      ]
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-tools": ">=0.2.1-rc.2 <0.3.0-0"
+  },
+  "engines": {
+    "node": ">=22.19",
+    "dsh": ">=0.2.1-rc.2 <0.3.0-0"
+  }
+}

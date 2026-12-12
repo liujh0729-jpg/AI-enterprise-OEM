@@ -40,7 +40,7 @@ export function textAipddTools(ctx: Context): ToolDefinition[] {
         const base = aipddBaseUrl()
         const endpoints = Object.fromEntries(Object.entries(AIPDD_ENDPOINTS).map(([key, path]) => [key, `${base}${path}`]))
         if (!(await hasAipddKey(ctx))) {
-          return json({ configured: false, baseUrl: base, endpoints, hint: '请先配置 AIPDD_API_KEY：在「通用设置 → API 聚合设置」填写' })
+          return json({ configured: false, baseUrl: base, endpoints, hint: '请先配置 AIPDD_API_KEY：在「基础设置 → API 聚合设置」填写' })
         }
         try {
           const models = await listModels(ctx, exec.signal)

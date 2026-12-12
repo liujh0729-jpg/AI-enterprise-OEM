@@ -1,8 +1,10 @@
 import { createElement as h, useEffect, useRef, useState, type ChangeEvent, type ReactNode, type SyntheticEvent } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { Button, Input, SegmentedControl, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Input, SegmentedControl, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button } from './button.js'
 import { NS, type SmallWorldKey } from './locales.js'
-import { BotGlyph, ChannelGlyph, ChatGlyph, ContactsGlyph, ProfileGlyph } from './nav-icons.js'
+import { BotGlyph, ChannelGlyph, ChatGlyph, ContactsGlyph, ProfileGlyph, WorldGlyph } from './nav-icons.js'
+import { SupplyPanel } from './supply.js'
 import styles from './social.module.css'
 
 type Translator = PropsLocale<typeof NS>['t']
@@ -156,13 +158,35 @@ function RichEditor({
       })))
 }
 
+/** 公钥等长文本只显示首尾片段，点击复制完整值。 */
+function CopyValue({ value, t }: { value: string; t: Translator }) {
+  const [copied, setCopied] = useState(false)
+  const preview = value.length > 28 ? `${value.slice(0, 18)}…${value.slice(-8)}` : value
+  const copy = () => {
+    const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard as Clipboard | undefined
+    if (!clipboard?.writeText) return
+    void clipboard.writeText(value).then(() => {
+      setCopied(true)
+      window.setTimeout(() => { setCopied(false) }, 1500)
+    }).catch(() => {})
+  }
+  return h('div', { className: styles.keyRow },
+    h('code', { className: styles.keyPreview, title: value }, preview),
+    h(Button, { size: 'sm', variant: 'outline', onClick: copy }, copied ? t('copied') : t('copy')))
+}
+
 function Empty({ children }: { children: ReactNode }) { return h('div', { className: styles.empty }, children) }
 function ErrorNotice({ message }: { message: string }) { return message ? h('div', { className: styles.error, role: 'alert' }, message) : null }
 function Loading() { return h('div', { className: styles.loading }, h('span', { className: styles.spinner, 'aria-hidden': true }), '…') }
 
-type SocialSection = 'chats' | 'channels' | 'contacts' | 'bots' | 'profile'
+type SocialSection = 'chats' | 'channels' | 'contacts' | 'bots' | 'world' | 'supply' | 'live' | 'profile'
 
-export function SocialPanel({ request, t }: { request: SocialRequest; t: Translator }) {
+export function SocialPanel({ request, t, renderWorld, renderLive }: {
+  request: SocialRequest
+  t: Translator
+  renderWorld?: () => ReactNode
+  renderLive?: () => ReactNode
+}) {
   const [section, setSection] = useState<SocialSection>('chats')
   const [chatTarget, setChatTarget] = useState<string | null>(null)
   const openChat = (conversationId: string) => { setChatTarget(conversationId); setSection('chats') }
@@ -171,13 +195,12 @@ export function SocialPanel({ request, t }: { request: SocialRequest; t: Transla
     { key: 'channels', label: t('channelFeed'), glyph: <ChannelGlyph /> },
     { key: 'contacts', label: t('contacts'), glyph: <ContactsGlyph /> },
     { key: 'bots', label: t('bots'), glyph: <BotGlyph /> },
+    { key: 'world', label: t('world'), glyph: <WorldGlyph /> },
+    { key: 'supply', label: t('supply'), glyph: <SupplyMark /> },
     { key: 'profile', label: t('profile'), glyph: <ProfileGlyph /> },
+    { key: 'live', label: t('live'), glyph: <LiveMark /> },
   ]
-  const titles: Record<SocialSection, string> = { chats: t('chats'), channels: t('channelFeed'), contacts: t('contacts'), bots: t('bots'), profile: t('profile') }
   return h('section', { className: styles.social },
-    h('div', { className: styles.hero },
-      h('div', null, h('h1', null, t('socialTitle')), h('p', null, t('socialSubtitle'))),
-      h(Tag, null, t('localFirst'))),
     h('div', { className: styles.productShell },
       h('nav', { className: styles.productNav, 'aria-label': t('socialTitle') },
         h('div', { className: styles.navGroup }, navigation.map(item => h('button', {
@@ -188,12 +211,22 @@ export function SocialPanel({ request, t }: { request: SocialRequest; t: Transla
           onClick: () => { setSection(item.key) },
         }, h('span', { className: styles.navMark, 'aria-hidden': 'true' }, item.glyph), h('span', null, item.label))))),
       h('div', { className: styles.workspace },
-        h('div', { className: styles.workspaceHead }, h('h2', null, titles[section]), h('span', { className: styles.muted }, t('localMessages'))),
         section === 'chats' ? h(ChatPanel, { request, t, initialConversationId: chatTarget })
           : section === 'channels' ? h(ChannelHome, { request, t })
             : section === 'contacts' ? h(FollowingPanel, { request, t })
               : section === 'bots' ? h(BotPanel, { request, t, onChat: openChat })
-                : h(ProfilePanel, { request, t }))))
+                : section === 'world' ? (renderWorld ? renderWorld() : null)
+                  : section === 'supply' ? h(SupplyPanel, { request, t })
+                    : section === 'live' ? (renderLive ? renderLive() : null)
+                      : h(ProfilePanel, { request, t }))))
+}
+
+function SupplyMark() {
+  return h('svg', { viewBox: '0 0 16 16', width: 16, height: 16, 'aria-hidden': true }, h('path', { d: 'M2 5h9l-2-2m2 2-2 2M14 11H5l2-2m-2 2 2 2', fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' }))
+}
+
+function LiveMark() {
+  return h('svg', { viewBox: '0 0 16 16', width: 16, height: 16, 'aria-hidden': true }, h('circle', { cx: 8, cy: 8, r: 3, fill: 'currentColor' }), h('circle', { cx: 8, cy: 8, r: 6, fill: 'none', stroke: 'currentColor', strokeWidth: 1.2, opacity: 0.6 }))
 }
 
 function ChannelHome({ request, t }: { request: SocialRequest; t: Translator }) {
@@ -356,9 +389,9 @@ function ProfilePanel({ request, t }: { request: SocialRequest; t: Translator })
         h(Input, { value: form.bio, onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>{  setForm({ ...form, bio: event.target.value }) }, placeholder: t('bio'), 'aria-label': t('bio') }),
         h(Button, { type: 'submit', disabled: busy }, t('save')))),
     h('section', { className: styles.card },
-      h('div', { className: styles.cardHead }, h('h2', null, t('security')), h(Tag, null, t('localFirst'))),
+      h('div', { className: styles.cardHead }, h('h2', null, t('security'))),
       h('p', { className: styles.hint }, t('keyHint')),
-      h('div', { className: styles.signatureBox }, identity.public_key)),
+      h(CopyValue, { value: identity.public_key, t })),
     h(ErrorNotice, { message: error }))
 }
 
@@ -410,7 +443,7 @@ function FollowingPanel({ request, t }: { request: SocialRequest; t: Translator 
   return h('div', { className: styles.layout },
     h('section', { className: styles.card },
       h('div', { className: styles.cardHead },
-        h('div', null, h('h2', null, t('mySubscriptions')), h('span', { className: styles.muted }, t('storedLocally'))),
+        h('div', null, h('h2', null, t('mySubscriptions'))),
         h(Button, { size: 'sm', onClick: () =>{  setAddOpen(value => !value) } }, addOpen ? t('cancel') : t('addSubscription'))),
       addOpen ? h('form', { className: styles.form, onSubmit: submit },
         h(Input, { value: form.channelAddress, onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>{  setForm({ ...form, channelAddress: event.target.value }) }, placeholder: t('channelAddress'), 'aria-label': t('channelAddress'), required: true }),
@@ -427,20 +460,21 @@ function FollowingPanel({ request, t }: { request: SocialRequest; t: Translator 
       },
       h('span', { className: styles.conversationAvatar }, (item.name || t('unnamedChannel')).slice(0, 1).toUpperCase()),
       h('span', { className: styles.conversationMeta }, h('strong', null, item.name || t('unnamedChannel')), h('span', null, `${item.channel_address}${item.folder ? ` · ${item.folder}` : ''}`)))))
-        : h(Empty, null, t('emptySubscriptions'))),
+        : h(Empty, null, t('emptySubscriptions')),
+      h('p', { className: styles.panelNote }, t('storedLocally'))),
     h('section', { className: styles.card },
       current ? h('div', { className: styles.channelHome },
         h('div', { className: styles.cardHead }, h('div', null, h('h2', null, current.name || t('unnamedChannel')), h('span', { className: styles.muted }, t('subscriptionDetails'))), h('div', { className: styles.actions }, h(Button, { size: 'sm', disabled: busy, onClick: sync }, t('syncNow')), h(Button, { size: 'sm', variant: 'outline', onClick: () =>{  remove(current.id) } }, t('unsubscribe')))),
         h('p', { className: styles.hint }, t('syncHint')),
-        h('div', { className: styles.field }, h('span', null, t('localAddress')), h('div', { className: styles.signatureBox }, current.channel_address)),
-        h('div', { className: styles.field }, h('span', null, t('publicKey')), h('div', { className: styles.signatureBox }, current.public_key)),
+        h('div', { className: styles.field }, h('span', null, t('localAddress')), h(CopyValue, { value: current.channel_address, t })),
+        h('div', { className: styles.field }, h('span', null, t('publicKey')), h(CopyValue, { value: current.public_key, t })),
         h('h3', { className: styles.subheading }, t('remoteContents')),
         remote.length ? h('div', { className: styles.contentList }, remote.map(item => h('article', { key: item.remote_id, className: styles.feedCard },
           h('div', { className: styles.feedMeta }, h('span', { className: styles.feedAvatar }, item.title.slice(0, 1)), h('div', null, h('strong', null, item.title), h('span', null, `${t(kindKeys[item.kind] ?? 'kind_article')} · v${item.revision} · ${formatTime(item.updated_at)}`))),
           h('p', null, item.summary || t('noSummary')),
           h(RichBody, { body: item.body }),
           h('div', { className: styles.meta }, `${t('verifiedSignature')} · ${short(item.signature)}`)))) : h(Empty, null, t('noRemoteContents')))
-        : h('div', { className: styles.channelHome }, h('div', { className: styles.cardHead }, h('h2', null, t('subscriptionDetails')), h(Tag, null, t('localFirst'))), h('p', { className: styles.hint }, t('subscriptionHint')))),
+        : h('div', { className: styles.channelHome }, h('div', { className: styles.cardHead }, h('h2', null, t('subscriptionDetails'))), h('p', { className: styles.hint }, t('subscriptionHint')))),
     h(ErrorNotice, { message: error }))
 }
 
@@ -501,7 +535,7 @@ function ChatPanel({ request, t, initialConversationId }: {
   return h('div', { className: styles.chatLayout },
     h('aside', { className: `${styles.card} ${styles.conversationList}` },
       h('div', { className: styles.conversationHead },
-        h('div', null, h('h2', null, t('conversations')), h('span', { className: styles.muted }, t('localMessages'))),
+        h('div', null, h('h2', null, t('conversations'))),
         h(Button, { size: 'sm', onClick: () =>{  setNewChat(value => !value) } }, newChat ? t('cancel') : t('startChat'))),
       h(Input, { value: search, onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>{  setSearch(event.target.value) }, placeholder: t('searchConversations'), 'aria-label': t('searchConversations') }),
       newChat ? h('form', { className: styles.form, onSubmit: create },
@@ -517,10 +551,11 @@ function ChatPanel({ request, t, initialConversationId }: {
       h('span', { className: styles.conversationAvatar }, (conversation.peer_name || conversation.peer_identity).slice(0, 1).toUpperCase()),
       h('span', { className: styles.conversationMeta }, h('strong', null, conversation.peer_name || conversation.peer_identity), h('span', null, `${conversation.kind === 'BOT' ? t('bots') : t('privateChat')} · ${formatTime(conversation.updated_at)}`))))
         : h(Empty, null, t('selectConversation'))),
+      h('p', { className: styles.panelNote }, t('localMessages')),
       h(ErrorNotice, { message: error })),
     h('section', { className: `${styles.card} ${styles.chatMain}` },
       h('div', { className: styles.chatHeader },
-        h('div', null, h('h2', null, active?.peer_name || active?.peer_identity || t('chats')), h('span', { className: styles.muted }, t('localMessages'))),
+        h('div', null, h('h2', null, active?.peer_name || active?.peer_identity || t('chats'))),
         active ? h(Tag, null, active.kind === 'BOT' ? t('bots') : t('privateChat')) : null),
       activeId ? h('div', { className: styles.messages }, messages.length ? messages.map(message => h('article', {
         key: message.id,

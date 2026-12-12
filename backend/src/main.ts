@@ -27,6 +27,7 @@ import { TencentQidianScheduler } from './tencent-qidian/tp.scheduler';
 import { PointsDailyScheduler } from './points/points-daily.scheduler';
 import { ModerationPollScheduler } from './moderation/moderation-poll.scheduler';
 import { UsageRetentionScheduler } from './gaps/usage-retention.scheduler';
+import { SubscriptionScheduler } from './gaps/subscription.scheduler';
 import { WorkflowScheduler } from './workflow/workflow.scheduler';
 import { TaskAssignmentScheduler } from './task-center/task-assignment.scheduler';
 
@@ -54,6 +55,10 @@ async function bootstrap() {
   const oaScheduler = new OaReminderScheduler(services.oa);
   const tpScheduler = new TencentQidianScheduler(services.tencentQidian);
   const pointsScheduler = new PointsDailyScheduler(services.points.billing);
+  // 账号套餐账期：到期转 14 天只读宽限、宽限结束回收席位
+  const subscriptionScheduler = new SubscriptionScheduler(
+    services.gaps.subscription,
+  );
   // 创意社区运行：轮询 Comfy Cloud 作业并把产物转存进本站 OSS（签名 URL 约 6 小时失效）
   const communityScheduler = services.community.scheduler;
   // 视频模版：按后台策略从 AIworkin 平台补充模版（上游接口未上线时只记 SKIPPED）
@@ -141,6 +146,7 @@ async function bootstrap() {
     oaScheduler.onModuleInit();
     tpScheduler.onModuleInit();
     pointsScheduler.onModuleInit();
+    subscriptionScheduler.onModuleInit();
     moderationScheduler.onModuleInit();
     usageRetentionScheduler.onModuleInit();
     communityScheduler.onModuleInit();
@@ -177,6 +183,7 @@ async function bootstrap() {
     oaScheduler.onModuleDestroy();
     tpScheduler.onModuleDestroy();
     pointsScheduler.onModuleDestroy();
+    subscriptionScheduler.onModuleDestroy();
     moderationScheduler.onModuleDestroy();
     usageRetentionScheduler.onModuleDestroy();
     communityScheduler.onModuleDestroy();
@@ -225,6 +232,7 @@ async function bootstrap() {
     oaScheduler.onModuleDestroy();
     tpScheduler.onModuleDestroy();
     pointsScheduler.onModuleDestroy();
+    subscriptionScheduler.onModuleDestroy();
     moderationScheduler.onModuleDestroy();
     usageRetentionScheduler.onModuleDestroy();
     communityScheduler.onModuleDestroy();

@@ -1,0 +1,83 @@
+-- 账号套餐商业模式：套餐扩展（月/年双周期、席位包、奖励配置）+ 订阅订单/席位/账期。
+ALTER TABLE `entitlement_plans`
+    ADD COLUMN `price_yearly` DECIMAL(18, 2) NOT NULL DEFAULT 0,
+    ADD COLUMN `yearly_discount_percent` INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN `billing_cycles` VARCHAR(16) NOT NULL DEFAULT 'MONTH',
+    ADD COLUMN `seat_enabled` BOOLEAN NOT NULL DEFAULT false,
+    ADD COLUMN `min_seats` INTEGER NOT NULL DEFAULT 1,
+    ADD COLUMN `max_seats` INTEGER NOT NULL DEFAULT 100,
+    ADD COLUMN `seat_tiers` JSON NOT NULL DEFAULT ('[]'),
+    ADD COLUMN `user_reward_kind` VARCHAR(8) NOT NULL DEFAULT 'FIXED',
+    ADD COLUMN `user_reward_value` DECIMAL(18, 4) NOT NULL DEFAULT 0,
+    ADD COLUMN `agent_reward_kind` VARCHAR(8) NOT NULL DEFAULT 'PERCENT',
+    ADD COLUMN `agent_reward_value` DECIMAL(18, 4) NOT NULL DEFAULT 0;
+
+CREATE TABLE `subscription_orders` (
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `order_no` VARCHAR(32) NOT NULL,
+    `user_id` VARCHAR(64) NOT NULL,
+    `plan_code` VARCHAR(32) NOT NULL,
+    `cycle` VARCHAR(8) NOT NULL,
+    `seats` INTEGER NOT NULL DEFAULT 1,
+    `unit_price_cents` INTEGER NOT NULL,
+    `discount_percent` INTEGER NOT NULL DEFAULT 0,
+    `total_cents` INTEGER NOT NULL,
+    `currency` VARCHAR(8) NOT NULL DEFAULT 'CNY',
+    `pay_method` VARCHAR(16) NOT NULL DEFAULT 'POINTS',
+    `points_amount` DECIMAL(18, 4) NOT NULL DEFAULT 0,
+    `channel` VARCHAR(8) NOT NULL DEFAULT 'SELF',
+    `agent_user_id` VARCHAR(64) NOT NULL DEFAULT '',
+    `status` VARCHAR(16) NOT NULL DEFAULT 'CREATED',
+    `transaction_id` VARCHAR(128) NULL,
+    `provider_ref` VARCHAR(128) NOT NULL DEFAULT '',
+    `period_start` DATETIME(3) NULL,
+    `period_end` DATETIME(3) NULL,
+    `paid_at` DATETIME(3) NULL,
+    `activated_at` DATETIME(3) NULL,
+    `remark` VARCHAR(300) NOT NULL DEFAULT '',
+    `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `updated_at` DATETIME(3) NOT NULL,
+    UNIQUE INDEX `subscription_orders_order_no_key`(`order_no`),
+    UNIQUE INDEX `subscription_orders_transaction_id_key`(`transaction_id`),
+    INDEX `subscription_orders_user_id_created_at_idx`(`user_id`, `created_at`),
+    INDEX `subscription_orders_agent_user_id_created_at_idx`(`agent_user_id`, `created_at`),
+    INDEX `subscription_orders_status_created_at_idx`(`status`, `created_at`),
+    INDEX `subscription_orders_plan_code_status_idx`(`plan_code`, `status`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE TABLE `subscription_seats` (
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `order_id` INTEGER NOT NULL,
+    `seat_no` INTEGER NOT NULL,
+    `plan_code` VARCHAR(32) NOT NULL,
+    `member_user_id` VARCHAR(64) NOT NULL DEFAULT '',
+    `status` VARCHAR(16) NOT NULL DEFAULT 'OPEN',
+    `bound_by` VARCHAR(64) NOT NULL DEFAULT '',
+    `bound_at` DATETIME(3) NULL,
+    `expires_at` DATETIME(3) NULL,
+    `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `updated_at` DATETIME(3) NOT NULL,
+    UNIQUE INDEX `subscription_seats_order_id_seat_no_key`(`order_id`, `seat_no`),
+    INDEX `subscription_seats_member_user_id_status_idx`(`member_user_id`, `status`),
+    INDEX `subscription_seats_status_expires_at_idx`(`status`, `expires_at`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE TABLE `subscription_periods` (
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `order_id` INTEGER NOT NULL,
+    `plan_code` VARCHAR(32) NOT NULL,
+    `member_user_id` VARCHAR(64) NOT NULL,
+    `cycle` VARCHAR(8) NOT NULL,
+    `start_at` DATETIME(3) NOT NULL,
+    `end_at` DATETIME(3) NOT NULL,
+    `grace_end_at` DATETIME(3) NOT NULL,
+    `status` VARCHAR(16) NOT NULL DEFAULT 'ACTIVE',
+    `remark` VARCHAR(200) NOT NULL DEFAULT '',
+    `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `updated_at` DATETIME(3) NOT NULL,
+    INDEX `subscription_periods_member_user_id_status_end_at_idx`(`member_user_id`, `status`, `end_at`),
+    INDEX `subscription_periods_status_grace_end_at_idx`(`status`, `grace_end_at`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;

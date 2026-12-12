@@ -6,6 +6,8 @@ English | [中文](2026-12-08-directory-settings-consolidated-entry.zh.md)
 
 ## Problem
 
+This note is superseded by [Settings surfaces stay with the feature that owns them](2026-12-09-feature-settings-surfaces-own-their-values.md).
+
 Tool plugins each keep their own storage directory in their own configuration: Drama holds `workspaceDir` in its `settings.json`, VectCut holds a root under `$DSH_HOME`, and the next tool adds another. A user who wants to see or move these directories has to open each tool's panel and find the field there, and there is no single place that answers "where does this app keep my files". The obvious fix, one central settings card that stores every directory, would create a second source of truth: the tool reads its own config while the card writes a copy, and the two drift the first time either side changes.
 
 ## Decision

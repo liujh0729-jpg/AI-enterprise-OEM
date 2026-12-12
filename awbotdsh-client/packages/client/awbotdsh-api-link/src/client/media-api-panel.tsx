@@ -16,9 +16,12 @@ interface ChannelRow {
   balanceSource: string
 }
 
+/** 通道偏好：auto 按可用性自动选，points / awcoin 是用户显式设置。 */
+type Preference = 'auto' | 'points' | 'awcoin'
+
 /** `POST /api/platform/media-api/settings` 的回执：写盘后的三项设置，不含任何网络探测。 */
 interface SettingsRow {
-  billing: 'points' | 'awcoin'
+  billing: Preference
   enabled: boolean
   showCost: boolean
 }
@@ -38,10 +41,25 @@ interface CallRow {
   note: string
 }
 
+interface DiscoveredRow {
+  templateKey: string
+  method: string
+  platform: string
+  operation: string
+  path: string
+  name: string
+  billingUnit: string
+  priceRmb: number
+  unitPoints: number
+}
+
 interface StatusView extends SettingsRow {
+  preference: Preference
+  resolved: 'points' | 'awcoin' | null
   catalogUrl: string
   channels: ChannelRow[]
   calls: CallRow[]
+  discovered: DiscoveredRow[]
 }
 
 type PanelProps = PropsLocale<typeof NS>
@@ -168,18 +186,37 @@ export function MediaApiPanel(props: PanelProps) {
         </label>
       </div>
 
+      <div style={row}>
+        <label style={{ ...label, display: 'flex', gap: 6, alignItems: 'center' }}>
+          <input
+            type="radio"
+            name="media-api-billing"
+            checked={status?.billing === 'auto'}
+            disabled={saving === 'billing'}
+            onChange={() => void save('billing', 'auto', t('panel.saved'))}
+          />
+          {t('panel.autoLabel')}
+          {status?.resolved
+            ? <span style={{ color: 'var(--dsw-alias-label-tertiary,#6b7280)' }}>
+                {`· ${t('panel.autoResolved')}: ${status.resolved === 'points' ? t('panel.pointsLabel') : t('panel.awcoinLabel')}`}
+              </span>
+            : null}
+        </label>
+      </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 10 }}>
         {(['points', 'awcoin'] as const).map((key) => {
           const channel = key === 'points' ? points : awcoin
           const selected = status !== null && status.billing === key
+          // 未配置的通道灰显：不可选中，原因写在卡片里。
+          const blocked = channel !== undefined && !channel.available
           return (
-            <div key={key} style={{ ...card, ...(selected ? { borderColor: 'var(--dsw-alias-button-primary-fill,#111827)' } : {}) }}>
-              <label style={{ ...row, cursor: 'pointer' }}>
+            <div key={key} style={{ ...card, opacity: blocked ? 0.6 : 1, ...(selected ? { borderColor: 'var(--dsw-alias-button-primary-fill,#111827)' } : {}) }}>
+              <label style={{ ...row, cursor: blocked ? 'not-allowed' : 'pointer' }}>
                 <input
                   type="radio"
                   name="media-api-billing"
                   checked={selected}
-                  disabled={saving === 'billing'}
+                  disabled={saving === 'billing' || blocked}
                   onChange={() => void save('billing', key, t('panel.saved'))}
                 />
                 <strong style={{ fontSize: 14 }}>{key === 'points' ? t('panel.pointsLabel') : t('panel.awcoinLabel')}</strong>
@@ -210,6 +247,24 @@ export function MediaApiPanel(props: PanelProps) {
         {status?.catalogUrl
           ? <a style={{ ...button, textDecoration: 'none', display: 'inline-block' }} href={status.catalogUrl} target="_blank" rel="noreferrer">{t('panel.catalog')}</a>
           : <span style={label}>{t('panel.catalogMissing')}</span>}
+      </div>
+
+      <div>
+        <div style={{ ...label, marginBottom: 6 }}>{t('panel.discovered')}</div>
+        {status && status.discovered.length > 0
+          ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              {status.discovered.map(item => (
+                <div key={item.templateKey} style={{ ...row, fontSize: 12, gap: 10 }}>
+                  <span className="mono">{item.method}</span>
+                  <span>{item.name || item.templateKey}</span>
+                  <span style={{ ...label, flex: 1, minWidth: 0 }}>{item.path}</span>
+                  <span>{`${item.unitPoints.toFixed(4)} ${t('panel.pointsUnit')}`}</span>
+                </div>
+              ))}
+            </div>
+          )
+          : <div style={label}>{t('panel.discoveredNone')}</div>}
       </div>
 
       <div>

@@ -15,6 +15,7 @@ import { useI18n } from "@/lib/i18n/i18n";
 import {
   COMMAND_STATUS_LABEL,
   HOST_STATUS_LABEL,
+  commandOutcomeText,
   commandStatusColor,
   fmtTime,
   hostHint,
@@ -41,7 +42,7 @@ function clockLabel(value?: string) {
 }
 
 /**
- * 主机对话：左侧列出这个账号下已配对的主机（点一台切过去），右侧是那台主机的对话窗口。
+ * 主机对话：左侧列出这个账号下已登录本平台的设备（点一台切过去），右侧是那台设备的对话窗口。
  * 指令直接进客户端自带的 Agent，平台不挑执行体、不选软件。
  * 回执与取消入口走下方通栏「指令队列」：气泡只做「说了什么 / 回了什么」，
  * 会话行里没有指令码，状态不硬挂在气泡上。
@@ -101,6 +102,11 @@ export function ChatPanel({
   }, [hasOpen, refresh]);
 
   const send = async () => {
+    // hostId 来自上层选中态：设备列表未就绪或失效时不能把 0/NaN 拼进 URL（平台会报「主机 ID无效」）。
+    if (!Number.isInteger(hostId) || hostId <= 0) {
+      message.warning("先选择一台要发送的主机或手机");
+      return;
+    }
     const instruction = text.trim();
     if (!instruction) {
       message.warning("先说一句要主机做的事");
@@ -183,7 +189,7 @@ export function ChatPanel({
       width: 220,
       ellipsis: true,
       render: (_, row) => {
-        const text_ = row.resultText || row.error;
+        const text_ = commandOutcomeText(row);
         if (!text_) return <span className="muted">—</span>;
         return (
           <Tooltip title={<pre className="wb-host-tip">{text_}</pre>}>
@@ -216,8 +222,14 @@ export function ChatPanel({
 
   if (!hosts.length) {
     return (
-      <Panel title="主机对话">
-        <EmptyState text="还没有 Bot 主机：先在「主机」页签完成配对" />
+      <Panel title={isMobile ? "手机对话" : "主机对话"}>
+        <EmptyState
+          text={
+            isMobile
+              ? "还没有手机登录平台：先在「设备」页签生成登录码，让手机 AWBot 扫码登录"
+              : "还没有 AWBotDSH 主机：先在「主机」页签完成设备绑定"
+          }
+        />
       </Panel>
     );
   }
@@ -364,7 +376,7 @@ export function ChatPanel({
               type="primary"
               icon={<SendOutlined aria-hidden />}
               loading={sending}
-              disabled={loading}
+              disabled={loading || !Number.isInteger(hostId) || hostId <= 0}
               onClick={() => void send()}
             >
               发送给主机

@@ -34,7 +34,7 @@ final class RunningCommand {
 /// `/progress`, one terminal receipt on `/result`.
 ///
 /// Commands run one at a time (the caller queues them); approvals are never answered
-/// here, they surface as [AgentNotice] and wait for a human on the phone.
+/// here, they surface as [AgentBlocked] and wait for a human on the phone.
 class CommandRunner {
   CommandRunner({
     required this.api,
@@ -55,6 +55,20 @@ class CommandRunner {
 
   /// Stay under the 4000 characters the platform takes per progress call.
   static const int maxChunkChars = 3800;
+
+  /// Failure text with the first stack frames: the bare message hides where it came from.
+  /// The platform stores at most 500 characters of it.
+  static String failureText(Object error, [StackTrace? stack]) {
+    final frames = stack
+            ?.toString()
+            .split('\n')
+            .where((line) => line.trim().isNotEmpty)
+            .take(5)
+            .join('\n') ??
+        '';
+    final text = frames.isEmpty ? '$error' : '$error\n$frames';
+    return text.length <= 500 ? text : text.substring(0, 500);
+  }
 
   /// Executes [command] and answers the platform. Never throws: a failure becomes a
   /// `failed` report, because a command left unanswered is worse than a failed one.
@@ -85,12 +99,12 @@ class CommandRunner {
     String sessionId;
     try {
       sessionId = await agent.session();
-    } on Object catch (error) {
+    } on Object catch (error, stack) {
       return _finish(
         command.commandCode,
         ok: false,
         failReason: 'session_failed',
-        errorMessage: '$error',
+        errorMessage: failureText(error, stack),
         started: started,
       );
     }
@@ -106,24 +120,26 @@ class CommandRunner {
                 buffer.add(text);
               case AgentNotice(:final text):
                 buffer.add('$text\n');
+              case AgentBlocked(:final text):
+                buffer.add('$text\n');
               case AgentSettled():
                 if (!settled.isCompleted) settled.complete(event);
             }
           },
-          onError: (Object error, StackTrace _) {
-            if (!settled.isCompleted) settled.complete(AgentSettled(error: '$error'));
+          onError: (Object error, StackTrace stack) {
+            if (!settled.isCompleted) settled.complete(AgentSettled(error: failureText(error, stack)));
           },
         );
 
     try {
       await agent.send(sessionId, command.instruction, requestId: command.commandCode);
-    } on Object catch (error) {
+    } on Object catch (error, stack) {
       await sub.cancel();
       return _finish(
         command.commandCode,
         ok: false,
         failReason: 'send_failed',
-        errorMessage: '$error',
+        errorMessage: failureText(error, stack),
         started: started,
       );
     }

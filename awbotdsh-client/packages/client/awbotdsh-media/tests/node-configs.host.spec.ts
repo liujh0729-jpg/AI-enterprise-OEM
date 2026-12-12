@@ -102,4 +102,20 @@ describe('mediaParamsOf：只有后端兑现的参数放行', () => {
   it('时长取整到秒', () => {
     expect(mediaParamsOf({ durationSec: 5.6 })).toEqual({ durationSec: 6 })
   })
+
+  it('节点选择的模型 id 放行，非 id 形状的字符串丢弃', () => {
+    expect(mediaParamsOf({ imageModel: ' ap-seedream-5.0-pro ', videoModel: 'ap-minimax-h3' })).toEqual({
+      imageModel: 'ap-seedream-5.0-pro',
+      videoModel: 'ap-minimax-h3',
+    })
+    expect(mediaParamsOf({ imageModel: 'two words', videoModel: 'k'.repeat(201) })).toEqual({})
+    expect(mediaParamsOf({ imageModel: 42, videoModel: { id: 'x' } })).toEqual({})
+  })
+
+  it('超清开关只认 on / true', () => {
+    expect(mediaParamsOf({ superResolution: 'on' })).toEqual({ superResolution: true })
+    expect(mediaParamsOf({ superResolution: true })).toEqual({ superResolution: true })
+    expect(mediaParamsOf({ superResolution: '' })).toEqual({})
+    expect(mediaParamsOf({ superResolution: 'off' })).toEqual({})
+  })
 })

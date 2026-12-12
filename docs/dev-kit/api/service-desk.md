@@ -41,9 +41,13 @@
 | `ServiceDesk_groups` | GET | `/enterprise/service-desk/groups` | 查看客服组 | 读 | session(会话) |  |  |  | data |
 | `ServiceDesk_saveGroup` | POST | `/enterprise/service-desk/groups` | 新建或修改客服组 | 写 | session(会话) |  |  | id, name, categories, enabled | data |
 | `ServiceDesk_removeGroup` | DELETE | `/enterprise/service-desk/groups/:id` | 删除客服组 | 写 | session(会话) | id |  |  | data |
+| `ServiceDesk_guardOverview` | GET | `/enterprise/service-desk/guard` | 护栏概览 | 读 | session(会话) |  | days |  | data |
+| `ServiceDesk_guardDisableChannel` | POST | `/enterprise/service-desk/guard/disable` | 护栏DISABLE渠道 | 写 | session(会话) |  |  |  | data |
+| `ServiceDesk_guardPlatform` | GET | `/enterprise/service-desk/guard/platform` | 护栏PLATFORM | 读 | session(会话) |  |  |  | data |
+| `ServiceDesk_saveGuardPlatform` | POST | `/enterprise/service-desk/guard/platform` | 保存护栏PLATFORM | 写 | session(会话) |  |  | forced | data |
 | `ServiceDesk_overview` | GET | `/enterprise/service-desk/overview` | 查看客服概览 | 读 | session(会话) |  |  |  | data |
 | `ServiceDesk_settings` | GET | `/enterprise/service-desk/settings` | 查看接待设置 | 读 | session(会话) |  |  |  | data |
-| `ServiceDesk_saveSettings` | POST | `/enterprise/service-desk/settings` | 保存接待设置 | 写 | session(会话) |  |  | businessHours, welcomeText, queueText, offlineText, autoAssign, maxConcurrent, ratingEnabled, aiMode, aiChannelId, aiModel, aiHandoffKeywords, libraryIds, requireContact, retentionDays | data |
+| `ServiceDesk_saveSettings` | POST | `/enterprise/service-desk/settings` | 保存接待设置 | 写 | session(会话) |  |  | businessHours, welcomeText, queueText, offlineText, autoAssign, maxConcurrent, ratingEnabled, aiMode, aiChannelId, aiModel, aiHandoffKeywords, libraryIds, requireContact, retentionDays, guardAntiProxy, guardLevel, guardDailyTurnLimit, guardVisitorDailyTurnLimit, guardMaxTurnPerConversation, guardBlockOffTopic, guardForced | data |
 | `ServiceDesk_sites` | GET | `/enterprise/service-desk/sites` | 查看客服站点 | 读 | session(会话) |  |  |  | data |
 | `ServiceDesk_saveSite` | POST | `/enterprise/service-desk/sites` | 新建或修改客服站点 | 写 | session(会话) |  |  | id, name, allowedOrigins, appearance, enabled | data |
 | `ServiceDesk_removeSite` | DELETE | `/enterprise/service-desk/sites/:id` | 删除客服站点 | 写 | session(会话) | id |  |  | data |

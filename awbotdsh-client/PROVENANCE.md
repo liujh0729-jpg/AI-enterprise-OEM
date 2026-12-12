@@ -23,7 +23,7 @@
 - **AIPDD 插件组**：`awbotdsh-aipdd`（模型服务）、`awbotdsh-browser`（指纹窗口 / Chrome 扩展桥接 /
   RPA，含原 Computer Use 操控入口）、`awbotdsh-mcp`（本地 MCP 网关，暴露全部工具）、`awbotdsh-vectcut`（本地剪辑草稿）、
   `awbotdsh-drama`、`awbotdsh-knowledge`（含数字分身）、`awbotdsh-market`、`awbotdsh-link`（含欢迎页与平台对接）、
-  `awbotdsh-small-world`、`awbotdsh-insight`、`awbotdsh-marketing`、`awbotdsh-supply`。
+  `awbotdsh-small-world`（含供需服务）、`awbotdsh-intelligent-work`（已并入原 `awbotdsh-marketing` 营销工具）。
 - **升级提醒**：应用菜单「检查更新…」与启动/回前台/唤醒时的提醒，读 GitHub Release 资产清单，
   发布口径见平台仓 [`docs/客户端发布与升级提醒约定.md`](../docs/客户端发布与升级提醒约定.md)。
 

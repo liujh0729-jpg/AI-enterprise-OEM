@@ -43,6 +43,31 @@ The AWBotDSH desktop client can treat your **signed-in web chats** as a model so
 
 ---
 
+## 🖥️ Using the AWBotDSH desktop client on your own machine
+
+AWBotDSH is not only an execution node dispatched by the platform — install it, add one model channel, and it becomes a standalone local Agent workbench. The left sidebar is the whole entry list; every plugin runs independently and keeps its data on your machine:
+
+- **New chat**: the local Agent conversation page. Pick a workspace and mode at the top, an "edit inside the workspace" permission level and a model (OpenAI-compatible / Anthropic, or the web model source) next to the input; the chat produces code, files and images right inside the workspace.
+- **Skills (SkillHub)**: search the skill marketplace, install with one click (e.g. the AIPDD packs: video-editing AI assistant, WeChat official-account autopilot, film/short-drama toolkit, skill finder), then the agent can invoke them in chat; the Installed tab manages them and local skills can be added manually.
+- **Digital assets**: three tabs — **local assets** (files on this machine), **cloud assets** (platform storage active by default; switch to your own Aliyun OSS / Tencent COS / Volcano Engine TOS, with a built-in connection test and upload), and **P2P asset search** across the shared network. Filter by name and by image / video / audio / other; open the original, copy the link or delete, and only your own account's assets are listed.
+- **Marketing tools**: startable without the enterprise platform, stored in their own local directory. Acquisition group: **WeCom SCRM** (customer/tag mirror, manually confirmed broadcasts, SOP, sensitive words), **AI lead gen** (radar → outreach orchestration → profiles → sales scripts → QA board), **influencer outreach** (filter creators / communities / companies into a local roster) and a **sales-objection library**; plus GEO engine-optimization groups that track brand visibility inside generative-AI answers and output reports and topics.
+- **Smart insights**: data lands only on this machine and can be replayed per batch. Content group: **hotspot analysis** (public pages aggregated into layered hotspots), **trend analysis** (e-commerce listings → element / color / price-band and red-ocean-blue-ocean quadrants), **e-commerce intel** (ranked by engagement decay, including P2P shared data). Enterprise group: **AI-FDE implementation analysis** (diagnosis, roadmap, KPIs), **enterprise consulting diagnosis** (pick frameworks, per-dimension conclusions then a summary) and **prospect mining** (from shared big-data shards; querying requires first contributing your own stored shards and seeding — no downgrading, no faking).
+- **Daily work**: one card per tool, sharing one local storage and platform account — **tender search** (multi-source, results saved to local or cloud multi-dimensional tables), **bid documents** (outline confirmed, then chapter by chapter, exported as Markdown and Word), **PPT writing** (editable PPTX), **multi-dimensional tables** (cloud and local tables with identical field types, data movable both ways) and **AI mail** (send/receive, auto summaries and reply drafts).
+- **Small world**: a local-first social world — feed / short video / pets / blog / albums and live streams / file assets / secret zones / chat / AI assistant / joint events, with member mappings stored only on this machine; spirit-crystal check-ins, world RSS and language switching included.
+- **Other entries**: plugins, my tasks, scheduled tasks, creation, knowledge base, more, plus the bottom message center and feedback; workspace aliases switch project folders directly.
+
+> Relation to fleet control: everything above works fully offline on one machine; after pairing with the platform (the Agent-Bot chapter in the Chinese [README](README.md)), the same client also receives dispatched chats and scheduled tasks — the two modes do not conflict.
+
+## 📱 Using the AWBot Android client
+
+The Android app follows the same idea as the desktop client — a local agent with our own UI, models and data (installer ships with the release):
+
+- **Chat home**: the header shows "New chat · this device"; pick standard mode and the "edit inside the workspace" level, then type or dictate a message. Four quick cards — browse the workspace / write a small script / new project / creation tools; long-press a sidebar folder to start a chat directly inside it.
+- **Creation tools (plugin content)**: image utilities are ready — crop, rotate/flip, resize & compress, format conversion (PNG / JPEG / WebP), filters, mosaic, borders, collage. The AI image series (smart cutout, ID photos, erase, outpaint, background, text-to-image, text edit) and video tools (text-to-video, image-to-video, video trim) are marked "pending wiring" and unlock once the matching model channel is configured in settings.
+- **Standalone or fleet-controlled**: use the phone purely as a local agent without signing in; once logged in and paired, it joins the platform's AWBot phone fleet — per-device online status with battery / network reporting, per-device chat queues, per-device scheduled tasks and per-device model authorization, with credentials and local data never leaving the phone.
+
+---
+
 ## 📸 UI Preview
 
 > The screenshots below are taken from the demo site <https://enterprise.aiworkin.com> (super-admin view; the left sidebar shows the "Workbench / Business Services" menus).

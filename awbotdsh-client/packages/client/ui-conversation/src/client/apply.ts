@@ -560,7 +560,7 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
           : (selection) => {
             shell.dismissPopup()
             const snapshot = shell.snapshot
-            inputTriggers.toggleSource('command', {
+            inputTriggers.toggleMenu({
               trigger: '/',
               query: '',
               quoted: false,

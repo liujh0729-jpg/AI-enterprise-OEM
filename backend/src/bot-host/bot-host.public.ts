@@ -80,13 +80,28 @@ export function registerBotHostPublic(
   // 扫码兑换免登录，按 IP 限流挡住暴力试码。
   const qrPairLimit = new RateWindow(20, 10 * 60_000);
 
-  const authenticate = async (
+  /** 只认令牌归属、不按通道设备类型收窄：手机跨到桌面通道取绑定票据时用。 */
+  const authenticateAny = async (
     c: Context<ApiEnv>,
   ): Promise<BotHostPrincipal | Response> => {
     const host = await hosts.hostByToken(
       c.req.header(BOT_HOST_TOKEN_HEADER) || '',
     );
-    if (!host || host.clientKind !== requiredKind) {
+    if (!host) {
+      return c.json(
+        denied('主机令牌无效或已失效，请在客户端里重新配对本站账号'),
+        401,
+      );
+    }
+    return host;
+  };
+
+  const authenticate = async (
+    c: Context<ApiEnv>,
+  ): Promise<BotHostPrincipal | Response> => {
+    const host = await authenticateAny(c);
+    if (host instanceof Response) return host;
+    if (host.clientKind !== requiredKind) {
       return c.json(
         denied('主机令牌无效或已失效，请在客户端里重新配对本站账号'),
         401,
@@ -145,6 +160,25 @@ export function registerBotHostPublic(
     };
   };
 
+  /** 已鉴权主体的统一应答口径：成功 { ok:true, ... }，业务异常 { ok:false, message } + 对应状态码。 */
+  const respond = async (
+    c: Context<ApiEnv>,
+    host: BotHostPrincipal,
+    run: (
+      host: BotHostPrincipal,
+      body: Record<string, unknown>,
+    ) => Promise<object>,
+  ) => {
+    try {
+      return c.json({ ok: true, ...(await run(host, await bodyOf(c))) });
+    } catch (error) {
+      if (error instanceof BusinessException) {
+        return c.json(denied(error.message), error.getStatus());
+      }
+      return c.json(denied('主机通道处理失败'), 500);
+    }
+  };
+
   const handle = async (
     c: Context<ApiEnv>,
     run: (
@@ -154,14 +188,7 @@ export function registerBotHostPublic(
   ) => {
     const host = await authenticate(c);
     if (host instanceof Response) return host;
-    try {
-      return c.json({ ok: true, ...(await run(host, await bodyOf(c))) });
-    } catch (error) {
-      if (error instanceof BusinessException) {
-        return c.json(denied(error.message), error.getStatus());
-      }
-      return c.json(denied('主机通道处理失败'), 500);
-    }
+    return respond(c, host, run);
   };
 
   const open = async (
@@ -334,6 +361,21 @@ export function registerBotHostPublic(
     }
   });
 
+  /**
+   * 三方绑定推导 D1：主机配对到手机后，替手机向平台申请一次性挂账号票据。
+   * 出的是扫码配对同款一次性码（5 分钟、单次有效、绑本主机所属账号），
+   * 手机拿到后走既有 /pair/qr 兑换成同账号下的 AWBOT 设备行，兑换侧不改。
+   */
+  app.post(basePath + '/peers/phones/proxy-claim', (c) =>
+    handle(c, (host, body) =>
+      hosts.proxyClaimPhone(host, {
+        hostPeerId: text(body.hostPeerId, 64),
+        peerName: text(body.peerName, 80),
+        platform: text(body.platform, 40),
+      }),
+    ),
+  );
+
   // 账号会话（手机/站内）向自己的主机下发指令。
   app.post(basePath + '/hosts/send', async (c) => {
     const user = await sessionUser(c);
@@ -349,6 +391,31 @@ export function registerBotHostPublic(
         error instanceof BusinessException ? error.getStatus() : 400,
       );
     }
+  });
+
+  /**
+   * 三方绑定推导 D2：手机替刚配对好的主机向平台申请一次性设备绑定票据。
+   * 手机令牌（awb_）在本通道本被设备类型挡在外面，这里按方案 §7 单独放行到手机：
+   * 鉴权只认令牌归属，再显式要求 AWBOT，桌面/无效令牌分别回 403/401。
+   * 票据是站内「设备绑定」同款 XXXX-XXXX 码，桌面确认后走既有 POST /api/v1/bind/claim 兑换。
+   */
+  app.post(basePath + '/hosts/host-claim-ticket', async (c) => {
+    const phone = await authenticateAny(c);
+    if (phone instanceof Response) return phone;
+    if (phone.clientKind !== 'AWBOT') {
+      return c.json(denied('仅手机设备可申请主机绑定票据'), 403);
+    }
+    return respond(c, phone, (principal, body) =>
+      services.remoteBind.createHostClaimTicket(
+        { userId: principal.userId } as CurrentUser,
+        {
+          phoneHostId: principal.id,
+          hostPeerId: text(body.hostPeerId, 64),
+          hostName: text(body.hostName, 80),
+          siteUrl: text(body.siteUrl, 300) || c.req.header('origin') || '',
+        },
+      ),
+    );
   });
 
   // 心跳：刷新在线态，顺带领取待执行指令、需要中断的指令码与积分余额。

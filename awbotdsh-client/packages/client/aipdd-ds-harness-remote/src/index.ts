@@ -15,6 +15,7 @@ import {
   type ResolvedConfig,
 } from './config.js'
 import { PluginControlRuntime, type PluginSettingsBinding } from './control-runtime.js'
+import { HostRpcRegistry } from './host-rpc.js'
 import type { HostWebServerLike } from './control-route.js'
 import {
   IdentityStore,
@@ -315,6 +316,10 @@ async function activate(
   // dispatch path behind `/api/commands/*` on the host. It is an explicit
   // activation dependency so a peer bridge never silently omits commands.
   let localTypertGateway!: LocalTypertGateway
+  // One `awbot.*` registry for the whole activation: the control surface
+  // registers into it and every Host runtime (including a Server-switch
+  // replacement) serves from it.
+  const hostRpc = new HostRpcRegistry()
   let runtime: HostPluginRuntime | undefined
   let clientRuntime: ClientModeRuntime | undefined
   let hostServiceProvided = false
@@ -409,6 +414,7 @@ async function activate(
             { fileHostPath?(ref: MessageFileAttachment): string | undefined } | undefined
           return attachments?.fileHostPath?.(ref)
         },
+        hostRpc,
       )
 
       let nextClientRuntime: ClientModeRuntime | undefined
@@ -505,6 +511,7 @@ async function activate(
           pluginUpgrade,
           true,
           logStore,
+          hostRpc,
         )
     if (initialStorageError !== undefined) {
       controlRuntime?.setStartupFailure(initialStorageError, { storageAvailable: false })

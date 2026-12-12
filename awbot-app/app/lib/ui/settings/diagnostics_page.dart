@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../diagnostics/diagnostics_export.dart';
 import '../../diagnostics/diagnostics_publish.dart';
 import '../../diagnostics/automatic_diagnostics.dart';
 import '../../diagnostics/redact.dart';
@@ -28,6 +29,7 @@ import '../engine/engine_status.dart';
 import '../shell/page_frame.dart';
 import '../phone/phone_control_screen.dart';
 import '../theme/app_icons.dart';
+import '../theme/theme.dart';
 import 'settings_widgets.dart';
 import 'direct_engine_settings.dart';
 import '../common/brief_notice.dart';
@@ -150,6 +152,7 @@ class DiagnosticsPage extends ConsumerWidget {
               subtitle: l10n.diagnosticsForAiHint,
               onTap: publishForAi,
             ),
+            const EngineLogExportRows(),
           ],
         ),
         // The note belongs to the export card; the next group starts 24 below
@@ -308,9 +311,82 @@ class _AutomaticDiagnosticsSectionState extends ConsumerState<AutomaticDiagnosti
   }
 }
 
+/// The engine log as a plain-text file: share it, or keep a copy in Downloads.
+/// Rows of the export card; one action at a time, the other waits.
+class EngineLogExportRows extends ConsumerStatefulWidget {
+  const EngineLogExportRows({super.key});
+
+  @override
+  ConsumerState<EngineLogExportRows> createState() => _EngineLogExportRowsState();
+}
+
+class _EngineLogExportRowsState extends ConsumerState<EngineLogExportRows> {
+  bool? _busy; // null idle, false sharing, true saving
+
+  Widget? _ring(bool save) => _busy == save
+      ? SizedBox.square(
+          dimension: 18,
+          child: CircularProgressIndicator(
+            strokeWidth: 2,
+            strokeCap: StrokeCap.round,
+            color: DshColors.of(context).textTertiary,
+          ),
+        )
+      : null;
+
+  Future<void> _run(bool save) async {
+    if (_busy != null) return;
+    setState(() => _busy = save);
+    final empty = context.l10n.engineLogsEmpty;
+    final exporter = ref.read(engineLogExporterProvider);
+    try {
+      final notice = await () async {
+        if (save) {
+          final where = await exporter.saveToDownloads();
+          return where == null ? empty : diagnosticsSavedText(where);
+        }
+        return await exporter.share() ? null : empty;
+      }();
+      if (notice != null && mounted) showBriefNotice(context, notice);
+    } catch (error) {
+      debugPrint('Engine log export failed: $error');
+      if (mounted) showBriefNotice(context, diagnosticsErrorText(error));
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final idle = _busy == null;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 2,
+      children: [
+        ListPageRow(
+          icon: AppIcons.share,
+          title: l10n.engineLogsShare,
+          subtitle: l10n.engineLogsShareHint,
+          trailing: _ring(false),
+          chevron: _busy != false,
+          onTap: idle ? () => _run(false) : null,
+        ),
+        ListPageRow(
+          icon: AppIcons.download,
+          title: wordsForIos ? l10n.iosSaveToFiles : l10n.engineLogsSave,
+          subtitle: wordsForIos ? l10n.iosFilesFolderHint : l10n.engineLogsSaveHint,
+          trailing: _ring(true),
+          chevron: _busy != true,
+          onTap: idle ? () => _run(true) : null,
+        ),
+      ],
+    );
+  }
+}
+
 /// Only this visible, user-owned section can start a native consent request.
-class SystemImeDiagnosticsSection extends ConsumerStatefulWidget {
-  const SystemImeDiagnosticsSection({super.key});
+class SystemImeDiagnosticsSection extends ConsumerStatefulWidget {  const SystemImeDiagnosticsSection({super.key});
 
   @override
   ConsumerState<SystemImeDiagnosticsSection> createState() => _SystemImeDiagnosticsSectionState();

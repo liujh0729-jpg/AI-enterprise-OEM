@@ -17,6 +17,11 @@ import { httpRequest } from '../http/transport';
 
 /** 绑定码 alphabet：去掉 0/O/1/I，8 位用户可手抄。 */
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+/**
+ * 三方绑定推导 D2：手机代主机申请的绑定票据有效期。
+ * 比站内手输码（10 分钟）短——票据只经直连加密帧转一次就兑换，见方案 §6。
+ */
+const HOST_CLAIM_TICKET_TTL_SECONDS = 300;
 
 export class RemoteBindError extends Error {
   constructor(
@@ -87,10 +92,18 @@ export class RemoteBindService {
         '无法确定平台访问地址，请通过浏览器页面生成配对码',
       );
     }
+    return this.mintCode(user, kind, serverUrl, REMOTE_BIND_CODE_TTL_SECONDS);
+  }
+
+  /** 落一张一次性绑定码：库内只存 sha256，明文只在响应里出现一次。 */
+  private async mintCode(
+    user: CurrentUser,
+    kind: RemoteBindDeviceKind,
+    serverUrl: string,
+    ttlSeconds: number,
+  ): Promise<RemoteBindCodeView> {
     const code = makeCode();
-    const expiresAt = new Date(
-      Date.now() + REMOTE_BIND_CODE_TTL_SECONDS * 1000,
-    );
+    const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
     await this.prisma.remoteBindCode.create({
       data: {
         userId: user.userId,
@@ -102,6 +115,56 @@ export class RemoteBindService {
       },
     });
     return { code, expiresAt: expiresAt.toISOString(), serverUrl };
+  }
+
+  /**
+   * 三方绑定推导 D2：手机（已绑平台）替刚配好的主机申请一次性设备绑定票据。
+   * 码与站内「设备绑定」完全同一台机器（同一张 remote_bind_codes、同一套 XXXX-XXXX）：
+   * kind=DESKTOP 即 roles=['host','client']，桌面确认后照常走
+   * POST /api/v1/bind/claim → bind/resolve 兑换，兑换侧不改。
+   * 该表没有元数据列（consumed_by 在兑换时才回填），来源只落审计日志，不改表结构。
+   */
+  async createHostClaimTicket(
+    user: CurrentUser,
+    input: {
+      phoneHostId?: number;
+      hostPeerId?: string;
+      hostName?: string;
+      siteUrl?: string;
+    } = {},
+  ) {
+    const serverUrl =
+      normalizeSiteUrl(input.siteUrl) || (await resolveSiteUrl(this.prisma));
+    if (!serverUrl) {
+      throw new BusinessException(
+        ErrorCode.BAD_REQUEST,
+        '无法确定平台访问地址，请稍后重试',
+      );
+    }
+    const ticket = await this.mintCode(
+      user,
+      'DESKTOP',
+      serverUrl,
+      HOST_CLAIM_TICKET_TTL_SECONDS,
+    );
+    const detail =
+      `phone=${input.phoneHostId || 0}` +
+      ` peer=${input.hostPeerId || ''}` +
+      ` name=${input.hostName || ''}`;
+    await this.prisma.auditLog
+      .create({
+        data: {
+          userId: user.userId,
+          action: 'AWBOT_HOST_CLAIM_TICKET',
+          detail: detail.slice(0, 500),
+        },
+      })
+      .catch(() => undefined);
+    return {
+      bindCode: ticket.code,
+      expiresAt: ticket.expiresAt,
+      serverUrl: ticket.serverUrl,
+    };
   }
 
   /** 平台内部消费：校验账号/角色/origin，一次性标记后签发平台会话。 */

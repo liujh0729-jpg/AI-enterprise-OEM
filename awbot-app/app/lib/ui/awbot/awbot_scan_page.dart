@@ -9,11 +9,15 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../l10n/l10n.dart';
 import '../../awbot/awbot_state.dart';
+import '../remote/pairing_page.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 
-/// 扫平台码或 AWBotDSH 组合码：识别后直接完成平台配对，不需要登录。
+/// 手机唯一的配对入口：扫什么都从这里进。
+///
+/// AWBot 的码（平台码、AWBotDSH 组合码、直连码）直接在这里完成配对；其余文本
+/// 当作电脑（DSH Remote）的配对准入，交给电脑配对页从这里接着走。
 class AWBotScanPage extends ConsumerStatefulWidget {
   const AWBotScanPage({super.key});
 
@@ -56,11 +60,39 @@ class _AWBotScanPageState extends ConsumerState<AWBotScanPage> {
       _error = null;
     });
     await _controller.stop();
+    // 先认码的种类（只解析、不联网）：AWBot 的码在这里配对，其余文本按电脑的
+    // 远程配对准入交给统一配对页接着走，不再让用户回上一页另找入口。
+    if (!isAWBotPairingText(raw)) {
+      if (!mounted) return;
+      final paired = await Navigator.of(context).push<bool>(RemotePairingPage.route(initialCode: raw));
+      if (!mounted) return;
+      if (paired == true) {
+        Navigator.of(context).pop(true);
+        return;
+      }
+      // 没配上就回来了：继续扫。
+      setState(() {
+        _busy = false;
+        _reported = false;
+      });
+      await _controller.start();
+      return;
+    }
     try {
       await ref.read(awbotProvider.notifier).pairFromScan(raw);
       if (mounted) Navigator.of(context).pop(true);
     } on Object catch (error) {
       if (!mounted) return;
+      // 直连不可达（或直连失败）：同一个码里的中继文本还能配上，8 位码在电脑上输入。
+      final relayText = embeddedRelayText(raw);
+      if (relayText != null) {
+        final paired = await Navigator.of(context).push<bool>(RemotePairingPage.route(initialCode: relayText));
+        if (!mounted) return;
+        if (paired == true) {
+          Navigator.of(context).pop(true);
+          return;
+        }
+      }
       setState(() {
         _busy = false;
         _reported = false;

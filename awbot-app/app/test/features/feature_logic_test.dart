@@ -152,20 +152,17 @@ void main() {
           'cot-translation',
           'voice-input',
           'account',
-          'community',
-          'ds-bot',
-          'share-profile',
         ]),
       );
     });
 
-    test('only the web itself is web-only now', () {
+    test('no web-only entries remain', () {
       expect(
         [
           for (final i in items)
             if (i.webOnly) i.id,
         ],
-        ['web'],
+        isEmpty,
       );
     });
   });

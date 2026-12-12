@@ -831,6 +831,20 @@ export function registerAccountBusinessRoutes(
     );
   });
 
+  // 平台后台直接开通账号并配置多种身份（企业 / 服务商 / 代理商 / 成员 / 管理员）。
+  app.post('/enterprise/admin/account/users', async (c) => {
+    requireAdmin(userOf(c));
+    const body = (await c.req.json().catch(() => ({}))) as Record<
+      string,
+      unknown
+    >;
+    return json(
+      c,
+      await module.account.adminProvision(userOf(c), body),
+      '账号已开通',
+    );
+  });
+
   app.get('/enterprise/admin/account/users', async (c) => {
     requireAdmin(userOf(c));
     return json(
