@@ -112,14 +112,11 @@ L'application Android suit la même logique que le bureau — agent local, avec 
 
 ### Client mobile AWBot
 
-**Accueil** : nouvelle discussion, espace de travail, petit script, nouveau projet ou accès aux outils de création.
-<img src="docs/screenshots/awbot-mobile-home.jpg" width="240" alt="Accueil AWBot mobile">
+L'application mobile conserve le modèle local-first : depuis l'accueil, lancez une nouvelle discussion, ouvrez l'espace de travail, écrivez un petit script, créez un projet ou entrez dans les outils de création. Le recadrage, la rotation, le redimensionnement et la compression, la conversion de format, les filtres, la mosaïque, les cadres et le collage fonctionnent déjà ; le détourage IA, la photo d'identité, la suppression / extension / fond / génération / retouche de texte par IA, le texte→vidéo, l'image→vidéo et la découpe vidéo sont marqués « en attente » et s'ouvrent après connexion d'un canal de modèle.
 
-**Outils de création** : recadrage, rotation, redimensionnement et compression, conversion de format, filtres, mosaïque, cadres et collage disponibles.
-<img src="docs/screenshots/awbot-mobile-creative-tools.jpg" width="240" alt="Outils de création AWBot mobile">
-
-**Image et vidéo IA** : détourage, photo d'identité, suppression / extension / fond / génération / retouche de texte par IA, texte→vidéo, image→vidéo et découpe vidéo, marqués « en attente » jusqu'à la connexion d'un canal de modèle.
-<img src="docs/screenshots/awbot-mobile-ai-tools.jpg" width="240" alt="Image et vidéo IA AWBot mobile">
+<p align="center">
+<img src="docs/screenshots/awbot-mobile-home.jpg" width="240" alt="Accueil AWBot mobile"> <img src="docs/screenshots/awbot-mobile-creative-tools.jpg" width="240" alt="Outils de création AWBot mobile"> <img src="docs/screenshots/awbot-mobile-ai-tools.jpg" width="240" alt="Image et vidéo IA AWBot mobile">
+</p>
 
 ---
 

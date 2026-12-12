@@ -106,14 +106,11 @@ The Android app follows the same idea as the desktop client — a local agent wi
 
 ### AWBot mobile client
 
-**Home**: start a new chat, open the workspace, write a script, create a project, or jump into the creative tools.
-<img src="docs/screenshots/awbot-mobile-home.jpg" width="240" alt="AWBot mobile home">
+The mobile app keeps the local-first model: start a new chat, open the workspace, write a script, create a project, or jump into the creative tools from the home screen. Crop, rotate, resize/compress, format conversion, filters, mosaic, borders, and collage already work; AI cutout, ID photo, AI remove / expand / background / generate / text edit, text-to-video, image-to-video, and video trim are marked "pending" and open once a model channel is connected.
 
-**Creative tools**: crop, rotate, resize and compress, convert formats, filters, mosaic, borders, and collages are ready to use.
-<img src="docs/screenshots/awbot-mobile-creative-tools.jpg" width="240" alt="AWBot mobile creative tools">
-
-**AI image and video**: cutout, ID photo, AI remove / expand / background / generate / text edit, text-to-video, image-to-video, and video trim are marked "pending" until a model channel is connected.
-<img src="docs/screenshots/awbot-mobile-ai-tools.jpg" width="240" alt="AWBot mobile AI image and video">
+<p align="center">
+<img src="docs/screenshots/awbot-mobile-home.jpg" width="240" alt="AWBot mobile home"> <img src="docs/screenshots/awbot-mobile-creative-tools.jpg" width="240" alt="AWBot mobile creative tools"> <img src="docs/screenshots/awbot-mobile-ai-tools.jpg" width="240" alt="AWBot mobile AI image and video">
+</p>
 
 ---
 

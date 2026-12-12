@@ -108,14 +108,11 @@ La app de Android sigue la misma idea que el escritorio — agente local con int
 
 ### Cliente móvil AWBot
 
-**Inicio**: nueva conversación, ver el espacio de trabajo, escribir un script, crear un proyecto o abrir las herramientas creativas.
-<img src="docs/screenshots/awbot-mobile-home.jpg" width="240" alt="Inicio de AWBot móvil">
+La app móvil mantiene el modelo local-first: desde el inicio puedes abrir una nueva conversación, ver el espacio de trabajo, escribir un script, crear un proyecto o entrar en las herramientas creativas. Recorte, rotación, redimensionar y comprimir, conversión de formato, filtros, mosaico, bordes y collage ya funcionan; el recorte de sujeto con IA, la foto de carné, la eliminación / expansión / fondo / generación / edición de texto con IA, el texto a vídeo, la imagen a vídeo y el recorte de vídeo están marcados como «pendientes» y se habilitan al conectar un canal de modelo.
 
-**Herramientas creativas**: recorte, rotación, redimensionar y comprimir, conversión de formato, filtros, mosaico, bordes y collage disponibles.
-<img src="docs/screenshots/awbot-mobile-creative-tools.jpg" width="240" alt="Herramientas creativas de AWBot móvil">
-
-**Imagen y vídeo con IA**: recorte de sujeto, foto de carné, eliminación / expansión / fondo / generación / edición de texto con IA, texto a vídeo, imagen a vídeo y recorte de vídeo, marcados como «pendientes» hasta conectar un canal de modelo.
-<img src="docs/screenshots/awbot-mobile-ai-tools.jpg" width="240" alt="Imagen y vídeo con IA de AWBot móvil">
+<p align="center">
+<img src="docs/screenshots/awbot-mobile-home.jpg" width="240" alt="Inicio de AWBot móvil"> <img src="docs/screenshots/awbot-mobile-creative-tools.jpg" width="240" alt="Herramientas creativas de AWBot móvil"> <img src="docs/screenshots/awbot-mobile-ai-tools.jpg" width="240" alt="Imagen y vídeo con IA de AWBot móvil">
+</p>
 
 ---
 

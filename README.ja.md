@@ -108,14 +108,11 @@ Android 版もデスクトップ版と同じ思想——ローカル Agent で�
 
 ### AWBot モバイルクライアント
 
-**ホーム**：新規対話、ワークスペース表示、スクリプト作成、プロジェクト作成、創作ツールへの入口。
-<img src="docs/screenshots/awbot-mobile-home.jpg" width="240" alt="AWBot モバイルホーム">
+モバイル版も「ローカル優先」：ホームから新規対話、ワークスペース表示、スクリプト作成、プロジェクト作成、創作ツールへの移動ができます。創作ツールでは切り抜き、回転、サイズ変更・圧縮、形式変換、フィルター、モザイク、枠、コラージュが利用可能。切り抜き、証明写真、AI 消去 / 拡張 / 背景 / 生成 / 文字変更、テキスト→動画、画像→動画、動画トリミングは「接続待ち」で、モデルチャネル接続後に利用できます。
 
-**創作ツール**：切り抜き、回転、サイズ変更・圧縮、形式変換、フィルター、モザイク、枠、コラージュが利用可能。
-<img src="docs/screenshots/awbot-mobile-creative-tools.jpg" width="240" alt="AWBot モバイル創作ツール">
-
-**AI 画像・動画**：切り抜き、証明写真、AI 消去 / 拡張 / 背景 / 生成 / 文字変更、テキスト→動画、画像→動画、動画トリミングは「接続待ち」で、モデルチャネル接続後に利用可能。
-<img src="docs/screenshots/awbot-mobile-ai-tools.jpg" width="240" alt="AWBot モバイル AI 画像・動画">
+<p align="center">
+<img src="docs/screenshots/awbot-mobile-home.jpg" width="240" alt="AWBot モバイルホーム"> <img src="docs/screenshots/awbot-mobile-creative-tools.jpg" width="240" alt="AWBot モバイル創作ツール"> <img src="docs/screenshots/awbot-mobile-ai-tools.jpg" width="240" alt="AWBot モバイル AI 画像・動画">
+</p>
 
 ---
 

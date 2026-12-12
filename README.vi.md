@@ -106,14 +106,11 @@ App Android cùng tư tưởng với desktop — agent cục bộ, giao diện /
 
 ### Ứng dụng di động AWBot
 
-**Trang chủ**: cuộc trò chuyện mới, không gian làm việc, viết script, tạo dự án hoặc mở công cụ sáng tạo.
-<img src="docs/screenshots/awbot-mobile-home.jpg" width="240" alt="Trang chủ AWBot">
+Ứng dụng di động giữ mô hình ưu tiên cục bộ: từ trang chủ có thể tạo cuộc trò chuyện mới, mở không gian làm việc, viết script, tạo dự án hoặc vào công cụ sáng tạo. Cắt, xoay, đổi kích thước và nén, chuyển định dạng, bộ lọc, mosaic, viền và ghép ảnh đã dùng được; tách nền, ảnh thẻ, xoá / mở rộng / đổi nền / tạo ảnh / sửa chữ bằng AI, văn bản thành video, ảnh thành video và cắt video đang ghi «chờ kết nối», sẽ mở sau khi nối kênh mô hình.
 
-**Công cụ sáng tạo**: cắt, xoay, đổi kích thước và nén, chuyển định dạng, bộ lọc, mosaic, viền và ghép ảnh đã dùng được.
-<img src="docs/screenshots/awbot-mobile-creative-tools.jpg" width="240" alt="Công cụ sáng tạo AWBot">
-
-**AI ảnh và video**: tách nền, ảnh thẻ, xoá / mở rộng / đổi nền / tạo ảnh / sửa chữ bằng AI, văn bản thành video, ảnh thành video và cắt video, đang ghi «chờ kết nối» cho đến khi nối kênh mô hình.
-<img src="docs/screenshots/awbot-mobile-ai-tools.jpg" width="240" alt="AI ảnh và video AWBot">
+<p align="center">
+<img src="docs/screenshots/awbot-mobile-home.jpg" width="240" alt="Trang chủ AWBot"> <img src="docs/screenshots/awbot-mobile-creative-tools.jpg" width="240" alt="Công cụ sáng tạo AWBot"> <img src="docs/screenshots/awbot-mobile-ai-tools.jpg" width="240" alt="AI ảnh và video AWBot">
+</p>
 
 ---
 

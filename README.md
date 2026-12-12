@@ -172,14 +172,11 @@ AWBot 安卓端与桌面端同一思路——本机 Agent、界面模型数据�
 
 ### AWBot 手机客户端
 
-**首页**：新建对话、查看工作区、写个小脚本、新建项目或进入创作工具。
-<img src="docs/screenshots/awbot-mobile-home.jpg" width="240" alt="AWBot 手机端首页">
+手机端沿用「本机优先」：首页可直接新建对话、查看工作区、写个小脚本、新建项目或进入创作工具；创作工具里的裁剪、旋转、改尺寸压缩、格式转换、滤镜、马赛克、边框与拼图已可直接使用；智能抠图、证件照、AI 消除 / 扩图 / 背景 / 生图 / 改文字与文字生视频、图片生视频、视频裁剪标注「待接通」，接入模型渠道后开放。
 
-**创作工具**：裁剪、旋转翻转、改尺寸压缩、格式转换、滤镜、马赛克、边框与拼图均可直接使用。
-<img src="docs/screenshots/awbot-mobile-creative-tools.jpg" width="240" alt="AWBot 手机端创作工具">
-
-**AI 图片与视频**：智能抠图、证件照、AI 消除 / 扩图 / 背景 / 生图 / 改文字与文字生视频、图片生视频、视频裁剪，标注「待接通」，接入模型渠道后开放。
-<img src="docs/screenshots/awbot-mobile-ai-tools.jpg" width="240" alt="AWBot 手机端 AI 图片与视频">
+<p align="center">
+<img src="docs/screenshots/awbot-mobile-home.jpg" width="240" alt="AWBot 手机端首页"> <img src="docs/screenshots/awbot-mobile-creative-tools.jpg" width="240" alt="AWBot 手机端创作工具"> <img src="docs/screenshots/awbot-mobile-ai-tools.jpg" width="240" alt="AWBot 手机端 AI 图片与视频">
+</p>
 
 ---
 
