@@ -1,7 +1,7 @@
 {
   "name": "@aipdd/dsh-awbotdsh-api-link",
   "description": "AWBotDSH 平台接入：配对与远程连接码、模型渠道同步、AIPDD 多模态、API 广场新媒体接口、MCP 网关",
-  "version": "0.2.2",
+  "version": "1.8.3",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -19,8 +19,8 @@
   "dsh": {
     "id": "awbotdsh-api-link",
     "name": "API 与平台连接",
-    "version": "0.2.2",
-    "permissions": "登录并配对 AWBot 平台（密码只用一次，会话与主机令牌存本机 0600 文件 ~/.dsh/awbotdsh-link/link.json）；读写本机凭据库中的 AIPDD_API_KEY / AWBOTDSH_PLATFORM_KEY / AWBOTDSH_API_PLAZA_KEY，只回显掩码；把平台「模型设置」渠道注册为 DSH 模型供应商（设置命名空间 llm-pi-ai，Key 只进凭据库）；向平台站点或 app.aipdd.work 发起查询与多模态请求（出站地址只来自配对档案、平台下发配置与环境变量，不接受调用方传入 URL）；在本地 Web 端口提供 /mcp 端点把 DSH 工具暴露给外部 MCP 客户端；在 $DSH_HOME 下保存配对档案、广场状态缓存与调用计量（不含返回正文与凭据）。",
+    "version": "0.2.5",
+    "permissions": "登录并配对 AWBot 平台（密码只用一次，会话与主机令牌存本机 0600 文件 ~/.dsh/awbotdsh-link/link.json）；读写本机凭据库中的 AIPDD_API_KEY / AWBOTDSH_PLATFORM_KEY / AWBOTDSH_API_PLAZA_KEY，界面只回显掩码（AIPDD Key 明文只经已加密的已配对手机连接下发）；把平台「模型设置」渠道注册为 DSH 模型供应商（设置命名空间 llm-pi-ai，Key 只进凭据库）；向平台站点或 app.aipdd.work 发起查询与多模态请求（出站地址只来自配对档案、平台下发配置与环境变量，不接受调用方传入 URL）；在本地 Web 端口提供 /mcp 端点把 DSH 工具暴露给外部 MCP 客户端；在 $DSH_HOME 下保存配对档案、广场状态缓存与调用计量（不含返回正文与凭据）。",
     "client": {
       "inject": [
         "@deepseek-ai/dsh-client-locale",
@@ -61,36 +61,42 @@
     "@deepseek-ai/dsh-tools": "workspace:*"
   },
   "dependencies": {
+    "@aipdd/aipdd-ds-harness-remote": "workspace:~",
+    "@dsh-remote/webrtc": "workspace:*",
     "@deepseek-ai/dsh-credentials": "workspace:*",
+    "@deepseek-ai/dsh-mcp-server": "workspace:*",
     "@deepseek-ai/dsh-p2p-core": "workspace:*",
     "@deepseek-ai/schemastery": "^3.18.5",
-    "@deepseek-ai/dsh-mcp-server": "workspace:*",
-    "qrcode": "^1.5.4",
-    "zod": "4.6.6",
-    "ws": "^8.21.3",
-    "@xterm/headless": "6.0.0",
     "@xterm/addon-serialize": "0.14.0",
+    "@xterm/headless": "6.0.0",
+    "qrcode": "^1.5.4",
+    "werift": "0.26.0",
+    "ws": "^8.21.3",
     "yaml": "^2.8.1",
-    "@aipdd/aipdd-ds-harness-remote": "workspace:~"
+    "zod": "4.6.6"
   },
   "devDependencies": {
-    "@deepseek-ai/dsh-client-locale": "workspace:*",
     "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-client-locale": "workspace:*",
+    "@deepseek-ai/dsh-client-connection": "workspace:*",
+    "@deepseek-ai/dsh-client-ui-primitives": "workspace:*",
     "@deepseek-ai/dsh-client-ui-renderer": "workspace:*",
     "@deepseek-ai/dsh-client-ui-settings": "workspace:*",
     "@deepseek-ai/dsh-client-ui-settings-account": "workspace:*",
     "@deepseek-ai/dsh-client-ui-sidebar": "workspace:*",
     "@deepseek-ai/dsh-client-ui-slots": "workspace:*",
-    "@deepseek-ai/dsh-host-webserver": "workspace:*",
-    "@deepseek-ai/dsh-tools": "workspace:*",
-    "react": "^19.3.1",
-    "@deepseek-ai/dsh-client-ui-primitives": "workspace:*",
     "@deepseek-ai/dsh-credentials": "workspace:*",
-    "@deepseek-ai/dsh-skill": "workspace:*",
-    "@types/node": "^24.0.0",
+    "@deepseek-ai/dsh-host-webserver": "workspace:*",
+    "@deepseek-ai/dsh-mcp-server": "workspace:*",
     "@deepseek-ai/dsh-settings": "workspace:*",
+    "@deepseek-ai/dsh-skill": "workspace:*",
+    "@deepseek-ai/dsh-tools": "workspace:*",
     "@deepseek-ai/dsh-util-values": "workspace:*",
-    "@deepseek-ai/dsh-mcp-server": "workspace:*"
+    "@types/node": "^24.0.0",
+    "@types/qrcode": "^1.5.6",
+    "react": "^19.3.1",
+    "clsx": "^2.1.1",
+    "@deepseek-ai/dsh-client-ui-workspace": "workspace:*"
   },
   "files": [
     "cordis.patch.yml",

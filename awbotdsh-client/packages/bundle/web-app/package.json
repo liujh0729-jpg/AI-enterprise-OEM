@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-web-app",
   "description": "The dsh browser-surface bundle: the web patch layer over dsh-base plus the runtime glue plugin (frontend dist serving, bash runtime variables, URL line)",
-  "version": "1.8.2",
+  "version": "1.8.3",
   "publishConfig": {
     "access": "public"
   },
@@ -58,16 +58,13 @@
     }
   },
   "dependencies": {
-"@aipdd/dsh-awbotdsh-browser": "workspace:*",
-"@aipdd/dsh-awbotdsh-media": "workspace:*",
-"@aipdd/dsh-awbotdsh-insight": "workspace:*",
-"@aipdd/dsh-awbotdsh-market": "workspace:*",
-"@aipdd/dsh-awbotdsh-supply": "workspace:*",
-"@aipdd/dsh-awbotdsh-marketing": "workspace:*",
-"@aipdd/dsh-awbotdsh-small-world": "workspace:*",
-"@aipdd/dsh-awbotdsh-vectcut": "workspace:*",
-"@aipdd/aipdd-ds-harness-remote": "workspace:*",
-"@aipdd/dsh-awbotdsh-api-link": "workspace:*",
+    "@aipdd/dsh-awbotdsh-browser": "workspace:*",
+    "@aipdd/dsh-awbotdsh-media": "workspace:*",
+    "@aipdd/dsh-awbotdsh-intelligent-work": "workspace:*",
+    "@aipdd/dsh-awbotdsh-market": "workspace:*",
+    "@aipdd/dsh-awbotdsh-small-world": "workspace:*",
+    "@aipdd/aipdd-ds-harness-remote": "workspace:*",
+    "@aipdd/dsh-awbotdsh-api-link": "workspace:*",
     "@deepseek-ai/dsh-host-authentication-token": "workspace:*",
     "@deepseek-ai/dsh-agent-instructions": "workspace:*",
     "@deepseek-ai/dsh-agent-preset": "workspace:*",

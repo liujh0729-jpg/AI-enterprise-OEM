@@ -1,7 +1,7 @@
 {
   "name": "@dsh-remote/webrtc",
   "description": "DSH Remote WebRTC 传输、择优与租约（ds-harness-remote fork 镜像）",
-  "version": "0.5.21",
+  "version": "1.8.3",
   "private": true,
   "type": "module",
   "main": "lib/index.js",
