@@ -151,6 +151,14 @@ a:hover { text-decoration: underline; }
 
 .panel { border: 1px solid var(--in-border-soft); background: var(--in-panel); border-radius: 18px; padding: 18px; }
 .panel + .panel { margin-top: 14px; }
+/* 资产分析各页签：输入、操作与结果统一 14px 节奏；结果区不再套第二层卡片。 */
+.asset-tab > div { display: flex; flex-direction: column; gap: 14px; }
+.asset-tab .toolbar { margin: 0; }
+.asset-tab .row { align-items: flex-start; }
+.asset-tab .row .field { flex: 1 1 160px; min-width: 160px; }
+.asset-result { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--in-border-soft); padding-top: 12px; }
+.asset-result .toolbar { margin: 0; }
+.asset-result h3 { margin: 0; }
 .panel h3 { margin: 0 0 12px; font-size: 15px; }
 .toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
 .toolbar .spacer { flex: 1; }

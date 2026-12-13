@@ -133,13 +133,13 @@ export const PROVENANCE_SOURCE_LABELS: Record<ProvenanceSourceType, string> = {
 export const ERROR_CODES = {
   P2P_NO_LICENSE: {
     code: 'P2P_NO_LICENSE',
-    zh: '尚未履行分片存储与运营义务，无法使用大数据工具。请在「大数据」页签完成入网：注册成员身份、下载并持有分片、保持做种在线与心跳。',
-    en: 'Big-data tools require local shard storage and seeding operation. Join the network in the Big Data tab: register, hold verified shards, keep the seed listener and heartbeat alive.',
+    zh: '尚未履行分片存储与运营义务，无法使用大数据工具。请在「应用基础设置 → P2P 设置」完成入网：注册成员身份、下载并持有分片、保持做种在线与心跳。',
+    en: 'Big-data tools require local shard storage and seeding operation. Join the network in App basic settings → P2P settings: register, hold verified shards, keep the seed listener and heartbeat alive.',
   },
   P2P_TOKEN_EXPIRED: {
     code: 'P2P_TOKEN_EXPIRED',
-    zh: '成员令牌已过期，等待下一次心跳自动续发；可在「大数据」页签点击「立即同步」。',
-    en: 'Member token expired. The next heartbeat renews it, or trigger "Sync now" in the Big Data tab.',
+    zh: '成员令牌已过期，等待下一次心跳自动续发；可在「应用基础设置 → P2P 设置」点击「立即同步」。',
+    en: 'Member token expired. The next heartbeat renews it, or trigger "Sync now" in App basic settings → P2P settings.',
   },
   P2P_REVOKED: {
     code: 'P2P_REVOKED',

@@ -72,6 +72,9 @@ function ageOk(fetchedAt: string, ttlMs: number, now = Date.now()): boolean {
 export class RegistryCache {
   private registry: RegistrySnapshot = EMPTY_REGISTRY
   private manifests = new Map<string, ManifestSnapshot>()
+  /** 首次信任自动固定的发布者公钥；配置里的公钥优先，二者合并参与验签。 */
+  private readonly pinned = new Set<string>()
+  private readonly pendingPins = new Set<string>()
 
   constructor(
     private readonly dht: DhtNode,
@@ -83,6 +86,8 @@ export class RegistryCache {
     private readonly originBase: () => string = () => '',
     /** 随机源：母机兜底按概率触发，测试可固定为必定命中。 */
     private readonly random: () => number = Math.random,
+    /** 首次收到签名目录时自动固定发布者公钥（TOFU），由宿主持久化。 */
+    private readonly onPin?: (keys: string[]) => Promise<void> | void,
   ) {}
 
   /**
@@ -141,15 +146,26 @@ export class RegistryCache {
   private publishers(): string[] {
     const value: unknown = this.pubkeys()
     const list = Array.isArray(value) ? value : typeof value === 'string' ? [value] : []
-    return [...new Set(list.filter((item): item is string => typeof item === 'string' && !!item))]
+    return [...new Set([...list, ...this.pinned].filter((item): item is string => typeof item === 'string' && !!item))]
+  }
+
+  private verifyWith(publicKey: string, message: string, signature: string): boolean {
+    const raw = Buffer.from(publicKey, 'base64')
+    return raw.length === 32 && verifyEd25519(message, signature, raw)
   }
 
   /** 用信任公钥验证数据发布者对正文的 Ed25519 签名。 */
   private signedByPublisher(message: string, signature: string): boolean {
-    return this.publishers().some((publicKey) => {
-      const raw = Buffer.from(publicKey, 'base64')
-      return raw.length === 32 && verifyEd25519(message, signature, raw)
-    })
+    return this.publishers().some(publicKey => this.verifyWith(publicKey, message, signature))
+  }
+
+  /** 把首次信任的发布者公钥交给宿主持久化，供后续清单/目录验签。 */
+  private async commitPins(): Promise<void> {
+    if (!this.pendingPins.size) return
+    const keys = [...this.pendingPins]
+    this.pendingPins.clear()
+    for (const key of keys) this.pinned.add(key)
+    await this.onPin?.(keys)
   }
 
   /** 数据正文的发布者验签：目录正文必须由信任的数据母机公钥签出，未签名的一律拒收。 */
@@ -166,7 +182,15 @@ export class RegistryCache {
         for (const [key, value] of Object.entries(record.payload)) {
           if (key !== 'signature' && key !== 'key_id' && key !== 'publisher_signature' && key !== 'publisher_key_id') body[key] = value
         }
-        if (!this.signedByPublisher(canonicalJson(body), signed)) continue
+        const canonical = canonicalJson(body)
+        if (!this.signedByPublisher(canonical, signed)) {
+          // 未显式配置信任公钥时按首次信任（TOFU）固定目录自带的发布者公钥；
+          // 配置过公钥则只认配置，避免被未知发布者顶替。
+          const configured = Array.isArray(this.pubkeys()) ? this.pubkeys() as string[] : [this.pubkeys() as string]
+          const embedded = typeof record.payload.publisher_key_id === 'string' ? record.payload.publisher_key_id.trim() : ''
+          if (configured.filter(Boolean).length > 0 || !embedded || !this.verifyWith(embedded, canonical, signed)) continue
+          this.pendingPins.add(embedded)
+        }
       } else if (!this.publishers().includes(record.publicKey ?? '')) {
         // 旧格式无正文签名：只接受由信任节点本身存储的记录（信任委托）
         continue
@@ -207,6 +231,7 @@ export class RegistryCache {
     const records = await this.dht.fetchAll(recordKeyOf('registry', 'all'))
     const at = new Date(this.clock()).toISOString()
     let snapshots = this.verifiedRegistries(records, at)
+    await this.commitPins()
     if (!snapshots.length && this.random() < BIGDATA_DEFAULTS.originSyncProbability) snapshots = await this.originRegistries(at)
     if (!snapshots.length) {
       // DHT 暂无可信目录记录：保留既有缓存，仅刷新时间戳，等待下一次同步

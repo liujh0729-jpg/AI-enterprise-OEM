@@ -17,7 +17,7 @@ function toolFailure(error: unknown): JsonValue {
   if (isP2PError(error)) {
     return jsonValue({ ok: false, error_code: error.code, error_message: error.message, guidance: error.guidance('zh'), guidance_en: error.guidance('en') })
   }
-  return jsonValue({ ok: false, error_code: 'BIGDATA_ERROR', error_message: failureMessage(error), guidance: '请查看「智慧分析 · 大数据」页签的状态与日志后重试。' })
+  return jsonValue({ ok: false, error_code: 'BIGDATA_ERROR', error_message: failureMessage(error), guidance: '请到「应用基础设置 → P2P 设置」查看状态并同步后重试。' })
 }
 
 const output = {

@@ -14,7 +14,8 @@ import { ShardStore } from '../src/bigdata/shard-store.ts'
 import { defaultBigdataSettings, type BigdataSettings } from '../src/bigdata/settings.ts'
 import { registerBigdataRoutes } from '../src/bigdata/routes.ts'
 import { LicenseGate } from '../src/bigdata/license.ts'
-import { makeDht, seedRecord } from './helpers/dht-harness.host.ts'
+import { makeDht, makeIdentity, seedRecord } from './helpers/dht-harness.host.ts'
+import { canonicalJson } from '../src/p2p/crypto.ts'
 
 let home = ''
 let state: BigdataState
@@ -208,5 +209,25 @@ describe('misc file coverage helpers', () => {
     const cache = new RegistryCache(makeDht(), () => '', { registry: join(home, 'r.json'), manifests: join(home, 'm.json') })
     expect((await cache.load()).datasets).toHaveLength(1)
     expect(await readFile(join(home, 'r.json'), 'utf8')).toContain('x')
+  })
+})
+
+describe('自动信任（TOFU）', () => {
+  it('未配置发布者公钥时按目录自带公钥首次信任并持久化', async () => {
+    const publisher = makeIdentity()
+    const body = { registry_version: 3, datasets: { kol: { label: 'kol' } }, removed: [] }
+    const signature = publisher.sign(canonicalJson(body))
+    const dht = makeDht()
+    seedRecord(dht, 'registry', 'all', 3, { ...body, publisher_signature: signature, publisher_key_id: publisher.publicKeyBase64 })
+    const pinned: string[] = []
+    const cache = new RegistryCache(
+      dht, () => '',
+      { registry: join(home, 'r.json'), manifests: join(home, 'm.json') },
+      () => Date.now(), () => '', Math.random,
+      keys => { pinned.push(...keys) },
+    )
+    const snapshot = await cache.refresh(true)
+    expect(snapshot.datasets.map(dataset => dataset.dataset)).toEqual(['kol'])
+    expect(pinned).toEqual([publisher.publicKeyBase64])
   })
 })

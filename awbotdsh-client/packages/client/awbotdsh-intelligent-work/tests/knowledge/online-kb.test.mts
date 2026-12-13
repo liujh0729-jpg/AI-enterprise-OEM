@@ -82,3 +82,35 @@ test('线上知识库：设备绑定、开关、空间与检索问答', async ()
     await rm(home, { recursive: true, force: true })
   }
 })
+
+test('同步知识库：平台提炼失败时指明是平台 AI 模型问题', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'awbotdsh-kb-sync-'))
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  const server = createServer((req, res) => {
+    const url = new URL(req.url, 'http://local')
+    const send = (status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)) }
+    if (req.headers.authorization !== 'Bearer user-token') return send(401, {})
+    if (url.pathname === '/api/backend/enterprise/kb/spaces') return send(200, { code: 0, message: '', data: [{ id: 7, name: '空间' }] })
+    if (url.pathname === '/api/backend/enterprise/kb/consolidate') return send(500, { code: 50001, message: '模型未正常完成：error' })
+    send(404, {})
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${server.address().port}`
+  try {
+    await bind(base)
+    const kb = new OnlineKb(home)
+    await kb.init()
+    await assert.rejects(
+      () => kb.sync(),
+      (error: Error) => /平台记忆提炼失败/.test(error.message)
+        && /AI 模型配置/.test(error.message)
+        && /模型未正常完成：error/.test(error.message),
+    )
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+    server.close()
+    await rm(home, { recursive: true, force: true })
+  }
+})

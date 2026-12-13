@@ -6,6 +6,7 @@
  * @module @aipdd/dsh-awbotdsh-intelligent-work/mail-engine
  */
 
+import { describeMailError } from './mail-errors.ts'
 import {
   receiveImap, receivePop3, sendViaSmtp,
   type ImapClientLike, type MessageParser, type ParsedMessage, type PopLines, type ReceivedMail, type SmtpTransportLike,
@@ -191,19 +192,26 @@ export class MailEngine {
 
   private async probeIncoming(account: MailAccount): Promise<EndpointProbe> {
     if (account.imapHost === null) return { ok: false, message: '未配置收信服务器' }
-    try {
-      if (account.protocol === 'POP3') {
+    if (account.protocol === 'POP3') {
+      try {
         const lines = await this.deps.channels.pop3(account)
         const greeting = await lines.read()
         lines.end()
         return greeting !== null && greeting.startsWith('+OK') ? { ok: true, message: '收信连接正常' } : { ok: false, message: 'POP3 服务未就绪' }
+      } catch (error) {
+        return { ok: false, message: describeMailError(error, account).message }
       }
-      const client = await this.deps.channels.imap(account, await this.deps.channels.secret(account, 'incoming'))
+    }
+    let client: ImapClientLike | undefined
+    try {
+      client = await this.deps.channels.imap(account, await this.deps.channels.secret(account, 'incoming'))
       await client.mailboxOpen({ path: 'INBOX', readOnly: true })
-      await client.logout()
       return { ok: true, message: '收信连接正常' }
     } catch (error) {
-      return { ok: false, message: reason(error) }
+      return { ok: false, message: describeMailError(error, account).message }
+    } finally {
+      // 登录失败后连接可能还半开着，统一登出，避免探测一次泄漏一条 IMAP 会话。
+      if (client !== undefined) await client.logout().catch(() => undefined)
     }
   }
 
@@ -214,7 +222,7 @@ export class MailEngine {
       await transport.verify()
       return { ok: true, message: '发信连接正常' }
     } catch (error) {
-      return { ok: false, message: reason(error) }
+      return { ok: false, message: describeMailError(error, account).message }
     }
   }
 
@@ -236,9 +244,17 @@ export class MailEngine {
     const seen = new Set(store.state.records.filter(row => row.accountId === id).map(row => row.key))
     const secret = await this.deps.channels.secret(account, 'incoming')
     const options = { unreadOnly: automation.unreadOnly, limit: FETCH_LIMIT, seen, autoRead: automation.autoRead }
-    const mails = account.protocol === 'POP3'
-      ? await receivePop3(await this.deps.channels.pop3(account), this.deps.parse, account, { ...options, secret })
-      : await receiveImap(await this.deps.channels.imap(account, secret), this.deps.parse, account, options)
+    let mails: ReceivedMail[]
+    try {
+      mails = account.protocol === 'POP3'
+        ? await receivePop3(await this.deps.channels.pop3(account), this.deps.parse, account, { ...options, secret })
+        : await receiveImap(await this.deps.channels.imap(account, secret), this.deps.parse, account, options)
+    } catch (error) {
+      // 收信失败要落在账号状态上，让面板显示可操作的中文原因，而不是上游英文原文。
+      const failure = describeMailError(error, account)
+      store.recordOutcome(id, failure)
+      throw new Error(failure.message)
+    }
     const persona = await this.persona(id)
     const action = automation.actions.join('+')
     let drafted = 0
@@ -285,7 +301,11 @@ export class MailEngine {
     const account = this.account(draft.accountId)
     const secret = await this.deps.channels.secret(account, 'outgoing')
     const transport = await this.deps.channels.smtp(account, secret)
-    await sendViaSmtp(transport, account, { toAddress: draft.toAddress, subject: draft.subject, body: draft.body }, secret)
+    try {
+      await sendViaSmtp(transport, account, { toAddress: draft.toAddress, subject: draft.subject, body: draft.body }, secret)
+    } catch (error) {
+      throw new Error(describeMailError(error, account).message)
+    }
     store.markDraftSent(id)
     return { sent: true }
   }

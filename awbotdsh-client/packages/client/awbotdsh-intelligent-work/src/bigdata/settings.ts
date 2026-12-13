@@ -160,6 +160,19 @@ function urlOf(value: unknown, fallback: string): string {
   return raw.replace(/\/+$/, '')
 }
 
+/** 旧版把平台对外域名误存成母机地址；母机是网络节点，不接受域名，按未配置处理。 */
+const LEGACY_ORIGIN_HOSTS = new Set(['api.aiworkin.com', 'www.aiworkin.com', 'api.aipdd.work', 'www.aipdd.work'])
+
+function originOf(value: unknown, fallback: string): string {
+  const url = urlOf(value, fallback)
+  if (!url) return ''
+  try {
+    return LEGACY_ORIGIN_HOSTS.has(new URL(url).hostname.toLowerCase()) ? '' : url
+  } catch {
+    return ''
+  }
+}
+
 /** Bootstrap 种子：接受逗号/空白分隔的 http(s) 地址，去重限长；空或全非法时回落默认。 */
 function bootstrapOf(value: unknown, fallback: string[]): string[] {
   const items = Array.isArray(value)
@@ -199,7 +212,7 @@ export function normalizeBigdataSettings(
     input[key] === undefined ? cast(base[key], base[key]) : cast(input[key], base[key])
   return {
     enabled: pick('enabled', value => value === true),
-    originBase: pick('originBase', value => urlOf(value, DEFAULT_ORIGIN_BASE)),
+    originBase: pick('originBase', value => originOf(value, DEFAULT_ORIGIN_BASE)),
     originPubkey: pick('originPubkey', value => pubkeyOf(value)),
     originPubkeys: pick('originPubkeys', (value) => {
       const items = Array.isArray(value) ? value : typeof value === 'string' ? value.split(/[\s,]+/) : []

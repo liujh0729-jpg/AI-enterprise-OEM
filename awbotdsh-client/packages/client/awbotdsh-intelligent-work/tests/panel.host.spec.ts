@@ -55,9 +55,9 @@ describe('insight panel', () => {
     await flush()
 
     expect(document.body.textContent).toContain('智慧分析')
-    expect(toolTitles()).toEqual(['热点分析', '趋势分析', '电商情报', 'AI-FDE 实施分析', '企业咨询诊断', '潜客数据挖掘', '资产研究分析', '组合与策略分析', '信贷组合分析', '信用建模与结构化融资', '链上资产（RWA）', '大数据'])
-    // 首页卡片按分区标题分组：内容洞察 / 企业智能 / 资产与金融 / 数据底座。
-    expect([...document.querySelectorAll<HTMLElement>('.card-group .group-title')].map(node => node.textContent)).toEqual(['内容洞察', '企业智能', '资产与金融', '数据底座'])
+    expect(toolTitles()).toEqual(['热点分析', '趋势分析', '电商情报', 'AI-FDE 实施分析', '企业咨询诊断', '潜客数据挖掘', '资产研究分析', '组合与策略分析', '信贷组合分析', '信用建模与结构化融资', '链上资产（RWA）'])
+    // 首页卡片按分区标题分组：内容洞察 / 企业智能 / 资产与金融；大数据卡已迁到应用基础设置的 P2P 设置。
+    expect([...document.querySelectorAll<HTMLElement>('.card-group .group-title')].map(node => node.textContent)).toEqual(['内容洞察', '企业智能', '资产与金融'])
     // 分组标题已承担结构，不再额外渲染「工具」小标题。
     expect([...document.querySelectorAll('.section-title')].some(node => node.textContent === '工具')).toBe(false)
 
@@ -69,7 +69,7 @@ describe('insight panel', () => {
     if (!back) throw new Error('back button missing')
     back.click()
     await flush()
-    expect(toolTitles()).toEqual(['热点分析', '趋势分析', '电商情报', 'AI-FDE 实施分析', '企业咨询诊断', '潜客数据挖掘', '资产研究分析', '组合与策略分析', '信贷组合分析', '信用建模与结构化融资', '链上资产（RWA）', '大数据'])
+    expect(toolTitles()).toEqual(['热点分析', '趋势分析', '电商情报', 'AI-FDE 实施分析', '企业咨询诊断', '潜客数据挖掘', '资产研究分析', '组合与策略分析', '信贷组合分析', '信用建模与结构化融资', '链上资产（RWA）'])
 
   })
 
@@ -144,7 +144,7 @@ describe('insight panel', () => {
     openTool('潜客数据挖掘')
     await flush()
     expect(document.body.textContent).toContain('潜客数据挖掘（共享大数据）')
-    expect(document.body.textContent).toContain('共享大数据模块未启用')
+    expect(document.body.textContent).toContain('P2P 数据底座未启用')
     const poolTab = [...document.querySelectorAll<HTMLElement>('button.tab')].find(node => node.textContent === '潜客池')
     if (!poolTab) throw new Error('prospect pool tab missing')
     poolTab.click()
@@ -344,7 +344,7 @@ describe('insight panel', () => {
     expect(document.body.textContent).toContain('目录')
     const navItems = [...document.querySelectorAll('.settings-nav-item')].map(node => node.textContent)
     expect(navItems[0]).toBe('通用')
-    expect(navItems).toEqual(expect.arrayContaining(['热点分析', '趋势分析', '电商情报', 'AI-FDE 实施分析', '大数据']))
+    expect(navItems).toEqual(expect.arrayContaining(['热点分析', '趋势分析', '电商情报', 'AI-FDE 实施分析']))
     const hotspotNav = [...document.querySelectorAll<HTMLElement>('.settings-nav-item')].find(node => node.textContent === '热点分析')
     if (!hotspotNav) throw new Error('hotspot settings nav missing')
     hotspotNav.click()

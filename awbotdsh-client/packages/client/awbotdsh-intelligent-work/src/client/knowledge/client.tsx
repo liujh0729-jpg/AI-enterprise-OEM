@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useSyncExternalStore, useState } from 'r
 import type { Context } from '@deepseek-ai/cordis'
 import { de, en, es, fr, ja, pt, ru, zh, type KnowledgeKey } from './locales.js'
 import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
-import { applyPersonaClient } from './persona-client.js'
 
 type Translate = (key: KnowledgeKey) => string
 interface CommandNotice {
@@ -264,5 +263,4 @@ export function apply(ctx: Context): void {
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: 'awbotdsh-kb', order: 45, label: () => ctx.locale.bind('awbotdshKnowledge')('panel') }, Icon))
   ctx.slots.inject('shell.overlay', () => ctx.slots.register({ name: 'shell.overlay', id: 'kb-quick', order: 65, locale: 'awbotdshKnowledge' }, Quick))
   ctx.slots.inject('settings.app.general', () => ctx.slots.register({ name: 'settings.app.general', id: 'awbotdsh-knowledge', order: 4, label: () => ctx.locale.bind('awbotdshKnowledge')('panel'), locale: 'awbotdshKnowledge' }, OnlineSettings))
-  applyPersonaClient(ctx)
 }

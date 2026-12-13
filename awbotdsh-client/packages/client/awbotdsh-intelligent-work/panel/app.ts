@@ -17,7 +17,7 @@
     view: IS_DAILY ? 'tool' : 'home',
     tool: IS_DAILY ? 'daily' : '',
     scope: 'hotspot',
-    tab: { hotspot: 'board', trend: 'board', bigdata: 'overview', intel: 'feed', prospect: 'mine' },
+    tab: { hotspot: 'board', trend: 'board', intel: 'feed', prospect: 'mine' },
     days: { hotspot: 7, trend: 30 },
     settingsSection: 'general',
     state: null,
@@ -31,7 +31,6 @@
     dailyAccount: null,
     dailySection: 'tender',
     dailySettings: false,
-    bdDatasets: null,
     analyses: { fde: null, consulting: null },
     corpusStatus: null,
     intelStatus: null,
@@ -87,12 +86,6 @@
       ['runs', 'tab.runs'],
       ['items', 'tab.items'],
       ['report', 'tab.report']
-    ],
-    bigdata: [
-      ['overview', 'tab.bdOverview'],
-      ['datasets', 'tab.bdDatasets'],
-      ['shards', 'tab.bdShards'],
-      ['network', 'tab.bdNetwork']
     ],
     intel: [
       ['feed', 'tab.intelFeed'],
@@ -689,323 +682,6 @@
     }).catch(reportError)
   }
 
-  /* ------------------------------------------------------ 大数据（P2P 分片） */
-
-  function bdFormatBytes (value) {
-    var bytes = Number(value) || 0
-    if (bytes >= 1024 * 1024 * 1024) return (bytes / 1024 / 1024 / 1024).toFixed(1) + ' GB'
-    if (bytes >= 1024 * 1024) return (bytes / 1024 / 1024).toFixed(1) + ' MB'
-    if (bytes >= 1024) return (bytes / 1024).toFixed(0) + ' KB'
-    return bytes + ' B'
-  }
-
-  function bdFactLabel (key) {
-    return t('bigdata.fact.' + key)
-  }
-
-  function bdAction (action: any, body?: any) {
-    if (S.busy) return
-    S.busy = true
-    S.error = ''
-    render()
-    // 这些动作都是写入：必须 POST；不带 body 时 api() 会退化成 GET，路由只认 POST。
-    api('bigdata/' + action, body || {}).then(function () {
-      S.busy = false
-      S.bdDatasets = null
-      render()
-      return loadState(true)
-    }).catch(function (error) {
-      S.busy = false
-      S.error = t('error.load', { message: error instanceof Error ? error.message : String(error) })
-      render()
-    })
-  }
-
-  function corpusAction (action, scope) {
-    if (S.busy) return
-    S.busy = true
-    S.error = ''
-    render()
-    api('corpus/' + action, { scope: scope }).then(function (result) {
-      S.busy = false
-      S.corpusStatus = result.status
-      toast(result.message, 'ok')
-      render()
-    }).catch(function (error) {
-      S.busy = false
-      S.error = t('error.load', { message: error instanceof Error ? error.message : String(error) })
-      render()
-    })
-  }
-
-  function corpusPanel () {
-    var data = S.corpusStatus || {}
-    var local = data.local || {}
-    var contributed = data.contributed || {}
-    var shared = data.sharedImported || {}
-    var inbox = data.inbox || {}
-    var rows = [
-      { key: t('corpus.local'), value: (local.contents || 0) + ' / ' + (local.products || 0) },
-      { key: t('corpus.contributed'), value: (contributed.contents || 0) + ' / ' + (contributed.products || 0) },
-      { key: t('corpus.sharedImported'), value: (shared.contents || 0) + ' / ' + (shared.products || 0) },
-      { key: t('corpus.inbox'), value: (inbox.queued || 0) + ' / ' + (inbox.sent || 0) + ' / ' + (inbox.failed || 0) },
-      { key: t('corpus.lastSync'), value: data.lastSyncAt ? formatTime(data.lastSyncAt) : t('common.none') }
-    ]
-    return h('div', { class: 'panel' },
-      h('h3', null, t('corpus.title')),
-      h('div', { class: 'notice' }, data.message || t('corpus.hint')),
-      data.enabled ? h('div', { class: 'toolbar' },
-        h('button', { class: 'btn primary', disabled: S.busy, onclick: function () { corpusAction('contribute', 'hotspot') } }, t('corpus.contributeContent')),
-        h('button', { class: 'btn', disabled: S.busy, onclick: function () { corpusAction('contribute', 'trend') } }, t('corpus.contributeProduct')),
-        h('button', { class: 'btn', disabled: S.busy, onclick: function () { corpusAction('sync', 'hotspot') } }, t('corpus.syncContent')),
-        h('button', { class: 'btn', disabled: S.busy, onclick: function () { corpusAction('sync', 'trend') } }, t('corpus.syncProduct'))) : null,
-      table([{ title: t('corpus.item'), key: 'key' }, { title: t('common.none'), key: 'value' }], rows, t('corpus.none')))
-  }
-
-  function bdEnableIpv6 () {
-    if (S.busy) return
-    if (!window.confirm(t('bigdata.ipv6EnableConfirm'))) return
-    S.busy = true
-    S.error = ''
-    render()
-    fetch('/api/link/env/ipv6-enable', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: '{}'
-    }).then(function (response) {
-      return response.json().catch(function () { return null }).then(function (data) {
-        if (!response.ok) throw new Error((data && data.error) || ('HTTP ' + response.status))
-        return data
-      })
-    }).then(function () {
-      S.busy = false
-      render()
-      return loadState(true)
-    }).catch(function (error) {
-      S.busy = false
-      S.error = t('error.load', { message: error instanceof Error ? error.message : String(error) })
-      render()
-    })
-  }
-
-  /**
-   * 入网来源卡：母机地址与信任的发布者公钥。清单只采信这些公钥签名的记录，
-   * 没有它们就永远拿不到第一片分片；留空等于只用 DHT + 局域网发现。
-   */
-  function bdOriginCard (data) {
-    var origin = String(data.origin_base || '')
-    var keys = String((data.trusted_publishers_list || []).join(', '))
-    var originInput = h('input', { class: 'input', placeholder: 'https://…', value: origin, style: 'min-width:280px' })
-    var keysInput = h('input', { class: 'input', placeholder: t('bigdata.originKeysPlaceholder'), value: keys, style: 'min-width:280px' })
-    return h('div', { class: 'panel' },
-      h('h3', null, t('bigdata.origin')),
-      h('p', { class: 'muted' }, t('bigdata.originHint')),
-      h('div', { class: 'toolbar' },
-        h('label', null, t('bigdata.originUrl') + ' ', originInput),
-        h('label', null, t('bigdata.originKeys') + ' ', keysInput),
-        h('button', { class: 'btn primary', disabled: S.busy, onclick: function () {
-          var list = keysInput.value.split(/[\s,]+/).map(function (item) { return item.trim() }).filter(Boolean)
-          bdAction('settings', { originBase: originInput.value.trim(), originPubkeys: list, originPubkey: '' })
-        } }, t('common.save'))))
-  }
-
-  function bdIpv6Card (ipv6) {    if (!ipv6) return null
-    var steps = (ipv6.steps || []).slice(0, 6).map(function (step) {
-      var title = step && step.title ? (typeof step.title === 'string' ? step.title : (step.title.zh || step.title.en || '')) : ''
-      var detail = step && step.detail ? (typeof step.detail === 'string' ? step.detail : (step.detail.zh || step.detail.en || '')) : ''
-      return h('li', null, title + (detail ? '：' + detail : ''))
-    })
-    return h('div', { class: 'panel' },
-      h('h3', null, t('bigdata.ipv6')),
-      ipv6.ready
-        ? h('div', { class: 'notice' }, t('bigdata.ipv6Ready') + (ipv6.preferredAddress ? ' · ' + ipv6.preferredAddress : ''))
-        : h('div', null,
-            h('div', { class: 'notice warn' }, t('bigdata.ipv6Blocked') + (ipv6.message && ipv6.message.zh ? ' ' + ipv6.message.zh : '')),
-            steps.length ? h('div', null, h('p', { class: 'muted' }, t('bigdata.ipv6Steps')), h('ul', { class: 'muted' }, steps)) : null,
-            h('div', { class: 'toolbar', style: 'margin-top:12px' },
-              h('button', { class: 'btn primary', disabled: S.busy, onclick: bdEnableIpv6 }, t('bigdata.ipv6Enable')),
-              h('button', { class: 'btn', disabled: S.busy, onclick: function () { loadState(true) } }, t('bigdata.ipv6Recheck')))))
-  }
-
-  function bigdataTab () {
-    var tab = S.tab.bigdata
-    if (tab === 'datasets') return bdDatasetsTab()
-    if (tab === 'shards') return bdShardsTab()
-    if (tab === 'network') return bdNetworkTab()
-    return bdOverviewTab()
-  }
-
-  function bdOverviewTab () {
-    var data = S.state || {}
-    var contribution = data.contribution || {}
-    var ipv6 = data.ipv6 || null
-    var ipv6Blocked = !!(ipv6 && ipv6.ready === false)
-    var facts = (contribution.facts || []).map(function (fact) {
-      return h('span', { class: 'pill' }, (fact.satisfied ? '✓ ' : '✗ ') + bdFactLabel(fact.key) + ' · ' + (fact.detail || ''))
-    })
-    var actions = h('div', { class: 'toolbar' },
-      h('button', { class: 'btn primary', disabled: S.busy || data.enabled || ipv6Blocked, onclick: function () { bdAction('join') } }, t('bigdata.join')),
-      h('button', { class: 'btn', disabled: S.busy || !data.enabled || ipv6Blocked, onclick: function () { bdAction('sync') } }, t('bigdata.sync')),
-      h('button', { class: 'btn', disabled: S.busy || !data.enabled, onclick: function () { bdAction('leave', { mode: 'keep' }) } }, t('bigdata.leaveKeep')),
-      h('button', { class: 'btn danger', disabled: S.busy || !data.enabled, onclick: function () {
-        if (window.confirm(t('bigdata.leaveConfirm'))) bdAction('leave', { mode: 'delete' })
-      } }, t('bigdata.leaveDelete')))
-    var rows = [
-      { key: t('bigdata.status'), value: data.enabled ? t('bigdata.enabled') : t('bigdata.disabled') },
-      { key: t('bigdata.token'), value: contribution.token_verdict + (contribution.token_seconds_left ? ' · ' + contribution.token_seconds_left + 's' : '') },
-      { key: t('bigdata.holdings'), value: (contribution.shards_held || 0) + ' / ' + (contribution.shards_verified || 0) + ' · ' + bdFormatBytes(contribution.held_bytes || 0) },
-      { key: t('bigdata.listen'), value: (data.listen && data.listen.ok ? '✓ ' : '✗ ') + ':' + ((data.listen && data.listen.port) || '') },
-      { key: t('bigdata.registry'), value: String(data.registry_version || 0) },
-      { key: t('bigdata.identity'), value: ((data.node && data.node.peer_id) || '') + ' · ' + ((data.dht && data.dht.nodes) || 0) + ' ' + t('bigdata.nodes') },
-      { key: t('bigdata.inbox'), value: (function () {
-        var stats = data.ingestion || {}
-        return (stats.queued || 0) + ' / ' + (stats.sent || 0) + ' / ' + (stats.failed || 0)
-      })() }
-    ]
-    var contribute = h('label', { class: 'row' },
-      h('input', { type: 'checkbox', checked: data.contribute_back === true, onchange: function (event) {
-        bdAction('settings', { contributeBack: event.target.checked })
-      } }),
-      ' ' + t('bigdata.contribute'))
-    return h('div', null,
-      bdIpv6Card(ipv6),
-      corpusPanel(),
-      h('div', { class: 'panel' },
-        h('div', { class: 'tabs' }, facts.length ? facts : h('span', { class: 'empty' }, t('bigdata.none'))),
-        contribution.guidance_zh ? h('div', { class: 'notice warn' }, contribution.guidance_zh) : null,
-        actions),
-      h('div', { class: 'panel' },
-        h('h3', null, t('bigdata.facts')),
-        table([{ title: t('bigdata.status'), key: 'key' }, { title: t('common.none'), key: 'value' }], rows, t('bigdata.none'))),
-      bdOriginCard(data),
-      h('div', { class: 'panel' },
-        h('h3', null, t('bigdata.bootstrap')),
-        h('p', { class: 'muted' }, ((data.bootstrap || []).join(', ')) || t('bigdata.none')),
-        contribute,
-        h('div', { class: 'toolbar' }, h('button', { class: 'btn', disabled: S.busy, onclick: function () { bdAction('flush') } }, t('bigdata.flush'))))
-    )
-  }
-
-  function bdDatasetsTab () {
-    if (!S.bdDatasets) {
-      S.bdDatasets = { loading: true }
-      apiGet('bigdata/datasets').then(function (data) {
-        S.bdDatasets = data
-        render()
-      }).catch(function (error) {
-        S.bdDatasets = { error: error instanceof Error ? error.message : String(error) }
-        render()
-      })
-    }
-    if (S.bdDatasets.loading) return h('div', { class: 'panel' }, t('common.loading'))
-    if (S.bdDatasets.error) return h('div', { class: 'panel' }, S.bdDatasets.error)
-    var datasets = S.bdDatasets.datasets || []
-    return h('div', { class: 'panel' },
-      table([
-        { title: t('bigdata.dataset'), render: function (row) { return row.label + ' (' + row.dataset + ')' } },
-        { title: t('bigdata.shards'), render: function (row) { return row.local_shards + ' / ' + row.manifest_shards } },
-        { title: t('bigdata.bytes'), render: function (row) { return bdFormatBytes(row.local_bytes) } },
-        { title: t('bigdata.filters'), render: function (row) { return (row.filter_fields || []).map(function (field) { return field.label || field.key }).join('、') } },
-        { title: t('bigdata.verified'), render: function (row) { return row.manifest_verified ? '✓' : t('bigdata.none') } }
-      ], datasets, t('bigdata.none')))
-  }
-
-  function bdShardsTab () {
-    var data = S.state || {}
-    var holdings = (data.holdings || []).map(function (row) {
-      return { shard_id: row.shard_id, dataset: row.dataset, revision: 'r' + row.revision, bytes: bdFormatBytes(row.bytes), status: row.status, declared: row.declared ? '✓' : '' }
-    })
-    var queue = (data.queue || []).map(function (row) {
-      return { shard_id: row.shard_id, state: row.state, attempts: row.attempts, error: row.last_error || '' }
-    })
-    var watermark = (data.watermark || []).map(function (row) {
-      return { dataset: row.dataset, downloaded: row.downloaded_seq, applied: row.applied_seq, gap: row.gap }
-    })
-    var receipts = (data.receipts || []).map(function (row) {
-      return { event_id: row.event_id, status: row.status, reason: row.reason || '', received_at: row.received_at }
-    })
-    return h('div', null,
-      h('div', { class: 'panel' },
-        h('h3', null, t('bigdata.delta')),
-        table([
-          { title: t('bigdata.dataset'), key: 'dataset' },
-          { title: t('bigdata.received'), key: 'downloaded' },
-          { title: t('bigdata.verified'), key: 'applied' },
-          { title: t('bigdata.deltaGap'), key: 'gap' }
-        ], watermark, t('bigdata.none'))),
-      h('div', { class: 'panel' },
-        h('h3', null, t('bigdata.receipts')),
-        table([
-          { title: 'event', key: 'event_id' },
-          { title: t('bigdata.receiptStatus'), key: 'status' },
-          { title: t('bigdata.error'), key: 'reason' },
-          { title: t('bigdata.lastSync'), key: 'received_at' }
-        ], receipts, t('bigdata.none'))),
-      h('div', { class: 'panel' },
-        h('h3', null, t('bigdata.holdings')),
-        table([
-          { title: t('bigdata.dataset'), key: 'dataset' },
-          { title: 'shard', key: 'shard_id' },
-          { title: t('bigdata.revision'), key: 'revision' },
-          { title: t('bigdata.bytes'), key: 'bytes' },
-          { title: t('bigdata.state'), key: 'status' },
-          { title: t('bigdata.declared'), key: 'declared' }
-        ], holdings, t('bigdata.none'))),
-      h('div', { class: 'panel' },
-        h('h3', null, t('bigdata.queue')),
-        table([
-          { title: 'shard', key: 'shard_id' },
-          { title: t('bigdata.state'), key: 'state' },
-          { title: t('bigdata.attempts'), key: 'attempts' },
-          { title: t('bigdata.error'), key: 'error' }
-        ], queue, t('bigdata.none'))))
-  }
-
-  function bdNetworkTab () {
-    var data = S.state || {}
-    var stats = data.stats || {}
-    var sync = data.last_sync || {}
-    var contribution = data.contribution || {}
-    var facts = contribution.facts || []
-    var allowed = contribution.network_allowed === true
-    var rows = [
-      { key: t('bigdata.registry'), value: String(data.registry_version || 0) },
-      { key: t('bigdata.identity'), value: ((data.node && data.node.peer_id) || '') + ' · ' + ((data.dht && data.dht.nodes) || 0) + ' ' + t('bigdata.nodes') },
-      { key: t('bigdata.served'), value: String(stats.served_q || 0) },
-      { key: t('bigdata.sent'), value: bdFormatBytes(stats.sent_bytes || 0) },
-      { key: t('bigdata.received'), value: bdFormatBytes(stats.recv_bytes || 0) },
-      { key: t('bigdata.online'), value: (stats.online_s || 0) + 's' },
-      { key: t('bigdata.lastSync'), value: sync.at ? sync.at + (sync.error ? ' · ' + sync.error : '') : t('bigdata.none') }
-    ]
-    var datasets = (data.datasets || []).map(function (row) {
-      return { dataset: row.label + ' (' + row.dataset + ')', shards: row.shards, bytes: bdFormatBytes(row.bytes), delta: row.delta_seq }
-    })
-    return h('div', null,
-      h('div', { class: 'panel' },
-        h('h3', null, t('bigdata.reciprocity.title')),
-        h('div', { class: 'notice' }, t('bigdata.reciprocity.hint')),
-        h('div', {
-          class: 'notice',
-          style: { color: allowed ? 'var(--dsw-alias-state-success-primary,#047857)' : 'var(--dsw-alias-state-error-primary,#b91c1c)' }
-        }, contribution.network_error_code === 'P2P_REVOKED' ? t('bigdata.reciprocity.revoked') : t(allowed ? 'bigdata.reciprocity.allowed' : 'bigdata.reciprocity.blocked')),
-        facts.length ? table([
-          { title: t('corpus.item'), key: 'fact' },
-          { title: t('bigdata.state'), key: 'state' }
-        ], facts.map(function (fact) {
-          var guidance = S.locale === 'en' ? contribution.guidance_en : contribution.guidance_zh
-          return { fact: bdFactLabel(fact.key), state: (fact.satisfied ? '✓ ' : '✗ ') + (fact.detail || '') + (!fact.satisfied && guidance ? ' · ' + guidance : '') }
-        }), t('bigdata.none')) : null),
-      h('div', { class: 'panel' }, table([{ title: t('bigdata.status'), key: 'key' }, { title: t('common.none'), key: 'value' }], rows, t('bigdata.none'))),
-      h('div', { class: 'panel' },
-        h('h3', null, t('bigdata.datasets')),
-        table([
-          { title: t('bigdata.dataset'), key: 'dataset' },
-          { title: t('bigdata.shards'), key: 'shards' },
-          { title: t('bigdata.bytes'), key: 'bytes' },
-          { title: t('bigdata.delta'), key: 'delta' }
-        ], datasets, t('bigdata.none'))))
-  }
-
   /* ------------------------------------------------------ 电商情报（INTEL） */
 
   function intelNum (value) {
@@ -1325,23 +1001,7 @@
       render()
     }
     var request
-    if (S.scope === 'bigdata') {
-      request = Promise.all([
-        apiGet('bigdata/state').then(function (state) {
-          return fetch('/api/link/env/ipv6-gate', { cache: 'no-store' })
-            .then(function (response) { return response.ok ? response.json() : null })
-            .catch(function () { return null })
-            .then(function (gate) {
-              if (gate && gate.reason) state.ipv6 = gate
-              return state
-            })
-        }),
-        apiGet('corpus/status').catch(function () { return null })
-      ]).then(function (results) {
-        S.corpusStatus = results[1]
-        return results[0]
-      })
-    } else if (S.scope === 'intel') {
+    if (S.scope === 'intel') {
       request = Promise.all([apiGet('intel/status'), apiGet('intel/favorites'), apiGet('corpus/status').catch(function () { return null })]).then(function (results) {
         S.intelStatus = results[0]
         S.intel.favorites = results[1] || []
@@ -1436,7 +1096,6 @@
 
   /** 首页与设置目录共用的工具卡片分组：分组标题、说明与卡片一一对应。 */
   function insightToolGroups () {
-    var bigdataOff = !!S.corpusStatus && !S.corpusStatus.enabled
     return [
       { key: 'content', title: t('group.content'), desc: t('group.contentDesc'), cards: [
         { tag: 'HOTSPOT', title: t('nav.hotspot'), desc: t('hotspot.desc'), id: 'hotspot' },
@@ -1454,9 +1113,6 @@
         { tag: 'CREDIT', title: t('nav.credit'), desc: t('asset.creditDesc'), id: 'credit' },
         { tag: 'MODEL', title: t('nav.creditModel'), desc: t('asset.modelDesc'), id: 'credit-model' },
         { tag: 'RWA', title: t('nav.rwa'), desc: t('asset.rwaDesc'), id: 'rwa' }
-      ] },
-      { key: 'data', title: t('group.data'), desc: t('group.dataDesc'), cards: [
-        { tag: 'BIG DATA', title: t('nav.bigdata'), desc: t('bigdata.desc') + (bigdataOff ? t('bigdata.offHint') : ''), id: 'bigdata' }
       ] }
     ]
   }
@@ -1522,8 +1178,7 @@
         bd.enabled ? (bd.allowed ? t('prospect.dutyReady') : t('prospect.dutyPending')) : t('prospect.dutyOff')
       ], [
         h('button', { class: 'btn primary', onclick: function () { S.tab.prospect = 'mine'; render() } }, t('prospect.tabMine')),
-        h('button', { class: 'btn', onclick: function () { S.tab.prospect = 'pool'; render() } }, t('prospect.tabPool')),
-        h('button', { class: 'btn ghost', onclick: function () { openTool('bigdata') } }, t('prospect.openBigdata'))
+        h('button', { class: 'btn', onclick: function () { S.tab.prospect = 'pool'; render() } }, t('prospect.tabPool'))
       ])
     }
     if (S.scope === 'intel') {
@@ -1546,16 +1201,6 @@
         } }, t('common.refresh'))
       ])
     }
-    if (S.scope === 'bigdata') {
-      var bd = S.state || {}
-      var contribution = bd.contribution || {}
-      var disk = bd.disk || {}
-      return hero(t('bigdata.title'), t('bigdata.desc'), [
-        contribution.joined ? t('bigdata.joined') : t('bigdata.notJoined'),
-        (contribution.shards_verified || 0) + ' ' + t('bigdata.verifiedShards'),
-        bdFormatBytes(disk.used || 0) + ' / ' + bdFormatBytes(disk.limit || 0)
-      ], null)
-    }
     var isHotspot = S.scope === 'hotspot'
     var counts = S.state.counts || {}
     var pills = [
@@ -1566,8 +1211,7 @@
     var actions = [
       h('button', { class: 'btn primary', disabled: S.busy, onclick: collectNow }, S.busy ? t('common.loading') : t('common.collect')),
       h('button', { class: 'btn', disabled: S.busy, onclick: openImport }, t('items.import')),
-      h('button', { class: 'btn ghost', disabled: S.busy, onclick: openImportUrl }, t('items.importUrl')),
-      h('button', { class: 'btn ghost', onclick: function () { openTool('bigdata') } }, t('corpus.open'))
+      h('button', { class: 'btn ghost', disabled: S.busy, onclick: openImportUrl }, t('items.importUrl'))
     ]
     return hero(isHotspot ? t('hotspot.title') : t('trend.title'), isHotspot ? t('hotspot.desc') : t('trend.desc'), pills, actions)
   }
@@ -1575,7 +1219,6 @@
   function tabContent () {
     if (S.scope === 'prospect') return prospectTab()
     if (S.scope === 'intel') return intelTab()
-    if (S.scope === 'bigdata') return bigdataTab()
     var tab = S.tab[S.scope]
     if (tab === 'board') return boardTab()
     if (tab === 'list' && S.scope === 'hotspot') return hotspotListTab()
@@ -2367,8 +2010,7 @@
     if (!bd.enabled) {
       return h('div', { class: 'panel' },
         h('h3', null, t('prospect.title')),
-        h('div', { class: 'notice warn' }, t('prospect.needBigdata')),
-        h('div', { class: 'toolbar' }, h('button', { class: 'btn primary', onclick: function () { openTool('bigdata') } }, t('prospect.openBigdata'))))
+        h('div', { class: 'notice warn' }, t('prospect.needBigdata')))
     }
     var datasets = state.datasets || []
     if (!datasets.length) {

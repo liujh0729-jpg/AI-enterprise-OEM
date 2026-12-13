@@ -156,7 +156,7 @@
     }
 
     function resultBox (data) {
-      return h('div', { class: 'panel' },
+      return h('div', { class: 'asset-result' },
         h('div', { class: 'toolbar' },
           h('h3', null, t('asset.result')),
           h('button', { class: 'btn small', onclick: function () { saveRecord(data) } }, t('asset.saveResult'))),
@@ -554,13 +554,13 @@
       var active = A.tool
       return h('div', { class: 'page' },
         h('section', { class: 'hero' }, h('h2', null, tool.title), h('p', null, tool.desc), hint()),
-        h('div', { class: 'tabstrip' }, tool.tabs.map(function (tab) {
+        h('div', { class: 'tabs' }, tool.tabs.map(function (tab) {
           return h('button', {
             class: 'tab' + ((A.tab[active] || tool.tabs[0].key) === tab.key ? ' active' : ''),
             onclick: function () { A.tab[active] = tab.key; render() }
           }, tab.label)
         })),
-        h('div', { class: 'panel' }, tabBody()),
+        h('div', { class: 'panel' }, h('div', { class: 'asset-tab' }, tabBody())),
         recordsSection())
     }
 

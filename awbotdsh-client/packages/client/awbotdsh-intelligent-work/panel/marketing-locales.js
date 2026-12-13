@@ -934,7 +934,7 @@
     'growth.sources': '来源网页',
     'conn.title': '达人建联（AIworkin 建联资源）',
     'conn.loadingMeta': '正在加载建联资源筛选选项…',
-    'conn.needKey': '还没有配置 AIPDD API Key：达人建联资源按你的平台身份返回。请到「通用设置 → API 聚合设置」绑定 AIPDD API Key（与供需服务共用）后刷新。',
+    'conn.needKey': '还没有配置 AIPDD API Key：达人建联资源按你的平台身份返回。请到「应用基础设置 → API 聚合设置」绑定并验证 AIPDD API Key（与供需服务共用）后刷新。',
     'conn.searchPlaceholder': '搜索名称、简介、省份或城市',
     'conn.search': '搜索',
     'conn.moreFilters': '更多筛选',

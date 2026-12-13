@@ -226,6 +226,45 @@ describe('MailEngine connectivity test', () => {
     expect(await broken.engine['probeIncoming'](popAccount)).toEqual({ ok: false, message: '连接被重置' })
   })
 
+  it('explains a QQ 535 rejection with the 授权码 steps instead of raw English', async () => {
+    const rejection = Object.assign(new Error('Command failed'), {
+      authenticationFailed: true,
+      responseText: '535 Login fail. Account is abnormal, service is not open',
+    })
+    const { engine, mailbox } = harness({ channels: {
+      imap: async () => { throw rejection },
+      pop3: async () => linesOf([]),
+      smtp: async () => ({ sendMail: async () => ({}), verify: async () => { throw new Error('Invalid login: 535 Login fail') } }),
+      secret: async () => 'pw',
+    } })
+    mailbox.saveAccount({ id: 'a1', email: 'me@qq.com', imapHost: 'imap.qq.com', smtpHost: 'smtp.qq.com' })
+    const result = await engine.handle('test-account', { id: 'a1' }) as {
+      incoming: boolean
+      incomingMessage: string
+      outgoing: boolean
+      outgoingMessage: string
+    }
+    expect(result.incoming).toBe(false)
+    expect(result.outgoing).toBe(false)
+    expect(result.incomingMessage).toContain('授权码')
+    expect(result.outgoingMessage).toContain('授权码')
+  })
+
+  it('records a readable reason when auto-sync cannot log in', async () => {
+    const { engine, mailbox } = harness({ channels: {
+      imap: async () => {
+        throw Object.assign(new Error('Command failed'), { authenticationFailed: true })
+      },
+      pop3: async () => linesOf([]),
+      smtp: async () => ({ sendMail: async () => ({}), verify: async () => undefined }),
+      secret: async () => 'pw',
+    } })
+    mailbox.saveAutomation({ id: 'a1', intervalMinutes: 5 })
+    await expect(engine.handle('sync', { id: 'a1' })).rejects.toThrow('登录被拒绝')
+    expect(mailbox.account('a1')).toMatchObject({ status: 'error' })
+    expect(mailbox.account('a1')?.lastErrorText).toContain('授权码')
+  })
+
   it('reports missing hosts without dialling', async () => {
     const { engine } = harness()
     expect(await engine['probeIncoming'](accountFixture({ imapHost: null }))).toEqual({ ok: false, message: '未配置收信服务器' })
@@ -410,7 +449,7 @@ describe('MailEngine edge inputs', () => {
 })
 
 describe('MailEngine failure wording', () => {
-  it('names an unexpected failure shape instead of dumping it', async () => {
+  it('names an unexpected failure shape with an actionable line instead of dumping it', async () => {
     const { engine } = harness({ channels: {
       imap: async () => {
         throw { weird: true }
@@ -419,6 +458,8 @@ describe('MailEngine failure wording', () => {
       smtp: async () => ({ sendMail: async () => ({}), verify: async () => undefined }),
       secret: async () => 'pw',
     } })
-    expect(await engine.handle('test-account', { id: 'a1' })).toMatchObject({ incoming: false, incomingMessage: '未知错误' })
+    const result = await engine.handle('test-account', { id: 'a1' }) as { incoming: boolean; incomingMessage: string }
+    expect(result.incoming).toBe(false)
+    expect(result.incomingMessage).toContain('授权码')
   })
 })

@@ -142,15 +142,22 @@ export function harnessHost(ctx: Context, catalog?: () => SessionCatalog | undef
       ]
       const call = await llm.prepareCall({ ...selection, maxTokens: 10000 } as LlmCallConfig, signal)
       let output = ''
-      let finish: { kind?: string } | undefined
+      let finish: { kind?: string; failure?: { message?: string; code?: string; status?: number; requestId?: string } } | undefined
       for await (const chunk of call.stream({ ...call.config, messages, tools: [], signal })) {
         signal.throwIfAborted()
         if (chunk.type === 'text-delta') output += chunk.text
         if (chunk.type === 'usage') onUsage(chunk.usage)
         if (chunk.type === 'finish') finish = chunk.reason
       }
-      if (finish?.kind !== 'stop') throw new Error(`模型未正常完成：${finish?.kind || '流中断'}`)
-      if (!output.trim()) throw new Error('模型未返回正文')
+      if (finish?.kind !== 'stop') {
+        // 带上游给出的真实失败原因与任务名：只有 kind 时界面只能看到光秃秃的 error。
+        const failure = finish?.failure
+        const detail = failure?.message
+          ? `${failure.message}${failure.status ? `（HTTP ${failure.status}）` : ''}${failure.code ? ` [${failure.code}]` : ''}`
+          : finish?.kind || '流中断'
+        throw new Error(`模型未正常完成：${detail}（任务 ${snap.id} · 模型 ${selection.provider}/${selection.model}）`)
+      }
+      if (!output.trim()) throw new Error(`模型未返回正文（任务 ${snap.id} · 模型 ${selection.provider}/${selection.model}）`)
       return output
     },
   }

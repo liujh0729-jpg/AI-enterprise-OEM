@@ -34,10 +34,10 @@ describe('insight client entry', () => {
     const names = registrations.map(item => item.name)
     expect(names).toContain('main')
     expect(names).toContain('sidebar.panellist')
-    // 知识库设置收进基础设置卡片，不再占用设置左侧菜单。
+    // 知识库与 P2P 设置收进基础设置卡片；数字分身已下线，不再占用设置卡片或输入行。
     expect(registrations.find(item => item.id === 'awbotdsh-knowledge')).toMatchObject({ name: 'settings.app.general', order: 4 })
-    // 数字分身只做通用设置里的卡片，不再占用设置左侧菜单。
-    expect(registrations.find(item => item.id === 'awbotdsh-persona')).toMatchObject({ name: 'settings.app.general', order: 3 })
+    expect(registrations.find(item => item.id === 'awbotdsh-intelligent-work-p2p')).toMatchObject({ name: 'settings.app.general', order: 5 })
+    expect(registrations.some(item => item.id === 'awbotdsh-persona')).toBe(false)
     expect(registrations.find(item => item.name === 'main')?.key).toBe('awbotdsh-intelligent-work')
   })
 

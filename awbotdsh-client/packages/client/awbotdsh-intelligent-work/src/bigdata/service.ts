@@ -99,12 +99,18 @@ export class BigDataService {
     const identity = await NodeIdentity.loadOrCreate(join(bigdataRoot(), 'node-identity.pem'))
 
     const selfEndpoint = ''
+    // 无引导节点也能重返网络：用上次见过的可连节点做种子（自动发现，无需用户填写）。
+    const remembered = state.all<{ endpoint: string }>(
+      "SELECT endpoint FROM peers_cache WHERE health >= 20 AND endpoint <> '' ORDER BY last_seen DESC LIMIT 24",
+    )
+      .map(row => row.endpoint.trim().replace(/\/+$/, ''))
+      .filter(endpoint => /^https?:\/\//i.test(endpoint))
     const dht = new DhtNode({
       identity,
       endpoint: () => selfEndpoint,
       rpc: httpDhtRpc(),
-      // 引导种子来自共享 P2P 配置（ctx.p2pEnv），不再硬编码空列表。
-      bootstrap: [...settings.bootstrap],
+      // 引导种子来自共享 P2P 配置与上次发现的节点；两者都为空时仅靠局域网发现。
+      bootstrap: [...new Set([...settings.bootstrap, ...remembered])],
     })
     const dhtServer = new DhtServer(dht, () => ({ host: settingsRef.value.peerBind, port: settingsRef.value.peerPort }))
 
@@ -117,11 +123,19 @@ export class BigDataService {
       nodePublicKey: () => identity.publicKeyBase64,
     })
     const license = new LicenseGate(state, store, () => settingsRef.value)
+    const pinPublisher = async (keys: string[]): Promise<void> => {
+      const merged = [...new Set([...trustedPublishers(settingsRef.value), ...keys])]
+      if (merged.length === trustedPublishers(settingsRef.value).length) return
+      const next = await saveBigdataSettings({ originPubkeys: merged }, ctx)
+      settingsRef.value = next
+    }
     const registry = new RegistryCache(
       dht, () => trustedPublishers(settingsRef.value),
       { registry: registryCacheFile(), manifests: manifestCacheFile() },
       Date.now,
       () => settingsRef.value.originBase,
+      Math.random,
+      pinPublisher,
     )
     await registry.load()
     const engine = new QueryEngine(state, store, registry)
@@ -269,7 +283,8 @@ export class BigDataService {
       this.ipv6Warned = ''
       this.platformKeyValue = await this.readPlatformKey()
       if (this.server.listening) this.state.bumpStats({ online_s: 60 })
-      await this.sync.tick()
+      const report = await this.sync.tick()
+      if (report.error) this.ctx.logger.warn(`大数据同步失败：${report.error}`)
       await this.ingest.flush()
       this.enforceDiskQuota()
       this.dht.prune()

@@ -520,30 +520,21 @@ function CloudSourceCard({ t, status, refresh, setMessage }: TabProps): ReactNod
   </section>
 }
 
-/** P2P 卡：开通开关（人人为我我为人人）+ 精简环境配置（与「环境监测 → P2P」同一份）。 */
-function P2PCard({ t, status, refresh, setMessage }: TabProps): ReactNode {
-  const [busy, setBusy] = useState('')
-  const toggle = async (): Promise<void> => {
-    setBusy('toggle')
-    try { await link('p2p', { enabled: !(status?.p2p.enabled ?? false) }); setMessage(t('assets.saved')); await refresh() }
-    catch (error) { setMessage(error instanceof Error ? error.message : String(error)) }
-    finally { setBusy('') }
-  }
+/** P2P 开关已统一到「应用基础设置 → P2P 设置」；这里只读展示状态并指路。 */
+function P2PCard({ t, status }: TabProps): ReactNode {
   const enabled = status?.p2p.enabled ?? false
   return <section style={card}>
     <div style={row}>
       <strong style={{ fontSize: 14 }}>{t('assets.p2pSection')}</strong>
-      <Button size="sm" variant={enabled ? 'primary' : 'outline'} disabled={!!busy} onClick={() => void toggle()}>{enabled ? t('assets.p2pEnabledOn') : t('assets.p2pEnable')}</Button>
       <span style={{ ...hint, flex: 1 }}>
         {enabled ? (status?.p2p.online ? `${t('assets.p2pOnline')} · ${t('assets.p2pPeers')} ${String(status.p2p.peers)}` : t('assets.p2pOffline')) : t('assets.p2pDisabledHint')}
       </span>
     </div>
-    <p style={hint}>{t('assets.p2pToggleHint')}</p>
-    <p style={hint}>{t('assets.p2pEnvHint')}</p>
+    <p style={hint}>{t('assets.p2pMoved')}</p>
   </section>
 }
 
-/** 设置页签：本地根文件夹、云端来源与 OSS、P2P 开通与精简配置，全部集中在这里。 */
+/** 设置页签：本地根文件夹、云端来源与 OSS；P2P 开关统一放在「应用基础设置 → P2P 设置」。 */
 function SettingsTab(props: TabProps): ReactNode {
   return <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
     <RootFolderCard {...props} />

@@ -161,6 +161,8 @@ describe('micro edge coverage', () => {
     expect(normalized.peerPort).toBe(47999)
     // 不内置平台域名：非法的 originBase 回落为空串
     expect(normalized.originBase).toBe('')
+    // 旧版误存成母机的平台域名同样按未配置处理；母机不是域名入口。
+    expect(normalizeBigdataSettings({ originBase: 'https://api.aiworkin.com' }, defaultBigdataSettings()).originBase).toBe('')
     const saved = await saveBigdataSettings({ originPubkey: RAW.toString('base64url') })
     expect(saved.originPubkey).toContain('=')
     expect(saved.originPubkey.length).toBe(44)

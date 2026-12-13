@@ -11,6 +11,12 @@ import { dirname, join } from 'node:path'
 import { list, record, records, strOf, text, num } from './narrow.js'
 import { isBound, readDeviceBinding, type DeviceBinding } from './device-binding.js'
 
+/** 把任意错误收口成一行可展示的原因。 */
+function reasonOf (error: unknown): string {
+  if (error instanceof Error) return error.message || String(error)
+  return typeof error === 'string' ? error : JSON.stringify(error)
+}
+
 /** online.json 只存本地偏好与同步统计；登录态来自设备绑定。 */
 export interface OnlineKbState {
   enabled: boolean
@@ -129,10 +135,12 @@ export class OnlineKb {
     const data = record(parsed)
     if (res.status === 401) throw new Error('设备绑定已失效：请到「设置 → 账号与余额」重新绑定')
     if (!res.ok) {
-      throw new Error(text(data.message) || text(data.error) || `平台返回 HTTP ${res.status}`)
+      const reason = text(data.message) || text(data.error)
+      throw new Error(reason ? `平台返回：${reason}` : `平台返回 HTTP ${res.status}`)
     }
     if (typeof data.code === 'number' && data.code !== 0) {
-      throw new Error(text(data.message) || '平台知识库请求失败')
+      const reason = text(data.message)
+      throw new Error(reason ? `平台返回：${reason}` : '平台知识库请求失败')
     }
     return parsed && typeof parsed === 'object' && 'data' in parsed ? parsed.data : parsed
   }
@@ -204,10 +212,16 @@ export class OnlineKb {
       throw this.failure('DEVICE_UNBOUND', '设备尚未绑定：请先到「设置 → 账号与余额」用平台生成的配对码完成设备绑定')
     }
     const spaceId = await this.ensureSpace()
-    const consolidated = record(await this.call('/api/backend/enterprise/kb/consolidate', {
-      method: 'POST',
-      body: JSON.stringify({ spaceId, limit: 100 }),
-    }))
+    let consolidated: Record<string, unknown>
+    try {
+      consolidated = record(await this.call('/api/backend/enterprise/kb/consolidate', {
+        method: 'POST',
+        body: JSON.stringify({ spaceId, limit: 100 }),
+      }))
+    } catch (error) {
+      // 提炼这一步会调用平台侧 AI 模型；失败时指明是平台模型的问题，并给出该检查的配置项。
+      throw this.failure('CONSOLIDATE_FAILED', `平台记忆提炼失败（该步骤由平台侧 AI 模型完成），原始信息：${reasonOf(error)}。请在平台后台检查 AI 模型配置：默认文本模型是否已选择、渠道密钥是否有效、账户额度是否充足。`)
+    }
     const pages = record(await this.call(`/api/backend/enterprise/kb/pages?spaceId=${spaceId}&page=1&pageSize=1`))
     const listedPages = list(pages.items)
     const rawTotal = pages.total

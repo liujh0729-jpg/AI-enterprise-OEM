@@ -10,6 +10,7 @@ import { en, NS, zh } from './locales.ts'
 import { apply as applyKnowledgeClient } from './knowledge/client.tsx'
 import { MailboxPanel } from './mail.tsx'
 import { AssetsPanel } from './assets.tsx'
+import { P2PSettingsCard } from './p2p-settings.tsx'
 import styles from './index.module.css'
 
 export const inject = ['slots', 'locale', 'uiSession', 'layout']
@@ -259,5 +260,13 @@ export function apply(ctx: Context): void {
   },
   createElement('path', { d: 'M3 7.5A2.5 2.5 0 0 1 5.5 5h4l2 2.5h7A2.5 2.5 0 0 1 21 10v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z' }),
   createElement('path', { d: 'M12 11.5v5M9.5 14h5' }))))
+  // P2P 设置：智慧工作下所有 P2P 能力的唯一开关（大数据分片、知识包、数字资产共用一张网）。
+  ctx.slots.inject('settings.app.general', () => ctx.slots.register({
+    name: 'settings.app.general',
+    id: SLOT_ID + '-p2p',
+    order: 5,
+    label: () => t('p2p.settingsTitle'),
+    locale: NS,
+  }, (props: PropsLocale<typeof NS>) => createElement(P2PSettingsCard, props)))
   applyKnowledgeClient(ctx)
 }

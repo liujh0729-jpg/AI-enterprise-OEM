@@ -224,7 +224,7 @@ export class ConnectionsClient {
   private async key (): Promise<string> {
     const key = ((await this.options.resolveKey?.()) ?? '').trim()
     if (!key) {
-      throw new ConnectionsError('AIPDD_KEY_REQUIRED', '未配置 AIPDD API Key', '请到「通用设置 → API 聚合设置」绑定 AIPDD API Key（与供需服务共用同一凭据）后重试。')
+      throw new ConnectionsError('AIPDD_KEY_REQUIRED', '未配置 AIPDD API Key', '请到「应用基础设置 → API 聚合设置」绑定 AIPDD API Key（与供需服务共用同一凭据）后重试。')
     }
     return key
   }
@@ -251,8 +251,11 @@ export class ConnectionsClient {
         ? (payload as { message: string }).message
         : `HTTP ${response.status}`
       const guidance = response.status === 401 || response.status === 403
-        ? '平台身份无效或无权限：请检查 AIPDD API Key 与账号权限。'
+        ? '请到「应用基础设置 → API 聚合设置」重新填写并验证 AIPDD API Key；Key 需与平台账号一致且未过期。'
         : 'AIworkin 平台返回错误：请稍后重试。'
+      if (response.status === 401 || response.status === 403) {
+        throw new ConnectionsError(`AIWORKIN_${response.status}`, `AIworkin 拒绝访问（HTTP ${response.status}）：AIPDD API Key 无效、已过期或未开通达人建联权限。`, guidance)
+      }
       throw new ConnectionsError(`AIWORKIN_${response.status}`, message, guidance)
     }
     const envelope = payload as { code?: unknown; message?: unknown; data?: unknown }
