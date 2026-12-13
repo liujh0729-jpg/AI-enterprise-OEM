@@ -208,7 +208,6 @@ async function hasProducer(dir: string): Promise<boolean> {
 
 /** 用本机/随包 npm 安装 HyperFrames producer；没有 npm 时给出可行动的错误。 */
 async function installHyperframesWithNpm(target: string, signal: AbortSignal): Promise<void> {
-  const base = ['install', '--prefix', target, '--no-audit', '--no-fund', '--loglevel=error', '@hyperframes/producer@latest']
   const bundledNode = join(toolsDir(), 'node', 'node.exe')
   const bundledNpmCli = join(toolsDir(), 'node', 'node_modules', 'npm', 'bin', 'npm-cli.js')
   const run = async (args: string[]): Promise<void> => {
@@ -218,25 +217,41 @@ async function installHyperframesWithNpm(target: string, signal: AbortSignal): P
       return
     }
     if (process.platform === 'win32') {
-      const quote = (value: string): string => `"${value.replace(/"/g, '""')}"`
-      await exec('cmd.exe', ['/d', '/s', '/c', ['npm', ...args.map(quote)].join(' ')], options)
+      // cmd.exe /c 的每个参数必须分开传：Node 会自动给含空格的路径加引号；
+      // 手工拼成一整条带引号的命令会被 cmd 的 /s 规则改坏。
+      await exec('cmd.exe', ['/d', '/s', '/c', 'npm', ...args], options)
       return
     }
     await exec('npm', args, options)
   }
-  try {
-    // 国内网络优先走 npmmirror，失败再回官方源。
-    await run([...base, '--registry', 'https://registry.npmmirror.com'])
-  } catch (error) {
-    signal.throwIfAborted()
-    try {
-      await run(base)
-    } catch (second: unknown) {
-      signal.throwIfAborted()
-      const message = second instanceof Error ? second.message : String(second ?? error)
-      throw new Error(`npm 安装 @hyperframes/producer 失败：${message.slice(0, 300)}。请先在环境监测里一键安装 Node.js（含 npm），或检查 npm 源是否可达。`)
+  const failureDetail = (error: unknown): string => {
+    const fields = error instanceof Error
+      ? error as Error & { stderr?: unknown; stdout?: unknown }
+      : undefined
+    const text = [fields?.stderr, fields?.stdout, fields?.message, typeof error === 'string' ? error : '']
+      .map(value => typeof value === 'string' ? value.trim() : '')
+      .filter(Boolean)
+    return (text[0] ?? '未知错误').slice(0, 400)
+  }
+  // latest 发布过一次依赖断版的包（producer 0.10.40 依赖未发布的 core 0.10.40），
+  // 失败时回退到依赖齐全的 0.10.39。
+  const specs = ['@hyperframes/producer@latest', '@hyperframes/producer@0.10.39']
+  const registries: Array<string | undefined> = ['https://registry.npmmirror.com', undefined]
+  let lastError: unknown
+  for (const spec of specs) {
+    for (const registry of registries) {
+      const args = ['install', '--prefix', target, '--no-audit', '--no-fund', '--loglevel=error', spec,
+        ...(registry ? ['--registry', registry] : [])]
+      try {
+        await run(args)
+        return
+      } catch (error: unknown) {
+        signal.throwIfAborted()
+        lastError = error
+      }
     }
   }
+  throw new Error(`npm 安装 @hyperframes/producer 失败：${failureDetail(lastError)}。请确认本机 Node.js（含 npm）可用，或检查 npm 源是否可达。`)
 }
 
 async function installHyperframes(signal: AbortSignal): Promise<InstallResult> {
