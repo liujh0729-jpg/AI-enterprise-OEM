@@ -1,0 +1,124 @@
+{
+  "name": "@aipdd/dsh-awbotdsh-intelligent-ecosystem",
+  "description": "AWBotDSH 智慧生态：小世界、社交、私域直播、应用中心与应用运行域；本机为主 + P2P 共享网络",
+  "version": "0.1.1",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./api": {
+      "types": "./lib/types/api.d.ts",
+      "default": "./lib/types/api.js"
+    },
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "dsh": {
+    "id": "awbotdsh-intelligent-ecosystem",
+    "name": "智慧生态",
+    "version": "0.1.1",
+    "permissions": "在 $DSH_HOME/awbotdsh-ecosystem 保存本地分析数据、报告与共享队列（首次启动会把旧的 $DSH_HOME/awbotdsh-intelligent-work 与 $DSH_HOME/awbotdsh-insight 数据合并进来，不覆盖已有文件）；通过宿主已配置的网页搜索/抓取与文本模型处理公开页面；可选经接口能力插件按次计费调用小红书/抖音/微信公众号媒体接口；加入共享大数据网络后从官方 Origin 与成员节点下载/做种分片（可退出）；需要新鲜度时经官方通道调用平台营销数据接口；电商情报只基于本机采集与共享层同步的数据，不访问第三方数据站；知识库读写用户配置的本地知识目录，索引与导入缓存写在其中的 .awbotdsh-kb 子目录，按用户操作读取选定会话并调用宿主已配置模型整理知识与图谱，按用户点击打开本机知识目录；知识中心按用户点击连接平台账号、同步平台与内部共享知识库、从成员节点下载行业知识包；成员令牌、peer_key、配对密钥、平台账号与 AIPDD API Key 只存宿主凭据服务，不保存任何密钥明文到状态库。",
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-slots"
+      ],
+      "platform": "web"
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "update": {
+      "sources": [
+        {
+          "kind": "index",
+          "url": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/plugins-index.json"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "bundle": "tsdown && node --import tsx/esm scripts/build-panel.ts && node --import tsx/esm scripts/build-knowledge-panel.ts",
+    "check": "tsc -b tsconfig.json",
+    "test": "vitest run --root ../../.. packages/client/awbotdsh-intelligent-ecosystem/tests",
+    "panel": "node --import tsx/esm scripts/build-panel.ts",
+    "knowledge:panel": "node --import tsx/esm scripts/build-knowledge-panel.ts",
+    "test:knowledge": "node --import tsx/esm --test tests/knowledge/*.test.mts"
+  },
+  "license": "MIT",
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-tools": "workspace:*"
+  },
+  "devDependencies": {
+    "@aipdd/dsh-awbotdsh-host-kit": "workspace:*",
+    "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-agent-default-model": "workspace:*",
+    "@deepseek-ai/dsh-client-locale": "workspace:*",
+    "@deepseek-ai/dsh-client-ui-layout": "workspace:*",
+    "@deepseek-ai/dsh-client-ui-renderer": "workspace:*",
+    "@deepseek-ai/dsh-client-ui-settings": "workspace:*",
+    "@deepseek-ai/dsh-client-ui-sidebar": "workspace:*",
+    "@deepseek-ai/dsh-client-ui-slots": "workspace:*",
+    "@deepseek-ai/dsh-host-webserver": "workspace:*",
+    "@deepseek-ai/dsh-llm": "workspace:*",
+    "@deepseek-ai/dsh-p2p-core": "workspace:*",
+    "@deepseek-ai/dsh-skill": "workspace:*",
+    "@deepseek-ai/dsh-tools": "workspace:*",
+    "@deepseek-ai/dsh-util-values": "workspace:*",
+    "@deepseek-ai/dsh-web": "workspace:*",
+    "@types/mailparser": "^3.9.0",
+    "@types/nodemailer": "^8.0.2",
+    "@types/sql.js": "^1.4.9",
+    "esbuild": "^0.25.0",
+    "react": "^19.3.1"
+  },
+  "files": [
+    "cordis.patch.yml",
+    "icon.svg",
+    "lib/index.js",
+    "lib/client.js",
+    "lib/*.map",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/types/api.js",
+    "lib/types/api.js.map",
+    "lib/panel.html",
+    "lib/panel.js",
+    "lib/panel.js.map",
+    "lib/style.css",
+    "lib/center.html",
+    "lib/center-page.js",
+    "lib/center-page.js.map",
+    "lib/center-page.css",
+    "lib/recall-process.js",
+    "lib/recall-process.js.map",
+    "lib/sql-wasm.wasm",
+    "locale/*.json",
+    "panel",
+    "LICENSE",
+    "README.md",
+    "runtime/**"
+  ],
+  "dependencies": {
+    "@deepseek-ai/dsh-credentials": "workspace:*",
+    "fflate": "^0.8.2",
+    "imapflow": "^2.12.2",
+    "mailparser": "^3.15.2",
+    "nodemailer": "^10.6.3",
+    "sql.js": "^1.14.1"
+  }
+}

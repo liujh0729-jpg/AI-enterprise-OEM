@@ -290,7 +290,7 @@
     "apps/web/katex-fonts.ts",
     "apps/web/tests/awbotdsh-api-link.e2e.ts",
     "apps/web/tests/awbotdsh-drama.e2e.ts",
-    "apps/web/tests/awbotdsh-intelligent-work-bigdata.e2e.ts",
+    "apps/web/tests/awbotdsh-secret-realm.e2e.ts",
     "snapshots/session/headless.snapshot.ts",
     "apps/cli/tests/**/*.ts",
     "apps/plugin-market-generator/tests/**/*.ts",
@@ -316,6 +316,7 @@
   ],
   "exclude": [
     "apps/desktop/tests/keyboard.spec.ts",
+    "packages/client/awbotdsh-intelligent-ecosystem/tests/**",
     "packages/client/*/src/**",
     "benchmarks/**/*.client.ts",
     "benchmarks/**/*.client.tsx",
@@ -358,10 +359,10 @@
       "path": "./packages/client/awbotdsh-media/tsconfig.host.json"
     },
     {
-      "path": "./packages/client/awbotdsh-intelligent-work/tsconfig.host.json"
+      "path": "./packages/client/awbotdsh-intelligent-ecosystem/tsconfig.host.json"
     },
     {
-      "path": "./packages/client/awbotdsh-small-world/tsconfig.host.json"
+      "path": "./packages/client/awbotdsh-secret-realm/tsconfig.host.json"
     },
     {
       "path": "./packages/host/awbotdsh-host-kit"

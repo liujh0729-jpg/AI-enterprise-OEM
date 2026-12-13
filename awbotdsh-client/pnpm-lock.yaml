@@ -3297,18 +3297,15 @@ importers:
       '@aipdd/dsh-awbotdsh-browser':
         specifier: workspace:*
         version: link:../../client/awbotdsh-browser
-      '@aipdd/dsh-awbotdsh-intelligent-work':
+      '@aipdd/dsh-awbotdsh-intelligent-ecosystem':
         specifier: workspace:*
-        version: link:../../client/awbotdsh-intelligent-work
+        version: link:../../client/awbotdsh-intelligent-ecosystem
       '@aipdd/dsh-awbotdsh-market':
         specifier: workspace:*
         version: link:../../client/awbotdsh-market
       '@aipdd/dsh-awbotdsh-media':
         specifier: workspace:*
         version: link:../../client/awbotdsh-media
-      '@aipdd/dsh-awbotdsh-small-world':
-        specifier: workspace:*
-        version: link:../../client/awbotdsh-small-world
       '@deepseek-ai/dsh-action-cards':
         specifier: workspace:*
         version: link:../../interaction/action-cards
@@ -4061,6 +4058,91 @@ importers:
         specifier: ^19.3.1
         version: 19.3.1
 
+  packages/client/awbotdsh-intelligent-ecosystem:
+    dependencies:
+      '@deepseek-ai/dsh-credentials':
+        specifier: workspace:*
+        version: link:../../credentials/credentials
+      fflate:
+        specifier: ^0.8.2
+        version: 0.8.3
+      imapflow:
+        specifier: ^2.12.2
+        version: 2.12.2
+      mailparser:
+        specifier: ^3.15.2
+        version: 3.15.2
+      nodemailer:
+        specifier: ^10.6.3
+        version: 10.6.3
+      sql.js:
+        specifier: ^1.14.1
+        version: 1.16.0
+    devDependencies:
+      '@aipdd/dsh-awbotdsh-host-kit':
+        specifier: workspace:*
+        version: link:../../host/awbotdsh-host-kit
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-agent-default-model':
+        specifier: workspace:*
+        version: link:../../core/agent-default-model
+      '@deepseek-ai/dsh-client-locale':
+        specifier: workspace:*
+        version: link:../locale
+      '@deepseek-ai/dsh-client-ui-layout':
+        specifier: workspace:*
+        version: link:../ui-layout
+      '@deepseek-ai/dsh-client-ui-renderer':
+        specifier: workspace:*
+        version: link:../ui-renderer
+      '@deepseek-ai/dsh-client-ui-settings':
+        specifier: workspace:*
+        version: link:../ui-settings
+      '@deepseek-ai/dsh-client-ui-sidebar':
+        specifier: workspace:*
+        version: link:../ui-sidebar
+      '@deepseek-ai/dsh-client-ui-slots':
+        specifier: workspace:*
+        version: link:../ui-slots
+      '@deepseek-ai/dsh-host-webserver':
+        specifier: workspace:*
+        version: link:../../host/webserver
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:*
+        version: link:../../llm/llm
+      '@deepseek-ai/dsh-p2p-core':
+        specifier: workspace:*
+        version: link:../../util/p2p-core
+      '@deepseek-ai/dsh-skill':
+        specifier: workspace:*
+        version: link:../../skill/skill
+      '@deepseek-ai/dsh-tools':
+        specifier: workspace:*
+        version: link:../../core/tools
+      '@deepseek-ai/dsh-util-values':
+        specifier: workspace:*
+        version: link:../../util/values
+      '@deepseek-ai/dsh-web':
+        specifier: workspace:*
+        version: link:../../web/web
+      '@types/mailparser':
+        specifier: ^3.9.0
+        version: 3.9.0
+      '@types/nodemailer':
+        specifier: ^8.0.2
+        version: 8.0.2
+      '@types/sql.js':
+        specifier: ^1.4.9
+        version: 1.4.11
+      esbuild:
+        specifier: ^0.25.0
+        version: 0.25.12
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+
   packages/client/awbotdsh-intelligent-work:
     dependencies:
       '@deepseek-ai/dsh-credentials':
@@ -4188,6 +4270,9 @@ importers:
       '@deepseek-ai/dsh-tool-jobs':
         specifier: workspace:*
         version: link:../../jobs/tool-jobs
+      ag-psd:
+        specifier: ^34.2.6
+        version: 34.2.6
     devDependencies:
       '@aipdd/dsh-awbotdsh-api-link':
         specifier: workspace:~
@@ -4256,24 +4341,17 @@ importers:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
 
-  packages/client/awbotdsh-small-world:
-    dependencies:
-      '@deepseek-ai/dsh-credentials':
-        specifier: workspace:*
-        version: link:../../credentials/credentials
-      koffi:
-        specifier: 3.1.1
-        version: 3.1.1
-      werift:
-        specifier: ^0.29.3
-        version: 0.29.3
+  packages/client/awbotdsh-secret-realm:
     devDependencies:
-      '@aipdd/dsh-awbotdsh-host-kit':
+      '@aipdd/dsh-awbotdsh-intelligent-ecosystem':
         specifier: workspace:*
-        version: link:../../host/awbotdsh-host-kit
+        version: link:../awbotdsh-intelligent-ecosystem
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-agent-default-model':
+        specifier: workspace:*
+        version: link:../../core/agent-default-model
       '@deepseek-ai/dsh-client-locale':
         specifier: workspace:*
         version: link:../locale
@@ -4298,9 +4376,9 @@ importers:
       '@deepseek-ai/dsh-host-webserver':
         specifier: workspace:*
         version: link:../../host/webserver
-      '@deepseek-ai/dsh-schedule':
+      '@deepseek-ai/dsh-llm':
         specifier: workspace:*
-        version: link:../../schedule/schedule
+        version: link:../../llm/llm
       '@deepseek-ai/dsh-skill':
         specifier: workspace:*
         version: link:../../skill/skill
@@ -28607,6 +28685,9 @@ packages:
     engines: {node: '>=0.4.0'}
     hasBin: true
 
+  ag-psd@34.2.6:
+    resolution: {integrity: sha512-80hwHstHNAP9lS7ZG5pdsaypYf1WgV+wjDsJXTU1Z+llq3VMrLFOewHIah0obOSzDcahVvpEglF1LUEgebadng==}
+
   agent-base@6.0.2:
     resolution: {integrity: sha512-RZNwNclF7+MS/8bDg70amg32dyeZGZxiDuQmZxKLAlQjr3jGyLx+4Kkk58UO7D2QdgFIQCovuSuZESne6RG6XQ==}
     engines: {node: '>= 6.0.0'}
@@ -31581,6 +31662,9 @@ packages:
   pako@1.0.11:
     resolution: {integrity: sha512-4hLB8Py4zZce5s4yd9XzopqwVv/yGNhV1Bl8NTmCq1763HeK2+EwVTv+leGeL13Dnh2wfbqowVPXCIO0z4taYw==}
 
+  pako@2.1.0:
+    resolution: {integrity: sha512-w+eufiZ1WuJYgPXbV/PO3NCMEc3xqylkKHzp8bxp1uW4qaSNQUkwmLLEc3kKsfz8lpV1F8Ht3U1Cm+9Srog2ug==}
+
   papaparse@5.5.3:
     resolution: {integrity: sha512-5QvjGxYVjxO59MGU2lHVYpRWBBtKHnlIAcSe1uNFCkkptUh63NFRj0FJQm7nR67puEruUci/ZkjmEFrjCAyP4A==}
 
@@ -33079,10 +33163,6 @@ packages:
 
   werift@0.26.0:
     resolution: {integrity: sha512-pH8l4jmp+oNnyGG9FrqkBf8r+Tz+1oDE6rshqtMlpfUzf90rJCn/XS81yalXl58T3tnsXnNQnhwkW/nE0wbFRA==}
-    engines: {node: '>=22'}
-
-  werift@0.29.3:
-    resolution: {integrity: sha512-KIuCDgWLQn9vbVJKnD9dU8qp4a7bAvXsO7k2z5UWroI1OqKmZOR2J1Bj7/Jw9D9a3/I/++hZfHXOLLhkS7S78g==}
     engines: {node: '>=22'}
 
   whatwg-encoding@2.0.0:
@@ -36666,6 +36746,11 @@ snapshots:
 
   acorn@8.18.0: {}
 
+  ag-psd@34.2.6:
+    dependencies:
+      base64-js: 1.5.1
+      pako: 2.1.0
+
   agent-base@6.0.2(supports-color@9.4.0):
     dependencies:
       debug: 4.4.3(supports-color@9.4.0)
@@ -40129,6 +40214,8 @@ snapshots:
 
   pako@1.0.11: {}
 
+  pako@2.1.0: {}
+
   papaparse@5.5.3: {}
 
   papaparse@5.7.0: {}
@@ -41697,12 +41784,6 @@ snapshots:
   webidl-conversions@8.0.1: {}
 
   werift@0.26.0:
-    dependencies:
-      buffer: 6.0.3
-      mediabunny: 1.66.5
-      multicast-dns: 7.2.5
-
-  werift@0.29.3:
     dependencies:
       buffer: 6.0.3
       mediabunny: 1.66.5

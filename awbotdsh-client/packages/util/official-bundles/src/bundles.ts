@@ -62,6 +62,10 @@ export const RETIRED_BUNDLES: ReadonlySet<string> = new Set([
   '@aipdd/dsh-awbotdsh-knowledge',
   // 2026-12-09：VectCut 并入 @aipdd/dsh-awbotdsh-media，剪辑工具、草稿模板与技能由创作插件提供。
   '@aipdd/dsh-awbotdsh-vectcut',
+  // 2026-12-14：智慧工作 + 小世界合并为 @aipdd/dsh-awbotdsh-intelligent-ecosystem；不退役旧名，
+  // 老 profile 里的残留条目会继续加载并报「包不可用」。
+  '@aipdd/dsh-awbotdsh-intelligent-work',
+  '@aipdd/dsh-awbotdsh-small-world',
 ])
 
 /** The bundle list a `dsh plugin` init uses for a name with no shipped template. */

@@ -96,7 +96,7 @@ describe('rolling update channel declarations', () => {
 
   it('ships every plugin pointing at the rolling release index', () => {
     const manifests = clientManifests()
-    expect(manifests.length).toBeGreaterThanOrEqual(7)
+    expect(manifests.length).toBeGreaterThanOrEqual(6)
     for (const manifest of manifests) {
       expect(manifest.dsh?.update, manifest.name).toEqual({ sources: [{ kind: 'index', url: ROLLING_INDEX_URL }] })
     }
@@ -107,7 +107,7 @@ describe('rolling update channel declarations', () => {
       plugins: Array<{ name: string; spec: string; sources?: unknown }>
     }
     const shipped = catalog.plugins.filter(plugin => plugin.spec.startsWith('https://github.com/'))
-    expect(shipped.length).toBeGreaterThanOrEqual(7)
+    expect(shipped.length).toBeGreaterThanOrEqual(6)
     for (const plugin of shipped) {
       expect(plugin.spec.startsWith(ROLLING_ASSET_PREFIX), plugin.name).toBe(true)
       expect(plugin.sources, plugin.name).toEqual([{ kind: 'index', url: ROLLING_INDEX_URL }])

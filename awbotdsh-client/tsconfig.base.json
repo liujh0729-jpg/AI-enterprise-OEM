@@ -30,8 +30,9 @@
     "paths": {
       "@aipdd/dsh-awbotdsh-aipdd": ["./packages/client/awbotdsh-aipdd/src/index.ts"],
       "@aipdd/dsh-awbotdsh-host-kit": ["./packages/host/awbotdsh-host-kit/src/index.ts"],
-      "@aipdd/dsh-awbotdsh-intelligent-work": ["./packages/client/awbotdsh-intelligent-work/src/index.ts"],
-      "@aipdd/dsh-awbotdsh-intelligent-work/client": ["./packages/client/awbotdsh-intelligent-work/src/client/index.ts"],
+      "@aipdd/dsh-awbotdsh-intelligent-ecosystem": ["./packages/client/awbotdsh-intelligent-ecosystem/src/index.ts"],
+      "@aipdd/dsh-awbotdsh-intelligent-ecosystem/client": ["./packages/client/awbotdsh-intelligent-ecosystem/src/client/index.ts"],
+      "@aipdd/dsh-awbotdsh-intelligent-ecosystem/api": ["./packages/client/awbotdsh-intelligent-ecosystem/src/api.ts"],
       "@dsh-remote/crypto": ["./packages/remote/crypto/src/index.ts"],
       "@dsh-remote/protocol": ["./packages/remote/protocol/src/index.ts"],
       "@dsh-remote/webrtc": ["./packages/remote/webrtc/src/index.ts"],

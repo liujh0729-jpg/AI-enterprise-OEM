@@ -43,6 +43,8 @@
     "scripts/test-css-identifier.ts"
   ],
   "exclude": [
+    "packages/client/awbotdsh-intelligent-ecosystem/tests/**",
+    "packages/client/awbotdsh-secret-realm/tests/**",
     "packages/client/*/tests/**/*.host.spec.ts",
     "packages/client/*/tests/**/*.host.e2e.ts",
     "packages/client/*/tests/**/*.host.ts"
@@ -52,10 +54,7 @@
       "path": "./packages/client/awbotdsh-media/tsconfig.client.json"
     },
     {
-      "path": "./packages/client/awbotdsh-intelligent-work/tsconfig.client.json"
-    },
-    {
-      "path": "./packages/client/awbotdsh-small-world/tsconfig.client.json"
+      "path": "./packages/client/awbotdsh-intelligent-ecosystem/tsconfig.client.json"
     },
     {
       "path": "./packages/client/awbotdsh-market/tsconfig.client.json"

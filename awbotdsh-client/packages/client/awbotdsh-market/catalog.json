@@ -54,10 +54,10 @@
       ]
     },
     {
-      "name": "@aipdd/dsh-awbotdsh-intelligent-work",
-      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-intelligent-work-0.4.4.tgz",
-      "version": "0.4.4",
-      "description": "AWBotDSH 智慧工作：本机为主 + 共享大数据网络（P2P 分片）+ 官方数据通道；热点与趋势分析、潜客数据挖掘、营销数据小工具；含知识库、数字资产与 AI 邮箱",
+      "name": "@aipdd/dsh-awbotdsh-intelligent-ecosystem",
+      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-intelligent-ecosystem-0.1.1.tgz",
+      "version": "0.1.1",
+      "description": "AWBotDSH 智慧生态：智慧分析（热点/趋势/电商情报/企业智能/资产与金融等功能集群）、日常工作、营销工具、小世界与社交直播、应用中心；本机为主 + P2P 共享网络",
       "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
       "tags": [
         "内置"
@@ -75,23 +75,6 @@
       "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-market-0.2.6.tgz",
       "version": "0.2.6",
       "description": "AIPDD 技能与插件市场：搜索、安装、管理 DSH 插件与 SkillHub 技能",
-      "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
-      "tags": [
-        "内置"
-      ],
-      "builtin": true,
-      "sources": [
-        {
-          "kind": "index",
-          "url": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/plugins-index.json"
-        }
-      ]
-    },
-    {
-      "name": "@aipdd/dsh-awbotdsh-small-world",
-      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-small-world-0.8.1.tgz",
-      "version": "0.8.1",
-      "description": "AWBotDSH 小世界桌面导航与宿主适配（社交、直播、供需服务；邮箱与数字云盘已迁至智慧工作）",
       "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
       "tags": [
         "内置"

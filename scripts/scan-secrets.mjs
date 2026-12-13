@@ -34,7 +34,7 @@ const ALLOW_FILES = new Map([
   ['backend/src/feature/runtime-guard.spec.ts', '安全规则单测使用的假 AKIA 值'],
   ['scripts/verify-aliyun-call.mjs', '探针脚本的 FAKE_KEY_ID'],
   ['scripts/verify-aliyun-mail.mjs', '探针脚本的 FAKE_KEY_ID'],
-  ['awbotdsh-client/packages/client/awbotdsh-small-world/runtime/test/ddns.test.mjs', 'DDNS 单测假 LTAI'],
+  ['awbotdsh-client/packages/client/awbotdsh-intelligent-ecosystem/runtime/test/ddns.test.mts', 'DDNS 单测假 LTAI'],
   ['awbot-app/packages/dartssh2/test/fixtures', 'dartssh2 上游合成测试密钥'],
   ['services/ds-harness-remote/packages/plugin/tests/session-upstream-failure.test.ts', '上游错误脱敏单测假 Key'],
   ['awbot-app/app/lib/ui/remote/ssh_host_form.dart', 'SSH 私钥输入框的 UI 占位符（BEGIN PRIVATE KEY 文案）'],

@@ -1,0 +1,1037 @@
+// 日常工作·会议：邀请制小会议（视频 6 / 投屏+语音 8 / 纯语音 12），mesh 直连，主持人为信令节点。
+// 接口：主持人动作走 /api/intelligent-work/meeting/*，受邀者动作用受邀者入口 /api/awbotdsh-meeting/*。
+if (!(window as any).AwbotdshInsightMeetingViews) (function () {
+  'use strict'
+
+  function install (kit: import('./types/kit.ts').PanelKit) {
+    var h = kit.h
+    var t = kit.t
+    var toast = kit.toast
+    var showModal = kit.showModal
+    var reportError = kit.reportError
+    var render = kit.render
+
+    var TYPE_LABEL: Record<string, string> = { video: 'video', screen: 'screen', voice: 'voice' }
+
+    var M: any = {
+      page: 'home',
+      state: null,
+      error: '',
+      loading: false,
+      busy: false,
+      form: { type: '', title: '', ice: '' },
+      publicHost: loadStored('awbotdsh.meeting.publicHost') || '',
+      guest: { host: loadStored('awbotdsh.meeting.host') || '', meetingId: '', code: '', name: '', pasted: '' },
+      room: null
+    }
+
+    function loadStored (key: string): string {
+      try { return window.localStorage.getItem(key) || '' } catch (error) { void error; return '' }
+    }
+
+    function store (key: string, value: string): void {
+      try { window.localStorage.setItem(key, value) } catch (error) { void error }
+    }
+
+    function errorText (error: any): string {
+      return error && error.message ? error.message : String(error)
+    }
+
+    /** 把网络类错误与常见服务端错误翻译成可行动的文案。 */
+    function friendlyError (error: any): string {
+      var code = error && error.code
+      if (code === 'meeting.invite-invalid' || code === 'meeting.invite-expired') return t('meeting.errInvite')
+      if (code === 'meeting.full') return t('meeting.errFull')
+      if (code === 'meeting.rate-limited') return t('meeting.errRate')
+      if (code === 'meeting.p2p-off') return t('meeting.p2pOffBody')
+      var message = errorText(error)
+      if (/failed to fetch|networkerror|load failed|network request failed/i.test(message)) {
+        return t('meeting.errNetwork', { host: cleanHost(M.guest.host) })
+      }
+      return message
+    }
+
+    function cleanHost (value: string): string {
+      return String(value || '').trim().replace(/\/+$/, '')
+    }
+
+    function normalizeCode (value: string): string {
+      return String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+    }
+
+    function randomNonce (): string {
+      var bytes = new Uint8Array(12)
+      window.crypto.getRandomValues(bytes)
+      return Array.prototype.map.call(bytes, function (byte: number) { return ('0' + byte.toString(16)).slice(-2) }).join('')
+    }
+
+    function copyText (value: string): void {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(value).then(function () { toast(t('meeting.copied'), 'ok') }, function () { toast(value, 'ok') })
+      } else {
+        toast(value, 'ok')
+      }
+    }
+
+    function typeLabel (type: string): string {
+      return t('meeting.type.' + (TYPE_LABEL[type] || 'video'))
+    }
+
+    /** 一段可直接发给对方的邀请信息；受邀者整段粘贴即可自动拆分。 */
+    function inviteText (meeting: any, code: string): string {
+      var host = cleanHost(M.publicHost) || cleanHost((M.state && M.state.baseUrl) || window.location.origin)
+      return ['【AWBotDSH 会议邀请】', '地址：' + host, '会议号：' + meeting.id, '邀请码：' + code].join('\n')
+    }
+
+    function parseInvite (text: string): boolean {
+      var value = String(text || '')
+      var host = value.match(/(https?:\/\/[^\s，,；;]+)/)
+      var meetingId = value.match(/会议号[:：]\s*([0-9a-zA-Z-]{6,40})/) || value.match(/(?:meeting\s*id)[:：]\s*([0-9a-zA-Z-]{6,40})/i)
+      var code = value.match(/邀请码[:：]\s*([0-9A-Za-z-]{8,32})/) || value.match(/(?:invite\s*code)[:：]\s*([0-9A-Za-z-]{8,32})/i)
+      if (!host && !meetingId && !code) return false
+      if (host) M.guest.host = cleanHost(host[1])
+      if (meetingId) M.guest.meetingId = meetingId[1]
+      if (code) M.guest.code = code[1]
+      return true
+    }
+
+    function typeCapacity (type: string): number {
+      var caps = (M.state && M.state.types) || { video: 6, screen: 8, voice: 12 }
+      return caps[type] || 0
+    }
+
+    /* ------------------------------------------------ 主持人状态 */
+
+    function loadState (): Promise<any> {
+      M.loading = true
+      return kit.apiGet('meeting/state').then(function (state) {
+        M.state = state
+        M.loading = false
+        if (state && state.meeting && state.meeting.iceServers && !M.form.ice) {
+          M.form.ice = JSON.stringify(state.meeting.iceServers)
+        }
+        render()
+        return state
+      }).catch(function (error) {
+        M.loading = false
+        M.error = errorText(error)
+        render()
+      })
+    }
+
+    function createMeeting (): void {
+      if (!M.form.type) { M.error = t('meeting.pickTypeFirst'); render(); return }
+      var ice: unknown
+      var rawIce = String(M.form.ice || '').trim()
+      if (rawIce) {
+        try { ice = JSON.parse(rawIce) } catch (error) { M.error = t('meeting.iceInvalid'); render(); return }
+      } else {
+        ice = []
+      }
+      M.busy = true
+      M.error = ''
+      kit.api('meeting/create', { type: M.form.type, title: M.form.title, iceServers: ice }).then(function (state) {
+        M.state = state
+        M.busy = false
+        render()
+        // 创建即入会：邀请码可以在会议室里继续生成。
+        enterRoom()
+      }).catch(function (error) {
+        M.busy = false
+        M.error = errorText(error)
+        render()
+      })
+    }
+
+    function issueInvite (): void {
+      M.busy = true
+      kit.api('meeting/invite').then(function () {
+        M.busy = false
+        return loadState()
+      }).catch(function (error) {
+        M.busy = false
+        M.error = errorText(error)
+        render()
+      })
+    }
+
+    function revokeInvite (id: string): void {
+      kit.api('meeting/revoke', { inviteId: id }).then(function () { return loadState() }).catch(reportError)
+    }
+
+    function endMeeting (): void {
+      showModal(t('meeting.endConfirmTitle'), h('p', null, t('meeting.endConfirmBody')), [
+        { label: t('common.cancel') },
+        {
+          label: t('meeting.end'),
+          kind: 'danger',
+          onClick: function (close: () => void) {
+            close()
+            call.stop(true)
+            kit.api('meeting/end').then(function () { return loadState() }).catch(reportError)
+          }
+        }
+      ])
+    }
+
+    function kick (peerId: string): void {
+      kit.api('meeting/kick', { peerId: peerId }).then(function () { return loadState() }).catch(reportError)
+    }
+
+    /** 会议室里也能继续邀请：生成邀请码并给出整段邀请信息。 */
+    function inviteInRoom (): void {
+      kit.api('meeting/invite').then(function (invite: any) {
+        var host = cleanHost(M.publicHost) || cleanHost((M.state && M.state.baseUrl) || window.location.origin)
+        var build = function (value: string) {
+          return ['【AWBotDSH 会议邀请】', '地址：' + value, '会议号：' + call.meeting.id, '邀请码：' + invite.code].join('\n')
+        }
+        var pre: any
+        var input = h('input', {
+          value: host,
+          oninput: function (event: any) { pre.textContent = build(cleanHost(event.target.value)) }
+        })
+        pre = h('pre', { class: 'meeting-invite-text' }, build(host))
+        showModal(t('meeting.invite'), h('div', null,
+          h('p', { class: 'muted' }, t('meeting.inviteReady')),
+          h('label', { class: 'field' }, h('span', null, t('meeting.publicHostLabel')), input),
+          pre), [
+          { label: t('meeting.copyInvite'), kind: 'primary', onClick: function (close: () => void) { copyText(pre.textContent); close() } },
+          { label: t('common.cancel') }
+        ])
+      }).catch(reportError)
+    }
+
+    /* ------------------------------------------------ 首页视图 */
+
+    function ownerSection () {
+      var state = M.state
+      if (!state) return h('div', { class: 'panel' }, M.loading ? t('common.loading') : t('common.none'))
+      if (!state.identity || !state.identity.available) {
+        return h('div', { class: 'panel' },
+          h('h3', null, t('meeting.p2pOffTitle')),
+          h('p', { class: 'muted' }, t('meeting.p2pOffBody')))
+      }
+      if (!state.meeting) return createForm()
+      return meetingPanel(state)
+    }
+
+    function createForm () {
+      var types = ['video', 'screen', 'voice']
+      return h('div', { class: 'panel' },
+        h('h3', null, t('meeting.createTitle')),
+        h('p', { class: 'muted' }, t('meeting.createHint')),
+        h('div', { class: 'meeting-types' }, types.map(function (type) {
+          var selected = M.form.type === type
+          return h('button', {
+            type: 'button',
+            class: 'meeting-type' + (selected ? ' active' : ''),
+            onclick: function () { M.form.type = type; render() }
+          },
+          h('strong', null, typeLabel(type)),
+          h('span', null, t('meeting.typeHint.' + type)),
+          h('small', null, t('meeting.capacity', { count: typeCapacity(type) })))
+        })),
+        h('label', { class: 'field' }, h('span', null, t('meeting.titleLabel')),
+          h('input', {
+            value: M.form.title,
+            placeholder: t('meeting.titlePlaceholder'),
+            oninput: function (event: any) { M.form.title = event.target.value }
+          })),
+        h('details', null,
+          h('summary', null, t('meeting.iceTitle')),
+          h('p', { class: 'muted' }, t('meeting.iceHint')),
+          h('textarea', {
+            rows: 3,
+            value: M.form.ice,
+            placeholder: '[{ "urls": "stun:stun.example.org:3478" }]',
+            oninput: function (event: any) { M.form.ice = event.target.value }
+          })),
+        h('div', { class: 'actions' },
+          h('button', { class: 'btn primary', disabled: M.busy || !M.form.type, onclick: createMeeting }, M.busy ? t('meeting.creating') : t('meeting.create'))))
+    }
+
+    function meetingPanel (state: any) {
+      var meeting = state.meeting
+      var activeInvites = (state.invites || []).filter(function (item: any) { return !item.usedAt })
+      var usedInvites = (state.invites || []).filter(function (item: any) { return item.usedAt })
+      return h('div', { class: 'panel' },
+        h('h3', null, meeting.title),
+        h('div', { class: 'meta' },
+          h('span', { class: 'pill' }, typeLabel(meeting.type)),
+          h('span', { class: 'pill' }, t('meeting.capacity', { count: meeting.capacity })),
+          h('span', { class: 'pill' }, t('meeting.people', { count: (state.participants || []).length }))),
+        h('p', { class: 'muted' }, t('meeting.inviteOnlyHint')),
+        h('div', { class: 'meeting-invite-line' },
+          h('code', null, t('meeting.meetingId', { id: meeting.id })),
+          h('button', { class: 'btn small', onclick: function () { copyText(meeting.id) } }, t('meeting.copy'))),
+        h('div', { class: 'actions' },
+          h('button', { class: 'btn primary', disabled: M.busy, onclick: enterRoom }, M.busy ? t('meeting.connecting') : t('meeting.enter')),
+          h('button', { class: 'btn', disabled: M.busy || activeInvites.length >= meeting.capacity - 1, onclick: issueInvite }, t('meeting.invite')),
+          h('button', { class: 'btn danger', onclick: endMeeting }, t('meeting.end'))),
+        h('h4', null, t('meeting.invitesTitle')),
+        activeInvites.length
+          ? h('div', { class: 'meeting-invites' }, activeInvites.map(function (item: any) {
+            return h('div', { class: 'meeting-invite' },
+              h('code', null, item.code),
+              h('span', { class: 'muted' }, t('meeting.expiresAt', { time: kit.formatTime(item.expiresAt) })),
+              h('button', { class: 'btn small', onclick: function () { copyText(item.code) } }, t('meeting.copy')),
+              h('button', { class: 'btn small', onclick: function () { copyText(inviteText(meeting, item.code)) } }, t('meeting.copyInvite')),
+              h('button', { class: 'btn small', onclick: function () { revokeInvite(item.id) } }, t('meeting.revoke')))
+          }))
+          : h('p', { class: 'muted' }, t('meeting.noInvites')),
+        usedInvites.length ? h('p', { class: 'muted' }, t('meeting.usedInvites', { count: usedInvites.length })) : null,
+        h('h4', null, t('meeting.membersTitle')),
+        (state.participants || []).length
+          ? h('div', { class: 'meeting-members' }, state.participants.map(function (item: any) {
+            return h('div', { class: 'meeting-member' },
+              h('span', null, item.name),
+              h('code', { class: 'muted' }, item.peerId.slice(0, 10)),
+              state.identity && state.identity.peerId === item.peerId
+                ? h('span', { class: 'pill' }, t('meeting.hostTag'))
+                : h('button', { class: 'btn small', onclick: function () { kick(item.peerId) } }, t('meeting.kick')))
+          }))
+          : h('p', { class: 'muted' }, t('meeting.noMembers')),
+        h('label', { class: 'field' }, h('span', null, t('meeting.publicHostLabel')),
+          h('input', {
+            value: M.publicHost,
+            placeholder: t('meeting.publicHostPlaceholder'),
+            oninput: function (event: any) {
+              M.publicHost = event.target.value
+              store('awbotdsh.meeting.publicHost', event.target.value)
+            }
+          })),
+        h('p', { class: 'muted meeting-address' }, t('meeting.publicHostHint')),
+        h('p', { class: 'muted meeting-address' }, t('meeting.addressHint', { url: state.baseUrl || '' })))
+    }
+
+    function guestSection () {
+      return h('div', { class: 'panel' },
+        h('h3', null, t('meeting.guestTitle')),
+        h('p', { class: 'muted' }, t('meeting.guestHint')),
+        h('label', { class: 'field' }, h('span', null, t('meeting.pasteLabel')),
+          h('textarea', {
+            rows: 3,
+            value: M.guest.pasted,
+            placeholder: t('meeting.pastePlaceholder'),
+            oninput: function (event: any) { M.guest.pasted = event.target.value },
+            onpaste: function (event: any) {
+              var target = event.target
+              window.setTimeout(function () {
+                M.guest.pasted = target.value
+                if (parseInvite(target.value)) render()
+              }, 0)
+            },
+            onblur: function (event: any) {
+              M.guest.pasted = event.target.value
+              if (parseInvite(event.target.value)) render()
+            }
+          })),
+        h('label', { class: 'field' }, h('span', null, t('meeting.hostLabel')),
+          h('input', {
+            value: M.guest.host,
+            placeholder: 'http://[2001:db8::1]:8123',
+            oninput: function (event: any) { M.guest.host = event.target.value }
+          })),
+        h('label', { class: 'field' }, h('span', null, t('meeting.meetingIdLabel')),
+          h('input', {
+            value: M.guest.meetingId,
+            oninput: function (event: any) { M.guest.meetingId = event.target.value.trim() }
+          })),
+        h('label', { class: 'field' }, h('span', null, t('meeting.codeLabel')),
+          h('input', {
+            value: M.guest.code,
+            placeholder: 'XXXXX-XXXXX',
+            oninput: function (event: any) { M.guest.code = event.target.value }
+          })),
+        h('label', { class: 'field' }, h('span', null, t('meeting.nameLabel')),
+          h('input', {
+            value: M.guest.name,
+            placeholder: t('meeting.namePlaceholder'),
+            oninput: function (event: any) { M.guest.name = event.target.value }
+          })),
+        h('div', { class: 'actions' },
+          h('button', { class: 'btn primary', disabled: M.busy, onclick: joinAsGuest }, M.busy ? t('meeting.connecting') : t('meeting.join'))))
+    }
+
+    function home () {
+      return h('div', { class: 'page' },
+        h('section', { class: 'hero' },
+          h('h2', null, t('meeting.title')),
+          h('p', null, t('meeting.desc'))),
+        M.error ? h('div', { class: 'notice error' }, M.error) : null,
+        ownerSection(),
+        guestSection())
+    }
+
+    /* ------------------------------------------------ 信令与媒体 */
+
+    var GUEST_PATH = '/api/awbotdsh-meeting'
+
+    var call: any = {
+      active: false,
+      isOwner: false,
+      token: '',
+      baseUrl: '',
+      self: null,
+      meeting: null,
+      participants: [],
+      sharer: null,
+      iceServers: [],
+      pcs: new Map(),
+      streams: new Map(),
+      preview: null,
+      timer: null,
+      after: 0,
+      polling: false,
+      micTrack: null,
+      camTrack: null,
+      screenTrack: null,
+      fileVideoTrack: null,
+      fileAudioTrack: null,
+      fileEl: null,
+      fileName: '',
+      micReady: false,
+      needTap: false,
+      knownNames: new Map(),
+      micOn: true,
+      camOn: false,
+      sharing: false,
+      playing: false,
+      shareViaFile: false,
+      listenOnly: false,
+      status: ''
+    }
+
+    function guestPost (action: string, body: Record<string, unknown>): Promise<any> {
+      return fetch(call.baseUrl + GUEST_PATH + '/' + action, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body)
+      }).then(readGuest)
+    }
+
+    function guestGet (action: string, query: Record<string, string>): Promise<any> {
+      var search = new URLSearchParams(query).toString()
+      return fetch(call.baseUrl + GUEST_PATH + '/' + action + '?' + search).then(readGuest)
+    }
+
+    function readGuest (response: any): Promise<any> {
+      return response.json().catch(function () { return null }).then(function (data: any) {
+        if (!response.ok) {
+          var error: any = new Error((data && data.error) || ('HTTP ' + response.status))
+          error.code = data && data.code
+          error.status = response.status
+          throw error
+        }
+        return data
+      })
+    }
+
+    function signal (toPeerId: string, kind: string, payload: unknown): void {
+      if (!call.active) return
+      guestPost('signal', { token: call.token, toPeerId: toPeerId, kind: kind, payload: payload }).catch(function (error) {
+        if (error.status === 401) stopCall(t('meeting.endedByHost'))
+      })
+    }
+
+    function ensurePeer (peerId: string): any {
+      var existing = call.pcs.get(peerId)
+      if (existing) return existing
+      var pc = new RTCPeerConnection({ iceServers: call.iceServers || [] })
+      var audioSender = pc.addTransceiver('audio', { direction: 'sendrecv' }).sender
+      var videoSender = pc.addTransceiver('video', { direction: 'sendrecv' }).sender
+      var meta = { pc: pc, audioSender: audioSender, videoSender: videoSender }
+      call.pcs.set(peerId, meta)
+      if (call.micTrack) audioSender.replaceTrack(call.micTrack).catch(function () {})
+      var video = videoOut()
+      if (video) videoSender.replaceTrack(video).catch(function () {})
+      pc.ontrack = function (event: any) {
+        var stream = call.streams.get(peerId)
+        if (!stream) { stream = new MediaStream(); call.streams.set(peerId, stream) }
+        stream.addTrack(event.track)
+        render()
+        attachStreams()
+      }
+      pc.onicecandidate = function (event: any) {
+        if (event.candidate) signal(peerId, 'ice', { candidate: event.candidate })
+      }
+      pc.onconnectionstatechange = function () {
+        if (pc.connectionState === 'connected') tune(pc)
+        if (pc.connectionState === 'failed') {
+          call.status = t('meeting.peerFailed')
+          render()
+        }
+      }
+      return meta
+    }
+
+    function offerTo (peerId: string): Promise<void> {
+      var meta = ensurePeer(peerId)
+      return meta.pc.createOffer().then(function (offer: any) {
+        return meta.pc.setLocalDescription(offer)
+      }).then(function () {
+        signal(peerId, 'offer', { offer: meta.pc.localDescription })
+      }).catch(function (error) { call.status = errorText(error); render() })
+    }
+
+    function tune (pc: any): void {
+      var type = call.meeting && call.meeting.type
+      call.pcs.forEach(function (meta: any) {
+        if (meta.pc !== pc) return
+        try {
+          var params = meta.videoSender.getParameters()
+          if (!params.encodings || !params.encodings.length) params.encodings = [{}]
+          params.encodings[0].maxBitrate = type === 'screen' ? 1500000 : 600000
+          meta.videoSender.setParameters(params).catch(function () {})
+        } catch (error) { void error }
+      })
+    }
+
+    function handleMessage (message: any): void {
+      if (!message || message.from === call.self.peerId) return
+      var meta: any
+      if (message.kind === 'offer') {
+        meta = ensurePeer(message.from)
+        meta.pc.setRemoteDescription(message.payload.offer).then(function () {
+          return meta.pc.createAnswer()
+        }).then(function (answer: any) {
+          return meta.pc.setLocalDescription(answer)
+        }).then(function () {
+          signal(message.from, 'answer', { answer: meta.pc.localDescription })
+        }).catch(function (error) { call.status = errorText(error); render() })
+      } else if (message.kind === 'answer') {
+        meta = call.pcs.get(message.from)
+        if (meta) meta.pc.setRemoteDescription(message.payload.answer).catch(function () {})
+      } else if (message.kind === 'ice') {
+        meta = call.pcs.get(message.from)
+        if (meta) meta.pc.addIceCandidate(message.payload.candidate).catch(function () {})
+      } else if (message.kind === 'leave') {
+        dropPeer(message.from)
+        render()
+      }
+    }
+
+    function dropPeer (peerId: string): void {
+      var meta = call.pcs.get(peerId)
+      if (meta) { try { meta.pc.close() } catch (error) { void error } }
+      call.pcs.delete(peerId)
+      call.streams.delete(peerId)
+    }
+
+    function roomSignature (): string {
+      return JSON.stringify([
+        call.participants.map(function (participant: any) { return participant.peerId + ':' + participant.name }).sort(),
+        call.sharer
+      ])
+    }
+
+    function pollTick (): void {
+      if (!call.active || call.polling) return
+      call.polling = true
+      guestGet('poll', { token: call.token, after: String(call.after) }).then(function (result: any) {
+        call.polling = false
+        var previous = roomSignature()
+        call.after = result.cursor
+        call.participants = result.participants || []
+        call.sharer = result.sharer || null
+        if (result.meeting) call.meeting = result.meeting
+        ;(result.messages || []).forEach(handleMessage)
+        var names: Map<string, string> = new Map()
+        call.participants.forEach(function (participant: any) {
+          if (participant.peerId !== call.self.peerId) names.set(participant.peerId, participant.name)
+        })
+        var known: Map<string, string> = call.knownNames
+        known.forEach(function (name: string, peerId: string) {
+          if (!names.has(peerId)) toast(t('meeting.left', { name: name }), '')
+        })
+        names.forEach(function (name: string, peerId: string) {
+          if (!known.has(peerId)) toast(t('meeting.joined', { name: name }), 'ok')
+        })
+        call.knownNames = names
+        var present: Record<string, boolean> = {}
+        call.participants.forEach(function (participant: any) { present[participant.peerId] = true })
+        var knownPeers: string[] = []
+        call.pcs.forEach(function (_meta: any, peerId: string) { knownPeers.push(peerId) })
+        knownPeers.forEach(function (peerId) {
+          if (!present[peerId]) dropPeer(peerId)
+        })
+        call.participants.forEach(function (participant: any) {
+          if (participant.peerId === call.self.peerId) return
+          if (!call.pcs.has(participant.peerId) && participant.seq < call.self.seq) void offerTo(participant.peerId)
+        })
+        if (roomSignature() !== previous) {
+          render()
+          attachStreams()
+        }
+      }).catch(function (error) {
+        call.polling = false
+        if (error.status === 401) {
+          stopCall(t('meeting.endedByHost'))
+        } else if (!call.status) {
+          call.status = friendlyError(error)
+          render()
+        }
+      })
+    }
+
+    function startCall (result: any, baseUrl: string, isOwner: boolean, name: string): void {
+      if (!result || !result.token || !result.self) {
+        toast(t('meeting.notReady'), 'error')
+        return
+      }
+      stopCall(null)
+      call.active = true
+      call.isOwner = isOwner
+      call.token = result.token
+      call.baseUrl = cleanHost(baseUrl)
+      call.self = { ...result.self, name: result.self.name || name || t('meeting.me') }
+      call.meeting = result.meeting
+      call.participants = result.participants || []
+      call.sharer = result.sharer || null
+      call.iceServers = result.iceServers || []
+      call.after = 0
+      call.knownNames = new Map()
+      call.participants.forEach(function (participant: any) {
+        if (participant.peerId !== call.self.peerId) call.knownNames.set(participant.peerId, participant.name)
+      })
+      call.playing = false
+      call.shareViaFile = false
+      call.preview = null
+      call.camOn = false
+      call.sharing = false
+      call.micOn = true
+      call.status = ''
+      M.room = { name: name }
+      M.page = 'room'
+      render()
+      acquireMic().then(function () {
+        call.participants.forEach(function (participant: any) {
+          if (participant.peerId !== call.self.peerId && participant.seq < call.self.seq) void offerTo(participant.peerId)
+        })
+      })
+      if (call.timer) clearInterval(call.timer)
+      call.timer = setInterval(pollTick, 900)
+      void pollTick()
+    }
+
+    function stopCall (message: string | null): void {
+      if (call.timer) { clearInterval(call.timer); call.timer = null }
+      if (call.active) guestPost('leave', { token: call.token }).catch(function () {})
+      call.pcs.forEach(function (meta: any) { try { meta.pc.close() } catch (error) { void error } })
+      call.pcs.clear()
+      call.streams.clear()
+      stopTrack('micTrack'); stopTrack('camTrack'); stopTrack('screenTrack')
+      stopFile()
+      call.fileVideoTrack = null
+      call.fileAudioTrack = null
+      call.preview = null
+      call.active = false
+      call.token = ''
+      call.polling = false
+      call.after = 0
+      call.status = ''
+      M.page = 'home'
+      M.room = null
+      loadState().catch(function () {})
+      if (message) { M.error = message; toast(message, 'error'); render() }
+    }
+
+    function stopTrack (key: string): void {
+      var track = call[key]
+      if (track) { try { track.stop() } catch (error) { void error } }
+      call[key] = null
+    }
+
+    /* ------------------------------------------------ 媒体采集 */
+
+    function acquireMic (): Promise<void> {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        call.listenOnly = true
+        call.micReady = true
+        call.status = t('meeting.mediaUnsupported')
+        render()
+        return Promise.resolve()
+      }
+      return navigator.mediaDevices.getUserMedia({ audio: true, video: false }).then(function (stream) {
+        call.micTrack = stream.getAudioTracks()[0] || null
+        call.listenOnly = !call.micTrack
+        call.micReady = true
+        syncSenders()
+      }).catch(function () {
+        call.listenOnly = true
+        call.micReady = true
+        call.status = t('meeting.micDenied')
+        render()
+        syncSenders()
+      })
+    }
+
+    function videoOut (): MediaStreamTrack | null {
+      var type = call.meeting && call.meeting.type
+      if (type === 'video') {
+        if (call.camOn && call.camTrack) return call.camTrack
+        return call.playing ? call.fileVideoTrack : null
+      }
+      if (type === 'screen') {
+        if (call.sharing) return call.screenTrack || (call.playing ? call.fileVideoTrack : null)
+        return null
+      }
+      return null
+    }
+
+    function audioOut (): MediaStreamTrack | null {
+      if (call.playing && call.fileAudioTrack) return call.fileAudioTrack
+      return call.micOn ? call.micTrack : null
+    }
+
+    function syncSenders (): void {
+      var audio = audioOut()
+      var video = videoOut()
+      call.pcs.forEach(function (meta: any) {
+        meta.audioSender.replaceTrack(audio).catch(function () {})
+        meta.videoSender.replaceTrack(video).catch(function () {})
+      })
+      render()
+      attachStreams()
+    }
+
+    function toggleMic (): void {
+      if (!call.micTrack) {
+        acquireMic().then(syncSenders)
+        return
+      }
+      call.micOn = !call.micOn
+      syncSenders()
+    }
+
+    function toggleCamera (): void {
+      if (call.camOn) {
+        stopTrack('camTrack')
+        call.camOn = false
+        syncSenders()
+        return
+      }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast(t('meeting.mediaUnsupported'), 'error'); return }
+      navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 360, frameRate: 24 }, audio: false }).then(function (stream) {
+        stopTrack('camTrack')
+        call.camTrack = stream.getVideoTracks()[0] || null
+        call.camOn = Boolean(call.camTrack)
+        syncSenders()
+      }).catch(function (error) { toast(errorText(error), 'error') })
+    }
+
+    function toggleShare (): void {
+      if (call.sharing) {
+        if (call.shareViaFile) stopFile()
+        guestPost('share', { token: call.token, on: false }).catch(function () {})
+        stopTrack('screenTrack')
+        call.sharing = false
+        syncSenders()
+        return
+      }
+      if (call.playing) stopFile()
+      guestPost('share', { token: call.token, on: true }).then(function () {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) throw new Error(t('meeting.mediaUnsupported'))
+        return navigator.mediaDevices.getDisplayMedia({ video: { width: 1280, height: 720 }, audio: false })
+      }).then(function (stream: any) {
+        call.screenTrack = stream.getVideoTracks()[0] || null
+        call.sharing = Boolean(call.screenTrack)
+        if (call.screenTrack) {
+          call.screenTrack.onended = function () {
+            call.sharing = false
+            stopTrack('screenTrack')
+            guestPost('share', { token: call.token, on: false }).catch(function () {})
+            syncSenders()
+          }
+        }
+        syncSenders()
+      }).catch(function (error) {
+        if (error && error.code === 'meeting.share-busy') toast(t('meeting.shareBusy'), 'error')
+        else toast(errorText(error), 'error')
+      })
+    }
+
+    function pickFile (): void {
+      var input = document.getElementById('meeting-file') as HTMLInputElement
+      if (input) input.click()
+    }
+
+    function playFile (event: any): void {
+      var file = event.target && event.target.files && event.target.files[0]
+      if (event.target) event.target.value = ''
+      if (!file) return
+      stopFile()
+      var type = call.meeting && call.meeting.type
+      if (type === 'screen') {
+        // 投屏类型的视频画面要走共享位，先向主持人占位。
+        if (call.sharing) { startPlayback(file); return }
+        guestPost('share', { token: call.token, on: true }).then(function () {
+          call.sharing = true
+          call.shareViaFile = true
+          startPlayback(file)
+        }).catch(function (error) {
+          if (error && error.code === 'meeting.share-busy') toast(t('meeting.shareBusy'), 'error')
+          else toast(errorText(error), 'error')
+        })
+        return
+      }
+      startPlayback(file)
+    }
+
+    function startPlayback (file: File): void {
+      var element = document.createElement('video')
+      element.src = URL.createObjectURL(file)
+      element.loop = false
+      element.volume = 0
+      element.style.display = 'none'
+      document.body.appendChild(element)
+      element.onended = function () {
+        stopFile()
+        syncSenders()
+      }
+      void element.play().then(function () {
+        var stream: any = (element as any).captureStream ? (element as any).captureStream() : (element as any).mozCaptureStream ? (element as any).mozCaptureStream() : null
+        if (!stream) throw new Error(t('meeting.captureUnsupported'))
+        call.fileEl = element
+        call.fileName = file.name
+        call.fileVideoTrack = stream.getVideoTracks()[0] || null
+        call.fileAudioTrack = stream.getAudioTracks()[0] || null
+        call.playing = true
+        syncSenders()
+      }).catch(function (error) {
+        toast(errorText(error), 'error')
+        stopFile()
+        syncSenders()
+      })
+    }
+
+    function stopFile (): void {
+      call.playing = false
+      call.fileName = ''
+      if (call.fileEl) {
+        try { call.fileEl.pause() } catch (error) { void error }
+        if (call.fileEl.src) URL.revokeObjectURL(call.fileEl.src)
+        call.fileEl.remove()
+        call.fileEl = null
+      }
+      call.fileVideoTrack = null
+      call.fileAudioTrack = null
+      if (call.shareViaFile) {
+        call.shareViaFile = false
+        call.sharing = false
+        if (call.active) guestPost('share', { token: call.token, on: false }).catch(function () {})
+      }
+    }
+
+    /* ------------------------------------------------ 会议室视图 */
+
+    function attachStreams (): void {
+      Array.prototype.forEach.call(document.querySelectorAll('[data-meeting-video]'), function (video: any) {
+        var peerId = video.getAttribute('data-meeting-video')
+        var stream = peerId === 'self' ? selfPreviewStream() : call.streams.get(peerId)
+        if (stream && video.srcObject !== stream) {
+          video.srcObject = stream
+          var played = video.play()
+          if (played && played.catch) {
+            played.catch(function () {
+              if (!call.needTap) { call.needTap = true; render() }
+            })
+          }
+        }
+      })
+    }
+
+    function resumeAudio (): void {
+      call.needTap = false
+      Array.prototype.forEach.call(document.querySelectorAll('[data-meeting-video]'), function (video: any) {
+        var played = video.play()
+        if (played && played.catch) played.catch(function () {})
+      })
+      render()
+    }
+
+    function selfPreviewStream (): MediaStream | null {
+      if (!call.preview) call.preview = new MediaStream()
+      var video = videoOut()
+      var current = call.preview.getVideoTracks()[0] || null
+      if (video) {
+        if (current !== video) {
+          if (current) call.preview.removeTrack(current)
+          call.preview.addTrack(video)
+        }
+      } else if (current) {
+        call.preview.removeTrack(current)
+      }
+      return call.preview.getVideoTracks().length ? call.preview : null
+    }
+
+    function remoteHasVideo (peerId: string): boolean {
+      var stream = call.streams.get(peerId)
+      return Boolean(stream && stream.getVideoTracks().length)
+    }
+
+    function tile (peerId: string, name: string, self: boolean, sharing: boolean, hasVideo: boolean, mirror: boolean) {
+      var media = hasVideo
+        ? h('video', { autoplay: '', playsinline: '', class: mirror ? 'mirror' : '', 'data-meeting-video': peerId })
+        : h('div', { class: 'meeting-avatar', 'aria-hidden': 'true' }, (name || '?').slice(0, 1))
+      return h('div', { class: 'meeting-tile' + (sharing ? ' sharing' : '') },
+        media,
+        h('div', { class: 'meeting-tile-name' }, name + (self ? ' · ' + t('meeting.me') : '') + (sharing ? ' · ' + t('meeting.sharing') : '')))
+    }
+
+    function roomView () {
+      var type = call.meeting && call.meeting.type
+      var others = call.participants.filter(function (participant: any) { return participant.peerId !== call.self.peerId })
+      var sharerName = ''
+      call.participants.forEach(function (participant: any) {
+        if (participant.peerId === call.sharer) sharerName = participant.name
+      })
+      var selfEntry = {
+        peerId: 'self',
+        name: call.self.name,
+        self: true,
+        sharing: type === 'screen' && call.sharing,
+        hasVideo: Boolean(videoOut()),
+        mirror: type === 'video' && call.camOn
+      }
+      var entries = [selfEntry].concat(others.map(function (participant: any) {
+        return {
+          peerId: participant.peerId,
+          name: participant.name,
+          self: false,
+          sharing: call.sharer === participant.peerId,
+          hasVideo: remoteHasVideo(participant.peerId),
+          mirror: false
+        }
+      }))
+      // 投屏画面占满整行，排在最前面。
+      entries.sort(function (a: any, b: any) { return (b.sharing ? 1 : 0) - (a.sharing ? 1 : 0) })
+      var micLabel = call.micTrack && call.micOn ? t('meeting.micOn') : t('meeting.micOff')
+      return h('div', { class: 'page' },
+        h('section', { class: 'hero meeting-room-hero' },
+          h('h2', null, call.meeting ? call.meeting.title : t('meeting.title')),
+          h('div', { class: 'meta' },
+            h('span', { class: 'pill' }, typeLabel(type)),
+            h('span', { class: 'pill' }, t('meeting.people', { count: call.participants.length }) + '/' + (call.meeting ? call.meeting.capacity : '')),
+            call.listenOnly && call.micReady ? h('span', { class: 'pill' }, t('meeting.listenOnly')) : null,
+            sharerName ? h('span', { class: 'pill' }, t('meeting.sharingBy', { name: sharerName })) : null,
+            call.playing && call.fileName ? h('span', { class: 'pill' }, t('meeting.playingFile', { name: call.fileName })) : null)),
+        call.status ? h('div', { class: 'notice' }, call.status) : null,
+        call.needTap
+          ? h('div', { class: 'notice warn' }, h('span', null, t('meeting.tapToPlay') + ' '),
+            h('button', { class: 'btn small', onclick: resumeAudio }, t('meeting.enableSound')))
+          : null,
+        h('div', { class: 'meeting-grid' }, entries.map(function (entry: any) {
+          return tile(entry.peerId, entry.name, entry.self, entry.sharing, entry.hasVideo, entry.mirror)
+        })),
+        call.isOwner && call.participants.length <= 1
+          ? h('p', { class: 'muted' }, t('meeting.waiting'))
+          : null,
+        h('div', { class: 'meeting-controls' },
+          h('button', { class: 'btn' + (call.micTrack && call.micOn ? ' primary' : ''), onclick: toggleMic }, micLabel),
+          type === 'video' ? h('button', { class: 'btn' + (call.camOn ? ' primary' : ''), onclick: toggleCamera }, call.camOn ? t('meeting.camOn') : t('meeting.camOff')) : null,
+          type === 'screen' ? h('button', { class: 'btn' + (call.sharing ? ' primary' : ''), onclick: toggleShare }, call.sharing ? t('meeting.stopShare') : t('meeting.share')) : null,
+          h('button', {
+            class: 'btn',
+            onclick: function () { if (call.playing) { stopFile(); syncSenders() } else pickFile() }
+          }, call.playing ? t('meeting.stopFile') : t('meeting.playFile')),
+          call.isOwner ? h('button', { class: 'btn', onclick: inviteInRoom }, t('meeting.invite')) : null,
+          h('button', { class: 'btn danger', onclick: function () { stopCall(null) } }, t('meeting.leave')),
+          call.isOwner ? h('button', { class: 'btn danger', onclick: endMeeting }, t('meeting.end')) : null,
+          h('input', { id: 'meeting-file', type: 'file', style: 'display:none', onchange: playFile })),
+        h('h4', null, t('meeting.membersTitle')),
+        h('div', { class: 'meeting-members' }, call.participants.map(function (participant: any) {
+          return h('div', { class: 'meeting-member' },
+            h('span', null, participant.name + (participant.peerId === call.self.peerId ? ' · ' + t('meeting.me') : '')),
+            h('code', { class: 'muted' }, participant.peerId.slice(0, 10)),
+            call.isOwner && participant.peerId !== call.self.peerId
+              ? h('button', { class: 'btn small', onclick: function () { kick(participant.peerId) } }, t('meeting.kick'))
+              : null)
+        })))
+    }
+
+    function attachAfterRender (): void {
+      window.setTimeout(attachStreams, 0)
+    }
+
+    /* ------------------------------------------------ 入会动作 */
+
+    function enterRoom (): void {
+      if (!M.state || !M.state.meeting) return
+      M.busy = true
+      kit.api('meeting/join-self', { name: M.guest.name }).then(function (result) {
+        M.busy = false
+        // 主持人自己用当前面板来源访问本机服务，避免 baseUrl 是绑定地址而非可达地址。
+        startCall(result, window.location.origin, true, M.guest.name)
+      }).catch(function (error) {
+        M.busy = false
+        M.error = errorText(error)
+        render()
+      })
+    }
+
+    function joinAsGuest (): void {
+      var host = cleanHost(M.guest.host)
+      var meetingId = String(M.guest.meetingId || '').trim()
+      var code = normalizeCode(M.guest.code)
+      if (!/^https?:\/\//.test(host)) { M.error = t('meeting.hostInvalid'); render(); return }
+      if (!meetingId || !code) { M.error = t('meeting.codeRequired'); render(); return }
+      M.busy = true
+      M.error = ''
+      var nonce = randomNonce()
+      kit.api('meeting/sign', { meetingId: meetingId, code: code, nonce: nonce }).then(function (signed: any) {
+        return fetch(host + GUEST_PATH + '/join', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            meetingId: meetingId,
+            code: code,
+            peerId: signed.peerId,
+            publicKey: signed.publicKey,
+            nonce: nonce,
+            signature: signed.signature,
+            name: M.guest.name
+          })
+        }).then(readGuest)
+      }).then(function (result: any) {
+        M.busy = false
+        store('awbotdsh.meeting.host', host)
+        startCall(result, host, false, M.guest.name)
+      }).catch(function (error) {
+        M.busy = false
+        M.error = friendlyError(error)
+        render()
+      })
+    }
+
+    function go (page: string): void {
+      if (page === 'home') {
+        M.page = 'home'
+        M.error = ''
+        render()
+        loadState()
+      }
+    }
+
+    function page () {
+      if (M.page === 'room' && call.active) {
+        attachAfterRender()
+        return roomView()
+      }
+      return home()
+    }
+
+    function back (): boolean {
+      if (M.page === 'room' && call.active) {
+        stopCall(null)
+        return true
+      }
+      return false
+    }
+
+    var exportApi = { go: go, page: page, back: back, home: home }
+    return exportApi
+  }
+
+  ;(window as any).AwbotdshInsightMeetingViews = { install: install }
+})()

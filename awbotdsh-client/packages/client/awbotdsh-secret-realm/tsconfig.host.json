@@ -1,0 +1,25 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types",
+    "tsBuildInfoFile": "node_modules/.tmp/tsconfig.host.tsbuildinfo",
+    "disableSourceOfProjectReferenceRedirect": true
+  },
+  "include": [
+    "src"
+  ],
+  "exclude": [
+    "src/client"
+  ],
+  "references": [
+    { "path": "../../../vendor/cordis" },
+    { "path": "../../core/agent-default-model" },
+    { "path": "../../core/tools" },
+    { "path": "../../host/webserver" },
+    { "path": "../../llm/llm" },
+    { "path": "../../skill/skill" },
+    { "path": "../../util/values" },
+    { "path": "../awbotdsh-intelligent-ecosystem/tsconfig.host.json" }
+  ]
+}

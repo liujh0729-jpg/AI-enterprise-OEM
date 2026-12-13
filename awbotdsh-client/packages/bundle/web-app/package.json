@@ -60,9 +60,8 @@
   "dependencies": {
     "@aipdd/dsh-awbotdsh-browser": "workspace:*",
     "@aipdd/dsh-awbotdsh-media": "workspace:*",
-    "@aipdd/dsh-awbotdsh-intelligent-work": "workspace:*",
+    "@aipdd/dsh-awbotdsh-intelligent-ecosystem": "workspace:*",
     "@aipdd/dsh-awbotdsh-market": "workspace:*",
-    "@aipdd/dsh-awbotdsh-small-world": "workspace:*",
     "@aipdd/aipdd-ds-harness-remote": "workspace:*",
     "@aipdd/dsh-awbotdsh-api-link": "workspace:*",
     "@deepseek-ai/dsh-host-authentication-token": "workspace:*",
