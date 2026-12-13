@@ -308,7 +308,7 @@ export async function scanEnvironment(options: ScanOptions = {}): Promise<EnvRep
       const row = item('hyperframes-service', 'render', 'warn', false,
         text('HyperFrames producer 未就绪', 'HyperFrames producer is not ready'),
         {
-          hint: text('可一键安装到插件目录；随包资源缺失时请重新安装客户端', 'Install it into the plugin directory, or reinstall the client when bundled resources are missing'),
+          hint: text('可一键安装：优先复制随包资源，没有随包资源时用本机 npm 安装 @hyperframes/producer', 'Install in one click: copy bundled resources when present, otherwise install @hyperframes/producer with the local npm'),
           installable: 'hyperframes',
         })
       if (existing) items[items.indexOf(existing)] = row

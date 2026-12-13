@@ -16,7 +16,7 @@
 
 ### 2.1 配对载荷与地址选择
 
-二维码内容是一个 JSON 载荷：`{v:1, type:"awbotdsh-direct", host:{id,name,endpoint:[...]}, code}`。`host.id` 是主机身份，`endpoint` 是按顺序尝试的地址列表：先列本机真实网卡的 IPv4 内网地址（`http://<ip>:<port>`；排除 VMware/WSL/Hyper-V 等虚拟网卡与 169.254 链路本地地址，按 192.168 → 10 → 172.16/12 排序，识别不出真实网卡时退回全部），若用户在「环境监测 → P2P」里配置了对外地址 `advertiseEndpoint`，再去掉尾部斜杠追加在最后；都没有时退回 `127.0.0.1`。
+二维码内容是一个 JSON 载荷：`{v:1, type:"awbotdsh-direct", host:{id,name,endpoint:[...]}, code}`。`host.id` 是主机身份，`endpoint` 是按顺序尝试的地址列表：先列本机真实网卡的 IPv4 内网地址（`http://<ip>:<port>`；排除 VMware/WSL/Hyper-V 等虚拟网卡与 169.254 链路本地地址，按 192.168 → 10 → 172.16/12 排序，识别不出真实网卡时退回全部），若共享 P2P 配置里设置了对外地址 `advertiseEndpoint`（默认为空），再去掉尾部斜杠追加在最后；都没有时退回 `127.0.0.1`。
 
 主机监听 `0.0.0.0:47655`；端口被占用时退回系统分配的端口，二维码里写实际的端口。手机并行尝试列表中的地址，第一个成功的地址会被记住（地址本身是普通偏好，不是机密）；主机判定配对码无效或过期时手机立即失败并提示重新生成，不再等其余地址超时。面板展示的二维码带倒计时，过期后自动换新并与主机当前码保持同步。
 
@@ -87,7 +87,7 @@ DataChannel 打开后（`statusRtc` 的 `ready`）消息优先走它；通道未
 
 **需要真机验证。** 目前只有主机侧单测（`tests/direct-link.host.spec.ts`）覆盖配对、加密往返、信令中转与撤销，指令受理/状态/回报与 outbox 拉取确认另由同一份单测与 `tests/link-bridge.host.spec.ts`、`tests/command-runner.host.spec.ts` 覆盖（执行器用替身，未接真实 Agent 与工作区）；只读浏览由 `tests/workspace-browser.host.spec.ts` 用替身服务覆盖（未接真实 `workspaceRegistry` 与 `sessionQuery`，会话事件结构按现有日志类型读取）；手机端的地址遍历、WebRTC 协商与整条链路还没有真机端到端验证。
 
-**NAT 与 TURN。** 传输层默认不配置 ICE 服务器，也没有 TURN；跨 NAT 时 WebRTC 很可能建不起来，此时只能走 HTTP 通道，要求手机与主机同网段，或主机的对外地址有端口映射/反向代理可达。要从外网直连，需要先在「环境监测 → P2P」配置 `advertiseEndpoint`。
+**NAT 与 TURN。** 传输层默认不配置 ICE 服务器，也没有 TURN；跨 NAT 时 WebRTC 很可能建不起来，此时只能走 HTTP 通道，要求手机与主机同网段，或主机的对外地址有端口映射/反向代理可达。要从外网直连，需要让主机的对外地址可达（在共享 P2P 配置里设置 `advertiseEndpoint`，例如做好端口映射或反向代理后）。
 
 **平台组合。** 直连载荷只带主机信息与一次性码，不含平台地址；平台配对与直连配对在手机上分别完成，组合码只覆盖平台配对加主机名展示。
 

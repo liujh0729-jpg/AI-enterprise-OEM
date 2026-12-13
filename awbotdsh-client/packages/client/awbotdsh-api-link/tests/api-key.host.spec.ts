@@ -89,6 +89,7 @@ describe('aggregate AIPDD key', () => {
   it('本地只拒绝空值与空白，非空 Key 交给平台验证', async () => {
     expect(() => validateKeyFormat('   ')).toThrow('请填写')
     expect(() => validateKeyFormat('sk-has space')).toThrow('不能包含空白字符')
+    expect(() => validateKeyFormat('sk-****bbbb')).toThrow('掩码')
     // 本地不按长度/前缀判断：短 Key 也送去验证，验证通过就保存。
     const fetchMock = stubFetch(200)
     const vault: Vault = { setCalls: [], unsetCalls: 0 }
@@ -103,7 +104,7 @@ describe('aggregate AIPDD key', () => {
     const status = await saveKey(contextWith(vault), KEY)
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(url).toContain('/market/listings')
+    expect(url).toContain('/models')
     expect((init.headers as Record<string, string>).authorization).toBe(`Bearer ${KEY}`)
     expect(init.redirect).toBe('manual')
     expect(vault.setCalls).toEqual([KEY])

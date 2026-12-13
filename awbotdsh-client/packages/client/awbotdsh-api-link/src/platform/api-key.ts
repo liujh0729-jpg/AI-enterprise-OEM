@@ -14,6 +14,8 @@ export const AIPDD_KEY_REF = 'AIPDD_API_KEY'
 export const AIWORKIN_DEFAULT_BASE_URL = 'https://api.aiworkin.com'
 /** 平台官网入口；接口主机不是用户认知里的「平台地址」，两个站点都在线。 */
 export const AIWORKIN_PLATFORM_SITES = 'https://www.aipdd.work / https://www.aiworkin.com'
+/** AIPDD 模型网关：Key 验真走这里的鉴权接口，公开市场列表不能证明 Key 有效。 */
+const AIPDD_MODEL_DEFAULT_BASE_URL = 'https://app.aipdd.work/v1'
 
 const VERIFY_TIMEOUT_MS = 20_000
 const MAX_BODY_BYTES = 200_000
@@ -167,6 +169,7 @@ export function validateKeyFormat(value: unknown): string {
   if (!key) throw new Error('请填写 AIPDD API Key')
   // 不做长度或前缀判断：Key 的有效性以平台验证接口为准，避免合法 Key 被本地规则误拒。
   if (/\s/u.test(key)) throw new Error('AIPDD API Key 不能包含空白字符')
+  if (key.includes('*')) throw new Error('不要粘贴掩码后的 Key，请填写完整 Key')
   return key
 }
 
@@ -175,23 +178,36 @@ export function maskKey(key: string): string {
   return clean.length <= 7 ? 'sk-****' : `${clean.slice(0, 3)}****${clean.slice(-4)}`
 }
 
-/** 用公开市场只读接口验真；401/403 视为 Key 无效，固定主机、不跟随跳转。 */
+/** AIPDD 模型网关根：模型与鉴权接口同源，可用 AIPDD_BASE_URL 覆盖。 */
+function aipddModelBaseUrl(): string {
+  const raw = (process.env.AIPDD_BASE_URL || AIPDD_MODEL_DEFAULT_BASE_URL).trim().replace(/\/+$/, '')
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    throw new Error('AIPDD_BASE_URL 不是合法地址')
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('AIPDD_BASE_URL 只支持 http/https')
+  return raw
+}
+
+/** 用需要鉴权的模型列表验真；401/403 视为 Key 无效，固定主机、不跟随跳转。 */
 export async function verifyAipddKey(key: string): Promise<void> {
   let response: Response
   try {
-    response = await fetch(`${platformBaseUrl()}/market/listings?direction=DEMAND&page=1&pageSize=1`, {
+    response = await fetch(`${aipddModelBaseUrl()}/models`, {
       headers: { accept: 'application/json', authorization: `Bearer ${key}` },
       redirect: 'manual',
       signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS),
     })
   } catch {
-    throw new Error('AIworkin 平台不可达，无法验证 AIPDD API Key')
+    throw new Error('AIPDD 模型网关不可达，无法验证 AIPDD API Key')
   }
   if (response.status === 401 || response.status === 403) throw new Error('AIPDD API Key 无效或已被平台拒绝')
-  if (response.status >= 300 && response.status < 400) throw new Error('AIworkin 返回跳转，已拒绝跟随')
-  if (!response.ok) throw new Error(`AIworkin 返回 HTTP ${response.status}`)
+  if (response.status >= 300 && response.status < 400) throw new Error('AIPDD 网关返回跳转，已拒绝跟随')
+  if (!response.ok) throw new Error(`AIPDD 网关返回 HTTP ${response.status}`)
   const body = await response.arrayBuffer()
-  if (body.byteLength > MAX_BODY_BYTES) throw new Error('AIworkin 返回内容超过大小上限')
+  if (body.byteLength > MAX_BODY_BYTES) throw new Error('AIPDD 网关返回内容超过大小上限')
 }
 
 export async function describeKey(ctx: Context): Promise<KeyStatus> {

@@ -355,134 +355,6 @@ function OllamaCard({ refreshToken }: { refreshToken: string }): ReactElement {
   )
 }
 
-interface P2PStateLike {
-  settings: {
-    controlUrl: string
-    protocol: string
-    bootstrap: string[]
-    peerPort: number
-    peerBind: string
-    diskBytes: number
-    contributeBack: boolean
-  }
-  settingsFile: string
-  pairing: { configured: boolean; masked: string; source: string }
-  reachable: { ok: boolean; detail: string; checkedAt: string }
-}
-
-/**
- * 环境级 P2P 服务卡片：一份共享配置，供大数据、小世界等多个功能调用。
- * 地址、端口、种子、配额写入共享配置文件；配对密钥只写凭据服务。
- */
-function P2PCard({ refreshToken }: { refreshToken: string }): ReactElement {
-  const [state, setState] = useState<P2PStateLike | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState('')
-  const [error, setError] = useState('')
-  const [draft, setDraft] = useState<{ controlUrl: string; peerPort: string; bootstrap: string; pairingKey: string } | null>(null)
-
-  const apply = (next: P2PStateLike): void => {
-    setState(next)
-    setDraft({
-      controlUrl: next.settings.controlUrl,
-      peerPort: String(next.settings.peerPort),
-      bootstrap: next.settings.bootstrap.join(', '),
-      pairingKey: '',
-    })
-  }
-
-  const load = (): void => {
-    setError('')
-    void fetch('/api/platform/link/env/p2p', { cache: 'no-store' }).then(async (response) => {
-      const data = await response.json().catch(() => null) as (P2PStateLike & { error?: string }) | null
-      if (!response.ok || !data) throw new Error(data?.error || `HTTP ${response.status}`)
-      apply(data)
-    }).catch((reason: unknown) => {
-      setError(`读取 P2P 状态失败：${reason instanceof Error ? reason.message : String(reason)}`)
-    })
-  }
-
-  useEffect(load, [refreshToken])
-
-  const save = (): void => {
-    if (!draft) return
-    setBusy(true)
-    setError('')
-    setMessage('')
-    void fetch('/api/platform/link/env/p2p/save', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        controlUrl: draft.controlUrl,
-        peerPort: draft.peerPort,
-        bootstrap: draft.bootstrap,
-        ...(draft.pairingKey.trim() ? { pairingKey: draft.pairingKey.trim() } : {}),
-      }),
-    }).then(async (response) => {
-      const data = await response.json().catch(() => null) as (P2PStateLike & { error?: string }) | null
-      if (!response.ok || !data) throw new Error(data?.error || `HTTP ${response.status}`)
-      apply(data)
-      setMessage('P2P 配置已保存')
-    }).catch((reason: unknown) => {
-      setError(`保存失败：${reason instanceof Error ? reason.message : String(reason)}`)
-    }).finally(() =>{  setBusy(false) })
-  }
-
-  const pairing = state?.pairing
-  return (
-    <section style={{ ...rowStyle, flexDirection: 'column', alignItems: 'stretch', gap: 10 }} data-env-item="p2p-service">
-      <div style={{ display: 'flex', gap: 12, justifyContent: 'space-between', alignItems: 'flex-start' }}>
-        <div style={mainStyle}>
-          <div style={nameLineStyle}><span>P2P 共享服务</span></div>
-          <div style={detailStyle}>
-            {state === null
-              ? '正在读取 P2P 配置…'
-              : `地址 ${state.settings.controlUrl} · 端口 ${state.settings.peerPort} · ${state.reachable.ok ? '在线' : '离线'}`}
-          </div>
-          {state?.reachable.detail ? <div style={hintStyle}>{state.reachable.detail}</div> : null}
-          {state?.settingsFile ? <div style={monoStyle}>{state.settingsFile}</div> : null}
-        </div>
-        <button type="button" style={buttonStyle} disabled={busy} onClick={load}>刷新</button>
-      </div>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', fontSize: 12 }}>
-        <span style={chipStyle}>
-          配对密钥：{pairing?.configured ? `已配置 ${pairing.masked}（${pairing.source}）` : '未配置'}
-        </span>
-      </div>
-      {draft ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <label style={hintStyle}>控制面地址
-            <input
-              style={inputStyle}
-              value={draft.controlUrl}
-              onChange={(event) => { setDraft({ ...draft, controlUrl: event.target.value }) }}
-            />
-          </label>
-          <label style={hintStyle}>做种端口
-            <input style={inputStyle} inputMode="numeric" value={draft.peerPort} onChange={(event) =>{  setDraft({ ...draft, peerPort: event.target.value }) }} />
-          </label>
-          <label style={hintStyle}>DHT 种子（逗号分隔）
-            <input
-              style={inputStyle}
-              value={draft.bootstrap}
-              onChange={(event) => { setDraft({ ...draft, bootstrap: event.target.value }) }}
-            />
-          </label>
-          <label style={hintStyle}>配对密钥（留空不修改，仅写凭据服务）
-            <input style={inputStyle} type="password" autoComplete="off" placeholder={pairing?.configured ? '已配置，输入新值可替换' : '粘贴配对密钥'} value={draft.pairingKey} onChange={(event) =>{  setDraft({ ...draft, pairingKey: event.target.value }) }} />
-          </label>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" style={buttonStyle} disabled={busy} onClick={save}>{busy ? '保存中…' : '保存配置'}</button>
-          </div>
-        </div>
-      ) : null}
-      {error ? <div style={{ ...detailStyle, color: STATUS_COLOR.missing }}>{error}</div> : null}
-      {message ? <div style={{ ...detailStyle, color: STATUS_COLOR.ok }}>{message}</div> : null}
-      <div style={hintStyle}>这份配置对所有使用 P2P 的功能生效（共享大数据、小世界下载与直播等），其它插件和技能通过宿主服务读取，不再各自保存。</div>
-    </section>
-  )
-}
-
 function detailOf(item: EnvCheckItem): string {  return typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('zh') ? item.detail.zh : item.detail.en
 }
 
@@ -491,7 +363,8 @@ function hintOf(item: EnvCheckItem): string {
   return typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('zh') ? item.hint.zh : item.hint.en
 }
 
-export function EnvPanel(): ReactElement {
+/** 环境监测页；AI 修复由宿主注入：点击后新建会话并把检测修复提示词交给 Agent。 */
+export function EnvPanel({ onAiRepair }: { onAiRepair?: () => void } = {}): ReactElement {
   const [report, setReport] = useState<EnvReport | null>(null)
   const [phase, setPhase] = useState<'loading' | 'ready' | 'scanning' | 'error'>('loading')
   const [installing, setInstalling] = useState('')
@@ -618,6 +491,11 @@ export function EnvPanel(): ReactElement {
                 <span style={statusStyle(overallColor)} />
                 {OVERALL_LABEL[report.overall]}
               </span>
+              {onAiRepair ? (
+                <button type="button" style={buttonStyle} disabled={busy} onClick={onAiRepair}>
+                  AI 帮我检测修复
+                </button>
+              ) : null}
               <span style={chipStyle}>
                 正常 {report.summary.ok} · 注意 {report.summary.warn} · 缺失 {report.summary.missing} · 信息 {report.summary.info}
               </span>
@@ -671,7 +549,6 @@ export function EnvPanel(): ReactElement {
               )
             })}
             <OllamaCard refreshToken={report.checkedAt} />
-            <P2PCard refreshToken={report.checkedAt} />
           </>
         ) : null}
       </>}

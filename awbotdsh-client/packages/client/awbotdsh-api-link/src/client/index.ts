@@ -390,8 +390,26 @@ export function apply(ctx: Context): void {
   ctx.slots.inject('settings.account.top', () =>
     ctx.slots.register({ name: 'settings.account.top' }, Panel),
   )
+  // 环境监测：检测与安装都在本页；P2P 配置统一在「应用设置 → P2P 设置」，这里不再重复。
+  // AI 修复把提示词交给 Agent：Agent 先调 awbotdsh_env_check，与用户确认后逐项调 awbotdsh_env_install。
+  const startEnvRepair = (): void => {
+    ctx.uiWorkspace.startSession(undefined, {
+      prompt: [
+        '请帮我检测并修复这台电脑的运行环境。',
+        '1. 先调用 awbotdsh_env_check（action=scan）读取最新环境报告。',
+        '2. 用中文逐项说明缺失或需要注意的项、会安装什么以及装到哪里。安装会改动本机，必须先征得我的同意；FFmpeg 的安装会一并提供 FFprobe。',
+        '3. 每一项经我确认后，调用 awbotdsh_env_install（confirm=true）；一项完成后再处理下一项。',
+        '4. 全部完成后重新调用 awbotdsh_env_check（action=scan）复核，并告诉我还有哪些项没有恢复。',
+        '不要跳过我的确认，也不要安装我没有同意的组件。',
+      ].join('\n'),
+      clearPreviousDraft: true,
+    })
+  }
   ctx.slots.inject('settings.section', () =>
-    ctx.slots.register({ name: 'settings.section', id: 'awbotdsh-api-link-env', order: 20, label: '环境监测' }, EnvPanel),
+    ctx.slots.register({
+      name: 'settings.section', id: 'awbotdsh-api-link-env', order: 20, label: '环境监测',
+      inject: () => ({ onAiRepair: startEnvRepair }),
+    }, EnvPanel),
   )
   ctx.slots.inject('settings.section.icon', () =>
     ctx.slots.register({ name: 'settings.section.icon', id: 'awbotdsh-api-link-env' },

@@ -11,17 +11,56 @@ function escaped(value: unknown): string {
   return JSON.stringify(value).replace(/[<>&]/g, character => ({ '<': '\\u003c', '>': '\\u003e', '&': '\\u0026' })[character] ?? character).slice(0, 24_000)
 }
 
+const INSTALLABLE = ['node', 'python', 'uv', 'ffmpeg', 'yt-dlp', 'hyperframes', 'ollama'] as const
+
 export function envCheckTools(monitor: EnvironmentMonitor): ToolDefinition[] {
   return [
     defineTool({
       name: 'awbotdsh_env_check',
-      description: 'Inspect this machine before using browser, drama or VectCut capabilities: Python 3.11–3.12, uv, FFmpeg/FFprobe, Node, Chrome/CDP, HyperFrames renderer, the bundled drama backend, VectCut editor folders, Ollama local models, IPv6 readiness, and whether required credentials are configured. The tool itself is read-only and never returns secret values; install and upgrade actions are available only through the owner-only settings panel. 中文：使用影视、浏览器或 VectCut 前检查本机环境：Python、uv、FFmpeg/FFprobe、Node、Chrome/CDP、HyperFrames、随包影视后端、剪映/CapCut、Ollama 本地模型、IPv6 与凭据是否存在；本工具只做检测、不返回密钥值，安装/升级只在宿主所有者可见的设置页执行。',
+      description: 'Inspect this machine before using browser, drama or VectCut capabilities: Python 3.11–3.12, uv, FFmpeg/FFprobe, Node, Chrome/CDP, HyperFrames renderer, the bundled drama backend, VectCut editor folders, Ollama local models, IPv6 readiness, and whether required credentials are configured. The tool itself is read-only and never returns secret values. 中文：使用影视、浏览器或 VectCut 前检查本机环境：Python、uv、FFmpeg/FFprobe、Node、Chrome/CDP、HyperFrames、随包影视后端、剪映/CapCut、Ollama 本地模型、IPv6 与凭据是否存在；本工具只做检测、不返回密钥值。',
       parameters: {
         action: { type: 'string' as const, enum: ['status', 'scan'], description: 'status uses the 20-second cache; scan forces a fresh check. Default status.' },
       },
       output,
       timeoutMs: 60_000,
       execute: async (args: Record<string, unknown>) => escaped(await monitor.scan(args.action === 'scan')),
+    }),
+    defineTool({
+      name: 'awbotdsh_env_install',
+      description: 'Install or upgrade one local environment component (node, python, uv, ffmpeg, yt-dlp, hyperframes, ollama) and return a fresh environment report. Installing changes this machine, so first run awbotdsh_env_check, explain the missing items to the user, and call this tool with confirm=true only after the user explicitly agrees for each item. 中文：安装或升级本机环境组件（node、python、uv、ffmpeg、yt-dlp、hyperframes、ollama），安装后返回最新检测报告。安装会改动本机环境：先调用 awbotdsh_env_check 检测，并把缺失项与安装内容告诉用户，逐项取得用户明确同意后再以 confirm=true 调用。',
+      parameters: {
+        id: { type: 'string' as const, enum: [...INSTALLABLE], description: 'Component to install or upgrade. ffprobe is provided by the ffmpeg package.' },
+        confirm: { type: 'boolean' as const, description: 'Set true only after the user explicitly agreed to install this component on this machine.' },
+      },
+      output,
+      timeoutMs: 25 * 60_000,
+      execute: async (args: Record<string, unknown>) => {
+        const id = strOf(args.id).trim()
+        if (args.confirm !== true) {
+          const report = await monitor.scan(false)
+          return escaped({
+            ok: false,
+            requiresConfirm: true,
+            missing: report.items
+              .filter(row => row.status !== 'ok')
+              .map(row => ({ id: row.id, status: row.status, required: row.required, detail: row.detail })),
+            hint: 'Explain these items to the user and call again with confirm=true after they agree to install on this machine.',
+          })
+        }
+        try {
+          const outcome = await monitor.install(id, AbortSignal.timeout(20 * 60_000))
+          return escaped({
+            ok: true,
+            installed: outcome.result,
+            overall: outcome.report.overall,
+            remaining: outcome.report.items
+              .filter(row => row.status !== 'ok')
+              .map(row => ({ id: row.id, status: row.status, required: row.required, detail: row.detail })),
+          })
+        } catch (error: unknown) {
+          return escaped({ ok: false, id, error: error instanceof Error ? error.message : String(error) })
+        }
+      },
     }),
     defineTool({
       name: 'awbotdsh_ipv6',

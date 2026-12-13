@@ -38,7 +38,7 @@ import { taskBoardTools } from './task-tools.js'
 import { EnvironmentMonitor } from './env-monitor.js'
 import { markAllMessagesRead, markMessageRead, readMessageCenter } from './message-center.ts'
 import { OLLAMA_PROVIDER_ID, normalizeOllamaModels, ollamaProviderProfile, writeOllamaManifest } from './ollama.js'
-import { P2PEnvService, readP2PState, updateP2PState } from './p2p.js'
+import { P2PEnvService } from './p2p.js'
 import { loadP2PEnvSettings } from '@deepseek-ai/dsh-p2p-core'
 import { AssetsService } from './assets-service.js'
 import type { DigitalAssetsConfig } from './assets-service.ts'
@@ -1763,29 +1763,36 @@ async function runAsJob<T>(
   spec: { kind: string; label: string; run: (job: { signal: AbortSignal; progress: (line: string) => void }) => Promise<T> },
 ): Promise<T> {
   const jobs = ctx.get('jobs')
+  // 作业控制器未挂载或当前上下文没有归属控制器时退化为直接执行：
+  // 一键安装不能因为任务表不可用而整体失败。
   if (!jobs) return await spec.run({ signal: new AbortController().signal, progress: () => undefined })
   const controller = new AbortController()
   let resolveResult: (value: T) => void = () => undefined
   let rejectResult: (error: unknown) => void = () => undefined
   const result = new Promise<T>((resolvePromise, rejectPromise) => { resolveResult = resolvePromise; rejectResult = rejectPromise })
-  jobs.start({
-    kind: spec.kind,
-    label: spec.label,
-    run: (job: { updateProgress(line: string): void }) => {
-      const done = (async () => {
-        try {
-          const value = await spec.run({ signal: controller.signal, progress: line => { job.updateProgress(line) } })
-          resolveResult(value)
-          return { status: 'completed' as const }
-        } catch (error) {
-          if (controller.signal.aborted) { rejectResult(new Error('任务已取消')); return { status: 'killed' as const, detail: '任务已取消' } }
-          rejectResult(error)
-          return { status: 'failed' as const, detail: error instanceof Error ? error.message : String(error) }
-        }
-      })()
-      return { done, cancel: (reason?: string) => { controller.abort(new Error(reason ?? '用户取消')) } }
-    },
-  })
+  try {
+    jobs.start({
+      kind: spec.kind,
+      label: spec.label,
+      run: (job: { updateProgress(line: string): void }) => {
+        const done = (async () => {
+          try {
+            const value = await spec.run({ signal: controller.signal, progress: line => { job.updateProgress(line) } })
+            resolveResult(value)
+            return { status: 'completed' as const }
+          } catch (error) {
+            if (controller.signal.aborted) { rejectResult(new Error('任务已取消')); return { status: 'killed' as const, detail: '任务已取消' } }
+            rejectResult(error)
+            return { status: 'failed' as const, detail: error instanceof Error ? error.message : String(error) }
+          }
+        })()
+        return { done, cancel: (reason?: string) => { controller.abort(new Error(reason ?? '用户取消')) } }
+      },
+    })
+  } catch (error) {
+    ctx.logger.warn(`后台作业不可用，改为直接执行「${spec.label}」：${error instanceof Error ? error.message : String(error)}`)
+    return await spec.run({ signal: new AbortController().signal, progress: () => undefined })
+  }
   return await result
 }
 
@@ -2161,8 +2168,6 @@ export async function apply(ctx: Context, digitalAssets?: Volatile<DigitalAssets
             })
             else { sendJson(res, 404, { error: '接口不存在' }); return }
           }
-          else if (action === 'env/p2p') result = await readP2PState(ctx)
-          else if (action === 'env/p2p/save') result = await updateP2PState(ctx, data)
           else if (action === 'env/ollama/start') result = await envMonitor.startOllama()
           else if (action === 'env/ollama/pull') {
             const model = stringOf(data.model).trim()

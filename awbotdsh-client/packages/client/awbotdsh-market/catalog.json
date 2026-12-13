@@ -2,8 +2,8 @@
   "plugins": [
     {
       "name": "@aipdd/aipdd-ds-harness-remote",
-      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-aipdd-ds-harness-remote-0.2.2.tgz",
-      "version": "0.2.2",
+      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-aipdd-ds-harness-remote-0.2.3.tgz",
+      "version": "0.2.3",
       "description": "AIPDD 品牌化的 DSH Remote Host 插件（复用 ds-harness-remote）",
       "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
       "tags": [
@@ -19,9 +19,9 @@
     },
     {
       "name": "@aipdd/dsh-awbotdsh-browser",
-      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-browser-0.3.2.tgz",
-      "version": "0.3.2",
-      "description": "AWBotDSH 浏览器工作台：指纹窗口、本机 Chrome 桥、桌面视觉 CU 与统一 RPA 路由",
+      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-browser-0.4.0.tgz",
+      "version": "0.4.0",
+      "description": "AWBotDSH 浏览器工作台：指纹窗口、桌面视觉 CU 与统一 RPA 路由",
       "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
       "tags": [
         "内置",
@@ -37,8 +37,8 @@
     },
     {
       "name": "@aipdd/dsh-awbotdsh-media",
-      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-media-0.5.0.tgz",
-      "version": "0.5.0",
+      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-media-0.5.1.tgz",
+      "version": "0.5.1",
       "description": "AWBotDSH 创作：小说/剧集/画布、提示词预设、内置 ComfyUI 工作台与 VectCut 本地剪辑草稿",
       "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
       "tags": [
@@ -55,8 +55,8 @@
     },
     {
       "name": "@aipdd/dsh-awbotdsh-intelligent-work",
-      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-intelligent-work-0.4.1.tgz",
-      "version": "0.4.1",
+      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/v1.8.3/aipdd-dsh-awbotdsh-intelligent-work-0.4.3.tgz",
+      "version": "0.4.3",
       "description": "AWBotDSH 智慧工作：本机为主 + 共享大数据网络（P2P 分片）+ 官方数据通道；热点与趋势分析、潜客数据挖掘、营销数据小工具；含知识库、数字资产与 AI 邮箱",
       "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
       "tags": [
@@ -72,8 +72,8 @@
     },
     {
       "name": "@aipdd/dsh-awbotdsh-market",
-      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-market-0.2.5.tgz",
-      "version": "0.2.5",
+      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-market-0.2.6.tgz",
+      "version": "0.2.6",
       "description": "AIPDD 技能与插件市场：搜索、安装、管理 DSH 插件与 SkillHub 技能",
       "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
       "tags": [
@@ -89,8 +89,8 @@
     },
     {
       "name": "@aipdd/dsh-awbotdsh-small-world",
-      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-small-world-0.8.0.tgz",
-      "version": "0.8.0",
+      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-small-world-0.8.1.tgz",
+      "version": "0.8.1",
       "description": "AWBotDSH 小世界桌面导航与宿主适配（社交、直播、供需服务；邮箱与数字云盘已迁至智慧工作）",
       "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
       "tags": [
@@ -129,8 +129,8 @@
     },
     {
       "name": "@aipdd/dsh-awbotdsh-api-link",
-      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-api-link-0.2.5.tgz",
-      "version": "0.2.5",
+      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/v1.8.3/aipdd-dsh-awbotdsh-api-link-0.2.7.tgz",
+      "version": "0.2.7",
       "description": "AWBotDSH 平台接入：配对与远程连接码、平台模型渠道同步、AIPDD 多模态、API 广场新媒体接口、MCP 网关",
       "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
       "tags": [
