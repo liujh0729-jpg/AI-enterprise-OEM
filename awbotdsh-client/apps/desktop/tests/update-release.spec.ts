@@ -22,7 +22,6 @@ const document = {
     asset('AWBotDSH-0.2.3-win-x64.exe'),
     asset('AWBotDSH-0.2.2-rc.5-win-x64-unsigned.exe'),
     asset('aipdd-enterprise-v1.7.0.zip'),
-    asset('awbotdsh-chrome-bridge-v1.0.0.zip'),
     asset('AWBot-1.1.0-arm64.apk'),
     asset('SHA256SUMS'),
   ],
@@ -55,7 +54,7 @@ describe('latest release parsing', () => {
     expect(release?.pageUrl).toBe(`https://github.com/${repository}/releases/tag/v1.8.0`)
     expect(release?.assets.map(item => item.name)).toEqual([
       'AWBotDSH-0.2.3-win-x64.exe', 'AWBotDSH-0.2.2-rc.5-win-x64-unsigned.exe',
-      'aipdd-enterprise-v1.7.0.zip', 'awbotdsh-chrome-bridge-v1.0.0.zip', 'AWBot-1.1.0-arm64.apk', 'SHA256SUMS',
+      'aipdd-enterprise-v1.7.0.zip', 'AWBot-1.1.0-arm64.apk', 'SHA256SUMS',
     ])
     expect(release?.assets[0]?.downloadUrl).toBe(`https://github.com/${repository}/releases/download/v1.8.0/AWBotDSH-0.2.3-win-x64.exe`)
   })
@@ -101,7 +100,7 @@ describe('release updates', () => {
   })
 
   it('lists an extension package newer than its bundled manifest version', () => {
-    const updates = releaseUpdates(release, { client: '0.2.3', enterprise: '1.6.0', bridge: '1.0.0' }, 'win32')
+    const updates = releaseUpdates(release, { client: '0.2.3', enterprise: '1.6.0' }, 'win32')
     expect(updates.map(update => [update.id, update.version])).toEqual([['enterprise', '1.7.0']])
   })
 

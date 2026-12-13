@@ -214,8 +214,7 @@ function resolve() {
   if (hit) return hit;
   throw new Error(
     '没有检测到可用的指纹内核：官方客户端应已内置内核，请重新安装客户端；' +
-      '也可到「设置 → 浏览器设置 → 内核与运行」导入包含 chrome.exe 的内核 ZIP 或指定已有内核目录。' +
-      '只想用本机 Chrome 的话，在「网页模型」里选 local-web-* 模型即可。'
+      '也可到「设置 → 浏览器设置 → 内核与运行」导入包含 chrome.exe 的内核 ZIP 或指定已有内核目录。'
   );
 }
 

@@ -22,9 +22,8 @@ const clientAssetPattern: Readonly<Record<'win32' | 'darwin', RegExp>> = {
   win32: /^AWBotDSH-(.+)-win-(?:x64|arm64)(?:-unsigned)?\.exe$/i,
   darwin: /^AWBotDSH-(.+?)(?:-(?:arm64|x64|universal|intel))?(?:-unsigned)?\.dmg$/i,
 }
-const extensionAssetPattern: Readonly<Record<'enterprise' | 'bridge', RegExp>> = {
+const extensionAssetPattern: Readonly<Record<'enterprise', RegExp>> = {
   enterprise: /^aipdd-enterprise-v(.+)\.zip$/i,
-  bridge: /^awbotdsh-chrome-bridge-v(.+)\.zip$/i,
 }
 
 /** Timeout for one release metadata request. */
@@ -45,7 +44,7 @@ export interface LatestRelease {
 }
 
 /** Installed surface a release asset can replace. */
-export type ReleaseComponentId = 'client' | 'enterprise' | 'bridge'
+export type ReleaseComponentId = 'client' | 'enterprise'
 
 /** Release asset newer than the version installed for that surface. */
 export interface ReleaseUpdate {
@@ -150,7 +149,6 @@ export function releaseUpdates(release: LatestRelease, installed: ReleaseInstall
   const rules: readonly { id: ReleaseComponentId; pattern: RegExp }[] = [
     { id: 'client', pattern: clientPattern },
     { id: 'enterprise', pattern: extensionAssetPattern.enterprise },
-    { id: 'bridge', pattern: extensionAssetPattern.bridge },
   ]
   for (const rule of rules) {
     const current = installed[rule.id]

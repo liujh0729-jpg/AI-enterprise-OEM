@@ -129,9 +129,8 @@ it('reports the installed version when no published asset is newer', async () =>
 it('lists every newer component and acts on the chosen button', async () => {
   native.version = '0.2.2-rc.5'
   const f = await fixture(['AWBotDSH-0.2.2-rc.5-win-x64.exe', 'AWBotDSH-0.3.0-win-x64.exe',
-    'aipdd-enterprise-v1.6.0.zip', 'aipdd-enterprise-v1.7.0.zip', 'awbotdsh-chrome-bridge-v1.0.0.zip'])
+    'aipdd-enterprise-v1.6.0.zip', 'aipdd-enterprise-v1.7.0.zip'])
   await f.withExtension('aipdd-enterprise', '1.6.0')
-  await f.withExtension('chrome-bridge-extension', '1.0.0')
   await f.notice.checkManual()
   expect(f.requests).toEqual([apiUrl])
   expect(f.prompts[0]).toMatchObject({ message: 'New versions are available to download',
@@ -150,14 +149,14 @@ it('lists every newer component and acts on the chosen button', async () => {
 })
 
 it('offers copying and the release page when only an extension is newer', async () => {
-  const f = await fixture(['AWBotDSH-0.2.3-win-x64.exe', 'awbotdsh-chrome-bridge-v1.2.0.zip'])
-  await f.withExtension('chrome-bridge-extension', '1.0.0')
+  const f = await fixture(['AWBotDSH-0.2.3-win-x64.exe', 'aipdd-enterprise-v1.2.0.zip'])
+  await f.withExtension('aipdd-enterprise', '1.0.0')
   await f.notice.checkManual()
-  expect(f.prompts[0]).toMatchObject({ detail: 'Browser bridge extension: 1.0.0 → 1.2.0',
+  expect(f.prompts[0]).toMatchObject({ detail: 'Enterprise browser plugin: 1.0.0 → 1.2.0',
     buttons: ['Copy download link', 'Open release page', 'Later'], cancelId: 2 })
   f.answerWith(0)
   await f.notice.checkManual()
-  expect(native.copied).toEqual([assetUrl('awbotdsh-chrome-bridge-v1.2.0.zip')])
+  expect(native.copied).toEqual([assetUrl('aipdd-enterprise-v1.2.0.zip')])
   expect(f.opened).toEqual([])
 })
 

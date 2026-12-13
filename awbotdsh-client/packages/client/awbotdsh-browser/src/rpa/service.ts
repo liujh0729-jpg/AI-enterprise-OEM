@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, appendFile, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, appendFile, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   RPA_ERROR_CODES,
@@ -25,11 +25,6 @@ export interface RpaBrowserBackend {
   screenshot(args: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>>
 }
 
-export interface RpaLocalBridge {
-  status(): { running: boolean; connected: boolean; port: number; extension?: unknown }
-  call(action: string, params: Record<string, unknown>): Promise<unknown>
-}
-
 export interface RpaConfirmation {
   (message: string, exec: RpaExecutionContext): Promise<boolean>
 }
@@ -40,7 +35,6 @@ export interface RpaImageStore {
 
 export interface RpaServiceDeps {
   readonly browser: RpaBrowserBackend
-  readonly local?: RpaLocalBridge | undefined
   readonly desktop: DesktopRpaBackend
   readonly dataDir: string
   readonly imageStore?: RpaImageStore | undefined
@@ -120,13 +114,12 @@ function targetFrom(args: Record<string, unknown>): RpaTarget {
     }
   }
   const browser = stringArg(args, 'browser') ?? 'auto'
-  const browserValue: RpaBrowserKind | 'auto' = browser === 'local' ? 'local' : browser === 'managed' ? 'managed' : 'auto'
+  const browserValue: RpaBrowserKind | 'auto' = browser === 'managed' ? 'managed' : 'auto'
   return {
     kind: 'browser',
     browser: browserValue,
     ...(stringArg(args, 'profileId') === undefined ? {} : { profileId: stringArg(args, 'profileId') }),
     ...(stringArg(args, 'targetId') === undefined ? {} : { targetId: stringArg(args, 'targetId') }),
-    ...(integerArg(args, 'tabId') === undefined ? {} : { tabId: integerArg(args, 'tabId') }),
   }
 }
 
@@ -134,7 +127,7 @@ function targetKey(target: RpaTarget): string {
   if (target.kind === 'desktop') {
     return `desktop:${target.appHandle || target.app}:${target.windowId || ''}`
   }
-  return `browser:${target.browser}:${target.profileId || ''}:${target.targetId || target.tabId || ''}`
+  return `browser:${target.browser}:${target.profileId || ''}:${target.targetId || ''}`
 }
 
 function pageFields(value: Record<string, unknown>): { url?: string; title?: string; text?: string; truncated?: boolean } {
@@ -186,13 +179,6 @@ function screenshotFrom(value: Record<string, unknown>): RpaScreenshot | undefin
   }
 }
 
-function dataUrlScreenshot(value: Record<string, unknown>): string {
-  const dataUrl = textField(value, 'dataUrl') || textField(value, 'data')
-  const match = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/u.exec(dataUrl)
-  if (!match || match[2] === undefined) throw new RpaError('The local browser returned no usable screenshot.', RPA_ERROR_CODES.actionFailed)
-  return match[2]
-}
-
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
@@ -210,9 +196,9 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 /**
- * Unified RPA service over managed Chromium, the local Chrome bridge, and the
- * native Computer Use provider. Observations carry the snapshot identity used
- * by subsequent actions; the service never silently retries an unknown result.
+ * Unified RPA service over managed Chromium and the native Computer Use
+ * provider. Observations carry the snapshot identity used by subsequent
+ * actions; the service never silently retries an unknown result.
  */
 export class RpaService {
   private readonly observations = new Map<string, StoredObservation>()
@@ -298,9 +284,7 @@ export class RpaService {
         ? action.selector
         : initial.elements?.find(item => item.index === action.elementIndex)?.selector
       const browserAction = requestedBrowserAction(action, selector)
-      const result = activeTarget.browser === 'local'
-        ? await this.localAct(activeTarget, browserAction, exec)
-        : await this.managedAct(activeTarget, browserAction, exec)
+      const result = await this.managedAct(activeTarget, browserAction, exec)
       const observation = booleanArg(args, 'observeAfter') === false
         ? undefined
         : await this.attachObservation(await this.observeTarget(args, exec))
@@ -355,10 +339,7 @@ export class RpaService {
       this.audit({ event: 'screenshot', channel: 'visual', target, bytes: observation.screenshot?.bytes ?? screenshot.bytes })
       return { channel: 'visual', target, screenshot: observation.screenshot, observation }
     }
-    const kind = this.resolveBrowserKind(target)
-    const observation = await this.attachObservation(kind === 'local'
-      ? await this.localObserve(args, target, exec, true)
-      : await this.managedObserve(args, target, exec, true))
+    const observation = await this.attachObservation(await this.managedObserve(args, target, exec, true))
     this.remember(observation)
     this.audit({ event: 'screenshot', channel: observation.channel, target: observation.target, bytes: observation.screenshot?.bytes ?? 0 })
     return { observation }
@@ -378,10 +359,6 @@ export class RpaService {
         return { available: false, error: error instanceof Error ? error.message : String(error) }
       }
     })()
-    const local = this.deps.local?.status()
-    const localTabs = local?.connected === true && this.deps.local !== undefined
-      ? await this.deps.local.call('tabs.list', {}).catch(() => [])
-      : []
     const desktopAvailable = this.deps.desktop.available(exec)
     const desktopApps = target.kind === 'desktop' && desktopAvailable
       ? await this.deps.desktop.listApps(exec)
@@ -392,7 +369,6 @@ export class RpaService {
     return {
       channels: {
         managed,
-        local: { ...(local ?? { available: false, connected: false }), tabs: localTabs },
         desktop: { available: desktopAvailable, apps: desktopApps, ...(desktopWindows.length ? { windows: desktopWindows } : {}) },
       },
     }
@@ -439,16 +415,6 @@ export class RpaService {
     return this.observeTarget(args, exec)
   }
 
-  private resolveBrowserKind(target: RpaTarget & { kind: 'browser' }): RpaBrowserKind {
-    if (target.browser === 'local') return 'local'
-    if (target.browser === 'managed') return 'managed'
-    const capabilities = this.deps.browser.capabilities()
-    const profiles = Array.isArray(capabilities.profiles) ? capabilities.profiles : []
-    const localConnected = this.deps.local?.status().connected === true
-    if (profiles.length === 0 && localConnected) return 'local'
-    return 'managed'
-  }
-
   private async observeTarget(args: Record<string, unknown>, exec: RpaExecutionContext): Promise<RpaObservation> {
     const target = targetFrom(args)
     if (target.kind === 'desktop') {
@@ -459,9 +425,7 @@ export class RpaService {
         ...(booleanArg(args, 'screenshot') === undefined ? {} : { screenshot: booleanArg(args, 'screenshot') }),
       }, exec)
     }
-    return this.resolveBrowserKind(target) === 'local'
-      ? this.localObserve(args, target, exec, booleanArg(args, 'screenshot') === true)
-      : this.managedObserve(args, target, exec, booleanArg(args, 'screenshot') === true)
+    return this.managedObserve(args, target, exec, booleanArg(args, 'screenshot') === true)
   }
 
   private async managedObserve(args: Record<string, unknown>, target: RpaTarget & { kind: 'browser' }, exec: RpaExecutionContext, includeScreenshot: boolean): Promise<RpaObservation> {
@@ -494,55 +458,6 @@ export class RpaService {
       visualReady: this.deps.desktop.available(exec),
       ...(elements === undefined ? { note: 'No DOM elements matched. Use target="desktop" for a visual fallback if the page is canvas/WebGL.' } : {}),
     }
-  }
-
-  private async localObserve(args: Record<string, unknown>, target: RpaTarget & { kind: 'browser' }, exec: RpaExecutionContext, includeScreenshot: boolean): Promise<RpaObservation> {
-    const local = this.deps.local
-    if (local === undefined || !local.status().connected) {
-      throw new RpaError(
-        'The local Chrome bridge is not connected. Load chrome-bridge-extension in Chrome and pair it from Browser settings.',
-        RPA_ERROR_CODES.channelUnavailable,
-      )
-    }
-    const tabs = await local.call('tabs.list', {})
-    const items = Array.isArray(tabs) ? tabs.filter(isRecord) : []
-    const requested = target.tabId ?? integerArg(args, 'tabId')
-    const selected = items.find(item => integerField(item, 'id') === requested) ?? items.find(item => /^https?:/u.test(textField(item, 'url'))) ?? items[0]
-    const tabId = selected === undefined ? undefined : integerField(selected, 'id')
-    if (tabId === undefined) throw new RpaError('No local Chrome tab is available.', RPA_ERROR_CODES.targetMissing)
-    const value = await local.call('page.step', {
-      tabId,
-      step: { op: 'snapshot', maxElements: integerArg(args, 'maxElements') ?? MAX_ELEMENTS },
-    })
-    const record = isRecord(value) ? value : {}
-    const resolved: RpaTarget = { kind: 'browser', browser: 'local', tabId }
-    const screenshot = includeScreenshot ? await this.localScreenshot(tabId, exec) : undefined
-    const elements = elementsOf(record)
-    return {
-      channel: 'dom',
-      target: resolved,
-      snapshotId: randomUUID(),
-      ...pageFields(record),
-      ...(elements === undefined ? {} : { elements }),
-      ...(screenshot === undefined ? {} : { screenshot }),
-      visualReady: this.deps.desktop.available(exec),
-      ...(elements === undefined ? { note: 'No DOM elements matched. Use target="desktop" for a visual fallback.' } : {}),
-    }
-  }
-
-  private async localScreenshot(tabId: number, exec: RpaExecutionContext): Promise<RpaScreenshot | undefined> {
-    const local = this.deps.local
-    if (local === undefined) return undefined
-    const value = await local.call('page.screenshot', { tabId })
-    if (!isRecord(value)) return undefined
-    const base64 = dataUrlScreenshot(value)
-    const bytes = Buffer.from(base64, 'base64')
-    const dir = join(this.deps.dataDir, 'screenshots')
-    await mkdir(dir, { recursive: true })
-    const path = join(dir, `${Date.now()}-${randomUUID()}.png`)
-    await writeFile(path, bytes)
-    exec.signal.throwIfAborted()
-    return { path, mediaType: 'image/png', bytes: bytes.length }
   }
 
   private async observeDesktopForBrowser(
@@ -598,17 +513,6 @@ export class RpaService {
       ...(target.profileId === undefined ? {} : { profileId: target.profileId }),
       ...(target.targetId === undefined ? {} : { targetId: target.targetId }),
     }, exec.signal)
-  }
-
-  private async localAct(target: RpaTarget & { kind: 'browser' }, action: Record<string, unknown>, exec: RpaExecutionContext): Promise<Record<string, unknown>> {
-    exec.signal.throwIfAborted()
-    const local = this.deps.local
-    if (local === undefined) throw new RpaError('The local Chrome bridge is unavailable.', RPA_ERROR_CODES.channelUnavailable)
-    if (target.tabId === undefined) throw new RpaError('A local Chrome tabId is required.', RPA_ERROR_CODES.targetMissing)
-    const value = await local.call('page.step', { tabId: target.tabId, step: action })
-    if (!isRecord(value)) throw new RpaError('The local Chrome bridge returned an invalid result.', RPA_ERROR_CODES.actionFailed)
-    if (value.ok === false) throw new RpaError(textField(value, 'error') || 'The local Chrome action failed.', RPA_ERROR_CODES.actionFailed)
-    return value
   }
 }
 

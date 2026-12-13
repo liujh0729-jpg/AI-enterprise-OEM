@@ -3,7 +3,8 @@
  *
  * 源码里写 `./vendor/x.cjs` 是按各自文件位置成立的，但 tsdown 会把多个模块并进同一个
  * `lib/index.js`：并完之后 `./vendor` 与 `../vendor` 都可能指错地方，插件就会在**加载阶段**
- * 直接抛 `Cannot find module`——表现是"模型服务里根本没有网页模型"，而且没有任何界面提示。
+ * 直接抛 `Cannot find module`——插件装机后在加载阶段即失败，界面上只会表现为
+ * 「浏览器设置」里看不到窗口与 RPA 能力，而且没有任何报错入口。
  * 所以这里按候选位置逐个探测，并在失败时给出可行动说明。
  *
  * 打包产物里 vendor 固定在 `lib/vendor/`（见 scripts/copy-vendor.mjs）；开发态跑源码时是 `src/vendor/`。

@@ -18,11 +18,6 @@ const STATE = {
     { id: 'automa', name: 'Automa', version: '2.0.0', builtin: true, disabled: true },
   ],
   kernels: [], currentKernel: '', kernelRoot: '', kernelError: '', dataDir: '/tmp/browser',
-  webchat: {
-    gateway: { running: false, port: 0, baseUrl: '', models: [], catalog: [], unwired: [] },
-    bridge: { running: false, url: '', connected: false },
-    init: { summary: '', reports: [] }, sessions: {},
-  },
   rpa: { auto: false, tasks: [{ id: '42', title: 'A long RPA task title for constrained layouts', done: false }] },
 }
 
@@ -94,8 +89,8 @@ describe('web e2e: AWBotDSH browser settings', () => {
   })
 
   it.each([
-    { locale: 'zh', browserLocale: ZH_BROWSER_LOCALE, colorScheme: 'dark', settings: '设置', appSettings: '应用设置', title: '浏览器设置', tabs: ['指纹窗口', 'Chrome 插件', '网页模型', 'RPA 任务', '内核与运行'] },
-    { locale: 'en', browserLocale: 'en-US', colorScheme: 'light', settings: 'Settings', appSettings: 'App settings', title: 'Browser settings', tabs: ['Fingerprint windows', 'Chrome extensions', 'Web models', 'RPA tasks', 'Kernel & runtime'] },
+    { locale: 'zh', browserLocale: ZH_BROWSER_LOCALE, colorScheme: 'dark', settings: '设置', appSettings: '应用设置', title: '浏览器设置', tabs: ['指纹窗口', 'Chrome 插件', 'RPA 任务', '内核与运行'] },
+    { locale: 'en', browserLocale: 'en-US', colorScheme: 'light', settings: 'Settings', appSettings: 'App settings', title: 'Browser settings', tabs: ['Fingerprint windows', 'Chrome extensions', 'RPA tasks', 'Kernel & runtime'] },
   ] as const)('renders every browser settings tab in $locale', async ({ locale, browserLocale, colorScheme, settings, appSettings, title, tabs }) => {
     const page = await browser.newPage({ viewport: { width: 640, height: 900 }, locale: browserLocale, colorScheme })
     const tripwire = watchConsole(page)

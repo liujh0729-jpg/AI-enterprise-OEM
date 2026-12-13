@@ -23,27 +23,12 @@ export interface BrowserState {
   kernelRoot: string
   kernelError: string
   dataDir: string
-  webchat?: {
-    gateway?: {
-      running?: boolean
-      port?: number
-      baseUrl?: string
-      token?: string
-      models?: Array<{ id: string; name: string; site: string }>
-      catalog?: Array<{ id: string; name: string; site: string; model: string; wired?: boolean }>
-      unwired?: string[]
-    }
-    bridge?: { running?: boolean; url?: string; connected?: boolean; token?: string }
-    init?: { summary?: string; reports?: Array<{ label?: string; ok?: boolean; error?: string }> }
-    sessions?: Record<string, { state?: string; error?: string; model?: string }>
-  }
   rpa?: {
     auto?: boolean
     last?: { status?: string; message?: string }
     tasks?: Array<{ id?: string; title?: string; done?: boolean; running?: boolean }>
     channels?: {
       managed?: { ready?: boolean; profiles?: number }
-      local?: { connected?: boolean; url?: string }
       desktop?: {
         provider?: string
         installed?: boolean

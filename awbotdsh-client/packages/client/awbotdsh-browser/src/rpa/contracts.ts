@@ -1,7 +1,7 @@
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 
 /** Browser surface selected for one RPA operation. */
-export type RpaBrowserKind = 'managed' | 'local'
+export type RpaBrowserKind = 'managed'
 /** Execution channel selected for one RPA operation. */
 export type RpaChannel = 'dom' | 'visual'
 /** One target an RPA operation can address. */
@@ -11,7 +11,6 @@ export type RpaTarget =
     readonly browser: RpaBrowserKind | 'auto'
     readonly profileId?: string | undefined
     readonly targetId?: string | undefined
-    readonly tabId?: number | undefined
   }
   | {
     readonly kind: 'desktop'

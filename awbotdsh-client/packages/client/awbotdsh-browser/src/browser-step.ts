@@ -1,8 +1,4 @@
-/**
- * 页面步骤：内置浏览器通过 CDP 注入本文件里的 STEP_RUNNER；
- * 本机 Chrome 由 chrome-bridge-extension 的 background.js 执行同一套语义。
- * 改动任一侧时另一边一起改。
- */
+/** 页面步骤：内置指纹浏览器通过 CDP 注入本文件里的 STEP_RUNNER 执行。 */
 
 export type Step =
   | { op: 'fill'; selectors: readonly string[]; value: string }

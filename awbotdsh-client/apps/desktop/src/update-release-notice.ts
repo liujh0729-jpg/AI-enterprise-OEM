@@ -8,9 +8,8 @@ import { formatDesktopMessage, type DesktopMessages } from './locale.ts'
 import { checkLatestRelease, releaseUpdates, type ReleaseInstalledVersions, type ReleaseUpdate } from './update-release.ts'
 
 /** Directory inside the bundled-extension root holding one extension's `manifest.json`. */
-const extensionDirectories: Readonly<Record<'enterprise' | 'bridge', string>> = {
+const extensionDirectories: Readonly<Record<'enterprise', string>> = {
   enterprise: 'aipdd-enterprise',
-  bridge: 'chrome-bridge-extension',
 }
 
 /** Automatic checks are quiet between releases; one reminder per version survives restarts. */
@@ -119,8 +118,7 @@ export class DesktopReleaseNotice {
   }
 
   private line(update: ReleaseUpdate, installed: ReleaseInstalledVersions, messages: DesktopMessages): string {
-    const name = { client: messages.releaseComponentClient, enterprise: messages.releaseComponentEnterprise,
-      bridge: messages.releaseComponentBridge }[update.id]
+    const name = { client: messages.releaseComponentClient, enterprise: messages.releaseComponentEnterprise }[update.id]
     return formatDesktopMessage(messages.releaseComponentLine,
       { name, current: installed[update.id] ?? '', latest: update.version })
   }
@@ -132,7 +130,6 @@ export class DesktopReleaseNotice {
     return {
       client,
       enterprise: await readManifestVersion(join(root, extensionDirectories.enterprise, 'manifest.json')),
-      bridge: await readManifestVersion(join(root, extensionDirectories.bridge, 'manifest.json')),
     }
   }
 

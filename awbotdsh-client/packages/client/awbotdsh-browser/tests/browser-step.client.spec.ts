@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { STEP_RUNNER } from '../src/webchat/step.ts'
+import { STEP_RUNNER } from '../src/browser-step.ts'
 
 afterEach(() => vi.unstubAllGlobals())
 

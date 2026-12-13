@@ -7,10 +7,11 @@
  * 安全：CDP 只连 127.0.0.1；代理密码 AES-256-GCM 加密；RPA 只在本机窗口执行。
  */
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { registerWebChat, resolveBundledExtensions } from './webchat/index.ts'
+import { fileURLToPath } from 'node:url'
 import { BrowserAutomationService, type BrowserServiceDeps } from './browser-service.ts'
 import { browserTools } from './browser-tools.ts'
 import { CuaToolDesktopBackend, RpaService } from './rpa/service.ts'
@@ -18,7 +19,6 @@ import { AdaptiveDesktopBackend, CuaProgramDesktopBackend, type CuaProgramInvoke
 import { RpaError, RPA_ERROR_CODES } from './rpa/contracts.ts'
 import type { CuaToolInvoker, RpaExecutionContext } from './rpa/desktop.ts'
 import { vendorRequire, type VendorLaunch, type VendorProfiles, type VendorWsClient } from './vendor-loader.ts'
-import { appendInitReport, stepSummary } from './gateway/init-steps.ts'
 
 const config = vendorRequire<Vendor>('config.cjs')
 const profiles = vendorRequire<VendorProfiles>('profiles.cjs')
@@ -29,9 +29,9 @@ const rpa = vendorRequire<Vendor>('rpa-runner.cjs')
 const wsClient = vendorRequire<VendorWsClient>('ws-client.cjs')
 
 export const name = 'awbotdsh-browser'
-export const inject = ['webServer', 'tools', 'llm']
+export const inject = ['webServer', 'tools']
 
-// vendor 层是无标注 CJS，保持与改造前一致的宽松取值；真正的类型收口在 vendor-loader 与网关侧。
+// vendor 层是无标注 CJS，保持与改造前一致的宽松取值；真正的类型收口在 vendor-loader 侧。
 type Vendor = Record<string, any>
 
 interface RpaState {
@@ -40,7 +40,19 @@ interface RpaState {
   tasks: any[]
 }
 
-type WebChatRuntime = Awaited<ReturnType<typeof registerWebChat>>
+function resolveBundledExtensions(importMetaUrl: string): string {
+  const env = (process.env.AWBOTDSH_BUILTIN_EXTENSIONS || '').trim()
+  if (env && existsSync(env)) return env
+  for (const relative of ['../bundled-extensions', './bundled-extensions']) {
+    const dir = fileURLToPath(new URL(relative, importMetaUrl))
+    if (!existsSync(dir)) continue
+    // 打包后路径在 app.asar 内；扩展被 asarUnpack 到 app.asar.unpacked，
+    // Chromium 的 --load-extension 只认真实目录。
+    const external = dir.replace(/([\\/])app\.asar([\\/])/, '$1app.asar.unpacked$2')
+    return external !== dir && existsSync(external) ? external : dir
+  }
+  return fileURLToPath(new URL('../bundled-extensions', importMetaUrl))
+}
 
 function projectProfile(profile: any) {
   const proxy = Object.assign({}, profile.proxy || {})
@@ -190,26 +202,6 @@ function projectKernels(items: any[], currentKernel: string) {
     path: item.exe,
     current: item.exe === currentKernel,
   }))
-}
-
-function projectGateway(gateway: WebChatRuntime['gateway']) {
-  if (!gateway) return { running: false, port: 0, baseUrl: '', token: '', models: [], catalog: [], unwired: [], lastRound: null }
-  const status = gateway.status()
-  const catalog = status.catalog.map(model => ({
-    ...model,
-    site: model.id.replace(/^web-/, ''),
-    model: model.id,
-    wired: !status.pending.some(item => item.id === model.id),
-  }))
-  return {
-    ...status,
-    models: status.models.map(id => {
-      const model = catalog.find(item => item.id === id)
-      return { id, name: model?.name || id, site: id.replace(/^web-/, '') }
-    }),
-    catalog,
-    unwired: status.unwired.map(item => item.name),
-  }
 }
 
 function dshHome(): string {
@@ -499,7 +491,7 @@ async function enableCua(ctx: any): Promise<{ enabled: boolean; restartRequired:
   return { enabled: true, restartRequired: result?.application === 'restart-required' }
 }
 
-async function browserSettingsState(cfg: Record<string, any>, runtime: RpaState, webchat?: WebChatRuntime, ctx?: any) {
+async function browserSettingsState(cfg: Record<string, any>, runtime: RpaState, ctx?: any) {
   let currentKernel = ''
   let kernelItems: any[] = []
   try {
@@ -508,9 +500,6 @@ async function browserSettingsState(cfg: Record<string, any>, runtime: RpaState,
   } catch {
     currentKernel = ''
   }
-  const gateway = projectGateway(webchat?.gateway)
-  const lastRound = gateway.lastRound
-  const bridge = webchat?.bridge
   const cua = ctx === undefined
     ? { installed: false, enabled: false, providerReady: false, permissionReady: false, error: 'plugin manager unavailable' }
     : await cuaStatus(ctx)
@@ -523,21 +512,12 @@ async function browserSettingsState(cfg: Record<string, any>, runtime: RpaState,
     currentKernel,
     kernelRoot: kernels.kernelsRoot(),
     kernelError: '',
-    webchat: {
-      gateway,
-      bridge: bridge ? { ...bridge.status(), ...bridge.info() } : { running: false, connected: false, url: '', token: '' },
-      init: webchat ? { reports: webchat.reports, summary: stepSummary(webchat.reports) } : { reports: [], summary: '' },
-      sessions: lastRound?.error
-        ? { [lastRound.model]: { state: 'failed', model: lastRound.model, error: lastRound.error } }
-        : {},
-    },
     rpa: {
       auto: cfg.rpaAutoRun !== false,
       last: runtime.last,
       tasks: runtime.tasks,
       channels: {
         managed: { ready: Boolean(currentKernel), profiles: profiles.list().length },
-        local: { connected: bridge?.status().connected === true, url: bridge?.info().url || '' },
         desktop: { provider: 'Computer Use', ...cua },
       },
     },
@@ -556,26 +536,8 @@ export async function apply(ctx: any): Promise<void> {
     try { return Boolean(kernels.locate()) } catch { return false }
   }))
 
-  let webchat: WebChatRuntime | undefined
-  try {
-    webchat = await registerWebChat(ctx, {
-      dataDir: dataDir(),
-      bundledExtensionsDir: resolveBundledExtensions(import.meta.url),
-      launch,
-      wsClient,
-      profiles,
-      logger: message => console.log('[awbotdsh-webchat] ' + message),
-    })
-  } catch (error: any) {
-    const reason = error && error.message ? String(error.message) : String(error)
-    console.log('[awbotdsh-webchat] init failed: ' + reason)
-    // 装配本身失败也要留在报告文件里：否则界面上只剩"没有模型"这一个事实。
-    appendInitReport(dataDir(), { name: 'plugin-init', label: '插件装配', ok: false, error: reason })
-  }
-
   const rpaService = new RpaService({
     browser: service,
-    ...(webchat?.bridge === undefined ? {} : { local: webchat.bridge }),
     desktop: new AdaptiveDesktopBackend(
       new CuaToolDesktopBackend(createCuaInvoker(ctx)),
       new CuaProgramDesktopBackend(createCuaProgramInvoker(ctx)),
@@ -597,7 +559,7 @@ export async function apply(ctx: any): Promise<void> {
           const url = new URL(req.url || '/', 'http://local')
           const action = url.pathname.slice('/api/awbotdsh-browser/'.length)
           if (action === 'state' && req.method === 'GET') {
-            return send(res, 200, await browserSettingsState(await settings(), rpaRuntime, webchat, ctx))
+            return send(res, 200, await browserSettingsState(await settings(), rpaRuntime, ctx))
           }
           if (req.method !== 'POST') return send(res, 405, { error: '请使用 POST 请求' })
           const data = await body(req)

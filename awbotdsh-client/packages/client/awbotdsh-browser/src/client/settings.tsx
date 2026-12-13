@@ -13,7 +13,7 @@ import {
   type BrowserProfile, type BrowserSettingsSnapshot,
 } from './settings-store.ts'
 
-type Tab = 'windows' | 'extensions' | 'webchat' | 'rpa' | 'runtime'
+type Tab = 'windows' | 'extensions' | 'rpa' | 'runtime'
 
 export interface BrowserSettingsInjected {
   hooks: { browserSettings: SnapshotStore<BrowserSettingsSnapshot> }
@@ -62,15 +62,6 @@ function BrowserSettings({
   const run = async (key: BrowserKey, action: string, payload?: Record<string, unknown>): Promise<boolean> =>
     execute(action, payload, t(key))
 
-  const copy = async (key: BrowserKey, value: string, failedKey: BrowserKey): Promise<void> => {
-    try {
-      await navigator.clipboard.writeText(value)
-      notify(t(key))
-    } catch {
-      notify(t(failedKey))
-    }
-  }
-
   const create = async (): Promise<void> => {
     const parsed = Number(seed)
     if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 2147483647) {
@@ -115,20 +106,11 @@ function BrowserSettings({
   const openCount = state?.open.length || 0
   const currentKernelPath = kernelPath ?? state?.currentKernel ?? ''
   const currentKernelDir = kernelDir ?? state?.kernelRoot ?? ''
-  const gateway = state?.webchat?.gateway
-  const bridge = state?.webchat?.bridge
-  const failures = (state?.webchat?.init?.reports || []).filter(item => !item.ok)
-  const sessions = Object.entries(state?.webchat?.sessions || {}).filter(([, value]) => value.error)
-  const catalog = gateway?.catalog || []
-  const models = gateway?.models || []
-  const verified = models.length
-  const ready = catalog.length
   const errorKey = snapshot.errorCode ? BROWSER_ERROR_KEYS[snapshot.errorCode] : undefined
 
   const tabs: Array<{ id: Tab; key: BrowserKey }> = [
     { id: 'windows', key: 'tab.windows' },
     { id: 'extensions', key: 'tab.extensions' },
-    { id: 'webchat', key: 'tab.webchat' },
     { id: 'rpa', key: 'tab.rpa' },
     { id: 'runtime', key: 'tab.runtime' },
   ]
@@ -297,80 +279,6 @@ function BrowserSettings({
           {(state?.extensions || []).length === 0 && <div className={css.empty}>{t('extensions.empty')}</div>}
         </section>}
 
-        {tab === 'webchat' && <>
-          <section className={css.card} data-browser-layout>
-            <div className={css.cardHead}>
-              <div>
-                <h3 className={css.cardTitle}>{t('webchat.gateway')}</h3>
-                <p className={css.cardDesc}>{t('webchat.gatewayCaption')}</p>
-              </div>
-              <span className={`${css.tag}${gateway?.running ? ` ${css.ok}` : ''}`}>{gateway?.running ? t('webchat.gatewayRunning', { port: gateway.port || 0 }) : t('webchat.gatewayStopped')}</span>
-            </div>
-            {models.length > 0 && <div className={css.grid}>
-              <div className={`${css.field} ${css.fieldFull}`}>
-                <span className={css.label}>{t('webchat.baseUrl')}</span>
-                <div className={css.linkRow}>
-                  <input className={css.input} readOnly value={gateway?.baseUrl || ''} placeholder={t('webchat.noAddress')} />
-                  {gateway?.baseUrl && <button className={css.btn} onClick={() => void copy('webchat.copiedBase', gateway.baseUrl || '', 'common.copyFailed')}>{t('webchat.copyBase')}</button>}
-                </div>
-              </div>
-              <div className={css.field}>
-                <span className={css.label}>{t('webchat.apiKey')}</span>
-                <div className={css.linkRow}>
-                  <input className={css.input} type="password" readOnly value={gateway?.token || ''} />
-                  {gateway?.token && <button className={css.btn} onClick={() => void copy('webchat.copiedKey', gateway.token || '', 'common.copyFailed')}>{t('webchat.copyKey')}</button>}
-                </div>
-              </div>
-            </div>}
-            {models.length === 0 && <div className={css.empty}>{t('webchat.empty')}</div>}
-            <p className={css.hint} style={{ marginTop: 10 }}>{t('webchat.autoProvider')}</p>
-            {verified > 0 && ready > 0 && <div className={css.progress}><span style={{ width: `${Math.round(verified / ready * 100)}%` }} /></div>}
-          </section>
-
-          {failures.length > 0 && <section className={css.card} data-browser-layout>
-            <div className={css.cardHead}><h3 className={css.cardTitle}>{t('webchat.degraded')}</h3><span className={`${css.tag} ${css.warn}`}>{failures.length}</span></div>
-            {failures.map((item, index) => <div className={css.report} key={index}>
-              <span className={css.reportDot} />
-              <div className={css.reportMain}>{item.label || t('webchat.initLabel')}<div className={css.reportError}>{item.error}</div></div>
-            </div>)}
-          </section>}
-
-          {sessions.length > 0 && <section className={css.card} data-browser-layout>
-            <div className={css.cardHead}><h3 className={css.cardTitle}>{t('webchat.lastFailed')}</h3><span className={`${css.tag} ${css.warn}`}>{sessions.length}</span></div>
-            {sessions.map(([site, value]) => <div className={css.report} key={site}>
-              <span className={css.reportDot} />
-              <div className={css.reportMain}>{value.model || site}<div className={css.reportError}>{value.error}</div></div>
-            </div>)}
-          </section>}
-
-          <section className={css.card} data-browser-layout>
-            <div className={css.cardHead}>
-              <div>
-                <h3 className={css.cardTitle}>{t('bridge.title')}</h3>
-                <p className={css.cardDesc}>{t('bridge.caption')}</p>
-              </div>
-              <span className={`${css.tag}${bridge?.connected ? ` ${css.ok}` : ''}`}>{bridge?.connected ? t('bridge.connected') : t('bridge.disconnected')}</span>
-            </div>
-            <div className={css.grid}>
-              <div className={css.field}>
-                <span className={css.label}>{t('bridge.address')}</span>
-                <div className={css.linkRow}>
-                  <input className={css.input} readOnly value={bridge?.url || ''} />
-                  {bridge?.url && <button className={css.btn} onClick={() => void copy('bridge.copiedAddress', bridge.url || '', 'common.copyFailed')}>{t('bridge.copyAddress')}</button>}
-                </div>
-              </div>
-              <div className={css.field}>
-                <span className={css.label}>{t('bridge.token')}</span>
-                <div className={css.linkRow}>
-                  <input className={css.input} type="password" readOnly value={bridge?.token || ''} />
-                  {bridge?.token && <button className={css.btn} onClick={() => void copy('bridge.copiedToken', bridge.token || '', 'common.copyFailed')}>{t('bridge.copyToken')}</button>}
-                </div>
-              </div>
-            </div>
-            <p className={css.hint}>{t('webchat.sessionHint')}</p>
-          </section>
-        </>}
-
         {tab === 'rpa' && <>
           <section className={css.card} data-browser-layout>
             <div className={css.cardHead}>
@@ -382,10 +290,6 @@ function BrowserSettings({
             <div className={css.task} data-browser-layout>
               <div className={css.taskMain}>{t('rpa.managed')}<div className={css.windowMeta}>{state?.rpa?.channels?.managed?.ready ? t('rpa.managedReady', { count: state.rpa.channels.managed.profiles || 0 }) : t('rpa.managedMissing')}</div></div>
               <span className={`${css.tag}${state?.rpa?.channels?.managed?.ready ? ` ${css.ok}` : ` ${css.warn}`}`}>{state?.rpa?.channels?.managed?.ready ? t('runtime.ready') : t('runtime.missing')}</span>
-            </div>
-            <div className={css.task} data-browser-layout>
-              <div className={css.taskMain}>{t('rpa.local')}<div className={css.windowMeta}>{state?.rpa?.channels?.local?.connected ? t('rpa.localConnected', { url: state.rpa.channels.local.url || '' }) : t('rpa.localDisconnected')}</div></div>
-              <span className={`${css.tag}${state?.rpa?.channels?.local?.connected ? ` ${css.ok}` : ''}`}>{state?.rpa?.channels?.local?.connected ? t('bridge.connected') : t('bridge.disconnected')}</span>
             </div>
             <div className={css.task} data-browser-layout>
               <div className={css.taskMain}>{t('rpa.desktop')}<div className={css.windowMeta}>{t('rpa.desktopHint')}</div><div className={css.windowMeta}>{t('rpa.cuaNeedsPermission')}</div></div>

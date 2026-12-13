@@ -1,10 +1,10 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { describe, expect, it } from 'vitest'
 import { RpaError, RPA_ERROR_CODES, type RpaObservation } from '../src/rpa/contracts.ts'
 import type { DesktopRpaBackend } from '../src/rpa/desktop.ts'
-import { RpaService, type RpaBrowserBackend, type RpaLocalBridge } from '../src/rpa/service.ts'
+import { RpaService, type RpaBrowserBackend } from '../src/rpa/service.ts'
 
 const signal = new AbortController().signal
 
@@ -148,34 +148,6 @@ describe('unified RPA service', () => {
       const observation = result.observation as RpaObservation
       expect(saved).toEqual(bytes)
       expect(observation.screenshot?.attachment).toMatchObject({ attachmentId: 'att-1', bytes: bytes.length })
-    } finally {
-      await rm(directory, { recursive: true, force: true })
-    }
-  })
-
-  it('saves a local Chrome screenshot to disk', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'awbotdsh-rpa-'))
-    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47])
-    const local: RpaLocalBridge = {
-      status: () => ({ running: true, connected: true, port: 1 }),
-      call: async (action: string) => {
-        if (action === 'tabs.list') return [{ id: 7, url: 'https://example.com/' }]
-        if (action === 'page.step') return { ok: true, page: { url: 'https://example.com/', title: 'Local' }, elements: [] }
-        return { dataUrl: 'data:image/png;base64,' + png.toString('base64') }
-      },
-    }
-    try {
-      const service = new RpaService({
-        browser: browserBackend(),
-        local,
-        desktop: desktopBackend(),
-        dataDir: directory,
-      })
-      const result = await service.observe({ browser: 'local', screenshot: true }, { signal })
-      const observation = result.observation as RpaObservation
-      expect(observation.target).toEqual({ kind: 'browser', browser: 'local', tabId: 7 })
-      expect(observation.screenshot?.bytes).toBe(png.length)
-      expect(await readFile(observation.screenshot?.path ?? '')).toEqual(png)
     } finally {
       await rm(directory, { recursive: true, force: true })
     }

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
-import { stepExpression, type Step, type StepResult } from './webchat/step.ts'
+import { stepExpression, type Step, type StepResult } from './browser-step.ts'
 import { jsonText, num, record, strOf } from './narrow.ts'
 import { callExtension } from './extension-runtime.ts'
 
@@ -299,7 +299,7 @@ export class BrowserAutomationService {
       aipdd: { installed: Boolean(aipddId), actions: ['capabilities', 'status', 'execute'], primitives: AIPDD_ACTIONS },
       unifiedRpa: {
         tools: ['awbotdsh_rpa_observe', 'awbotdsh_rpa_act', 'awbotdsh_rpa_screenshot', 'awbotdsh_rpa_windows'],
-        channels: ['managed', 'local', 'desktop'],
+        channels: ['managed', 'desktop'],
         fallback: 'DOM miss only; unknown or sensitive outcomes never retry',
       },
     }

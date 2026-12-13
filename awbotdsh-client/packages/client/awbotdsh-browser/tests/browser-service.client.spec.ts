@@ -133,7 +133,7 @@ describe('browser service boundaries', () => {
     const unified = record(capabilities.unifiedRpa)
     expect(record(records(capabilities.profiles)[0]?.proxy)).toEqual({ mode: 'proxy', host: 'proxy.local', hasPassword: true })
     expect(list(unified.tools)).toContain('awbotdsh_rpa_act')
-    expect(list(unified.channels)).toEqual(['managed', 'local', 'desktop'])
+    expect(list(unified.channels)).toEqual(['managed', 'desktop'])
     expect(JSON.stringify(capabilities)).not.toContain('passwordCipher')
     expect(JSON.stringify(capabilities)).not.toContain('cdpPort')
   })

@@ -32,22 +32,11 @@ plus a platform admin console organized into 5 groups with 31 sections in total 
 
 ---
 
-## 🌐 Web model source: the client spends web chat capacity, not API quota
-
-The AWBotDSH desktop client can treat your **signed-in web chats** as a model source: DeepSeek, Wenxin (ERNIE), Kimi, Doubao, GLM, Qwen, Yuanbao and Spark. Once you are logged in in that browser, the client asks the page directly — **no API balance is consumed**.
-
-- Where: Settings → Browser → Web model, then pick "…(Web)" in the model selector
-- Two carriers: the built-in fingerprint browser (driven over CDP) first, local Chrome as fallback (load the shipped Chrome extension, paste the bridge URL and token)
-- Only the current question is typed into the page — system prompts and tool results are never synced into it
-- Limits: this is browser automation, not an official API, so redesigns or risk controls can break it. It suits plain Q&A, not tool-heavy agent runs. Cookies, passwords and captchas are never read.
-
----
-
 ## 🖥️ Using the AWBotDSH desktop client on your own machine
 
 AWBotDSH is not only an execution node dispatched by the platform — install it, add one model channel, and it becomes a standalone local Agent workbench. The left sidebar is the whole entry list; every plugin runs independently and keeps its data on your machine:
 
-- **New chat**: the local Agent conversation page. Pick a workspace and mode at the top, an "edit inside the workspace" permission level and a model (OpenAI-compatible / Anthropic, or the web model source) next to the input; the chat produces code, files and images right inside the workspace.
+- **New chat**: the local Agent conversation page. Pick a workspace and mode at the top, an "edit inside the workspace" permission level and a model (OpenAI-compatible / Anthropic) next to the input; the chat produces code, files and images right inside the workspace.
 - **Skills (SkillHub)**: search the skill marketplace, install with one click (e.g. the AIPDD packs: video-editing AI assistant, WeChat official-account autopilot, film/short-drama toolkit, skill finder), then the agent can invoke them in chat; the Installed tab manages them and local skills can be added manually.
 - **Digital assets**: three tabs — **local assets** (files on this machine), **cloud assets** (platform storage active by default; switch to your own Aliyun OSS / Tencent COS / Volcano Engine TOS, with a built-in connection test and upload), and **P2P asset search** across the shared network. Filter by name and by image / video / audio / other; open the original, copy the link or delete, and only your own account's assets are listed.
 - **Marketing tools**: startable without the enterprise platform, stored in their own local directory. Acquisition group: **WeCom SCRM** (customer/tag mirror, manually confirmed broadcasts, SOP, sensitive words), **AI lead gen** (radar → outreach orchestration → profiles → sales scripts → QA board), **influencer outreach** (filter creators / communities / companies into a local roster) and a **sales-objection library**; plus GEO engine-optimization groups that track brand visibility inside generative-AI answers and output reports and topics.
