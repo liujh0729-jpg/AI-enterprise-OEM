@@ -271,8 +271,24 @@ function privateDshVersions(root: string): PrivateDshVersion[] {
 }
 
 /**
- * Plan the dsh family's rewrite: one version for every publishable member,
- * private package, and the root.
+ * Whether a member carries its own version line. AWBotDSH's `@aipdd/*` plugins
+ * declare `dsh.version` and move independently of the DSH release, so a shared
+ * bump must leave them alone; otherwise the plugin index would advertise the
+ * client's release number as a plugin update.
+ * @param member - one dsh family member.
+ * @returns true for an independently versioned plugin.
+ */
+function isIndependentlyVersioned(member: ReleaseMember): boolean {
+  if (!member.name.startsWith('@aipdd/')) return false
+  const dsh = member.manifest.dsh
+  return dsh !== null && typeof dsh === 'object' && !Array.isArray(dsh)
+    && typeof (dsh as { version?: unknown }).version === 'string'
+}
+
+/**
+ * Plan the dsh family's rewrite: one version for every shared publishable
+ * member, private package, and the root. Independently versioned plugins keep
+ * their own version.
  * @param family - the dsh family.
  * @param root - repository root.
  * @param members - the family's members.
@@ -285,7 +301,8 @@ export function planShared(
   members: readonly ReleaseMember[],
   request: string,
 ): { planned: PlannedVersion[]; version: string } {
-  const [first] = members
+  const sharedMembers = members.filter(member => !isIndependentlyVersioned(member))
+  const [first] = sharedMembers
   if (first === undefined) throw new Error(`release family ${family.id} has no members`)
   const version = nextSharedVersion(first.version, request)
   // The workspace root carries the family version too: the workspace constraint
@@ -293,7 +310,7 @@ export function planShared(
   const planned: PlannedVersion[] = [
     { manifestPath: ROOT_MANIFEST, label: ROOT_MANIFEST, from: rootVersion(root), to: version, tag: undefined },
   ]
-  for (const member of members) {
+  for (const member of sharedMembers) {
     planned.push({
       manifestPath: `${member.directory}/package.json`,
       label: member.directory,

@@ -18,6 +18,11 @@ export interface ManifestVersion {
   /** Repository-relative path of the manifest. */
   readonly path: string
   readonly version: string | undefined
+  /**
+   * The independently versioned plugin identity (`dsh.version`), when declared.
+   * Such a manifest moves on its own line and must instead carry this version.
+   */
+  readonly pluginVersion?: string | undefined
 }
 
 /** Whether a tree is synchronized, with the lines describing it. */
@@ -103,11 +108,24 @@ function entries(path: string, label: string): string[] {
  * @returns The declared version, or `undefined` when it declares none.
  */
 function versionOf(path: string): string | undefined {
+  return manifestVersionFacts(path).version
+}
+
+/**
+ * Read a manifest's package version and independent plugin version together.
+ * @param path - Absolute path of the manifest.
+ * @returns The declared versions; both are `undefined` when the file declares neither.
+ */
+function manifestVersionFacts(path: string): { version: string | undefined; pluginVersion: string | undefined } {
   try {
     const manifest: unknown = JSON.parse(readFileSync(path, 'utf8'))
-    if (typeof manifest !== 'object' || manifest === null) return undefined
-    const version: unknown = (manifest as { version?: unknown }).version
-    return typeof version === 'string' ? version : undefined
+    if (typeof manifest !== 'object' || manifest === null) return { version: undefined, pluginVersion: undefined }
+    const record = manifest as { version?: unknown; dsh?: { version?: unknown } }
+    const version = typeof record.version === 'string' ? record.version : undefined
+    const pluginVersion = record.dsh !== undefined && typeof record.dsh.version === 'string'
+      ? record.dsh.version
+      : undefined
+    return { version, pluginVersion }
   } catch (error) {
     throw new Error(`cannot read ${path}: ${messageOf(error)}`)
   }
@@ -138,13 +156,15 @@ export function releasedManifests(root: string): string[] {
 }
 
 /**
- * Compare every released manifest with the root version.
+ * Compare every released manifest with the version it must carry: the root version
+ * for a shared manifest, or its own `dsh.version` for an independently versioned plugin.
  * @param rootVersion - Version of the root `package.json`.
- * @param manifests - Each manifest's path and version.
+ * @param manifests - Each manifest's path, version, and optional plugin version.
  * @returns The manifests that carry another version or none, in path order.
  */
 export function mismatchedVersions(rootVersion: string, manifests: readonly ManifestVersion[]): ManifestVersion[] {
-  return manifests.filter(manifest => manifest.version !== rootVersion).sort((left, right) => left.path.localeCompare(right.path))
+  return manifests.filter(manifest => manifest.version !== (manifest.pluginVersion ?? rootVersion))
+    .sort((left, right) => left.path.localeCompare(right.path))
 }
 
 /**
@@ -154,13 +174,14 @@ export function mismatchedVersions(rootVersion: string, manifests: readonly Mani
  */
 export function readVersions(root: string): VersionReport {
   const rootVersion = versionOf(join(root, 'package.json'))
-  const manifests = releasedManifests(root).map(path => ({ path, version: versionOf(join(root, path)) }))
+  const manifests = releasedManifests(root).map(path => ({ path, ...manifestVersionFacts(join(root, path)) }))
   return { rootVersion, manifests }
 }
 
 /**
- * Report whether every released manifest carries the root version. A tree without a root version,
- * or with no released manifest at all, is not synchronized.
+ * Report whether every released manifest carries the root version, and every
+ * independently versioned plugin manifest carries its own version. A tree without
+ * a root version, or with no released manifest at all, is not synchronized.
  * @param report - Root version and manifests.
  * @returns Whether the tree is synchronized.
  */
@@ -172,16 +193,25 @@ export function versionsSynchronized(report: VersionReport): boolean {
 /**
  * Describe a version report for a reader.
  * @param report - Root version and manifests.
- * @returns One line when the tree is consistent, otherwise a header and one line per mismatched manifest.
+ * @returns One line per version line when the tree is consistent, otherwise a header and one line per mismatched manifest.
  */
 export function describeVersions(report: VersionReport): string[] {
   const { rootVersion, manifests } = report
   if (rootVersion === undefined) return ['the root package.json declares no version']
   const mismatched = mismatchedVersions(rootVersion, manifests)
-  if (mismatched.length === 0) return [`${manifests.length} released manifest(s) carry ${rootVersion}`]
+  const shared = manifests.filter(manifest => manifest.pluginVersion === undefined).length
+  const independent = manifests.length - shared
+  if (mismatched.length === 0) {
+    return [
+      `${shared} released manifest(s) carry ${rootVersion}`,
+      ...independent === 0 ? [] : [`${independent} plugin manifest(s) carry their own dsh.version`],
+    ]
+  }
   return [
-    `${mismatched.length} of ${manifests.length} released manifest(s) do not carry the root version ${rootVersion}:`,
-    ...mismatched.map(manifest => `  ${manifest.path}: ${manifest.version ?? 'no version'}`),
+    `${mismatched.length} of ${manifests.length} released manifest(s) carry neither the root version ${rootVersion} nor their own dsh.version:`,
+    ...mismatched.map(manifest => manifest.pluginVersion === undefined
+      ? `  ${manifest.path}: ${manifest.version ?? 'no version'}`
+      : `  ${manifest.path}: ${manifest.version ?? 'no version'} (dsh.version ${manifest.pluginVersion})`),
   ]
 }
 

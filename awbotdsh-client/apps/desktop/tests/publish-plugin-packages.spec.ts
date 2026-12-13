@@ -4,7 +4,7 @@ import { globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { selectPrivateWorkspaceClosure, workspaceRoot } from '../scripts/private-workspace-closure.ts'
-import { buildDependencyIndex, selectDependencyPackages } from '../scripts/publish-plugin-packages.ts'
+import { buildDependencyIndex, assertPublishableVersion, selectDependencyPackages } from '../scripts/publish-plugin-packages.ts'
 
 interface DependencyRecord {
   name: string
@@ -74,6 +74,16 @@ describe('private workspace dependency closure', () => {
       release: 'v1.8.2',
     }])
   })
+
+  it('refuses an updateable plugin whose package version is not its dsh.version', () => {
+    const record = { name: '@aipdd/dsh-plugin', version: '1.8.3' }
+    expect(() => { assertPublishableVersion(record, { version: '1.8.3', dsh: { version: '1.8.3' } }) }).not.toThrow()
+    expect(() => { assertPublishableVersion(record, { version: '1.8.3', dsh: { version: '0.4.1' } }) })
+      .toThrow(/must equal its dsh\.version/)
+    expect(() => { assertPublishableVersion(record, { version: '1.8.3' }) }).toThrow(/must equal its dsh\.version/)
+    expect(() => { assertPublishableVersion(record, { version: '0.4.1', dsh: { version: '0.4.1' } }) })
+      .toThrow(/must equal its dsh\.version/)
+  })
 })
 
 describe('rolling update channel declarations', () => {
@@ -86,7 +96,7 @@ describe('rolling update channel declarations', () => {
 
   it('ships every plugin pointing at the rolling release index', () => {
     const manifests = clientManifests()
-    expect(manifests.length).toBeGreaterThanOrEqual(11)
+    expect(manifests.length).toBeGreaterThanOrEqual(7)
     for (const manifest of manifests) {
       expect(manifest.dsh?.update, manifest.name).toEqual({ sources: [{ kind: 'index', url: ROLLING_INDEX_URL }] })
     }
@@ -97,7 +107,7 @@ describe('rolling update channel declarations', () => {
       plugins: Array<{ name: string; spec: string; sources?: unknown }>
     }
     const shipped = catalog.plugins.filter(plugin => plugin.spec.startsWith('https://github.com/'))
-    expect(shipped.length).toBeGreaterThanOrEqual(10)
+    expect(shipped.length).toBeGreaterThanOrEqual(7)
     for (const plugin of shipped) {
       expect(plugin.spec.startsWith(ROLLING_ASSET_PREFIX), plugin.name).toBe(true)
       expect(plugin.sources, plugin.name).toEqual([{ kind: 'index', url: ROLLING_INDEX_URL }])

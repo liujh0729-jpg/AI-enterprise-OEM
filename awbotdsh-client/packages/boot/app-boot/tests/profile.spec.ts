@@ -269,6 +269,63 @@ describe('resolveBundleDir', () => {
     expect(() => resolveBundleDir('t', 'absent', anchor, profileDir)).toThrow('cannot resolve profile bundle')
   })
 
+  it('loads a profile copy only when its manifest declares release sources and a newer plugin version', () => {
+    const anchor = stageInstallation({ 'updated': { patch: '[]\n' } })
+    const profileDir = tmp()
+    writeFileSync(join(profileDir, 'package.json'), '{}')
+    const shippedDir = join(dirname(anchor), 'node_modules', 'updated')
+    const localDir = join(profileDir, 'node_modules', 'updated')
+    mkdirSync(localDir, { recursive: true })
+    const copy = (dir: string, npmVersion: string, pluginVersion: string, sources = true): void => {
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({
+        name: 'updated', version: npmVersion, type: 'module',
+        dsh: {
+          version: pluginVersion,
+          bundle: { patch: './cordis.patch.yml' },
+          ...sources ? { update: { sources: [{ kind: 'index', url: 'https://example.test/plugins.json' }] } } : {},
+        },
+      }))
+    }
+    copy(shippedDir, '0.4.1', '0.4.1')
+    // The npm version may follow the client release; the plugin version decides the update.
+    copy(localDir, '1.8.3', '0.4.2')
+    expect(resolveBundleDir('t', 'updated', anchor, profileDir)).toBe(localDir)
+    copy(localDir, '1.8.3', '0.4.1')
+    expect(resolveBundleDir('t', 'updated', anchor, profileDir)).toBe(shippedDir)
+    // A newer npm version with the same plugin identity is not an update.
+    copy(localDir, '2.0.0', '0.4.1')
+    expect(resolveBundleDir('t', 'updated', anchor, profileDir)).toBe(shippedDir)
+    // Only a package that names its own release sources moves independently.
+    copy(localDir, '0.4.2', '0.4.2', false)
+    expect(resolveBundleDir('t', 'updated', anchor, profileDir)).toBe(shippedDir)
+    // An installation copy without readable facts keeps the installation position.
+    writeFileSync(join(shippedDir, 'package.json'), '{')
+    copy(localDir, '0.4.2', '0.4.2')
+    expect(resolveBundleDir('t', 'updated', anchor, profileDir)).toBe(shippedDir)
+  })
+
+  it('loads the patch layer of a newer source-declared profile copy', () => {
+    const anchor = stageInstallation({ 'updated': { patch: '- insert:\n    - id: shipped\n      name: ./shipped.js\n' } })
+    const profileDir = tmp()
+    writeProfileManifest(profileDir, { dsh: { profile: { bundles: ['updated'] } } })
+    const localDir = join(profileDir, 'node_modules', 'updated')
+    mkdirSync(localDir, { recursive: true })
+    writeFileSync(join(localDir, 'package.json'), JSON.stringify({
+      name: 'updated', version: '1.8.3', type: 'module',
+      dsh: {
+        version: '0.4.2',
+        bundle: { patch: './cordis.patch.yml' },
+        update: { sources: [{ kind: 'index', url: 'https://example.test/plugins.json' }] },
+      },
+    }))
+    writeFileSync(join(localDir, 'cordis.patch.yml'), '- insert:\n    - id: profile\n      name: ./profile.js\n')
+    const profile = loadProfileDirectory('t', profileDir, anchor)
+    expect(profile.layers.map(layer => layer.packageDir)).toEqual([localDir])
+    const entries = composeEntries(profile.layers.map(layer => layer.patches))
+    expect(entries.map(entry => entry.id)).toEqual(['profile'])
+    expect(entries[0]?.name).toContain('updated/profile.js')
+  })
+
   it('resolves a package whose exports map omits ./package.json', () => {
     // Common on npm: an exports map without "./package.json" makes
     // require.resolve('<pkg>/package.json') throw ERR_PACKAGE_PATH_NOT_EXPORTED;

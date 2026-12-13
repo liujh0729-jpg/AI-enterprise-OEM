@@ -24,6 +24,7 @@
 import { createRequire } from 'node:module'
 import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import semver from 'semver'
 import type { EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
 import { applyEntryPatches, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
@@ -224,13 +225,13 @@ autoInstallPeers: false
  * `@deepseek-ai/dsh-cua-bundle` 跟随 dsh 发版号。
  */
 export const DEFAULT_PROFILE_PLUGINS: Readonly<Record<string, string>> = {
-  '@aipdd/dsh-awbotdsh-media': '0.5.0',
-  '@aipdd/dsh-awbotdsh-intelligent-work': '0.4.1',
-  '@aipdd/dsh-awbotdsh-market': '0.2.5',
-  '@aipdd/dsh-awbotdsh-browser': '0.3.2',
-  '@aipdd/dsh-awbotdsh-api-link': '0.2.5',
-  '@aipdd/dsh-awbotdsh-small-world': '0.8.0',
-  '@aipdd/aipdd-ds-harness-remote': '0.2.2',
+  '@aipdd/dsh-awbotdsh-media': '0.5.1',
+  '@aipdd/dsh-awbotdsh-intelligent-work': '0.4.4',
+  '@aipdd/dsh-awbotdsh-market': '0.2.6',
+  '@aipdd/dsh-awbotdsh-browser': '0.4.0',
+  '@aipdd/dsh-awbotdsh-api-link': '0.2.7',
+  '@aipdd/dsh-awbotdsh-small-world': '0.8.1',
+  '@aipdd/aipdd-ds-harness-remote': '0.2.3',
   // Computer Use 属于默认桌面自动化面；权限仍按应用单独授予。
   '@deepseek-ai/dsh-cua-bundle': '1.8.2',
 }
@@ -796,11 +797,38 @@ function packageDirFromAnchor(anchor: string, packageName: string): string | und
 }
 
 /**
+ * The facts about one resolved copy that decide whether a profile copy may stand in for
+ * the installation's: its plugin version and whether its own manifest names independent
+ * release sources under `dsh.update.sources`. A plugin's `dsh.version` is the identity it
+ * moves on independently of the client; the npm package version may instead follow the
+ * client's release number.
+ */
+function readCopyFacts(dir: string): { version: string; declaresSources: boolean } | undefined {
+  try {
+    const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
+      version?: unknown
+      dsh?: { version?: unknown; update?: { sources?: unknown } }
+    }
+    const version = typeof manifest.dsh?.version === 'string' ? manifest.dsh.version : manifest.version
+    if (typeof version !== 'string') return undefined
+    const sources = manifest.dsh?.update?.sources
+    return { version, declaresSources: Array.isArray(sources) && sources.length > 0 }
+  } catch {
+    /* 读不出清单的副本没有可比较的版本；解析继续走安装包那份。 */
+    return undefined
+  }
+}
+
+/**
  * Resolve one bundle package's directory: installation anchor first, then the
  * profile directory. The installation-first order is the contract that
  * `@deepseek-ai/dsh-base` (and every other in-box bundle) always comes from
  * the same installation as the running dsh, never from a profile-local copy.
- * Resolution does not require the package to export `./package.json`.
+ * One exception: a package whose own manifest declares `dsh.update.sources` and
+ * carries a strictly newer plugin version (`dsh.version`, else `version`) than
+ * the installation's resolves to the profile copy, because that declaration is
+ * the author promising the package moves independently of the client. Resolution
+ * does not require the package to export `./package.json`.
  * @param binName - the diagnostic prefix on the thrown error.
  * @param packageName - the bundle's package name from `dsh.profile.bundles`.
  * @param installAnchor - absolute path of a file inside the dsh app package (its package.json).
@@ -810,14 +838,22 @@ function packageDirFromAnchor(anchor: string, packageName: string): string | und
 export function resolveBundleDir(
   binName: string, packageName: string, installAnchor: string, profileDir: string,
 ): string {
-  for (const anchor of [installAnchor, join(profileDir, 'package.json')]) {
-    const dir = packageDirFromAnchor(anchor, packageName)
-    if (dir !== undefined) return dir
+  const installation = packageDirFromAnchor(installAnchor, packageName)
+  const profile = packageDirFromAnchor(join(profileDir, 'package.json'), packageName)
+  if (installation === undefined) {
+    if (profile !== undefined) return profile
+    throw new Error(
+      `${binName}: cannot resolve profile bundle ${JSON.stringify(packageName)} from the dsh installation or ${profileDir}; `
+      + `run 'dsh plugin --profile ${basename(profileDir)} install' if its dependency is not installed`,
+    )
   }
-  throw new Error(
-    `${binName}: cannot resolve profile bundle ${JSON.stringify(packageName)} from the dsh installation or ${profileDir}; `
-    + `run 'dsh plugin --profile ${basename(profileDir)} install' if its dependency is not installed`,
-  )
+  if (profile === undefined) return installation
+  const local = readCopyFacts(profile)
+  const shipped = readCopyFacts(installation)
+  const overrides = local?.declaresSources === true && shipped !== undefined
+    && semver.valid(local.version) !== null && semver.valid(shipped.version) !== null
+    && semver.gt(local.version, shipped.version)
+  return overrides ? profile : installation
 }
 
 /**

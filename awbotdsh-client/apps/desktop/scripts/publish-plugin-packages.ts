@@ -63,6 +63,27 @@ const INDEX_FILE = 'plugins-index.json'
 const DEPENDENCIES_INDEX_FILE = 'dependencies-index.json'
 
 /**
+ * Require an updateable plugin's package version to equal the plugin version it
+ * declares. The index and the client compare package versions, while `dsh.version`
+ * is the identity the plugin releases on; a shared client bump that rewrites only
+ * the package version would otherwise advertise the client release as an update.
+ * @param record - Package-set record the index publishes.
+ * @param manifest - Manifest read from the packed tarball.
+ */
+export function assertPublishableVersion(
+  record: Pick<PackageRecord, 'name' | 'version'>,
+  manifest: { version?: string; dsh?: { version?: unknown } },
+): void {
+  const pluginVersion = manifest.dsh?.version
+  if (typeof pluginVersion !== 'string' || pluginVersion !== manifest.version || pluginVersion !== record.version) {
+    throw new Error(
+      `plugin publish: ${record.name} packs package version ${String(manifest.version)} `
+      + `and plugin version ${String(pluginVersion)}; an updateable plugin's package version must equal its dsh.version`,
+    )
+  }
+}
+
+/**
  * The rolling release the plugins update from. Every plugin manifest and the market
  * default point their `dsh.update` index source at this tag's `plugins-index.json`, so
  * the channel never competes with the installer release line for the `latest` slot.
@@ -82,7 +103,9 @@ export function selectPublishable(records: readonly PackageRecord[], packagesRoo
     const path = join(packagesRoot, record.file)
     if (!existsSync(path)) return false
     const manifest = readTarballManifest(path)
-    return typeof manifest?.name === 'string' && manifest.dsh?.bundle !== undefined && manifest.dsh?.update !== undefined
+    if (typeof manifest?.name !== 'string' || manifest.dsh?.bundle === undefined || manifest.dsh?.update === undefined) return false
+    assertPublishableVersion(record, manifest)
+    return true
   })
 }
 
@@ -158,6 +181,13 @@ function sha256File(path: string): string {
   return createHash('sha256').update(readFileSync(path)).digest('hex')
 }
 
+/** The fields this publisher reads from a packed plugin manifest. */
+interface PackedPluginManifest {
+  name?: string
+  version?: string
+  dsh?: { version?: unknown; bundle?: unknown; update?: unknown }
+}
+
 /**
  * Read `package.json` out of a npm tarball without extracting it. Node can read a member of
  * a `.tgz` only through its own file layout, so the script lists the archive instead:
@@ -165,14 +195,14 @@ function sha256File(path: string): string {
  * @param tarball - the packed `.tgz` path.
  * @returns the manifest, or undefined when the archive names none.
  */
-function readTarballManifest(tarball: string): { name?: string; dsh?: { bundle?: unknown; update?: unknown } } | undefined {
+function readTarballManifest(tarball: string): PackedPluginManifest | undefined {
   try {
     // Windows builds of GNU tar read a drive-qualified path as a remote host without this flag.
     const listing = execFileSync('tar', ['--force-local', '-tzf', tarball], { encoding: 'utf8' })
     const entry = listing.split('\n').find(line => /(?:^|\/)package\/package\.json$/u.test(line))
     if (entry === undefined) return undefined
     const body = execFileSync('tar', ['--force-local', '-xzOf', tarball, entry], { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 })
-    return JSON.parse(body) as { name?: string; dsh?: { bundle?: unknown; update?: unknown } }
+    return JSON.parse(body) as PackedPluginManifest
   } catch {
     return undefined
   }

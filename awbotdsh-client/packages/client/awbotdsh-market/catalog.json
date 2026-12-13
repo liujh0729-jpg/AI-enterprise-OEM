@@ -55,8 +55,8 @@
     },
     {
       "name": "@aipdd/dsh-awbotdsh-intelligent-work",
-      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/v1.8.3/aipdd-dsh-awbotdsh-intelligent-work-0.4.3.tgz",
-      "version": "0.4.3",
+      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-intelligent-work-0.4.4.tgz",
+      "version": "0.4.4",
       "description": "AWBotDSH 智慧工作：本机为主 + 共享大数据网络（P2P 分片）+ 官方数据通道；热点与趋势分析、潜客数据挖掘、营销数据小工具；含知识库、数字资产与 AI 邮箱",
       "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
       "tags": [
@@ -129,7 +129,7 @@
     },
     {
       "name": "@aipdd/dsh-awbotdsh-api-link",
-      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/v1.8.3/aipdd-dsh-awbotdsh-api-link-0.2.7.tgz",
+      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-api-link-0.2.7.tgz",
       "version": "0.2.7",
       "description": "AWBotDSH 平台接入：配对与远程连接码、平台模型渠道同步、AIPDD 多模态、API 广场新媒体接口、MCP 网关",
       "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",

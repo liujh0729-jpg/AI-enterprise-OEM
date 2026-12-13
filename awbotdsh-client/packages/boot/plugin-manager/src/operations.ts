@@ -1,6 +1,6 @@
 /** Shared profile package operations used by dsh plugin and the running manager. */
 import { once } from 'node:events'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { mkdir, mkdtemp, open, rm } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { execa } from 'execa'
@@ -378,21 +378,50 @@ function dependencyNames(manifest: ProfileManifest): string[] {
     ...Object.keys(extra.optionalDependencies ?? {})]
 }
 
+/** Whether a directory spelling names the same location on this host. */
+function sameDirectory(left: string, right: string): boolean {
+  try {
+    return realpathSync(left) === realpathSync(right)
+  } catch {
+    return left === right
+  }
+}
+
+/**
+ * Whether the profile's own copy is the one that loads for a selected bundle: an update installed
+ * from a tarball, Git spec, or local path declares its own release sources and carries a newer
+ * plugin version. Linking that name back to the installation would discard the installed update.
+ */
+function profileCopyLoads(name: string, dir: string, anchor: string, installationDir: string): boolean {
+  try {
+    return !sameDirectory(resolveBundleDir('dsh', name, anchor, dir), installationDir)
+  } catch {
+    return false
+  }
+}
+
 /**
  * Link installation-provided packages in the profile's pnpm overrides. Packed plugins declare host
  * packages at the installation's versions, which a public registry may not publish; the
  * installation already carries them, so pnpm resolves the links instead of downloading. A known
  * target is left out so the update still installs from its own spec; other bundles stay available
- * because a plugin may depend on one. Without a known target, bundles stay out. Existing operator
- * overrides win.
+ * because a plugin may depend on one. A selected profile copy that is itself an installed update is
+ * also left out, so a later package operation cannot relink it to the installation. Without a known
+ * target, bundles stay out. Existing operator overrides win.
  * @param dir - Profile directory holding `pnpm-workspace.yaml`.
  * @param anchor - Absolute `package.json` path inside the dsh installation.
  * @param exclude - Package the running operation installs or removes.
  */
 export async function ensureInstallationOverrides(dir: string, anchor: string, exclude?: string): Promise<void> {
   const installationRoot = installationNodeModules(anchor)
+  const manifest = readProfileManifest('dsh', dir)
+  const selected = new Set([...(manifest.dsh?.profile?.bundles ?? []), ...Object.keys(manifest.dependencies ?? {})])
   const overrides = [...installationPackages(anchor)]
-    .filter(([name, facts]) => name !== exclude && (exclude !== undefined || !facts.bundle))
+    .filter(([name, facts]) => {
+      if (name === exclude) return false
+      if (exclude === undefined && facts.bundle) return false
+      return !(selected.has(name) && profileCopyLoads(name, dir, anchor, facts.dir))
+    })
   if (overrides.length === 0) return
   const file = join(dir, 'pnpm-workspace.yaml')
   let document

@@ -166,6 +166,25 @@ describe('release families', () => {
     ])
   })
 
+  it('leaves independently versioned AWBotDSH plugins out of the shared bump', () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-release-plugin-version-'))
+    roots.push(root)
+    write(join(root, 'package.json'), '{"version":"0.0.1"}\n')
+
+    const dsh = releaseFamily('dsh')
+    const plugin = {
+      ...member('packages/client/plugin', '@aipdd/dsh-plugin', { dsh: { version: '0.4.1' } }),
+      version: '0.4.1',
+    }
+    const published = member('packages/core/published', '@deepseek-ai/dsh-published')
+    const { planned } = planShared(dsh, root, [plugin, published], '0.0.2')
+
+    expect(planned.map(entry => entry.manifestPath)).toEqual([
+      'package.json',
+      'packages/core/published/package.json',
+    ])
+  })
+
   it.each(['0.0.2-alpha.1', '0.0.2-canary.1', '0.0.2-rc.1'])(
     'accepts the explicit dsh prerelease version %s',
     (version) => {

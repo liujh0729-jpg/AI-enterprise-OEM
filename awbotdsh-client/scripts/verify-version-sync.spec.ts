@@ -86,9 +86,36 @@ describe('version synchronization', () => {
       const report = readVersions(root)
       expect(versionsSynchronized(report)).toBe(false)
       expect(describeVersions(report)).toEqual([
-        '2 of 3 released manifest(s) do not carry the root version 2.0.0:',
+        '2 of 3 released manifest(s) carry neither the root version 2.0.0 nor their own dsh.version:',
         '  apps/cli/package.json: no version',
         '  packages/core/agent/package.json: 1.0.0',
+      ])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('accepts an independently versioned plugin that carries its own dsh.version', () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-version-sync-'))
+    try {
+      mkdirSync(join(root, 'apps'), { recursive: true })
+      mkdirSync(join(root, 'packages/client/plugin'), { recursive: true })
+      writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'root', version: '1.8.3' }))
+      writeFileSync(join(root, 'packages/client/plugin/package.json'), JSON.stringify({
+        name: '@aipdd/plugin', version: '0.4.1', dsh: { version: '0.4.1' },
+      }))
+      const report = readVersions(root)
+      expect(versionsSynchronized(report)).toBe(true)
+      expect(describeVersions(report)).toEqual([
+        '0 released manifest(s) carry 1.8.3',
+        '1 plugin manifest(s) carry their own dsh.version',
+      ])
+      writeFileSync(join(root, 'packages/client/plugin/package.json'), JSON.stringify({
+        name: '@aipdd/plugin', version: '1.8.3', dsh: { version: '0.4.1' },
+      }))
+      expect(describeVersions(readVersions(root))).toEqual([
+        '1 of 1 released manifest(s) carry neither the root version 1.8.3 nor their own dsh.version:',
+        '  packages/client/plugin/package.json: 1.8.3 (dsh.version 0.4.1)',
       ])
     } finally {
       rmSync(root, { recursive: true, force: true })

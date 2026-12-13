@@ -2966,7 +2966,7 @@ it('links installation-provided packages as pnpm overrides, keeping the update t
     if (name !== 'host-lib') writeFileSync(join(home, 'node_modules', name, 'cordis.patch.yml'), JSON.stringify([{ insert: [] }]))
   }
   const workspaceFile = join(dir, 'pnpm-workspace.yaml')
-  const reset = () => writeFileSync(workspaceFile, 'packages:\n  - .\noverrides:\n  operator-choice: 1.0.0\n')
+  const reset = () => { writeFileSync(workspaceFile, 'packages:\n  - .\noverrides:\n  operator-choice: 1.0.0\n') }
   const readWorkspace = () => parseDocument(readFileSync(workspaceFile, 'utf8')).toJS() as {
     packages: string[]
     overrides: Record<string, string>
@@ -2992,4 +2992,23 @@ it('links installation-provided packages as pnpm overrides, keeping the update t
   expect(workspace.overrides['host-bundle']).toBe(`link:${join(home, 'node_modules', 'host-bundle')}`)
   expect(workspace.overrides).not.toHaveProperty('other-bundle')
   expect(workspace.overrides['operator-choice']).toBe('1.0.0')
+  // A profile copy installed by a source update must not be relinked by another operation.
+  const profileManifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as { dependencies?: Record<string, string> }
+  profileManifest.dependencies = { ...profileManifest.dependencies, 'host-bundle': 'https://example.test/host-bundle-2.0.0.tgz' }
+  writeFileSync(join(dir, 'package.json'), JSON.stringify(profileManifest))
+  mkdirSync(join(dir, 'node_modules', 'host-bundle'), { recursive: true })
+  writeFileSync(join(dir, 'node_modules', 'host-bundle', 'package.json'), JSON.stringify({
+    name: 'host-bundle', version: '2.0.0',
+    dsh: {
+      version: '2.0.0',
+      bundle: { patch: './cordis.patch.yml' },
+      update: { sources: [{ kind: 'index', url: 'https://example.test/plugins.json' }] },
+    },
+  }))
+  writeFileSync(join(dir, 'node_modules', 'host-bundle', 'cordis.patch.yml'), '[]\n')
+  await operations.ensureInstallationOverrides(dir, anchor, 'other-bundle')
+  workspace = readWorkspace()
+  expect(workspace.overrides).not.toHaveProperty('host-bundle')
+  expect(workspace.overrides).not.toHaveProperty('other-bundle')
+  expect(workspace.overrides['host-lib']).toBe(`link:${join(home, 'node_modules', 'host-lib')}`)
 })
