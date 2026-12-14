@@ -3,7 +3,7 @@
  * The status source polls the local link route and refreshes on login, switch and focus.
  */
 import { createElement as h, type ReactNode } from 'react'
-import { FishLogo } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { FishLogo, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { HostObservable, InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SidebarBrandMarkOwnerProps, SidebarBrandNameOwnerProps } from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import { strOf } from '../support/json.js'
@@ -95,9 +95,20 @@ export function BrandMark({ size, useLinkBrand }: SidebarBrandMarkOwnerProps & I
     : h(FishLogo, { size })
 }
 
-/** Name seat: platform username when known, the AWBotDSH wordmark otherwise. */
+/** Name seat: platform username when known; otherwise the local-build badge with the client version. */
 export function BrandName({ useLinkBrand, t }: SidebarBrandNameOwnerProps & InjectFace<LinkBrandInjected> & PropsLocale<'awbotdshApiLink'>): ReactNode {
   const brand = useLinkBrand(value => value)
-  return h('span', { className: css.name, title: brand.identified ? brand.username : t('brand.name') },
-    brand.identified ? brand.username : t('brand.name'))
+  if (brand.identified) {
+    return h('span', { className: css.name, title: brand.username }, brand.username)
+  }
+  const version = process.env.DSH_CLIENT_VERSION
+  if (!version) return h('span', { className: css.name, title: t('brand.name') }, t('brand.name'))
+  return h('span', {
+    className: css.localBuild,
+    title: t('brand.localBuild'),
+    'data-copy-version': '',
+    onClick: () => { void writeClipboard(version) },
+  },
+  h('span', { className: css.localBuildTitle }, t('brand.localBuild')),
+  h('span', { className: css.localBuildVersion }, version))
 }

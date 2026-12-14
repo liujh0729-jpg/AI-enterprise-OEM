@@ -23,6 +23,7 @@
     "packages/typert/generator/tests/fixtures/type-model/**", // tsgolint rejects this fixture's preserved project shapes before rules run.
     "scripts/fixtures/client-package-consumer/**", // Resolves the Client packages only in the temporary install of verify-client-package-consumer-types, which type-checks it.
     "website/.generated/**",
+    "**/*.generated.ts", // 生成物：格式由各自的 sync/生成脚本决定，lint 不重排。
     "packages/client/awbotdsh-intelligent-ecosystem/runtime/**", // 上游小世界 runtime 逐字节保留，沿用其原始风格。
     "packages/client/awbotdsh-media/src/comfyui/host/**", // 上游 dsh-comfyui-web 0.5.19 移植（见该包 README 迁移说明），重新格式化会被下次同步覆盖。
     "vendor/**", // Vendored source keeps upstream style and idioms.

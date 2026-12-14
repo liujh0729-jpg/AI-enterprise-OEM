@@ -46,7 +46,7 @@ export const LEGACY_STAGE_TO_KEY: Readonly<Record<string, StageKey>> = {
 }
 
 export function normalizeStage(value: string): StageKey {
-  const key = STAGE_KEYS.find(item => item === value)
+  const key = STAGE_KEYS.find((item) => item === value)
   return key ?? LEGACY_STAGE_TO_KEY[value] ?? 'stable'
 }
 
@@ -186,9 +186,9 @@ export const CONSULTING_STAGE_LABELS: Readonly<Record<string, string>> = {
   contraction: '收缩期',
 }
 
-export const CONSULTING_FRAMEWORK_AXES: Readonly<Record<string, { xLabel: string; yLabel: string }>> = { 'bcg':{ 'xLabel':'相对市场份额（低 → 高）','yLabel':'市场增长率（低 → 高）' },'gsm':{ 'xLabel':'竞争地位（弱 → 强）','yLabel':'市场增长（低 → 高）' },'space':{ 'xLabel':'竞争优势 + 产业优势（弱 → 强）','yLabel':'财务优势 + 环境稳定性（弱 → 强）' } }
+export const CONSULTING_FRAMEWORK_AXES: Readonly<Record<string, { xLabel: string; yLabel: string }>> = {"bcg":{"xLabel":"相对市场份额（低 → 高）","yLabel":"市场增长率（低 → 高）"},"gsm":{"xLabel":"竞争地位（弱 → 强）","yLabel":"市场增长（低 → 高）"},"space":{"xLabel":"竞争优势 + 产业优势（弱 → 强）","yLabel":"财务优势 + 环境稳定性（弱 → 强）"}}
 
 export function consultingFrameworkLabel(key: string): string {
-  const found = CONSULTING_FRAMEWORKS.find(item => item.key === key)
+  const found = CONSULTING_FRAMEWORKS.find((item) => item.key === key)
   return found ? found.label : key
 }
