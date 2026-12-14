@@ -229,7 +229,7 @@ describe('信任硬化（fail-closed）', () => {
       dht, () => '',
       { registry: join(home, 'r.json'), manifests: join(home, 'm.json') },
       () => Date.now(), () => '', Math.random,
-      keys => { pending.push(...keys) },
+      (keys) => { pending.push(...keys) },
     )
     const snapshot = await cache.refresh(true)
     // 首发布者不自动信任：目录本次不可用
@@ -278,7 +278,7 @@ describe('信任硬化（fail-closed）', () => {
       forged, () => '',
       { registry: join(home, 'r2.json'), manifests: join(home, 'm2.json') },
       () => Date.now(), () => '', Math.random,
-      keys => { pending.push(...keys) },
+      (keys) => { pending.push(...keys) },
     )
     expect((await forgedCache.refresh(true)).datasets).toEqual([])
     expect(pending).toEqual([])

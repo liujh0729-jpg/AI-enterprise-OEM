@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { JobProjects, submitJob, type JobStarter } from '../src/jobs-adapters.ts'
 import { registerRoutes } from '../src/routes.ts'
-import { DramaService } from '../src/service.ts'
+import { CreationService } from '../src/service.ts'
 
 type DramaHandler = WebRoute['handler']
 type DramaPeer = Parameters<DramaHandler>[2]
@@ -59,7 +59,7 @@ describe('drama media route', () => {
         return () => {}
       },
     } as never)
-    const service = Object.create(DramaService.prototype) as DramaService
+    const service = Object.create(CreationService.prototype) as CreationService
     service.startMedia = startMedia
     registerRoutes(ctx, service)
     const panel = routes.find(route => route.path === '/drama')
@@ -99,7 +99,7 @@ describe('drama media route', () => {
         return () => {}
       },
     } as never)
-    const service = Object.create(DramaService.prototype) as DramaService
+    const service = Object.create(CreationService.prototype) as CreationService
     service.startMedia = startMedia
     registerRoutes(ctx, service)
     const media = routes.find(route => route.path === '/api/drama')
@@ -129,7 +129,7 @@ describe('drama media route', () => {
         return () => {}
       },
     } as never)
-    const service = Object.create(DramaService.prototype) as DramaService
+    const service = Object.create(CreationService.prototype) as CreationService
     service.startMedia = startMedia
     registerRoutes(ctx, service)
     const media = routes.find(route => route.path === '/api/drama')
@@ -154,7 +154,7 @@ describe('drama media route', () => {
         return () => {}
       },
     } as never)
-    const service = Object.create(DramaService.prototype) as DramaService
+    const service = Object.create(CreationService.prototype) as CreationService
     const startPlan = vi.fn((_id: string, _kind: 'characters' | 'scenes' | 'props') => { throw new Error('plan should not run') })
     const startRun = vi.fn((_id: string, _options?: Record<string, unknown>) => { throw new Error('run should not run') })
     service.startPlan = startPlan
@@ -187,7 +187,7 @@ describe('drama media route', () => {
     } as never)
     const saveStyleOf = vi.fn(async () => ({ project: {}, style: {} }))
     const cancelVectcutAutomation = vi.fn(async () => ({ automation: {}, cancel: 'requested' }))
-    const service = Object.create(DramaService.prototype) as DramaService
+    const service = Object.create(CreationService.prototype) as CreationService
     service.saveStyleOf = saveStyleOf
     service.cancelVectcutAutomation = cancelVectcutAutomation
     registerRoutes(ctx, service)
@@ -221,7 +221,7 @@ describe('drama media route', () => {
         return () => {}
       },
     } as never)
-    const service = Object.create(DramaService.prototype) as DramaService
+    const service = Object.create(CreationService.prototype) as CreationService
     registerRoutes(ctx, service)
     expect(routes.length).toBeGreaterThan(0)
     for (const route of routes) {
@@ -260,7 +260,7 @@ describe('drama media route', () => {
     const payload = { projectId: 'project', items: [] }
     const promptPresets = vi.fn(async () => payload)
     const savePromptPreset = vi.fn(async () => payload)
-    const service = Object.create(DramaService.prototype) as DramaService
+    const service = Object.create(CreationService.prototype) as CreationService
     service.promptPresets = promptPresets
     service.savePromptPreset = savePromptPreset
     registerRoutes(ctx, service)
@@ -315,8 +315,8 @@ function jobRegistry(): JobStarter & { views: JobView[] } {
   }
 }
 
-function stubService(jobs: JobStarter, projects: JobProjects): DramaService {
-  const service = Object.create(DramaService.prototype) as DramaService
+function stubService(jobs: JobStarter, projects: JobProjects): CreationService {
+  const service = Object.create(CreationService.prototype) as CreationService
   Object.assign(service, { jobs, projectsCache: projects })
   return service
 }

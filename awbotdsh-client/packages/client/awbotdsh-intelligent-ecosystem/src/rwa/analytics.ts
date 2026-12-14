@@ -133,7 +133,13 @@ export type RwaProfile = {
     averageTradeVsValuation: number | null
     averageCollateralCoverage: number | null
     averageLtv: number | null
-    rows: Array<{ settlementId: string | null; assetKey: string; tradeVsValuation: number | null; collateralCoverage: number | null; ltv: number | null }>
+    rows: Array<{
+      settlementId: string | null
+      assetKey: string
+      tradeVsValuation: number | null
+      collateralCoverage: number | null
+      ltv: number | null
+    }>
   }
   recoveryStatusDistribution: Array<{ status: string; count: number; share: number }>
   settlementStatusDistribution: Array<{ status: string; count: number; share: number }>
@@ -195,9 +201,9 @@ export function confidenceWeightedMedian(values: readonly number[], confidences:
   if (values.length === 0) return null
   const weighted = values
     .map((value, index) => ({ value, weight: Math.max(0, confidences[index] ?? 0) }))
-    .filter((item) => Number.isFinite(item.value))
+    .filter(item => Number.isFinite(item.value))
   const totalWeight = weighted.reduce((sum, item) => sum + item.weight, 0)
-  if (totalWeight <= 0) return median(weighted.map((item) => item.value))
+  if (totalWeight <= 0) return median(weighted.map(item => item.value))
   weighted.sort((a, b) => a.value - b.value)
   let cumulative = 0
   for (const item of weighted) {
@@ -210,7 +216,7 @@ export function confidenceWeightedMedian(values: readonly number[], confidences:
 function coefficientOfVariation(values: readonly number[]): number | null {
   if (values.length === 0) return null
   const mean = values.reduce((sum, value) => sum + value, 0) / values.length
-  if (mean === 0) return values.every((value) => value === 0) ? 0 : null
+  if (mean === 0) return values.every(value => value === 0) ? 0 : null
   const variance = values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / values.length
   return Math.sqrt(variance) / Math.abs(mean)
 }
@@ -240,12 +246,12 @@ export function rwaProfile(
   })
   const allKeys = new Set([...assetKeys.keys(), ...valuationGroups.keys()])
   const valuationTimes = valuations
-    .map((valuation) => timestamp(valuation.valuedAt) ?? timestamp(valuation.writtenAt))
+    .map(valuation => timestamp(valuation.valuedAt) ?? timestamp(valuation.writtenAt))
     .filter((value): value is number => value !== undefined)
   const eventTimes = [
     ...valuationTimes,
-    ...quotes.map((quote) => timestamp(quote.timestamp) ?? timestamp(quote.quotedAt)).filter((value): value is number => value !== undefined),
-    ...settlements.map((settlement) => timestamp(settlement.settledAt)).filter((value): value is number => value !== undefined),
+    ...quotes.map(quote => timestamp(quote.timestamp) ?? timestamp(quote.quotedAt)).filter((value): value is number => value !== undefined),
+    ...settlements.map(settlement => timestamp(settlement.settledAt)).filter((value): value is number => value !== undefined),
   ]
   const referenceTime = timestamp(asOf) ?? Math.max(0, ...eventTimes)
   const valuationProfiles: RwaValuationProfile[] = []
@@ -253,32 +259,32 @@ export function rwaProfile(
     const asset = assetKeys.get(key)
     const group = valuationGroups.get(key) ?? []
     const valid = group
-      .map((valuation) => ({ valuation, value: numeric(valuation.value) }))
+      .map(valuation => ({ valuation, value: numeric(valuation.value) }))
       .filter((item): item is { valuation: RwaValuation; value: number } => item.value !== undefined && item.value >= 0)
-    const values = valid.map((item) => item.value)
+    const values = valid.map(item => item.value)
     const confidences = valid.map((item) => {
       const confidence = numeric(item.valuation.confidence) ?? 0
       return confidence > 1 ? confidence / 100 : confidence
     })
-    const sources = new Set(valid.map((item) => text(item.valuation.source) ?? 'unknown'))
+    const sources = new Set(valid.map(item => text(item.valuation.source) ?? 'unknown'))
     const times = valid
-      .map((item) => timestamp(item.valuation.valuedAt) ?? timestamp(item.valuation.writtenAt))
+      .map(item => timestamp(item.valuation.valuedAt) ?? timestamp(item.valuation.writtenAt))
       .filter((value): value is number => value !== undefined)
     const latest = times.length > 0 ? Math.max(...times) : null
     const assetReference = numeric(asset?.referenceValue) ?? numeric(asset?.referencePrice)
     const references = valid
-      .map((item) => numeric(item.valuation.referenceValue) ?? assetReference)
+      .map(item => numeric(item.valuation.referenceValue) ?? assetReference)
       .filter((value): value is number => value !== undefined && value > 0)
     const referenceDeviation =
       references.length > 0
         ? valid
-          .filter((item) => (numeric(item.valuation.referenceValue) ?? assetReference ?? 0) > 0)
+          .filter(item => (numeric(item.valuation.referenceValue) ?? assetReference ?? 0) > 0)
           .reduce((sum, item) => {
             const reference = numeric(item.valuation.referenceValue) ?? assetReference ?? 1
             return sum + Math.abs(item.value - reference) / reference
           }, 0) / Math.max(1, references.length)
         : null
-    const cycles = new Set(valid.map((item) => text(item.valuation.cycle)).filter(Boolean))
+    const cycles = new Set(valid.map(item => text(item.valuation.cycle)).filter(Boolean))
     const profileWarnings: string[] = []
     if (group.length > 0 && valid.length === 0) profileWarnings.push('没有有效估值')
     if (sources.size < 2) profileWarnings.push('估值来源不足两个')
@@ -320,8 +326,12 @@ export function rwaProfile(
     const fresh = expiresAt === undefined ? null : referenceTime <= expiresAt
     const cap = numeric(quote.priceCap) ?? numeric(quote.maxPrice) ?? numeric(quote.cap)
     const capTriggered = price !== undefined && cap !== undefined && price > cap
-    const reference = numeric(quote.referencePrice) ?? numeric(quote.referenceValue) ?? numeric(asset?.referencePrice) ?? numeric(asset?.referenceValue)
-    const referenceDeviation = price !== undefined && reference !== undefined && reference > 0 ? Math.abs(price - reference) / reference : null
+    const reference = numeric(quote.referencePrice)
+      ?? numeric(quote.referenceValue)
+      ?? numeric(asset?.referencePrice)
+      ?? numeric(asset?.referenceValue)
+    const pricedReference = price !== undefined && reference !== undefined && reference > 0
+    const referenceDeviation = pricedReference ? Math.abs(price - reference) / reference : null
     const maxDeviation = numeric(quote.maxDeviation) ?? numeric(asset?.maxPriceDeviation)
     const referenceDeviationTriggered = referenceDeviation !== null && maxDeviation !== undefined && referenceDeviation > maxDeviation
     return {
@@ -334,10 +344,10 @@ export function rwaProfile(
       referenceDeviationTriggered,
     }
   })
-  if (quoteRows.some((quote) => quote.fresh === null)) warnings.push('部分报价缺少有效期，无法判断时效')
-  if (quoteRows.some((quote) => quote.capTriggered)) warnings.push('部分报价触发价格上限')
+  if (quoteRows.some(quote => quote.fresh === null)) warnings.push('部分报价缺少有效期，无法判断时效')
+  if (quoteRows.some(quote => quote.capTriggered)) warnings.push('部分报价触发价格上限')
 
-  const valuationByKey = new Map(valuationProfiles.map((profile) => [profile.assetKey, profile]))
+  const valuationByKey = new Map(valuationProfiles.map(profile => [profile.assetKey, profile]))
   const settlementRows = settlements.map((settlement, index) => {
     const key = assetKey(settlement, index)
     const asset = assetKeys.get(key)
@@ -360,11 +370,14 @@ export function rwaProfile(
 
   const currencies = new Set(
     [...assets, ...valuations, ...quotes, ...settlements]
-      .map((record) => text(record.currency))
+      .map(record => text(record.currency))
       .filter((value): value is string => value !== undefined),
   )
   if (currencies.size > 1) warnings.push('输入包含多种币种，跨币种估值与成交比较需先折算')
-  if (assets.some((asset, index) => !valuationProfiles.some((profile) => profile.assetKey === assetKey(asset, index) && profile.observationCount > 0))) {
+  const missingProfiles = assets.some((asset, index) => !valuationProfiles.some(
+    profile => profile.assetKey === assetKey(asset, index) && profile.observationCount > 0,
+  ))
+  if (missingProfiles) {
     warnings.push('部分资产缺少有效估值')
   }
   const average = (values: Array<number | null>): number | null => {
@@ -374,32 +387,32 @@ export function rwaProfile(
   return {
     assetCount: assets.length,
     valuationObservationCount: valuations.length,
-    multiSourceAssetCount: valuationProfiles.filter((profile) => profile.sourceCount > 1).length,
-    averageDispersion: average(valuationProfiles.filter((profile) => profile.sourceCount > 1).map((profile) => profile.dispersion)),
-    averageReferenceDeviation: average(valuationProfiles.map((profile) => profile.referenceDeviation)),
-    maxStalenessDays: valuationProfiles.some((profile) => profile.stalenessDays !== null)
-      ? Math.max(...valuationProfiles.map((profile) => profile.stalenessDays ?? 0))
+    multiSourceAssetCount: valuationProfiles.filter(profile => profile.sourceCount > 1).length,
+    averageDispersion: average(valuationProfiles.filter(profile => profile.sourceCount > 1).map(profile => profile.dispersion)),
+    averageReferenceDeviation: average(valuationProfiles.map(profile => profile.referenceDeviation)),
+    maxStalenessDays: valuationProfiles.some(profile => profile.stalenessDays !== null)
+      ? Math.max(...valuationProfiles.map(profile => profile.stalenessDays ?? 0))
       : null,
     valuations: valuationProfiles,
     quotes: {
       count: quoteRows.length,
-      fresh: quoteRows.filter((quote) => quote.fresh === true).length,
-      stale: quoteRows.filter((quote) => quote.fresh === false).length,
-      unknownFreshness: quoteRows.filter((quote) => quote.fresh === null).length,
-      capTriggered: quoteRows.filter((quote) => quote.capTriggered).length,
-      referenceDeviationTriggered: quoteRows.filter((quote) => quote.referenceDeviationTriggered).length,
+      fresh: quoteRows.filter(quote => quote.fresh === true).length,
+      stale: quoteRows.filter(quote => quote.fresh === false).length,
+      unknownFreshness: quoteRows.filter(quote => quote.fresh === null).length,
+      capTriggered: quoteRows.filter(quote => quote.capTriggered).length,
+      referenceDeviationTriggered: quoteRows.filter(quote => quote.referenceDeviationTriggered).length,
       rows: quoteRows,
     },
     settlements: {
       count: settlementRows.length,
-      tradeVsValuationCount: settlementRows.filter((row) => row.tradeVsValuation !== null).length,
-      averageTradeVsValuation: average(settlementRows.map((row) => row.tradeVsValuation)),
-      averageCollateralCoverage: average(settlementRows.map((row) => row.collateralCoverage)),
-      averageLtv: average(settlementRows.map((row) => row.ltv)),
+      tradeVsValuationCount: settlementRows.filter(row => row.tradeVsValuation !== null).length,
+      averageTradeVsValuation: average(settlementRows.map(row => row.tradeVsValuation)),
+      averageCollateralCoverage: average(settlementRows.map(row => row.collateralCoverage)),
+      averageLtv: average(settlementRows.map(row => row.ltv)),
       rows: settlementRows,
     },
-    recoveryStatusDistribution: distribution(assets.map((asset) => text(asset.recoveryStatus) ?? 'Unknown')),
-    settlementStatusDistribution: distribution(settlements.map((settlement) => text(settlement.status) ?? 'Unknown')),
+    recoveryStatusDistribution: distribution(assets.map(asset => text(asset.recoveryStatus) ?? 'Unknown')),
+    settlementStatusDistribution: distribution(settlements.map(settlement => text(settlement.status) ?? 'Unknown')),
     warnings: [...new Set(warnings)],
   }
 }

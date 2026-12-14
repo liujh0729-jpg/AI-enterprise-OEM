@@ -1375,7 +1375,7 @@
     'meeting.errNetwork': '无法连接主持人（{host}），请确认地址可达、主持人已创建会议，且双方都已开通 P2P。',
     'meeting.errInvite': '邀请码无效或已过期，请让主持人重新邀请。',
     'meeting.errFull': '会议室已满，请让主持人确认人数上限。',
-    'meeting.errRate': '尝试过于频繁，请稍后再试。'
+    'meeting.errRate': '尝试过于频繁，请稍后再试。',
   }
 
   var en: Record<string, string> = {
@@ -2751,7 +2751,7 @@
     'meeting.errNetwork': 'Cannot reach the host ({host}). Check the address, the active meeting, and that both sides have P2P enabled.',
     'meeting.errInvite': 'The invite code is invalid or expired; ask the host to invite you again.',
     'meeting.errFull': 'The meeting room is full; ask the host to check the capacity.',
-    'meeting.errRate': 'Too many attempts, try again later.'
+    'meeting.errRate': 'Too many attempts, try again later.',
   }
 
   ;(window as any).InsightLocales = { zh: zh, en: en }

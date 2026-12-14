@@ -98,7 +98,7 @@ describe('asset records over the public P2P service', () => {
     const found = await service(querier).findKnowledgePack('kb-1')
     expect(found?.entries[0]).toMatchObject({ id: 'x', body: '正文 v2' })
     const listed = await service(querier).listKnowledgePacks()
-    expect(listed.map((row) => row.packId)).toContain('kb-1')
+    expect(listed.map(row => row.packId)).toContain('kb-1')
     await expect(service(null).publishKnowledgePack(pack)).rejects.toThrow('P2P 尚未启动')
     expect(await service(null).findKnowledgePack('kb-1')).toBeNull()
   })

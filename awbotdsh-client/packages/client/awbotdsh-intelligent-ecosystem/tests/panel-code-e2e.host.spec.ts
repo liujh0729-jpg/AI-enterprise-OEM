@@ -9,7 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /** 面板源码是 TS 但不含模块语句：转译成浏览器脚本后再 eval。 */
 const runScript = (source: string): void => {
-  window.eval(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText)
+  // 面板源不含 import/export，ESNext 与已弃用的 ModuleKind.None 产出完全一致。
+  window.eval(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText)
 }
 
 async function flush (): Promise<void> {
@@ -22,7 +23,7 @@ function json (data: unknown): { ok: boolean; json: () => Promise<unknown> } {
 
 type PanelCall = { url: string; method: string; body: Record<string, unknown> | null }
 
-type FetchHandler = (url: string, call: PanelCall) => unknown | undefined
+type FetchHandler = (url: string, call: PanelCall) => unknown
 
 const panelDir = (): string => {
   const dir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
@@ -115,7 +116,7 @@ const codeState = (patch: { projects?: unknown[]; runs?: unknown[]; env?: unknow
 })
 
 /** 日常工作壳层（账号 / 数据源）与编程域无关的接口一律回空，避免真实数据影响断言。 */
-const shellAnswer = (url: string): unknown | undefined => {
+const shellAnswer = (url: string): unknown => {
   if (url.includes('/daily/state')) return { sources: [], enabledSources: [], account: { connected: false }, counts: {} }
   if (url.includes('/daily/account')) return { connected: false }
   if (url.includes('/daily/skills') || url.includes('/daily/knowledge-projects')) return []

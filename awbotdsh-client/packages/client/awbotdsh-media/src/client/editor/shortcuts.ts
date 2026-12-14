@@ -28,7 +28,8 @@ export const TOOL_SHORTCUTS: Readonly<Record<string, ToolId>> = {
   p: 'pen',
 }
 
-export type ToolLabels = Readonly<Record<ToolId, { readonly zh: string; readonly en: string }>>
+/** 工具栏标签表；调用方可以只提供部分工具，缺失的键回落到工具 id。 */
+export type ToolLabels = Readonly<Partial<Record<ToolId, { readonly zh: string; readonly en: string }>>>
 
 /** One row of the shortcut panel. `keys` is display text, not a parsed binding. */
 export interface ShortcutItem {

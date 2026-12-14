@@ -53,7 +53,7 @@ export function toolTaskSnapshot(task: ToolTask): JobEventSnapshot {
   return {
     jobId: task.id,
     status: jobStatusOfToolStatus(task.status),
-    progress: task.progress?.label ?? '',
+    progress: task.progress.label,
     ...(error === undefined ? {} : { error }),
   }
 }
@@ -244,6 +244,9 @@ export function trackToolTasks(projectId: string, handlers: TrackToolTasksHandle
   const settled = new Set<string>()
   let listPoll: (() => void) | null = null
   let stopped = false
+  /** 两处状态只在闭包里写入；静态分析看不到写入，守卫统一经读函数。 */
+  const isStopped = (): boolean => stopped
+  const hasListPoll = (): boolean => listPoll !== null
 
   const emit = (): void => {
     if (stopped) return
@@ -272,8 +275,8 @@ export function trackToolTasks(projectId: string, handlers: TrackToolTasksHandle
     stopAllSubscriptions()
     listPoll = pollTask<ToolTask[]>({
       fetch: signal => fetchToolTasks(projectId, { signal }),
-      onData: list => { syncFromList(list) },
-      onError: error => { handlers.onError?.(error) },
+      onData: (list) => { syncFromList(list) },
+      onError: (error) => { handlers.onError?.(error) },
       intervalMs,
       signal: control.signal,
     })
@@ -324,14 +327,14 @@ export function trackToolTasks(projectId: string, handlers: TrackToolTasksHandle
         return toolTaskSnapshot(task)
       },
       pollIntervalMs: intervalMs,
-      onUpdate: snapshot => { applySnapshot(taskId, snapshot, false) },
-      onTerminal: snapshot => { applySnapshot(taskId, snapshot, true) },
+      onUpdate: (snapshot) => { applySnapshot(taskId, snapshot, false) },
+      onTerminal: (snapshot) => { applySnapshot(taskId, snapshot, true) },
       onFallback: () => { fallbackToPoll() },
-      onError: error => { handlers.onError?.(error) },
+      onError: (error) => { handlers.onError?.(error) },
       signal: control.signal,
     })
     // 同步降级（无 EventSource 或构造抛错）已切到列表轮询，这条订阅要立刻收掉。
-    if (stopped || listPoll !== null) {
+    if (isStopped() || hasListPoll()) {
       stop()
       return
     }
@@ -369,7 +372,7 @@ export function trackToolTasks(projectId: string, handlers: TrackToolTasksHandle
     try {
       syncFromList(await fetchToolTasks(projectId, { signal: control.signal }))
     } catch (error) {
-      if (stopped || control.signal.aborted) return
+      if (isStopped() || control.signal.aborted) return
       handlers.onError?.(error)
       fallbackToPoll()
     }

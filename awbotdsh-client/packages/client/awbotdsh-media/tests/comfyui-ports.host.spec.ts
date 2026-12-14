@@ -68,7 +68,7 @@ describe('ComfyUI 端口边界', () => {
       workflowHash: 'wf', inputHash: 'in', digest: 'wf-in', createdAt: Date.now(), status: 'queued',
     })
     runtime.generations.settle(record, { status: 'completed', finished: true })
-    const [task] = runtime.taskResults('session-a') as Record<string, any>[]
+    const [task] = runtime.taskResults('session-a') as Array<{ provenance?: Record<string, unknown> }>
     expect(task?.provenance).toMatchObject({ promptId: 'prompt-1', jobId: 'job-7', digest: 'wf-in', status: 'completed' })
   })
 })

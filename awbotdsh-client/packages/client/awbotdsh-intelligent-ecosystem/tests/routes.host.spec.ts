@@ -129,21 +129,21 @@ describe('insight routes', () => {
     const metrics = reply()
     await api.handler(request('POST', '/api/intelligent-work/asset/metrics', { prices: [10, 11, 12, 11, 13] }), metrics.res, peer())
     expect(metrics.status()).toBe(200)
-    const body = JSON.parse(metrics.text())
+    const body = JSON.parse(metrics.text()) as { metrics: unknown; indicators: { sma20: unknown } }
     expect(body.metrics).toBeTruthy()
     expect(Array.isArray(body.indicators.sma20)).toBe(true)
 
     const relative = reply()
     await api.handler(request('POST', '/api/intelligent-work/asset/metrics', { prices: [10, 11, 12, 11, 13, 12], benchmark: [10, 10.5, 11, 10.8, 11.5, 11.2] }), relative.res, peer())
     expect(relative.status()).toBe(200)
-    const rel = JSON.parse(relative.text())
+    const rel = JSON.parse(relative.text()) as { relative: { beta: unknown } }
     expect(rel.relative).toBeTruthy()
     expect(typeof rel.relative.beta).toBe('number')
 
     const concentration = reply()
     await api.handler(request('POST', '/api/intelligent-work/asset/concentration', { weights: [0.5, 0.3, 0.2] }), concentration.res, peer())
     expect(concentration.status()).toBe(200)
-    expect(JSON.parse(concentration.text()).indices.hhi).toBeGreaterThan(0)
+    expect((JSON.parse(concentration.text()) as { indices: { hhi: number } }).indices.hhi).toBeGreaterThan(0)
 
     const unknown = reply()
     await api.handler(request('POST', '/api/intelligent-work/asset/nope', {}), unknown.res, peer())
@@ -152,10 +152,10 @@ describe('insight routes', () => {
     const rebalance = reply()
     await api.handler(request('POST', '/api/intelligent-work/asset/portfolio/rebalance', { targetWeights: [0.5, 0.5], currentValues: [40, 60] }), rebalance.res, peer())
     expect(rebalance.status()).toBe(200)
-    const plan = JSON.parse(rebalance.text())
+    const plan = JSON.parse(rebalance.text()) as { total: number; rows: Array<{ side: string }> }
     expect(plan.total).toBe(100)
-    expect(plan.rows[0].side).toBe('buy')
-    expect(plan.rows[1].side).toBe('sell')
+    expect(plan.rows[0]!.side).toBe('buy')
+    expect(plan.rows[1]!.side).toBe('sell')
 
     const monitor = reply()
     await api.handler(request('POST', '/api/intelligent-work/asset/scorecard/monitor', {
@@ -167,7 +167,7 @@ describe('insight routes', () => {
       features: ['age', 'income', 'hist'], label: 'label',
     }), monitor.res, peer())
     expect(monitor.status()).toBe(200)
-    const mon = JSON.parse(monitor.text())
+    const mon = JSON.parse(monitor.text()) as { metrics: unknown; scoreSummary: { count: number }; psi?: unknown }
     expect(mon.metrics).toBeTruthy()
     expect(mon.scoreSummary.count).toBe(6)
     expect('psi' in mon).toBe(true)

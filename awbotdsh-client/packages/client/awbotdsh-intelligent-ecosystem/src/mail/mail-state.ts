@@ -527,7 +527,7 @@ export class MailStore {
    * @param existsSecret - 按口令名（`mailbox-<id>-<kind>`）判断是否已配置。
    */
   async refreshSecrets(existsSecret: (name: string) => Promise<boolean>): Promise<void> {
-    const entries = await Promise.all(this.mailState.accounts.map(async (account) => [account.id, {
+    const entries = await Promise.all(this.mailState.accounts.map(async account => [account.id, {
       hasIncomingSecret: await existsSecret(`mailbox-${account.id}-incoming`),
       hasOutgoingSecret: await existsSecret(`mailbox-${account.id}-outgoing`),
     }] as const))

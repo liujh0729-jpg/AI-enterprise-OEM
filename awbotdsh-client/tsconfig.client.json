@@ -8,7 +8,10 @@
     ]
   },
   "files": [
-    "scripts/client-context-augmentations.ts"
+    "scripts/client-context-augmentations.ts",
+    "packages/client/awbotdsh-intelligent-ecosystem/tests/assets-cloud.client.spec.tsx",
+    "packages/client/awbotdsh-intelligent-ecosystem/tests/mail-panel.client.spec.tsx",
+    "packages/client/awbotdsh-intelligent-ecosystem/tests/slots.client.spec.ts"
   ],
   "include": [
     "apps/desktop/tests/keyboard.spec.ts",

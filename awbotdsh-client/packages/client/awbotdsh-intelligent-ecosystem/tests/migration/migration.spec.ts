@@ -143,7 +143,7 @@ describe('migrateEcosystem', () => {
     expect(readFileSync(join(box.ecosystem, 'mailbox', 'inbox.json'), 'utf8')).toBe('{"mail":"kept"}')
   })
 
-  it('符号链接拒绝：不跟随、不复制、报告记录原因', async ctx => {
+  it('符号链接拒绝：不跟随、不复制、报告记录原因', async (ctx) => {
     const box = sandbox()
     const insight = join(box.dshHome, 'awbotdsh-insight')
     const outside = join(box.base, 'outside')

@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MailEngine, type MailEngineDeps } from '../../src/mail/mail-engine.ts'
 import { MailStore, type MailDraft } from '../../src/mail/mail-state.ts'
-import type { ImapClientLike, ParsedMessage, PopLines, SmtpTransportLike } from '../../src/mail/mail-net.ts'
+import type { ImapClientLike, ImapFetchLike, ParsedMessage, PopLines, SmtpTransportLike } from '../../src/mail/mail-net.ts'
+import { fetchStream } from './fetch-stream.ts'
 
 const roots: string[] = []
 afterEach(() => {
@@ -25,7 +26,7 @@ function imapRows(rows: unknown[]): ImapClientLike {
       const uids = rows.map(row => Number((row as { uid?: number }).uid) || 0)
       return [[Math.min(...uids, 1), Math.max(...uids, 1)]]
     }),
-    fetch: (sequence: string) => rows.filter(row => String((row as { uid?: number }).uid) === sequence) as Iterable<never>,
+    fetch: (sequence: string) => fetchStream(rows.filter(row => String((row as { uid?: number }).uid) === sequence) as ImapFetchLike[]),
     messageFlags: vi.fn(async () => undefined),
     logout: vi.fn(async () => undefined),
   }

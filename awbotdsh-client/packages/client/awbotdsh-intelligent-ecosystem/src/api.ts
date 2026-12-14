@@ -144,13 +144,13 @@ export interface EcosystemP2P {
   /** 按 recordKey 查找记录（验签后返回）。 */
   find (recordKey: string): Promise<SignedRecord[]>
   /** 发布一条做种资产记录。 */
-  publishAsset (input: AssetRecordInput): Promise<{ recordKey: string, stored: number }>
+  publishAsset (input: AssetRecordInput): Promise<{ recordKey: string; stored: number }>
   /** 按文件哈希查资产记录。 */
   findAssets (fileSha256: string, version?: number): Promise<EcosystemRemoteAsset[]>
   /** 按关键词搜索名称索引。 */
   searchAssets (keyword: string, limit?: number): Promise<AssetSearchHit[]>
   /** 发布世界目录记录与名称索引（自签）。 */
-  publishWorld (input: WorldRecordInput): Promise<{ recordKey: string, stored: number, version: number }>
+  publishWorld (input: WorldRecordInput): Promise<{ recordKey: string; stored: number; version: number }>
   /** 按世界 ID 取最新有效记录。 */
   findWorld (worldId: string): Promise<WorldRecordView | null>
   /** 按名称关键词搜索世界目录。 */
@@ -307,7 +307,13 @@ export interface RunnerRunSummary {
 export interface EcosystemRunner {
   list (): RunnerProjectSummary[]
   runs (): Promise<RunnerRunSummary[]>
-  start (input: { projectId: number; kind: string; command?: string; confirm?: boolean; timeoutMinutes?: number }): Promise<RunnerRunSummary>
+  start (input: {
+    projectId: number
+    kind: string
+    command?: string
+    confirm?: boolean
+    timeoutMinutes?: number
+  }): Promise<RunnerRunSummary>
   stop (runId: number): Promise<RunnerRunSummary>
   artifacts (projectId: number): Promise<Array<{ path: string; name: string; size: number; updatedAt: string }>>
   workspace (sessionId: string, path?: string): Promise<unknown>

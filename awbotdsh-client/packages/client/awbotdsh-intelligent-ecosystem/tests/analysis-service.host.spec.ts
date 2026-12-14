@@ -29,8 +29,8 @@ function fakeLlm(reply: (system: string) => string): LlmRunner {
   return {
     catalog: async () => ({ providers: [], defaultSelection: null }),
     selection: () => ({ provider: 'p', model: 'm' }),
-    complete: async (input) => reply(input.system),
-    json: async (input) => JSON.parse(reply(input.system)),
+    complete: async input => reply(input.system),
+    json: async input => JSON.parse(reply(input.system)) as unknown,
   }
 }
 
@@ -85,8 +85,8 @@ describe('InsightAnalysisService', () => {
   })
 
   it('runs consulting across frameworks then synthesizes', async () => {
-    const keys = CONSULTING_FRAMEWORKS.map((item) => item.key).slice(0, 2)
-    const svc = await service((system) => (system.includes('综合报告') ? synthesisReply : frameworkReply))
+    const keys = CONSULTING_FRAMEWORKS.map(item => item.key).slice(0, 2)
+    const svc = await service(system => (system.includes('综合报告') ? synthesisReply : frameworkReply))
     const body: Record<string, unknown> = { frameworks: keys, companyName: '甲公司', industry: 'retail', companySize: '21-100', businessModel: 'b', goals: 'g' }
     const result = await svc.consultingAnalyze(body)
     expect(result.status).toBe('success')

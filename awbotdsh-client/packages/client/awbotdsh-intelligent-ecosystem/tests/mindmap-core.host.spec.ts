@@ -193,18 +193,18 @@ describe('mind map service', () => {
     const svg = await service.export(doc.id, 'svg')
     expect(String(svg.body)).toContain('<svg')
     const json = await service.export(doc.id, 'json')
-    expect(JSON.parse(String(json.body)).title).toBe('Service')
+    expect((JSON.parse(String(json.body)) as { title: string }).title).toBe('Service')
     const xmind = await service.export(doc.id, 'xmind')
     expect(importXmind(xmind.body as Uint8Array).doc.sheets.length).toBe(1)
   })
 
   it('rejects duplicate ids and dangling relationships', () => {
     const doc = sampleDoc()
-    const raw = JSON.parse(JSON.stringify(doc)) as any
-    raw.sheets[0].root.children[0].id = raw.sheets[0].root.id
+    const raw = JSON.parse(JSON.stringify(doc)) as MindMapDoc
+    raw.sheets[0]!.root.children![0]!.id = raw.sheets[0]!.root.id
     expect(() => normalizeDoc(raw)).toThrow(MindMapError)
-    const other = JSON.parse(JSON.stringify(doc)) as any
-    other.sheets[0].relationships = [{ id: 'r', from: 'n1', to: 'missing' }]
+    const other = JSON.parse(JSON.stringify(doc)) as MindMapDoc
+    other.sheets[0]!.relationships = [{ id: 'r', from: 'n1', to: 'missing' }]
     expect(() => normalizeDoc(other)).toThrow(MindMapError)
   })
 

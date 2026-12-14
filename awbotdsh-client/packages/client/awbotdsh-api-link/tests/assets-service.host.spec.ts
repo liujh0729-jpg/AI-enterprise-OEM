@@ -43,22 +43,32 @@ function fakePlatform(ready = true): PlatformAssetOps & { removed: number[]; upl
   }
 }
 
-function fakeP2P(overrides: Partial<P2PAssetOps> = {}): P2PAssetOps & { downloads: Array<{ sha: string; destination: string }>; published: string[] } {
+function fakeP2P(
+  overrides: Partial<P2PAssetOps> = {},
+): P2PAssetOps & { downloads: Array<{ sha: string; destination: string }>; published: string[] } {
   const downloads: Array<{ sha: string; destination: string }> = []
   const published: string[] = []
   return {
     downloads,
     published,
     node: () => ({ peerId: 'peer-1', peers: 3 }),
-    search: async (keyword) => keyword === '没有' ? [] : [{ fileSha256: 'a'.repeat(64), name: `${keyword}.mp4`, version: 1, size: 8, endpoint: 'http://[2001:db8::9]:47654', publisher: 'peer-2', expiresAt: Date.now() + 60_000, matched: 1 }],
-    find: async (fileSha256) => [{ endpoint: 'http://[2001:db8::9]:47654', publisher: 'peer-2', name: '片子.mp4', version: 1, size: 8, fileSha256 }],
+    search: async keyword => keyword === '没有' ? [] : [{ fileSha256: 'a'.repeat(64), name: `${keyword}.mp4`, version: 1, size: 8, endpoint: 'http://[2001:db8::9]:47654', publisher: 'peer-2', expiresAt: Date.now() + 60_000, matched: 1 }],
+    find: async fileSha256 => [{ endpoint: 'http://[2001:db8::9]:47654', publisher: 'peer-2', name: '片子.mp4', version: 1, size: 8, fileSha256 }],
     download: async (hit, destination) => { downloads.push({ sha: hit.fileSha256, destination }); return { ok: true, bytes: 8, name: '片子.mp4' } },
     publish: async (input) => { published.push(input.name); return { fileSha256: 'b'.repeat(64), version: 1 } },
     ...overrides,
   }
 }
 
-function reader(initial: DigitalAssetsConfig): { config: DigitalAssetsConfig; writes: Array<{ path: readonly string[]; value: unknown }>; read: () => DigitalAssetsConfig; write: (path: readonly string[], value: unknown) => Promise<void> } {
+/** 测试用的设置读写面：保留当前配置并记录每次写入。 */
+interface FakeSettings {
+  config: DigitalAssetsConfig
+  writes: Array<{ path: readonly string[]; value: unknown }>
+  read: () => DigitalAssetsConfig
+  write: (path: readonly string[], value: unknown) => Promise<void>
+}
+
+function reader(initial: DigitalAssetsConfig): FakeSettings {
   const holder = { config: initial, writes: [] as Array<{ path: readonly string[]; value: unknown }> }
   return {
     ...holder,

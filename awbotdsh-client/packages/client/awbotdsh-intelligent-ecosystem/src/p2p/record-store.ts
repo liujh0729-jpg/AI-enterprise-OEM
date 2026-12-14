@@ -116,7 +116,10 @@ type FieldRule = { field: string; ok: (value: unknown) => boolean }
 const nonEmptyText = (value: unknown): boolean => typeof value === 'string' && value.trim().length > 0
 const oneOf = (allowed: readonly string[]) => (value: unknown): boolean => nonEmptyText(value) && allowed.includes(value as string)
 const positiveStamp = (value: unknown): boolean => typeof value === 'number' && Number.isFinite(value) && value > 0
-const tokenList = (value: unknown): boolean => Array.isArray(value) && value.length > 0 && value.length <= 32 && value.every(item => nonEmptyText(item))
+const tokenList = (value: unknown): boolean => Array.isArray(value)
+  && value.length > 0
+  && value.length <= 32
+  && value.every(item => nonEmptyText(item))
 
 /**
  * 新增 kind 的最小字段约束（设计 §5.2）：只约束存在性与类型，不约束业务取值。
@@ -170,7 +173,7 @@ export function recordSizeBytes(record: Record<string, unknown> | SignedRecord):
 }
 
 /** 首个不满足字段的说明（`kind.field`）；全部满足或非新增 kind 返回 null。 */
-export function validateRecordFields(kind: RecordKind | string, payload: unknown): string | null {
+export function validateRecordFields(kind: string, payload: unknown): string | null {
   if (!isEcosystemKind(kind)) return null
   const row = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload as Record<string, unknown> : null
   for (const rule of FIELD_RULES[kind]) {
@@ -186,7 +189,7 @@ export function validateRecordFields(kind: RecordKind | string, payload: unknown
  * 因此这里不对它们另设 32KB 门槛。
  */
 export function assertRecord(record: SignedRecord): void {
-  if (!KINDS.has(record.kind)) throw new RecordError('P2P_RECORD_KIND_INVALID', String(record.kind))
+  if (!KINDS.has(record.kind)) throw new RecordError('P2P_RECORD_KIND_INVALID', record.kind)
   const invalid = validateRecordFields(record.kind, record.payload)
   if (invalid) throw new RecordError('P2P_RECORD_FIELD_INVALID', invalid)
   if (!isEcosystemKind(record.kind)) return

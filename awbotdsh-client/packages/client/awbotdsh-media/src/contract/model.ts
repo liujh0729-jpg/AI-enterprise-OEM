@@ -115,7 +115,7 @@ export class ToolResultShapeError extends Error {
 }
 
 function isStringArray(value: unknown): value is readonly string[] {
-  return Array.isArray(value) && value.every((item) => typeof item === 'string')
+  return Array.isArray(value) && value.every(item => typeof item === 'string')
 }
 
 function isModelRef(value: unknown): value is ModelRef {
@@ -128,7 +128,7 @@ function isModelRef(value: unknown): value is ModelRef {
 export function isToolResult(value: unknown): value is ToolResult {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
   const result = value as Record<string, unknown>
-  if (TOOL_RESULT_FORBIDDEN_KEYS.some((key) => key in result)) return false
+  if (TOOL_RESULT_FORBIDDEN_KEYS.some(key => key in result)) return false
   if (result.taskId !== undefined && typeof result.taskId !== 'string') return false
   if (!isStringArray(result.artifactIds)) return false
   if (!isStringArray(result.warnings)) return false

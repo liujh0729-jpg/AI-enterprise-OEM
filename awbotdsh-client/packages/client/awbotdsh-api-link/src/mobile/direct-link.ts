@@ -152,8 +152,15 @@ export function normalizeDirectCode(raw: unknown): string {
   return compact.length === 8 ? `${compact.slice(0, 4)}-${compact.slice(4)}` : compact
 }
 
-/** 虚拟网卡名：VMware、VirtualBox、Hyper-V/WSL、VPN 等地址手机到不了，进二维码只会拖慢配对。 */
-const VIRTUAL_INTERFACE = /vmware|virtualbox|hyper-?v|vethernet|\bwsl\b|docker|tailscale|zerotier|hamachi|npcap|loopback|bluetooth|\bvpn\b|tap-|tun\d/i
+/** 虚拟网卡名：VMware、VirtualBox、Hyper-V/WSL 等地址手机到不了，进二维码只会拖慢配对。 */
+const VIRTUAL_INTERFACE = /vmware|virtualbox|hyper-?v|vethernet|\bwsl\b|docker|tailscale|zerotier/i
+/** 同上：VPN 与隧道类虚拟网卡。 */
+const VIRTUAL_INTERFACE_TUNNEL = /hamachi|npcap|loopback|bluetooth|\bvpn\b|tap-|tun\d/i
+
+/** 该网卡名是否属于手机不可达的虚拟或隧道接口。 */
+function isVirtualInterface(name: string): boolean {
+  return VIRTUAL_INTERFACE.test(name) || VIRTUAL_INTERFACE_TUNNEL.test(name)
+}
 
 /** 私网段排序：192.168 优先，其次 10/8、172.16/12，最后其它。 */
 function lanRank(address: string): number {
@@ -171,7 +178,7 @@ export function lanAddresses(): string[] {
     for (const row of rows ?? []) {
       // 169.254/16 是链路本地地址：手机永远连不上，进二维码只会拖慢配对。
       if (row.family !== 'IPv4' || row.internal || row.address.startsWith('169.254.')) continue
-      candidates.push({ address: row.address, virtual: VIRTUAL_INTERFACE.test(name) })
+      candidates.push({ address: row.address, virtual: isVirtualInterface(name) })
     }
   }
   const real = candidates.filter(candidate => !candidate.virtual)
@@ -522,7 +529,7 @@ export class DirectLink {
     try {
       const value = await Promise.race([
         provider(),
-        new Promise<null>((resolve) => { setTimeout(() => resolve(null), 3_000) }),
+        new Promise<null>((resolve) => { setTimeout(() => { resolve(null) }, 3_000) }),
       ])
       if (!value || !value.text.trim()) return null
       return { text: value.text.slice(0, 8 * 1024), ...(value.expiresAt ? { expiresAt: value.expiresAt } : {}) }
@@ -818,7 +825,7 @@ export class DirectLink {
       else if (url.pathname === '/direct/workspaces') reply(200, await this.workspaces(body))
       else if (url.pathname === '/direct/tunnel/ticket') reply(200, await this.tunnelTicket(body))
       else if (url.pathname === '/direct/tunnel/req') reply(200, await this.tunnelRequest(body))
-      
+
       else reply(404, { ok: false, error: '接口不存在' })
     } catch (error) {
       reply(400, { ok: false, error: error instanceof Error ? error.message : '请求失败' })

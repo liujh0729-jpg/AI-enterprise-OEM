@@ -28,7 +28,7 @@ async function fixture (): Promise<Fixture> {
   }
 }
 
-afterEach(() => { delete process.env[ALLOW_ROOTS_ENV] })
+afterEach(() => { Reflect.deleteProperty(process.env, ALLOW_ROOTS_ENV) })
 
 describe('security analysis file scope', () => {
   it('allows $DSH_HOME plus its knowledge and ecosystem directories by default', async () => {
@@ -103,7 +103,7 @@ describe('security analysis file scope', () => {
         await rm(unconfigured, { recursive: true, force: true })
       }
     } finally {
-      delete process.env[ALLOW_ROOTS_ENV]
+      Reflect.deleteProperty(process.env, ALLOW_ROOTS_ENV)
       await rm(second, { recursive: true, force: true })
       await cleanup()
     }

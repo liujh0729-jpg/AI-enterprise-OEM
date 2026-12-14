@@ -161,11 +161,11 @@ function stepFromRecord(raw: unknown): StepRecord | null {
     : []
   const error = isRecord(raw.error) && typeof raw.error.message === 'string'
     ? {
-        code: typeof raw.error.code === 'string' ? raw.error.code : 'STEP_FAILED',
-        message: raw.error.message,
-        retryable: raw.error.retryable === true,
-        failureClass: isFailureClass(raw.error.failureClass) ? raw.error.failureClass : 'unknown' as const,
-      }
+      code: typeof raw.error.code === 'string' ? raw.error.code : 'STEP_FAILED',
+      message: raw.error.message,
+      retryable: raw.error.retryable === true,
+      failureClass: isFailureClass(raw.error.failureClass) ? raw.error.failureClass : 'unknown' as const,
+    }
     : undefined
   return {
     id,
@@ -372,7 +372,7 @@ export class JobStepJournal {
   cancelUnfinished(jobId: string): number {
     const current = this.load(jobId)
     if (current === null) return 0
-    const steps = current.steps.map(step => {
+    const steps = current.steps.map((step) => {
       if (step.status !== 'running') return step
       return {
         ...step,

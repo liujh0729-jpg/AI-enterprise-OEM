@@ -92,13 +92,14 @@ async function boot(home: Home, creds: Credentials): Promise<BigDataService> {
 }
 
 async function shutdown(instance: BigDataService): Promise<void> {
-  await instance.dispose()
+  instance.dispose()
   if (service === instance) service = null
 }
 
 afterEach(async () => {
   if (service) {
-    await service.dispose().catch(() => undefined)
+    // dispose() 是同步的（返回 void），这里不需要也不能接 .catch。
+    service.dispose()
     service = null
   }
   delete process.env.DSH_HOME

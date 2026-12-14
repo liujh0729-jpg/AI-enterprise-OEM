@@ -78,7 +78,7 @@ describe('AppFrame.module.css', () => {
     expect(fullscreenRules('.leadingSeat')).toEqual([])
     expect(rule(":global([data-platform='darwin']) .frame[data-sidebar-collapsed]", '--dsh-frame-leading-clearance'))
       .toBe('--dsh-frame-leading-clearance: 84px;')
-    expect(rule(":global([data-windows-titlebar]) .frame[data-sidebar-collapsed]", '--dsh-frame-leading-clearance'))
+    expect(rule(':global([data-windows-titlebar]) .frame[data-sidebar-collapsed]', '--dsh-frame-leading-clearance'))
       .toBe('--dsh-frame-leading-clearance: 84px;')
     expect(fullscreenRules('--dsh-frame-leading-clearance')).toEqual([])
   })

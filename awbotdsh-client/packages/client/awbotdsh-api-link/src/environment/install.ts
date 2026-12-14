@@ -62,7 +62,12 @@ export interface InstallResult {
 }
 
 /** 下载一个官方安装包到临时文件；非白名单地址在联网前就拒绝。 */
-export async function download(url: string, destination: string, signal: AbortSignal, timeoutMs: number = DOWNLOAD_TIMEOUT_MS): Promise<void> {
+export async function download(
+  url: string,
+  destination: string,
+  signal: AbortSignal,
+  timeoutMs: number = DOWNLOAD_TIMEOUT_MS,
+): Promise<void> {
   assertOfficialDownloadUrl(url)
   const response = await fetch(url, {
     signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),

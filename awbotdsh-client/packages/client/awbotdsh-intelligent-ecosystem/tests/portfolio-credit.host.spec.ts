@@ -15,7 +15,7 @@ describe('portfolio optimizer', () => {
   it('projects weights into the feasible box', () => {
     const weights = projectWeights([2, -1], [{ min: 0, max: 1 }, { min: 0, max: 1 }])
     expect(weights.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1)
-    expect(weights.every((value) => value >= 0 && value <= 1)).toBe(true)
+    expect(weights.every(value => value >= 0 && value <= 1)).toBe(true)
     expect(() => projectWeights([1], [{ min: 0.5, max: 0.6 }])).toThrow(/infeasible/)
   })
 
@@ -23,7 +23,7 @@ describe('portfolio optimizer', () => {
     for (const method of ['equal', 'inverseVolatility', 'minVariance', 'riskParity', 'hrp'] as const) {
       const result = optimizePortfolio({ weights: [0.5, 0.5], expectedReturns: returns, covariances: covariance, method })
       expect(result.weights.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1)
-      expect(result.weights.every((value) => Number.isFinite(value))).toBe(true)
+      expect(result.weights.every(value => Number.isFinite(value))).toBe(true)
     }
     const monte = optimizePortfolio({ weights: [0.5, 0.5], expectedReturns: returns, covariances: covariance, method: 'monteCarlo', monteCarloSamples: 50 })
     expect(monte.weights).toHaveLength(2)
@@ -33,7 +33,7 @@ describe('portfolio optimizer', () => {
   it('samples the efficient frontier', () => {
     const points = frontierPoints(returns, covariance, undefined, 4)
     expect(points.length).toBeGreaterThan(0)
-    expect(points.every((point) => point.notes[0] === '有效前沿采样点')).toBe(true)
+    expect(points.every(point => point.notes[0] === '有效前沿采样点')).toBe(true)
   })
 })
 
@@ -64,12 +64,12 @@ describe('credit analytics', () => {
     expect(profile.nonPerformingBalance).toBe(30)
     expect(profile.securedBalance).toBe(100)
     expect(profile.warnings).toEqual([])
-    expect(creditProfile([{ balance: 10, currency: 'CNY' }, { balance: 10, currency: 'USD' }]).warnings.some((warning) => warning.includes('币种'))).toBe(true)
+    expect(creditProfile([{ balance: 10, currency: 'CNY' }, { balance: 10, currency: 'USD' }]).warnings.some(warning => warning.includes('币种'))).toBe(true)
   })
 
   it('buckets DPD, stages and vintages', () => {
-    expect(dpdBuckets(loans).find((bucket) => bucket.bucket === 'DPD 31-60')?.count).toBe(1)
-    expect(stageDistribution(loans).map((row) => row.key)).toEqual(['1', '2', '3'])
+    expect(dpdBuckets(loans).find(bucket => bucket.bucket === 'DPD 31-60')?.count).toBe(1)
+    expect(stageDistribution(loans).map(row => row.key)).toEqual(['1', '2', '3'])
     expect(vintageDistribution(loans)[0]?.source).toBe('unknown')
   })
 
@@ -79,7 +79,7 @@ describe('credit analytics', () => {
     expect(state.matched).toBe(2)
     expect(state.states.length).toBeGreaterThan(0)
     expect(state.warnings).toEqual([])
-    expect(transitionMatrix(loans.slice(0, 1), current).warnings.some((warning) => warning.includes('未出现在上期'))).toBe(true)
+    expect(transitionMatrix(loans.slice(0, 1), current).warnings.some(warning => warning.includes('未出现在上期'))).toBe(true)
   })
 
   it('computes expert LGD and ECL with validation', () => {
@@ -148,7 +148,7 @@ describe('ABS waterfall', () => {
       ocTrigger: 1.2,
     })
     expect(result.periods).toHaveLength(12)
-    expect(result.tranches.map((tranche) => tranche.name)).toEqual(['Senior', 'Equity'])
+    expect(result.tranches.map(tranche => tranche.name)).toEqual(['Senior', 'Equity'])
     expect(result.pool.maxCashFlowError).toBeLessThan(1e-6)
     expect(() => absWaterfall({ poolBalance: -1, poolRate: 0, periods: 1, amortization: 'bullet', defaultRate: 0, prepaymentRate: 0, recoveryRate: 0, tranches: [] })).toThrow(RangeError)
   })
@@ -162,7 +162,7 @@ describe('corpus sharing policy', () => {
     expect(corpusCanSync('insight-prospect')).toBe(false)
     expect(corpusCanContribute('unknown-dataset')).toBe(false)
     expect(corpusDatasetOf('hotspot')?.sharing).toBe('open')
-    expect(CORPUS_DATASET_SPECS.filter((spec) => spec.sharing === 'local-only').length).toBeGreaterThan(0)
+    expect(CORPUS_DATASET_SPECS.filter(spec => spec.sharing === 'local-only').length).toBeGreaterThan(0)
   })
 })
 

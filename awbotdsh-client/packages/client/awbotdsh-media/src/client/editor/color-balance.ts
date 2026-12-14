@@ -124,9 +124,10 @@ export function applyColorBalance(
   const pixelCount = width * height
   for (let pixel = 0; pixel < pixelCount; pixel += 1) {
     const offset = pixel * RGBA_STRIDE
-    const red = pixels[offset]!
-    const green = pixels[offset + 1]!
-    const blue = pixels[offset + 2]!
+    // `hasPixelGrid` 已确认栅格完整，越界只可能是空栅格，按 0 取值。
+    const red = pixels[offset] ?? 0
+    const green = pixels[offset + 1] ?? 0
+    const blue = pixels[offset + 2] ?? 0
     const originalLuma = luminance(red, green, blue)
     const shadowWeight = Math.max(0, 1 - originalLuma / TONE_PIVOT)
     const highlightWeight = Math.max(0, (originalLuma - TONE_PIVOT) / TONE_PIVOT)

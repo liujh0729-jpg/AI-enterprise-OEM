@@ -56,7 +56,7 @@ describe('plugin entry', () => {
   it('exposes the world service and ecosystem info for downstream plugins', async () => {
     const { ctx } = makeCtx()
     await apply(ctx)
-    const world = ctx.get('awbotdshWorld') as { open?: unknown, diagnose?: unknown, status: () => unknown } | undefined
+    const world = ctx.get('awbotdshWorld') as { open?: unknown; diagnose?: unknown; status: () => unknown } | undefined
     expect(world).toBeDefined()
     expect(typeof world?.open).toBe('function')
     expect(typeof world?.diagnose).toBe('function')
@@ -78,7 +78,7 @@ describe('plugin entry', () => {
     expect(ctx.get('awbotdshMail')).toBeDefined()
     expect(ctx.get('awbotdshAppCenter')).toBeDefined()
     expect(ctx.get('awbotdshIdentity')).toBeDefined()
-    const knowledge = ctx.get('awbotdshKnowledge') as { context?: unknown, projects?: unknown, personas?: unknown } | undefined
+    const knowledge = ctx.get('awbotdshKnowledge') as { context?: unknown; projects?: unknown; personas?: unknown } | undefined
     expect(typeof knowledge?.context).toBe('function')
     expect(typeof knowledge?.projects).toBe('function')
     expect(typeof knowledge?.personas).toBe('function')

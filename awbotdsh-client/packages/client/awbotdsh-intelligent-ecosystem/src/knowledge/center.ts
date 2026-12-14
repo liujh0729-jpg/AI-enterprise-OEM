@@ -26,7 +26,16 @@ interface KnowledgeP2P {
   node(): { peerId: string; peers: number } | null
   publishKnowledgePack(pack: { packId: string; title: string; description?: string; industry?: string; visibility?: 'PUBLIC' | 'ORG'; orgIdHash?: string; tags?: string[]; entries: Array<{ id: string; title: string; body: string; type?: string; project?: string; tags?: string[] }> }): Promise<{ packId: string; version: number; stored: number }>
   findKnowledgePack(packId: string): Promise<{ packId: string; title: string; visibility?: 'PUBLIC' | 'ORG'; orgIdHash?: string; entries: Array<{ id: string; title: string; body: string; type?: string; project?: string; tags?: string[] }> } | null>
-  listKnowledgePacks(limit?: number): Promise<Array<{ packId: string; title: string; industry: string; visibility: string; orgIdHash: string; entryCount: number; version: number; updatedAt: number }>>
+  listKnowledgePacks(limit?: number): Promise<Array<{
+    packId: string
+    title: string
+    industry: string
+    visibility: string
+    orgIdHash: string
+    entryCount: number
+    version: number
+    updatedAt: number
+  }>>
 }
 
 /** 组织哈希的规范口径：平台与 P2P 服务登记成员、密钥时必须用同一算法。 */
@@ -46,6 +55,7 @@ export class LocalP2PAdapter implements P2PAdapter {
     return this.resolve()
   }
 
+  // oxlint-disable-next-line typescript/require-await -- P2PAdapter.status 契约返回 Promise
   async status(): Promise<unknown> {
     if (!this.p2p) return { connected: false, error: 'P2P 尚未启动：请稍后重试' }
     const node = this.p2p.node()
@@ -60,7 +70,7 @@ export class LocalP2PAdapter implements P2PAdapter {
 
   async publish(pack: Record<string, unknown>): Promise<unknown> {
     if (!this.p2p) throw new Error('P2P 尚未启动：请稍后重试')
-    const entries = records(pack.entries).map(entry => {
+    const entries = records(pack.entries).map((entry) => {
       const meta = record(entry.meta)
       return {
         id: strOf(entry.entry_id),
@@ -508,7 +518,7 @@ export class KnowledgeCenter {
     const data = record(await this.p2p.catalog())
     const mine = await this.myOrgHash()
     // ORG 知识包只对同一组织成员可见；本机没有组织身份时一律不展示（失败即关闭）。
-    const packs = records(data.packs).filter(pack => {
+    const packs = records(data.packs).filter((pack) => {
       if (strOf(pack.visibility) !== 'ORG') return true
       const org = strOf(pack.org_id_hash)
       return Boolean(org && mine && org === mine)

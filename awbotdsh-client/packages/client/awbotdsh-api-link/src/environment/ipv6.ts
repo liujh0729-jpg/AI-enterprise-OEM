@@ -51,7 +51,7 @@ async function resolve6WithTimeout(host: string, timeoutMs = 3000): Promise<stri
     return await Promise.race([
       dns.resolve6(host),
       new Promise<string[]>((_resolve, reject) => {
-        timer = setTimeout(() =>{  reject(new Error('AAAA 查询超时')) }, timeoutMs)
+        timer = setTimeout(() => { reject(new Error('AAAA 查询超时')) }, timeoutMs)
       }),
     ])
   } finally {

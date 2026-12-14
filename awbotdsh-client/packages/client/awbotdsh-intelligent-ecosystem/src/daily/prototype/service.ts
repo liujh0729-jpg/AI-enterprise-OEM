@@ -120,8 +120,11 @@ export class PrototypeService {
       try {
         const raw = await readFile(file, 'utf8')
         if (Buffer.byteLength(raw) > PROTOTYPE_LIMITS.docBytes) continue
-        const doc = JSON.parse(raw) as PrototypeDoc
-        if (!doc || doc.version !== 1 || !Array.isArray(doc.pages)) continue
+        const parsed: unknown = JSON.parse(raw)
+        if (typeof parsed !== 'object' || parsed === null) continue
+        if ((parsed as { version?: unknown }).version !== 1) continue
+        const doc = parsed as PrototypeDoc
+        if (!Array.isArray(doc.pages)) continue
         docs.push({
           id: name,
           title: doc.title,
@@ -249,7 +252,7 @@ export class PrototypeService {
   }
 
   update(id: string, patch: { title?: string; expectedRevision?: number }): Promise<PrototypeDoc> {
-    return this.mutate(id, patch.expectedRevision, doc => {
+    return this.mutate(id, patch.expectedRevision, (doc) => {
       if (patch.title !== undefined) doc.title = patch.title.trim().slice(0, PROTOTYPE_LIMITS.title) || doc.title
     })
   }
@@ -270,8 +273,8 @@ export class PrototypeService {
     if (!Array.isArray(ops) || ops.length > PROTOTYPE_LIMITS.ops) {
       return Promise.reject(new PrototypeError('too_many_ops', `一次最多 ${PROTOTYPE_LIMITS.ops} 个操作`, 'format'))
     }
-    return this.mutate(id, expectedRevision, doc => {
-      ops.forEach((op, index) => applyOp(doc, op, `ops[${index}]`))
+    return this.mutate(id, expectedRevision, (doc) => {
+      ops.forEach((op, index) =>{  applyOp(doc, op, `ops[${index}]`) })
     })
   }
 
@@ -279,7 +282,7 @@ export class PrototypeService {
     if (!Array.isArray(changes) || changes.length > PROTOTYPE_LIMITS.textChanges) {
       return Promise.reject(new PrototypeError('too_many_changes', `一次最多 ${PROTOTYPE_LIMITS.textChanges} 条文字修改`, 'format'))
     }
-    return this.mutate(id, expectedRevision, doc => {
+    return this.mutate(id, expectedRevision, (doc) => {
       changes.forEach((change, index) => {
         let found = false
         for (const page of doc.pages) {
@@ -396,35 +399,34 @@ export class PrototypeService {
         throw new PrototypeError('zip_failed', error instanceof Error ? error.message : String(error), 'zip')
       }
     }
+    // 余下的 svg/png/jpg/pdf 都要落到具体页面；第 374 行已拦下缺页的情况，这里只为收窄类型。
+    if (!page) throw new PrototypeError('page_not_found', '页面不存在', 'page')
     if (format === 'svg') {
-      return { filename: `${base}-${safeFileName(page!.name)}.svg`, type: 'image/svg+xml; charset=utf-8', body: renderSvg(doc, page!, assets.lookup) }
+      return { filename: `${base}-${safeFileName(page.name)}.svg`, type: 'image/svg+xml; charset=utf-8', body: renderSvg(doc, page, assets.lookup) }
     }
     if (format === 'png' || format === 'jpg') {
-      const svg = renderSvg(doc, page!, assets.lookup)
-      const background = options.background === 'theme' ? (page!.background ?? doc.canvas.background) : '#FFFFFF'
+      const svg = renderSvg(doc, page, assets.lookup)
+      const background = options.background === 'theme' ? (page.background ?? doc.canvas.background) : '#FFFFFF'
       const body = await rasterizeSvg(svg, {
         format: format === 'png' ? 'png' : 'jpeg',
         scale: options.scale ?? 2,
         ...(format === 'jpg' ? { background } : options.background === 'theme' ? { background } : {}),
       })
-      return { filename: `${base}-${safeFileName(page!.name)}.${format}`, type: mimeOf(format === 'png' ? 'png' : 'jpg'), body }
+      return { filename: `${base}-${safeFileName(page.name)}.${format}`, type: mimeOf(format === 'png' ? 'png' : 'jpg'), body }
     }
-    if (format === 'pdf') {
-      const pages = options.pageId ? [page!] : doc.pages
-      const jpegs = []
-      for (const item of pages) {
-        const svg = renderSvg(doc, item, assets.lookup)
-        const jpeg = await rasterizeSvg(svg, { format: 'jpeg', scale: 3, background: '#FFFFFF' })
-        jpegs.push({ jpeg, width: Math.round(item.width * 3), height: Math.round(item.height * 3) })
-      }
-      const body = pdfFromJpegs(jpegs, {
-        title: doc.title,
-        pageSize: options.pageSize ?? 'a4',
-        orientation: options.orientation ?? 'auto',
-      })
-      return { filename: `${base}.pdf`, type: 'application/pdf', body }
+    const pages = options.pageId ? [page] : doc.pages
+    const jpegs = []
+    for (const item of pages) {
+      const svg = renderSvg(doc, item, assets.lookup)
+      const jpeg = await rasterizeSvg(svg, { format: 'jpeg', scale: 3, background: '#FFFFFF' })
+      jpegs.push({ jpeg, width: Math.round(item.width * 3), height: Math.round(item.height * 3) })
     }
-    throw new PrototypeError('unsupported_format', `不支持的导出格式：${String(format)}`, 'format')
+    const body = pdfFromJpegs(jpegs, {
+      title: doc.title,
+      pageSize: options.pageSize ?? 'a4',
+      orientation: options.orientation ?? 'auto',
+    })
+    return { filename: `${base}.pdf`, type: 'application/pdf', body }
   }
 
 }
@@ -492,23 +494,21 @@ function applyOp(doc: PrototypeDoc, op: PrototypeOp, path: string): void {
     located.list.splice(located.index, 1)
     return
   }
-  if (op.op === 'moveNode') {
-    if (op.parentId) {
-      const target = findNode(page.nodes, op.parentId, page)
-      if (!target) throw new PrototypeError('not_found', `父节点不存在：${op.parentId}`, 'node')
-      if (target.node.id === located.node.id) throw new PrototypeError('invalid_move', '不能移动到自身', 'node')
-      const ids = new Set<string>()
-      walkNodes([located.node], node => ids.add(node.id))
-      if (ids.has(target.node.id)) throw new PrototypeError('invalid_move', '不能移动到自己的子树', 'node')
-      located.list.splice(located.index, 1)
-      const list = target.node.children ?? (target.node.children = [])
-      const index = op.index === undefined ? list.length : Math.max(0, Math.min(list.length, op.index))
-      list.splice(index, 0, located.node)
-    } else {
-      located.list.splice(located.index, 1)
-      const index = op.index === undefined ? page.nodes.length : Math.max(0, Math.min(page.nodes.length, op.index))
-      page.nodes.splice(index, 0, located.node)
-    }
+  if (op.parentId) {
+    const target = findNode(page.nodes, op.parentId, page)
+    if (!target) throw new PrototypeError('not_found', `父节点不存在：${op.parentId}`, 'node')
+    if (target.node.id === located.node.id) throw new PrototypeError('invalid_move', '不能移动到自身', 'node')
+    const ids = new Set<string>()
+    walkNodes([located.node], node => ids.add(node.id))
+    if (ids.has(target.node.id)) throw new PrototypeError('invalid_move', '不能移动到自己的子树', 'node')
+    located.list.splice(located.index, 1)
+    const list = target.node.children ?? (target.node.children = [])
+    const index = op.index === undefined ? list.length : Math.max(0, Math.min(list.length, op.index))
+    list.splice(index, 0, located.node)
+  } else {
+    located.list.splice(located.index, 1)
+    const index = op.index === undefined ? page.nodes.length : Math.max(0, Math.min(page.nodes.length, op.index))
+    page.nodes.splice(index, 0, located.node)
   }
 }
 

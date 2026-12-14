@@ -38,7 +38,7 @@ export interface OutboundErrorDetail {
 function sanitize (text: string): string {
   return text
     .replace(/([?&](?:api_key|apikey|key|access_token|token|secret|password|authorization|signature)=)[^&\s"']+/gi, '$1***')
-    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 ***')
+    .replace(/\b(Bearer|Basic)\s+[a-z0-9._~+/=-]+/gi, '$1 ***')
 }
 
 /** 出站失败：`kind` 说明失败类别，`detail` 带状态码与正文供调用方映射成业务错误。 */
@@ -183,7 +183,6 @@ async function readBytes (response: ResponseLike, maxBytes: number, url: string)
     for (;;) {
       const { done, value } = await reader.read()
       if (done) break
-      if (!value) continue
       total += value.byteLength
       if (total > maxBytes) {
         void reader.cancel().catch(() => undefined)
@@ -269,7 +268,7 @@ export async function fetchText (url: string, options: FetchTextOptions = {}): P
         ...(body === undefined ? {} : { body: body as BodyInit }),
         redirect: 'manual',
         signal,
-      }) as unknown as ResponseLike
+      })
     } catch (error) {
       if (deadline.aborted) {
         throw new OutboundHttpError('timeout', `出站请求超过 ${timeoutMs}ms 未完成：${redactUrl(target.toString())}`, {

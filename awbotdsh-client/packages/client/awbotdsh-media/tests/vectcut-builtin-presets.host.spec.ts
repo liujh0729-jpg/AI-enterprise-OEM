@@ -116,7 +116,7 @@ describe('预设库：内置与用户预设合并', () => {
     expect(listed.slice(0, BUILTIN_PRESETS.length).every(item => item.builtin)).toBe(true)
     const tail = listed.slice(BUILTIN_PRESETS.length)
     expect(tail.map(item => item.id)).toEqual([custom.id])
-    expect(tail.every(item => item.builtin === false)).toBe(true)
+    expect(tail.every(item => ! item.builtin)).toBe(true)
   })
 
   it('inspect / apply 可直接解析内置预设', async () => {

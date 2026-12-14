@@ -15,7 +15,7 @@ import { createPanelHost, readJsonBody } from '@aipdd/dsh-awbotdsh-host-kit'
 import type { PanelHost } from '@aipdd/dsh-awbotdsh-host-kit'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
-import type { DramaService } from '../service.js'
+import type { CreationService } from '../service.js'
 
 const MAX_BODY = 12 * 1024 * 1024
 
@@ -48,7 +48,7 @@ export type ApiBodyAction = (req: IncomingMessage, res: ServerResponse, url: URL
 
 export interface ApiContext {
   readonly ctx: Context
-  readonly service: DramaService
+  readonly service: CreationService
   readonly host: PanelHost
   /** `host.sendJson` 的箭头包装：脱离接收者也不会丢 `this`。 */
   readonly send: PanelHost['sendJson']
@@ -147,7 +147,7 @@ async function serveStoredFile(req: IncomingMessage, res: ServerResponse, file: 
  * @param packageRoot - 包根 URL，由入口按自身位置计算后传入。
  * @returns 各领域路由注册函数共用的上下文。
  */
-export function createApiContext(ctx: Context, service: DramaService, packageRoot: URL): ApiContext {
+export function createApiContext(ctx: Context, service: CreationService, packageRoot: URL): ApiContext {
   const host = createPanelHost({ packageRoot, staticFiles: STATIC_FILES, csp: PANEL_CSP })
   const nodeScriptRoot = new URL('panel/nodes/', packageRoot)
   const send: PanelHost['sendJson'] = (res, status, body) => { host.sendJson(res, status, body) }
@@ -165,7 +165,7 @@ export function createApiContext(ctx: Context, service: DramaService, packageRoo
     service,
     host,
     send,
-    text: value => {
+    text: (value) => {
       if (typeof value === 'string') return value
       if (typeof value === 'number' || typeof value === 'boolean') return String(value)
       return ''

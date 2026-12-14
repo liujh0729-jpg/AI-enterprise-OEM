@@ -28,7 +28,7 @@ import {
 } from '../src/tools/vectcut/automation.js'
 import type { AutomationPlan, AutomationRecord } from '../src/tools/vectcut/automation-types.js'
 import type { LlmRunner } from '../src/llm.js'
-import { DramaService } from '../src/service.ts'
+import { CreationService } from '../src/service.ts'
 import { defaultSettings } from '../src/settings.ts'
 import type { DramaSettings } from '../src/types.js'
 import type { InstalledDraft, SaveDraftResult } from '../src/tools/vectcut/types.js'
@@ -154,8 +154,8 @@ describe('AI 剪映自动化：取消运行中的任务', () => {
     return id
   }
 
-  function serviceWith(jobs: unknown): DramaService {
-    const service = Object.create(DramaService.prototype) as DramaService
+  function serviceWith(jobs: unknown): CreationService {
+    const service = Object.create(CreationService.prototype) as CreationService
     const target = service as unknown as { jobs: unknown; settings: DramaSettings }
     target.jobs = jobs
     target.settings = { ...defaultSettings() }
@@ -679,8 +679,8 @@ describe('AI 剪映自动化：取消传播与 job 单一真相', () => {
     expect((await loadAutomationRecord(id)).status).toBe('running')
 
     /** Fresh service stub per job view: the deps cache freezes one registry per stub. */
-    const serviceWithJob = (job: Record<string, unknown>): DramaService => {
-      const service = Object.create(DramaService.prototype) as DramaService
+    const serviceWithJob = (job: Record<string, unknown>): CreationService => {
+      const service = Object.create(CreationService.prototype) as CreationService
       ;(service as unknown as { jobs: unknown }).jobs = { get: () => job, kill: vi.fn(), list: () => [] }
       return service
     }

@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { contractError } from '../src/contract/errors.js'
 import { registerRoutes } from '../src/routes.js'
-import { DramaService } from '../src/service.js'
+import { CreationService } from '../src/service.js'
 
 type DramaHandler = WebRoute['handler']
 type DramaPeer = Parameters<DramaHandler>[2]
@@ -45,7 +45,7 @@ function reply(): { res: ServerResponse; status: () => number; body: () => strin
   return { res, status: () => status, body: () => body }
 }
 
-function harness(setup: (service: DramaService) => void): { v1: DramaRoute; legacy: DramaRoute; service: DramaService } {
+function harness(setup: (service: CreationService) => void): { v1: DramaRoute; legacy: DramaRoute; service: CreationService } {
   const ctx = new Context()
   const routes: DramaRoute[] = []
   ctx.provide('webServer', {
@@ -54,7 +54,7 @@ function harness(setup: (service: DramaService) => void): { v1: DramaRoute; lega
       return () => {}
     },
   } as never)
-  const service = Object.create(DramaService.prototype) as DramaService
+  const service = Object.create(CreationService.prototype) as CreationService
   setup(service)
   registerRoutes(ctx, service)
   const v1 = routes.find(route => route.path === '/api/creation/v1')
@@ -68,8 +68,8 @@ function harness(setup: (service: DramaService) => void): { v1: DramaRoute; lega
  * `create` 的返回体在路由里只读 `id`/`title`，其余 `ProjectState` 字段与断言语义无关，
  * 因此桩按最小形状返回；断言仍落在响应体上。
  */
-function createStub(create: (...args: never[]) => Promise<{ id: string; title: string }>): DramaService['create'] {
-  return create as unknown as DramaService['create']
+function createStub(create: (...args: never[]) => Promise<{ id: string; title: string }>): CreationService['create'] {
+  return create as unknown as CreationService['create']
 }
 
 let home = ''
@@ -89,7 +89,7 @@ describe('creation v1 write commands', () => {
     const deleteProject = vi.fn(async () => ({ ok: true, id: 'prj_1' }))
     const saveCanvasOf = vi.fn(async () => ({ projectId: 'prj_1', positions: { n1: { x: 1, y: 2 } } }))
     const saveConfigsOf = vi.fn(async () => ({ projectId: 'prj_1', configs: { n1: { ratio: '16:9' } } }))
-    const { v1 } = harness(service => {
+    const { v1 } = harness((service) => {
       service.create = createStub(create)
       service.saveStyleOf = saveStyleOf
       service.deleteProject = deleteProject
@@ -147,7 +147,7 @@ describe('creation v1 write commands', () => {
 
   it('starts a generation run and returns the stable jobId', async () => {
     const startRun = vi.fn(() => ({ id: 'job_9', projectId: 'prj_1' }))
-    const { v1 } = harness(service => { service.startRun = startRun })
+    const { v1 } = harness((service) => { service.startRun = startRun })
     const started = reply()
     await v1.handler(request('POST', '/api/creation/v1/projects/prj_1/generation-runs', {}, {
       through: 'media',
@@ -166,7 +166,7 @@ describe('creation v1 write commands', () => {
 
   it('binds an artifact through the existing beat context command', async () => {
     const saveBeatContextOf = vi.fn(async () => ({ beatContext: { episode: 1, beat: 2, bindings: {} } }))
-    const { v1 } = harness(service => { service.saveBeatContextOf = saveBeatContextOf })
+    const { v1 } = harness((service) => { service.saveBeatContextOf = saveBeatContextOf })
     const bound = reply()
     await v1.handler(request('POST', '/api/creation/v1/projects/prj_1/artifacts/art_1/bind', {}, {
       groupId: 'agrp_1',
@@ -189,7 +189,7 @@ describe('creation v1 write commands', () => {
 
   it('rejects bind payloads that omit episode, beat, slot or groupId', async () => {
     const saveBeatContextOf = vi.fn(async () => ({ beatContext: {} }))
-    const { v1 } = harness(service => { service.saveBeatContextOf = saveBeatContextOf })
+    const { v1 } = harness((service) => { service.saveBeatContextOf = saveBeatContextOf })
     const url = '/api/creation/v1/projects/prj_1/artifacts/art_1/bind'
     const full = { groupId: 'agrp_1', slot: 'video', episode: 1, beat: 2 }
 
@@ -234,7 +234,7 @@ describe('creation v1 write commands', () => {
       }
       return { jobId: 'job_3', projectId: 'prj_1', resumedFrom: jobId, steps: [{ stepId: 'step_a', kind: 'commit-artifact', key: 'k1', attempt: 1 }] }
     })
-    const { v1, service } = harness(service => {
+    const { v1, service } = harness((service) => {
       service.cancelJob = cancelJob
       service.resumeJob = resumeJob
       service.status = vi.fn((_projectId?: string, jobId?: string) => ({
@@ -302,7 +302,7 @@ describe('creation v1 write commands', () => {
 
   it('keeps write-then-read consistent across the same prefix', async () => {
     const rows: Array<Record<string, unknown>> = []
-    const { v1 } = harness(service => {
+    const { v1 } = harness((service) => {
       service.create = createStub(vi.fn(async (input: Record<string, unknown>) => {
         const project = { id: String(input.projectId), title: String(input.title) }
         rows.push(project)
@@ -324,7 +324,7 @@ describe('creation v1 write commands', () => {
 describe('creation v1 Idempotency-Key', () => {
   it('replays the stored response without executing twice', async () => {
     const create = vi.fn(async () => ({ id: 'prj_1', title: 'A' }))
-    const { v1 } = harness(service => { service.create = createStub(create) })
+    const { v1 } = harness((service) => { service.create = createStub(create) })
     const headers = { 'idempotency-key': 'key-1' }
 
     const first = reply()
@@ -349,7 +349,7 @@ describe('creation v1 Idempotency-Key', () => {
       await new Promise(resolve => setTimeout(resolve, 30))
       return { id: 'prj_1', title: 'A' }
     })
-    const { v1 } = harness(service => { service.create = createStub(create) })
+    const { v1 } = harness((service) => { service.create = createStub(create) })
     const headers = { 'idempotency-key': 'same-key' }
 
     const first = reply()
@@ -369,7 +369,7 @@ describe('creation v1 Idempotency-Key', () => {
   it('rejects malformed keys with the error envelope', async () => {
     const { v1 } = harness(() => {})
     const bad = reply()
-    await v1.handler(request('POST', '/api/creation/v1/projects', { 'idempotency-key': `x`.repeat(201) }), bad.res, peer())
+    await v1.handler(request('POST', '/api/creation/v1/projects', { 'idempotency-key': 'x'.repeat(201) }), bad.res, peer())
     expect(bad.status()).toBe(400)
     expect(JSON.parse(bad.body())).toMatchObject({ error: { code: 'INVALID_REQUEST', retryable: false } })
   })
@@ -377,7 +377,7 @@ describe('creation v1 Idempotency-Key', () => {
 
 describe('creation v1 write error envelope', () => {
   it('answers unknown paths 404, known paths with wrong methods 405 and conflicts 409', async () => {
-    const { v1, service } = harness(service => {
+    const { v1, service } = harness((service) => {
       service.saveStyleOf = vi.fn(async () => {
         throw contractError({ code: 'CONFLICT', message: '项目 prj_1 不存在：C:\\work\\prj_1', requestId: 'local' })
       })
@@ -419,7 +419,7 @@ describe('creation v1 write error envelope', () => {
 
   it('leaves the legacy prefix and its envelope untouched', async () => {
     const create = vi.fn(async () => ({ id: 'prj_1', title: 'A' }))
-    const { legacy, v1 } = harness(service => { service.create = createStub(create) })
+    const { legacy, v1 } = harness((service) => { service.create = createStub(create) })
 
     const created = reply()
     await legacy.handler(request('POST', '/api/drama/create', {}, { projectId: 'prj_1' }), created.res, peer())

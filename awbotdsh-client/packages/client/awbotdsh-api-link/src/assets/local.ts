@@ -174,7 +174,7 @@ export class LocalAssetService {
     this.closeWatchers()
     if (!this.listener || !this.root) return
     try {
-      const watcher = watch(this.root, { recursive: true }, () => this.fire())
+      const watcher = watch(this.root, { recursive: true }, () => { this.fire() })
       watcher.on('error', () => undefined)
       this.watchers.push(watcher)
     } catch {

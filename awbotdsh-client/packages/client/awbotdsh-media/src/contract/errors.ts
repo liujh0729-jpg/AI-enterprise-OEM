@@ -74,6 +74,19 @@ export function contractError(input: ContractErrorInput): ContractError {
   return { ...base, details: input.details }
 }
 
+/**
+ * 抛出契约错误。
+ *
+ * 契约错误按设计是普通对象（HTTP 边界直接序列化为 `{ error }`），不是 `Error` 实例；
+ * `only-throw-error` 只接受 `Error`，全仓的唯一例外集中登记在这里，业务代码改为调用本函数。
+ *
+ * @param input - 与 {@link contractError} 相同的构造入参。
+ */
+export function throwContract(input: ContractErrorInput): never {
+  // oxlint-disable-next-line typescript/only-throw-error -- 契约错误是普通对象，HTTP 直接序列化，不是 Error 实例
+  throw contractError(input)
+}
+
 /** 包装为 HTTP 错误包络。 */
 export function errorBody(error: ContractError): ContractErrorBody {
   return { error }

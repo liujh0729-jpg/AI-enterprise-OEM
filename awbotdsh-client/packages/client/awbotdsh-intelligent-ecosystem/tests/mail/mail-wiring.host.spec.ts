@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMailWiring, realLibraries, startMailTimer, credentialSecrets, type MailCredentialStore } from '../../src/mail/mail-wiring.ts'
 import { type TcpSocket } from '../../src/mail/mail-adapters.ts'
 import type { ImapClientLike, ParsedMessage, SmtpTransportLike } from '../../src/mail/mail-net.ts'
+import { fetchStream } from './fetch-stream.ts'
 
 vi.mock('imapflow', () => ({
   ImapFlow: class {
@@ -48,7 +49,7 @@ const client: ImapClientLike = {
   connect: async () => undefined,
   mailboxOpen: async () => undefined,
   search: async () => [],
-  fetch: () => [],
+  fetch: () => fetchStream([]),
   messageFlags: async () => undefined,
   logout: async () => undefined,
 }
@@ -131,7 +132,7 @@ describe('createMailWiring', () => {
         imap: () => ({
           ...client,
           search: async () => [[1, 1]],
-          fetch: () => [{ uid: 1, flags: new Set<string>(), envelope: { subject: '标题', from: [{ address: 'p@x.test' }], date: new Date('2026-12-05T00:00:00.000Z') }, source: new TextEncoder().encode('raw') }],
+          fetch: () => fetchStream([{ uid: 1, flags: new Set<string>(), envelope: { subject: '标题', from: [{ address: 'p@x.test' }], date: new Date('2026-12-05T00:00:00.000Z') }, source: new TextEncoder().encode('raw') }]),
         }),
         smtp: () => transport,
         parse: async () => ({ messageId: '<m@x>', subject: '标题', from: { value: [{ address: 'p@x.test' }] }, date: new Date() }),
@@ -217,7 +218,7 @@ describe('defaults', () => {
         imap: () => ({
           ...client,
           search: async () => [[1, 1]],
-          fetch: () => [{ uid: 1, flags: new Set<string>(), envelope: { subject: '标题', from: [{ address: 'p@x.test' }], date: new Date() }, source: new TextEncoder().encode('raw') }],
+          fetch: () => fetchStream([{ uid: 1, flags: new Set<string>(), envelope: { subject: '标题', from: [{ address: 'p@x.test' }], date: new Date() }, source: new TextEncoder().encode('raw') }]),
         }),
         smtp: () => transport,
         parse: async () => ({ messageId: '<m@x>', subject: '标题', from: { value: [{ address: 'p@x.test' }] }, date: new Date() }),

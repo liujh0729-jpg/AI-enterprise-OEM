@@ -230,7 +230,7 @@ describe('会议服务：信令与成员管理', () => {
     const b = join(service, meeting.id, identity(), invite(service), 'B')
     service.claimShare(a.token, true)
     service.leave(a.token)
-    const state = service.state() as { meeting: { sharer: string | null }, participants: unknown[] }
+    const state = service.state() as { meeting: { sharer: string | null }; participants: unknown[] }
     expect(state.meeting.sharer).toBeNull()
     expect(state.participants).toHaveLength(1)
     const inbox = service.poll(b.token, 0)

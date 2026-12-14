@@ -17,7 +17,7 @@ const COMFYUI_PATH_OWNER = 'src/client/comfyui/api.ts'
 
 /** 列出 `src/client` 下的源码文件（相对包根，正斜杠）。 */
 function clientSources(directory = CLIENT): string[] {
-  return readdirSync(directory).flatMap(entry => {
+  return readdirSync(directory).flatMap((entry) => {
     const full = join(directory, entry)
     if (statSync(full).isDirectory()) return clientSources(full)
     if (!/\.(ts|tsx|js|jsx)$/.test(entry)) return []

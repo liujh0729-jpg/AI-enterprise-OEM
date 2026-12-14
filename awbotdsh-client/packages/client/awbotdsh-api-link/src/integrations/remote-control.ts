@@ -25,7 +25,7 @@ export interface RemoteControl {
 /** Read the Remote control surface from the current context. */
 export function remoteControlOf(ctx: Context): RemoteControl | undefined {
   const value: unknown = ctx.get('dshRemoteControl')
-  return isRecord(value) ? value as RemoteControl : undefined
+  return isRecord(value) ? value : undefined
 }
 
 /**

@@ -134,7 +134,7 @@ export function writeCubeIdentity(size: number): string {
   }
   const last = size - 1
   const scale = last > 0 ? 1 / last : 0
-  const rows: string[] = [`TITLE "Identity"`, `LUT_3D_SIZE ${size}`, 'DOMAIN_MIN 0 0 0', 'DOMAIN_MAX 1 1 1']
+  const rows: string[] = ['TITLE "Identity"', `LUT_3D_SIZE ${size}`, 'DOMAIN_MIN 0 0 0', 'DOMAIN_MAX 1 1 1']
   for (let blue = 0; blue < size; blue += 1) {
     for (let green = 0; green < size; green += 1) {
       for (let red = 0; red < size; red += 1) {

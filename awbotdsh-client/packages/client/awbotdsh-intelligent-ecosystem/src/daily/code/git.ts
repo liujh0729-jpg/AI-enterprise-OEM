@@ -86,7 +86,7 @@ async function runGit (
   }
   let timer: ReturnType<typeof setTimeout> | undefined
   const expired = new Promise<false>((resolve) => {
-    timer = setTimeout(() => resolve(false), timeoutMs)
+    timer = setTimeout(() =>{  resolve(false) }, timeoutMs)
   })
   const outcome = await Promise.race([handle.done, expired])
   if (timer !== undefined) clearTimeout(timer)

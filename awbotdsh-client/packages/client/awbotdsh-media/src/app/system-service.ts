@@ -1,7 +1,7 @@
 import type { DramaSettings, MediaStatus } from '../types.js'
 import { realpath } from 'node:fs/promises'
 import { jobSummary } from '../jobs-adapters.js'
-import { researchMedia, type MediaApiBridge } from '../media/media-research.js'
+import { researchMedia } from '../media/media-research.js'
 import { probeMediaGateway, probeMediaGateways } from '../media/backend.js'
 import { saveTosCredentials, testTos, tosStatus as tosStatusOf, uploadTosFile } from '../media/tos.js'
 import { assetChannelStatus as assetChannelStatusOf } from '../media/asset-oss.js'
@@ -82,7 +82,7 @@ export class SystemService extends AppService {
     billing?: unknown
     signal?: AbortSignal
   }): Promise<unknown> {
-    return researchMedia(this.ctx.get('awbotdshMediaApi') as MediaApiBridge | undefined, input)
+    return researchMedia(this.ctx.get('awbotdshMediaApi'), input)
   }
 
   /**

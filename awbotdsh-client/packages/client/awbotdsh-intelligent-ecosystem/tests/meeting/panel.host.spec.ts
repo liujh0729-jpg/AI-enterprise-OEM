@@ -6,7 +6,7 @@ import ts from 'typescript'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const runScript = (source: string): void => {
-  window.eval(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText)
+  window.eval(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText)
 }
 
 async function flush (): Promise<void> {
@@ -40,7 +40,7 @@ const ROOM = {
 beforeEach(() => {
   document.body.innerHTML = '<div id="app"></div><div id="modal-root"></div><div id="toast-root"></div>'
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-    const text = String(url)
+    const text = url
     if (text.includes('meeting/state')) return json(STATE)
     if (text.includes('meeting/create')) return json({ ...STATE, capacity: 6, meeting: ROOM.meeting })
     if (text.includes('meeting/join-self')) return json(ROOM)

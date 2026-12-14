@@ -21,10 +21,11 @@ export const inject = ['webServer', 'llm', 'agentDefaultModel', 'tools', 'skills
  * 启动秘境奇遇。
  * @param ctx - 宿主 Context。
  */
+// oxlint-disable-next-line typescript/require-await -- Cordis 插件 apply 契约是异步入口；内部只做同步注册，保持 async 不改调用方可见时序
 export async function apply(ctx: Context): Promise<void> {
   const resolution = resolveEcosystem(ctx)
   const narrator = createNarrator(ctx)
-  const service = new RealmService({ get: name => ctx.get(name), logger: ctx.logger, narrator }, resolution)
+  const service = new RealmService({ get: (name): unknown => ctx.get(name), logger: ctx.logger, narrator }, resolution)
   ctx.effect(() => () => { service.dispose() }, 'awbotdsh-secret-realm: 本地存档句柄')
   ctx.effect(() => ctx.provide('awbotdshSecretRealm', service))
   registerRealmRoutes(ctx, service)

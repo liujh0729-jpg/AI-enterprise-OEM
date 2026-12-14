@@ -232,7 +232,9 @@ export function isEditablePsdText(layer: Layer, textData?: LayerTextData | null)
   if (normalizeText(text.text).trim() === '') return false
   if (text.orientation === 'vertical') return false
   if (text.textOnPath) return false
-  return text.shapeType === undefined || text.shapeType === 'point' || text.shapeType === 'box'
+  // 解析出的 PSD 可能带本机枚举之外的值，按原始字符串判断，缺失时视为可编辑。
+  const shapeType: string | undefined = text.shapeType
+  return shapeType === undefined || shapeType === 'point' || shapeType === 'box'
 }
 
 /**

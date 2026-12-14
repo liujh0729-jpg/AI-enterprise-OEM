@@ -21,8 +21,8 @@ const ACCOUNT = {
 function stubFetch(testResult?: { incoming: boolean; incomingMessage: string; outgoing: boolean; outgoingMessage: string }) {
   const calls: Array<{ action: string; body: Record<string, unknown> }> = []
   vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
-    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
-    const action = String(body.mailAction ?? '')
+    const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<string, unknown>
+    const action = typeof body.mailAction === 'string' ? body.mailAction : ''
     calls.push({ action, body })
     const ok = (value: unknown) => ({ ok: true, status: 200, json: async () => value }) as Response
     if (action === 'accounts') return ok([ACCOUNT])
@@ -53,7 +53,7 @@ describe('mail panel regressions', () => {
     stubFetch({ incoming: false, incomingMessage: 'Login fail. 请使用授权码', outgoing: true, outgoingMessage: '发信连接正常' })
     render(createElement(MailboxPanel, { t } as never))
     fireEvent.click(await screen.findByText(zh['testMail']))
-    const line = await screen.findByText((text) => text.includes('Login fail. 请使用授权码') && text.includes('发信连接正常'))
+    const line = await screen.findByText(text => text.includes('Login fail. 请使用授权码') && text.includes('发信连接正常'))
     expect(line).toBeTruthy()
   })
 })

@@ -99,7 +99,11 @@ describe('素材与产物分库', () => {
     expect(assets.references).toHaveLength(1)
     expect(assets.references[0]?.url).toBe(`/drama-media/${PROJECT_ID}/references/ref.png`)
 
-    const artifacts = payload.artifacts as { bySlot: Record<string, Array<Record<string, unknown>>>; groups: Array<Record<string, unknown>>; ungrouped: unknown[] }
+    const artifacts = payload.artifacts as {
+      bySlot: Record<string, Array<Record<string, unknown>>>
+      groups: Array<Record<string, unknown>>
+      ungrouped: unknown[]
+    }
     const row = artifacts.bySlot.firstFrame?.[0]
     const relative = `artifacts/files/${artifact.artifactId}-v1.png`
     expect(row).toMatchObject({

@@ -6,7 +6,6 @@ import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { ArtifactGroupId } from '../src/contract/ids.ts'
 import { GenerationService } from '../src/app/generation-service.ts'
 import { ArtifactLibrary } from '../src/library/artifact-library.ts'
 import type { PipelineContext } from '../src/pipeline/content.ts'
@@ -256,7 +255,7 @@ describe('媒体产物：首帧提交与重生成', () => {
 
     const library = await libraryOf(workspace, project.id)
     const binding = await library.readBinding('episode:1:beat:beat-1:firstFrame')
-    const group = await library.readGroup(binding!.groupId!)
+    const group = await library.readGroup(binding!.groupId)
     expect(group?.group.artifactIds).toHaveLength(2)
     expect(group?.group.primaryArtifactId).toBe(binding!.primaryArtifactId)
     expect(binding!.primaryArtifactId).toBe(
@@ -373,7 +372,7 @@ describe('媒体产物：视频与成片槽位', () => {
 
       const library = await libraryOf(workspace, project.id)
       const videoBinding = await library.readBinding('episode:1:beat:beat-1:video')
-      const videoGroup = await library.readGroup(videoBinding!.groupId as ArtifactGroupId)
+      const videoGroup = await library.readGroup(videoBinding!.groupId)
       expect(videoGroup?.group.slot).toBe('video')
       expect(videoGroup?.group.artifactIds).toHaveLength(2)
       expect(videoBinding!.primaryArtifactId).toBe(second.artifact.artifactId)

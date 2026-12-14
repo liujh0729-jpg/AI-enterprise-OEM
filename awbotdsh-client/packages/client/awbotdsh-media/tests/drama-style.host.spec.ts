@@ -6,7 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { DramaService } from '../src/service.ts'
+import { CreationService } from '../src/service.ts'
 import { defaultSettings } from '../src/settings.ts'
 import { createProject, loadProject } from '../src/store.ts'
 import type { DramaSettings } from '../src/types.ts'
@@ -18,11 +18,11 @@ afterEach(async () => {
 })
 
 /** One project workspace plus a service instance that only needs its settings. */
-async function workspace(): Promise<{ dir: string; service: DramaService }> {
+async function workspace(): Promise<{ dir: string; service: CreationService }> {
   const dir = await mkdtemp(join(tmpdir(), 'drama-style-'))
   cleanup.push(async () => rm(dir, { recursive: true, force: true }))
   await createProject(dir, { id: 'p1', source: '', aspectRatio: '9:16', targetEpisodes: 12, targetBeats: 18 })
-  const service = Object.create(DramaService.prototype) as DramaService
+  const service = Object.create(CreationService.prototype) as CreationService
   ;(service as unknown as { settings: DramaSettings }).settings = { ...defaultSettings(), workspaceDir: dir }
   return { dir, service }
 }

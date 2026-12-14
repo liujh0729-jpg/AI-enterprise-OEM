@@ -53,7 +53,7 @@ function createPeerLimiter(limit: number): (key: string) => number {
 
 /** 匿名请求没有 Peer 身份，只能按连接另一端的地址归属。 */
 function peerKeyOf(req: IncomingMessage): string {
-  return req.socket?.remoteAddress || 'unknown'
+  return req.socket.remoteAddress || 'unknown'
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -71,8 +71,26 @@ function sendRateLimited(res: ServerResponse, retryAfter: number): void {
   res.end(JSON.stringify({ error: '请求过于频繁，请稍后再试' }))
 }
 
+/** 分享元数据与页面条目里本路由读取的字段（`publicSharePage` 在 `.mjs` 里没有具体类型）。 */
+interface SharePageFields {
+  meta?: {
+    title?: string
+    creator?: string
+    album?: string
+    category?: string
+    year?: string | number
+    description?: string
+  }
+  item: { name: string }
+  version: { version: number; size: number }
+}
+
+/** 把外部传入的元数据值转成可转义的文本：只接受标量，其余按空串处理。 */
 function escapeHtml(value: unknown): string {
-  return String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character] as string)
+  const text = typeof value === 'string'
+    ? value
+    : typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint' ? String(value) : ''
+  return text.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character] as string)
 }
 
 /** token 只允许 URL 安全字符，长度有界。 */
@@ -118,12 +136,12 @@ export function registerAssetsRoutes(ctx: Context, assets: AssetsService): void 
     kind: 'prefix',
     path: '/s',
     auth: 'anonymous',
-    handler: async (req: IncomingMessage, res: ServerResponse) => {
+    handler: (req: IncomingMessage, res: ServerResponse) => {
       try {
         const retryAfter = metadataLimiter(peerKeyOf(req))
         if (retryAfter) { sendRateLimited(res, retryAfter); return }
         const token = tokenOf(new URL(req.url ?? '/', 'http://local').pathname.slice('/s/'.length))
-        const share = assets.sharePage(token)
+        const share = assets.sharePage(token) as SharePageFields
         const name = share.meta?.title || share.item.name
         const details = [share.meta?.creator, share.meta?.album, share.meta?.category, share.meta?.year ? String(share.meta.year) : ''].filter(Boolean).join(' · ')
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff' })
@@ -131,7 +149,7 @@ export function registerAssetsRoutes(ctx: Context, assets: AssetsService): void 
 <body style="font-family:system-ui,sans-serif;max-width:640px;margin:48px auto;padding:0 20px">
 <h1>${escapeHtml(name)}</h1><p>${escapeHtml(details)}</p>
 ${share.meta?.description ? `<p>${escapeHtml(share.meta.description)}</p>` : ''}
-<p>${Math.max(0, Number(share.version.size) || 0)} bytes · v${share.version.version}</p>
+<p>${Math.max(0, share.version.size || 0)} bytes · v${share.version.version}</p>
 <p><a href="/api/drive/download/${encodeURIComponent(token)}">下载 / Download</a></p>
 <p style="color:#667085;font-size:13px">分享链接由智慧分析本地节点提供；允许 P2P 时可由多个节点分片加速。</p></body></html>`)
       } catch (error) {
@@ -144,7 +162,7 @@ ${share.meta?.description ? `<p>${escapeHtml(share.meta.description)}</p>` : ''}
     kind: 'prefix',
     path: '/api/drive/share',
     auth: 'anonymous',
-    handler: async (req: IncomingMessage, res: ServerResponse) => {
+    handler: (req: IncomingMessage, res: ServerResponse) => {
       try {
         const retryAfter = metadataLimiter(peerKeyOf(req))
         if (retryAfter) { sendRateLimited(res, retryAfter); return }
@@ -248,7 +266,9 @@ ${share.meta?.description ? `<p>${escapeHtml(share.meta.description)}</p>` : ''}
         const shareId = decodeURIComponent(parts[0] ?? '')
         const version = Number(parts[1])
         const index = Number(parts[2])
-        if (!/^[A-Za-z0-9_-]{1,200}$/.test(shareId) || !Number.isInteger(version) || version <= 0 || !Number.isInteger(index) || index < 0) {
+        if (!/^[A-Za-z0-9_-]{1,200}$/.test(shareId)
+          || !Number.isInteger(version) || version <= 0
+          || !Number.isInteger(index) || index < 0) {
           sendJson(res, 400, { error: 'share/version/index 无效' })
           return
         }

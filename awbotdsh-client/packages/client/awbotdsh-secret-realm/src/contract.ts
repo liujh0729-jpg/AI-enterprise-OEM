@@ -13,16 +13,28 @@ import type {
 } from '@aipdd/dsh-awbotdsh-intelligent-ecosystem/api'
 
 /** 本插件支持的最低生态契约版本；tests/contract-drift.spec.ts 对照生态常量防漂移。 */
-export const MIN_ECOSYSTEM_API_VERSION = 1
+export const MIN_ECOSYSTEM_API_VERSION = 2
 
-/** 宿主 Cordis 服务名；运行时只经 ctx.get 解析，不在加载阶段 import 生态实现。 */
+/**
+ * 宿主 Cordis 服务名（生态 `ECOSYSTEM_SERVICE_NAMES` 的镜像清单）；
+ * 运行时只经 ctx.get 解析本插件消费的那几项，不在加载阶段 import 生态实现。
+ */
 export const ECOSYSTEM_SERVICE_NAMES = {
   world: 'awbotdshWorld',
   info: 'awbotdshEcosystemInfo',
   p2p: 'awbotdshP2P',
   tickets: 'awbotdshTickets',
+  apps: 'awbotdshApps',
   reciprocity: 'awbotdshReciprocity',
   ledger: 'awbotdshLedger',
+  identity: 'awbotdshIdentity',
+  content: 'awbotdshContent',
+  knowledge: 'awbotdshKnowledge',
+  documents: 'awbotdshDocuments',
+  diagrams: 'awbotdshDiagrams',
+  runner: 'awbotdshRunner',
+  mail: 'awbotdshMail',
+  appCenter: 'awbotdshAppCenter',
 } as const
 
 /** 只读取命名服务的最小 Context 面；宿主 Context 结构上满足它。 */
@@ -54,6 +66,7 @@ export type EcosystemResolution =
 /** 游戏运行所需的最小能力面；缺一项即阻塞。 */
 const REQUIRED_CAPABILITIES = ['p2p.records', 'tickets', 'reciprocity', 'ledger', 'world.social'] as const satisfies readonly EcosystemCapability[]
 
+// oxlint-disable-next-line typescript/no-unnecessary-type-parameters -- 该类型参数是调用点的契约（serviceOf<EcosystemP2P>），删掉就要在每个调用点重复断言
 function serviceOf<T>(ctx: ContextLike, name: string, methods: readonly string[]): T | null {
   const value = ctx.get(name)
   if (typeof value !== 'object' || value === null) return null

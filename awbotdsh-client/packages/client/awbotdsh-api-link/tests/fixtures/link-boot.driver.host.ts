@@ -35,7 +35,7 @@ const realFetch = globalThis.fetch
 const withAipdd = process.env.LINK_BOOT_AIPDD === '1'
 const aipddGrantOnly = process.env.LINK_BOOT_AIPDD === 'grant'
 globalThis.fetch = (async (input: RequestInfo | URL) => {
-  const url = String(input)
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
   if (url.includes('/api/public/awbotdsh/heartbeat')) {
     return new Response(JSON.stringify({
       ok: true,
@@ -56,8 +56,8 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
       defaults: { text: 'doubao-pro' },
     }), { status: 200, headers: { 'content-type': 'application/json' } })
   }
-  return realFetch(input as RequestInfo)
-}) as typeof fetch
+  return realFetch(input)
+})
 
 function recordOf(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {}

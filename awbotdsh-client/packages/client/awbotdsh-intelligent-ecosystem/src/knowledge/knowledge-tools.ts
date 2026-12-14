@@ -23,7 +23,7 @@ function serialize(items: unknown[], extra: Record<string, unknown> = {}) {
   const sanitize = (value: unknown, key = ''): unknown => typeof value === 'string' ? (key === 'body' ? value : redacted(value))
     : Array.isArray(value) ? value.map(item => sanitize(item))
       : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, sanitize(v, k)])) : value
-  let output
+  let output: string
   do {
     // Redact text before JSON escaping: escaped newlines must never become part of a credential match.
     output = JSON.stringify(sanitize({ notice, ...extra, items })).replace(/[<>&]/g, value => escapes[value] ?? value)

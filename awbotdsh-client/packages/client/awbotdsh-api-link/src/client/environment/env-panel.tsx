@@ -379,7 +379,7 @@ function OllamaCard({ refreshToken, t }: { refreshToken: string; t: TranslateLin
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           {installed && !running ? (
-            <button type="button" style={buttonStyle} disabled={busy !== ''} onClick={() =>{  post('start', {}, () => t('env.ollama.started')) }}>
+            <button type="button" style={buttonStyle} disabled={busy !== ''} onClick={() => { post('start', {}, () => t('env.ollama.started')) }}>
               {busy === 'start' ? t('env.ollama.starting') : t('env.ollama.start')}
             </button>
           ) : null}
@@ -400,7 +400,7 @@ function OllamaCard({ refreshToken, t }: { refreshToken: string; t: TranslateLin
                     key={model}
                     type="button"
                     aria-pressed={on}
-                    onClick={() =>{  toggle(model) }}
+                    onClick={() => { toggle(model) }}
                     style={{ ...chipStyle, cursor: 'pointer', fontWeight: on ? 600 : 400, borderColor: on ? 'var(--dsw-alias-brand-primary,#2563eb)' : undefined }}
                   >
                     {model}
@@ -413,12 +413,12 @@ function OllamaCard({ refreshToken, t }: { refreshToken: string; t: TranslateLin
               type="button"
               style={buttonStyle}
               disabled={busy !== '' || selected.length === 0}
-              onClick={() =>{  post('connect', { models: selected }, () => t('env.ollama.connected', { count: selected.length })) }}
+              onClick={() => { post('connect', { models: selected }, () => t('env.ollama.connected', { count: selected.length })) }}
             >
               {busy === 'connect' ? t('env.ollama.connecting') : t('env.ollama.connect')}
             </button>
             {state.connected.length ? (
-              <button type="button" style={buttonStyle} disabled={busy !== ''} onClick={() =>{  post('disconnect', {}, () => t('env.ollama.disconnected')) }}>
+              <button type="button" style={buttonStyle} disabled={busy !== ''} onClick={() => { post('disconnect', {}, () => t('env.ollama.disconnected')) }}>
                 {busy === 'disconnect' ? t('env.ollama.disconnecting') : t('env.ollama.disconnect')}
               </button>
             ) : null}
@@ -429,13 +429,13 @@ function OllamaCard({ refreshToken, t }: { refreshToken: string; t: TranslateLin
               style={inputStyle}
               value={pullName}
               placeholder={t('env.ollama.pullPlaceholder')}
-              onChange={(event) =>{  setPullName(event.target.value) }}
+              onChange={(event) => { setPullName(event.target.value) }}
             />
             <button
               type="button"
               style={buttonStyle}
               disabled={busy !== '' || pullName.trim() === ''}
-              onClick={() =>{  post('pull', { model: pullName.trim() }, data => t('env.ollama.pulled', {
+              onClick={() => { post('pull', { model: pullName.trim() }, data => t('env.ollama.pulled', {
                 model: pullName.trim(),
                 detail: data.detail ? t('env.ollama.detailSuffix', { detail: data.detail }) : '',
               })) }}

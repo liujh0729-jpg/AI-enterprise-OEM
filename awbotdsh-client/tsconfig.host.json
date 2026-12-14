@@ -317,7 +317,6 @@
   ],
   "exclude": [
     "apps/desktop/tests/keyboard.spec.ts",
-    "packages/client/awbotdsh-intelligent-ecosystem/tests/**",
     "packages/client/*/src/**",
     "benchmarks/**/*.client.ts",
     "benchmarks/**/*.client.tsx",

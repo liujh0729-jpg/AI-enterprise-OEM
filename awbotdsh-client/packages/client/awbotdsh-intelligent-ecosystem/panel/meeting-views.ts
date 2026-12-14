@@ -22,7 +22,7 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
       form: { type: '', title: '', ice: '' },
       publicHost: loadStored('awbotdsh.meeting.publicHost') || '',
       guest: { host: loadStored('awbotdsh.meeting.host') || '', meetingId: '', code: '', name: '', pasted: '' },
-      room: null
+      room: null,
     }
 
     function loadStored (key: string): string {
@@ -86,8 +86,8 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
     function parseInvite (text: string): boolean {
       var value = String(text || '')
       var host = value.match(/(https?:\/\/[^\s，,；;]+)/)
-      var meetingId = value.match(/会议号[:：]\s*([0-9a-zA-Z-]{6,40})/) || value.match(/(?:meeting\s*id)[:：]\s*([0-9a-zA-Z-]{6,40})/i)
-      var code = value.match(/邀请码[:：]\s*([0-9A-Za-z-]{8,32})/) || value.match(/(?:invite\s*code)[:：]\s*([0-9A-Za-z-]{8,32})/i)
+      var meetingId = value.match(/会议号[:：]\s*([0-9a-zA-Z-]{6,40})/) || value.match(/(?:meeting\s*id)[:：]\s*([0-9a-z-]{6,40})/i)
+      var code = value.match(/邀请码[:：]\s*([0-9A-Za-z-]{8,32})/) || value.match(/(?:invite\s*code)[:：]\s*([0-9a-z-]{8,32})/i)
       if (!host && !meetingId && !code) return false
       if (host) M.guest.host = cleanHost(host[1])
       if (meetingId) M.guest.meetingId = meetingId[1]
@@ -169,8 +169,8 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
             close()
             call.stop(true)
             kit.api('meeting/end').then(function () { return loadState() }).catch(reportError)
-          }
-        }
+          },
+        },
       ])
     }
 
@@ -188,7 +188,7 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
         var pre: any
         var input = h('input', {
           value: host,
-          oninput: function (event: any) { pre.textContent = build(cleanHost(event.target.value)) }
+          oninput: function (event: any) { pre.textContent = build(cleanHost(event.target.value)) },
         })
         pre = h('pre', { class: 'meeting-invite-text' }, build(host))
         showModal(t('meeting.invite'), h('div', null,
@@ -196,7 +196,7 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
           h('label', { class: 'field' }, h('span', null, t('meeting.publicHostLabel')), input),
           pre), [
           { label: t('meeting.copyInvite'), kind: 'primary', onClick: function (close: () => void) { copyText(pre.textContent); close() } },
-          { label: t('common.cancel') }
+          { label: t('common.cancel') },
         ])
       }).catch(reportError)
     }
@@ -225,7 +225,7 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
           return h('button', {
             type: 'button',
             class: 'meeting-type' + (selected ? ' active' : ''),
-            onclick: function () { M.form.type = type; render() }
+            onclick: function () { M.form.type = type; render() },
           },
           h('strong', null, typeLabel(type)),
           h('span', null, t('meeting.typeHint.' + type)),
@@ -235,7 +235,7 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
           h('input', {
             value: M.form.title,
             placeholder: t('meeting.titlePlaceholder'),
-            oninput: function (event: any) { M.form.title = event.target.value }
+            oninput: function (event: any) { M.form.title = event.target.value },
           })),
         h('details', null,
           h('summary', null, t('meeting.iceTitle')),
@@ -244,7 +244,7 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
             rows: 3,
             value: M.form.ice,
             placeholder: '[{ "urls": "stun:stun.example.org:3478" }]',
-            oninput: function (event: any) { M.form.ice = event.target.value }
+            oninput: function (event: any) { M.form.ice = event.target.value },
           })),
         h('div', { class: 'actions' },
           h('button', { class: 'btn primary', disabled: M.busy || !M.form.type, onclick: createMeeting }, M.busy ? t('meeting.creating') : t('meeting.create'))))
@@ -298,7 +298,7 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
             oninput: function (event: any) {
               M.publicHost = event.target.value
               store('awbotdsh.meeting.publicHost', event.target.value)
-            }
+            },
           })),
         h('p', { class: 'muted meeting-address' }, t('meeting.publicHostHint')),
         h('p', { class: 'muted meeting-address' }, t('meeting.addressHint', { url: state.baseUrl || '' })))
@@ -324,30 +324,30 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
             onblur: function (event: any) {
               M.guest.pasted = event.target.value
               if (parseInvite(event.target.value)) render()
-            }
+            },
           })),
         h('label', { class: 'field' }, h('span', null, t('meeting.hostLabel')),
           h('input', {
             value: M.guest.host,
             placeholder: 'http://[2001:db8::1]:8123',
-            oninput: function (event: any) { M.guest.host = event.target.value }
+            oninput: function (event: any) { M.guest.host = event.target.value },
           })),
         h('label', { class: 'field' }, h('span', null, t('meeting.meetingIdLabel')),
           h('input', {
             value: M.guest.meetingId,
-            oninput: function (event: any) { M.guest.meetingId = event.target.value.trim() }
+            oninput: function (event: any) { M.guest.meetingId = event.target.value.trim() },
           })),
         h('label', { class: 'field' }, h('span', null, t('meeting.codeLabel')),
           h('input', {
             value: M.guest.code,
             placeholder: 'XXXXX-XXXXX',
-            oninput: function (event: any) { M.guest.code = event.target.value }
+            oninput: function (event: any) { M.guest.code = event.target.value },
           })),
         h('label', { class: 'field' }, h('span', null, t('meeting.nameLabel')),
           h('input', {
             value: M.guest.name,
             placeholder: t('meeting.namePlaceholder'),
-            oninput: function (event: any) { M.guest.name = event.target.value }
+            oninput: function (event: any) { M.guest.name = event.target.value },
           })),
         h('div', { class: 'actions' },
           h('button', { class: 'btn primary', disabled: M.busy, onclick: joinAsGuest }, M.busy ? t('meeting.connecting') : t('meeting.join'))))
@@ -399,14 +399,14 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
       playing: false,
       shareViaFile: false,
       listenOnly: false,
-      status: ''
+      status: '',
     }
 
     function guestPost (action: string, body: Record<string, unknown>): Promise<any> {
       return fetch(call.baseUrl + GUEST_PATH + '/' + action, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body)
+        body: JSON.stringify(body),
       }).then(readGuest)
     }
 
@@ -521,7 +521,7 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
     function roomSignature (): string {
       return JSON.stringify([
         call.participants.map(function (participant: any) { return participant.peerId + ':' + participant.name }).sort(),
-        call.sharer
+        call.sharer,
       ])
     }
 
@@ -790,7 +790,9 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
         syncSenders()
       }
       void element.play().then(function () {
-        var stream: any = (element as any).captureStream ? (element as any).captureStream() : (element as any).mozCaptureStream ? (element as any).mozCaptureStream() : null
+        var stream: any = (element as any).captureStream
+          ? (element as any).captureStream()
+          : (element as any).mozCaptureStream ? (element as any).mozCaptureStream() : null
         if (!stream) throw new Error(t('meeting.captureUnsupported'))
         call.fileEl = element
         call.fileName = file.name
@@ -892,7 +894,7 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
         self: true,
         sharing: type === 'screen' && call.sharing,
         hasVideo: Boolean(videoOut()),
-        mirror: type === 'video' && call.camOn
+        mirror: type === 'video' && call.camOn,
       }
       var entries = [selfEntry].concat(others.map(function (participant: any) {
         return {
@@ -901,7 +903,7 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
           self: false,
           sharing: call.sharer === participant.peerId,
           hasVideo: remoteHasVideo(participant.peerId),
-          mirror: false
+          mirror: false,
         }
       }))
       // 投屏画面占满整行，排在最前面。
@@ -933,7 +935,7 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
           type === 'screen' ? h('button', { class: 'btn' + (call.sharing ? ' primary' : ''), onclick: toggleShare }, call.sharing ? t('meeting.stopShare') : t('meeting.share')) : null,
           h('button', {
             class: 'btn',
-            onclick: function () { if (call.playing) { stopFile(); syncSenders() } else pickFile() }
+            onclick: function () { if (call.playing) { stopFile(); syncSenders() } else pickFile() },
           }, call.playing ? t('meeting.stopFile') : t('meeting.playFile')),
           call.isOwner ? h('button', { class: 'btn', onclick: inviteInRoom }, t('meeting.invite')) : null,
           h('button', { class: 'btn danger', onclick: function () { stopCall(null) } }, t('meeting.leave')),
@@ -990,8 +992,8 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
             publicKey: signed.publicKey,
             nonce: nonce,
             signature: signed.signature,
-            name: M.guest.name
-          })
+            name: M.guest.name,
+          }),
         }).then(readGuest)
       }).then(function (result: any) {
         M.busy = false

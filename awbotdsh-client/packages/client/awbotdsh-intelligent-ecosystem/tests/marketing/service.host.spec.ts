@@ -226,7 +226,13 @@ describe('marketing service', () => {
       expect(check.replaced).toContain('尽力')
       expect(check.hits).toHaveLength(1)
 
-      const state = app.scrmState() as { contacts: unknown[]; codes: unknown[]; mass: unknown[]; sensitiveWords: unknown[]; stats: { contacts: number } }
+      const state = app.scrmState() as {
+        contacts: unknown[]
+        codes: unknown[]
+        mass: unknown[]
+        sensitiveWords: unknown[]
+        stats: { contacts: number }
+      }
       expect(state.contacts).toHaveLength(1)
       expect(state.stats.contacts).toBe(1)
     } finally {
@@ -251,7 +257,10 @@ describe('marketing service', () => {
       const again = await app.importAcqLeads({ leads: [{ nickname: '小红薯商家', platform: '小红书', platformUserId: 'u-1' }] })
       expect(again).toEqual({ created: 0, duplicate: 1 })
 
-      const state = app.acquisitionState() as { leads: Array<{ id: number; evidenceCount: number; contactCount: number }>; dashboard: { funnel: unknown[] } }
+      const state = app.acquisitionState() as {
+        leads: Array<{ id: number; evidenceCount: number; contactCount: number }>
+        dashboard: { funnel: unknown[] }
+      }
       const lead = state.leads[0]!
       expect(lead.evidenceCount).toBe(1)
       expect(lead.contactCount).toBe(1)

@@ -50,7 +50,7 @@ export interface RouteCall {
 }
 
 /** A single action handler. The return value becomes the 200 JSON body; throws become 400. */
-export type RouteHandler = (call: RouteCall) => unknown | Promise<unknown>
+export type RouteHandler = (call: RouteCall) => unknown
 
 /** Action name (the segment after the route prefix) → handler. */
 export type RouteTable = Record<string, RouteHandler>

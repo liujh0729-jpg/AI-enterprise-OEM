@@ -15,8 +15,8 @@ import type { DramaToolbox } from '../toolbox/service.js'
 /**
  * 公开面：应用服务之间需要回到宿主服务（Composition Root）的跨域调用。
  *
- * 这些入口都指回 `DramaService` 的同名 public 方法，因此单测用
- * `Object.create(DramaService.prototype)` 覆盖某个方法时，跨域调用仍然走到覆盖值。
+ * 这些入口都指回 `CreationService` 的同名 public 方法，因此单测用
+ * `Object.create(CreationService.prototype)` 覆盖某个方法时，跨域调用仍然走到覆盖值。
  */
 export interface DramaHostSurface {
   getSettings(): DramaSettings
@@ -168,7 +168,7 @@ export abstract class AppService {
       projects: this.deps.jobProjects,
       label,
       ...(options.owner === undefined ? {} : { owner: options.owner }),
-      work: async controls => {
+      work: async (controls) => {
         await ready
         scope.attach(jobId)
         this.journal.beginJob({

@@ -25,37 +25,37 @@
           { key: 'metrics', label: t('asset.tabMetrics') },
           { key: 'correlation', label: t('asset.tabCorrelation') },
           { key: 'concentration', label: t('asset.tabConcentration') },
-          { key: 'import', label: t('asset.tabImport') }
-        ]
+          { key: 'import', label: t('asset.tabImport') },
+        ],
       },
       {
         id: 'portfolio', title: t('nav.portfolio'), desc: t('asset.portfolioDesc'),
         tabs: [
           { key: 'optimize', label: t('asset.tabOptimize') },
           { key: 'rebalance', label: t('asset.tabRebalance') },
-          { key: 'frontier', label: t('asset.tabFrontier') }
-        ]
+          { key: 'frontier', label: t('asset.tabFrontier') },
+        ],
       },
       {
         id: 'credit', title: t('nav.credit'), desc: t('asset.creditDesc'),
         tabs: [
           { key: 'profile', label: t('asset.tabProfile') },
           { key: 'transition', label: t('asset.tabTransition') },
-          { key: 'lgd', label: t('asset.tabLgd') }
-        ]
+          { key: 'lgd', label: t('asset.tabLgd') },
+        ],
       },
       {
         id: 'credit-model', title: t('nav.creditModel'), desc: t('asset.modelDesc'),
         tabs: [
           { key: 'scorecard', label: t('asset.tabScorecard') },
           { key: 'monitor', label: t('asset.tabMonitor') },
-          { key: 'abs', label: t('asset.tabAbs') }
-        ]
+          { key: 'abs', label: t('asset.tabAbs') },
+        ],
       },
       {
         id: 'rwa', title: t('nav.rwa'), desc: t('asset.rwaDesc'),
-        tabs: [{ key: 'profile', label: t('asset.tabRwaProfile') }]
-      }
+        tabs: [{ key: 'profile', label: t('asset.tabRwaProfile') }],
+      },
     ]
 
     // —— 输入控件 ——
@@ -150,7 +150,7 @@
             var cell = row[key]
             if (scalar(cell)) return cell === null || cell === '' ? t('common.none') : fmt(cell)
             return Array.isArray(cell) ? String(cell.length) + ' ' + t('common.items') : JSON.stringify(cell)
-          }
+          },
         })
       })
       return table(columns, rows, t('common.none'))
@@ -266,14 +266,14 @@
           h('div', { class: 'kv-cell' }, destination || t('asset.networkAutoName'))),
         h('div', { class: 'kv-row' },
           h('div', { class: 'kv-key' }, t('asset.networkScope')),
-          h('div', { class: 'kv-cell' }, t('asset.networkNote')))
+          h('div', { class: 'kv-cell' }, t('asset.networkNote'))),
       ), [
         { label: t('common.cancel') },
         {
           label: t('asset.networkConfirm'),
           kind: 'primary',
-          onClick: function (close) { close(); startNetworkDownload(sha, version, destination) }
-        }
+          onClick: function (close) { close(); startNetworkDownload(sha, version, destination) },
+        },
       ])
     }
 
@@ -309,7 +309,7 @@
           h('div', { class: 'kv-cell' }, fmt(Number(result.bytes) || 0) + ' ' + t('asset.bytesUnit'))),
         h('div', { class: 'kv-row' },
           h('div', { class: 'kv-key' }, t('asset.networkPieces')),
-          h('div', { class: 'kv-cell' }, fmt(Number(result.pieces) || 0)))
+          h('div', { class: 'kv-cell' }, fmt(Number(result.pieces) || 0))),
       ]
       if (result.endpoint) {
         rows.push(h('div', { class: 'kv-row' },
@@ -392,7 +392,7 @@
       'r-assets': '[{"tokenId":"1","symbol":"ParcelA","referenceValue":1000,"maxPriceDeviation":0.1,"maxLtv":0.6}]',
       'r-vals': '[{"tokenId":"1","source":"oracleA","value":1000,"confidence":0.9,"valuedAt":"2026-12-01"},{"tokenId":"1","source":"oracleB","value":930,"confidence":0.6,"valuedAt":"2026-11-20"}]',
       'r-quotes': '[{"tokenId":"1","price":980,"timestamp":"2026-12-03","duration":86400,"referencePrice":1000,"priceCap":1100}]',
-      'r-settle': '[{"tokenId":"1","price":970,"payoff":500,"collateralValue":900,"settledAt":"2026-12-04"}]'
+      'r-settle': '[{"tokenId":"1","price":970,"payoff":500,"collateralValue":900,"settledAt":"2026-12-04"}]',
     }
 
     function fillSample () {
@@ -456,7 +456,7 @@
         { value: 'quotes', label: t('asset.kind.quotes') },
         { value: 'valuations', label: t('asset.kind.valuations') },
         { value: 'news', label: t('asset.kind.news') },
-        { value: 'credit-loans', label: t('asset.kind.creditLoans') }
+        { value: 'credit-loans', label: t('asset.kind.creditLoans') },
       ]
       return h('div', null,
         selectField(t('asset.kind'), 'a-imp-kind', kinds, 'quotes'),
@@ -478,7 +478,7 @@
       { value: 'riskParity', label: t('asset.method.riskParity') },
       { value: 'hrp', label: t('asset.method.hrp') },
       { value: 'equal', label: t('asset.method.equal') },
-      { value: 'monteCarlo', label: t('asset.method.monteCarlo') }
+      { value: 'monteCarlo', label: t('asset.method.monteCarlo') },
     ]
 
     function optimizeTab () {
@@ -533,7 +533,7 @@
     // —— 工具三：信贷组合 ——
     function creditProfileTab () {
       return h('div', null,
-        areaField(t('asset.loans'), 'c-loans', '[{"loanId":"L1","industry":"制造","region":"华东","balance":1000000,"dpd":0,"stage":"1","collateralValue":800000},{"loanId":"L2","industry":"地产","region":"华北","balance":2000000,"dpd":120,"stage":"3"}]', ),
+        areaField(t('asset.loans'), 'c-loans', '[{"loanId":"L1","industry":"制造","region":"华东","balance":1000000,"dpd":0,"stage":"1","collateralValue":800000},{"loanId":"L2","industry":"地产","region":"华北","balance":2000000,"dpd":120,"stage":"3"}]' ),
         textField(t('asset.distributionField'), 'c-dist', 'industry', 'industry / region / product'),
         computeBar(function () {
           var loans
@@ -621,7 +621,7 @@
           compute('abs/waterfall', {
             poolBalance: numVal('b-pool', 0), poolRate: numVal('b-rate', 0), periods: numVal('b-periods', 0),
             defaultRate: numVal('b-default', 0), prepaymentRate: numVal('b-prepay', 0), recoveryRate: numVal('b-recovery', 0),
-            amortization: fieldVal('b-amort'), tranches: tranches
+            amortization: fieldVal('b-amort'), tranches: tranches,
           })
         }),
         notice(),
@@ -675,7 +675,7 @@
         h('div', { class: 'tabs' }, tool.tabs.map(function (tab) {
           return h('button', {
             class: 'tab' + ((A.tab[active] || tool.tabs[0].key) === tab.key ? ' active' : ''),
-            onclick: function () { A.tab[active] = tab.key; render() }
+            onclick: function () { A.tab[active] = tab.key; render() },
           }, tab.label)
         })),
         h('div', { class: 'panel' }, h('div', { class: 'asset-tab' }, tabBody())),

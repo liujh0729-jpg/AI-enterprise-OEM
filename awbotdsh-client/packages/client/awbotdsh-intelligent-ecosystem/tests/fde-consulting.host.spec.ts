@@ -48,7 +48,7 @@ describe('FDE framework', () => {
     expect((profile.companyName ?? '').length).toBeGreaterThan(0)
     for (const field of FDE_PROFILE_FIELDS) {
       if (field.control === 'select') {
-        expect(field.options.some((option) => option.value === profile[field.key])).toBe(true)
+        expect(field.options.some(option => option.value === profile[field.key])).toBe(true)
       }
     }
   })
@@ -87,7 +87,7 @@ describe('FDE framework', () => {
 })
 
 describe('Consulting framework', () => {
-  const keys = CONSULTING_FRAMEWORKS.map((item) => item.key)
+  const keys = CONSULTING_FRAMEWORKS.map(item => item.key)
 
   it('validates frameworks and required fields', () => {
     const body: Record<string, unknown> = { frameworks: [keys[0], keys[0], keys[1]] }

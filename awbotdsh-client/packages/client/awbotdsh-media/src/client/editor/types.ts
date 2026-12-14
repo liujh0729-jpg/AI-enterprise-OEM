@@ -1014,7 +1014,7 @@ export function renderLayer(
     if (mask) {
       off.globalCompositeOperation = 'destination-in'
       if (layer.kind === 'text') off.drawImage(mask, 0, 0)
-      else applyLayerTransform(off, layer, () => off.drawImage(mask, 0, 0))
+      else applyLayerTransform(off, layer, () =>{  off.drawImage(mask, 0, 0) })
     }
     const result = styled && layer.style ? applyLayerStyle(content, layer.style, content.width, content.height) : content
     ctx.drawImage(result, 0, 0)
@@ -1178,8 +1178,8 @@ export function compositeDoc(doc: EditorDoc, background?: string): HTMLCanvasEle
 export function loadImageElement(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const image = new Image()
-    image.onload = () => resolve(image)
-    image.onerror = () => reject(new Error('image decode failed'))
+    image.onload = () =>{  resolve(image) }
+    image.onerror = () =>{  reject(new Error('image decode failed')) }
     image.src = url
   })
 }
@@ -1190,5 +1190,5 @@ export function downloadBlob(blob: Blob, filename: string): void {
   link.href = url
   link.download = filename
   link.click()
-  setTimeout(() => URL.revokeObjectURL(url), 2000)
+  setTimeout(() =>{  URL.revokeObjectURL(url) }, 2000)
 }

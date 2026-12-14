@@ -56,7 +56,7 @@ export async function renameWithRetry(temp: string, file: string): Promise<void>
     } catch (error) {
       const code = (error as NodeJS.ErrnoException | undefined)?.code
       if (!['EPERM', 'EBUSY', 'EACCES'].includes(code ?? '') || attempt >= 20) throw error
-      await new Promise(resolve => { setTimeout(resolve, 150) })
+      await new Promise((resolve) => { setTimeout(resolve, 150) })
     }
   }
 }

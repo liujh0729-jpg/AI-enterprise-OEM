@@ -54,6 +54,7 @@ const FAR_FUTURE = Date.now() + 60_000
 const VALID_PAYLOADS: Record<EcosystemRecordKind, { dataset: string; payload: Record<string, unknown> }> = {
   world: { dataset: 'w1', payload: { worldId: 'w1', name: '示例世界', endpoint: 'http://[2001:db8::1]:47000', visibility: 'public', updatedAt: 1 } },
   app: { dataset: 'app_demo@1.0.0', payload: { appId: 'app_demo', name: '演示应用', version: '1.0.0', manifestSha256: 'a'.repeat(64), runtime: 'G1', capabilities: ['p2p.readAssets'] } },
+  'world-name': { dataset: '示例世界', payload: { worldId: 'w1', token: 't-1', name: '示例世界', endpoint: 'http://[2001:db8::1]:47000', visibility: 'public' } },
   'app-name': { dataset: '演示', payload: { appId: 'app_demo', tokens: ['演示', '应用'] } },
   room: { dataset: 'room1', payload: { roomId: 'room1', appId: 'app_demo', versionHash: 'b'.repeat(64), hostPeer: 'c'.repeat(40), endpoint: 'http://[2001:db8::2]:47001', expiresAt: FAR_FUTURE } },
   invite: { dataset: 'inv1', payload: { inviteId: 'inv1', scope: 'room', roomId: 'room1', nonce: 'n-1', expiresAt: FAR_FUTURE } },
@@ -68,7 +69,7 @@ describe('record kinds: world / app / app-name / room / invite', () => {
       // 既有签名/验签口径不变：新增 kind 同样能通过 verifyRecord
       expect(selfVerify(record)).toBe(true)
       expect(validateRecordFields(kind, payload)).toBeNull()
-      expect(() => assertRecord(record)).not.toThrow()
+      expect(() => { assertRecord(record) }).not.toThrow()
 
       const store = new RecordStore()
       expect(store.put(record)).toBe(true)
@@ -107,7 +108,7 @@ describe('record kinds: world / app / app-name / room / invite', () => {
     ]
     for (const item of cases) {
       const record = makeRecord(item.kind, `${item.kind}-bad`, item.payload)
-      const error = errorOf(() => assertRecord(record))
+      const error = errorOf(() => { assertRecord(record) })
       expect(error.code).toBe('P2P_RECORD_FIELD_INVALID')
       expect(error.message).toContain(`${item.kind}.${item.field}`)
       expect(() => new RecordStore().put(record)).toThrow(RecordError)
@@ -117,7 +118,7 @@ describe('record kinds: world / app / app-name / room / invite', () => {
   it('rejects an unregistered kind with its own code', () => {
     const record = makeRecord('world', 'w1', VALID_PAYLOADS.world.payload)
     const bogus = { ...record, kind: 'bogus' } as unknown as SignedRecord
-    expect(errorOf(() => assertRecord(bogus)).code).toBe('P2P_RECORD_KIND_INVALID')
+    expect(errorOf(() => { assertRecord(bogus) }).code).toBe('P2P_RECORD_KIND_INVALID')
     expect(selfVerify(bogus)).toBe(false)
   })
 })
@@ -132,12 +133,12 @@ describe('record size cap: 32KB of UTF-8 bytes', () => {
     const overhead = recordSizeBytes(withFiller(0))
     const exact = withFiller(MAX_RECORD_BYTES - overhead)
     expect(recordSizeBytes(exact)).toBe(MAX_RECORD_BYTES)
-    expect(() => assertRecord(exact)).not.toThrow()
+    expect(() => { assertRecord(exact) }).not.toThrow()
     expect(new RecordStore().put(exact)).toBe(true)
 
     const over = withFiller(MAX_RECORD_BYTES - overhead + 1)
     expect(recordSizeBytes(over)).toBe(MAX_RECORD_BYTES + 1)
-    const error = errorOf(() => assertRecord(over))
+    const error = errorOf(() => { assertRecord(over) })
     expect(error.code).toBe('P2P_RECORD_TOO_LARGE')
     expect(error.message).toContain(`${MAX_RECORD_BYTES + 1}/${MAX_RECORD_BYTES}`)
     const store = new RecordStore()
@@ -149,7 +150,7 @@ describe('record size cap: 32KB of UTF-8 bytes', () => {
     // 11000 个汉字远少于 32768 个「字符」，但按 UTF-8 是 33000 字节，必须拒绝
     const multibyte = withFiller(11_000, '中')
     expect(recordSizeBytes(multibyte)).toBeGreaterThan(MAX_RECORD_BYTES)
-    expect(errorOf(() => assertRecord(multibyte)).code).toBe('P2P_RECORD_TOO_LARGE')
+    expect(errorOf(() => { assertRecord(multibyte) }).code).toBe('P2P_RECORD_TOO_LARGE')
   })
 
   it('keeps the larger legacy allowance for existing kinds', () => {
@@ -157,7 +158,7 @@ describe('record size cap: 32KB of UTF-8 bytes', () => {
     const legacy = makeRecord('manifest', 'demo', { dataset: 'demo', manifest_version: 1, blob: 'x'.repeat(48 * 1024) })
     expect(recordSizeBytes(legacy)).toBeGreaterThan(MAX_RECORD_BYTES)
     expect(selfVerify(legacy)).toBe(true)
-    expect(() => assertRecord(legacy)).not.toThrow()
+    expect(() => { assertRecord(legacy) }).not.toThrow()
     const store = new RecordStore()
     expect(store.put(legacy)).toBe(true)
     expect(store.get(recordKeyOf('manifest', 'demo'))?.kind).toBe('manifest')

@@ -415,7 +415,8 @@ export class WordService {
       ? this.deps.knowledge(section.knowledge.join(' '), `${section.title} ${project.title}`, 6)
       : ''
     const outlineText = project.sections.map(item => `${'  '.repeat(item.level - 1)}- ${item.title}`).join('\n')
-    const targetChars = section.targetChars || (project.targetMax ? Math.round(project.targetMax / Math.max(1, project.sections.length)) : 0)
+    const targetChars = section.targetChars
+      || (project.targetMax ? Math.round(project.targetMax / Math.max(1, project.sections.length)) : 0)
     await this.db.mutate((db) => {
       const row = db.projects.find(item => item.id === id)?.sections.find(item => item.id === sectionId)
       if (!row) throw new Error('章节不存在')
@@ -498,7 +499,16 @@ export class WordService {
   updateSection(
     id: number,
     sectionId: string,
-    patch: { title?: unknown; level?: unknown; targetChars?: unknown; brief?: unknown; prompt?: unknown; skills?: unknown; knowledge?: unknown; content?: unknown },
+    patch: {
+      title?: unknown
+      level?: unknown
+      targetChars?: unknown
+      brief?: unknown
+      prompt?: unknown
+      skills?: unknown
+      knowledge?: unknown
+      content?: unknown
+    },
   ): Promise<WordProject> {
     return this.db.mutate((db) => {
       const project = db.projects.find(item => item.id === id)
@@ -524,7 +534,13 @@ export class WordService {
   }
 
   /** 新增章节：插在 afterId 之后，缺省追加到末尾。 */
-  addSection(id: number, input: { title?: unknown; level?: unknown; afterId?: unknown; targetChars?: unknown; brief?: unknown } = {}): Promise<WordProject> {
+  addSection(id: number, input: {
+    title?: unknown
+    level?: unknown
+    afterId?: unknown
+    targetChars?: unknown
+    brief?: unknown
+  } = {}): Promise<WordProject> {
     const title = typeof input.title === 'string' && input.title.trim() ? input.title.trim().slice(0, 200) : '新章节'
     return this.db.mutate((db) => {
       const project = db.projects.find(item => item.id === id)

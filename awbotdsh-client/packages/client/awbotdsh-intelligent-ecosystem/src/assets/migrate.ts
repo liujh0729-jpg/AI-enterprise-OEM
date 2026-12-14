@@ -75,7 +75,7 @@ async function writeMarker(file: string, marker: Marker): Promise<void> {
  * 若旧库后来又出现云盘条目（数量不同），会重新迁移。
  */
 function fingerprint(source: string, db: MigrationTarget['db']): string {
-  const items = Number((db.prepare('SELECT COUNT(*) AS n FROM drive_items').get() as { n?: number } | undefined)?.n ?? 0)
+  const items = ((db.prepare('SELECT COUNT(*) AS n FROM drive_items').get() as { n?: number } | undefined)?.n ?? 0)
   return `${source}:${items}`
 }
 
@@ -86,7 +86,10 @@ function fingerprint(source: string, db: MigrationTarget['db']): string {
  * @returns 迁移报告。
  */
 export async function migrateSmallWorldAssets(target: MigrationTarget, sourceDb: string): Promise<MigrationReport> {
-  const empty: MigrationReport = { migrated: false, folders: 0, items: 0, versions: 0, shares: 0, metadata: 0, tags: 0, files: 0, sourceRefsReleased: 0, sourceBlobsRemoved: 0 }
+  const empty: MigrationReport = {
+    migrated: false, folders: 0, items: 0, versions: 0, shares: 0, metadata: 0, tags: 0, files: 0,
+    sourceRefsReleased: 0, sourceBlobsRemoved: 0,
+  }
   const src = target.openSource(sourceDb)
   try {
     const hasDrive = (src.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='drive_items'").get() as { name?: string } | undefined)?.name === 'drive_items'
@@ -110,7 +113,7 @@ export async function migrateSmallWorldAssets(target: MigrationTarget, sourceDb:
 
     // 云盘版本引用的文件行与 blob：复制文件文本内容，校验 sha256 后写入目标。
     const fileRows = src.prepare(
-      `SELECT DISTINCT f.* FROM files f WHERE f.id IN (SELECT file_id FROM drive_versions)`,
+      'SELECT DISTINCT f.* FROM files f WHERE f.id IN (SELECT file_id FROM drive_versions)',
     ).all() as Array<{ id: string; path: string; sha256: string; size: number; mime: string; ref_count: number; created_at: number }>
     for (const file of fileRows) {
       const bytes = await readFile(join(target.sourceObjectRoot, file.path))
@@ -125,8 +128,8 @@ export async function migrateSmallWorldAssets(target: MigrationTarget, sourceDb:
     // 校验：条目数与每个内容的 sha256、分享 token 哈希一致才允许删除源数据。
     const verify = (): void => {
       for (const table of TABLES) {
-        const srcCount = Number((src.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n?: number } | undefined)?.n ?? 0)
-        const dstCount = Number((target.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n?: number } | undefined)?.n ?? 0)
+        const srcCount = ((src.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n?: number } | undefined)?.n ?? 0)
+        const dstCount = ((target.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n?: number } | undefined)?.n ?? 0)
         if (srcCount > dstCount) throw new Error(`迁移校验失败：${table} 源 ${srcCount} 条，目标 ${dstCount} 条`)
       }
       const tokens = src.prepare('SELECT token_hash FROM drive_shares').all() as Array<{ token_hash: string }>
@@ -180,7 +183,9 @@ export async function migrateSmallWorldAssets(target: MigrationTarget, sourceDb:
       sourceBlobsRemoved,
     }
     // 记录迁移后的指纹（条目数为 0），重跑即命中空操作分支。
-    await writeMarker(target.markerFile, { version: MARKER_VERSION, source: fingerprint(sourceDb, src), at: new Date().toISOString(), report })
+    await writeMarker(target.markerFile, {
+      version: MARKER_VERSION, source: fingerprint(sourceDb, src), at: new Date().toISOString(), report,
+    })
     return report
   } finally {
     src.close()

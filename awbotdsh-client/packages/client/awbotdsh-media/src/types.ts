@@ -319,9 +319,8 @@ export interface JobProgress {
 
 /**
  * 宿主任务兼容记录（迁移期只读）。
- * @deprecated 旧名，新代码使用 CreationJob；仅为兼容既有持久化文档保留。
  */
-export interface Job {
+export interface CreationJob {
   id: string
   projectId: string
   type: string
@@ -334,8 +333,11 @@ export interface Job {
   log: string[]
 }
 
-/** 内部主名：Job 的创作任务别名；新代码优先使用本名。 */
-export type CreationJob = Job
+/**
+ * 旧名别名：新代码使用 {@link CreationJob}；仅为兼容既有持久化文档保留。
+ * @deprecated 旧名，新代码使用 CreationJob；仅为兼容既有持久化文档保留。
+ */
+export type Job = CreationJob
 
 export type DramaAppearance = 'follow' | 'light' | 'dark'
 
@@ -356,10 +358,6 @@ export interface ArtifactSyncOutcome {
   messages: string[]
 }
 
-/**
- * 创作设置（持久化形状）。
- * @deprecated 旧名，新代码使用 CreationSettings；仅为兼容既有设置文档与调用方保留。
- */
 /** 视频分辨率档位：只有两档，管道按显式值提交，不做跨供应商换算。 */
 export type VideoResolution = '720p' | '1080p'
 
@@ -368,6 +366,11 @@ export const VIDEO_RESOLUTIONS: ReadonlyArray<VideoResolution> = ['720p', '1080p
 /** 视频分辨率创作默认：用户可见的显式 720p，不是管道里的隐式兜底。 */
 export const DEFAULT_VIDEO_RESOLUTION: VideoResolution = '720p'
 
+/**
+ * 创作设置（持久化形状）。
+ *
+ * 仍是应用层与用例的设置输入形状；对外名称见 {@link CreationSettings}。
+ */
 export interface DramaSettings {
   appearance: DramaAppearance
   workspaceDir: string

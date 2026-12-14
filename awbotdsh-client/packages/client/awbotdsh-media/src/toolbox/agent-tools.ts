@@ -1,6 +1,6 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ParameterPropertySpec, ToolDefinition } from '@deepseek-ai/dsh-tools'
-import type { DramaService } from '../service.js'
+import type { CreationService } from '../service.js'
 import type { ToolField } from './fields.js'
 import { EXECUTORS } from './registry.js'
 import { toToolResult } from './result.js'
@@ -126,6 +126,7 @@ function creationToolsAlias(): ToolDefinition {
       tool: { type: 'string', description: 'describe 时可直接给已注册工具名，例如 drama_story / creation_project' },
     },
     output,
+    // oxlint-disable-next-line typescript/require-await -- ToolDefinition.execute 契约返回 Promise，同步实现由 async 包装
     async execute(rawArgs: unknown): Promise<string> {
       const args = recordOf(rawArgs)
       const action = asText(args.action).trim() || 'list'
@@ -176,7 +177,7 @@ function creationToolsAlias(): ToolDefinition {
 }
 
 /** Native Agent tools: one per toolbox executor, sharing the page's DSH implementation. */
-export function toolboxTools(service: DramaService): ToolDefinition[] {
+export function toolboxTools(service: CreationService): ToolDefinition[] {
   return [...TOOLS.flatMap((spec) => {
     const executor = EXECUTORS[spec.kind]
     if (executor === undefined) return []
@@ -200,7 +201,7 @@ export function toolboxTools(service: DramaService): ToolDefinition[] {
             continue
           }
           const paths = (Array.isArray(value) ? value : [value]).map(item => asText(item).trim()).filter(Boolean)
-          const uploaded: Awaited<ReturnType<DramaService['toolboxImport']>>[] = []
+          const uploaded: Awaited<ReturnType<CreationService['toolboxImport']>>[] = []
           for (const path of paths) uploaded.push(await service.toolboxImport(projectId, path))
           if (field.multiple) input[field.key] = uploaded
           else if (uploaded[0] !== undefined) input[field.key] = uploaded[0]

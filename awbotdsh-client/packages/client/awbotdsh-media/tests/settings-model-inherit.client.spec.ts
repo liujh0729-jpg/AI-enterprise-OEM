@@ -55,7 +55,7 @@ interface PanelRuntime {
   state: PanelState
   api: (path: string, body?: unknown) => Promise<unknown>
   render(): void
-  refresh(): void
+  refresh(): Promise<unknown>
 }
 
 interface PanelWindow {
@@ -81,7 +81,7 @@ function boot(modelDefaults: Partial<Record<string, ModelDefault>> = {}, setting
     addEventListener() {},
     parent: { postMessage() {} },
     location: window.location,
-  } as unknown as PanelWindow
+  }
   const sandbox = {
     window: runtimeWindow,
     document,

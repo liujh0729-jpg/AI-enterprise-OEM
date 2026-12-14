@@ -160,7 +160,7 @@ export function hasAttachmentParts(node: BodyPartLike | null | undefined): boole
 function headerOf(parsed: ParsedMessage, key: string): string {
   const headers: unknown = parsed.headers
   if (headers instanceof Map) {
-    const value = headers.get(key)
+    const value = (headers as Map<unknown, unknown>).get(key)
     return typeof value === 'string' ? value : ''
   }
   if (headers && typeof headers === 'object') {

@@ -38,12 +38,12 @@ export const CORPUS_DATASET_SPECS: readonly CorpusDatasetSpec[] = [
 ]
 
 export function corpusDatasetOf(scope: CorpusScope): CorpusDatasetSpec | undefined {
-  return CORPUS_DATASET_SPECS.find((item) => item.key === CORPUS_DATASETS[scope])
+  return CORPUS_DATASET_SPECS.find(item => item.key === CORPUS_DATASETS[scope])
 }
 
 /** 该数据集是否允许上传共享网络（local-only 一律拒绝）。 */
 export function corpusCanContribute(key: string): boolean {
-  const spec = CORPUS_DATASET_SPECS.find((item) => item.key === key)
+  const spec = CORPUS_DATASET_SPECS.find(item => item.key === key)
   return spec !== undefined && spec.sharing !== 'local-only'
 }
 

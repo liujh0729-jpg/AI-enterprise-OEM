@@ -72,7 +72,7 @@ export async function runTask<T> (ctx: Context, spec: TaskSpec<T>): Promise<Task
           let cancelled = false
           let cancelReason = ''
           const done = spec.run(job).then(
-            (result) => spec.settle(result, undefined),
+            result => spec.settle(result, undefined),
             (error: unknown) => spec.settle(undefined, error),
           )
           return {

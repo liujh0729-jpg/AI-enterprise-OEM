@@ -169,7 +169,6 @@ import type {
   AcqLead,
   AcqLeadContact,
   AcqContactField,
-  AcqContactVisibility,
   AcqEvidenceSource,
   AcqOutreach,
   AcqProfile,
@@ -228,6 +227,18 @@ export interface PlatformSyncInfo {
 interface PlatformModelBridge {
   sync(force?: boolean): Promise<PlatformSyncInfo>
   status(): PlatformSyncInfo
+}
+
+/** 竞品对比表的一行：我方或竞品首页的抓取摘要。 */
+interface SeoCompetitorPage {
+  domain: string
+  url: string
+  title: string
+  wordCount: number
+  h1: number
+  hasJsonLd: boolean
+  internalLinks: number
+  images: number
 }
 
 const EMPTY_PLATFORM_SYNC: PlatformSyncInfo = {
@@ -1372,7 +1383,7 @@ export class MarketingService {
   }
 
   /** 运行评估：对齐平台 mktEvalSchema；无模型时给出规则式评估，不伪造分数来源。 */
-  async runEval(runId: number): Promise<MktEval> {
+  runEval(runId: number): MktEval {
     const db = this.store.snapshot()
     const run = db.skillRuns.find(item => item.id === runId)
     if (!run) throw new Error('运行记录不存在')
@@ -1401,7 +1412,7 @@ export class MarketingService {
       categories: db.navCategories
         .slice()
         .sort((left, right) => left.sortOrder - right.sortOrder || left.id - right.id)
-        .map(category => {
+        .map((category) => {
           const childIds = db.navCategories.filter(item => item.parentId === category.id).map(item => item.id)
           const ids = new Set([category.id, ...childIds])
           return { ...category, itemCount: db.navItems.filter(item => ids.has(item.categoryId)).length }
@@ -2464,7 +2475,11 @@ export class MarketingService {
         const row = item as Record<string, unknown>
         const staffUserId = asText(row.staffUserId).trim()
         if (!staffUserId) return []
-        return [{ staffUserId, weight: Math.max(1, Math.floor(Number(row.weight) || 1)), dailyLimit: Math.max(0, Math.floor(Number(row.dailyLimit) || 0)) }]
+        return [{
+          staffUserId,
+          weight: Math.max(1, Math.floor(Number(row.weight) || 1)),
+          dailyLimit: Math.max(0, Math.floor(Number(row.dailyLimit) || 0)),
+        }]
       })
       if (id) {
         const row = db.scrmCodes.find(item => item.id === id)
@@ -2697,7 +2712,10 @@ export class MarketingService {
     return {
       leads: leads.map(lead => ({ ...lead, evidence: undefined, contacts: undefined, outreach: undefined })),
       outreach: db.acqOutreach,
-      profiles: db.acqProfiles.map(profile => ({ ...profile, events: db.acqProfileEvents.filter(event => event.profileId === profile.id) })),
+      profiles: db.acqProfiles.map(profile => ({
+        ...profile,
+        events: db.acqProfileEvents.filter(event => event.profileId === profile.id),
+      })),
       playbooks: db.acqPlaybooks,
       followUps: db.acqFollowUps,
       qcReviews: db.acqQcReviews,
@@ -2730,12 +2748,15 @@ export class MarketingService {
       { stage: 'QUALIFIED', label: '已合格', count: count('QUALIFIED') + count('CONVERTED') },
       { stage: 'CONVERTED', label: '已转化', count: count('CONVERTED') },
     ]
-    const funnel = stages.map((item, index) => ({
-      ...item,
-      rate: index === 0 ? 1 : (stages[index - 1]!.count ? Math.round(item.count / stages[index - 1]!.count * 1000) / 1000 : 0),
-    }))
+    const funnel = stages.map((item, index) => {
+      const previous = index === 0 ? undefined : stages[index - 1]
+      return {
+        ...item,
+        rate: !previous ? 1 : previous.count ? Math.round(item.count / previous.count * 1000) / 1000 : 0,
+      }
+    })
     const channelKeys = [...new Set(db.acqOutreach.map(row => row.channel))]
-    const channels = channelKeys.map(key => {
+    const channels = channelKeys.map((key) => {
       const rows = db.acqOutreach.filter(row => row.channel === key)
       const leadIds = new Set(rows.map(row => row.leadId))
       const leadRows = db.acqLeads.filter(lead => leadIds.has(lead.id))
@@ -2774,7 +2795,15 @@ export class MarketingService {
       risk: '',
       outreach: db.acqOutreach
         .filter(item => item.leadId === id)
-        .map(item => ({ id: item.id, channel: item.channel, action: item.action, status: item.status, receiptStatus: item.receiptStatus, sentAt: item.sentAt, finalText: item.finalText })),
+        .map(item => ({
+          id: item.id,
+          channel: item.channel,
+          action: item.action,
+          status: item.status,
+          receiptStatus: item.receiptStatus,
+          sentAt: item.sentAt,
+          finalText: item.finalText,
+        })),
     }
   }
 
@@ -2832,7 +2861,7 @@ export class MarketingService {
             const field = asText(contact.field)
             const value = asText(contact.value).trim().slice(0, 200)
             if (!value || !['email', 'wechat', 'phone', 'homepage'].includes(field)) return []
-            return [{ field: field as AcqContactField, value, visibility: (asText(contact.visibility) === 'BIO_PUBLIC' ? 'BIO_PUBLIC' : 'PROFILE_PUBLIC') as AcqContactVisibility }]
+            return [{ field: field as AcqContactField, value, visibility: (asText(contact.visibility) === 'BIO_PUBLIC' ? 'BIO_PUBLIC' : 'PROFILE_PUBLIC') }]
           }),
           capturedAt: now,
         })
@@ -2953,7 +2982,13 @@ export class MarketingService {
           const row = item as Record<string, unknown>
           const topic = asText(row.topic).slice(0, 60)
           if (!topic) return []
-          return [{ topic, acknowledge: asText(row.acknowledge).slice(0, 300), conclusion: asText(row.conclusion).slice(0, 300), evidence: asText(row.evidence).slice(0, 300), nextStep: asText(row.nextStep).slice(0, 300) }]
+          return [{
+            topic,
+            acknowledge: asText(row.acknowledge).slice(0, 300),
+            conclusion: asText(row.conclusion).slice(0, 300),
+            evidence: asText(row.evidence).slice(0, 300),
+            nextStep: asText(row.nextStep).slice(0, 300),
+          }]
         }),
         status,
       }
@@ -2989,7 +3024,8 @@ export class MarketingService {
       if (!lead) throw new Error('线索不存在')
       const now = nowIso()
       const row: AcqProfile = {
-        id: this.store.nextId(db, 'acqProfiles'), crmLeadId: 0, channelPeerKey: lead.platform + ':' + (lead.platformUserId || lead.id),
+        id: this.store.nextId(db, 'acqProfiles'), crmLeadId: 0,
+        channelPeerKey: `${lead.platform}:${String(lead.platformUserId || lead.id)}`,
         displayName: asText(body.displayName).slice(0, 120) || lead.nickname,
         businessStatus: 'NEW', purpose: asText(body.purpose).slice(0, 200), source: lead.platform,
         budget: '', timeline: '', decisionRole: asText(body.decisionRole).slice(0, 40),
@@ -3079,12 +3115,22 @@ export class MarketingService {
         dimensions: (Array.isArray(row.dimensions) ? row.dimensions : []).slice(0, 10).flatMap((item) => {
           if (!item || typeof item !== 'object') return []
           const dim = item as Record<string, unknown>
-          return [{ key: asText(dim.key).slice(0, 40), name: asText(dim.name).slice(0, 40), score: Math.max(0, Math.min(20, Math.floor(Number(dim.score) || 0))), note: asText(dim.note).slice(0, 300) }]
+          return [{
+            key: asText(dim.key).slice(0, 40),
+            name: asText(dim.name).slice(0, 40),
+            score: Math.max(0, Math.min(20, Math.floor(Number(dim.score) || 0))),
+            note: asText(dim.note).slice(0, 300),
+          }]
         }),
         issues: (Array.isArray(row.issues) ? row.issues : []).slice(0, 20).flatMap((item) => {
           if (!item || typeof item !== 'object') return []
           const issue = item as Record<string, unknown>
-          return [{ dimension: asText(issue.dimension).slice(0, 40), quote: asText(issue.quote).slice(0, 300), problem: asText(issue.problem).slice(0, 300), rewrite: asText(issue.rewrite).slice(0, 300) }]
+          return [{
+            dimension: asText(issue.dimension).slice(0, 40),
+            quote: asText(issue.quote).slice(0, 300),
+            problem: asText(issue.problem).slice(0, 300),
+            rewrite: asText(issue.rewrite).slice(0, 300),
+          }]
         }),
         suggestions: asStringList(row.suggestions), mode: 'llm', createdAt: nowIso(),
       }
@@ -3149,7 +3195,13 @@ export class MarketingService {
     }
   }
 
-  private seoOverview(project: SeoProject, keywords: SeoKeyword[], trackers: SeoRankTracker[], audits: SeoAudit[], lastAudit: SeoAudit | null): unknown {
+  private seoOverview(
+    project: SeoProject,
+    keywords: SeoKeyword[],
+    trackers: SeoRankTracker[],
+    audits: SeoAudit[],
+    lastAudit: SeoAudit | null,
+  ): unknown {
     const setup = [
       { key: 'project', label: '创建项目', done: true },
       { key: 'provider', label: '配置 DataForSEO Key', done: false },
@@ -3377,7 +3429,8 @@ export class MarketingService {
       if (!rows.length) throw new Error('还没有关键词可聚类')
       db.seoClusters = db.seoClusters.filter(item => item.projectId !== projectId)
       for (const row of rows) row.clusterId = null
-      const clusters: SeoKeywordCluster[] = clusterKeywords(rows.map(row => ({ keyword: row.keyword, intent: row.intent }))).map(group => {
+      const clusterSource = rows.map(row => ({ keyword: row.keyword, intent: row.intent }))
+      const clusters: SeoKeywordCluster[] = clusterKeywords(clusterSource).map((group) => {
         const created: SeoKeywordCluster = {
           id: this.store.nextId(db, 'seoClusters'), projectId, name: group.name, intent: group.intent,
           mappedPageUrl: '', keywordCount: group.keywords.length,
@@ -3518,7 +3571,7 @@ export class MarketingService {
   }
 
   /** 外链概览：需要 DataForSEO（付费）；无 Key 时返回不可用而不是 0。 */
-  async seoBacklinks(projectId: number): Promise<unknown> {
+  seoBacklinks(projectId: number): unknown {
     const project = this.store.snapshot().seoProjects.find(item => item.id === projectId)
     if (!project) throw new Error('SEO 项目不存在')
     return { available: false, totalBacklinks: 0, referringDomains: 0, followLinks: 0, nofollowLinks: 0, anchors: [], queriedAt: null, note: '外链数据需要 DataForSEO 凭据；配置后再查询。' }
@@ -3530,11 +3583,20 @@ export class MarketingService {
     const project = this.store.snapshot().seoProjects.find(item => item.id === projectId)
     if (!project) throw new Error('SEO 项目不存在')
     const domains = [project.domain, ...project.competitors].slice(0, 6)
-    const pages: Array<{ domain: string; url: string; title: string; wordCount: number; h1: number; hasJsonLd: boolean; internalLinks: number; images: number }> = []
+    const pages: SeoCompetitorPage[] = []
     for (const domain of domains) {
       const url = `https://${domain.replace(/^https?:\/\//, '')}/`
       const { page } = await this.fetchSeoPage(url)
-      pages.push({ domain, url, title: page.title, wordCount: page.wordCount, h1: page.h1.length, hasJsonLd: page.hasJsonLd, internalLinks: page.internalLinks, images: page.imageCount })
+      pages.push({
+        domain,
+        url,
+        title: page.title,
+        wordCount: page.wordCount,
+        h1: page.h1.length,
+        hasJsonLd: page.hasJsonLd,
+        internalLinks: page.internalLinks,
+        images: page.imageCount,
+      })
     }
     const mine = pages[0] ?? { domain: project.domain, url: '', title: '', wordCount: 0, h1: 0, hasJsonLd: false, internalLinks: 0, images: 0 }
     const theirs = pages.slice(1)
@@ -3548,7 +3610,18 @@ export class MarketingService {
         signal: AbortSignal.timeout(90_000),
       }, selectionOf(body.model)).catch(() => '')
       : '还没有竞品域名：先到项目设置里填竞品。'
-    return { available: true, domain: project.domain, organicKeywords: 0, organicTraffic: 0, backlinks: 0, referringDomains: 0, rankedKeywords: [], overlap: [], pages, aiAnalysis }
+    return {
+      available: true,
+      domain: project.domain,
+      organicKeywords: 0,
+      organicTraffic: 0,
+      backlinks: 0,
+      referringDomains: 0,
+      rankedKeywords: [],
+      overlap: [],
+      pages,
+      aiAnalysis,
+    }
   }
 
   /** 外链机会库：手动登记 + AI 外联角度。 */

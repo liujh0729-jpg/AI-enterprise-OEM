@@ -260,7 +260,7 @@ export async function apply(ctx: Context): Promise<void> {
     credentials: {
       get: async name => (await ctx.credentials.resolve(credentialRef(name)))?.value ?? null,
       set: async (name, value) => { await ctx.credentials.set(credentialRef(name), value) },
-      remove: async name => { await ctx.credentials.unset(credentialRef(name)) },
+      remove: async (name) => { await ctx.credentials.unset(credentialRef(name)) },
       exists: async name => (await ctx.credentials.describe(credentialRef(name))).configured,
     },
     llm: () => ctx.llm as never,
@@ -278,7 +278,7 @@ export async function apply(ctx: Context): Promise<void> {
     identity: () => bigdata?.identityNode() ?? null,
     baseUrl: () => `${ctx.webServer.protocol}//${ctx.webServer.host}:${ctx.webServer.port ?? ''}`,
   })
-  ctx.effect(() => () => meeting.dispose())
+  ctx.effect(() => () =>{  meeting.dispose() })
   registerRoutes(ctx, service, intel, corpus, prospect, analyses, daily, mail, meeting)
   registerAppCenterRoutes(ctx)
 
@@ -305,7 +305,7 @@ export async function apply(ctx: Context): Promise<void> {
   void tasks.start().then(() => tasks.reconcile()).catch((error: unknown) => {
     ctx.logger.warn(`任务桥启动失败：${error instanceof Error ? error.message : String(error)}`)
   })
-  ctx.effect(() => () => tasks.dispose())
+  ctx.effect(() => () =>{  tasks.dispose() })
 
   // P2P 公共服务：与大数据同一张 DHT 网；大数据未启动时降级为「尚未启动」，不另建身份。
   const p2p = createP2PService({

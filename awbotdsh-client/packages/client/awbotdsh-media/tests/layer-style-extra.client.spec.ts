@@ -356,7 +356,7 @@ describe('applyExtraLayerStyles', () => {
 
   it('neither mutates the style nor the content canvas', () => {
     const style = extraStyle({ bevel: bevelStyle({ size: 999 }), satin: satinStyle({ distance: -20 }) })
-    const snapshot = JSON.parse(JSON.stringify(style))
+    const snapshot = JSON.parse(JSON.stringify(style)) as typeof style
     const content = fakeCanvas(64, 32)
     applyExtraLayerStyles(fakeContext(), content, style, WIDTH, HEIGHT)
     expect(JSON.parse(JSON.stringify(style))).toEqual(snapshot)

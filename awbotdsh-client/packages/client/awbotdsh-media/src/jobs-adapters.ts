@@ -49,7 +49,7 @@ export class JobProjects {
     const events = jobs.events
     if (events === undefined) return
     try {
-      this.unwatch = events.subscribe({ owners: 'all' }, event => {
+      this.unwatch = events.subscribe({ owners: 'all' }, (event) => {
         if (event.type === 'removed') this.projects.delete(String(event.job.id))
       })
     } catch (error) {

@@ -10,7 +10,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
-import { DramaService } from '../src/service.js'
+import { CreationService } from '../src/service.js'
 import { defaultSettings } from '../src/settings.js'
 import { createProject, loadProject, projectDir } from '../src/store.js'
 import { registerRoutes } from '../src/routes.js'
@@ -29,8 +29,8 @@ afterEach(async () => {
   await rm(sourceDir, { recursive: true, force: true })
 })
 
-function service(): DramaService {
-  const instance = Object.create(DramaService.prototype) as DramaService
+function service(): CreationService {
+  const instance = Object.create(CreationService.prototype) as CreationService
   ;(instance as unknown as { settings: DramaSettings }).settings = { ...defaultSettings(), workspaceDir }
   return instance
 }
@@ -198,7 +198,7 @@ describe('白模路由', () => {
         return () => {}
       },
     } as never)
-    const fake = Object.create(DramaService.prototype) as DramaService
+    const fake = Object.create(CreationService.prototype) as CreationService
     const asset = { id: 'w1', name: '镜头 A', file: 'white-model/a.mp4', createdAt: '2026-01-01T00:00:00.000Z' }
     const list = vi.fn(async () => ({ projectId: 'p1', whiteModels: [] }))
     const importModel = vi.fn(async () => ({ asset, duplicated: false }))

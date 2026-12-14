@@ -70,11 +70,11 @@ export function concentrationIndices(input: readonly number[], options: Concentr
 
   const sorted = [...values].sort((a, b) => a - b)
   const descending = [...sorted].reverse()
-  const shares = values.map((value) => value / total)
+  const shares = values.map(value => value / total)
   const hhi = shares.reduce((sum, share) => sum + share * share, 0)
   const giniNumerator = sorted.reduce((sum, value, index) => sum + (2 * (index + 1) - count - 1) * value, 0)
   const gini = giniNumerator / (count * total)
-  const positive = values.filter((value) => value > 0)
+  const positive = values.filter(value => value > 0)
   const theil = positive.reduce((sum, value) => {
     const share = value / total
     return sum + share * Math.log(1 / share)
@@ -117,7 +117,7 @@ function mulberry32(seed: number): () => number {
 export function bootstrapConcentration(input: readonly number[], samples = 500, seed = 42): BootstrapConcentrationResult {
   const values = normalizeValues(input)
   const sampleCount = Math.max(1, Math.floor(samples))
-  if (values.length === 0 || values.every((value) => value === 0)) return { hhi: [0, 0], gini: [0, 0] }
+  if (values.length === 0 || values.every(value => value === 0)) return { hhi: [0, 0], gini: [0, 0] }
 
   const random = mulberry32(seed)
   const hhiSamples: number[] = []

@@ -21,6 +21,8 @@ const INVITE_TTL_MS = 24 * 60 * 60 * 1000
 const SIGNAL_TTL_MS = 60_000
 /** 单条信令上限；SDP 远小于此值。 */
 export const SIGNAL_MAX_BYTES = 48 * 1024
+/** 允许的信令类型：路由把请求体直接断言成联合类型，这里按运行时取值复核。 */
+const SIGNAL_KINDS: ReadonlySet<string> = new Set(['offer', 'answer', 'ice', 'leave'])
 /** 信令队列上限，超出丢弃最旧。 */
 const SIGNAL_QUEUE_MAX = 500
 /** 无活动会议自动回收（12 小时）。 */
@@ -172,7 +174,9 @@ function codeHash(code: string): string {
 function generateCode(): string {
   const bytes = randomBytes(CODE_LENGTH)
   let raw = ''
-  for (let index = 0; index < CODE_LENGTH; index += 1) raw += CODE_ALPHABET[bytes[index]! % CODE_ALPHABET.length]
+  for (let index = 0; index < CODE_LENGTH; index += 1) {
+    raw += CODE_ALPHABET.charAt((bytes[index] ?? 0) % CODE_ALPHABET.length)
+  }
   return `${raw.slice(0, 5)}-${raw.slice(5)}`
 }
 
@@ -228,7 +232,8 @@ export class MeetingService {
   private readonly now: () => number
 
   constructor (private readonly deps: MeetingDeps) {
-    this.now = deps.now ?? Date.now
+    // 每次调用回到 `deps` 上取：不把依赖上的方法当成游离函数保存。
+    this.now = () => this.deps.now?.() ?? Date.now()
   }
 
   dispose (): void {
@@ -462,7 +467,7 @@ export class MeetingService {
     const participant = meeting ? this.participantByToken(meeting, token) : null
     if (!meeting || !participant) throw new MeetingError('meeting.unauthorized', '会话已失效，请重新入会', 401)
     const kind = input.kind
-    if (kind !== 'offer' && kind !== 'answer' && kind !== 'ice' && kind !== 'leave') {
+    if (!SIGNAL_KINDS.has(kind)) {
       throw new MeetingError('meeting.signal-invalid', '不支持的信令类型', 400)
     }
     const target = meeting.participants.get(textOf(input.toPeerId, 64))

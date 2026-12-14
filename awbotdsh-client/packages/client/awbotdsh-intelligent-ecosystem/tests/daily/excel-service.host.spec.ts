@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import type { LlmRunner } from '../../src/llm.ts'
 import { ExcelService, buildInstructionPrompt, parseExcelOperations, translateFormula } from '../../src/daily/excel-service.ts'
 import type { ExcelSheet } from '../../src/daily/excel-types.ts'
@@ -14,6 +14,8 @@ let llm: LlmRunner
 let replies: string[]
 let cursor = 0
 let source: Uint8Array = new Uint8Array()
+/** complete 的 mock 句柄：直接引用它，避免在断言里取未绑定的 LlmRunner 方法。 */
+let completeMock: Mock<LlmRunner['complete']>
 
 const encoder = new TextEncoder()
 
@@ -41,15 +43,16 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'daily-excel-'))
   replies = []
   cursor = 0
+  completeMock = vi.fn<LlmRunner['complete']>(async () => {
+    const reply = replies[cursor] ?? replies[replies.length - 1] ?? ''
+    cursor += 1
+    return reply
+  })
   llm = {
     catalog: async () => ({ providers: [], defaultSelection: null }),
     selection: () => ({ provider: 'p', model: 'm' }),
-    complete: vi.fn(async () => {
-      const reply = replies[cursor] ?? replies[replies.length - 1] ?? ''
-      cursor += 1
-      return reply
-    }),
-    json: vi.fn(async () => JSON.parse('{}')),
+    complete: completeMock,
+    json: vi.fn(async () => JSON.parse('{}') as unknown),
   }
   service = new ExcelService({ llm }, join(dir, 'excel-projects.json'))
   await service.init()
@@ -131,7 +134,7 @@ describe('excel service AI operations', () => {
     expect(result.changed).toBe(6)
     expect(result.summary.join('\n')).toContain('订单：6 个单元格变更')
 
-    const prompt = vi.mocked(llm.complete).mock.calls.at(-1)?.[0]
+    const prompt = completeMock.mock.calls.at(-1)?.[0]
     expect(prompt?.system).toContain('VLOOKUP')
     expect(prompt?.system).toContain('SUMIF')
     expect(prompt?.user).toContain('工作表「订单」')

@@ -82,7 +82,7 @@ export function openSendToPhoneDialog(t: TranslateLink): void {
   overlay.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgb(0 0 0 / 32%);display:flex;align-items:center;justify-content:center;padding:24px;'
   const card = document.createElement('div')
   card.style.cssText = 'width:min(520px,100%);border-radius:12px;background:var(--dsw-alias-bg-layer-1,#fff);color:inherit;box-shadow:0 18px 50px rgb(0 0 0 / 24%);padding:18px;display:flex;flex-direction:column;gap:12px;font:14px/1.5 system-ui,sans-serif;'
-  card.addEventListener('click', event => { event.stopPropagation() })
+  card.addEventListener('click', (event) => { event.stopPropagation() })
   overlay.addEventListener('click', () => { overlay.remove() })
 
   const title = document.createElement('strong')

@@ -377,7 +377,10 @@ const scrmState = {
   contacts: [{ id: 1, externalUserId: 'wx-ext-1', name: '企微客户', avatar: '', gender: '', region: '杭州', remark: '', description: '', status: 'ACTIVE', sourceCodeId: 0, sourceCodeName: '', addedAt: '2026-12-06T00:00:00.000Z', lostAt: '', lostReason: '', lastInteractionAt: '', staff: [], tags: [], chatCount: 0, fields: [] }],
   tags: [{ id: 1, name: '高意向', groupName: '意向', source: 'MANUAL' }],
   codes: [], welcomes: [], mass: [], sops: [], sensitiveWords: [], materials: [],
-  stats: { contacts: 1, todayAdded: 1, lost: 0, chats: 0, chatMembers: 0, todayMassSent: 0, todayMassDelivered: 0, activeStaff: 0, daily: [] },
+  stats: {
+    contacts: 1, todayAdded: 1, lost: 0, chats: 0, chatMembers: 0,
+    todayMassSent: 0, todayMassDelivered: 0, activeStaff: 0, daily: [],
+  },
   meta: { contactStatuses: [{ value: 'ACTIVE', label: '正常' }, { value: 'LOST', label: '已流失' }], staffStrategies: [], massTypes: [], massStatuses: [], sopTriggers: [], sopActions: [], sensitiveActions: [], sensitiveDirections: [], materialTypes: [] },
 }
 

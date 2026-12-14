@@ -22,7 +22,10 @@ type Handler = WebRoute['handler']
 type Peer = Parameters<Handler>[2]
 
 interface PluginManagerLike {
-  installBundle(spec: string, options?: { expected?: { name: string; version: string }; expectedSha256?: string; enabled?: boolean }): Promise<{ application?: string; bundle?: string; version?: string; error?: unknown }>
+  installBundle(
+    spec: string,
+    options?: { expected?: { name: string; version: string }; expectedSha256?: string; enabled?: boolean },
+  ): Promise<{ application?: string; bundle?: string; version?: string; error?: unknown }>
   removeBundle(name: string): Promise<{ application?: string; error?: unknown }>
 }
 

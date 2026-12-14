@@ -429,7 +429,8 @@ function layoutMindmap(sheet: MindMapSheet, theme: RenderTheme, nodes: LayoutNod
   const leftTrees = trees.filter(item => item.side === 'left')
   const rootCenterY = 0
   root.y = rootCenterY - root.h / 2
-  const block = (list: typeof trees): number => list.reduce((sum, item) => sum + item.tree.height, 0) + Math.max(0, list.length - 1) * SIBLING_GAP
+  const block = (list: typeof trees): number =>
+    list.reduce((sum, item) => sum + item.tree.height, 0) + Math.max(0, list.length - 1) * SIBLING_GAP
   const place = (list: typeof trees, side: 'left' | 'right'): void => {
     let cursor = rootCenterY - block(list) / 2
     for (const item of list) {
@@ -528,7 +529,13 @@ function layoutTimeline(sheet: MindMapSheet, theme: RenderTheme, nodes: LayoutNo
   }
 }
 
-function layoutFishbone(sheet: MindMapSheet, theme: RenderTheme, nodes: LayoutNode[], edges: LayoutEdge[], decorations: LayoutDecoration[]): void {
+function layoutFishbone (
+  sheet: MindMapSheet,
+  theme: RenderTheme,
+  nodes: LayoutNode[],
+  edges: LayoutEdge[],
+  decorations: LayoutDecoration[],
+): void {
   const root = makeNode(sheet.root, 0, 'root', theme.rootFill, theme)
   root.x = 0
   root.y = 0
@@ -590,7 +597,11 @@ function layoutCallouts(sheet: MindMapSheet, theme: RenderTheme, nodes: LayoutNo
   walk(sheet.root)
 }
 
-function bounds(nodes: LayoutNode[], decorations: LayoutDecoration[], edges: LayoutEdge[]): { minX: number; minY: number; maxX: number; maxY: number } {
+function bounds (
+  nodes: LayoutNode[],
+  decorations: LayoutDecoration[],
+  edges: LayoutEdge[],
+): { minX: number; minY: number; maxX: number; maxY: number } {
   let minX = Infinity
   let minY = Infinity
   let maxX = -Infinity

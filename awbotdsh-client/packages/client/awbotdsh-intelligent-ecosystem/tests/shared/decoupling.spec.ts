@@ -53,7 +53,7 @@ async function sourceFiles (dir: string): Promise<string[]> {
 function importSpecifiers (source: string): string[] {
   const specifiers: string[] = []
   const pattern = /(?:from\s+|import\s*\(\s*|import\s+|require\s*\(\s*)['"]([^'"]+)['"]/g
-  for (const match of source.matchAll(pattern)) specifiers.push(match[1])
+  for (const match of source.matchAll(pattern)) specifiers.push(match[1]!)
   return specifiers
 }
 
@@ -64,7 +64,7 @@ function resolveSpecifier (fromFile: string, specifier: string): string {
 
 function exportedNames (source: string): string[] {
   const pattern = /export\s+(?:declare\s+)?(?:async\s+)?(?:function|const|let|class|interface|type|enum)\s+([A-Za-z_$][\w$]*)/g
-  return [...source.matchAll(pattern)].map(match => match[1]).sort()
+  return [...source.matchAll(pattern)].map(match => match[1]!).sort()
 }
 
 describe('knowledge domain isolation', () => {

@@ -31,7 +31,10 @@ function freePort (): Promise<number> {
     server.listen(0, '127.0.0.1', () => {
       const address = server.address()
       const port = address && typeof address === 'object' ? address.port : 0
-      server.close(() => port ? resolve(port) : reject(new Error('无法分配自动化端口')))
+      server.close(() => {
+        if (port) resolve(port)
+        else reject(new Error('无法分配自动化端口'))
+      })
     })
   })
 }
@@ -73,7 +76,7 @@ export async function openWechatDevtools (input: {
   const timeout = input.timeoutMs ?? 180_000
   const outcome = await Promise.race([
     handle.done,
-    new Promise<{ exitCode: number | null }>((resolve) => setTimeout(() => resolve({ exitCode: null }), timeout)),
+    new Promise<{ exitCode: number | null }>(resolve => setTimeout(() =>{  resolve({ exitCode: null }) }, timeout)),
   ])
   if (outcome.exitCode === null) handle.kill()
   if (outcome.exitCode !== null && outcome.exitCode !== 0 && !/auto/i.test(output)) {
@@ -90,7 +93,7 @@ class WxAutomation {
   readonly events: Array<Record<string, unknown>> = []
 
   private constructor (private readonly ws: WebSocketLike) {
-    ws.addEventListener('message', (event) => this.onMessage(event.data))
+    ws.addEventListener('message', (event) =>{  this.onMessage(event.data) })
     ws.addEventListener('close', () => {
       for (const pending of this.pending.values()) {
         clearTimeout(pending.timer)
@@ -121,13 +124,13 @@ class WxAutomation {
         this.pending.delete(id)
         reject(new Error(`开发者工具没有响应 ${method}`))
       }, timeoutMs)
-      this.pending.set(id, { resolve: (value) => resolve(value as Record<string, unknown>), reject, timer })
+      this.pending.set(id, { resolve: (value) =>{  resolve(value as Record<string, unknown>) }, reject, timer })
       this.ws.send(JSON.stringify({ id, method, params }))
     })
   }
 
   listen (ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms))
+    return new Promise(resolve => setTimeout(resolve, ms))
   }
 
   close (): void {
@@ -156,7 +159,7 @@ class WxAutomation {
         const error = message.error
         pending.reject(new Error(typeof error === 'string' ? error : JSON.stringify(error)))
       } else {
-        pending.resolve((message.result as Record<string, unknown>) ?? {})
+        pending.resolve((message.result) ?? {})
       }
       return
     }

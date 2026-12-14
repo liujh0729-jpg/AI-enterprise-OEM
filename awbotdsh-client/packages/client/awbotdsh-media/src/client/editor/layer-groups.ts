@@ -101,7 +101,7 @@ export function descendantGroupIds(groups: GroupNode[], id: string): string[] {
  */
 export function visibleGroupRows(groups: GroupNode[]): GroupNode[] {
   const byId = indexById(groups)
-  return flattenGroups(groups).filter(group => {
+  return flattenGroups(groups).filter((group) => {
     const seen = new Set<string>()
     let parentId = group.parentId
     while (parentId !== null) {

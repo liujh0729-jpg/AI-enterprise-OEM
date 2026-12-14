@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import type { Mock } from 'vitest'
 import { imageEditExecutor } from '../src/toolbox/impl/image-edit.ts'
 import { imageSmartEraseExecutor } from '../src/toolbox/impl/smart-erase.ts'
 import type { ToolFile, ToolRun } from '../src/toolbox/run.ts'
@@ -20,7 +21,7 @@ const MASK_FIELD = {
 interface FakeRun {
   readonly run: ToolRun
   readonly image: ReturnType<typeof vi.fn>
-  readonly read: ReturnType<typeof vi.fn>
+  readonly read: Mock<(relative: string) => Promise<Buffer>>
   readonly progress: ReturnType<typeof vi.fn>
 }
 

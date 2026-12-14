@@ -19,7 +19,7 @@ async function source (relative: string): Promise<string> {
 }
 
 /** 只填被测路径需要的成员；其余成员由会话使用时才会被访问。 */
-function fakeRuntime (members: { status?: () => unknown, open?: () => Promise<unknown> }): WorldRuntime {
+function fakeRuntime (members: { status?: () => unknown; open?: () => Promise<unknown> }): WorldRuntime {
   return { init: async () => undefined, ...members } as unknown as WorldRuntime
 }
 

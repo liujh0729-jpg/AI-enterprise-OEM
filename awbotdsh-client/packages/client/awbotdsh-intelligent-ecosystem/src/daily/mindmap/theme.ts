@@ -109,7 +109,8 @@ const THEMES: Record<MindMapTheme, RenderTheme> = {
 }
 
 export function themeOf(value: string | undefined): RenderTheme {
-  return THEMES[(value as MindMapTheme)] ?? THEMES.dawn
+  const theme = value === undefined ? undefined : THEMES[(value as MindMapTheme)]
+  return theme ?? THEMES.dawn
 }
 
 export function paletteColor(theme: RenderTheme, index: number): string {

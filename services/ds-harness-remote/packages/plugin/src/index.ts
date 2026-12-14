@@ -339,11 +339,21 @@ async function activate(
     // `@deepseek-ai/dsh-client-connection` peer is never imported here: its `Peer` is
     // already reachable through that service, and a dynamic import would also publish
     // an unbounded `*` runtime edge in the package dependency policy.
-    const createOwnerPeer = createOwnerPeerFactory(
-      ctx,
-      undefined,
-      () => safeGetService(ctx, 'connection') as OwnerPeerServiceLike | undefined,
-    )
+    const connectionService = (): OwnerPeerServiceLike | undefined =>
+      safeGetService(ctx, 'connection') as OwnerPeerServiceLike | undefined
+    // A host-only composition has no Connection Host service to mint official
+    // owner Peers, so every owner Peer is a stand-in and remote interaction
+    // stays limited. Report that once per activation (the flag lives in this
+    // activation closure, so it never outlives the plugin) instead of per Peer.
+    let standInPeerWarningReported = false
+    const warnStandInOwnerPeer = (): void => {
+      if (standInPeerWarningReported) return
+      if (typeof connectionService()?.createPeer === 'function') return
+      standInPeerWarningReported = true
+      logger.warn('connection service not found: falling back to a stand-in owner Peer, remote interaction is limited')
+    }
+    const createOwnerPeer = createOwnerPeerFactory(ctx, undefined, connectionService)
+    warnStandInOwnerPeer()
     const hostConnectionPeer = createOwnerPeer()
     let fallbackPeer: OwnerPeerLike | undefined = hostConnectionPeer
     // The fallback Peer pairs with the Host connection service when that service
@@ -356,6 +366,7 @@ async function activate(
     const hostGateway = new TypertGatewaySwitch(nativeTypertGateway, () => fallbackPeer)
     localTypertGateway = hostGateway.local()
     localTypertGateway.createPeer = (options) => {
+      warnStandInOwnerPeer()
       const peer = createOwnerPeer(options)
       if (peer === undefined) return undefined
       return {

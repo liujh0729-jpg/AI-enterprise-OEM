@@ -231,7 +231,13 @@ function normalizeRelationship(raw: unknown, path: string, ids: Set<string>, see
   }
 }
 
-function normalizeSheet(raw: unknown, path: string, seen: Set<string>, ids: Set<string>, counters: { nodes: number; images: number }): MindMapSheet {
+function normalizeSheet (
+  raw: unknown,
+  path: string,
+  seen: Set<string>,
+  ids: Set<string>,
+  counters: { nodes: number; images: number },
+): MindMapSheet {
   if (!isRecord(raw)) throw new MindMapError('invalid_sheet', `${path} 必须是对象`, path)
   let id = typeof raw.id === 'string' && raw.id ? raw.id.trim().slice(0, 80) : randomUUID()
   if (seen.has(id)) id = randomUUID()
@@ -310,7 +316,7 @@ export function nodeCount(doc: MindMapDoc): number {
 
 export function nodeIndex(doc: MindMapDoc): Map<string, MindMapNode> {
   const index = new Map<string, MindMapNode>()
-  for (const sheet of doc.sheets) walkSheetNodes(sheet, node => { index.set(node.id, node) })
+  for (const sheet of doc.sheets) walkSheetNodes(sheet, (node) => { index.set(node.id, node) })
   return index
 }
 

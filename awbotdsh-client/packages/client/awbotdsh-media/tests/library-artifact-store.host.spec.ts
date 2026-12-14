@@ -49,9 +49,9 @@ function pngBytes(width = 4, height = 3): Uint8Array {
 function mp4Bytes(): Uint8Array {
   const bytes = new Uint8Array(32)
   bytes.set([0, 0, 0, 16], 0)
-  bytes.set([...'ftyp'].map(char => char.charCodeAt(0)), 4)
-  bytes.set([...'isom'].map(char => char.charCodeAt(0)), 8)
-  bytes.set([...'mdat'].map(char => char.charCodeAt(0)), 24)
+  bytes.set(new TextEncoder().encode('ftyp'), 4)
+  bytes.set(new TextEncoder().encode('isom'), 8)
+  bytes.set(new TextEncoder().encode('mdat'), 24)
   return bytes
 }
 
@@ -102,7 +102,8 @@ describe('artifact store probe', () => {
     expect(thrownBy(() => probeBytes(new Uint8Array([0, 0, 0, 0]))).code).toBe('VALIDATION_FAILED')
     const truncated = pngBytes().subarray(0, 20)
     expect(thrownBy(() => probeBytes(truncated)).code).toBe('VALIDATION_FAILED')
-    expect(thrownBy(() => assertKindMime('video', 'image/png')).code).toBe('VALIDATION_FAILED')
+    expect(thrownBy(() =>{  assertKindMime('video', 'image/png') }).code).toBe('VALIDATION_FAILED')
+    // oxlint-disable-next-line typescript/no-confusing-void-expression -- 断言校验函数放行时什么也不返回
     expect(assertKindMime('image', 'image/png')).toBeUndefined()
   })
 })

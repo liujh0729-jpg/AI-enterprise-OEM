@@ -196,7 +196,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   for (const server of dhtServers) await server.stop()
-  await new Promise<void>((resolve) => { origin.close(() =>{  resolve() }) })
+  await new Promise<void>((resolve) => { origin.close(() => { resolve() }) })
   await rm(root, { recursive: true, force: true })
 })
 

@@ -137,7 +137,7 @@ describe('AI 剪映自动化面板', () => {
     const dp = boot()
     seed(dp)
     // 未指定页签时按默认值落在创作表单（与 open-vectcut-ai 的默认一致）。
-    delete (dp.state.automation as Record<string, unknown>).tab
+    delete (dp.state.automation).tab
     dp.render()
     const body = html()
     for (const id of ['vcai-brief', 'vcai-media', 'vcai-aspect', 'vcai-style', 'vcai-duration', 'vcai-preview', 'vcai-open']) {

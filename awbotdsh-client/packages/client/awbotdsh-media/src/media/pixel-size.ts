@@ -146,7 +146,7 @@ export async function imagePixelSize(file: string): Promise<PixelSize | null> {
  * @returns 视频尺寸；任何失败情形为 null。
  */
 export function videoPixelSize(file: string, options: { timeoutMs?: number } = {}): Promise<PixelSize | null> {
-  return new Promise(resolve => {
+  return new Promise((resolve) => {
     let settled = false
     const finish = (value: PixelSize | null): void => {
       if (settled) return
@@ -171,12 +171,12 @@ export function videoPixelSize(file: string, options: { timeoutMs?: number } = {
       finish(null)
     }, options.timeoutMs ?? FFPROBE_TIMEOUT_MS)
     let output = ''
-    child.stdout?.on('data', chunk => { output += String(chunk) })
+    child.stdout?.on('data', (chunk) => { output += String(chunk) })
     child.on('error', () => {
       clearTimeout(timer)
       finish(null)
     })
-    child.on('close', code => {
+    child.on('close', (code) => {
       clearTimeout(timer)
       if (code !== 0) {
         finish(null)
@@ -240,24 +240,24 @@ export async function recordProjectPixelSizes(
     targets.push({ file, set })
   }
   for (const character of project.characters) {
-    add(character.portraitFile, character.width, character.height, size => {
+    add(character.portraitFile, character.width, character.height, (size) => {
       character.width = size.width
       character.height = size.height
     })
   }
   for (const scene of project.scenes) {
-    add(scene.imageFile, scene.width, scene.height, size => {
+    add(scene.imageFile, scene.width, scene.height, (size) => {
       scene.width = size.width
       scene.height = size.height
     })
   }
   for (const episode of project.episodes) {
     for (const beat of episode.beats) {
-      add(beat.frameFile, beat.frameWidth, beat.frameHeight, size => {
+      add(beat.frameFile, beat.frameWidth, beat.frameHeight, (size) => {
         beat.frameWidth = size.width
         beat.frameHeight = size.height
       })
-      add(beat.videoFile, beat.videoWidth, beat.videoHeight, size => {
+      add(beat.videoFile, beat.videoWidth, beat.videoHeight, (size) => {
         beat.videoWidth = size.width
         beat.videoHeight = size.height
       })

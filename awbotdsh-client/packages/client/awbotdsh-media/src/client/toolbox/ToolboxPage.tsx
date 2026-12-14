@@ -19,7 +19,7 @@ import {
   type ProjectOption,
 } from '../api/index.js'
 import { isRecord } from '../http.js'
-import type { DramaKey } from '../locales.js'
+import type { CreationKey } from '../locales.js'
 import {
   FOLLOW_MODEL_VALUE,
   TOOL_CATEGORIES,
@@ -45,7 +45,7 @@ import { TOOLS_WORKSPACE_ID } from './workspace.js'
 
 /** Props the native toolbox page receives from the plugin workbench. */
 export interface ToolboxPageProps {
-  t: (key: DramaKey) => string
+  t: (key: CreationKey) => string
   locale: string
   initialProjectId: string
   category?: 'video' | 'image'
@@ -105,7 +105,7 @@ function fieldOptions(catalog: ToolModelCatalog | null, kind: ToolField['modelKi
 }
 
 /** Localized description of what a tool takes as input. */
-function inputTag(fields: readonly ToolField[], t: (key: DramaKey) => string): string {
+function inputTag(fields: readonly ToolField[], t: (key: CreationKey) => string): string {
   const upload = fields.find(field => field.type === 'upload')
   if (upload === undefined) return t('toolbox.input.text')
   if (upload.accept === 'image') return t('toolbox.input.image')
@@ -116,13 +116,13 @@ function inputTag(fields: readonly ToolField[], t: (key: DramaKey) => string): s
 }
 
 /** Small tags on a tool card: input kind plus local environment requirements. */
-function itemTags(item: ToolSearchItem, t: (key: DramaKey) => string): string[] {
+function itemTags(item: ToolSearchItem, t: (key: CreationKey) => string): string[] {
   const tags = [item.input]
   for (const environment of item.environments) tags.push(t(`toolbox.env.${environment}`))
   return tags
 }
 
-function availabilityLabel(value: ToolAvailability, t: (key: DramaKey) => string): string {
+function availabilityLabel(value: ToolAvailability, t: (key: CreationKey) => string): string {
   if (value === 'missing-executor') return t('toolbox.availability.missing-executor')
   return t('toolbox.availability.missing-model')
 }
@@ -137,7 +137,7 @@ function ToolCard({ title, desc, tags, status, active, pick, onSelect, t }: {
   /** Key handed back to the stable `onSelect` callback: a tool kind or a menu entry id. */
   pick: string
   onSelect: (pick: string) => void
-  t: (key: DramaKey) => string
+  t: (key: CreationKey) => string
 }): ReactElement {
   return (
     <button
@@ -157,12 +157,12 @@ function ToolCard({ title, desc, tags, status, active, pick, onSelect, t }: {
   )
 }
 
-function TaskStatusLabel({ status, t }: { status: ToolTask['status']; t: (key: DramaKey) => string }): ReactElement {
-  const key: DramaKey = status === 'running' ? 'toolbox.running' : status === 'queued' ? 'toolbox.queued' : status === 'done' ? 'toolbox.done' : status === 'cancelled' ? 'toolbox.cancelled' : 'toolbox.failed'
+function TaskStatusLabel({ status, t }: { status: ToolTask['status']; t: (key: CreationKey) => string }): ReactElement {
+  const key: CreationKey = status === 'running' ? 'toolbox.running' : status === 'queued' ? 'toolbox.queued' : status === 'done' ? 'toolbox.done' : status === 'cancelled' ? 'toolbox.cancelled' : 'toolbox.failed'
   return <span className={`${styles.status} ${styles[`status_${status}`] ?? ''}`}>{t(key)}</span>
 }
 
-function ResultView({ task, t, projectId }: { task: ToolTask; t: (key: DramaKey) => string; projectId: string }): ReactElement | null {
+function ResultView({ task, t, projectId }: { task: ToolTask; t: (key: CreationKey) => string; projectId: string }): ReactElement | null {
   if (task.result === undefined) return null
   const result = task.result
   const media: string[] = []
@@ -300,9 +300,9 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
       : fieldOptions(models, modelField.modelKind).length
     return {
       kind: tool.kind,
-      title: t(tool.titleKey as DramaKey),
-      desc: t(tool.descKey as DramaKey),
-      keywords: t(`toolbox.kw.${tool.kind}` as DramaKey),
+      title: t(tool.titleKey as CreationKey),
+      desc: t(tool.descKey as CreationKey),
+      keywords: t(`toolbox.kw.${tool.kind}` as CreationKey),
       categories: facts.categories,
       environments: facts.environments,
       input: inputTag(tool.fields, t),
@@ -567,7 +567,7 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
                 aria-pressed={categoryFilter === entry.id}
                 onClick={() =>{  setCategoryFilter(entry.id) }}
               >
-                {t(entry.labelKey as DramaKey)}
+                {t(entry.labelKey as CreationKey)}
               </button>
             ))}
           </div>
@@ -634,9 +634,9 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
                 return (
                   <ToolCard
                     key={key}
-                    title={t(entry.titleKey as DramaKey)}
+                    title={t(entry.titleKey as CreationKey)}
                     desc={entry.type === 'group'
-                      ? (group === undefined ? '' : t(group.descKey as DramaKey))
+                      ? (group === undefined ? '' : t(group.descKey as CreationKey))
                       : (item?.desc ?? '')}
                     tags={item === undefined ? [] : itemTags(item, t)}
                     status={item?.availability ?? 'ready'}
@@ -662,8 +662,8 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
             <section className={styles.card}>
               <div className={styles.cardHead}>
                 <div>
-                  <h2>{t(active.titleKey as DramaKey)}</h2>
-                  <p>{t(active.descKey as DramaKey)}</p>
+                  <h2>{t(active.titleKey as CreationKey)}</h2>
+                  <p>{t(active.descKey as CreationKey)}</p>
                 </div>
                 {activeAvailability !== 'ready' && <span className={styles.badge}>{availabilityLabel(activeAvailability, t)}</span>}
               </div>
@@ -708,7 +708,7 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
 
               {activeGroup && groupMembers.length > 1 && (
                 <div className={styles.members}>
-                  <span>{t(activeGroup.typeLabelKey as DramaKey)}</span>
+                  <span>{t(activeGroup.typeLabelKey as CreationKey)}</span>
                   {groupMembers.map(member => (
                     <button
                       key={member.kind}
@@ -717,7 +717,7 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
                       aria-pressed={member.kind === active.kind}
                       onClick={() =>{  pickMember(member.kind) }}
                     >
-                      {t(member.titleKey as DramaKey)}
+                      {t(member.titleKey as CreationKey)}
                     </button>
                   ))}
                 </div>

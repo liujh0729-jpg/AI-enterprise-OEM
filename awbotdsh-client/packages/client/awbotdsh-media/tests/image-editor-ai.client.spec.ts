@@ -265,6 +265,7 @@ describe('image editor AI task events', () => {
 
   it('EventSource 构造失败时降级为轮询并保留失败原因', async () => {
     vi.useFakeTimers()
+    // oxlint-disable-next-line typescript/no-extraneous-class -- 桩类只需构造即抛错，没有其它成员
     vi.stubGlobal('EventSource', class {
       constructor() { throw new Error('blocked') }
     })

@@ -365,7 +365,7 @@ function findJpegExifStart(bytes: Uint8Array): number | undefined {
  * @param bytes - the encoded file; the buffer is not modified or retained.
  * @returns the decoded metadata, or `null` when there is no EXIF block.
  */
-export function readExif(bytes: Uint8Array): ExifInfo | null {
+export function readExif(bytes: Uint8Array | null | undefined): ExifInfo | null {
   // `instanceof` would reject byte arrays arriving from another realm, so the
   // shape check stays structural.
   if (bytes === null || bytes === undefined || bytes.byteLength < 8) return null

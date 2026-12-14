@@ -291,7 +291,7 @@ describe('Job Step 检查点与恢复', () => {
     const scopeC = journal.scope({ jobId: 'job_c', resumeFrom: 'job_b' })
     const gate = scopeC.begin('commit-artifact', key)
     expect(gate.skip).toBe(true)
-    expect(gate.skip === true ? gate.reason : '').toBe('failed')
+    expect(gate.skip ? gate.reason : '').toBe('failed')
     expect(journal.resumePlan('job_b').retryable).toHaveLength(0)
     expect(journal.resumePlan('job_b').blocked).toHaveLength(1)
   })
@@ -354,7 +354,7 @@ describe('Job 恢复接口', () => {
     const pending: Array<Promise<unknown>> = []
     const jobs: JobStarter = {
       start(spec) {
-        const id = `drama-resumed` as JobId
+        const id = 'drama-resumed' as JobId
         const hooks = spec.run({ id, append: () => undefined, updateProgress: () => undefined })
         pending.push(Promise.resolve(hooks.done))
         return id
@@ -394,7 +394,7 @@ describe('Job 成本汇总', () => {
     scope.succeed('commit-artifact', 'k1', { artifactIds: ['art_1'] })
     expect(journal.costSummary('job_cost')).toEqual({
       knowledge: 'unknown',
-      steps: [{ stepId: expect.stringMatching(/^step_/u), key: 'k1', knowledge: 'unknown' }],
+      steps: [{ stepId: expect.stringMatching(/^step_/u) as string, key: 'k1', knowledge: 'unknown' }],
     })
 
     scope.begin('commit-artifact', 'k2')

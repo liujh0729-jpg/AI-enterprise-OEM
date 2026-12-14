@@ -146,7 +146,7 @@ export class SyncLoop {
       this.deps.state.setLicense('joined_at', new Date(this.clock()).toISOString())
       this.deps.state.setLicense('revoked', '0')
     })
-    this.deps.license.setToken(registered.token, registered.expires_at, ['query', 'download', 'ingest', 'seed'])
+    void this.deps.license.setToken(registered.token, registered.expires_at, ['query', 'download', 'ingest', 'seed'])
   }
 
   private async dhtBootstrap(report: SyncReport): Promise<void> {
@@ -219,7 +219,7 @@ export class SyncLoop {
       revocation_seq: this.deps.license.revocationSeq(),
     }
     const response = this.deps.client.heartbeatLocal({ body: request, registryVersion: report.registry_version })
-    if (response.token) this.deps.license.setToken(response.token, response.expires_at, ['query', 'download', 'ingest', 'seed'])
+    if (response.token) void this.deps.license.setToken(response.token, response.expires_at, ['query', 'download', 'ingest', 'seed'])
     // 心跳成功本身必须刷新时间戳：换发令牌不等于“心跳过”
     this.deps.license.markHeartbeat()
     report.heartbeat = true

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createExpedition } from '../src/realm/engine.ts'
+import { MIN_ECOSYSTEM_API_VERSION } from '../src/contract.ts'
 import { realmDbFile } from '../src/settings.ts'
 import { RealmStore } from '../src/store.ts'
 import { RealmService } from '../src/service.ts'
@@ -20,7 +21,8 @@ function ecosystem(): Record<string, unknown> {
   return {
     awbotdshP2P: {
       node: () => node,
-      publish: async () => 0, find: async () => [], publishAsset: async () => ({}), findAssets: async () => [], searchAssets: async () => [],
+      publish: async () => 0, find: async () => [], publishAsset: async () => ({}), findAssets: async () => [],
+      searchAssets: async () => [],
       publishWorld: async () => ({ recordKey: 'world:x', stored: 1, version: 1 }), findWorld: async () => null, searchWorlds: async () => [],
       requireNetwork: async () => undefined,
     },
@@ -32,7 +34,7 @@ function ecosystem(): Record<string, unknown> {
       open: async () => ({}), diagnose: async () => ({ baseUrl: 'http://[2001:db8::1]:17630' }),
     },
     awbotdshEcosystemInfo: {
-      version: 1,
+      version: MIN_ECOSYSTEM_API_VERSION,
       capabilities: ['p2p.records', 'p2p.assets', 'tickets', 'reciprocity', 'ledger', 'world.social', 'world.open', 'room.tickets'],
       panelIds: { world: 'awbotdsh-intelligent-ecosystem-world' },
     },

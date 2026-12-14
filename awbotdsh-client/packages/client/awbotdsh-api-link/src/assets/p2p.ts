@@ -13,19 +13,48 @@ import type { Context } from '@deepseek-ai/cordis'
 import { FilePieceSink, PieceScheduler, buildFileManifest, httpPieceSource, validateManifest, type PieceManifest } from '@deepseek-ai/dsh-p2p-core'
 import type { P2PAssetHit, P2PAssetOps } from './service.ts'
 
+/** 一条验签后的可做种记录（DHT 主记录形状）。 */
+interface SeedRecord {
+  fileSha256: string
+  version: number
+  size: number
+  pieces: number
+  pieceSize: number
+  endpoint: string
+  name?: string
+  publisher: string
+  expiresAt: number
+  manifest?: PieceManifest
+  piecePath?: string
+}
+
+/** 发布一条做种记录所需的字段。 */
+interface PublishRecordInput {
+  fileSha256: string
+  version: number
+  size: number
+  pieces: number
+  pieceSize: number
+  endpoint: string
+  name?: string
+  expiresAt?: number
+  extra?: Record<string, unknown>
+}
+
+/** 做种节点按需回的清单信息；旧节点可能缺字段或整体不可用。 */
+interface RemoteManifestInfo {
+  manifest?: unknown
+  token?: string
+  name?: string
+  version?: number
+}
+
 /** `awbotdshP2P` 服务在本桥接面上的最小形状（签名同智慧工作的 P2PService）。 */
 interface P2PBridgeService {
   node(): { peerId: string; publicKey: string; listening: boolean; peers: number } | null
   searchAssets(keyword: string, limit?: number): Promise<P2PAssetHit[]>
-  findAssets(fileSha256: string, version?: number): Promise<Array<{
-    fileSha256: string; version: number; size: number; pieces: number; pieceSize: number
-    endpoint: string; name?: string; publisher: string; expiresAt: number
-    manifest?: PieceManifest; piecePath?: string
-  }>>
-  publishAsset(input: {
-    fileSha256: string; version: number; size: number; pieces: number; pieceSize: number
-    endpoint: string; name?: string; expiresAt?: number; extra?: Record<string, unknown>
-  }): Promise<{ recordKey: string; stored: number }>
+  findAssets(fileSha256: string, version?: number): Promise<SeedRecord[]>
+  publishAsset(input: PublishRecordInput): Promise<{ recordKey: string; stored: number }>
 }
 
 /** 只做 http(s) 端点；DHT 记录里的其它文本一律拒绝。 */
@@ -101,7 +130,7 @@ export function createP2PAssetOps(ctx: Context): P2PAssetOps {
           signal: AbortSignal.timeout(20_000),
         }).catch((error: unknown) => { throw new Error(`连不上做种节点：${error instanceof Error ? error.message : String(error)}`) })
         if (!response.ok) return { ok: false, bytes: 0, name: '', error: `做种节点返回 HTTP ${response.status}` }
-        const info = await response.json().catch((): null => null) as { manifest?: unknown; token?: string; name?: string; version?: number } | null
+        const info = await response.json().catch((): null => null) as RemoteManifestInfo | null
         manifest = info && typeof info.manifest === 'object' && info.manifest !== null ? info.manifest as PieceManifest : null
         const token = info && typeof info.token === 'string' ? info.token : ''
         if (!manifest || !token) return { ok: false, bytes: 0, name: '', error: '做种节点未返回有效清单' }

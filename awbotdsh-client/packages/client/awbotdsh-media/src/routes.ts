@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { DramaService } from './service.js'
+import type { CreationService } from './service.js'
 import { registerAssetRoutes } from './api/asset-routes.js'
 import { registerGenerationRoutes } from './api/generation-routes.js'
 import { createApiContext } from './api/http.js'
@@ -17,7 +17,7 @@ import { registerVectcutRoutes } from './api/vectcut-routes.js'
  * 再按领域交给各注册函数；`/api/drama` 最后挂载，路由顺序与拆分前一致。
  * `/api/creation/v1` 是独立的只读前缀（`api/v1-routes.ts`），不参与 action 分发。
  */
-export function registerRoutes(ctx: Context, service: DramaService): void {
+export function registerRoutes(ctx: Context, service: CreationService): void {
   const api = createApiContext(ctx, service, new URL('../', import.meta.url))
   registerSystemRoutes(api)
   registerAssetRoutes(api)

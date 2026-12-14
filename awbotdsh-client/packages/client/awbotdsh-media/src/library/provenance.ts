@@ -7,7 +7,7 @@
 
 import type { Channel, Provenance } from '../contract/artifact.ts'
 import { isId, type JobId, type JobStepId } from '../contract/ids.ts'
-import { libraryError } from './errors.ts'
+import { throwLibraryError } from './errors.ts'
 
 export const CHANNELS: readonly Channel[] = ['host', 'local', 'comfyui', 'vectcut', 'toolbox']
 
@@ -38,7 +38,7 @@ function nonEmptyText(value: unknown): string | undefined {
  */
 export function requireProvenance(value: unknown, label = '产物'): Provenance {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw libraryError('VALIDATION_FAILED', `${label}缺少 provenance，不允许进入候选组或绑定`, {
+    throwLibraryError('VALIDATION_FAILED', `${label}缺少 provenance，不允许进入候选组或绑定`, {
       missing: [...PROVENANCE_FIELDS],
     })
   }
@@ -58,7 +58,7 @@ export function requireProvenance(value: unknown, label = '产物'): Provenance 
   const stepId = candidate.stepId
   if (typeof stepId !== 'string' || !isId('jobStep', stepId)) missing.push('stepId')
   if (missing.length > 0) {
-    throw libraryError('VALIDATION_FAILED', `${label} provenance 不完整：缺少 ${missing.join('、')}`, { missing })
+    throwLibraryError('VALIDATION_FAILED', `${label} provenance 不完整：缺少 ${missing.join('、')}`, { missing })
   }
   return {
     provider: text.provider,

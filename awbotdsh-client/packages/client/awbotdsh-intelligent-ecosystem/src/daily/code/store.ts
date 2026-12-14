@@ -108,7 +108,7 @@ export class CodeStore {
   }
 
   upsertProject (input: ProjectInput): Promise<CodeProject> {
-    return this.db.mutate(db => {
+    return this.db.mutate((db) => {
       const now = new Date().toISOString()
       const key = pathKey(input.path)
       const existing = db.projects.find(project => pathKey(project.path) === key)
@@ -136,7 +136,7 @@ export class CodeStore {
   }
 
   removeProject (id: number): Promise<{ removed: boolean }> {
-    return this.db.mutate(db => {
+    return this.db.mutate((db) => {
       const before = db.projects.length
       db.projects = db.projects.filter(project => project.id !== id)
       db.runs = db.runs.filter(run => run.projectId !== id)
@@ -145,7 +145,7 @@ export class CodeStore {
   }
 
   renameProject (id: number, name: string): Promise<CodeProject> {
-    return this.db.mutate(db => {
+    return this.db.mutate((db) => {
       const found = db.projects.find(project => project.id === id)
       if (!found) throw new Error(`编程工程 #${id} 不存在`)
       found.name = name
@@ -170,7 +170,7 @@ export class CodeStore {
   }
 
   addRun (input: RunInput): Promise<CodeRun> {
-    return this.db.mutate(db => {
+    return this.db.mutate((db) => {
       const id = db.nextRunId++
       const run: CodeRun = {
         id,
@@ -198,7 +198,7 @@ export class CodeStore {
   }
 
   updateRun (id: number, patch: Partial<Pick<CodeRun, 'status' | 'exitCode' | 'endedAt' | 'port'>>): Promise<CodeRun> {
-    return this.db.mutate(db => {
+    return this.db.mutate((db) => {
       const found = db.runs.find(run => run.id === id)
       if (!found) throw new Error(`运行记录 #${id} 不存在`)
       Object.assign(found, patch)
@@ -207,7 +207,7 @@ export class CodeStore {
   }
 
   setDevtoolsPort (id: number, port: number): Promise<CodeProject> {
-    return this.db.mutate(db => {
+    return this.db.mutate((db) => {
       const found = db.projects.find(project => project.id === id)
       if (!found) throw new Error(`编程工程 #${id} 不存在`)
       found.devtoolsPort = port
@@ -216,7 +216,7 @@ export class CodeStore {
   }
 
   rememberCommand (id: number, command: string): Promise<void> {
-    return this.db.mutate(db => {
+    return this.db.mutate((db) => {
       const found = db.projects.find(project => project.id === id)
       if (!found) return
       const history = (found.customCommands ?? []).filter(item => item !== command)

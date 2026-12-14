@@ -58,7 +58,7 @@ describe('bigdata settings persistence', () => {
       peerPort: 48001, peerBind: '127.0.0.1', advertiseEndpoint: '', diskBytes: 1024, contributeBack: false,
     }
     const ctx = { get: (name: string) => name === 'p2pEnv' ? { get: () => env, update: async () => env } : undefined }
-    const settings = await loadBigdataSettings(ctx as never)
+    const settings = await loadBigdataSettings(ctx)
     expect(settings.bootstrap).toEqual(['https://seed.example.com'])
     expect(settings.peerPort).toBe(48001)
     expect((await loadBigdataSettings()).bootstrap).toEqual(defaultBigdataSettings().bootstrap)

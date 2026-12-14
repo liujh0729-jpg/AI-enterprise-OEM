@@ -10,12 +10,13 @@
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { runInThisContext } from 'node:vm'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const panelDir = resolve(import.meta.dirname, '../panel')
 
 function load(file: string): void {
-  new Function(readFileSync(resolve(panelDir, file), 'utf8'))()
+  runInThisContext(readFileSync(resolve(panelDir, file), 'utf8'))
 }
 
 type ApiCall = { path: string; body: unknown }
@@ -87,7 +88,7 @@ describe('shot-split 保存顺序', () => {
       episodes: [{ index: 1, title: '第一集', beats: [{ index: 1, title: 'A' }, { index: 2, title: 'B' }] }],
     }
     dp().state.detail = { detail: project }
-    const calls = installApi(path => {
+    const calls = installApi((path) => {
       if (path.startsWith('/project?')) return { detail: project }
       if (path === '/beats/reorder') {
         return { projectId: 'sp1', episode: { index: 1, title: '第一集', beats: [{ index: 1, title: 'B' }, { index: 2, title: 'A' }] }, removed: [] }
@@ -117,7 +118,7 @@ describe('shot-split 保存顺序', () => {
       episodes: [{ index: 1, title: '第一集', beats: [{ index: 1, title: 'A' }, { index: 2, title: 'B' }, { index: 3, title: 'C' }] }],
     }
     dp().state.detail = { detail: project }
-    const calls = installApi(path => {
+    const calls = installApi((path) => {
       if (path.startsWith('/project?')) return { detail: project }
       if (path === '/beats/reorder') {
         return { projectId: 'sp2', episode: { index: 1, title: '第一集', beats: [{ index: 1, title: 'A' }, { index: 2, title: 'C' }] }, removed: [2] }
@@ -147,7 +148,7 @@ describe('shot-split 保存顺序', () => {
       episodes: [{ index: 1, title: '第一集', beats: [{ index: 1, title: 'A' }, { index: 2, title: 'B' }] }],
     }
     dp().state.detail = { detail: project }
-    installApi(path => {
+    installApi((path) => {
       if (path.startsWith('/project?')) return { detail: project }
       if (path === '/beats/reorder') throw new Error('order 必须是本集 Beat 的完整排列')
       return {}
@@ -186,7 +187,7 @@ describe('audio-studio 设为分集配音', () => {
     dp().state.currentId = 'au1'
     dp().state.configs = { 'audio-studio': { 'audio-studio': { 'dub.episode': 1, 'dub.beat': 2 } } }
     seedAudioState('au1')
-    const calls = installApi(path => {
+    const calls = installApi((path) => {
       if (path === '/beats/patch') return { projectId: 'au1', applied: [{ episode: 1, beat: 2 }], episodes: [] }
       return {}
     })
@@ -238,7 +239,7 @@ describe('post-pack 替换本镜视频', () => {
     dp().state.detail = { detail: project }
     dp().state.currentId = 'pp1'
     dp().state.configs = { 'post-pack': { 'post-pack': { taskId: 't1', 'beat.episode': 2, 'beat.beat': 3 } } }
-    const calls = installApi(path => {
+    const calls = installApi((path) => {
       if (path.startsWith('/assets?')) return { media: { videos: [], finals: [], enhanced: [], compose: [] }, library: { entries: [] } }
       if (path.startsWith('/tools/tasks')) return { tasks: [] }
       if (path.startsWith('/tools/task?')) {
@@ -283,7 +284,7 @@ describe('post-pack 替换本镜视频', () => {
     dp().state.detail = { detail: project }
     dp().state.currentId = 'pp2'
     dp().state.configs = { 'post-pack': { 'post-pack': { taskId: 't2', 'beat.episode': 1, 'beat.beat': 1 } } }
-    const calls = installApi(path => {
+    const calls = installApi((path) => {
       if (path.startsWith('/assets?')) return { media: {}, library: { entries: [] } }
       if (path.startsWith('/tools/tasks')) return { tasks: [] }
       if (path.startsWith('/tools/task?')) {

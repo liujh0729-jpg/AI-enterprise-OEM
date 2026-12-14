@@ -22,7 +22,7 @@ const STATUS = {
 
 function stubFetch(testMessage: string, cloudError?: string): void {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-    const url = String(input)
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response
     if (url.endsWith('/status')) return ok(STATUS)
     if (url.endsWith('/test')) return ok({ message: testMessage })

@@ -26,7 +26,7 @@ function bodyOf(request: IncomingMessage): Promise<Buffer> {
   return new Promise((resolve) => {
     const chunks: Buffer[] = []
     request.on('data', (chunk: Buffer) => chunks.push(chunk))
-    request.on('end', () =>{  resolve(Buffer.concat(chunks)) })
+    request.on('end', () => { resolve(Buffer.concat(chunks)) })
   })
 }
 
@@ -178,7 +178,7 @@ afterAll(async () => {
   delete process.env.PLATFORM_API_KEY
   delete process.env.NEWAPI_BASE_URL
   delete process.env.NEWAPI_API_KEY
-  await new Promise<void>(resolve => server.close(() =>{  resolve() }))
+  await new Promise<void>(resolve => server.close(() => { resolve() }))
 })
 
 beforeEach(async () => {

@@ -5,14 +5,14 @@
 
 /** 把任意文本变成一个字面量 shell 参数；拒绝换行与 NUL，避免拆命令。 */
 export function shellQuote (value: string): string {
-  const text = String(value)
+  const text = value
   if (text.includes('\0') || /[\r\n]/.test(text)) throw new Error('命令参数包含换行或 NUL，已拒绝')
   if (process.platform === 'win32') {
     // PowerShell 单引号字符串是字面量，内部单引号写两次。
     return `'${text.replace(/'/g, "''")}'`
   }
   // POSIX sh：单引号内不能出现单引号，用 '\'' 收尾再重开。
-  return `'${text.replace(/'/g, `'\\''`)}'`
+  return `'${text.replace(/'/g, '\'\\\'\'')}'`
 }
 
 /** 仓库地址白名单：只允许 http(s)/git@/ssh，并拒绝 shell 元字符。 */

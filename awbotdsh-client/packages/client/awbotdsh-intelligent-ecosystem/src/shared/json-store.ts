@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 
 /** 读取并解析一个 JSON 文件；缺失或损坏时返回 null，由调用方决定默认值。 */
-export async function readJsonFile(file: string): Promise<unknown | null> {
+export async function readJsonFile(file: string): Promise<unknown> {
   try {
     return JSON.parse(await readFile(file, 'utf8')) as unknown
   } catch {

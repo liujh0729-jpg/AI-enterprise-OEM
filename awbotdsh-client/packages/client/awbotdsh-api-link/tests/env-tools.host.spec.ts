@@ -52,14 +52,14 @@ describe('awbotdsh_env_install', () => {
   it('确认后调用安装并返回剩余项', async () => {
     const { exec, calls } = harness()
     const result = JSON.parse(await exec({ id: 'ffmpeg', confirm: true })) as Record<string, unknown>
-    expect(result).toMatchObject({ ok: true, installed: expect.objectContaining({ id: 'ffmpeg' }), remaining: [] })
+    expect(result).toMatchObject({ ok: true, installed: expect.objectContaining({ id: 'ffmpeg' }) as unknown, remaining: [] })
     expect(calls).toEqual(['ffmpeg'])
   })
 
   it('接受微信开发者工具安装项', async () => {
     const { exec, calls } = harness()
     const result = JSON.parse(await exec({ id: 'wechat-devtools', confirm: true })) as Record<string, unknown>
-    expect(result).toMatchObject({ ok: true, installed: expect.objectContaining({ id: 'wechat-devtools' }) })
+    expect(result).toMatchObject({ ok: true, installed: expect.objectContaining({ id: 'wechat-devtools' }) as unknown })
     expect(calls).toEqual(['wechat-devtools'])
   })
 

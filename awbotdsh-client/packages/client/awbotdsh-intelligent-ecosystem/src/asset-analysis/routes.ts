@@ -37,10 +37,6 @@ import {
 } from '../credit/public.ts'
 import {
   rwaProfile,
-  type RwaAsset,
-  type RwaQuote,
-  type RwaSettlement,
-  type RwaValuation,
 } from '../rwa/public.ts'
 import {
   absWaterfall,
@@ -49,7 +45,6 @@ import {
   type AbsTrancheInput,
   type AbsWaterfallInput,
   type ScorecardFeatureSpec,
-  type ScorecardOptions,
   type ScorecardSample,
 } from '../scorecard/public.ts'
 
@@ -64,7 +59,7 @@ function nums (value: unknown): number[] {
 
 function matrix (value: unknown): number[][] {
   if (!Array.isArray(value)) return []
-  return value.map((row) => (Array.isArray(row) ? row.map(num) : []))
+  return value.map(row => (Array.isArray(row) ? row.map(num) : []))
 }
 
 function records (value: unknown): Array<Record<string, unknown>> {
@@ -74,7 +69,9 @@ function records (value: unknown): Array<Record<string, unknown>> {
 }
 
 function text (value: unknown): string {
-  return typeof value === 'string' ? value : value === undefined || value === null ? '' : String(value)
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') return String(value)
+  return ''
 }
 
 const OPT_METHODS: OptimizationMethod[] = ['equal', 'inverseVolatility', 'minVariance', 'riskParity', 'hrp', 'monteCarlo']
@@ -107,12 +104,12 @@ function importKind (value: unknown): 'quotes' | 'valuations' | 'news' | 'credit
  * @param body - POST 的 JSON 体；数值/数组非法时由纯函数抛 RangeError，主路由转 400。
  * @returns 可直接 JSON 序列化的计算结果。
  */
-export async function assetAction (action: string, body: Record<string, unknown>): Promise<unknown> {
+export function assetAction (action: string, body: Record<string, unknown>): unknown {
   // —— 工具一：资产研究分析（行情指标、技术指标、相关性、集中度、导入预览）——
   if (action === 'metrics') {
     const prices = nums(body.prices)
     const indicators = technicalIndicators(prices)
-    const last = <T, >(series: T[]): T | null => series.length ? series[series.length - 1] ?? null : null
+    const last = <T >(series: T[]): T | null => series.length ? series[series.length - 1] ?? null : null
     const benchmark = nums(body.benchmark)
     return {
       metrics: priceSeriesMetrics(prices),
@@ -212,7 +209,7 @@ export async function assetAction (action: string, body: Record<string, unknown>
     }
   }
   if (action === 'credit/transition') {
-    return { matrix: transitionMatrix(records(body.previous) as LoanRecord[], records(body.current) as LoanRecord[]) }
+    return { matrix: transitionMatrix(records(body.previous), records(body.current)) }
   }
   if (action === 'credit/lgd') return { lgd: expertLgd(num(body.recovery), num(body.ead), num(body.discountRate)) }
   if (action === 'credit/ecl') return { ecl: ecl(num(body.pd), num(body.lgd), num(body.ead)) }
@@ -222,16 +219,16 @@ export async function assetAction (action: string, body: Record<string, unknown>
     const features: Array<string | ScorecardFeatureSpec> = Array.isArray(body.features)
       ? body.features.filter((feature): feature is string | ScorecardFeatureSpec => typeof feature === 'string' || (!!feature && typeof feature === 'object'))
       : []
-    return buildScorecard(samples, features, text(body.label), (body.options && typeof body.options === 'object' ? body.options : {}) as ScorecardOptions)
+    return buildScorecard(samples, features, text(body.label), (body.options && typeof body.options === 'object' ? body.options : {}))
   }
   if (action === 'scorecard/monitor') {
     const samples = records(body.samples) as ScorecardSample[]
     const features: Array<string | ScorecardFeatureSpec> = Array.isArray(body.features)
       ? body.features.filter((feature): feature is string | ScorecardFeatureSpec => typeof feature === 'string' || (!!feature && typeof feature === 'object'))
       : []
-    const model = buildScorecard(samples, features, text(body.label), (body.options && typeof body.options === 'object' ? body.options : {}) as ScorecardOptions)
+    const model = buildScorecard(samples, features, text(body.label), (body.options && typeof body.options === 'object' ? body.options : {}))
     const scored = scoreRecords(samples, model, features)
-    const scores = scored.map((row) => row.score)
+    const scores = scored.map(row => row.score)
     // 参考分布：给定基准分数时算 PSI；否则用样本前半与后半做稳定性对照。
     const reference = nums(body.referenceScores)
     const expected = reference.length ? reference : scores.slice(0, Math.floor(scores.length / 2))
@@ -275,10 +272,10 @@ export async function assetAction (action: string, body: Record<string, unknown>
   // —— 工具五：链上资产（RWA）只读画像 ——
   if (action === 'rwa/profile') {
     return rwaProfile(
-      records(body.assets) as RwaAsset[],
-      records(body.valuations) as RwaValuation[],
-      records(body.quotes) as RwaQuote[],
-      records(body.settlements) as RwaSettlement[],
+      records(body.assets),
+      records(body.valuations),
+      records(body.quotes),
+      records(body.settlements),
       body.asOf === undefined || body.asOf === null || body.asOf === '' ? undefined : text(body.asOf),
     )
   }

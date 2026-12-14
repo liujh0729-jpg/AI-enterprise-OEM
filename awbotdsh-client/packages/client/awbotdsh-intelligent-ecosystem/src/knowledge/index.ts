@@ -241,12 +241,12 @@ export function registerRoutes(ctx:Context,service:KnowledgeService,online:Onlin
     try{return record(JSON.parse(buf||'{}'))}catch{throw new Error('请求 JSON 无效')}
   }
   /** POST 只接受 JSON 请求体；返回 false 时由调用方给可行动提示。 */
-  const isJson=(req:IncomingMessage)=>String(req.headers['content-type']??'').split(';')[0].trim().toLowerCase()==='application/json'
+  const isJson=(req:IncomingMessage)=>(req.headers['content-type']??'').split(';')[0].trim().toLowerCase()==='application/json'
   /** 页面内嵌 token 的同一份凭据：所有 /api/kb 系列接口都按它校验，避免只判 owner。 */
   const tokenOf=(req:IncomingMessage)=>req.headers['x-kb-token']===token
   const routes:WebRoute[]=[{ kind:'exact',path:'/kb',handler:async(req,res,peer)=>{if(peer?.principal.kind!=='owner'){send(res,403,{ error:'仅宿主所有者可访问知识库' });return}if(!['GET','HEAD'].includes(req.method??'')){send(res,405,{ error:'不支持的方法' });return}try{const html=(await fs.readFile(new URL('./panel.html',import.meta.url),'utf8')).replace('__KB_TOKEN__',token);res.writeHead(200,{ 'content-type':'text/html; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'same-origin','content-security-policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'" });res.end(req.method==='HEAD'?'':html)}catch(e){send(res,500,{ error:messageOf(e) })}} },
     { kind:'prefix',path:'/kb/assets',handler:async(req,res)=>{const name=new URL(req.url??'','http://local').pathname.split('/').at(-1)||'';if(req.method!=='GET'||!['panel.js','style.css','center-page.js','center-page.css'].includes(name)){send(res,404,{ error:'资源不存在' });return}try{const data=await fs.readFile(new URL('./'+name,import.meta.url));res.writeHead(200,{ 'content-type':name.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff' });res.end(data)}catch(e){send(res,500,{ error:messageOf(e) })}} },
-    { kind:'exact',path:'/api/kb/token',handler:async(req,res,peer)=>{
+    { kind:'exact',path:'/api/kb/token',handler:(req,res,peer)=>{
       // 只给宿主所有者：React 客户端用它取得页面内嵌的同一份 token，再带 x-kb-token 调 /api/kb 与 /api/kb-online。
       if(peer?.principal.kind!=='owner'){send(res,403,{ error:'仅宿主所有者可访问知识库' });return}
       if(req.method!=='GET'){send(res,405,{ error:'不支持的方法' });return}
@@ -259,16 +259,16 @@ export function registerRoutes(ctx:Context,service:KnowledgeService,online:Onlin
       if(!['GET','POST'].includes(req.method??'')){send(res,405,{ error:'不支持的方法' });return}
       if(req.method==='POST'&&!isJson(req)){send(res,415,{ error:'请以 JSON 提交（content-type: application/json）' });return}
       try{const url=new URL(req.url??'','http://local');const action=url.pathname.slice('/api/kb-online/'.length);const data=req.method==='POST'?await body(req):{};let result:unknown
-      if(action==='status'){const status=await online.status();result=await online.status(status.connected?await online.listSpaces().catch(()=>[]):[])}
-      else if(action==='save')result=await online.save(data)
-      else if(action==='spaces')result=await online.listSpaces()
-      else if(action==='search')result=await online.search(strOf(data.query),Number(data.topK)||8)
-      else if(action==='ask')result=await online.ask(strOf(data.question))
-      else if(action==='sync')result=await online.sync()
-      else if(action==='service-manifest')result=await online.serviceManifest()
-      else if(action==='service-download')result=await online.downloadServices()
-      else{send(res,404,{ error:'接口不存在' });return}
-      send(res,200,result)}catch(e){send(res,400,{ error:messageOf(e) })}} },
+        if(action==='status'){const status=await online.status();result=await online.status(status.connected?await online.listSpaces().catch(()=>[]):[])}
+        else if(action==='save')result=await online.save(data)
+        else if(action==='spaces')result=await online.listSpaces()
+        else if(action==='search')result=await online.search(strOf(data.query),Number(data.topK)||8)
+        else if(action==='ask')result=await online.ask(strOf(data.question))
+        else if(action==='sync')result=await online.sync()
+        else if(action==='service-manifest')result=await online.serviceManifest()
+        else if(action==='service-download')result=await online.downloadServices()
+        else{send(res,404,{ error:'接口不存在' });return}
+        send(res,200,result)}catch(e){send(res,400,{ error:messageOf(e) })}} },
     centerApiRoute(center,token,send,req=>body(req,8*1024*1024)),{ kind:'prefix',path:'/api/kb',handler:async(req,res,peer)=>{if(peer?.principal.kind!=='owner'){send(res,403,{ error:'仅宿主所有者可访问知识库' });return}try{const url=new URL(req.url??'','http://local');const action=url.pathname.slice('/api/kb/'.length);if(req.headers['x-kb-token']!==token&&!(req.method==='GET'&&action==='asset'&&url.searchParams.get('token')===token)){send(res,403,{ error:'请从知识库页面访问' });return}const data=req.method==='POST'?await body(req):{};if(!['GET','POST'].includes(req.method??'')){send(res,405,{ error:'不支持的方法' });return}let result:unknown
       if(req.method==='GET'&&action==='asset'){await serveKnowledgeAsset(service.store,url.searchParams,res);return}
       if(req.method==='GET'&&action==='graph-page'){send(res,200,graphPages.page(service.store,{ scope:url.searchParams.get('scope')||'library',project:url.searchParams.get('project')||'',type:url.searchParams.get('type')||'',archived:url.searchParams.get('archived')==='1',cluster:url.searchParams.get('cluster')||'',focus:url.searchParams.get('focus')||'' },Number(url.searchParams.get('offset')||0),url.searchParams.get('snapshot')||'',url.searchParams.get('q')||''));return}

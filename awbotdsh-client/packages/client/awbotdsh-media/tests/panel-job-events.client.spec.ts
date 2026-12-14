@@ -167,6 +167,7 @@ describe('面板作业事件流（SSE 优先，轮询降级）', () => {
 
   it('EventSource 构造抛错时同样降级轮询', async () => {
     const dp = boot({
+      // oxlint-disable-next-line typescript/no-extraneous-class -- 桩类只需构造即抛错，没有其它成员
       eventSource: class {
         constructor() {
           throw new Error('blocked')

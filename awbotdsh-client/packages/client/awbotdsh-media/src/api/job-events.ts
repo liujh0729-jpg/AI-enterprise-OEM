@@ -27,7 +27,7 @@ import { JobEventLog, type JobEventErrorSummary, type JobEventLogEntry } from '.
 
 export type { JobEventErrorSummary } from '../jobs/event-log.js'
 
-/** 服务端读取任务视图的最小接口（`DramaService.status` 满足它）。 */
+/** 服务端读取任务视图的最小接口（`CreationService.status` 满足它）。 */
 export interface JobStatusReader {
   status(projectId?: string, jobId?: string): Record<string, unknown>
 }
@@ -345,7 +345,8 @@ export function createJobEventHub(options: JobEventHubOptions): JobEventHub {
 
       res.writeHead(200, { ...SSE_HEADERS, 'x-request-id': request.requestId })
       // 宿主可能包一层代理；有 flushHeaders 就立刻把头推出去，否则靠首次 write 触发。
-      res.flushHeaders?.()
+      const flushHeaders = (res as { flushHeaders?: () => void }).flushHeaders
+      flushHeaders?.call(res)
 
       const subscriber = subscriberOf(request)
       const channel = channelOf(jobId)
@@ -366,9 +367,9 @@ export function createJobEventHub(options: JobEventHubOptions): JobEventHub {
       const replay = requested
         ? options.log.eventsSince(jobId, requested)
         : (() => {
-            const latest = appended ?? options.log.latest(jobId)
-            return latest === undefined ? [] : [latest]
-          })()
+          const latest = appended ?? options.log.latest(jobId)
+          return latest === undefined ? [] : [latest]
+        })()
       for (const entry of replay) {
         if (!subscriber.write(frameOf(entry))) break
       }

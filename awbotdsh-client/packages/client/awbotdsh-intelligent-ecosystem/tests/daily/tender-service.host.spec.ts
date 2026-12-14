@@ -10,7 +10,7 @@ function llmReturning(reply: string): LlmRunner {
     catalog: async () => ({ providers: [], defaultSelection: null }),
     selection: () => ({ provider: 'p', model: 'm' }),
     complete: vi.fn(async () => reply),
-    json: vi.fn(async () => JSON.parse(reply)),
+    json: vi.fn(async () => JSON.parse(reply) as unknown),
   }
 }
 
@@ -58,13 +58,13 @@ describe('tender search', () => {
     const service = new TenderService({ web, llm: llmReturning('[{"projectName":"重复项目","purchaser":"甲"}]') })
     const result = await service.search({ keyword: '智慧', sources: [source, { ...source, key: 'ggzy', name: '全国公共资源交易平台' }] })
     expect(result.rows).toHaveLength(1)
-    expect(result.sources.map((stat) => stat.rows)).toEqual([1, 0])
+    expect(result.sources.map(stat => stat.rows)).toEqual([1, 0])
     expect(result.rows[0]?.sourceUrl).toBe('https://ccgp.gov.cn/notice/1')
     expect(web.fetch).toHaveBeenCalledTimes(2)
   })
 
   it('requires a keyword and at least one source', async () => {
-    const service = new TenderService({ web: { search: vi.fn(), fetch: vi.fn() } as never, llm: llmReturning('[]') })
+    const service = new TenderService({ web: { search: vi.fn(), fetch: vi.fn() }, llm: llmReturning('[]') })
     await expect(service.search({ keyword: '', sources: [source] })).rejects.toThrow('关键词')
     await expect(service.search({ keyword: 'x', sources: [] })).rejects.toThrow('数据源')
   })

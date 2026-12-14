@@ -139,12 +139,12 @@ describe('micro edge coverage', () => {
       // 自认证令牌：header 带公钥并真签名，sub 必须等于 sha256(公钥) 派生的 peer_id
       const selfPeer = createHash('sha256').update(RAW).digest('hex').slice(0, 40)
       const selfToken = (exp: number): string => token({ sub: selfPeer, scope: ['query'], verified: 'self', iat: seconds - 10, exp, jti: 'j' })
-      gate.setToken(selfToken(seconds + 300), '0', ['query'])
+      void gate.setToken(selfToken(seconds + 300), '0', ['query'])
       const live = gate.evaluate()
       expect(live.allowed).toBe(true)
       expect(live.token_verdict).toBe('valid')
       // 过期后联机被拒，但本机已持有的数据仍可查
-      gate.setToken(selfToken(seconds - 100), '0', ['query'])
+      void gate.setToken(selfToken(seconds - 100), '0', ['query'])
       const expired = gate.evaluate()
       expect(expired.allowed).toBe(true)
       expect(expired.network_error_code).toBe('P2P_TOKEN_EXPIRED')
@@ -180,7 +180,7 @@ describe('micro edge coverage', () => {
     expect(state.pruneStats(1)).toBe(1)
     state.close()
     state.close()
-    expect(() =>{  state.checkpoint() }).not.toThrow()
+    expect(() => { state.checkpoint() }).not.toThrow()
 
     const future = join(home, 'future.db')
     const raw = new DatabaseSync(future)

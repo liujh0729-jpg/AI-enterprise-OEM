@@ -37,8 +37,8 @@ describe('job state machine', () => {
     expect(canTransition('queued', 'queued')).toBe(false)
     expect(canTransition('succeeded', 'running')).toBe(false)
     expect(canTransition('failed', 'queued')).toBe(false)
-    expect(() => assertTransition('succeeded', 'running')).toThrow(IllegalJobTransitionError)
-    expect(() => assertTransition('running', 'succeeded')).not.toThrow()
+    expect(() =>{  assertTransition('succeeded', 'running') }).toThrow(IllegalJobTransitionError)
+    expect(() =>{  assertTransition('running', 'succeeded') }).not.toThrow()
   })
 
   it('treats terminal statuses as final', () => {

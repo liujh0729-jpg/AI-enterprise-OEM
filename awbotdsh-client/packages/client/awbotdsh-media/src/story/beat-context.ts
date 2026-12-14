@@ -78,7 +78,7 @@ function dialogueOf(value: unknown): BeatContextDialogue[] {
       const line = clampText(row, MAX_TEXT)
       if (!line) continue
       const split = /^([^：:]{1,80})[：:]([\s\S]+)$/.exec(line)
-      lines.push(split ? { speaker: split[1]!.trim(), text: split[2]!.trim() } : { speaker: '', text: line })
+      lines.push(split ? { speaker: (split[1] ?? '').trim(), text: (split[2] ?? '').trim() } : { speaker: '', text: line })
     }
     if (lines.length >= MAX_DIALOGUE) break
   }
@@ -116,7 +116,7 @@ function beatOf(episode: EpisodeState, index: number): Beat {
 
 /** 项目人物卡里匹配该 beat 出场人物的身份提示（姓名 · 角色 · 外形）。 */
 function identityHintsOf(project: ProjectState, characters: string[]): string[] {
-  return characters.map(name => {
+  return characters.map((name) => {
     const card = project.characters.find(item => item.name === name)
     if (!card) return name
     const parts = [card.role, card.age, card.appearance].map(part => part.trim()).filter(Boolean)
@@ -140,7 +140,7 @@ export function beatContextOf(project: ProjectState, episode: unknown, beat: unk
     title: row.title,
     scene: row.scene,
     timeOfDay: asText(row.timeOfDay),
-    dialogue: (row.dialogue || []).map(line => ({ speaker: asText(line.speaker), text: asText(line.text) })),
+    dialogue: (Array.isArray(row.dialogue) ? row.dialogue : []).map(line => ({ speaker: asText(line.speaker), text: asText(line.text) })),
     narration: row.narration,
     imagePrompt: row.imagePrompt,
     videoPrompt: row.videoPrompt,
@@ -346,7 +346,7 @@ function applyPatchFields(beat: EditableBeat, fields: Record<string, unknown>): 
     if (!(key in fields)) continue
     const value = fields[key] as string
     if (value) beat[key] = value
-    else delete beat[key]
+    else Reflect.deleteProperty(beat, key)
   }
 }
 
@@ -380,7 +380,7 @@ export async function patchBeats(
   }> = []
   for (let index = 0; index < rows.length; index += 1) {
     try {
-      const entry = rows[index]
+      const entry: unknown = rows[index]
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error('必须是 {episode, beat, fields} 对象')
       const row = entry as Record<string, unknown>
       const episode = episodeOf(project, indexOf(row.episode, 'episode'))

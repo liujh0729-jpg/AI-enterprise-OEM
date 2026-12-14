@@ -34,7 +34,7 @@ export async function signedLibrary(
   projectId: string,
 ): Promise<AssetLibrary> {
   const library = await listLibrary(workspaceDir, projectId)
-  const sign = await createAssetUrlSigner(ctx, settings)
+  const sign =  createAssetUrlSigner(ctx, settings)
   const entries = await Promise.all(
     library.entries.map(entry => withSignedExternalUrl(sign, entry)),
   )
@@ -58,7 +58,7 @@ export async function signEntryExternal(
 ): Promise<ResolvedAssetUrl | null> {
   if (!isPresignedChannel(entry.externalChannel) || !entry.externalKey) return null
   const ttl = entry.externalUrlTtl ?? ASSET_URL_TTL_SECONDS
-  const sign = await createAssetUrlSigner(ctx, settings)
+  const sign =  createAssetUrlSigner(ctx, settings)
   const url = await sign(entry.externalChannel ?? '', entry.externalKey, ttl)
   if (!url) {
     throw new Error(

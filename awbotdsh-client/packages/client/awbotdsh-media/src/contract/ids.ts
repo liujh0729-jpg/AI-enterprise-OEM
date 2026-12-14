@@ -5,7 +5,7 @@
  * 解析失败抛出统一错误对象（见 `./errors.ts`），不使用 `as unknown` 逃逸品牌。
  */
 
-import { contractError } from './errors.ts'
+import { throwContract } from './errors.ts'
 
 declare const idBrand: unique symbol
 
@@ -118,17 +118,17 @@ export function isId<K extends IdKind>(kind: K, value: string): value is IdKindM
 /** 解析为指定种类的标识；形状或种类不符时抛 INVALID_ID。 */
 export function parseId<K extends IdKind>(kind: K, raw: string, requestId: string = LOCAL_REQUEST_ID): IdKindMap[K] {
   if (!isId(kind, raw)) {
-    throw contractError({
+    throwContract({
       code: 'INVALID_ID',
       message: `不是合法的 ${kind} 标识：${raw}`,
       requestId,
       details: { kind, expectedPrefix: ID_PREFIX[kind], actualKind: idKindOf(raw) ?? null },
     })
   }
-  return raw as IdKindMap[K]
+  return raw
 }
 
 /** 非抛出版解析；形状不合法返回 undefined，供校验路径使用。 */
 export function tryParseId<K extends IdKind>(kind: K, raw: string): IdKindMap[K] | undefined {
-  return isId(kind, raw) ? (raw as IdKindMap[K]) : undefined
+  return isId(kind, raw) ? (raw) : undefined
 }

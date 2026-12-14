@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import type { CapabilityCatalogPayload } from '../src/models/model-catalog.js'
 import { registerRoutes } from '../src/routes.js'
-import { DramaService } from '../src/service.js'
+import { CreationService } from '../src/service.js'
 
 type DramaHandler = WebRoute['handler']
 type DramaPeer = Parameters<DramaHandler>[2]
@@ -102,7 +102,7 @@ describe('drama model-catalog route', () => {
     } as never)
     const capabilityCatalog = vi.fn(async () => PAYLOAD)
     const mediaModels = vi.fn(async () => ({ text: null, media: { groups: {} } }))
-    const service = Object.create(DramaService.prototype) as DramaService
+    const service = Object.create(CreationService.prototype) as CreationService
     service.capabilityCatalog = capabilityCatalog
     service.mediaModels = mediaModels
     registerRoutes(ctx, service)
@@ -132,7 +132,7 @@ describe('drama model-catalog route', () => {
         return () => {}
       },
     } as never)
-    const service = Object.create(DramaService.prototype) as DramaService
+    const service = Object.create(CreationService.prototype) as CreationService
     registerRoutes(ctx, service)
     const api = routes.find(route => route.path === '/api/drama')
     if (api === undefined) throw new Error('API route is missing')

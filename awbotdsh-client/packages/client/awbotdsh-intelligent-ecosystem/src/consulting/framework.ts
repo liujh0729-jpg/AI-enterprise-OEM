@@ -89,7 +89,7 @@ const FRAMEWORK_GUIDES: Record<string, FrameworkGuide> = {
 export type ConsultingInput = { profile: Record<string, string>; frameworks: string[] }
 
 function fieldOf(key: string) {
-  return CONSULTING_PROFILE_FIELDS.find((item) => item.key === key)
+  return CONSULTING_PROFILE_FIELDS.find(item => item.key === key)
 }
 
 /** 请求体 → 受控的企业数据 + 模型清单：只保留清单内字段，必填、枚举与模型 key 在入口拦住。 */
@@ -98,7 +98,7 @@ export function normalizeConsultingInput(body: Record<string, unknown>, framewor
   for (const field of CONSULTING_PROFILE_FIELDS) {
     const value = text(body[field.key]).trim().slice(0, field.maxLength || 2000)
     if (field.required && !value) throw new Error(`请填写「${field.label}」`)
-    if (field.control === 'select' && value && field.options.length && !field.options.some((item) => item.value === value)) {
+    if (field.control === 'select' && value && field.options.length && !field.options.some(item => item.value === value)) {
       throw new Error(`「${field.label}」取值不合法`)
     }
     profile[field.key] = value
@@ -123,7 +123,7 @@ function profileValue(profile: Record<string, string>, key: string): string {
   const raw = text(profile[key]).trim()
   if (!raw) return '（未提供）'
   const field = fieldOf(key)
-  if (field?.control === 'select') return field.options.find((item) => item.value === raw)?.label ?? raw
+  if (field?.control === 'select') return field.options.find(item => item.value === raw)?.label ?? raw
   return raw
 }
 
@@ -226,13 +226,13 @@ export function buildSynthesisMessages(
   frameworks: string[],
   frameworksResults: FrameworkResult[],
 ): { system: string; user: string } {
-  const digests = frameworksResults.map((item) => ({
+  const digests = frameworksResults.map(item => ({
     key: item.key,
     label: consultingFrameworkLabel(item.key),
     score: item.score,
     verdict: item.verdict,
     summary: item.summary,
-    sections: item.sections.map((section) => ({ title: section.title, items: section.items.slice(0, 4) })),
+    sections: item.sections.map(section => ({ title: section.title, items: section.items.slice(0, 4) })),
     actions: item.actions.slice(0, 4),
   }))
   const system = [
@@ -248,7 +248,7 @@ export function buildSynthesisMessages(
     '6. 全部使用简体中文，面向企业老板与经营班子。',
     '',
     '【本次参与汇总的模型】',
-    frameworks.map((key) => `- ${consultingFrameworkLabel(key)}（key=${key}）`).join('\n'),
+    frameworks.map(key => `- ${consultingFrameworkLabel(key)}（key=${key}）`).join('\n'),
     '',
     '【输出 JSON 结构】',
     JSON.stringify(
@@ -310,7 +310,15 @@ export type ConsultingResult = {
   overview: { oneLineSummary: string; overallScore: number; stage: string; focus: string }
   frameworks: FrameworkResult[]
   crossInsights: Array<{ title: string; detail: string; frameworks: string[] }>
-  recommendations: Array<{ horizon: string; title: string; action: string; rationale: string; frameworks: string[]; kpi: string; risk: string }>
+  recommendations: Array<{
+    horizon: string
+    title: string
+    action: string
+    rationale: string
+    frameworks: string[]
+    kpi: string
+    risk: string
+  }>
   risks: Array<{ risk: string; mitigation: string }>
   infoGaps: Array<{ topic: string; question: string }>
   assumptions: string[]

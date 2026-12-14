@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import type { LlmRunner } from '../../src/llm.ts'
 import { DEFAULT_SLIDE_PROMPT, PptService, parsePptOutline, parseSlideContent } from '../../src/daily/ppt-service.ts'
 import { PPT_STYLES } from '../../src/daily/ppt-styles.ts'
@@ -10,17 +10,20 @@ import { buildPptx } from '../../src/daily/pptx.ts'
 let dir = ''
 let llm: LlmRunner
 let service: PptService
+/** complete 的 mock 句柄：直接引用它，避免在断言里取未绑定的 LlmRunner 方法。 */
+let completeMock: Mock<LlmRunner['complete']>
 
 function makeLlm(replies: string[]): LlmRunner {
   let index = 0
+  completeMock = vi.fn<LlmRunner['complete']>(async () => {
+    const reply = replies[index] ?? replies[replies.length - 1] ?? ''
+    index += 1
+    return reply
+  })
   return {
     catalog: async () => ({ providers: [], defaultSelection: null }),
     selection: () => ({ provider: 'p', model: 'm' }),
-    complete: vi.fn(async () => {
-      const reply = replies[index] ?? replies[replies.length - 1] ?? ''
-      index += 1
-      return reply
-    }),
+    complete: completeMock,
     json: vi.fn(async () => ({})),
   }
 }
@@ -34,7 +37,7 @@ beforeEach(async () => {
   service = new PptService({
     llm,
     knowledge: () => '知识：上季度营收 1016 万',
-    skill: async (name) => (name === 'deck-writer' ? '技能：数字先行，结论在前' : ''),
+    skill: async name => (name === 'deck-writer' ? '技能：数字先行，结论在前' : ''),
   }, join(dir, 'ppt-projects.json'))
   await service.init()
 })
@@ -50,7 +53,7 @@ describe('ppt service', () => {
     const outlined = await service.outline(project.id, {})
     expect(outlined.title).toBe('季度经营汇报')
     expect(outlined.audience).toBe('管理层')
-    expect(outlined.slides.map((slide) => slide.kind)).toEqual(['cover', 'content'])
+    expect(outlined.slides.map(slide => slide.kind)).toEqual(['cover', 'content'])
     expect(outlined.slides[0]?.prompt).toBe(DEFAULT_SLIDE_PROMPT)
     expect(outlined.outlineConfirmed).toBe(false)
   })
@@ -72,13 +75,13 @@ describe('ppt service', () => {
     await expect(service.generateSlide(project.id, slide.id)).rejects.toThrow('确认大纲')
 
     await service.saveOutline(project.id, {
-      slides: outlined.slides.map((item) => (item.id === slide.id ? { ...item, skills: ['deck-writer'], knowledge: ['经营库'] } : item)),
+      slides: outlined.slides.map(item => (item.id === slide.id ? { ...item, skills: ['deck-writer'], knowledge: ['经营库'] } : item)),
       confirm: true,
     })
     const generated = await service.generateSlide(project.id, slide.id)
     expect(generated.slides[1]?.status).toBe('done')
     expect(generated.slides[1]?.content?.bullets).toHaveLength(3)
-    const call = vi.mocked(llm.complete).mock.calls.at(-1)?.[0]
+    const call = completeMock.mock.calls.at(-1)?.[0]
     expect(call?.system).toContain('技能：数字先行')
     expect(call?.system).toContain('知识：上季度营收 1016 万')
   })
@@ -89,7 +92,7 @@ describe('ppt service', () => {
     await service.saveOutline(project.id, { slides: outlined.slides, confirm: true })
     const slide = outlined.slides[1]
     if (!slide) throw new Error('slide missing')
-    vi.mocked(llm.complete).mockRejectedValueOnce(new Error('模型超时'))
+    completeMock.mockRejectedValueOnce(new Error('模型超时'))
     await expect(service.generateSlide(project.id, slide.id)).rejects.toThrow('模型超时')
     expect(service.get(project.id).slides[1]?.status).toBe('failed')
   })
@@ -117,7 +120,7 @@ describe('ppt service', () => {
     if (!slide) throw new Error('slide missing')
     await service.generateSlide(project.id, slide.id)
     const current = service.get(project.id)
-    const edited = await service.saveOutline(project.id, { slides: current.slides.map((item) => ({ ...item, title: item.title + '（改）' })) })
+    const edited = await service.saveOutline(project.id, { slides: current.slides.map(item => ({ ...item, title: item.title + '（改）' })) })
     expect(edited.slides[1]?.title).toContain('（改）')
     expect(edited.slides[1]?.content?.bullets).toHaveLength(3)
   })

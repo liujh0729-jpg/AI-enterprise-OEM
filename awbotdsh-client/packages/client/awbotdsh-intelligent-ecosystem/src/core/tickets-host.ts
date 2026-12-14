@@ -79,7 +79,7 @@ class PersistentTicketState implements NonceStore {
     let changed = false
     for (const [nonce, expires] of Object.entries(this.state.nonces)) {
       if (expires <= now) {
-        delete this.state.nonces[nonce]
+        Reflect.deleteProperty(this.state.nonces, nonce)
         changed = true
       }
     }
@@ -101,6 +101,6 @@ export async function createHostTicketService (): Promise<TicketService> {
     key: await loadOrCreateKey(),
     nonces: state,
     epoch: state.epoch,
-    onEpochChange: epoch => state.setEpoch(epoch),
+    onEpochChange: (epoch) =>{  state.setEpoch(epoch) },
   })
 }

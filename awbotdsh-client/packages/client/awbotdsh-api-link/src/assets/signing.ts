@@ -314,8 +314,8 @@ function readSlice(filePath: string, start: number, length: number): Promise<Buf
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = []
     const stream = createReadStream(filePath, { start, end: start + length - 1 })
-    stream.on('data', (chunk) => chunks.push(Buffer.from(chunk)))
-    stream.on('end', () => resolve(Buffer.concat(chunks)))
+    stream.on('data', chunk => chunks.push(Buffer.from(chunk)))
+    stream.on('end', () => { resolve(Buffer.concat(chunks)) })
     stream.on('error', reject)
   })
 }

@@ -70,7 +70,7 @@ export function credentialSecrets(credentials: MailCredentialStore): MailSecrets
   return {
     get: async name => await credentials.get(refOf(name)),
     set: async (name, value) => { await credentials.set(refOf(name), value) },
-    remove: async name => { await credentials.remove(refOf(name)) },
+    remove: async (name) => { await credentials.remove(refOf(name)) },
     exists: async name => await credentials.exists(refOf(name)),
   }
 }
@@ -144,6 +144,8 @@ export function startMailTimer(engine: MailEngine, warn: (message: string) => vo
  */
 export function startMailIdle(wiring: MailWiring, warn: (message: string) => void, reconnectMs = 1000): () => void {
   let stopped = false
+  // 停止标记在 await 之间可能被置位，收窄别名读的是当前值。
+  const isStopped = (): boolean => stopped
   const clients = new Map<string, ImapClientLike>()
   const timers = new Set<ReturnType<typeof setTimeout>>()
 
@@ -162,7 +164,7 @@ export function startMailIdle(wiring: MailWiring, warn: (message: string) => voi
     try {
       const secret = await wiring.channels.secret(account, 'incoming')
       client = await wiring.channels.imap(account, secret)
-      if (stopped) {
+      if (isStopped()) {
         await client.logout().catch(() => undefined)
         return
       }
@@ -188,7 +190,7 @@ export function startMailIdle(wiring: MailWiring, warn: (message: string) => voi
     } catch (error) {
       clients.delete(account.id)
       if (client !== undefined) await client.logout().catch(() => undefined)
-      if (!stopped) warn(error instanceof Error ? error.message : String(error))
+      if (!isStopped()) warn(error instanceof Error ? error.message : String(error))
       schedule(account)
     }
   }

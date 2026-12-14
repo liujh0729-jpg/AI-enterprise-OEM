@@ -241,7 +241,7 @@ export class MindMapService {
   }
 
   update(id: string, patch: { title?: string; expectedRevision?: number }): Promise<MindMapDoc> {
-    return this.mutate(id, patch.expectedRevision, doc => {
+    return this.mutate(id, patch.expectedRevision, (doc) => {
       if (patch.title !== undefined) doc.title = patch.title.slice(0, 200).trim() || doc.title
       return doc
     })
@@ -395,18 +395,15 @@ export class MindMapService {
       }
       return
     }
-    if (op.op === 'move') {
-      if (isDescendant(sheet, target.node.id, op.parentId)) {
-        throw new MindMapError('invalid_move', '不能把节点移动到自己的子树里', path)
-      }
-      const parent = locate(sheet, op.parentId)
-      if (!parent) throw new MindMapError('not_found', `父节点不存在：${op.parentId}`, path)
-      target.list.splice(target.index, 1)
-      const children = parent.node.children ?? (parent.node.children = [])
-      const index = op.index === undefined ? children.length : Math.max(0, Math.min(children.length, op.index))
-      children.splice(index, 0, target.node)
-      return
+    if (isDescendant(sheet, target.node.id, op.parentId)) {
+      throw new MindMapError('invalid_move', '不能把节点移动到自己的子树里', path)
     }
+    const parent = locate(sheet, op.parentId)
+    if (!parent) throw new MindMapError('not_found', `父节点不存在：${op.parentId}`, path)
+    target.list.splice(target.index, 1)
+    const children = parent.node.children ?? (parent.node.children = [])
+    const index = op.index === undefined ? children.length : Math.max(0, Math.min(children.length, op.index))
+    children.splice(index, 0, target.node)
   }
 
   private enqueue<T>(work: () => Promise<T>): Promise<T> {
@@ -511,7 +508,7 @@ export class MindMapService {
   private async imageData(doc: MindMapDoc): Promise<(src: string) => string | null> {
     const cache = new Map<string, string>()
     for (const sheet of doc.sheets) {
-      walkSheetNodes(sheet, node => {
+      walkSheetNodes(sheet, (node) => {
         const src = node.image?.src
         if (!src?.startsWith('awb-asset:')) return
         cache.set(src, '')
@@ -526,7 +523,7 @@ export class MindMapService {
         cache.set(src, '')
       }
     }
-    return src => {
+    return (src) => {
       const value = cache.get(src)
       return value ? value : null
     }
@@ -559,7 +556,7 @@ export class MindMapService {
     if (format === 'xmind') {
       const assets = new Map<string, Uint8Array>()
       for (const docSheet of doc.sheets) {
-        walkSheetNodes(docSheet, node => {
+        walkSheetNodes(docSheet, (node) => {
           const src = node.image?.src
           if (src?.startsWith('awb-asset:')) {
             const name = safeAsset(src.slice('awb-asset:'.length))
@@ -576,7 +573,7 @@ export class MindMapService {
       }
       const body = exportXmind(doc, {
         creatorVersion: this.creatorVersion,
-        readAsset: (name) => assets.get(safeAsset(name)) ?? null,
+        readAsset: name => assets.get(safeAsset(name)) ?? null,
       })
       return { filename: `${safe}.xmind`, type: 'application/zip', body }
     }
@@ -598,23 +595,24 @@ export class MindMapService {
         body: bytes,
       }
     }
-    if (format === 'pdf') {
-      const jpeg = await rasterizeSvg(svg.svg, {
-        format: 'jpeg',
-        scale,
-        background: background === 'white' ? '#ffffff' : themeOf(sheet.theme).background,
-      })
-      const body = pdfFromJpeg(jpeg, svg.width * scale, svg.height * scale, {
-        title: doc.title,
-        pageSize: options.pageSize ?? 'a4',
-        orientation: options.orientation ?? 'auto',
-      })
-      return { filename: `${safe}.pdf`, type: 'application/pdf', body }
-    }
-    throw new MindMapError('unsupported_format', `不支持的导出格式：${format}`, 'format')
+    const jpeg = await rasterizeSvg(svg.svg, {
+      format: 'jpeg',
+      scale,
+      background: background === 'white' ? '#ffffff' : themeOf(sheet.theme).background,
+    })
+    const body = pdfFromJpeg(jpeg, svg.width * scale, svg.height * scale, {
+      title: doc.title,
+      pageSize: options.pageSize ?? 'a4',
+      orientation: options.orientation ?? 'auto',
+    })
+    return { filename: `${safe}.pdf`, type: 'application/pdf', body }
   }
 
-  async writeExport(id: string, format: MindMapExportFormat, options: MindMapExportOptions = {}): Promise<{ path: string; filename: string; type: string; bytes: number }> {
+  async writeExport (
+    id: string,
+    format: MindMapExportFormat,
+    options: MindMapExportOptions = {},
+  ): Promise<{ path: string; filename: string; type: string; bytes: number }> {
     const exported = await this.export(id, format, options)
     await mkdir(this.exportsDir(), { recursive: true })
     const filename = `${Date.now()}-${exported.filename}`

@@ -251,7 +251,7 @@ describe('Beat 绑定', () => {
       primaryArtifactId: portrait.artifactId,
     })
     expect(saved.characters[0]?.portraitFile).toBe(`artifacts/files/${portrait.artifactId}-v1.png`)
-    expect(await library.readBinding(`character:阿青:portrait`)).toEqual({
+    expect(await library.readBinding('character:阿青:portrait')).toEqual({
       groupId: portraitGroup.group.groupId,
       primaryArtifactId: portrait.artifactId,
     })

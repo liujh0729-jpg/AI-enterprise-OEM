@@ -90,15 +90,15 @@ function channelLevel(bytes: Uint8ClampedArray, offset: number, channel: Channel
  */
 export function applyChannelVisibility(
   source: Uint8ClampedArray,
-  visibility: ChannelVisibility,
+  visibility: ChannelVisibility | null | undefined,
 ): Uint8ClampedArray {
   const bytes = readableBytes(source)
   if (!bytes) return new Uint8ClampedArray(0)
   const out = bytes.slice()
   if (!visibility) return out
-  const hideRed = visibility.r === false
-  const hideGreen = visibility.g === false
-  const hideBlue = visibility.b === false
+  const hideRed = !visibility.r
+  const hideGreen = !visibility.g
+  const hideBlue = !visibility.b
   if (!hideRed && !hideGreen && !hideBlue) return out
   const count = pixelCount(out)
   for (let pixel = 0; pixel < count; pixel += 1) {

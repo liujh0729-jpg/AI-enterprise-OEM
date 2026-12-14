@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { startMailIdle, type MailWiring } from '../../src/mail/mail-wiring.ts'
 import type { ImapClientLike } from '../../src/mail/mail-net.ts'
+import { fetchStream } from './fetch-stream.ts'
 import type { MailAccount } from '../../src/mail/mail-state.ts'
 
 afterEach(() => { vi.useRealTimers() })
@@ -21,7 +22,7 @@ function fakeWiring() {
     connect: vi.fn(async () => undefined),
     mailboxOpen: vi.fn(async () => undefined),
     search: vi.fn(async () => []),
-    fetch: () => [] as Iterable<never>,
+    fetch: () => fetchStream([]),
     messageFlags: vi.fn(async () => undefined),
     logout,
     on: (event, handler) => { handlers.set(event, handler) },

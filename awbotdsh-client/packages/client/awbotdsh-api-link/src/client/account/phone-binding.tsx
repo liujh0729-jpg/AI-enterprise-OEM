@@ -177,7 +177,7 @@ export function PhoneBindingCard({ t }: { t: TranslateLink }): ReturnType<typeof
         const data = await api(t, 'tasks')
         if (!alive) return
         const list = Array.isArray(data.list) ? data.list.map(entry => recordOf(entry)) : []
-        setPhoneLog(list.filter(entry => {
+        setPhoneLog(list.filter((entry) => {
           const source = textOf(entry.sourceLabel)
           return source === '手机' || source === '发给手机'
         }).slice(0, 5))
@@ -253,7 +253,7 @@ export function PhoneBindingCard({ t }: { t: TranslateLink }): ReturnType<typeof
       // 平台刚连上的手机可能还没写进设备台账：手动刷新时短暂重试，避免“点了没反应”。
       const retryMs = options.retryMs ?? 0
       for (let attempt = 0; attempt < 2 && retryMs > 0; attempt += 1) {
-        await new Promise(resolve => { setTimeout(resolve, retryMs) })
+        await new Promise((resolve) => { setTimeout(resolve, retryMs) })
         if (seq !== phonesSeq.current) return []
         list = await read()
       }

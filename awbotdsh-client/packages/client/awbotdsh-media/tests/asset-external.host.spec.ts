@@ -29,14 +29,14 @@ beforeEach(async () => {
   workspace = await mkdtemp(join(tmpdir(), 'drama-external-'))
   for (const key of ENV_KEYS) {
     savedEnv[key] = process.env[key]
-    delete process.env[key]
+    Reflect.deleteProperty(process.env, key)
   }
 })
 
 afterEach(async () => {
   vi.unstubAllGlobals()
   for (const key of ENV_KEYS) {
-    if (savedEnv[key] === undefined) delete process.env[key]
+    if (savedEnv[key] === undefined) Reflect.deleteProperty(process.env, key)
     else process.env[key] = savedEnv[key]
   }
   await rm(workspace, { recursive: true, force: true })

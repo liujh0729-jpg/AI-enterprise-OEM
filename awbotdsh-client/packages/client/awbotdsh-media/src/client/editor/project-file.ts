@@ -20,7 +20,8 @@ interface SerializedLayerBase {
   name: string
   visible: boolean
   opacity: number
-  blendMode: Layer['blendMode']
+  /** 早期存档可能没有该字段，读入时回落到 `source-over`。 */
+  blendMode?: Layer['blendMode']
   x: number
   y: number
   groupId?: string | null
@@ -66,7 +67,8 @@ interface SerializedShapeLayer extends SerializedLayerBase {
   stroke: string
   strokeWidth: number
   cornerRadius: number
-  lineDirection: ShapeLayer['lineDirection']
+  /** 早期存档可能没有该字段，读入时回落到 `down-right`。 */
+  lineDirection?: ShapeLayer['lineDirection']
 }
 
 interface SerializedAdjustmentLayer extends SerializedLayerBase {
@@ -276,9 +278,9 @@ async function loadAssetCanvas(asset: SerializedAsset | undefined): Promise<HTML
 
 async function deserializeLayer(raw: SerializedLayer): Promise<Layer | null> {
   const base = {
-    id: String(raw.id),
-    name: String(raw.name || 'Layer'),
-    visible: raw.visible !== false,
+    id: raw.id,
+    name: (raw.name || 'Layer'),
+    visible:  raw.visible,
     opacity: Number.isFinite(raw.opacity) ? raw.opacity : 100,
     blendMode: raw.blendMode || 'source-over',
     x: Number.isFinite(raw.x) ? raw.x : 0,
@@ -340,7 +342,7 @@ async function deserializeLayer(raw: SerializedLayer): Promise<Layer | null> {
       ...base,
       kind: 'path',
       nodes: raw.nodes.map(node => ({ ...node })),
-      closed: raw.closed === true,
+      closed:  raw.closed,
       fill: raw.fill,
       stroke: raw.stroke,
       strokeWidth: raw.strokeWidth,
@@ -378,12 +380,12 @@ export function isProjectFile(value: unknown): value is ProjectFile {
 export async function deserializeProject(file: ProjectFile): Promise<EditorDoc> {
   if (!isProjectFile(file)) throw new Error('Invalid project file')
   const groups: GroupNode[] = file.doc.groups.map(group => ({
-    id: String(group.id),
-    name: String(group.name || 'Group'),
+    id: group.id,
+    name: (group.name || 'Group'),
     parentId: group.parentId ?? null,
-    visible: group.visible !== false,
+    visible:  group.visible,
     opacity: Number.isFinite(group.opacity) ? group.opacity : 100,
-    expanded: group.expanded !== false,
+    expanded:  group.expanded,
     blendMode: typeof group.blendMode === 'string' ? group.blendMode : 'source-over',
   }))
   const layers: Layer[] = []

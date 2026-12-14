@@ -16,7 +16,7 @@ import {
   toolboxModels,
 } from '../src/models/model-catalog.js'
 import { defaultSettings } from '../src/settings.js'
-import { DramaService } from '../src/service.js'
+import { CreationService } from '../src/service.js'
 import { toolboxTools } from '../src/toolbox/agent-tools.js'
 import { missingModelError } from '../src/toolbox/models.js'
 import { toToolResult } from '../src/toolbox/result.js'
@@ -62,6 +62,34 @@ function settingsWith(patch: Partial<DramaSettings>): DramaSettings {
 }
 
 const exec = (): never => ({ signal: new AbortController().signal }) as never
+
+/** `creation_models` / `drama_models` 的输出形状：只带契约模型引用。 */
+interface ModelsOutput {
+  readonly choice?: { readonly model: string; readonly source: string }
+  readonly resolvedModel?: { readonly provider: string; readonly model: string }
+}
+
+/** `creation_tools` 的列表输出。 */
+interface ToolsListing {
+  readonly tools: ReadonlyArray<{ readonly tool: string; readonly context: string }>
+}
+
+/** `creation_tools` 的 describe 输出。 */
+interface ToolDescription {
+  readonly tool?: string
+  readonly modelRequired?: boolean
+  readonly fields: ReadonlyArray<{ readonly key: string }>
+}
+
+/**
+ * 工具输出是 JSON 文本；`JSON.parse` 返回 `any`，这里先收窄成 `unknown`，调用点再断言线上形状。
+ * @param text - 工具 `execute` 返回的 JSON 文本。
+ * @returns 解析结果，未做任何形状承诺。
+ */
+function parseJson(text: string): unknown {
+  const value: unknown = JSON.parse(text)
+  return value
+}
 
 /** Toolbox kinds cover every capability the fake directory advertises. */
 const HOST_MODELS: Readonly<Record<string, readonly HostModel[]>> = {
@@ -155,14 +183,14 @@ describe('工具结果只回稳定 ID、告警与实际模型', () => {
 describe('creation_models / creation_tools 分组别名', () => {
   it('keeps the alias callable and never returns the settings snapshot', async () => {
     const catalog = await buildModelCatalog(fakeContext({ models: HOST_MODELS }), settingsWith({ imageModel: 'seedream-4.0' }))
-    const service = Object.create(DramaService.prototype) as DramaService
+    const service = Object.create(CreationService.prototype) as CreationService
     service.capabilityCatalog = async () => catalog
     service.mediaModels = async () => ({ text: null, media: { groups: {} }, selected: { apiKey: 'sk-secret' } })
 
     const tools = dramaTools(service)
     const models = tools.find(definition => definition.name === 'creation_models')
     expect(models).toBeDefined()
-    const output = JSON.parse(await models?.execute({ kind: 'image' }, exec()) as string)
+    const output = parseJson(await models?.execute({ kind: 'image' }, exec()) as string) as ModelsOutput
     // 创作默认先于全局默认，结果只带契约模型引用。
     expect(output.choice).toEqual({ model: 'seedream-4.0', source: 'creation' })
     expect(output.resolvedModel).toEqual({ provider: 'host', model: 'seedream-4.0' })
@@ -171,25 +199,26 @@ describe('creation_models / creation_tools 分组别名', () => {
 
     // 旧 drama_models 保留，但同样不再回设置快照。
     const legacy = tools.find(definition => definition.name === 'drama_models')
-    const legacyOutput = JSON.parse(await legacy?.execute({}, exec()) as string)
+    const legacyOutput = parseJson(await legacy?.execute({}, exec()) as string) as ModelsOutput
     expect(legacyOutput).not.toHaveProperty('selected')
     expect(JSON.stringify(legacyOutput)).not.toContain('sk-secret')
   })
 
   it('lists the toolbox under creation_tools and still exposes the aipdd_drama_* names', async () => {
-    const service = Object.create(DramaService.prototype) as DramaService
+    const service = Object.create(CreationService.prototype) as CreationService
     const tools = toolboxTools(service)
     const alias = tools.find(definition => definition.name === 'creation_tools')
     expect(alias).toBeDefined()
-    const listed = JSON.parse(await alias?.execute({ action: 'list' }, exec()) as string)
-    const names = listed.tools.map((entry: { tool: string }) => entry.tool)
+    const listed = parseJson(await alias?.execute({ action: 'list' }, exec()) as string) as ToolsListing
+    const names = listed.tools.map(entry => entry.tool)
     expect(names).toContain('aipdd_drama_image_generate')
-    expect(listed.tools.every((entry: { context: string }) => entry.context === 'creation_tools')).toBe(true)
+    expect(listed.tools.every(entry => entry.context === 'creation_tools')).toBe(true)
 
-    const described = JSON.parse(await alias?.execute({ action: 'describe', kind: 'image-generate' }, exec()) as string)
+    const describeText = await alias?.execute({ action: 'describe', kind: 'image-generate' }, exec()) as string
+    const described = parseJson(describeText) as ToolDescription
     expect(described.tool).toBe('aipdd_drama_image_generate')
     expect(described.modelRequired).toBe(true)
-    expect(described.fields.map((field: { key: string }) => field.key)).toContain('prompt')
+    expect(described.fields.map(field => field.key)).toContain('prompt')
   })
 })
 
@@ -206,7 +235,7 @@ describe('缺模型时统一报错，不回退目录首项', () => {
 
   it('hands the same error to the alias tool', async () => {
     const catalog = await buildModelCatalog(fakeContext({ models: { host: [{ id: 'deepseek-v4' }] } }), settingsWith({}))
-    const service = Object.create(DramaService.prototype) as DramaService
+    const service = Object.create(CreationService.prototype) as CreationService
     service.capabilityCatalog = async () => catalog
     const models = dramaTools(service).find(definition => definition.name === 'creation_models')
     await expect(models?.execute({ kind: 'video' }, exec())).rejects.toThrow(/设置 → 模型/u)

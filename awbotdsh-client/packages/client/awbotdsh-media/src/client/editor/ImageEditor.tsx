@@ -516,7 +516,7 @@ function CurveEditor({ points, onChange }: {
       ref={svgRef}
       className={styles.curveEditor}
       viewBox={`0 0 ${CURVE_SIZE} ${CURVE_SIZE}`}
-      onPointerDown={event => {
+      onPointerDown={(event) => {
         const target = event.target as Element
         if (target.closest('[data-curve-point]')) return
         const tone = toneOf(event)
@@ -528,7 +528,7 @@ function CurveEditor({ points, onChange }: {
         onChange(next)
         svgRef.current?.setPointerCapture(event.pointerId)
       }}
-      onPointerMove={event => {
+      onPointerMove={(event) => {
         if (drag === null) return
         const tone = toneOf(event)
         if (!tone) return
@@ -536,7 +536,7 @@ function CurveEditor({ points, onChange }: {
         setDraft(next)
         onChange(next)
       }}
-      onPointerUp={event => {
+      onPointerUp={(event) => {
         if (drag === null) return
         const next = normalizeCurvePoints(draft)
         setDraft(next)
@@ -549,7 +549,7 @@ function CurveEditor({ points, onChange }: {
         onChange(normalizeCurvePoints(draft))
       }}
     >
-      {[0, 64, 128, 192, 255].map(value => {
+      {[0, 64, 128, 192, 255].map((value) => {
         const x = CURVE_PAD + (value / 255) * CURVE_PLOT
         const y = CURVE_PAD + (1 - value / 255) * CURVE_PLOT
         return (
@@ -573,12 +573,12 @@ function CurveEditor({ points, onChange }: {
           <circle
             key={index}
             data-curve-point
-            className={styles.curvePoint + (drag === index ? ' ' + styles.curvePointActive : '')}
+            className={joinClasses(styles.curvePoint, drag === index && styles.curvePointActive)}
             cx={screen.x}
             cy={screen.y}
             r={5}
-            onPointerDown={event => startDrag(event, index)}
-            onDoubleClick={event => {
+            onPointerDown={(event) =>{  startDrag(event, index) }}
+            onDoubleClick={(event) => {
               event.stopPropagation()
               const next = removeCurvePoint(draft, index)
               setDraft(next)
@@ -596,6 +596,9 @@ const NAV_WIDTH = 176
 const NAV_HEIGHT = 112
 const NAV_MARGIN = 12
 const RULER_SIZE = 20
+
+/** 在画布上拖动图层的工具；声明为 `ToolId` 常量，新增工具时提示分支仍然可达。 */
+const CANVAS_MOVE_TOOL: ToolId = 'move'
 
 function navigatorPanelRect(cssW: number, cssH: number) {
   return {
@@ -707,6 +710,35 @@ function MaskThumb({ layer, revision }: { layer: Layer; revision: number }) {
     ctx.drawImage(layer.mask, (26 - width) / 2, (32 - height) / 2, width, height)
   }, [layer, revision])
   return <canvas ref={canvasRef} width={26} height={32} className={styles.maskThumbCanvas} />
+}
+
+/**
+ * 旧项目文件可能缺省 `levels` / `curves` / `colorBalance`：读一次并按默认值补齐。
+ * @param adjustments - the layer adjustments.
+ * @param key - which tone section to read.
+ * @returns the stored section, or its default when an older file omitted it.
+ */
+function toneSection<K extends 'levels' | 'curves' | 'colorBalance'>(
+  adjustments: Adjustments,
+  key: K,
+): Adjustments[K] {
+  return (adjustments as Partial<Adjustments>)[key] ?? DEFAULT_ADJUSTMENTS[key]
+}
+
+/** 滑杆读数保留一位小数；模块级常量让 `display` 保持稳定引用。 */
+const formatFixed1 = (value: number): string => value.toFixed(1)
+
+/** 滑杆读数保留两位小数；模块级常量让 `display` 保持稳定引用。 */
+const formatFixed2 = (value: number): string => value.toFixed(2)
+
+/**
+ * 拼接 CSS module 类名。`noUncheckedIndexedAccess` 下索引结果是 `string | undefined`，
+ * 直接 `+` 会拼出 "undefined"；这里跳过空值，保留原有类名顺序。
+ * @param values - 类名片段，假值表示该分支未命中。
+ * @returns 以空格分隔的类名。
+ */
+function joinClasses(...values: Array<string | false | null | undefined>): string {
+  return values.filter((value): value is string => typeof value === 'string' && value !== '').join(' ')
 }
 
 export function ImageEditor({ locale, onBack }: Props) {
@@ -882,27 +914,27 @@ export function ImageEditor({ locale, onBack }: Props) {
   // 画布入口上下文：只消费一次，导入成功后清空，避免重复导入。
   const editorEntryRef = useRef<ImageEditorEntry | null>(null)
 
-  const showToast = useCallback((text: string) => setToast(text), [])
+  const showToast = useCallback((text: string) =>{  setToast(text) }, [])
   useEffect(() => {
     if (!toast) return
-    const timer = setTimeout(() => setToast(''), 2600)
-    return () => clearTimeout(timer)
+    const timer = setTimeout(() =>{  setToast('') }, 2600)
+    return () =>{  clearTimeout(timer) }
   }, [toast])
 
   useEffect(() => {
     let live = true
     fetchImageModels()
-      .then(catalog => { if (live) setAiModels(catalog) })
+      .then((catalog) => { if (live) setAiModels(catalog) })
       .catch(() => { if (live) setAiModels({}) })
     fetchImageModelDefaults()
-      .then(defaults => { if (live) setAiModelDefaults(defaults) })
+      .then((defaults) => { if (live) setAiModelDefaults(defaults) })
       .catch(() => { if (live) setAiModelDefaults(NO_MODEL_DEFAULTS) })
     // 模型目录只用于在 AI 面板标注渠道；不可用时面板退回设置默认。
     fetchHostModelCatalog()
-      .then(catalog => { if (live) setHostCatalog(catalog) })
+      .then((catalog) => { if (live) setHostCatalog(catalog) })
       .catch(() => { if (live) setHostCatalog(null) })
     fetchProjectOptions()
-      .then(options => { if (live) setProjectOptions(options) })
+      .then((options) => { if (live) setProjectOptions(options) })
       .catch((error: unknown) => {
         if (!live) return
         setProjectOptions([])
@@ -945,7 +977,7 @@ export function ImageEditor({ locale, onBack }: Props) {
     setAssetImagesLoading(true)
     setAssetImagesError('')
     fetchProjectAssetImages(assetProjectId)
-      .then(rows => {
+      .then((rows) => {
         if (!live) return
         setAssetImages(rows)
         setAssetImagePick(previous => (rows.some(row => row.relative === previous) ? previous : rows[0]?.relative ?? ''))
@@ -1520,7 +1552,7 @@ export function ImageEditor({ locale, onBack }: Props) {
       }
       draw()
     }, 120)
-    return () => clearTimeout(handle)
+    return () =>{  clearTimeout(handle) }
   }, [doc, draw, paintRevision])
 
   useEffect(() => {
@@ -1531,7 +1563,7 @@ export function ImageEditor({ locale, onBack }: Props) {
       else draw()
     })
     observer.observe(stage)
-    return () => observer.disconnect()
+    return () =>{  observer.disconnect() }
   }, [draw, fitView])
 
   useEffect(() => () => {
@@ -1561,7 +1593,7 @@ export function ImageEditor({ locale, onBack }: Props) {
     setPanel(null)
     setStylePanelOpen(false)
     autoFitRef.current = true
-    requestAnimationFrame(() => fitView(next))
+    requestAnimationFrame(() =>{  fitView(next) })
   }, [fitView, resetHistory, setCropState, setDocument, setSelectionState])
 
   const switchTab = useCallback((id: string) => {
@@ -1580,7 +1612,7 @@ export function ImageEditor({ locale, onBack }: Props) {
     setPanel(null)
     setStylePanelOpen(false)
     autoFitRef.current = true
-    requestAnimationFrame(() => fitView(target.doc))
+    requestAnimationFrame(() =>{  fitView(target.doc) })
   }, [fitView, resetHistory, setCropState, setDocument, setSelectionState, tabs])
 
   const closeTab = useCallback((id: string) => {
@@ -1617,7 +1649,7 @@ export function ImageEditor({ locale, onBack }: Props) {
     setPanel(null)
     setStylePanelOpen(false)
     autoFitRef.current = true
-    requestAnimationFrame(() => fitView(target.doc))
+    requestAnimationFrame(() =>{  fitView(target.doc) })
   }, [fitView, resetHistory, setCropState, setDocument, setSelectionState, tabs])
 
   const undo = useCallback(() => {
@@ -1649,17 +1681,17 @@ export function ImageEditor({ locale, onBack }: Props) {
     const ids = new Set(selectedLayerIds.length > 0 ? selectedLayerIds : [current.activeLayerId ?? ''])
     const selected = current.layers.filter(layer => ids.has(layer.id) && layer.kind !== 'adjustment')
     if (selected.length === 0) return
-    const bounds = selected.map(layer => {
+    const bounds = selected.map((layer) => {
       const size = layerAlignSize(layer)
       return { x: layer.x, y: layer.y, width: size.width, height: size.height }
     })
     const offsets = alignOffsets(bounds, current.width, current.height, mode)
-    const layers = current.layers.map(layer => {
+    const layers = current.layers.map((layer) => {
       const index = selected.findIndex(item => item.id === layer.id)
       const offset = index >= 0 ? offsets[index] : undefined
       if (!offset || (offset.dx === 0 && offset.dy === 0)) return layer
       return { ...layer, x: layer.x + offset.dx, y: layer.y + offset.dy }
-    }) as Layer[]
+    })
     const next: EditorDoc = { ...current, layers }
     setDocument(next)
     pushHistory(next)
@@ -1674,17 +1706,17 @@ export function ImageEditor({ locale, onBack }: Props) {
       showToast(L('至少选择三个图层才能分布', 'Select at least three layers to distribute'))
       return
     }
-    const bounds = selected.map(layer => {
+    const bounds = selected.map((layer) => {
       const size = layerAlignSize(layer)
       return { x: layer.x, y: layer.y, width: size.width, height: size.height }
     })
     const offsets = distributeOffsets(bounds, axis)
-    const layers = current.layers.map(layer => {
+    const layers = current.layers.map((layer) => {
       const index = selected.findIndex(item => item.id === layer.id)
       const offset = index >= 0 ? offsets[index] : undefined
       if (!offset || (offset.dx === 0 && offset.dy === 0)) return layer
       return { ...layer, x: layer.x + offset.dx, y: layer.y + offset.dy }
-    }) as Layer[]
+    })
     const next: EditorDoc = { ...current, layers }
     setDocument(next)
     pushHistory(next)
@@ -1830,7 +1862,7 @@ export function ImageEditor({ locale, onBack }: Props) {
 
   useEffect(() => {
     const ids = new Set((doc?.layers ?? []).map(layer => layer.id))
-    setSelectedLayerIds(previous => {
+    setSelectedLayerIds((previous) => {
       const kept = previous.filter(id => ids.has(id))
       if (kept.length > 0) return kept
       return doc?.activeLayerId ? [doc.activeLayerId] : []
@@ -2571,36 +2603,44 @@ export function ImageEditor({ locale, onBack }: Props) {
       dragRef.current = { mode: 'crop', startX: point.x, startY: point.y }
       return
     }
-    if (tool === 'move') {
-      const current = editorStore.getDocument()
-      const active = current?.layers.find(layer => layer.id === current?.activeLayerId)
-      if (!active) return
-      if (active.kind !== 'text' && active.kind !== 'adjustment') {
-        const rect = layerVisualRect(active)
-        const pivot = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
-        const rotation = active.rotation ?? 0
-        const handle = hitTestHandle(point, rect, rotation, 8 / editorStore.getView().zoom)
-        if (handle) {
-          const size = layerAlignSize(active)
-          dragRef.current = {
-            mode: 'transform',
-            layerId: active.id,
-            handle,
-            startRect: rect,
-            baseWidth: size.width,
-            baseHeight: size.height,
-            pivot,
-            startRotation: rotation,
-            startAngle: Math.atan2(point.y - pivot.y, point.x - pivot.x) * 180 / Math.PI,
-          }
-          return
-        }
-      }
-      dragRef.current = { mode: 'move', layerId: active.id, startX: point.x, startY: point.y, layerX: active.x, layerY: active.y }
+    // 只有 move 在画布上拖动图层；写成 ToolId 常量比较，新增工具时仍能落到下面的提示分支。
+    if (tool !== CANVAS_MOVE_TOOL) {
+      showToast(L('这个工具将在下一阶段接入', 'This tool arrives in the next phase'))
       return
     }
-    showToast(L('这个工具将在下一阶段接入', 'This tool arrives in the next phase'))
-  }, [L, blurDab, brushDot, cloneAligned, cloneDab, combineWandSelection, commitPen, draw, editMaskId, ensurePaintLayer, healDab, marqueeShape, sampleColor, screenToDoc, setCloneSourceState, setCropState, setGradientDraftState, setGuideDraftState, setSelectionState, setShapeDraftState, shapeKind, showToast, tool, wandContiguous, wandTolerance, zoomAt])
+    const currentLayerDoc = editorStore.getDocument()
+    if (!currentLayerDoc) return
+    const active = currentLayerDoc.layers.find(layer => layer.id === currentLayerDoc.activeLayerId)
+    if (!active) return
+    if (active.kind !== 'text' && active.kind !== 'adjustment') {
+      const rect = layerVisualRect(active)
+      const pivot = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
+      const rotation = active.rotation ?? 0
+      const handle = hitTestHandle(point, rect, rotation, 8 / editorStore.getView().zoom)
+      if (handle) {
+        const size = layerAlignSize(active)
+        dragRef.current = {
+          mode: 'transform',
+          layerId: active.id,
+          handle,
+          startRect: rect,
+          baseWidth: size.width,
+          baseHeight: size.height,
+          pivot,
+          startRotation: rotation,
+          startAngle: Math.atan2(point.y - pivot.y, point.x - pivot.x) * 180 / Math.PI,
+        }
+        return
+      }
+    }
+    dragRef.current = { mode: 'move', layerId: active.id, startX: point.x, startY: point.y, layerX: active.x, layerY: active.y }
+    return
+  }, [
+    L, blurDab, brushDot, cloneAligned, cloneDab, combineWandSelection, commitPen, draw, editMaskId,
+    ensurePaintLayer, healDab, marqueeShape, sampleColor, screenToDoc, setCloneSourceState, setCropState,
+    setGradientDraftState, setGuideDraftState, setSelectionState, setShapeDraftState, shapeKind, showToast,
+    tool, wandContiguous, wandTolerance, zoomAt,
+  ])
 
   const onPointerMove = useCallback((event: ReactPointerEvent<HTMLCanvasElement>) => {
     const drag = dragRef.current
@@ -2748,7 +2788,11 @@ export function ImageEditor({ locale, onBack }: Props) {
     brushSegment(drag.target, drag.lastX, drag.lastY, nextX, nextY)
     dragRef.current = { ...drag, lastX: nextX, lastY: nextY }
     draw()
-  }, [blurSegment, brush.smoothing, brushSegment, cloneSegment, cropAspect, draw, healSegment, marqueeShape, patchLayer, screenToDoc, setCropState, setGradientDraftState, setGuideDraftState, setSelectionState, setShapeDraftState, setViewState, shapeKind])
+  }, [
+    blurSegment, brush.smoothing, brushSegment, cloneSegment, cropAspect, draw, healSegment, marqueeShape,
+    patchLayer, screenToDoc, setCropState, setGradientDraftState, setGuideDraftState, setSelectionState,
+    setShapeDraftState, setViewState, shapeKind,
+  ])
 
   const onPointerUp = useCallback((event: ReactPointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current
@@ -2857,7 +2901,10 @@ export function ImageEditor({ locale, onBack }: Props) {
       const current = editorStore.getDocument()
       if (current) pushHistory(current)
     }
-  }, [L, commitDragSelection, draw, drawGradient, ensurePaintLayer, pushHistory, setCropState, setDocument, setGradientDraftState, setGuideDraftState, setSelectionState, setShapeDraftState, shapeColor])
+  }, [
+    L, commitDragSelection, draw, drawGradient, ensurePaintLayer, pushHistory, setCropState, setDocument,
+    setGradientDraftState, setGuideDraftState, setSelectionState, setShapeDraftState, shapeColor,
+  ])
 
   const onCanvasDoubleClick = useCallback((event: ReactMouseEvent<HTMLCanvasElement>) => {
     if (tool !== 'pen' || penDraftRef.current.length > 0) return
@@ -2943,8 +2990,8 @@ export function ImageEditor({ locale, onBack }: Props) {
       return
     }
     const canvas = compositeDoc(current, '#ffffff')
-    canvas.toBlob(async blob => {
-      if (!blob) return
+    /** `toBlob` 的回调必须是同步函数，编码完成后再交给这里写 PDF。 */
+    const writePdf = async (blob: Blob): Promise<void> => {
       try {
         const bytes = new Uint8Array(await blob.arrayBuffer())
         const pdf = buildPdfFromJpeg(bytes, current.width, current.height)
@@ -2954,7 +3001,8 @@ export function ImageEditor({ locale, onBack }: Props) {
       } catch (error) {
         showToast(error instanceof Error ? error.message : String(error))
       }
-    }, 'image/jpeg', 0.92)
+    }
+    canvas.toBlob((blob) => { if (blob) void writePdf(blob) }, 'image/jpeg', 0.92)
   }, [L, showToast])
 
   const exportPsdFile = useCallback((psb = false) => {
@@ -3066,7 +3114,7 @@ export function ImageEditor({ locale, onBack }: Props) {
     if (format === 'pdf') {
       const canvas = compositeDoc(current, '#ffffff')
       const jpeg = await new Promise<Blob | null>(
-        resolve => canvas.toBlob(resolve, 'image/jpeg', 0.92),
+        (resolve) =>{  canvas.toBlob(resolve, 'image/jpeg', 0.92) },
       )
       if (!jpeg) throw new Error(L('PDF 合成失败', 'PDF export failed'))
       const pdf = buildPdfFromJpeg(new Uint8Array(await jpeg.arrayBuffer()), current.width, current.height)
@@ -3169,7 +3217,7 @@ export function ImageEditor({ locale, onBack }: Props) {
   const clearLut = useCallback(() => {
     const current = editorStore.getDocument()
     if (!current?.activeLayerId) return
-    patchLayer(current.activeLayerId, layer => {
+    patchLayer(current.activeLayerId, (layer) => {
       const { lut: _lut, ...rest } = layer.adjustments
       return { ...layer, adjustments: rest }
     })
@@ -3200,7 +3248,7 @@ export function ImageEditor({ locale, onBack }: Props) {
 
   const readActiveLayerPixels = useCallback((): ImageData | null => {
     const current = editorStore.getDocument()
-    const layer = current?.layers.find(item => item.id === current?.activeLayerId)
+    const layer = current?.layers.find(item => item.id === current.activeLayerId)
     if (!current || !layer) return null
     const canvas = document.createElement('canvas')
     canvas.width = current.width
@@ -3231,7 +3279,7 @@ export function ImageEditor({ locale, onBack }: Props) {
 
   const contentAwareFill = useCallback(() => {
     const current = editorStore.getDocument()
-    const layer = current?.layers.find(item => item.id === current?.activeLayerId)
+    const layer = current?.layers.find(item => item.id === current.activeLayerId)
     const selected = editorStore.getSelection()
     if (!current || !layer) {
       showToast(L('先选择一个图层', 'Select a layer first'))
@@ -3322,7 +3370,7 @@ export function ImageEditor({ locale, onBack }: Props) {
   const autoWhiteBalance = useCallback(() => {
     const data = readActiveLayerPixels()
     const current = editorStore.getDocument()
-    const layer = current?.layers.find(item => item.id === current?.activeLayerId)
+    const layer = current?.layers.find(item => item.id === current.activeLayerId)
     if (!data || !layer) {
       showToast(L('无法读取图层像素', 'The layer pixels cannot be read'))
       return
@@ -3332,7 +3380,7 @@ export function ImageEditor({ locale, onBack }: Props) {
       const y = clamp(Math.round(255 * gain), 0, 255)
       return Math.abs(y - 255) <= 1 ? [] : [{ x: 0, y: 0 }, { x: 255, y }]
     }
-    const curves = layer.adjustments.curves ?? DEFAULT_ADJUSTMENTS.curves
+    const curves = toneSection(layer.adjustments, 'curves')
     updateAdjustments({
       curves: {
         ...curves,
@@ -3473,7 +3521,7 @@ export function ImageEditor({ locale, onBack }: Props) {
     }
     const layers = current.layers.map(item => (
       item.id === layer.id ? { ...item, mask } : item
-    )) as Layer[]
+    ))
     const next: EditorDoc = { ...current, layers }
     setDocument(next)
     pushHistory(next)
@@ -3519,7 +3567,7 @@ export function ImageEditor({ locale, onBack }: Props) {
       image.data[offset + 3] = raster.alpha[index] ?? 0
     }
     ctx.putImageData(image, 0, 0)
-    const layers = current.layers.map(item => item.id === layer.id ? { ...item, mask } : item) as Layer[]
+    const layers = current.layers.map(item => item.id === layer.id ? { ...item, mask } : item)
     const next: EditorDoc = { ...current, layers }
     setDocument(next)
     pushHistory(next)
@@ -3529,9 +3577,9 @@ export function ImageEditor({ locale, onBack }: Props) {
 
   const removeMask = useCallback(() => {    const current = editorStore.getDocument()
     if (!current?.activeLayerId) return
-    const layers = current.layers.map(layer => {
+    const layers = current.layers.map((layer) => {
       if (layer.id !== current.activeLayerId) return layer
-      const rest = { ...layer } as Layer & { mask?: HTMLCanvasElement }
+      const rest = { ...layer }
       delete rest.mask
       return rest
     })
@@ -3685,7 +3733,7 @@ export function ImageEditor({ locale, onBack }: Props) {
       }
       if (mod && event.key.toLowerCase() === 's') {
         event.preventDefault()
-        exportImage('png')
+        void exportImage('png')
         return
       }
       if (mod && event.key.toLowerCase() === 'a') {
@@ -3748,7 +3796,11 @@ export function ImageEditor({ locale, onBack }: Props) {
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
     }
-  }, [chromeHidden, clearPenDraft, commandOpen, copyLayer, deleteLayer, duplicateLayer, exportImage, helpOpen, mergeDown, mergeVisible, openFile, openProjectDialog, pasteLayer, redo, saveProject, selectAll, setSelectionState, undo, zoomAt])
+  }, [
+    chromeHidden, clearPenDraft, commandOpen, copyLayer, deleteLayer, duplicateLayer, exportImage, helpOpen,
+    mergeDown, mergeVisible, openFile, openProjectDialog, pasteLayer, redo, saveProject, selectAll,
+    setSelectionState, undo, zoomAt,
+  ])
 
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
@@ -3759,7 +3811,7 @@ export function ImageEditor({ locale, onBack }: Props) {
       }
     }
     window.addEventListener('paste', onPaste)
-    return () => window.removeEventListener('paste', onPaste)
+    return () =>{  window.removeEventListener('paste', onPaste) }
   }, [loadFiles])
 
   useEffect(() => {
@@ -3769,14 +3821,176 @@ export function ImageEditor({ locale, onBack }: Props) {
       if (!target?.closest('[data-editor-menu]')) setMenu(null)
     }
     document.addEventListener('pointerdown', close)
-    return () => document.removeEventListener('pointerdown', close)
+    return () =>{  document.removeEventListener('pointerdown', close) }
   }, [menu])
 
   const activeAdjustments = activeLayer?.adjustments ?? DEFAULT_ADJUSTMENTS
-  const activeLevels = activeAdjustments.levels ?? DEFAULT_ADJUSTMENTS.levels
-  const activeCurves = activeAdjustments.curves ?? DEFAULT_ADJUSTMENTS.curves
-  const activeColorBalance = activeAdjustments.colorBalance ?? DEFAULT_ADJUSTMENTS.colorBalance
-  const activeStyle: LayerStyle = { ...DEFAULT_LAYER_STYLE, ...(activeLayer?.style ?? {}) }
+  const activeLevels = toneSection(activeAdjustments, 'levels')
+  const activeCurves = toneSection(activeAdjustments, 'curves')
+  const activeColorBalance = toneSection(activeAdjustments, 'colorBalance')
+  const activeStyle = useMemo<LayerStyle>(
+    () => ({ ...DEFAULT_LAYER_STYLE, ...(activeLayer?.style ?? {}) }),
+    [activeLayer?.style],
+  )
+  // 滑杆/曲线回调整理成稳定引用：不再每次渲染给 SliderRow / CurveEditor 传新建函数。
+  const changeHue = useCallback((value: number) => { updateAdjustments({ hue: value }) }, [updateAdjustments])
+  const changeSaturation = useCallback((value: number) => { updateAdjustments({ saturation: value }) }, [updateAdjustments])
+  const changeBrightness = useCallback((value: number) => { updateAdjustments({ brightness: value }) }, [updateAdjustments])
+  const changeContrast = useCallback((value: number) => { updateAdjustments({ contrast: value }) }, [updateAdjustments])
+  const changeExposure = useCallback((value: number) => { updateAdjustments({ exposure: value }) }, [updateAdjustments])
+  const changeShadows = useCallback((value: number) => { updateAdjustments({ shadows: value }) }, [updateAdjustments])
+  const changeHighlights = useCallback((value: number) => { updateAdjustments({ highlights: value }) }, [updateAdjustments])
+  const changeVibrance = useCallback((value: number) => { updateAdjustments({ vibrance: value }) }, [updateAdjustments])
+  const changeSharpen = useCallback((value: number) => { updateAdjustments({ sharpen: value }) }, [updateAdjustments])
+  const changeDenoise = useCallback((value: number) => { updateAdjustments({ denoise: value }) }, [updateAdjustments])
+  const changeNoise = useCallback((value: number) => { updateAdjustments({ noise: value }) }, [updateAdjustments])
+  const changeVignette = useCallback((value: number) => { updateAdjustments({ vignette: value }) }, [updateAdjustments])
+  const changeVignetteRadius = useCallback(
+    (value: number) => { updateAdjustments({ vignetteRadius: value }) },
+    [updateAdjustments],
+  )
+  const changeScanlineSpacing = useCallback((value: number) => {
+    updateAdjustments({ scanlines: { ...activeAdjustments.scanlines, spacing: value } })
+  }, [activeAdjustments, updateAdjustments])
+  const changeScanlineOpacity = useCallback((value: number) => {
+    updateAdjustments({ scanlines: { ...activeAdjustments.scanlines, opacity: value } })
+  }, [activeAdjustments, updateAdjustments])
+  const changeLevelsInBlack = useCallback((value: number) => {
+    updateAdjustments({ levels: { ...activeLevels, inBlack: value } })
+  }, [activeLevels, updateAdjustments])
+  const changeLevelsInWhite = useCallback((value: number) => {
+    updateAdjustments({ levels: { ...activeLevels, inWhite: value } })
+  }, [activeLevels, updateAdjustments])
+  const changeLevelsGamma = useCallback((value: number) => {
+    updateAdjustments({ levels: { ...activeLevels, gamma: value } })
+  }, [activeLevels, updateAdjustments])
+  const changeLevelsOutBlack = useCallback((value: number) => {
+    updateAdjustments({ levels: { ...activeLevels, outBlack: value } })
+  }, [activeLevels, updateAdjustments])
+  const changeLevelsOutWhite = useCallback((value: number) => {
+    updateAdjustments({ levels: { ...activeLevels, outWhite: value } })
+  }, [activeLevels, updateAdjustments])
+  const changeCurvePoints = useCallback((points: CurvePoint[]) => {
+    updateAdjustments({ curves: { ...activeCurves, [curveChannel]: points } })
+  }, [activeCurves, curveChannel, updateAdjustments])
+  const changeLutStrength = useCallback((value: number) => {
+    const lut = activeAdjustments.lut
+    if (!lut) return
+    updateAdjustments({ lut: { ...lut, strength: value / 100 } })
+  }, [activeAdjustments, updateAdjustments])
+  const colorBalanceHandlers = useMemo(() => {
+    const make = (channel: 'r' | 'g' | 'b') => (value: number) => {
+      updateAdjustments({
+        colorBalance: {
+          ...activeColorBalance,
+          [colorBalanceRange]: { ...activeColorBalance[colorBalanceRange], [channel]: value },
+        },
+      })
+    }
+    return { r: make('r'), g: make('g'), b: make('b') }
+  }, [activeColorBalance, colorBalanceRange, updateAdjustments])
+  const changeStrokeSize = useCallback((value: number) => {
+    updateStyle({ stroke: { ...activeStyle.stroke, size: value } })
+  }, [activeStyle, updateStyle])
+  const changeStrokeOpacity = useCallback((value: number) => {
+    updateStyle({ stroke: { ...activeStyle.stroke, opacity: value } })
+  }, [activeStyle, updateStyle])
+  const changeDropShadowOpacity = useCallback((value: number) => {
+    updateStyle({ dropShadow: { ...activeStyle.dropShadow, opacity: value } })
+  }, [activeStyle, updateStyle])
+  const changeDropShadowBlur = useCallback((value: number) => {
+    updateStyle({ dropShadow: { ...activeStyle.dropShadow, blur: value } })
+  }, [activeStyle, updateStyle])
+  const changeDropShadowDistance = useCallback((value: number) => {
+    updateStyle({ dropShadow: { ...activeStyle.dropShadow, distance: value } })
+  }, [activeStyle, updateStyle])
+  const changeDropShadowAngle = useCallback((value: number) => {
+    updateStyle({ dropShadow: { ...activeStyle.dropShadow, angle: value } })
+  }, [activeStyle, updateStyle])
+  const changeColorOverlayOpacity = useCallback((value: number) => {
+    updateStyle({ colorOverlay: { ...activeStyle.colorOverlay, opacity: value } })
+  }, [activeStyle, updateStyle])
+  const changeGradientOverlayAngle = useCallback((value: number) => {
+    updateStyle({ gradientOverlay: { ...activeStyle.gradientOverlay, angle: value } })
+  }, [activeStyle, updateStyle])
+  const changeGradientOverlayOpacity = useCallback((value: number) => {
+    updateStyle({ gradientOverlay: { ...activeStyle.gradientOverlay, opacity: value } })
+  }, [activeStyle, updateStyle])
+  const changeBevelSize = useCallback((value: number) => {
+    updateStyle({ extra: { ...activeStyle.extra, bevel: { ...activeStyle.extra.bevel, size: value } } })
+  }, [activeStyle, updateStyle])
+  const changeBevelDepth = useCallback((value: number) => {
+    updateStyle({ extra: { ...activeStyle.extra, bevel: { ...activeStyle.extra.bevel, depth: value } } })
+  }, [activeStyle, updateStyle])
+  const changeBevelAngle = useCallback((value: number) => {
+    updateStyle({ extra: { ...activeStyle.extra, bevel: { ...activeStyle.extra.bevel, angle: value } } })
+  }, [activeStyle, updateStyle])
+  const changeBevelOpacity = useCallback((value: number) => {
+    updateStyle({ extra: { ...activeStyle.extra, bevel: { ...activeStyle.extra.bevel, opacity: value } } })
+  }, [activeStyle, updateStyle])
+  const changeSatinOpacity = useCallback((value: number) => {
+    updateStyle({ extra: { ...activeStyle.extra, satin: { ...activeStyle.extra.satin, opacity: value } } })
+  }, [activeStyle, updateStyle])
+  const changeSatinDistance = useCallback((value: number) => {
+    updateStyle({ extra: { ...activeStyle.extra, satin: { ...activeStyle.extra.satin, distance: value } } })
+  }, [activeStyle, updateStyle])
+  const changeSatinAngle = useCallback((value: number) => {
+    updateStyle({ extra: { ...activeStyle.extra, satin: { ...activeStyle.extra.satin, angle: value } } })
+  }, [activeStyle, updateStyle])
+  const changeSatinSize = useCallback((value: number) => {
+    updateStyle({ extra: { ...activeStyle.extra, satin: { ...activeStyle.extra.satin, size: value } } })
+  }, [activeStyle, updateStyle])
+  const changeOuterGlowOpacity = useCallback((value: number) => {
+    updateStyle({ outerGlow: { ...activeStyle.outerGlow, opacity: value } })
+  }, [activeStyle, updateStyle])
+  const changeOuterGlowBlur = useCallback((value: number) => {
+    updateStyle({ outerGlow: { ...activeStyle.outerGlow, blur: value } })
+  }, [activeStyle, updateStyle])
+  const changeInnerShadowOpacity = useCallback((value: number) => {
+    updateStyle({ innerShadow: { ...activeStyle.innerShadow, opacity: value } })
+  }, [activeStyle, updateStyle])
+  const changeInnerShadowBlur = useCallback((value: number) => {
+    updateStyle({ innerShadow: { ...activeStyle.innerShadow, blur: value } })
+  }, [activeStyle, updateStyle])
+  const changeInnerShadowDistance = useCallback((value: number) => {
+    updateStyle({ innerShadow: { ...activeStyle.innerShadow, distance: value } })
+  }, [activeStyle, updateStyle])
+  const changeInnerShadowAngle = useCallback((value: number) => {
+    updateStyle({ innerShadow: { ...activeStyle.innerShadow, angle: value } })
+  }, [activeStyle, updateStyle])
+  const changeInnerGlowOpacity = useCallback((value: number) => {
+    updateStyle({ innerGlow: { ...activeStyle.innerGlow, opacity: value } })
+  }, [activeStyle, updateStyle])
+  const changeInnerGlowBlur = useCallback((value: number) => {
+    updateStyle({ innerGlow: { ...activeStyle.innerGlow, blur: value } })
+  }, [activeStyle, updateStyle])
+  const changeTextSize = useCallback((value: number) => {
+    setTextDraft(draft => (draft ? { ...draft, size: value } : draft))
+  }, [])
+  const changeTextLeading = useCallback((value: number) => {
+    setTextDraft(draft => (draft ? { ...draft, leading: value } : draft))
+  }, [])
+  const changeTextTracking = useCallback((value: number) => {
+    setTextDraft(draft => (draft ? { ...draft, tracking: value } : draft))
+  }, [])
+  const changeLayerRotation = useCallback((value: number) => {
+    if (!activeLayer) return
+    patchLayer(activeLayer.id, item => ({ ...item, rotation: value }))
+  }, [activeLayer, patchLayer])
+  const changeLayerScaleX = useCallback((value: number) => {
+    if (!activeLayer) return
+    patchLayer(activeLayer.id, item => ({ ...item, scaleX: value / 100 }))
+  }, [activeLayer, patchLayer])
+  const changeLayerScaleY = useCallback((value: number) => {
+    if (!activeLayer) return
+    patchLayer(activeLayer.id, item => ({ ...item, scaleY: value / 100 }))
+  }, [activeLayer, patchLayer])
+  const changeShapeStrokeWidth = useCallback((value: number) => {
+    patchShape({ strokeWidth: value })
+  }, [patchShape])
+  const changeShapeCornerRadius = useCallback((value: number) => {
+    patchShape({ cornerRadius: value })
+  }, [patchShape])
   const selectionSize = selection ? selectionBounds(selection) : null
   const orderedLayers = useMemo(() => (doc ? [...doc.layers].reverse() : []), [doc])
   const groupNames = new Map((doc?.groups ?? []).map(group => [group.id, group.name]))
@@ -3784,7 +3998,7 @@ export function ImageEditor({ locale, onBack }: Props) {
     [group.id, groupDepth(doc?.groups ?? [], group.id)] as const
   ))), [doc?.groups])
   const groupRows = useMemo(() => (doc ? visibleGroupRows(doc.groups) : []), [doc?.groups])
-  const groupLabels = useMemo(() => new Map((doc?.groups ?? []).map(group => {
+  const groupLabels = useMemo(() => new Map((doc?.groups ?? []).map((group) => {
     const depth = Math.max(0, groupDepth(doc?.groups ?? [], group.id))
     return [group.id, `${'  '.repeat(depth)}${group.name}`] as const
   })), [doc?.groups])
@@ -3823,7 +4037,7 @@ export function ImageEditor({ locale, onBack }: Props) {
   const aiScopeLabel = (() => {
     if (!aiToolDef.needsCanvas) return L('文生图：不需要画布', 'Text to image: no canvas needed')
     if (!doc) return L('打开图片后可用', 'Open an image first')
-    const size = `${formatPixels(doc.width, doc.height)}`
+    const size = formatPixels(doc.width, doc.height)
     if (aiToolDef.selectionMask) {
       const summary = selectionSummary(selectionSize)
       return summary
@@ -3872,12 +4086,12 @@ export function ImageEditor({ locale, onBack }: Props) {
   }, [patchLayer, renameValue, renamingId])
 
   const applyFilter = useCallback((kind: 'blur' | 'grayscale' | 'invert' | 'sharpen' | 'denoise' | 'reset') => {
-    if (kind === 'reset') return resetAdjustments()
-    if (kind === 'blur') return updateAdjustments({ blur: 8 })
-    if (kind === 'sharpen') return updateAdjustments({ sharpen: 100 })
-    if (kind === 'denoise') return updateAdjustments({ denoise: 35 })
-    if (kind === 'grayscale') return updateAdjustments({ grayscale: 100 })
-    return updateAdjustments({ invert: 100 })
+    if (kind === 'reset') {  resetAdjustments(); return }
+    if (kind === 'blur') {  updateAdjustments({ blur: 8 }); return }
+    if (kind === 'sharpen') {  updateAdjustments({ sharpen: 100 }); return }
+    if (kind === 'denoise') {  updateAdjustments({ denoise: 35 }); return }
+    if (kind === 'grayscale') {  updateAdjustments({ grayscale: 100 }); return }
+    updateAdjustments({ invert: 100 })
   }, [resetAdjustments, updateAdjustments])
 
   const proposeAi = useCallback((tool: AiImageToolId) => {
@@ -3923,7 +4137,7 @@ export function ImageEditor({ locale, onBack }: Props) {
         box = def.selectionBox ? selectionRegion(editorStore.getSelection(), current.width, current.height) : null
         if (def.needsCanvas) {
           setAiStatus(L('正在合成画布…', 'Compositing canvas…'))
-          const blob = await new Promise<Blob | null>(resolve => compositeDoc(current).toBlob(resolve, 'image/png'))
+          const blob = await new Promise<Blob | null>((resolve) =>{  compositeDoc(current).toBlob(resolve, 'image/png') })
           if (!blob) throw new Error(L('画布合成失败', 'Canvas export failed'))
           setAiStatus(L('正在上传画布…', 'Uploading canvas…'))
           uploaded = await uploadCanvas(blob, `${current.name || 'canvas'}-${Date.now()}.png`)
@@ -3948,7 +4162,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                   image.data[index * 4 + 3] = 255
                 }
                 maskCtx.putImageData(image, 0, 0)
-                const maskBlob = await new Promise<Blob | null>(resolve => maskCanvas.toBlob(resolve, 'image/png'))
+                const maskBlob = await new Promise<Blob | null>((resolve) =>{  maskCanvas.toBlob(resolve, 'image/png') })
                 if (maskBlob) maskUpload = await uploadCanvas(maskBlob, `mask-${Date.now()}.png`)
               }
             }
@@ -3967,7 +4181,7 @@ export function ImageEditor({ locale, onBack }: Props) {
       const task = await submitAiTask(request.tool, input)
       const done = await waitAiTask(task.id, {
         signal: controller.signal,
-        onProgress: progress => {
+        onProgress: (progress) => {
           if (progress.progress?.label) setAiStatus(progress.progress.label)
         },
       })
@@ -4044,7 +4258,7 @@ export function ImageEditor({ locale, onBack }: Props) {
     const y = clamp(Math.round(rect.y), 0, Math.max(0, current.height - 1))
     const width = clamp(Math.round(rect.width), 1, current.width - x)
     const height = clamp(Math.round(rect.height), 1, current.height - y)
-    const layers = current.layers.map(layer => {
+    const layers = current.layers.map((layer) => {
       const mask = layer.mask ? resizeMask(layer.mask, width, height, -x, -y) : undefined
       return {
         ...layer,
@@ -4058,7 +4272,7 @@ export function ImageEditor({ locale, onBack }: Props) {
     pushHistory(next)
     setCropState(null)
     setSelectionState(null)
-    requestAnimationFrame(() => fitView(next))
+    requestAnimationFrame(() =>{  fitView(next) })
   }, [fitView, pushHistory, setCropState, setDocument, setSelectionState])
 
   const openCanvasDialog = useCallback(() => {
@@ -4091,9 +4305,9 @@ export function ImageEditor({ locale, onBack }: Props) {
     }
     const scaleX = width / current.width
     const scaleY = height / current.height
-    const layers = current.layers.map(layer => {
+    const layers = current.layers.map((layer) => {
       if (layer.kind === 'adjustment') {
-        return { ...layer, x: layer.x * scaleX, y: layer.y * scaleY } as Layer
+        return { ...layer, x: layer.x * scaleX, y: layer.y * scaleY }
       }
       const canvas = document.createElement('canvas')
       canvas.width = width
@@ -4131,7 +4345,7 @@ export function ImageEditor({ locale, onBack }: Props) {
     setImageDialog(null)
     setSelectionState(null)
     setCropState(null)
-    requestAnimationFrame(() => fitView(next))
+    requestAnimationFrame(() =>{  fitView(next) })
   }, [fitView, imageDialog, pushHistory, setCropState, setDocument, setSelectionState])
 
   const applyCanvasSize = useCallback(() => {
@@ -4141,7 +4355,7 @@ export function ImageEditor({ locale, onBack }: Props) {
     const width = clamp(Math.round(dialog.width), 1, 20000)
     const height = clamp(Math.round(dialog.height), 1, 20000)
     const offset = canvasOffset(dialog.anchor, current.width, current.height, width, height)
-    const layers = current.layers.map(layer => {
+    const layers = current.layers.map((layer) => {
       const mask = layer.mask ? resizeMask(layer.mask, width, height, offset.x, offset.y) : undefined
       return {
         ...layer,
@@ -4156,7 +4370,7 @@ export function ImageEditor({ locale, onBack }: Props) {
     setCanvasDialog(null)
     setSelectionState(null)
     setCropState(null)
-    requestAnimationFrame(() => fitView(next))
+    requestAnimationFrame(() =>{  fitView(next) })
   }, [canvasDialog, fitView, pushHistory, setCropState, setDocument, setSelectionState])
 
   const menus = [
@@ -4171,8 +4385,8 @@ export function ImageEditor({ locale, onBack }: Props) {
         { label: L('导出 AVIF', 'Export AVIF'), shortcut: '', run: () => exportImage('avif') },
         { label: L('导出 TIFF', 'Export TIFF'), shortcut: '', run: exportTiff },
         { label: L('导出 PDF', 'Export PDF'), shortcut: '', run: exportPdf },
-        { label: L('导出 PSD…', 'Export PSD…'), shortcut: '', run: () => exportPsdFile(false) },
-        { label: L('导出 PSB…', 'Export PSB…'), shortcut: '', run: () => exportPsdFile(true) },
+        { label: L('导出 PSD…', 'Export PSD…'), shortcut: '', run: () =>{  exportPsdFile(false) } },
+        { label: L('导出 PSB…', 'Export PSB…'), shortcut: '', run: () =>{  exportPsdFile(true) } },
         { label: T('Close AI image creation'), shortcut: '', run: onBack },
       ],
     },
@@ -4188,7 +4402,7 @@ export function ImageEditor({ locale, onBack }: Props) {
     },
     {
       id: 'image', label: L('图像', 'Image'), items: [
-        { label: L('裁剪', 'Crop'), shortcut: 'C', run: () => setTool('crop') },
+        { label: L('裁剪', 'Crop'), shortcut: 'C', run: () =>{  setTool('crop') } },
         { label: L('图像大小…', 'Image size…'), shortcut: '', run: openImageDialog },
         { label: L('画布大小…', 'Canvas size…'), shortcut: '', run: openCanvasDialog },
       ],
@@ -4198,8 +4412,8 @@ export function ImageEditor({ locale, onBack }: Props) {
         { label: L('新建绘画图层', 'New paint layer'), shortcut: '', run: addPaintLayer },
         { label: L('新建调整图层', 'New adjustment layer'), shortcut: '', run: addAdjustmentLayer },
         { label: L('从图片新建图层…', 'New layer from image…'), shortcut: '', run: addImageLayer },
-        { label: L('上移图层', 'Move layer up'), shortcut: '', run: () => moveLayer(1) },
-        { label: L('下移图层', 'Move layer down'), shortcut: '', run: () => moveLayer(-1) },
+        { label: L('上移图层', 'Move layer up'), shortcut: '', run: () =>{  moveLayer(1) } },
+        { label: L('下移图层', 'Move layer down'), shortcut: '', run: () =>{  moveLayer(-1) } },
         { label: L('向下合并', 'Merge down'), shortcut: '⌘E', run: mergeDown },
         { label: L('合并可见图层', 'Merge visible'), shortcut: '⇧⌘E', run: mergeVisible },
         {
@@ -4207,7 +4421,7 @@ export function ImageEditor({ locale, onBack }: Props) {
           shortcut: '',
           run: () => {
             const current = editorStore.getDocument()
-            const layer = current?.layers.find(item => item.id === current?.activeLayerId)
+            const layer = current?.layers.find(item => item.id === current.activeLayerId)
             if (!layer || layer.kind === 'adjustment') return
             patchLayer(layer.id, item => ({ ...item, clipping: item.clipping !== true }))
           },
@@ -4217,36 +4431,36 @@ export function ImageEditor({ locale, onBack }: Props) {
     {
       id: 'select', label: L('选择', 'Select'), items: [
         { label: L('全选', 'Select all'), shortcut: '⌘A', run: selectAll },
-        { label: L('取消选择', 'Deselect'), shortcut: '⌘D', run: () => setSelectionState(null) },
+        { label: L('取消选择', 'Deselect'), shortcut: '⌘D', run: () =>{  setSelectionState(null) } },
         { label: L('清除选区内容', 'Clear selection'), shortcut: '', run: clearSelectionPixels },
       ],
     },
     {
       id: 'filter', label: L('滤镜', 'Filter'), items: [
-        { label: L('高斯模糊', 'Gaussian blur'), shortcut: '', run: () => applyFilter('blur') },
-        { label: L('锐化', 'Sharpen'), shortcut: '', run: () => applyFilter('sharpen') },
-        { label: L('降噪', 'Denoise'), shortcut: '', run: () => applyFilter('denoise') },
+        { label: L('高斯模糊', 'Gaussian blur'), shortcut: '', run: () =>{  applyFilter('blur') } },
+        { label: L('锐化', 'Sharpen'), shortcut: '', run: () =>{  applyFilter('sharpen') } },
+        { label: L('降噪', 'Denoise'), shortcut: '', run: () =>{  applyFilter('denoise') } },
         { label: L('内容感知填充', 'Content-aware fill'), shortcut: '', run: contentAwareFill },
         { label: L('加载 3D LUT…', 'Load 3D LUT…'), shortcut: '', run: () => lutFileRef.current?.click() },
-        { label: L('黑白', 'Black & white'), shortcut: '', run: () => applyFilter('grayscale') },
-        { label: L('反相', 'Invert'), shortcut: '', run: () => applyFilter('invert') },
-        { label: L('清除滤镜', 'Clear filters'), shortcut: '', run: () => applyFilter('reset') },
-        { label: L('AI 消除…', 'AI erase…'), shortcut: '', run: () => proposeAi('image-smart-erase') },
+        { label: L('黑白', 'Black & white'), shortcut: '', run: () =>{  applyFilter('grayscale') } },
+        { label: L('反相', 'Invert'), shortcut: '', run: () =>{  applyFilter('invert') } },
+        { label: L('清除滤镜', 'Clear filters'), shortcut: '', run: () =>{  applyFilter('reset') } },
+        { label: L('AI 消除…', 'AI erase…'), shortcut: '', run: () =>{  proposeAi('image-smart-erase') } },
       ],
     },
     {
       id: 'view', label: L('视图', 'View'), items: [
-        { label: L('标尺', 'Rulers'), shortcut: '⌘R', run: () => setShowRulers(value => !value) },
-        { label: L('网格', 'Grid'), shortcut: '', run: () => setShowGrid(value => !value) },
-        { label: L('网格大小', 'Grid size'), shortcut: '', run: () => setGridSize(value => value === 25 ? 50 : value === 50 ? 100 : 25) },
-        { label: L('导航器', 'Navigator'), shortcut: '', run: () => setShowNavigator(value => !value) },
-        { label: L('清除参考线', 'Clear guides'), shortcut: '', run: () => setGuides([]) },
-        { label: L('放大', 'Zoom in'), shortcut: '⌘+', run: () => zoomAt(editorStore.getView().zoom * 1.25, (stageRef.current?.clientWidth ?? 0) / 2, (stageRef.current?.clientHeight ?? 0) / 2) },
-        { label: L('缩小', 'Zoom out'), shortcut: '⌘-', run: () => zoomAt(editorStore.getView().zoom * 0.8, (stageRef.current?.clientWidth ?? 0) / 2, (stageRef.current?.clientHeight ?? 0) / 2) },
-        { label: L('适合窗口', 'Fit on screen'), shortcut: '', run: () => fitView(editorStore.getDocument()) },
-        { label: L('100%', '100%'), shortcut: '', run: () => zoomAt(1, (stageRef.current?.clientWidth ?? 0) / 2, (stageRef.current?.clientHeight ?? 0) / 2) },
-        { label: L('图层面板', 'Layers panel'), shortcut: '', run: () => setMobileLayers(value => !value) },
-        { label: L('键盘快捷键…', 'Keyboard shortcuts…'), shortcut: '?', run: () => setHelpOpen(true) },
+        { label: L('标尺', 'Rulers'), shortcut: '⌘R', run: () =>{  setShowRulers(value => !value) } },
+        { label: L('网格', 'Grid'), shortcut: '', run: () =>{  setShowGrid(value => !value) } },
+        { label: L('网格大小', 'Grid size'), shortcut: '', run: () =>{  setGridSize(value => value === 25 ? 50 : value === 50 ? 100 : 25) } },
+        { label: L('导航器', 'Navigator'), shortcut: '', run: () =>{  setShowNavigator(value => !value) } },
+        { label: L('清除参考线', 'Clear guides'), shortcut: '', run: () =>{  setGuides([]) } },
+        { label: L('放大', 'Zoom in'), shortcut: '⌘+', run: () =>{  zoomAt(editorStore.getView().zoom * 1.25, (stageRef.current?.clientWidth ?? 0) / 2, (stageRef.current?.clientHeight ?? 0) / 2) } },
+        { label: L('缩小', 'Zoom out'), shortcut: '⌘-', run: () =>{  zoomAt(editorStore.getView().zoom * 0.8, (stageRef.current?.clientWidth ?? 0) / 2, (stageRef.current?.clientHeight ?? 0) / 2) } },
+        { label: L('适合窗口', 'Fit on screen'), shortcut: '', run: () =>{  fitView(editorStore.getDocument()) } },
+        { label: L('100%', '100%'), shortcut: '', run: () =>{  zoomAt(1, (stageRef.current?.clientWidth ?? 0) / 2, (stageRef.current?.clientHeight ?? 0) / 2) } },
+        { label: L('图层面板', 'Layers panel'), shortcut: '', run: () =>{  setMobileLayers(value => !value) } },
+        { label: L('键盘快捷键…', 'Keyboard shortcuts…'), shortcut: '?', run: () =>{  setHelpOpen(true) } },
       ],
     },
   ]
@@ -4262,7 +4476,7 @@ export function ImageEditor({ locale, onBack }: Props) {
       group: L('工具', 'Tools'),
       label: L(TOOL_LABEL[id].zh, TOOL_LABEL[id].en),
       shortcut: '',
-      run: () => setTool(id),
+      run: () =>{  setTool(id) },
     })),
   ]
   const filteredCommands = commandOpen
@@ -4278,7 +4492,7 @@ export function ImageEditor({ locale, onBack }: Props) {
           min={0}
           max={50}
           value={maskFeather}
-          onChange={event => setMaskFeather(clamp(Number(event.target.value), 0, 50))}
+          onChange={(event) =>{  setMaskFeather(clamp(Number(event.target.value), 0, 50)) }}
         />
       </label>
       <label className={styles.option}>{L('扩展', 'Shift')}
@@ -4288,7 +4502,7 @@ export function ImageEditor({ locale, onBack }: Props) {
           min={-30}
           max={30}
           value={selectionShift}
-          onChange={event => setSelectionShift(clamp(Number(event.target.value), -30, 30))}
+          onChange={(event) =>{  setSelectionShift(clamp(Number(event.target.value), -30, 30)) }}
         />
       </label>
       <label className={styles.option}>{L('对比', 'Contrast')}
@@ -4298,7 +4512,7 @@ export function ImageEditor({ locale, onBack }: Props) {
           min={-100}
           max={100}
           value={selectionContrast}
-          onChange={event => setSelectionContrast(clamp(Number(event.target.value), -100, 100))}
+          onChange={(event) =>{  setSelectionContrast(clamp(Number(event.target.value), -100, 100)) }}
         />
       </label>
       <label className={styles.option}>{L('密度', 'Density')}
@@ -4308,7 +4522,7 @@ export function ImageEditor({ locale, onBack }: Props) {
           min={0}
           max={100}
           value={selectionDensity}
-          onChange={event => setSelectionDensity(clamp(Number(event.target.value), 0, 100))}
+          onChange={(event) =>{  setSelectionDensity(clamp(Number(event.target.value), 0, 100)) }}
         />
       </label>
       <button type="button" className={styles.ghostButton} disabled={!selection || !activeLayer} onClick={selectionToMask}>
@@ -4319,12 +4533,12 @@ export function ImageEditor({ locale, onBack }: Props) {
 
   return (
     <div
-      className={styles.editor + (chromeHidden ? ' ' + styles.chromeHidden : '')}
-      onDragOver={event => event.preventDefault()}
-      onDrop={event => { event.preventDefault(); void loadFiles(event.dataTransfer.files) }}
+      className={joinClasses(styles.editor, chromeHidden && styles.chromeHidden)}
+      onDragOver={(event) =>{  event.preventDefault() }}
+      onDrop={(event) => { event.preventDefault(); void loadFiles(event.dataTransfer.files) }}
     >
       {chromeHidden && (
-        <button type="button" className={styles.exitChrome} onClick={() => setChromeHidden(false)} title="F">F</button>
+        <button type="button" className={styles.exitChrome} onClick={() =>{  setChromeHidden(false) }} title="F">F</button>
       )}
       <header className={styles.topbar}>
         <button type="button" className={styles.back} onClick={onBack} title={T('Close AI image creation')} aria-label={T('Close AI image creation')}>←</button>
@@ -4340,8 +4554,8 @@ export function ImageEditor({ locale, onBack }: Props) {
             <div key={item.id} className={styles.menuWrap}>
               <button
                 type="button"
-                className={styles.menuButton + (menu === item.id ? ' ' + styles.menuButtonOpen : '')}
-                onClick={event => {
+                className={joinClasses(styles.menuButton, menu === item.id && styles.menuButtonOpen)}
+                onClick={(event) => {
                   if (menu === item.id) {
                     setMenu(null)
                     return
@@ -4380,18 +4594,20 @@ export function ImageEditor({ locale, onBack }: Props) {
           <button
             type="button"
             className={styles.iconButton}
-            onClick={() => setHelpOpen(true)}
+            onClick={() =>{  setHelpOpen(true) }}
             title={L('键盘快捷键 (?)', 'Keyboard shortcuts (?)')}
             aria-label={L('键盘快捷键', 'Keyboard shortcuts')}
             aria-haspopup="dialog"
           >
             ?
           </button>
-          <button type="button" className={styles.primaryButton} onClick={() => exportImage('png')}>{L('导出 PNG', 'Export PNG')}</button>
+          <button type="button" className={styles.primaryButton} onClick={() => { void exportImage('png') }}>
+            {L('导出 PNG', 'Export PNG')}
+          </button>
           <button
             type="button"
             className={styles.mobileToggle}
-            onClick={() => setMobileLayers(value => !value)}
+            onClick={() =>{  setMobileLayers(value => !value) }}
             aria-expanded={mobileLayers}
             aria-controls="awbotdsh-editor-sidebar"
           >
@@ -4406,9 +4622,9 @@ export function ImageEditor({ locale, onBack }: Props) {
             key={tab.id}
             role="button"
             tabIndex={0}
-            className={styles.tab + (tab.id === activeTabId ? ' ' + styles.tabActive : '')}
-            onClick={() => switchTab(tab.id)}
-            onKeyDown={event => {
+            className={joinClasses(styles.tab, tab.id === activeTabId && styles.tabActive)}
+            onClick={() =>{  switchTab(tab.id) }}
+            onKeyDown={(event) => {
               if (event.key === 'Enter' || event.key === ' ') {
                 event.preventDefault()
                 switchTab(tab.id)
@@ -4421,7 +4637,7 @@ export function ImageEditor({ locale, onBack }: Props) {
               className={styles.tabClose}
               title={L('关闭标签', 'Close tab')}
               aria-label={`${L('关闭标签', 'Close tab')} ${tab.doc.name || L('未命名', 'Untitled')}`}
-              onClick={event => { event.stopPropagation(); closeTab(tab.id) }}
+              onClick={(event) => { event.stopPropagation(); closeTab(tab.id) }}
             >
               ×
             </button>
@@ -4443,22 +4659,22 @@ export function ImageEditor({ locale, onBack }: Props) {
         {(tool === 'brush' || tool === 'eraser') && (
           <>
             <label className={styles.option}>{L('大小', 'Size')}
-              <input type="range" min={1} max={200} value={brush.size} onChange={event => setBrush({ ...brush, size: Number(event.target.value) })} />
+              <input type="range" min={1} max={200} value={brush.size} onChange={(event) =>{  setBrush({ ...brush, size: Number(event.target.value) }) }} />
               <span>{brush.size}px</span>
             </label>
             <label className={styles.option}>{L('不透明度', 'Opacity')}
-              <input type="range" min={1} max={100} value={brush.opacity} onChange={event => setBrush({ ...brush, opacity: Number(event.target.value) })} />
+              <input type="range" min={1} max={100} value={brush.opacity} onChange={(event) =>{  setBrush({ ...brush, opacity: Number(event.target.value) }) }} />
               <span>{brush.opacity}%</span>
             </label>
             <label className={styles.option}>{L('硬度', 'Hardness')}
-              <input type="range" min={0} max={100} value={brush.hardness} onChange={event => setBrush({ ...brush, hardness: Number(event.target.value) })} />
+              <input type="range" min={0} max={100} value={brush.hardness} onChange={(event) =>{  setBrush({ ...brush, hardness: Number(event.target.value) }) }} />
               <span>{brush.hardness}%</span>
             </label>
             <label className={styles.option}>{L('平滑', 'Smoothing')}
-              <input type="range" min={0} max={100} value={brush.smoothing} onChange={event => setBrush({ ...brush, smoothing: Number(event.target.value) })} />
+              <input type="range" min={0} max={100} value={brush.smoothing} onChange={(event) =>{  setBrush({ ...brush, smoothing: Number(event.target.value) }) }} />
               <span>{brush.smoothing}%</span>
             </label>
-            <input className={styles.colorInput} type="color" value={brush.color} onChange={event => setBrush({ ...brush, color: event.target.value })} title={L('颜色', 'Color')} />
+            <input className={styles.colorInput} type="color" value={brush.color} onChange={(event) =>{  setBrush({ ...brush, color: event.target.value }) }} title={L('颜色', 'Color')} />
             {editingMask && (
               <span className={styles.optionHint}>{L('正在编辑蒙版：画笔显示，橡皮隐藏', 'Editing mask: brush reveals, eraser hides')}</span>
             )}
@@ -4467,36 +4683,36 @@ export function ImageEditor({ locale, onBack }: Props) {
         {tool === 'move' && activeLayer && (
           <>
             <label className={styles.option}>X
-              <input className={styles.numberInput} type="number" value={Math.round(activeLayer.x)} onChange={event => patchLayer(activeLayer.id, layer => ({ ...layer, x: Number(event.target.value) }))} />
+              <input className={styles.numberInput} type="number" value={Math.round(activeLayer.x)} onChange={(event) =>{  patchLayer(activeLayer.id, layer => ({ ...layer, x: Number(event.target.value) })) }} />
             </label>
             <label className={styles.option}>Y
-              <input className={styles.numberInput} type="number" value={Math.round(activeLayer.y)} onChange={event => patchLayer(activeLayer.id, layer => ({ ...layer, y: Number(event.target.value) }))} />
+              <input className={styles.numberInput} type="number" value={Math.round(activeLayer.y)} onChange={(event) =>{  patchLayer(activeLayer.id, layer => ({ ...layer, y: Number(event.target.value) })) }} />
             </label>
           </>
         )}
         {tool === 'zoom' && (
           <>
-            <button type="button" className={styles.smallButton} aria-label={L('缩小', 'Zoom out')} onClick={() => zoomAt(editorStore.getView().zoom * 0.8, (stageRef.current?.clientWidth ?? 0) / 2, (stageRef.current?.clientHeight ?? 0) / 2)}>−</button>
+            <button type="button" className={styles.smallButton} aria-label={L('缩小', 'Zoom out')} onClick={() =>{  zoomAt(editorStore.getView().zoom * 0.8, (stageRef.current?.clientWidth ?? 0) / 2, (stageRef.current?.clientHeight ?? 0) / 2) }}>−</button>
             <span className={styles.zoomText}>{zoomPercent}</span>
-            <button type="button" className={styles.smallButton} aria-label={L('放大', 'Zoom in')} onClick={() => zoomAt(editorStore.getView().zoom * 1.25, (stageRef.current?.clientWidth ?? 0) / 2, (stageRef.current?.clientHeight ?? 0) / 2)}>+</button>
-            <button type="button" className={styles.ghostButton} onClick={() => fitView(editorStore.getDocument())}>{L('适合窗口', 'Fit')}</button>
+            <button type="button" className={styles.smallButton} aria-label={L('放大', 'Zoom in')} onClick={() =>{  zoomAt(editorStore.getView().zoom * 1.25, (stageRef.current?.clientWidth ?? 0) / 2, (stageRef.current?.clientHeight ?? 0) / 2) }}>+</button>
+            <button type="button" className={styles.ghostButton} onClick={() =>{  fitView(editorStore.getDocument()) }}>{L('适合窗口', 'Fit')}</button>
           </>
         )}
         {tool === 'clone' && (
           <>
             <label className={styles.option}>{L('大小', 'Size')}
-              <input type="range" min={1} max={200} value={brush.size} onChange={event => setBrush({ ...brush, size: Number(event.target.value) })} />
+              <input type="range" min={1} max={200} value={brush.size} onChange={(event) =>{  setBrush({ ...brush, size: Number(event.target.value) }) }} />
               <span>{brush.size}px</span>
             </label>
             <label className={styles.option}>{L('不透明度', 'Opacity')}
-              <input type="range" min={1} max={100} value={brush.opacity} onChange={event => setBrush({ ...brush, opacity: Number(event.target.value) })} />
+              <input type="range" min={1} max={100} value={brush.opacity} onChange={(event) =>{  setBrush({ ...brush, opacity: Number(event.target.value) }) }} />
               <span>{brush.opacity}%</span>
             </label>
             <label className={styles.modalCheck}>
               <input
                 type="checkbox"
                 checked={cloneAligned}
-                onChange={event => {
+                onChange={(event) => {
                   setCloneAligned(event.target.checked)
                   cloneAlignedOffsetRef.current = null
                 }}
@@ -4524,11 +4740,11 @@ export function ImageEditor({ locale, onBack }: Props) {
         {tool === 'blur' && (
           <>
             <label className={styles.option}>{L('大小', 'Size')}
-              <input type="range" min={1} max={200} value={brush.size} onChange={event => setBrush({ ...brush, size: Number(event.target.value) })} />
+              <input type="range" min={1} max={200} value={brush.size} onChange={(event) =>{  setBrush({ ...brush, size: Number(event.target.value) }) }} />
               <span>{brush.size}px</span>
             </label>
             <label className={styles.option}>{L('强度', 'Strength')}
-              <input type="range" min={1} max={100} value={brush.opacity} onChange={event => setBrush({ ...brush, opacity: Number(event.target.value) })} />
+              <input type="range" min={1} max={100} value={brush.opacity} onChange={(event) =>{  setBrush({ ...brush, opacity: Number(event.target.value) }) }} />
               <span>{brush.opacity}%</span>
             </label>
             <span className={styles.optionHint}>{L('在绘画图层上拖动模糊', 'Drag on a paint layer to blur')}</span>
@@ -4537,11 +4753,11 @@ export function ImageEditor({ locale, onBack }: Props) {
         {tool === 'heal' && (
           <>
             <label className={styles.option}>{L('大小', 'Size')}
-              <input type="range" min={2} max={200} value={brush.size} onChange={event => setBrush({ ...brush, size: Number(event.target.value) })} />
+              <input type="range" min={2} max={200} value={brush.size} onChange={(event) =>{  setBrush({ ...brush, size: Number(event.target.value) }) }} />
               <span>{brush.size}px</span>
             </label>
             <label className={styles.option}>{L('强度', 'Strength')}
-              <input type="range" min={1} max={100} value={brush.opacity} onChange={event => setBrush({ ...brush, opacity: Number(event.target.value) })} />
+              <input type="range" min={1} max={100} value={brush.opacity} onChange={(event) =>{  setBrush({ ...brush, opacity: Number(event.target.value) }) }} />
               <span>{brush.opacity}%</span>
             </label>
             <span className={styles.optionHint}>{L('在污点上拖动，自动取样周围颜色修补', 'Drag over a blemish to heal from surrounding color')}</span>
@@ -4553,28 +4769,28 @@ export function ImageEditor({ locale, onBack }: Props) {
               <button
                 type="button"
                 className={gradientType === 'linear' ? styles.primaryButton : styles.ghostButton}
-                onClick={() => setGradientType('linear')}
+                onClick={() =>{  setGradientType('linear') }}
               >
                 {L('线性', 'Linear')}
               </button>
               <button
                 type="button"
                 className={gradientType === 'radial' ? styles.primaryButton : styles.ghostButton}
-                onClick={() => setGradientType('radial')}
+                onClick={() =>{  setGradientType('radial') }}
               >
                 {L('径向', 'Radial')}
               </button>
             </span>
             <label className={styles.option}>{L('起始', 'From')}
-              <input className={styles.colorInput} type="color" value={gradientColors.from} onChange={event => setGradientColors({ ...gradientColors, from: event.target.value })} />
+              <input className={styles.colorInput} type="color" value={gradientColors.from} onChange={(event) =>{  setGradientColors({ ...gradientColors, from: event.target.value }) }} />
             </label>
             <label className={styles.option}>{L('结束', 'To')}
-              <input className={styles.colorInput} type="color" value={gradientColors.to} onChange={event => setGradientColors({ ...gradientColors, to: event.target.value })} />
+              <input className={styles.colorInput} type="color" value={gradientColors.to} onChange={(event) =>{  setGradientColors({ ...gradientColors, to: event.target.value }) }} />
             </label>
             <button
               type="button"
               className={styles.ghostButton}
-              onClick={() => setGradientColors({ from: gradientColors.to, to: gradientColors.from })}
+              onClick={() =>{  setGradientColors({ from: gradientColors.to, to: gradientColors.from }) }}
             >
               {L('交换', 'Swap')}
             </button>
@@ -4587,8 +4803,8 @@ export function ImageEditor({ locale, onBack }: Props) {
             {penDraft.length === 0 && activeLayer?.kind === 'path' && (
               <span className={styles.optionHint}>{`${activeLayer.nodes.length} ${L('个锚点；拖动锚点编辑，双击删除', 'anchors; drag to edit, double-click to remove')}`}</span>
             )}
-            <button type="button" className={styles.ghostButton} disabled={penDraft.length < 2} onClick={() => commitPen(false)}>{L('完成路径', 'Finish path')}</button>
-            <button type="button" className={styles.ghostButton} disabled={penDraft.length < 3} onClick={() => commitPen(true)}>{L('闭合路径', 'Close path')}</button>
+            <button type="button" className={styles.ghostButton} disabled={penDraft.length < 2} onClick={() =>{  commitPen(false) }}>{L('完成路径', 'Finish path')}</button>
+            <button type="button" className={styles.ghostButton} disabled={penDraft.length < 3} onClick={() =>{  commitPen(true) }}>{L('闭合路径', 'Close path')}</button>
             <button type="button" className={styles.ghostButton} disabled={penDraft.length === 0} onClick={clearPenDraft}>{L('取消', 'Cancel')}</button>
           </>
         )}
@@ -4598,11 +4814,11 @@ export function ImageEditor({ locale, onBack }: Props) {
         {tool === 'wand' && (
           <>
             <label className={styles.option}>{L('容差', 'Tolerance')}
-              <input type="range" min={0} max={255} value={wandTolerance} onChange={event => setWandTolerance(Number(event.target.value))} />
+              <input type="range" min={0} max={255} value={wandTolerance} onChange={(event) =>{  setWandTolerance(Number(event.target.value)) }} />
               <span>{wandTolerance}</span>
             </label>
             <label className={styles.modalCheck}>
-              <input type="checkbox" checked={wandContiguous} onChange={event => setWandContiguous(event.target.checked)} />
+              <input type="checkbox" checked={wandContiguous} onChange={(event) =>{  setWandContiguous(event.target.checked) }} />
               {L('连续', 'Contiguous')}
             </label>
             <span className={styles.optionHint}>
@@ -4611,7 +4827,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                 : L('点击画布按颜色建立选区', 'Click the canvas to select by color')}
             </span>
             <button type="button" className={styles.ghostButton} onClick={selectAll}>{L('全选', 'Select all')}</button>
-            <button type="button" className={styles.ghostButton} disabled={!selection} onClick={() => setSelectionState(null)}>
+            <button type="button" className={styles.ghostButton} disabled={!selection} onClick={() =>{  setSelectionState(null) }}>
               {L('取消选择', 'Deselect')}
             </button>
             {selectionMaskControls}
@@ -4625,7 +4841,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                 : L('在画布上拖拽绘制套索', 'Drag on the canvas to draw a lasso')}
             </span>
             <button type="button" className={styles.ghostButton} onClick={selectAll}>{L('全选', 'Select all')}</button>
-            <button type="button" className={styles.ghostButton} disabled={!selection} onClick={() => setSelectionState(null)}>
+            <button type="button" className={styles.ghostButton} disabled={!selection} onClick={() =>{  setSelectionState(null) }}>
               {L('取消选择', 'Deselect')}
             </button>
             {selectionMaskControls}
@@ -4637,28 +4853,28 @@ export function ImageEditor({ locale, onBack }: Props) {
               <button
                 type="button"
                 className={shapeKind === 'rect' ? styles.primaryButton : styles.ghostButton}
-                onClick={() => setShapeKind('rect')}
+                onClick={() =>{  setShapeKind('rect') }}
               >
                 {L('矩形', 'Rect')}
               </button>
               <button
                 type="button"
                 className={shapeKind === 'ellipse' ? styles.primaryButton : styles.ghostButton}
-                onClick={() => setShapeKind('ellipse')}
+                onClick={() =>{  setShapeKind('ellipse') }}
               >
                 {L('椭圆', 'Ellipse')}
               </button>
               <button
                 type="button"
                 className={shapeKind === 'line' ? styles.primaryButton : styles.ghostButton}
-                onClick={() => setShapeKind('line')}
+                onClick={() =>{  setShapeKind('line') }}
               >
                 {L('直线', 'Line')}
               </button>
             </span>
             {shapeKind !== 'line' && (
               <label className={styles.option}>{L('填充', 'Fill')}
-                <input className={styles.colorInput} type="color" value={shapeColor} onChange={event => setShapeColor(event.target.value)} />
+                <input className={styles.colorInput} type="color" value={shapeColor} onChange={(event) =>{  setShapeColor(event.target.value) }} />
               </label>
             )}
             <span className={styles.optionHint}>{L('在画布上拖拽绘制', 'Drag on the canvas to draw')}</span>
@@ -4670,14 +4886,14 @@ export function ImageEditor({ locale, onBack }: Props) {
               <button
                 type="button"
                 className={marqueeShape === 'rect' ? styles.primaryButton : styles.ghostButton}
-                onClick={() => setMarqueeShape('rect')}
+                onClick={() =>{  setMarqueeShape('rect') }}
               >
                 {L('矩形', 'Rect')}
               </button>
               <button
                 type="button"
                 className={marqueeShape === 'ellipse' ? styles.primaryButton : styles.ghostButton}
-                onClick={() => setMarqueeShape('ellipse')}
+                onClick={() =>{  setMarqueeShape('ellipse') }}
               >
                 {L('椭圆', 'Ellipse')}
               </button>
@@ -4688,7 +4904,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                 : L('拖拽建立选区', 'Drag to select')}
             </span>
             <button type="button" className={styles.ghostButton} onClick={selectAll}>{L('全选', 'Select all')}</button>
-            <button type="button" className={styles.ghostButton} disabled={!selection} onClick={() => setSelectionState(null)}>
+            <button type="button" className={styles.ghostButton} disabled={!selection} onClick={() =>{  setSelectionState(null) }}>
               {L('取消选择', 'Deselect')}
             </button>
             {selectionMaskControls}
@@ -4705,7 +4921,7 @@ export function ImageEditor({ locale, onBack }: Props) {
               <select
                 className={styles.optionSelect}
                 value={cropAspect}
-                onChange={event => setCropAspect(event.target.value as CropAspect)}
+                onChange={(event) =>{  setCropAspect(event.target.value as CropAspect) }}
               >
                 {CROP_ASPECTS.map(item => <option key={item.id} value={item.id}>{L(item.zh, item.en)}</option>)}
               </select>
@@ -4713,7 +4929,7 @@ export function ImageEditor({ locale, onBack }: Props) {
             <button type="button" className={styles.primaryButton} disabled={!crop || crop.width < 1 || crop.height < 1} onClick={applyCrop}>
               {L('应用裁剪', 'Apply crop')}
             </button>
-            <button type="button" className={styles.ghostButton} disabled={!crop} onClick={() => setCropState(null)}>
+            <button type="button" className={styles.ghostButton} disabled={!crop} onClick={() =>{  setCropState(null) }}>
               {L('取消', 'Cancel')}
             </button>
           </>
@@ -4736,8 +4952,8 @@ export function ImageEditor({ locale, onBack }: Props) {
             <button
               key={id}
               type="button"
-              className={styles.toolButton + (tool === id ? ' ' + styles.toolActive : '')}
-              onClick={() => setTool(id)}
+              className={joinClasses(styles.toolButton, tool === id && styles.toolActive)}
+              onClick={() =>{  setTool(id) }}
               title={L(TOOL_LABEL[id].zh, TOOL_LABEL[id].en)}
               aria-label={L(TOOL_LABEL[id].zh, TOOL_LABEL[id].en)}
             >
@@ -4746,7 +4962,7 @@ export function ImageEditor({ locale, onBack }: Props) {
           ))}
           <div className={styles.railSpacer} />
           <div className={styles.swatches} title={L('前景色', 'Foreground color')}>
-            <input type="color" value={brush.color} onChange={event => setBrush({ ...brush, color: event.target.value })} />
+            <input type="color" value={brush.color} onChange={(event) =>{  setBrush({ ...brush, color: event.target.value }) }} />
             <span style={{ background: brush.color }} />
           </div>
         </aside>
@@ -4754,7 +4970,7 @@ export function ImageEditor({ locale, onBack }: Props) {
         <main className={styles.stageWrap} ref={stageRef}>
           <canvas
             ref={canvasRef}
-            className={styles.canvas + (tool === 'hand' ? ' ' + styles.canvasHand : tool === 'zoom' ? ' ' + styles.canvasZoom : '')}
+            className={joinClasses(styles.canvas, tool === 'hand' && styles.canvasHand, tool === 'zoom' && styles.canvasZoom)}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
@@ -4788,21 +5004,21 @@ export function ImageEditor({ locale, onBack }: Props) {
                             ? L('色彩平衡', 'Color balance')
                             : L('曝光 / 细节', 'Exposure / Detail')}
                 </strong>
-                <button type="button" className={styles.smallButton} onClick={() => setPanel(null)} aria-label={L('关闭面板', 'Close panel')}>×</button>
+                <button type="button" className={styles.smallButton} onClick={() =>{  setPanel(null) }} aria-label={L('关闭面板', 'Close panel')}>×</button>
               </div>
               {panel === 'hue' ? (
                 <>
-                  <SliderRow label={L('色相', 'Hue')} min={-180} max={180} value={activeAdjustments.hue} onChange={value => updateAdjustments({ hue: value })} />
-                  <SliderRow label={L('饱和度', 'Saturation')} min={0} max={200} value={activeAdjustments.saturation} onChange={value => updateAdjustments({ saturation: value })} />
-                  <SliderRow label={L('明度', 'Lightness')} min={0} max={200} value={activeAdjustments.brightness} onChange={value => updateAdjustments({ brightness: value })} />
+                  <SliderRow label={L('色相', 'Hue')} min={-180} max={180} value={activeAdjustments.hue} onChange={changeHue} />
+                  <SliderRow label={L('饱和度', 'Saturation')} min={0} max={200} value={activeAdjustments.saturation} onChange={changeSaturation} />
+                  <SliderRow label={L('明度', 'Lightness')} min={0} max={200} value={activeAdjustments.brightness} onChange={changeBrightness} />
                 </>
               ) : panel === 'levels' ? (
                 <>
-                  <SliderRow label={L('输入黑', 'Input black')} min={0} max={255} value={activeLevels.inBlack} onChange={value => updateAdjustments({ levels: { ...activeLevels, inBlack: value } })} />
-                  <SliderRow label={L('输入白', 'Input white')} min={0} max={255} value={activeLevels.inWhite} onChange={value => updateAdjustments({ levels: { ...activeLevels, inWhite: value } })} />
-                  <SliderRow label={L('伽马', 'Gamma')} min={0.1} max={3} step={0.1} value={activeLevels.gamma} display={value => value.toFixed(1)} onChange={value => updateAdjustments({ levels: { ...activeLevels, gamma: value } })} />
-                  <SliderRow label={L('输出黑', 'Output black')} min={0} max={255} value={activeLevels.outBlack} onChange={value => updateAdjustments({ levels: { ...activeLevels, outBlack: value } })} />
-                  <SliderRow label={L('输出白', 'Output white')} min={0} max={255} value={activeLevels.outWhite} onChange={value => updateAdjustments({ levels: { ...activeLevels, outWhite: value } })} />
+                  <SliderRow label={L('输入黑', 'Input black')} min={0} max={255} value={activeLevels.inBlack} onChange={changeLevelsInBlack} />
+                  <SliderRow label={L('输入白', 'Input white')} min={0} max={255} value={activeLevels.inWhite} onChange={changeLevelsInWhite} />
+                  <SliderRow label={L('伽马', 'Gamma')} min={0.1} max={3} step={0.1} value={activeLevels.gamma} display={formatFixed1} onChange={changeLevelsGamma} />
+                  <SliderRow label={L('输出黑', 'Output black')} min={0} max={255} value={activeLevels.outBlack} onChange={changeLevelsOutBlack} />
+                  <SliderRow label={L('输出白', 'Output white')} min={0} max={255} value={activeLevels.outWhite} onChange={changeLevelsOutWhite} />
                 </>
               ) : panel === 'curves' ? (
                 <>
@@ -4812,7 +5028,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                         key={channel}
                         type="button"
                         className={curveChannel === channel ? styles.primaryButton : styles.ghostButton}
-                        onClick={() => setCurveChannel(channel)}
+                        onClick={() =>{  setCurveChannel(channel) }}
                       >
                         {channel === 'rgb' ? L('RGB', 'RGB') : channel.toUpperCase()}
                       </button>
@@ -4824,9 +5040,9 @@ export function ImageEditor({ locale, onBack }: Props) {
                         key={preset.id}
                         type="button"
                         className={styles.ghostButton}
-                        onClick={() => updateAdjustments({
+                        onClick={() =>{  updateAdjustments({
                           curves: { ...activeCurves, [curveChannel]: preset.points.map(point => ({ ...point })) },
-                        })}
+                        }) }}
                       >
                         {L(preset.zh, preset.en)}
                       </button>
@@ -4834,9 +5050,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                   </div>
                   <CurveEditor
                     points={withCurveEndpoints(activeCurves[curveChannel])}
-                    onChange={points => updateAdjustments({
-                      curves: { ...activeCurves, [curveChannel]: points },
-                    })}
+                    onChange={changeCurvePoints}
                   />
                   <p className={styles.modalHint}>
                     {L('拖拽控制点；双击删除；点击空白添加。', 'Drag points; double-click to remove; click empty space to add.')}
@@ -4844,11 +5058,11 @@ export function ImageEditor({ locale, onBack }: Props) {
                 </>
               ) : panel === 'effects' ? (
                 <>
-                  <SliderRow label={L('噪点', 'Noise')} min={0} max={100} value={activeAdjustments.noise} onChange={value => updateAdjustments({ noise: value })} />
-                  <SliderRow label={L('暗角', 'Vignette')} min={0} max={100} value={activeAdjustments.vignette} onChange={value => updateAdjustments({ vignette: value })} />
-                  <SliderRow label={L('暗角半径', 'Vignette radius')} min={0.1} max={1} step={0.05} value={activeAdjustments.vignetteRadius} display={value => value.toFixed(2)} onChange={value => updateAdjustments({ vignetteRadius: value })} />
-                  <SliderRow label={L('扫描线间距', 'Scanline gap')} min={1} max={20} value={activeAdjustments.scanlines.spacing} onChange={value => updateAdjustments({ scanlines: { ...activeAdjustments.scanlines, spacing: value } })} />
-                  <SliderRow label={L('扫描线不透明度', 'Scanline opacity')} min={0} max={100} value={activeAdjustments.scanlines.opacity} onChange={value => updateAdjustments({ scanlines: { ...activeAdjustments.scanlines, opacity: value } })} />
+                  <SliderRow label={L('噪点', 'Noise')} min={0} max={100} value={activeAdjustments.noise} onChange={changeNoise} />
+                  <SliderRow label={L('暗角', 'Vignette')} min={0} max={100} value={activeAdjustments.vignette} onChange={changeVignette} />
+                  <SliderRow label={L('暗角半径', 'Vignette radius')} min={0.1} max={1} step={0.05} value={activeAdjustments.vignetteRadius} display={formatFixed2} onChange={changeVignetteRadius} />
+                  <SliderRow label={L('扫描线间距', 'Scanline gap')} min={1} max={20} value={activeAdjustments.scanlines.spacing} onChange={changeScanlineSpacing} />
+                  <SliderRow label={L('扫描线不透明度', 'Scanline opacity')} min={0} max={100} value={activeAdjustments.scanlines.opacity} onChange={changeScanlineOpacity} />
                 </>
               ) : panel === 'balance' ? (
                 <>
@@ -4858,7 +5072,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                         key={range}
                         type="button"
                         className={colorBalanceRange === range ? styles.primaryButton : styles.ghostButton}
-                        onClick={() => setColorBalanceRange(range)}
+                        onClick={() =>{  setColorBalanceRange(range) }}
                       >
                         {range === 'shadows' ? L('阴影', 'Shadows') : range === 'midtones' ? L('中间调', 'Midtones') : L('高光', 'Highlights')}
                       </button>
@@ -4871,38 +5085,30 @@ export function ImageEditor({ locale, onBack }: Props) {
                       min={-100}
                       max={100}
                       value={activeColorBalance[colorBalanceRange][channel]}
-                      onChange={value => updateAdjustments({
-                        colorBalance: {
-                          ...activeColorBalance,
-                          [colorBalanceRange]: {
-                            ...activeColorBalance[colorBalanceRange],
-                            [channel]: value,
-                          },
-                        },
-                      })}
+                      onChange={colorBalanceHandlers[channel]}
                     />
                   ))}
                   <label className={styles.modalCheck}>
                     <input
                       type="checkbox"
                       checked={activeColorBalance.preserveLuminosity}
-                      onChange={event => updateAdjustments({
+                      onChange={(event) =>{  updateAdjustments({
                         colorBalance: { ...activeColorBalance, preserveLuminosity: event.target.checked },
-                      })}
+                      }) }}
                     />
                     {L('保持明度', 'Preserve luminosity')}
                   </label>
                 </>
               ) : (
                 <>
-                  <SliderRow label={L('亮度', 'Brightness')} min={0} max={200} value={activeAdjustments.brightness} onChange={value => updateAdjustments({ brightness: value })} />
-                  <SliderRow label={L('对比度', 'Contrast')} min={0} max={200} value={activeAdjustments.contrast} onChange={value => updateAdjustments({ contrast: value })} />
-                  <SliderRow label={L('曝光', 'Exposure')} min={-5} max={5} step={0.1} value={activeAdjustments.exposure} display={value => value.toFixed(1)} onChange={value => updateAdjustments({ exposure: value })} />
-                  <SliderRow label={L('阴影', 'Shadows')} min={-100} max={100} value={activeAdjustments.shadows} onChange={value => updateAdjustments({ shadows: value })} />
-                  <SliderRow label={L('高光', 'Highlights')} min={-100} max={100} value={activeAdjustments.highlights} onChange={value => updateAdjustments({ highlights: value })} />
-                  <SliderRow label={L('自然饱和度', 'Vibrance')} min={-100} max={100} value={activeAdjustments.vibrance} onChange={value => updateAdjustments({ vibrance: value })} />
-                  <SliderRow label={L('锐化', 'Sharpen')} min={0} max={200} value={activeAdjustments.sharpen} onChange={value => updateAdjustments({ sharpen: value })} />
-                  <SliderRow label={L('降噪', 'Denoise')} min={0} max={100} value={activeAdjustments.denoise} onChange={value => updateAdjustments({ denoise: value })} />
+                  <SliderRow label={L('亮度', 'Brightness')} min={0} max={200} value={activeAdjustments.brightness} onChange={changeBrightness} />
+                  <SliderRow label={L('对比度', 'Contrast')} min={0} max={200} value={activeAdjustments.contrast} onChange={changeContrast} />
+                  <SliderRow label={L('曝光', 'Exposure')} min={-5} max={5} step={0.1} value={activeAdjustments.exposure} display={formatFixed1} onChange={changeExposure} />
+                  <SliderRow label={L('阴影', 'Shadows')} min={-100} max={100} value={activeAdjustments.shadows} onChange={changeShadows} />
+                  <SliderRow label={L('高光', 'Highlights')} min={-100} max={100} value={activeAdjustments.highlights} onChange={changeHighlights} />
+                  <SliderRow label={L('自然饱和度', 'Vibrance')} min={-100} max={100} value={activeAdjustments.vibrance} onChange={changeVibrance} />
+                  <SliderRow label={L('锐化', 'Sharpen')} min={0} max={200} value={activeAdjustments.sharpen} onChange={changeSharpen} />
+                  <SliderRow label={L('降噪', 'Denoise')} min={0} max={100} value={activeAdjustments.denoise} onChange={changeDenoise} />
                   {activeAdjustments.lut && (
                     <>
                       <SliderRow
@@ -4910,9 +5116,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                         min={0}
                         max={100}
                         value={Math.round(activeAdjustments.lut.strength * 100)}
-                        onChange={value => updateAdjustments({
-                          lut: { ...activeAdjustments.lut!, strength: value / 100 },
-                        })}
+                        onChange={changeLutStrength}
                       />
                       <button type="button" className={styles.ghostButton} onClick={clearLut}>{L('清除 LUT', 'Clear LUT')}</button>
                     </>
@@ -4928,149 +5132,149 @@ export function ImageEditor({ locale, onBack }: Props) {
                 )}
                 <button type="button" className={styles.ghostButton} onClick={resetAdjustments}>{L('重置', 'Reset')}</button>
                 <button type="button" className={styles.ghostButton} onClick={cancelPanel}>{L('取消', 'Cancel')}</button>
-                <button type="button" className={styles.primaryButton} onClick={() => setPanel(null)}>{L('确定', 'OK')}</button>
+                <button type="button" className={styles.primaryButton} onClick={() =>{  setPanel(null) }}>{L('确定', 'OK')}</button>
               </div>
             </div>
           )}
           {stylePanelOpen && activeLayer && (
-            <div className={styles.floatingPanel + ' ' + styles.stylePanel}>
+            <div className={joinClasses(styles.floatingPanel, styles.stylePanel)}>
               <div className={styles.panelHead}>
                 <strong>{L('图层样式', 'Layer style')}</strong>
-                <button type="button" className={styles.smallButton} onClick={() => setStylePanelOpen(false)}>×</button>
+                <button type="button" className={styles.smallButton} onClick={() =>{  setStylePanelOpen(false) }}>×</button>
               </div>
               <div className={styles.styleGroup}>
                 <label className={styles.modalCheck}>
-                  <input type="checkbox" checked={activeStyle.stroke.enabled} onChange={event => updateStyle({ stroke: { ...activeStyle.stroke, enabled: event.target.checked } })} />
+                  <input type="checkbox" checked={activeStyle.stroke.enabled} onChange={(event) =>{  updateStyle({ stroke: { ...activeStyle.stroke, enabled: event.target.checked } }) }} />
                   {L('描边', 'Stroke')}
                 </label>
                 <label className={styles.sliderRow}>
                   <span>{L('颜色', 'Color')}</span>
-                  <input type="color" value={activeStyle.stroke.color} onChange={event => updateStyle({ stroke: { ...activeStyle.stroke, color: event.target.value } })} />
+                  <input type="color" value={activeStyle.stroke.color} onChange={(event) =>{  updateStyle({ stroke: { ...activeStyle.stroke, color: event.target.value } }) }} />
                   <b>{activeStyle.stroke.color.toUpperCase()}</b>
                 </label>
-                <SliderRow label={L('大小', 'Size')} min={1} max={24} value={activeStyle.stroke.size} onChange={value => updateStyle({ stroke: { ...activeStyle.stroke, size: value } })} />
-                <SliderRow label={L('不透明度', 'Opacity')} min={0} max={100} value={activeStyle.stroke.opacity} onChange={value => updateStyle({ stroke: { ...activeStyle.stroke, opacity: value } })} />
+                <SliderRow label={L('大小', 'Size')} min={1} max={24} value={activeStyle.stroke.size} onChange={changeStrokeSize} />
+                <SliderRow label={L('不透明度', 'Opacity')} min={0} max={100} value={activeStyle.stroke.opacity} onChange={changeStrokeOpacity} />
               </div>
               <div className={styles.styleGroup}>
                 <label className={styles.modalCheck}>
-                  <input type="checkbox" checked={activeStyle.dropShadow.enabled} onChange={event => updateStyle({ dropShadow: { ...activeStyle.dropShadow, enabled: event.target.checked } })} />
+                  <input type="checkbox" checked={activeStyle.dropShadow.enabled} onChange={(event) =>{  updateStyle({ dropShadow: { ...activeStyle.dropShadow, enabled: event.target.checked } }) }} />
                   {L('投影', 'Drop shadow')}
                 </label>
                 <label className={styles.sliderRow}>
                   <span>{L('颜色', 'Color')}</span>
-                  <input type="color" value={activeStyle.dropShadow.color} onChange={event => updateStyle({ dropShadow: { ...activeStyle.dropShadow, color: event.target.value } })} />
+                  <input type="color" value={activeStyle.dropShadow.color} onChange={(event) =>{  updateStyle({ dropShadow: { ...activeStyle.dropShadow, color: event.target.value } }) }} />
                   <b>{activeStyle.dropShadow.color.toUpperCase()}</b>
                 </label>
-                <SliderRow label={L('不透明度', 'Opacity')} min={0} max={100} value={activeStyle.dropShadow.opacity} onChange={value => updateStyle({ dropShadow: { ...activeStyle.dropShadow, opacity: value } })} />
-                <SliderRow label={L('模糊', 'Blur')} min={0} max={60} value={activeStyle.dropShadow.blur} onChange={value => updateStyle({ dropShadow: { ...activeStyle.dropShadow, blur: value } })} />
-                <SliderRow label={L('距离', 'Distance')} min={0} max={60} value={activeStyle.dropShadow.distance} onChange={value => updateStyle({ dropShadow: { ...activeStyle.dropShadow, distance: value } })} />
-                <SliderRow label={L('角度', 'Angle')} min={0} max={360} value={activeStyle.dropShadow.angle} onChange={value => updateStyle({ dropShadow: { ...activeStyle.dropShadow, angle: value } })} />
+                <SliderRow label={L('不透明度', 'Opacity')} min={0} max={100} value={activeStyle.dropShadow.opacity} onChange={changeDropShadowOpacity} />
+                <SliderRow label={L('模糊', 'Blur')} min={0} max={60} value={activeStyle.dropShadow.blur} onChange={changeDropShadowBlur} />
+                <SliderRow label={L('距离', 'Distance')} min={0} max={60} value={activeStyle.dropShadow.distance} onChange={changeDropShadowDistance} />
+                <SliderRow label={L('角度', 'Angle')} min={0} max={360} value={activeStyle.dropShadow.angle} onChange={changeDropShadowAngle} />
               </div>
               <div className={styles.styleGroup}>
                 <label className={styles.modalCheck}>
-                  <input type="checkbox" checked={activeStyle.colorOverlay.enabled} onChange={event => updateStyle({ colorOverlay: { ...activeStyle.colorOverlay, enabled: event.target.checked } })} />
+                  <input type="checkbox" checked={activeStyle.colorOverlay.enabled} onChange={(event) =>{  updateStyle({ colorOverlay: { ...activeStyle.colorOverlay, enabled: event.target.checked } }) }} />
                   {L('颜色叠加', 'Color overlay')}
                 </label>
                 <label className={styles.sliderRow}>
                   <span>{L('颜色', 'Color')}</span>
-                  <input type="color" value={activeStyle.colorOverlay.color} onChange={event => updateStyle({ colorOverlay: { ...activeStyle.colorOverlay, color: event.target.value } })} />
+                  <input type="color" value={activeStyle.colorOverlay.color} onChange={(event) =>{  updateStyle({ colorOverlay: { ...activeStyle.colorOverlay, color: event.target.value } }) }} />
                   <b>{activeStyle.colorOverlay.color.toUpperCase()}</b>
                 </label>
-                <SliderRow label={L('不透明度', 'Opacity')} min={0} max={100} value={activeStyle.colorOverlay.opacity} onChange={value => updateStyle({ colorOverlay: { ...activeStyle.colorOverlay, opacity: value } })} />
+                <SliderRow label={L('不透明度', 'Opacity')} min={0} max={100} value={activeStyle.colorOverlay.opacity} onChange={changeColorOverlayOpacity} />
               </div>
               <div className={styles.styleGroup}>
                 <label className={styles.modalCheck}>
-                  <input type="checkbox" checked={activeStyle.gradientOverlay.enabled} onChange={event => updateStyle({ gradientOverlay: { ...activeStyle.gradientOverlay, enabled: event.target.checked } })} />
+                  <input type="checkbox" checked={activeStyle.gradientOverlay.enabled} onChange={(event) =>{  updateStyle({ gradientOverlay: { ...activeStyle.gradientOverlay, enabled: event.target.checked } }) }} />
                   {L('渐变叠加', 'Gradient overlay')}
                 </label>
                 <label className={styles.sliderRow}>
                   <span>{L('起始', 'From')}</span>
-                  <input type="color" value={activeStyle.gradientOverlay.from} onChange={event => updateStyle({ gradientOverlay: { ...activeStyle.gradientOverlay, from: event.target.value } })} />
+                  <input type="color" value={activeStyle.gradientOverlay.from} onChange={(event) =>{  updateStyle({ gradientOverlay: { ...activeStyle.gradientOverlay, from: event.target.value } }) }} />
                   <b>{activeStyle.gradientOverlay.from.toUpperCase()}</b>
                 </label>
                 <label className={styles.sliderRow}>
                   <span>{L('结束', 'To')}</span>
-                  <input type="color" value={activeStyle.gradientOverlay.to} onChange={event => updateStyle({ gradientOverlay: { ...activeStyle.gradientOverlay, to: event.target.value } })} />
+                  <input type="color" value={activeStyle.gradientOverlay.to} onChange={(event) =>{  updateStyle({ gradientOverlay: { ...activeStyle.gradientOverlay, to: event.target.value } }) }} />
                   <b>{activeStyle.gradientOverlay.to.toUpperCase()}</b>
                 </label>
-                <SliderRow label={L('角度', 'Angle')} min={0} max={360} value={activeStyle.gradientOverlay.angle} onChange={value => updateStyle({ gradientOverlay: { ...activeStyle.gradientOverlay, angle: value } })} />
-                <SliderRow label={L('不透明度', 'Opacity')} min={0} max={100} value={activeStyle.gradientOverlay.opacity} onChange={value => updateStyle({ gradientOverlay: { ...activeStyle.gradientOverlay, opacity: value } })} />
+                <SliderRow label={L('角度', 'Angle')} min={0} max={360} value={activeStyle.gradientOverlay.angle} onChange={changeGradientOverlayAngle} />
+                <SliderRow label={L('不透明度', 'Opacity')} min={0} max={100} value={activeStyle.gradientOverlay.opacity} onChange={changeGradientOverlayOpacity} />
               </div>
               <div className={styles.styleGroup}>
                 <label className={styles.modalCheck}>
-                  <input type="checkbox" checked={activeStyle.extra.bevel.enabled} onChange={event => updateStyle({ extra: { ...activeStyle.extra, bevel: { ...activeStyle.extra.bevel, enabled: event.target.checked } } })} />
+                  <input type="checkbox" checked={activeStyle.extra.bevel.enabled} onChange={(event) =>{  updateStyle({ extra: { ...activeStyle.extra, bevel: { ...activeStyle.extra.bevel, enabled: event.target.checked } } }) }} />
                   {L('斜面和浮雕', 'Bevel & emboss')}
                 </label>
                 <label className={styles.sliderRow}>
                   <span>{L('高光', 'Highlight')}</span>
-                  <input type="color" value={activeStyle.extra.bevel.highlightColor} onChange={event => updateStyle({ extra: { ...activeStyle.extra, bevel: { ...activeStyle.extra.bevel, highlightColor: event.target.value } } })} />
+                  <input type="color" value={activeStyle.extra.bevel.highlightColor} onChange={(event) =>{  updateStyle({ extra: { ...activeStyle.extra, bevel: { ...activeStyle.extra.bevel, highlightColor: event.target.value } } }) }} />
                   <b>{activeStyle.extra.bevel.highlightColor.toUpperCase()}</b>
                 </label>
                 <label className={styles.sliderRow}>
                   <span>{L('阴影', 'Shadow')}</span>
-                  <input type="color" value={activeStyle.extra.bevel.shadowColor} onChange={event => updateStyle({ extra: { ...activeStyle.extra, bevel: { ...activeStyle.extra.bevel, shadowColor: event.target.value } } })} />
+                  <input type="color" value={activeStyle.extra.bevel.shadowColor} onChange={(event) =>{  updateStyle({ extra: { ...activeStyle.extra, bevel: { ...activeStyle.extra.bevel, shadowColor: event.target.value } } }) }} />
                   <b>{activeStyle.extra.bevel.shadowColor.toUpperCase()}</b>
                 </label>
-                <SliderRow label={L('大小', 'Size')} min={0} max={60} value={activeStyle.extra.bevel.size} onChange={value => updateStyle({ extra: { ...activeStyle.extra, bevel: { ...activeStyle.extra.bevel, size: value } } })} />
-                <SliderRow label={L('深度', 'Depth')} min={0} max={10} value={activeStyle.extra.bevel.depth} onChange={value => updateStyle({ extra: { ...activeStyle.extra, bevel: { ...activeStyle.extra.bevel, depth: value } } })} />
-                <SliderRow label={L('角度', 'Angle')} min={0} max={360} value={activeStyle.extra.bevel.angle} onChange={value => updateStyle({ extra: { ...activeStyle.extra, bevel: { ...activeStyle.extra.bevel, angle: value } } })} />
-                <SliderRow label={L('不透明度', 'Opacity')} min={0} max={100} value={activeStyle.extra.bevel.opacity} onChange={value => updateStyle({ extra: { ...activeStyle.extra, bevel: { ...activeStyle.extra.bevel, opacity: value } } })} />
+                <SliderRow label={L('大小', 'Size')} min={0} max={60} value={activeStyle.extra.bevel.size} onChange={changeBevelSize} />
+                <SliderRow label={L('深度', 'Depth')} min={0} max={10} value={activeStyle.extra.bevel.depth} onChange={changeBevelDepth} />
+                <SliderRow label={L('角度', 'Angle')} min={0} max={360} value={activeStyle.extra.bevel.angle} onChange={changeBevelAngle} />
+                <SliderRow label={L('不透明度', 'Opacity')} min={0} max={100} value={activeStyle.extra.bevel.opacity} onChange={changeBevelOpacity} />
               </div>
               <div className={styles.styleGroup}>
                 <label className={styles.modalCheck}>
-                  <input type="checkbox" checked={activeStyle.extra.satin.enabled} onChange={event => updateStyle({ extra: { ...activeStyle.extra, satin: { ...activeStyle.extra.satin, enabled: event.target.checked } } })} />
+                  <input type="checkbox" checked={activeStyle.extra.satin.enabled} onChange={(event) =>{  updateStyle({ extra: { ...activeStyle.extra, satin: { ...activeStyle.extra.satin, enabled: event.target.checked } } }) }} />
                   {L('光泽', 'Satin')}
                 </label>
                 <label className={styles.sliderRow}>
                   <span>{L('颜色', 'Color')}</span>
-                  <input type="color" value={activeStyle.extra.satin.color} onChange={event => updateStyle({ extra: { ...activeStyle.extra, satin: { ...activeStyle.extra.satin, color: event.target.value } } })} />
+                  <input type="color" value={activeStyle.extra.satin.color} onChange={(event) =>{  updateStyle({ extra: { ...activeStyle.extra, satin: { ...activeStyle.extra.satin, color: event.target.value } } }) }} />
                   <b>{activeStyle.extra.satin.color.toUpperCase()}</b>
                 </label>
-                <SliderRow label={L('不透明度', 'Opacity')} min={0} max={100} value={activeStyle.extra.satin.opacity} onChange={value => updateStyle({ extra: { ...activeStyle.extra, satin: { ...activeStyle.extra.satin, opacity: value } } })} />
-                <SliderRow label={L('距离', 'Distance')} min={0} max={60} value={activeStyle.extra.satin.distance} onChange={value => updateStyle({ extra: { ...activeStyle.extra, satin: { ...activeStyle.extra.satin, distance: value } } })} />
-                <SliderRow label={L('角度', 'Angle')} min={0} max={360} value={activeStyle.extra.satin.angle} onChange={value => updateStyle({ extra: { ...activeStyle.extra, satin: { ...activeStyle.extra.satin, angle: value } } })} />
-                <SliderRow label={L('大小', 'Size')} min={0} max={60} value={activeStyle.extra.satin.size} onChange={value => updateStyle({ extra: { ...activeStyle.extra, satin: { ...activeStyle.extra.satin, size: value } } })} />
+                <SliderRow label={L('不透明度', 'Opacity')} min={0} max={100} value={activeStyle.extra.satin.opacity} onChange={changeSatinOpacity} />
+                <SliderRow label={L('距离', 'Distance')} min={0} max={60} value={activeStyle.extra.satin.distance} onChange={changeSatinDistance} />
+                <SliderRow label={L('角度', 'Angle')} min={0} max={360} value={activeStyle.extra.satin.angle} onChange={changeSatinAngle} />
+                <SliderRow label={L('大小', 'Size')} min={0} max={60} value={activeStyle.extra.satin.size} onChange={changeSatinSize} />
               </div>
               <div className={styles.styleGroup}>
                 <label className={styles.modalCheck}>
-                  <input type="checkbox" checked={activeStyle.outerGlow.enabled} onChange={event => updateStyle({ outerGlow: { ...activeStyle.outerGlow, enabled: event.target.checked } })} />
+                  <input type="checkbox" checked={activeStyle.outerGlow.enabled} onChange={(event) =>{  updateStyle({ outerGlow: { ...activeStyle.outerGlow, enabled: event.target.checked } }) }} />
                   {L('外发光', 'Outer glow')}
                 </label>
                 <label className={styles.sliderRow}>
                   <span>{L('颜色', 'Color')}</span>
-                  <input type="color" value={activeStyle.outerGlow.color} onChange={event => updateStyle({ outerGlow: { ...activeStyle.outerGlow, color: event.target.value } })} />
+                  <input type="color" value={activeStyle.outerGlow.color} onChange={(event) =>{  updateStyle({ outerGlow: { ...activeStyle.outerGlow, color: event.target.value } }) }} />
                   <b>{activeStyle.outerGlow.color.toUpperCase()}</b>
                 </label>
-                <SliderRow label={L('不透明度', 'Opacity')} min={0} max={100} value={activeStyle.outerGlow.opacity} onChange={value => updateStyle({ outerGlow: { ...activeStyle.outerGlow, opacity: value } })} />
-                <SliderRow label={L('模糊', 'Blur')} min={0} max={60} value={activeStyle.outerGlow.blur} onChange={value => updateStyle({ outerGlow: { ...activeStyle.outerGlow, blur: value } })} />
+                <SliderRow label={L('不透明度', 'Opacity')} min={0} max={100} value={activeStyle.outerGlow.opacity} onChange={changeOuterGlowOpacity} />
+                <SliderRow label={L('模糊', 'Blur')} min={0} max={60} value={activeStyle.outerGlow.blur} onChange={changeOuterGlowBlur} />
               </div>
               <div className={styles.styleGroup}>
                 <label className={styles.modalCheck}>
-                  <input type="checkbox" checked={activeStyle.innerShadow.enabled} onChange={event => updateStyle({ innerShadow: { ...activeStyle.innerShadow, enabled: event.target.checked } })} />
+                  <input type="checkbox" checked={activeStyle.innerShadow.enabled} onChange={(event) =>{  updateStyle({ innerShadow: { ...activeStyle.innerShadow, enabled: event.target.checked } }) }} />
                   {L('内阴影', 'Inner shadow')}
                 </label>
                 <label className={styles.sliderRow}>
                   <span>{L('颜色', 'Color')}</span>
-                  <input type="color" value={activeStyle.innerShadow.color} onChange={event => updateStyle({ innerShadow: { ...activeStyle.innerShadow, color: event.target.value } })} />
+                  <input type="color" value={activeStyle.innerShadow.color} onChange={(event) =>{  updateStyle({ innerShadow: { ...activeStyle.innerShadow, color: event.target.value } }) }} />
                   <b>{activeStyle.innerShadow.color.toUpperCase()}</b>
                 </label>
-                <SliderRow label={L('不透明度', 'Opacity')} min={0} max={100} value={activeStyle.innerShadow.opacity} onChange={value => updateStyle({ innerShadow: { ...activeStyle.innerShadow, opacity: value } })} />
-                <SliderRow label={L('模糊', 'Blur')} min={0} max={60} value={activeStyle.innerShadow.blur} onChange={value => updateStyle({ innerShadow: { ...activeStyle.innerShadow, blur: value } })} />
-                <SliderRow label={L('距离', 'Distance')} min={0} max={40} value={activeStyle.innerShadow.distance} onChange={value => updateStyle({ innerShadow: { ...activeStyle.innerShadow, distance: value } })} />
-                <SliderRow label={L('角度', 'Angle')} min={0} max={360} value={activeStyle.innerShadow.angle} onChange={value => updateStyle({ innerShadow: { ...activeStyle.innerShadow, angle: value } })} />
+                <SliderRow label={L('不透明度', 'Opacity')} min={0} max={100} value={activeStyle.innerShadow.opacity} onChange={changeInnerShadowOpacity} />
+                <SliderRow label={L('模糊', 'Blur')} min={0} max={60} value={activeStyle.innerShadow.blur} onChange={changeInnerShadowBlur} />
+                <SliderRow label={L('距离', 'Distance')} min={0} max={40} value={activeStyle.innerShadow.distance} onChange={changeInnerShadowDistance} />
+                <SliderRow label={L('角度', 'Angle')} min={0} max={360} value={activeStyle.innerShadow.angle} onChange={changeInnerShadowAngle} />
               </div>
               <div className={styles.styleGroup}>
                 <label className={styles.modalCheck}>
-                  <input type="checkbox" checked={activeStyle.innerGlow.enabled} onChange={event => updateStyle({ innerGlow: { ...activeStyle.innerGlow, enabled: event.target.checked } })} />
+                  <input type="checkbox" checked={activeStyle.innerGlow.enabled} onChange={(event) =>{  updateStyle({ innerGlow: { ...activeStyle.innerGlow, enabled: event.target.checked } }) }} />
                   {L('内发光', 'Inner glow')}
                 </label>
                 <label className={styles.sliderRow}>
                   <span>{L('颜色', 'Color')}</span>
-                  <input type="color" value={activeStyle.innerGlow.color} onChange={event => updateStyle({ innerGlow: { ...activeStyle.innerGlow, color: event.target.value } })} />
+                  <input type="color" value={activeStyle.innerGlow.color} onChange={(event) =>{  updateStyle({ innerGlow: { ...activeStyle.innerGlow, color: event.target.value } }) }} />
                   <b>{activeStyle.innerGlow.color.toUpperCase()}</b>
                 </label>
-                <SliderRow label={L('不透明度', 'Opacity')} min={0} max={100} value={activeStyle.innerGlow.opacity} onChange={value => updateStyle({ innerGlow: { ...activeStyle.innerGlow, opacity: value } })} />
-                <SliderRow label={L('模糊', 'Blur')} min={0} max={60} value={activeStyle.innerGlow.blur} onChange={value => updateStyle({ innerGlow: { ...activeStyle.innerGlow, blur: value } })} />
+                <SliderRow label={L('不透明度', 'Opacity')} min={0} max={100} value={activeStyle.innerGlow.opacity} onChange={changeInnerGlowOpacity} />
+                <SliderRow label={L('模糊', 'Blur')} min={0} max={60} value={activeStyle.innerGlow.blur} onChange={changeInnerGlowBlur} />
               </div>
             </div>
           )}
@@ -5078,13 +5282,13 @@ export function ImageEditor({ locale, onBack }: Props) {
             <div className={styles.floatingPanel}>
               <div className={styles.panelHead}>
                 <strong>{textDraft.layerId ? L('编辑文字', 'Edit text') : L('添加文字', 'Add text')}</strong>
-                <button type="button" className={styles.smallButton} onClick={() => setTextDraft(null)}>×</button>
+                <button type="button" className={styles.smallButton} onClick={() =>{  setTextDraft(null) }}>×</button>
               </div>
               <textarea
                 className={styles.textInput}
                 autoFocus
                 value={textDraft.value}
-                onChange={event => setTextDraft({ ...textDraft, value: event.target.value })}
+                onChange={(event) =>{  setTextDraft({ ...textDraft, value: event.target.value }) }}
                 placeholder={L('输入文字，可换行', 'Type text; line breaks allowed')}
               />
               <label className={styles.modalRow}>
@@ -5092,7 +5296,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                 <select
                   className={styles.textSelect}
                   value={textDraft.font}
-                  onChange={event => setTextDraft({ ...textDraft, font: event.target.value })}
+                  onChange={(event) =>{  setTextDraft({ ...textDraft, font: event.target.value }) }}
                 >
                   {TEXT_FONTS.map(font => <option key={font.id} value={font.css}>{L(font.zh, font.en)}</option>)}
                 </select>
@@ -5103,7 +5307,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                     key={align}
                     type="button"
                     className={textDraft.align === align ? styles.primaryButton : styles.ghostButton}
-                    onClick={() => setTextDraft({ ...textDraft, align })}
+                    onClick={() =>{  setTextDraft({ ...textDraft, align }) }}
                   >
                     {align === 'left' ? L('左对齐', 'Left') : align === 'center' ? L('居中', 'Center') : L('右对齐', 'Right')}
                   </button>
@@ -5116,7 +5320,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                   min={0}
                   max={20000}
                   value={textDraft.maxWidth}
-                  onChange={event => setTextDraft({ ...textDraft, maxWidth: Number(event.target.value) })}
+                  onChange={(event) =>{  setTextDraft({ ...textDraft, maxWidth: Number(event.target.value) }) }}
                 />
               </label>
               <p className={styles.modalHint}>{L('宽度 0 表示不自动换行。', 'Width 0 means no auto wrap.')}</p>
@@ -5125,25 +5329,25 @@ export function ImageEditor({ locale, onBack }: Props) {
                 min={8}
                 max={160}
                 value={textDraft.size}
-                onChange={value => setTextDraft({ ...textDraft, size: value })}
+                onChange={changeTextSize}
               />
               <SliderRow
                 label={L('行距', 'Leading')}
                 min={0}
                 max={120}
                 value={textDraft.leading}
-                onChange={value => setTextDraft({ ...textDraft, leading: value })}
+                onChange={changeTextLeading}
               />
               <SliderRow
                 label={L('字距', 'Tracking')}
                 min={-10}
                 max={40}
                 value={textDraft.tracking}
-                onChange={value => setTextDraft({ ...textDraft, tracking: value })}
+                onChange={changeTextTracking}
               />
               <label className={styles.sliderRow}>
                 <span>{L('颜色', 'Color')}</span>
-                <input type="color" value={textDraft.color} onChange={event => setTextDraft({ ...textDraft, color: event.target.value })} />
+                <input type="color" value={textDraft.color} onChange={(event) =>{  setTextDraft({ ...textDraft, color: event.target.value }) }} />
                 <b>{textDraft.color.toUpperCase()}</b>
               </label>
               <div className={styles.panelActions}>
@@ -5151,12 +5355,12 @@ export function ImageEditor({ locale, onBack }: Props) {
                   <button
                     type="button"
                     className={styles.ghostButton}
-                    onClick={() => setTextDraft({ ...textDraft, layerId: '', value: '' })}
+                    onClick={() =>{  setTextDraft({ ...textDraft, layerId: '', value: '' }) }}
                   >
                     {L('新建', 'New')}
                   </button>
                 )}
-                <button type="button" className={styles.ghostButton} onClick={() => setTextDraft(null)}>{L('取消', 'Cancel')}</button>
+                <button type="button" className={styles.ghostButton} onClick={() =>{  setTextDraft(null) }}>{L('取消', 'Cancel')}</button>
                 <button type="button" className={styles.primaryButton} onClick={applyText}>
                   {textDraft.layerId ? L('更新文字', 'Update text') : L('添加文字', 'Add text')}
                 </button>
@@ -5168,7 +5372,7 @@ export function ImageEditor({ locale, onBack }: Props) {
               <div className={styles.modal}>
                 <div className={styles.modalHead}>
                   <strong>{L('图像大小', 'Image size')}</strong>
-                  <button type="button" className={styles.smallButton} onClick={() => setImageDialog(null)}>×</button>
+                  <button type="button" className={styles.smallButton} onClick={() =>{  setImageDialog(null) }}>×</button>
                 </div>
                 <div className={styles.modalBody}>
                   <label className={styles.modalRow}>
@@ -5178,7 +5382,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                       min={1}
                       max={20000}
                       value={imageDialog.width}
-                      onChange={event => {
+                      onChange={(event) => {
                         const width = Number(event.target.value)
                         const next = { ...imageDialog, width }
                         if (imageDialog.keepRatio && doc) next.height = Math.max(1, Math.round(width * doc.height / doc.width))
@@ -5193,7 +5397,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                       min={1}
                       max={20000}
                       value={imageDialog.height}
-                      onChange={event => {
+                      onChange={(event) => {
                         const height = Number(event.target.value)
                         const next = { ...imageDialog, height }
                         if (imageDialog.keepRatio && doc) next.width = Math.max(1, Math.round(height * doc.width / doc.height))
@@ -5205,7 +5409,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                     <input
                       type="checkbox"
                       checked={imageDialog.keepRatio}
-                      onChange={event => {
+                      onChange={(event) => {
                         const keepRatio = event.target.checked
                         const height = keepRatio && doc
                           ? Math.max(1, Math.round(imageDialog.width * doc.height / doc.width))
@@ -5218,7 +5422,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                   <p className={styles.modalHint}>{L('会重采样所有图层；完成后仍可撤销。', 'Resamples every layer; the result stays undoable.')}</p>
                 </div>
                 <div className={styles.modalActions}>
-                  <button type="button" className={styles.ghostButton} onClick={() => setImageDialog(null)}>{L('取消', 'Cancel')}</button>
+                  <button type="button" className={styles.ghostButton} onClick={() =>{  setImageDialog(null) }}>{L('取消', 'Cancel')}</button>
                   <button type="button" className={styles.primaryButton} onClick={applyImageSize}>{L('应用', 'Apply')}</button>
                 </div>
               </div>
@@ -5229,7 +5433,7 @@ export function ImageEditor({ locale, onBack }: Props) {
               <div className={styles.modal}>
                 <div className={styles.modalHead}>
                   <strong>{L('画布大小', 'Canvas size')}</strong>
-                  <button type="button" className={styles.smallButton} onClick={() => setCanvasDialog(null)}>×</button>
+                  <button type="button" className={styles.smallButton} onClick={() =>{  setCanvasDialog(null) }}>×</button>
                 </div>
                 <div className={styles.modalBody}>
                   <label className={styles.modalRow}>
@@ -5239,7 +5443,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                       min={1}
                       max={20000}
                       value={canvasDialog.width}
-                      onChange={event => setCanvasDialog({ ...canvasDialog, width: Number(event.target.value) })}
+                      onChange={(event) =>{  setCanvasDialog({ ...canvasDialog, width: Number(event.target.value) }) }}
                     />
                   </label>
                   <label className={styles.modalRow}>
@@ -5249,7 +5453,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                       min={1}
                       max={20000}
                       value={canvasDialog.height}
-                      onChange={event => setCanvasDialog({ ...canvasDialog, height: Number(event.target.value) })}
+                      onChange={(event) =>{  setCanvasDialog({ ...canvasDialog, height: Number(event.target.value) }) }}
                     />
                   </label>
                   <div className={styles.anchorBlock}>
@@ -5260,7 +5464,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                           key={anchor.id}
                           type="button"
                           className={canvasDialog.anchor === anchor.id ? styles.anchorActive : undefined}
-                          onClick={() => setCanvasDialog({ ...canvasDialog, anchor: anchor.id })}
+                          onClick={() =>{  setCanvasDialog({ ...canvasDialog, anchor: anchor.id }) }}
                           aria-label={anchor.id}
                         >
                           {anchor.label}
@@ -5276,7 +5480,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                   </p>
                 </div>
                 <div className={styles.modalActions}>
-                  <button type="button" className={styles.ghostButton} onClick={() => setCanvasDialog(null)}>{L('取消', 'Cancel')}</button>
+                  <button type="button" className={styles.ghostButton} onClick={() =>{  setCanvasDialog(null) }}>{L('取消', 'Cancel')}</button>
                   <button type="button" className={styles.primaryButton} onClick={applyCanvasSize}>{L('应用', 'Apply')}</button>
                 </div>
               </div>
@@ -5285,12 +5489,12 @@ export function ImageEditor({ locale, onBack }: Props) {
           {toast && <div className={styles.toast}>{toast}</div>}
         </main>
 
-        <aside id="awbotdsh-editor-sidebar" className={styles.rightbar + (mobileLayers ? ' ' + styles.rightbarOpen : '')} aria-label={L('图层与工具面板', 'Layers and tools')}>
+        <aside id="awbotdsh-editor-sidebar" className={joinClasses(styles.rightbar, mobileLayers && styles.rightbarOpen)} aria-label={L('图层与工具面板', 'Layers and tools')}>
           <button
             type="button"
             className={styles.rightbarClose}
             aria-label={L('关闭侧栏', 'Close sidebar')}
-            onClick={() => setMobileLayers(false)}
+            onClick={() =>{  setMobileLayers(false) }}
           >
             ×
           </button>
@@ -5305,8 +5509,8 @@ export function ImageEditor({ locale, onBack }: Props) {
               <button type="button" className={styles.smallButton} onClick={addImageLayer} title={L('从图片新建图层', 'Layer from image')} aria-label={L('从图片新建图层', 'Layer from image')}>▣</button>
               <button type="button" className={styles.smallButton} onClick={duplicateLayer} title={L('复制图层', 'Duplicate')} aria-label={L('复制图层', 'Duplicate layer')}>⧉</button>
               <button type="button" className={styles.smallButton} onClick={deleteLayer} title={L('删除图层', 'Delete')} aria-label={L('删除图层', 'Delete layer')}>−</button>
-              <button type="button" className={styles.smallButton} onClick={() => moveLayer(1)} title={L('上移', 'Up')} aria-label={L('上移图层', 'Move layer up')}>↑</button>
-              <button type="button" className={styles.smallButton} onClick={() => moveLayer(-1)} title={L('下移', 'Down')} aria-label={L('下移图层', 'Move layer down')}>↓</button>
+              <button type="button" className={styles.smallButton} onClick={() =>{  moveLayer(1) }} title={L('上移', 'Up')} aria-label={L('上移图层', 'Move layer up')}>↑</button>
+              <button type="button" className={styles.smallButton} onClick={() =>{  moveLayer(-1) }} title={L('下移', 'Down')} aria-label={L('下移图层', 'Move layer down')}>↓</button>
               <button type="button" className={styles.smallButton} onClick={addMask} title={L('添加蒙版', 'Add mask')} aria-label={L('添加蒙版', 'Add mask')}>◐</button>
               <button type="button" className={styles.smallButton} onClick={removeMask} disabled={!activeLayer?.mask} title={L('删除蒙版', 'Remove mask')} aria-label={L('删除蒙版', 'Remove mask')}>⊘</button>
             </div>
@@ -5314,13 +5518,18 @@ export function ImageEditor({ locale, onBack }: Props) {
               <>
                 <label className={styles.field}>
                   <span>{L('混合模式', 'Blend')}</span>
-                  <select value={activeLayer.blendMode} onChange={event => patchLayer(activeLayer.id, layer => ({ ...layer, blendMode: event.target.value as BlendMode }))}>
+                  <select
+                    value={activeLayer.blendMode}
+                    onChange={(event) => {
+                      patchLayer(activeLayer.id, layer => ({ ...layer, blendMode: event.target.value as BlendMode }))
+                    }}
+                  >
                     {BLEND_MODES.map(mode => <option key={mode.id} value={mode.id}>{L(mode.zh, mode.en)}</option>)}
                   </select>
                 </label>
                 <label className={styles.field}>
                   <span>{L('不透明度', 'Opacity')}</span>
-                  <input type="range" min={0} max={100} value={activeLayer.opacity} onChange={event => patchLayer(activeLayer.id, layer => ({ ...layer, opacity: Number(event.target.value) }))} />
+                  <input type="range" min={0} max={100} value={activeLayer.opacity} onChange={(event) =>{  patchLayer(activeLayer.id, layer => ({ ...layer, opacity: Number(event.target.value) })) }} />
                   <b>{activeLayer.opacity}%</b>
                 </label>
                 {activeLayer.kind !== 'adjustment' && (
@@ -5328,7 +5537,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                     <input
                       type="checkbox"
                       checked={activeLayer.clipping === true}
-                      onChange={event => patchLayer(activeLayer.id, layer => ({ ...layer, clipping: event.target.checked }))}
+                      onChange={(event) =>{  patchLayer(activeLayer.id, layer => ({ ...layer, clipping: event.target.checked })) }}
                     />
                     {L('剪贴到下层', 'Clip to layer below')}
                   </label>
@@ -5340,9 +5549,14 @@ export function ImageEditor({ locale, onBack }: Props) {
               {orderedLayers.map(layer => (
                 <div
                   key={layer.id}
-                  className={styles.layerRow + (doc?.activeLayerId === layer.id ? ' ' + styles.layerActive : '') + (selectedLayerIds.includes(layer.id) ? ' ' + styles.layerSelected : '') + (layer.visible ? '' : ' ' + styles.layerHidden)}
+                  className={joinClasses(
+                    styles.layerRow,
+                    doc?.activeLayerId === layer.id && styles.layerActive,
+                    selectedLayerIds.includes(layer.id) && styles.layerSelected,
+                    !layer.visible && styles.layerHidden,
+                  )}
                   style={{ paddingLeft: 5 + (layer.groupId ? (Math.max(0, groupDepths.get(layer.groupId) ?? 0) + 1) * 12 : 0) }}
-                  onClick={event => {
+                  onClick={(event) => {
                     const additive = event.shiftKey || event.metaKey || event.ctrlKey
                     setSelectedLayerIds(previous => additive
                       ? (previous.includes(layer.id) ? previous : [...previous, layer.id])
@@ -5355,8 +5569,8 @@ export function ImageEditor({ locale, onBack }: Props) {
                     className={styles.dragHandle}
                     draggable
                     title={L('拖到组里', 'Drag into a group')}
-                    onClick={event => event.stopPropagation()}
-                    onDragStart={event => {
+                    onClick={(event) =>{  event.stopPropagation() }}
+                    onDragStart={(event) => {
                       event.stopPropagation()
                       event.dataTransfer.effectAllowed = 'move'
                       event.dataTransfer.setData('text/plain', layer.id)
@@ -5373,7 +5587,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                   <button
                     type="button"
                     className={styles.eye}
-                    onClick={event => { event.stopPropagation(); patchLayer(layer.id, item => ({ ...item, visible: !item.visible })) }}
+                    onClick={(event) => { event.stopPropagation(); patchLayer(layer.id, item => ({ ...item, visible: !item.visible })) }}
                     title={layer.visible ? L('隐藏', 'Hide') : L('显示', 'Show')}
                   >
                     {layer.visible ? '◉' : '○'}
@@ -5382,8 +5596,8 @@ export function ImageEditor({ locale, onBack }: Props) {
                   {layer.mask && (
                     <button
                       type="button"
-                      className={styles.maskThumb + (editMaskId === layer.id ? ' ' + styles.maskThumbActive : '')}
-                      onClick={event => { event.stopPropagation(); toggleMaskEdit(layer.id) }}
+                      className={joinClasses(styles.maskThumb, editMaskId === layer.id && styles.maskThumbActive)}
+                      onClick={(event) => { event.stopPropagation(); toggleMaskEdit(layer.id) }}
                       title={L('编辑蒙版', 'Edit mask')}
                     >
                       <MaskThumb layer={layer} revision={paintRevision} />
@@ -5394,10 +5608,10 @@ export function ImageEditor({ locale, onBack }: Props) {
                       className={styles.renameInput}
                       autoFocus
                       value={renameValue}
-                      onClick={event => event.stopPropagation()}
-                      onChange={event => setRenameValue(event.target.value)}
+                      onClick={(event) =>{  event.stopPropagation() }}
+                      onChange={(event) =>{  setRenameValue(event.target.value) }}
                       onBlur={commitRename}
-                      onKeyDown={event => {
+                      onKeyDown={(event) => {
                         if (event.key === 'Enter') commitRename()
                         if (event.key === 'Escape') { setRenamingId(''); setRenameValue('') }
                       }}
@@ -5418,18 +5632,18 @@ export function ImageEditor({ locale, onBack }: Props) {
           <section className={styles.panelSection}>
             <div className={styles.sectionHead}>
               <strong>{L('组', 'Groups')}</strong>
-              <button type="button" className={styles.smallButton} onClick={() => addGroup(null)} title={L('新建组', 'New group')}>＋</button>
+              <button type="button" className={styles.smallButton} onClick={() =>{  addGroup(null) }} title={L('新建组', 'New group')}>＋</button>
             </div>
             {(draggingGroupId || draggingLayerId) && (
               <div
-                className={styles.groupDropZone + (groupDropTarget === '__root__' ? ' ' + styles.groupDropZoneActive : '')}
-                onDragOver={event => {
+                className={joinClasses(styles.groupDropZone, groupDropTarget === '__root__' && styles.groupDropZoneActive)}
+                onDragOver={(event) => {
                   event.preventDefault()
                   event.dataTransfer.dropEffect = 'move'
                   setGroupDropTarget('__root__')
                 }}
-                onDragLeave={() => setGroupDropTarget('')}
-                onDrop={event => dropOnGroup(event, null)}
+                onDragLeave={() =>{  setGroupDropTarget('') }}
+                onDrop={(event) =>{  dropOnGroup(event, null) }}
               >
                 {L('拖到这里移出组', 'Drop here to move to the root')}
               </div>
@@ -5437,28 +5651,28 @@ export function ImageEditor({ locale, onBack }: Props) {
             {doc && doc.groups.length === 0 && (
               <div className={styles.layerEmpty}>{L('暂无组', 'No groups')}</div>
             )}
-            {groupRows.map(group => {
+            {groupRows.map((group) => {
               const depth = Math.max(0, groupDepths.get(group.id) ?? 0)
               const hasChildren = doc?.groups.some(item => item.parentId === group.id) ?? false
               return (
                 <div
                   key={group.id}
-                  className={styles.groupRow + (groupDropTarget === group.id ? ' ' + styles.groupDropTarget : '')}
+                  className={joinClasses(styles.groupRow, groupDropTarget === group.id && styles.groupDropTarget)}
                   style={{ paddingLeft: 2 + depth * 14 }}
-                  onDragOver={event => {
+                  onDragOver={(event) => {
                     if (!draggingGroupRef.current && !draggingLayerRef.current) return
                     event.preventDefault()
                     event.dataTransfer.dropEffect = 'move'
                     setGroupDropTarget(group.id)
                   }}
-                  onDragLeave={() => setGroupDropTarget('')}
-                  onDrop={event => dropOnGroup(event, group.id)}
+                  onDragLeave={() =>{  setGroupDropTarget('') }}
+                  onDrop={(event) =>{  dropOnGroup(event, group.id) }}
                 >
                   <span
                     className={styles.groupHandle}
                     draggable
                     title={L('拖拽调整组层级', 'Drag to reparent the group')}
-                    onDragStart={event => {
+                    onDragStart={(event) => {
                       event.stopPropagation()
                       event.dataTransfer.effectAllowed = 'move'
                       event.dataTransfer.setData('text/plain', group.id)
@@ -5476,7 +5690,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                     type="button"
                     className={styles.groupExpand}
                     disabled={!hasChildren}
-                    onClick={() => toggleGroupExpanded(group.id)}
+                    onClick={() =>{  toggleGroupExpanded(group.id) }}
                     title={group.expanded ? L('收起子组', 'Collapse') : L('展开子组', 'Expand')}
                   >
                     {hasChildren ? (group.expanded ? '▾' : '▸') : '·'}
@@ -5484,7 +5698,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                   <button
                     type="button"
                     className={styles.eye}
-                    onClick={() => toggleGroupVisibility(group.id)}
+                    onClick={() =>{  toggleGroupVisibility(group.id) }}
                     title={group.visible ? L('隐藏组', 'Hide group') : L('显示组', 'Show group')}
                   >
                     {group.visible ? '◉' : '○'}
@@ -5493,7 +5707,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                   <select
                     className={styles.groupBlend}
                     value={group.blendMode ?? 'source-over'}
-                    onChange={event => setGroupBlendMode(group.id, event.target.value as BlendMode)}
+                    onChange={(event) =>{  setGroupBlendMode(group.id, event.target.value as BlendMode) }}
                     title={L('组混合模式', 'Group blend mode')}
                   >
                     {BLEND_MODES.map(mode => <option key={mode.id} value={mode.id}>{L(mode.zh, mode.en)}</option>)}
@@ -5503,11 +5717,11 @@ export function ImageEditor({ locale, onBack }: Props) {
                     min={0}
                     max={100}
                     value={group.opacity}
-                    onChange={event => setGroupOpacity(group.id, Number(event.target.value))}
+                    onChange={(event) =>{  setGroupOpacity(group.id, Number(event.target.value)) }}
                   />
                   <span className={styles.groupOpacity}>{group.opacity}%</span>
-                  <button type="button" className={styles.smallButton} onClick={() => addGroup(group.id)} title={L('新建子组', 'New child group')}>＋</button>
-                  <button type="button" className={styles.smallButton} onClick={() => removeGroup(group.id)} title={L('解散组', 'Ungroup')}>−</button>
+                  <button type="button" className={styles.smallButton} onClick={() =>{  addGroup(group.id) }} title={L('新建子组', 'New child group')}>＋</button>
+                  <button type="button" className={styles.smallButton} onClick={() =>{  removeGroup(group.id) }} title={L('解散组', 'Ungroup')}>−</button>
                 </div>
               )
             })}
@@ -5516,7 +5730,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                 <span>{L('图层组', 'Group')}</span>
                 <select
                   value={activeLayer.groupId ?? ''}
-                  onChange={event => assignActiveLayerGroup(event.target.value || null)}
+                  onChange={(event) =>{  assignActiveLayerGroup(event.target.value || null) }}
                 >
                   <option value="">{L('无', 'None')}</option>
                   {doc?.groups.map(group => <option key={group.id} value={group.id}>{groupLabels.get(group.id) ?? group.name}</option>)}
@@ -5533,43 +5747,43 @@ export function ImageEditor({ locale, onBack }: Props) {
                 min={-180}
                 max={180}
                 value={activeLayer.rotation ?? 0}
-                onChange={value => patchLayer(activeLayer.id, item => ({ ...item, rotation: value }))}
+                onChange={changeLayerRotation}
               />
               <SliderRow
                 label={L('水平缩放', 'Scale X')}
                 min={10}
                 max={300}
                 value={Math.round((activeLayer.scaleX ?? 1) * 100)}
-                onChange={value => patchLayer(activeLayer.id, item => ({ ...item, scaleX: value / 100 }))}
+                onChange={changeLayerScaleX}
               />
               <SliderRow
                 label={L('垂直缩放', 'Scale Y')}
                 min={10}
                 max={300}
                 value={Math.round((activeLayer.scaleY ?? 1) * 100)}
-                onChange={value => patchLayer(activeLayer.id, item => ({ ...item, scaleY: value / 100 }))}
+                onChange={changeLayerScaleY}
               />
               <div className={styles.alignButtons}>
                 <button
                   type="button"
                   className={activeLayer.flipX === true ? styles.primaryButton : styles.ghostButton}
-                  onClick={() => patchLayer(activeLayer.id, item => ({ ...item, flipX: activeLayer.flipX !== true }))}
+                  onClick={() =>{  patchLayer(activeLayer.id, item => ({ ...item, flipX: activeLayer.flipX !== true })) }}
                 >
                   {L('水平翻转', 'Flip X')}
                 </button>
                 <button
                   type="button"
                   className={activeLayer.flipY === true ? styles.primaryButton : styles.ghostButton}
-                  onClick={() => patchLayer(activeLayer.id, item => ({ ...item, flipY: activeLayer.flipY !== true }))}
+                  onClick={() =>{  patchLayer(activeLayer.id, item => ({ ...item, flipY: activeLayer.flipY !== true })) }}
                 >
                   {L('垂直翻转', 'Flip Y')}
                 </button>
                 <button
                   type="button"
                   className={styles.ghostButton}
-                  onClick={() => patchLayer(activeLayer.id, item => ({
+                  onClick={() =>{  patchLayer(activeLayer.id, item => ({
                     ...item, rotation: 0, scaleX: 1, scaleY: 1, flipX: false, flipY: false,
-                  }))}
+                  })) }}
                 >
                   {L('重置', 'Reset')}
                 </button>
@@ -5580,7 +5794,7 @@ export function ImageEditor({ locale, onBack }: Props) {
           <section className={styles.panelSection}>
             <div className={styles.sectionHead}>
               <strong>{L('通道', 'Channels')}</strong>
-              <button type="button" className={styles.smallButton} onClick={() => setChannelVisibility({ r: true, g: true, b: true })}>{L('全部', 'All')}</button>
+              <button type="button" className={styles.smallButton} onClick={() =>{  setChannelVisibility({ r: true, g: true, b: true }) }}>{L('全部', 'All')}</button>
             </div>
             <div className={styles.channelButtons}>
               {(['r', 'g', 'b'] as const).map(channel => (
@@ -5588,7 +5802,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                   <input
                     type="checkbox"
                     checked={channelVisibility[channel]}
-                    onChange={event => setChannelVisibility({ ...channelVisibility, [channel]: event.target.checked })}
+                    onChange={(event) =>{  setChannelVisibility({ ...channelVisibility, [channel]: event.target.checked }) }}
                   />
                   {channel.toUpperCase()}
                 </label>
@@ -5626,14 +5840,14 @@ export function ImageEditor({ locale, onBack }: Props) {
             <section className={styles.panelSection}>
               <div className={styles.sectionHead}><strong>{L('对齐画布', 'Align to canvas')}</strong></div>
               <div className={styles.alignButtons}>
-                <button type="button" className={styles.ghostButton} onClick={() => alignSelectedLayers('left')}>{L('左', 'Left')}</button>
-                <button type="button" className={styles.ghostButton} onClick={() => alignSelectedLayers('center-x')}>{L('水平居中', 'Center X')}</button>
-                <button type="button" className={styles.ghostButton} onClick={() => alignSelectedLayers('right')}>{L('右', 'Right')}</button>
-                <button type="button" className={styles.ghostButton} onClick={() => alignSelectedLayers('top')}>{L('上', 'Top')}</button>
-                <button type="button" className={styles.ghostButton} onClick={() => alignSelectedLayers('center-y')}>{L('垂直居中', 'Center Y')}</button>
-                <button type="button" className={styles.ghostButton} onClick={() => alignSelectedLayers('bottom')}>{L('下', 'Bottom')}</button>
-                <button type="button" className={styles.ghostButton} onClick={() => distributeSelectedLayers('x')}>{L('水平分布', 'Distribute X')}</button>
-                <button type="button" className={styles.ghostButton} onClick={() => distributeSelectedLayers('y')}>{L('垂直分布', 'Distribute Y')}</button>
+                <button type="button" className={styles.ghostButton} onClick={() =>{  alignSelectedLayers('left') }}>{L('左', 'Left')}</button>
+                <button type="button" className={styles.ghostButton} onClick={() =>{  alignSelectedLayers('center-x') }}>{L('水平居中', 'Center X')}</button>
+                <button type="button" className={styles.ghostButton} onClick={() =>{  alignSelectedLayers('right') }}>{L('右', 'Right')}</button>
+                <button type="button" className={styles.ghostButton} onClick={() =>{  alignSelectedLayers('top') }}>{L('上', 'Top')}</button>
+                <button type="button" className={styles.ghostButton} onClick={() =>{  alignSelectedLayers('center-y') }}>{L('垂直居中', 'Center Y')}</button>
+                <button type="button" className={styles.ghostButton} onClick={() =>{  alignSelectedLayers('bottom') }}>{L('下', 'Bottom')}</button>
+                <button type="button" className={styles.ghostButton} onClick={() =>{  distributeSelectedLayers('x') }}>{L('水平分布', 'Distribute X')}</button>
+                <button type="button" className={styles.ghostButton} onClick={() =>{  distributeSelectedLayers('y') }}>{L('垂直分布', 'Distribute Y')}</button>
               </div>
             </section>
           )}
@@ -5645,25 +5859,25 @@ export function ImageEditor({ locale, onBack }: Props) {
                 <button
                   type="button"
                   className={activeLayer.shape === 'rect' ? styles.primaryButton : styles.ghostButton}
-                  onClick={() => patchShape({ shape: 'rect' })}
+                  onClick={() =>{  patchShape({ shape: 'rect' }) }}
                 >
                   {L('矩形', 'Rect')}
                 </button>
                 <button
                   type="button"
                   className={activeLayer.shape === 'ellipse' ? styles.primaryButton : styles.ghostButton}
-                  onClick={() => patchShape({ shape: 'ellipse' })}
+                  onClick={() =>{  patchShape({ shape: 'ellipse' }) }}
                 >
                   {L('椭圆', 'Ellipse')}
                 </button>
                 <button
                   type="button"
                   className={activeLayer.shape === 'line' ? styles.primaryButton : styles.ghostButton}
-                  onClick={() => patchShape({
+                  onClick={() =>{  patchShape({
                     shape: 'line',
                     fill: 'none',
                     strokeWidth: Math.max(1, activeLayer.strokeWidth),
-                  })}
+                  }) }}
                 >
                   {L('直线', 'Line')}
                 </button>
@@ -5675,7 +5889,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                       key={direction}
                       type="button"
                       className={activeLayer.lineDirection === direction ? styles.primaryButton : styles.ghostButton}
-                      onClick={() => patchShape({ lineDirection: direction })}
+                      onClick={() =>{  patchShape({ lineDirection: direction }) }}
                     >
                       {direction === 'down-right' ? '↘' : direction === 'down-left' ? '↙' : direction === 'up-right' ? '↗' : '↖'}
                     </button>
@@ -5689,7 +5903,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                     <input
                       type="color"
                       value={activeLayer.fill === 'none' ? '#5ba0ff' : activeLayer.fill}
-                      onChange={event => patchShape({ fill: event.target.value })}
+                      onChange={(event) =>{  patchShape({ fill: event.target.value }) }}
                     />
                     <b>{activeLayer.fill === 'none' ? L('无', 'None') : activeLayer.fill.toUpperCase()}</b>
                   </label>
@@ -5697,11 +5911,11 @@ export function ImageEditor({ locale, onBack }: Props) {
                     <input
                       type="checkbox"
                       checked={activeLayer.fill !== 'none'}
-                      onChange={event => patchShape({
+                      onChange={(event) =>{  patchShape({
                         fill: event.target.checked
                           ? (activeLayer.fill === 'none' ? '#5ba0ff' : activeLayer.fill)
                           : 'none',
-                      })}
+                      }) }}
                     />
                     {L('启用填充', 'Fill')}
                   </label>
@@ -5712,18 +5926,18 @@ export function ImageEditor({ locale, onBack }: Props) {
                 <input
                   type="color"
                   value={activeLayer.stroke === 'none' ? '#ffffff' : activeLayer.stroke}
-                  onChange={event => patchShape({ stroke: event.target.value })}
+                  onChange={(event) =>{  patchShape({ stroke: event.target.value }) }}
                 />
                 <b>{activeLayer.stroke === 'none' ? L('无', 'None') : activeLayer.stroke.toUpperCase()}</b>
               </label>
-              <SliderRow label={L('描边宽度', 'Stroke width')} min={0} max={20} value={activeLayer.strokeWidth} onChange={value => patchShape({ strokeWidth: value })} />
+              <SliderRow label={L('描边宽度', 'Stroke width')} min={0} max={20} value={activeLayer.strokeWidth} onChange={changeShapeStrokeWidth} />
               {activeLayer.shape === 'rect' && (
                 <SliderRow
                   label={L('圆角', 'Corner radius')}
                   min={0}
                   max={Math.floor(Math.min(activeLayer.width, activeLayer.height) / 2)}
                   value={activeLayer.cornerRadius}
-                  onChange={value => patchShape({ cornerRadius: value })}
+                  onChange={changeShapeCornerRadius}
                 />
               )}
               <label className={styles.modalRow}>
@@ -5732,7 +5946,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                   type="number"
                   min={1}
                   value={Math.round(activeLayer.width)}
-                  onChange={event => {
+                  onChange={(event) => {
                     const width = Math.max(1, Number(event.target.value))
                     patchShape({
                       width,
@@ -5747,7 +5961,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                   type="number"
                   min={1}
                   value={Math.round(activeLayer.height)}
-                  onChange={event => {
+                  onChange={(event) => {
                     const height = Math.max(1, Number(event.target.value))
                     patchShape({
                       height,
@@ -5781,15 +5995,15 @@ export function ImageEditor({ locale, onBack }: Props) {
           <section className={styles.panelSection}>
             <div className={styles.sectionHead}><strong>{L('调整', 'Adjust')}</strong></div>
             <div className={styles.gridButtons}>
-              <button type="button" className={styles.ghostButton} onClick={() => openPanel('hue')}>{L('色相 / 饱和度', 'Hue / Saturation')}</button>
-              <button type="button" className={styles.ghostButton} onClick={() => openPanel('exposure')}>{L('曝光 / 细节', 'Exposure / Detail')}</button>
-              <button type="button" className={styles.ghostButton} onClick={() => openPanel('levels')}>{L('色阶', 'Levels')}</button>
-              <button type="button" className={styles.ghostButton} onClick={() => openPanel('curves')}>{L('曲线', 'Curves')}</button>
-              <button type="button" className={styles.ghostButton} onClick={() => openPanel('effects')}>{L('特效', 'Effects')}</button>
-              <button type="button" className={styles.ghostButton} onClick={() => openPanel('balance')}>{L('色彩平衡', 'Color balance')}</button>
-              <button type="button" className={styles.ghostButton} onClick={() => applyFilter('blur')}>{L('高斯模糊', 'Gaussian blur')}</button>
-              <button type="button" className={styles.ghostButton} onClick={() => applyFilter('grayscale')}>{L('黑白', 'Black & white')}</button>
-              <button type="button" className={styles.ghostButton} onClick={() => applyFilter('invert')}>{L('反相', 'Invert')}</button>
+              <button type="button" className={styles.ghostButton} onClick={() =>{  openPanel('hue') }}>{L('色相 / 饱和度', 'Hue / Saturation')}</button>
+              <button type="button" className={styles.ghostButton} onClick={() =>{  openPanel('exposure') }}>{L('曝光 / 细节', 'Exposure / Detail')}</button>
+              <button type="button" className={styles.ghostButton} onClick={() =>{  openPanel('levels') }}>{L('色阶', 'Levels')}</button>
+              <button type="button" className={styles.ghostButton} onClick={() =>{  openPanel('curves') }}>{L('曲线', 'Curves')}</button>
+              <button type="button" className={styles.ghostButton} onClick={() =>{  openPanel('effects') }}>{L('特效', 'Effects')}</button>
+              <button type="button" className={styles.ghostButton} onClick={() =>{  openPanel('balance') }}>{L('色彩平衡', 'Color balance')}</button>
+              <button type="button" className={styles.ghostButton} onClick={() =>{  applyFilter('blur') }}>{L('高斯模糊', 'Gaussian blur')}</button>
+              <button type="button" className={styles.ghostButton} onClick={() =>{  applyFilter('grayscale') }}>{L('黑白', 'Black & white')}</button>
+              <button type="button" className={styles.ghostButton} onClick={() =>{  applyFilter('invert') }}>{L('反相', 'Invert')}</button>
               <button type="button" className={styles.ghostButton} onClick={resetAdjustments}>{L('清除调整', 'Clear adjust')}</button>
             </div>
           </section>
@@ -5802,7 +6016,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                 className={styles.smallButton}
                 aria-expanded={aiToolsOpen}
                 aria-controls="awbotdsh-editor-ai-tools"
-                onClick={() => setAiToolsOpen(value => !value)}
+                onClick={() =>{  setAiToolsOpen(value => !value) }}
               >
                 {aiToolsOpen ? T('Collapse panel') : T('Expand panel')}
               </button>
@@ -5819,7 +6033,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                 <select
                   className={styles.aiModel}
                   value={aiModel}
-                  onChange={event => setAiModel(event.target.value)}
+                  onChange={(event) =>{  setAiModel(event.target.value) }}
                   title={L('图像模型', 'Image model')}
                   aria-label={L('图像模型', 'Image model')}
                 >
@@ -5843,7 +6057,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                       aria-selected={tool.id === aiTool}
                       title={T(tool.descKey)}
                       className={tool.id === aiTool ? styles.primaryButton : styles.ghostButton}
-                      onClick={() => setAiTool(tool.id)}
+                      onClick={() =>{  setAiTool(tool.id) }}
                     >
                       {T(tool.titleKey)}
                     </button>
@@ -5856,7 +6070,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                     <select
                       className={styles.aiModel}
                       value={aiSettings.target}
-                      onChange={event => setAiSettings({ ...aiSettings, target: event.target.value as AiWatermarkTarget })}
+                      onChange={(event) =>{  setAiSettings({ ...aiSettings, target: event.target.value as AiWatermarkTarget }) }}
                     >
                       {AI_WATERMARK_TARGETS.map(option => (
                         <option key={option.value} value={option.value}>{T(option.labelKey)}</option>
@@ -5871,7 +6085,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                       <select
                         className={styles.aiModel}
                         value={aiSettings.strength}
-                        onChange={event => setAiSettings({ ...aiSettings, strength: event.target.value as AiRestoreStrength })}
+                        onChange={(event) =>{  setAiSettings({ ...aiSettings, strength: event.target.value as AiRestoreStrength }) }}
                       >
                         {AI_RESTORE_STRENGTHS.map(option => (
                           <option key={option.value} value={option.value}>{T(option.labelKey)}</option>
@@ -5883,7 +6097,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                       <select
                         className={styles.aiModel}
                         value={aiSettings.scale}
-                        onChange={event => setAiSettings({ ...aiSettings, scale: event.target.value })}
+                        onChange={(event) =>{  setAiSettings({ ...aiSettings, scale: event.target.value }) }}
                       >
                         <option value="">{L('模型默认', 'Model default')}</option>
                         {AI_RESTORE_SCALES.map(value => <option key={value} value={value}>{value}</option>)}
@@ -5897,7 +6111,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                     <select
                       className={styles.aiModel}
                       value={aiSettings.scope}
-                      onChange={event => setAiSettings({ ...aiSettings, scope: event.target.value as AiEraseScope })}
+                      onChange={(event) =>{  setAiSettings({ ...aiSettings, scope: event.target.value as AiEraseScope }) }}
                     >
                       {AI_ERASE_SCOPES.map(option => (
                         <option key={option.value} value={option.value}>{T(option.labelKey)}</option>
@@ -5911,7 +6125,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                     <select
                       className={styles.aiModel}
                       value={aiSettings.size}
-                      onChange={event => setAiSettings({ ...aiSettings, size: event.target.value })}
+                      onChange={(event) =>{  setAiSettings({ ...aiSettings, size: event.target.value }) }}
                     >
                       {(aiTool === 'image-generate' ? AI_GENERATE_SIZES : AI_EDIT_SIZES)
                         .map(value => <option key={value} value={value}>{value}</option>)}
@@ -5921,7 +6135,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                 <textarea
                   className={styles.aiPrompt}
                   value={aiPrompt}
-                  onChange={event => setAiPrompt(event.target.value)}
+                  onChange={(event) =>{  setAiPrompt(event.target.value) }}
                   placeholder={aiToolNeedsPrompt(aiTool, aiSettings)
                     ? L('描述要改什么、要保留什么', 'Describe what to change and keep')
                     : L('补充指令（可选）', 'Extra instruction (optional)')}
@@ -5940,7 +6154,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                   className={styles.primaryButton}
                   data-ai-run={aiTool}
                   disabled={aiRunDisabled}
-                  onClick={() => proposeAi(aiTool)}
+                  onClick={() =>{  proposeAi(aiTool) }}
                 >
                   {T(aiToolDef.titleKey)}
                 </button>
@@ -5957,7 +6171,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                       {aiConfirm.label}
                     </p>
                     <div className={styles.panelActions}>
-                      <button type="button" className={styles.ghostButton} onClick={() => setAiConfirm(null)}>{L('取消', 'Cancel')}</button>
+                      <button type="button" className={styles.ghostButton} onClick={() =>{  setAiConfirm(null) }}>{L('取消', 'Cancel')}</button>
                       <button type="button" className={styles.primaryButton} onClick={() => void runAi(aiConfirm)}>{L('确认生成', 'Generate')}</button>
                     </div>
                   </div>
@@ -5992,8 +6206,8 @@ export function ImageEditor({ locale, onBack }: Props) {
                             return
                           }
                           void clipboard.writeText(aiError).then(
-                            () => showToast(L('错误已复制', 'Error copied')),
-                            () => showToast(L('复制失败，请手动选择文本', 'Copy failed; select the text manually')),
+                            () =>{  showToast(L('错误已复制', 'Error copied')) },
+                            () =>{  showToast(L('复制失败，请手动选择文本', 'Copy failed; select the text manually')) },
                           )
                         }}
                       >
@@ -6020,7 +6234,7 @@ export function ImageEditor({ locale, onBack }: Props) {
             <select
               className={styles.aiModel}
               value={assetFormat}
-              onChange={event => setAssetFormat(event.target.value as AssetExportFormat)}
+              onChange={(event) =>{  setAssetFormat(event.target.value as AssetExportFormat) }}
               title={L('导出格式', 'Export format')}
               aria-label={L('导出格式', 'Export format')}
             >
@@ -6031,7 +6245,7 @@ export function ImageEditor({ locale, onBack }: Props) {
             <select
               className={styles.aiModel}
               value={exportPreset}
-              onChange={event => setExportPreset(event.target.value as ExportSizeChoice)}
+              onChange={(event) =>{  setExportPreset(event.target.value as ExportSizeChoice) }}
               title={L('导出尺寸预设', 'Export size preset')}
               aria-label={L('导出尺寸预设', 'Export size preset')}
             >
@@ -6066,7 +6280,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                 <select
                   className={styles.aiModel}
                   value={assetProjectId}
-                  onChange={event => { setAssetProjectId(event.target.value); setAssetStatus('') }}
+                  onChange={(event) => { setAssetProjectId(event.target.value); setAssetStatus('') }}
                   title={L('目标项目', 'Target project')}
                 >
                   <option value="">{L('选择创作项目', 'Choose a project')}</option>
@@ -6113,7 +6327,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                 )}
                 {recentState.kind !== 'ready' && (
                   <p
-                    className={styles.aiNote + (recentState.kind === 'error' ? ' ' + styles.recentError : '')}
+                    className={joinClasses(styles.aiNote, recentState.kind === 'error' && styles.recentError)}
                     role={recentState.kind === 'error' ? 'alert' : 'status'}
                   >
                     {L(recentState.zh, recentState.en)}
@@ -6122,7 +6336,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                 <select
                   className={styles.aiModel}
                   value={assetImagePick}
-                  onChange={event => setAssetImagePick(event.target.value)}
+                  onChange={(event) =>{  setAssetImagePick(event.target.value) }}
                   disabled={assetImagesLoading || assetImages.length === 0}
                   title={L('项目图片', 'Project image')}
                 >
@@ -6176,10 +6390,10 @@ export function ImageEditor({ locale, onBack }: Props) {
         <span className={styles.dot}>·</span>
         <button
           type="button"
-          className={styles.statusButton + (showGrid ? ' ' + styles.statusButtonOn : '')}
+          className={joinClasses(styles.statusButton, showGrid && styles.statusButtonOn)}
           aria-pressed={showGrid}
           title={showGrid ? L('隐藏像素网格', 'Hide pixel grid') : L('显示像素网格', 'Show pixel grid')}
-          onClick={() => setShowGrid(value => !value)}
+          onClick={() =>{  setShowGrid(value => !value) }}
         >
           {L('像素网格', 'Pixel grid')}
         </button>
@@ -6193,9 +6407,9 @@ export function ImageEditor({ locale, onBack }: Props) {
             inputMode="decimal"
             aria-label={L('缩放百分比', 'Zoom percentage')}
             title={L('输入缩放百分比，回车确认', 'Type a zoom percentage and press Enter')}
-            onChange={event => setZoomDraft(event.target.value)}
-            onBlur={event => commitZoom(event.currentTarget.value)}
-            onKeyDown={event => {
+            onChange={(event) =>{  setZoomDraft(event.target.value) }}
+            onBlur={(event) =>{  commitZoom(event.currentTarget.value) }}
+            onKeyDown={(event) => {
               if (event.key === 'Enter') {
                 event.preventDefault()
                 commitZoom(event.currentTarget.value)
@@ -6211,16 +6425,20 @@ export function ImageEditor({ locale, onBack }: Props) {
               <button
                 key={preset.id}
                 type="button"
-                className={styles.zoomPreset + (activeZoomPreset === preset.id ? ' ' + styles.zoomPresetActive : '')}
+                className={joinClasses(styles.zoomPreset, activeZoomPreset === preset.id && styles.zoomPresetActive)}
                 aria-pressed={activeZoomPreset === preset.id}
                 aria-label={L(`缩放到 ${preset.percent}%`, `Zoom to ${preset.percent}%`)}
-                onClick={() => zoomAt(preset.percent / 100, (stageRef.current?.clientWidth ?? 0) / 2, (stageRef.current?.clientHeight ?? 0) / 2)}
+                onClick={() => {
+                  const width = stageRef.current?.clientWidth ?? 0
+                  const height = stageRef.current?.clientHeight ?? 0
+                  zoomAt(preset.percent / 100, width / 2, height / 2)
+                }}
               >
                 {preset.percent}%
               </button>
             ))}
           </div>
-          <button type="button" className={styles.statusButton} onClick={() => fitView(editorStore.getDocument())}>
+          <button type="button" className={styles.statusButton} onClick={() =>{  fitView(editorStore.getDocument()) }}>
             {L('适合窗口', 'Fit')}
           </button>
         </div>
@@ -6240,7 +6458,7 @@ export function ImageEditor({ locale, onBack }: Props) {
       {helpOpen && (
         <div
           className={styles.commandMask}
-          onPointerDown={event => {
+          onPointerDown={(event) => {
             if (event.target === event.currentTarget) setHelpOpen(false)
           }}
         >
@@ -6256,7 +6474,7 @@ export function ImageEditor({ locale, onBack }: Props) {
               <button
                 type="button"
                 className={styles.smallButton}
-                onClick={() => setHelpOpen(false)}
+                onClick={() =>{  setHelpOpen(false) }}
                 aria-label={L('关闭快捷键面板', 'Close shortcuts')}
                 autoFocus
               >
@@ -6284,7 +6502,7 @@ export function ImageEditor({ locale, onBack }: Props) {
       {commandOpen && (
         <div
           className={styles.commandMask}
-          onPointerDown={event => {
+          onPointerDown={(event) => {
             if (event.target === event.currentTarget) setCommandOpen(false)
           }}
         >
@@ -6294,8 +6512,8 @@ export function ImageEditor({ locale, onBack }: Props) {
               autoFocus
               value={commandQuery}
               placeholder={L('搜索命令…', 'Search commands…')}
-              onChange={event => setCommandQuery(event.target.value)}
-              onKeyDown={event => {
+              onChange={(event) =>{  setCommandQuery(event.target.value) }}
+              onKeyDown={(event) => {
                 if (event.key === 'Escape') setCommandOpen(false)
                 if (event.key === 'Enter') {
                   const first = filteredCommands[0]
@@ -6377,7 +6595,7 @@ function SliderRow({ label, min, max, value, onChange, step = 1, display }: {
   return (
     <label className={styles.sliderRow}>
       <span>{label}</span>
-      <input type="range" min={min} max={max} step={step} value={value} onChange={event => onChange(Number(event.target.value))} />
+      <input type="range" min={min} max={max} step={step} value={value} onChange={(event) =>{  onChange(Number(event.target.value)) }} />
       <b>{display ? display(value) : Math.round(value)}</b>
     </label>
   )

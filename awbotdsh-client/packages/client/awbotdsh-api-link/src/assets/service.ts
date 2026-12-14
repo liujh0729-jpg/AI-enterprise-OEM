@@ -54,12 +54,20 @@ export interface DigitalAssetsConfigReader {
   write(path: readonly string[], value: unknown): Promise<void>
 }
 
+/** 平台资产台账的分页查询条件。 */
+interface PlatformAssetQuery {
+  page: number
+  pageSize: number
+  type?: string
+  keyword?: string
+}
+
 /** 平台数字资产的读写面，由平台链路存储提供。 */
 export interface PlatformAssetOps {
   /** 已绑定平台且会话有效。 */
   ready(): boolean
   upload(input: { path: string; filename?: string; name?: string; type?: string }): Promise<{ id: number; url: string }>
-  list(query: { page: number; pageSize: number; type?: string; keyword?: string }): Promise<{ list: Array<Record<string, unknown>>; total: number }>
+  list(query: PlatformAssetQuery): Promise<{ list: Array<Record<string, unknown>>; total: number }>
   remove(id: number): Promise<void>
 }
 
@@ -75,6 +83,32 @@ export interface P2PAssetHit {
   matched: number
 }
 
+/** P2P 命中里可做种的一端；下载端点与展示名从这里取。 */
+interface P2PSeed {
+  endpoint: string
+  publisher: string
+  name?: string
+  version: number
+  size: number
+}
+
+/** 一次分片下载请求的入参。 */
+interface P2PDownloadHit {
+  fileSha256: string
+  version: number
+  name?: string
+  manifest?: unknown
+  piecePath?: string
+}
+
+/** 一次分片下载的结果。 */
+interface P2PDownloadResult {
+  ok: boolean
+  bytes: number
+  name: string
+  error?: string
+}
+
 /** P2P 能力面：由平台装配层桥接智慧工作的公共服务 `awbotdshP2P`。 */
 export interface P2PAssetOps {
   /** 本机 DHT 节点信息；P2P 未启动时为 null。 */
@@ -82,9 +116,9 @@ export interface P2PAssetOps {
   /** 按关键词搜索名称索引。 */
   search(keyword: string, limit?: number): Promise<P2PAssetHit[]>
   /** 按哈希找可做种的对端（验签后的主记录）；下载端点与展示名从这里取。 */
-  find(fileSha256: string, version?: number): Promise<Array<{ endpoint: string; publisher: string; name?: string; version: number; size: number }>>
+  find(fileSha256: string, version?: number): Promise<P2PSeed[]>
   /** 分片下载一条命中到目标路径；sha256 校验通过才算成功。manifest / piecePath 随记录签名发布，旧记录可能没有。 */
-  download(hit: { fileSha256: string; version: number; name?: string; manifest?: unknown; piecePath?: string }, destination: string): Promise<{ ok: boolean; bytes: number; name: string; error?: string }>
+  download(hit: P2PDownloadHit, destination: string): Promise<P2PDownloadResult>
   /** 把本地根目录的一个文件发布为可做种资产记录（含名称索引与清单）。 */
   publish(input: { filePath: string; name: string; endpoint: string }): Promise<{ fileSha256: string; version: number }>
 }
@@ -287,7 +321,9 @@ export class AssetsService {
    * 云端资产列表：平台来源读平台台账，OSS 来源列桶。
    * @param query.source - 临时查看的来源；缺省当前生效来源，不改动配置。
    */
-  async listCloud(query: { source?: unknown; type?: string; keyword?: string } = {}): Promise<{ source: CloudSource; items: Array<Record<string, unknown>>; total: number }> {
+  async listCloud(
+    query: { source?: unknown; type?: string; keyword?: string } = {},
+  ): Promise<{ source: CloudSource; items: Array<Record<string, unknown>>; total: number }> {
     const source = query.source === undefined || query.source === null || query.source === '' ? this.cache.cloudSource : this.pickSource(query.source)
     if (source === 'platform') {
       if (!this.platform.ready()) throw new Error('还没有绑定平台账号：请先完成设备绑定，或切换到 OSS 来源')
@@ -296,7 +332,7 @@ export class AssetsService {
       if (query.keyword) pageQuery.keyword = query.keyword
       const page = await this.platform.list(pageQuery)
       // 平台行的 fileSize 以 MB 计；统一换算成字节，面板与 OSS 来源同一口径。
-      const items = page.list.map(row => {
+      const items = page.list.map((row) => {
         const mb = Number(row.fileSize)
         return Number.isFinite(mb) && mb > 0 ? { ...row, size: Math.round(mb * 1024 * 1024) } : row
       })
@@ -384,7 +420,7 @@ export class AssetsService {
   seedEndpoint(): string {
     const advertised = (this.sharedP2P?.()?.advertiseEndpoint ?? '').trim()
     if (advertised && /^https?:\/\//i.test(advertised)) return advertised.replace(/\/+$/, '')
-    const base = this.servableBase?.()?.trim() ?? ''
+    const base = this.servableBase?.().trim() ?? ''
     return /^https?:\/\//i.test(base) ? base.replace(/\/+$/, '') : ''
   }
 
@@ -419,7 +455,7 @@ export class AssetsService {
     const seeders = await ops.find(fileSha256, version)
     const seeder = seeders.find(item => /^https?:\/\//i.test(item.endpoint))
     if (!seeder) throw new Error('网络中已找不到这份资产：可能已过期或对方已停止共享')
-    const name = strOf(seeder.name).trim().replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 200) || `${fileSha256.slice(0, 12)}`
+    const name = strOf(seeder.name).trim().replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 200) || fileSha256.slice(0, 12)
     const destination = join(root, 'p2p-downloads', name)
     const result = await ops.download({ fileSha256, version: version ?? 1 }, destination)
     if (!result.ok) throw new Error(`下载失败：${result.error || '分片校验未通过'}`)

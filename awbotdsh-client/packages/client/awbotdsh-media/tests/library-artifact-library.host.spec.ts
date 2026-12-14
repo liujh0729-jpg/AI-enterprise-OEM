@@ -46,9 +46,9 @@ function pngBytes(width = 4, height = 3): Uint8Array {
 function mp4Bytes(): Uint8Array {
   const bytes = new Uint8Array(32)
   bytes.set([0, 0, 0, 16], 0)
-  bytes.set([...'ftyp'].map(char => char.charCodeAt(0)), 4)
-  bytes.set([...'isom'].map(char => char.charCodeAt(0)), 8)
-  bytes.set([...'mdat'].map(char => char.charCodeAt(0)), 24)
+  bytes.set(new TextEncoder().encode('ftyp'), 4)
+  bytes.set(new TextEncoder().encode('isom'), 8)
+  bytes.set(new TextEncoder().encode('mdat'), 24)
   return bytes
 }
 

@@ -124,7 +124,11 @@ export async function readRuntimePorts(dshHome: string): Promise<PortRuntimeStat
   return states
 }
 
-export async function listPorts(dshHome: string, run: CommandRunner = runCommand, platform: NodeJS.Platform = process.platform): Promise<PortReport> {
+export async function listPorts(
+  dshHome: string,
+  run: CommandRunner = runCommand,
+  platform: NodeJS.Platform = process.platform,
+): Promise<PortReport> {
   const runtime = await readRuntimePorts(dshHome)
   const rows = await collect(run, platform)
   const merged = new Map<string, PortUsage>()

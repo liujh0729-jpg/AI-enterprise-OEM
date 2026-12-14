@@ -30,7 +30,7 @@ function manifest(patch: Partial<AppManifest> = {}): AppManifest {
 }
 
 function roomBody(patch: Record<string, unknown> = {}): CreateRoomInput {
-  return { appId: 'app_demo', versionHash: 'v1', assetManifestHash: 'h1', seats: 4, ...patch } as CreateRoomInput
+  return { appId: 'app_demo', versionHash: 'v1', assetManifestHash: 'h1', seats: 4, ...patch }
 }
 
 function request(method: string, body?: unknown, url = APPS): IncomingMessage {
@@ -58,7 +58,7 @@ interface Harness {
   routes: Map<string, WebRoute>
   provided: Map<string, unknown>
   /** 按注册顺序反向执行 effect 清理，等价于插件卸载。 */
-  dispose(): void
+  dispose: () => void
 }
 
 /** 与 apps/ticket-route.spec 相同的 fake ctx 风格：只实现被测路径用到的那几个面。 */
@@ -91,7 +91,7 @@ function harness(): Harness {
   })
   registerAppsRoutes(ctx, runtime)
   ctx.effect(() => ctx.provide('awbotdshApps', createAppsService(runtime)))
-  ctx.effect(() => () => runtime.dispose())
+  ctx.effect(() => () => { runtime.dispose() })
   return {
     ctx,
     runtime,
@@ -245,7 +245,7 @@ describe('应用运行域：provider 与 dispose', () => {
     const { provided, runtime } = harness()
     const service = provided.get('awbotdshApps')
     expect(service).toBeDefined()
-    expect(service).toMatchObject({ issueRoomTicket: expect.any(Function) })
+    expect(typeof (service as { issueRoomTicket: unknown }).issueRoomTicket).toBe('function')
     expect((service as { applications: () => unknown }).applications()).toEqual(runtime.registry.list())
   })
 

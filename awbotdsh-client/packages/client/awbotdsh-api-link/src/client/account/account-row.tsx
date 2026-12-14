@@ -31,7 +31,9 @@ export type LinkAccountRowProps = PropsRuntime<'settings.launcher'>
  * @param props - launcher geometry, link account and message sources, and the locale seat.
  * @returns the bottom-left row: bound account with the bell and feedback trigger beside it.
  */
-export function LinkAccountRow({ wide, settingsShortcut, openSettings, useLinkBrand, useMessages, refresh, usePanelInfo, t }: LinkAccountRowProps): ReactNode {
+export function LinkAccountRow({
+  wide, settingsShortcut, openSettings, useLinkBrand, useMessages, refresh, usePanelInfo, t,
+}: LinkAccountRowProps): ReactNode {
   const brand = useLinkBrand(value => value)
   const panelId = usePanelInfo(info => info.activePanelId)
   const [open, setOpen] = useState(false)
@@ -51,7 +53,7 @@ export function LinkAccountRow({ wide, settingsShortcut, openSettings, useLinkBr
       })
       const data: unknown = await response.json().catch((): null => null)
       const error = typeof data === 'object' && data !== null ? (data as { error?: unknown }).error : undefined
-      if (!response.ok || error) throw new Error(String(error ?? `HTTP ${response.status}`))
+      if (!response.ok || error) throw new Error(typeof error === 'string' ? error : `HTTP ${response.status}`)
       window.dispatchEvent(new Event('awbotdsh-link-changed'))
       noticeSeq.current += 1
       setNotice({ text: t('account.unbindDone'), key: noticeSeq.current })

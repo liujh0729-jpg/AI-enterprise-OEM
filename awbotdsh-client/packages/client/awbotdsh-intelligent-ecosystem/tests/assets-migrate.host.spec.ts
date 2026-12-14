@@ -6,7 +6,15 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { migrateSmallWorldAssets, type MigrationTarget } from '../src/assets/migrate.ts'
 
 const roots: string[] = []
-afterEach(() => { for (const root of roots.splice(0)) { try { rmSync(root, { recursive: true, force: true }) } catch { /* Windows 仍持有打开的库句柄时留给系统清理 */ } } })
+afterEach(() => {
+  for (const root of roots.splice(0)) {
+    try {
+      rmSync(root, { recursive: true, force: true })
+    } catch {
+      /* Windows 仍持有打开的库句柄时留给系统清理 */
+    }
+  }
+})
 
 function dir(): string {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'insight-assets-')))
@@ -65,7 +73,15 @@ describe('migrateSmallWorldAssets', () => {
   it('moves rows and blobs, verifies, deletes the source, and is idempotent', async () => {
     const { target, sourceDb, targetDb } = await harness()
     const report = await migrateSmallWorldAssets(target, sourceDb)
-    expect(report).toMatchObject({ migrated: true, items: 1, versions: 1, shares: 1, files: 1, sourceRefsReleased: 1, sourceBlobsRemoved: 1 })
+    expect(report).toMatchObject({
+      migrated: true,
+      items: 1,
+      versions: 1,
+      shares: 1,
+      files: 1,
+      sourceRefsReleased: 1,
+      sourceBlobsRemoved: 1,
+    })
     const { DatabaseSync } = await import('node:sqlite')
     const source = new DatabaseSync(sourceDb)
     expect((source.prepare('SELECT COUNT(*) AS n FROM drive_items').get() as { n: number }).n).toBe(0)

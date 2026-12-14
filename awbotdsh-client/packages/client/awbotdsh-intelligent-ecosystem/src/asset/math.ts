@@ -49,7 +49,7 @@ const variance = (values: number[], divisor = values.length): number => {
   return values.reduce((sum, value) => sum + (value - center) ** 2, 0) / divisor
 }
 const positiveProduct = (returns: number[], periods: number): number | null => {
-  if (returns.length === 0 || returns.some((value) => value <= -1 || !finite(value))) return null
+  if (returns.length === 0 || returns.some(value => value <= -1 || !finite(value))) return null
   const logGrowth = returns.reduce((sum, value) => sum + Math.log1p(value), 0)
   return Math.expm1((logGrowth * periods) / returns.length)
 }
@@ -73,14 +73,14 @@ export function weightedQuantile(values: number[], weights: number[], quantile: 
     !finite(quantile) ||
     quantile < 0 ||
     quantile > 1 ||
-    values.some((value) => !finite(value)) ||
-    weights.some((weight) => !finite(weight) || weight < 0)
+    values.some(value => !finite(value)) ||
+    weights.some(weight => !finite(weight) || weight < 0)
   ) {
     return null
   }
   const observations = values
     .map((value, index) => ({ value, weight: weights[index] ?? 0 }))
-    .filter((item) => item.weight > 0)
+    .filter(item => item.weight > 0)
     .sort((left, right) => left.value - right.value)
   const total = observations.reduce((sum, item) => sum + item.weight, 0)
   if (total <= 0) return null
@@ -110,7 +110,7 @@ function tailAverage(sorted: number[], tailFraction: number): number | null {
 }
 
 function drawdownFromReturns(returns: number[]): number | null {
-  if (returns.length === 0 || returns.some((value) => value <= -1 || !finite(value))) return null
+  if (returns.length === 0 || returns.some(value => value <= -1 || !finite(value))) return null
   let equity = 1
   let peak = 1
   let maxDrawdown = 0
@@ -139,8 +139,8 @@ export function performanceMetrics(returns: number[], annualPeriods = 252): Perf
   const uniform = sorted.map(() => 1 / Math.max(sorted.length, 1))
   const var95 = sorted.length >= 5 ? weightedQuantile(sorted, uniform, 0.05) : null
   const cvar99 = sorted.length >= 100 ? tailAverage(sorted, 0.01) : null
-  const gains = valid ? returns.filter((value) => value > 0) : []
-  const losses = valid ? returns.filter((value) => value < 0) : []
+  const gains = valid ? returns.filter(value => value > 0) : []
+  const losses = valid ? returns.filter(value => value < 0) : []
   const gainSum = gains.reduce((sum, value) => sum + value, 0)
   const lossSum = Math.abs(losses.reduce((sum, value) => sum + value, 0))
   return {
@@ -216,7 +216,7 @@ export function priceSeriesMetrics(prices: number[]): PriceSeriesMetrics {  cons
       end = index
     }
   }
-  const hasPrices = prices.some((value) => finite(value) && value > 0)
+  const hasPrices = prices.some(value => finite(value) && value > 0)
   return {
     ...metrics,
     maxDrawdown: hasPrices ? Math.min(metrics.maxDrawdown ?? 0, maxDrawdown) : null,
@@ -278,7 +278,7 @@ function rsi(values: number[], period: number): Array<number | null> {
 }
 
 export function technicalIndicators(prices: number[]): TechnicalIndicators {
-  if (prices.some((value) => !finite(value) || value <= 0)) {
+  if (prices.some(value => !finite(value) || value <= 0)) {
     const empty = Array.from({ length: prices.length }, (): number | null => null)
     return {
       sma20: [...empty],
@@ -350,10 +350,10 @@ export interface BinaryMetrics {
 export function binaryMetrics(actual: readonly number[], predicted: readonly number[], baseline?: readonly number[]): BinaryMetrics {
   const pairs = actual
     .map((label, index) => ({ label, score: predicted[index] ?? Number.NaN }))
-    .filter((pair) => pair.label === 0 || pair.label === 1)
-    .filter((pair) => Number.isFinite(pair.score))
+    .filter(pair => pair.label === 0 || pair.label === 1)
+    .filter(pair => Number.isFinite(pair.score))
   const count = pairs.length
-  const positives = pairs.filter((pair) => pair.label === 1).length
+  const positives = pairs.filter(pair => pair.label === 1).length
   const negatives = count - positives
   let auc: number | null = null
   let ks: number | null = null
@@ -400,7 +400,7 @@ export function populationStabilityIndex(expected: readonly number[], actual: re
   const countsFor = (values: readonly number[]): number[] => {
     const counts = Array.from({ length: edges.length + 1 }, () => 0)
     for (const value of values) {
-      const index = edges.findIndex((edge) => value <= edge)
+      const index = edges.findIndex(edge => value <= edge)
       counts[index === -1 ? edges.length : index] = (counts[index === -1 ? edges.length : index] ?? 0) + 1
     }
     return counts
@@ -437,8 +437,8 @@ export function correlationMatrix(series: number[][]): number[][] {
         if (a !== undefined && b !== undefined && finite(a) && finite(b)) pairs.push([a, b])
       }
       if (pairs.length < 2) return Number.NaN
-      const leftValues = pairs.map((pair) => pair[0])
-      const rightValues = pairs.map((pair) => pair[1])
+      const leftValues = pairs.map(pair => pair[0])
+      const rightValues = pairs.map(pair => pair[1])
       const leftVariance = variance(leftValues, pairs.length - 1)
       const rightVariance = variance(rightValues, pairs.length - 1)
       if (leftVariance <= 0 || rightVariance <= 0) return Number.NaN
@@ -453,11 +453,16 @@ export function correlationMatrix(series: number[][]): number[][] {
 }
 
 export function concentration(weights: number[]): ConcentrationMetrics {
-  const empty: ConcentrationMetrics = { hhi: null, gini: null, theil: null, atkinson: null, shannon: null, effectiveAssets: null, cr1: null, cr5: null }
-  if (weights.length === 0 || weights.some((weight) => !finite(weight) || weight < 0) || weights.reduce((sum, weight) => sum + weight, 0) <= 0) return empty
+  const empty: ConcentrationMetrics = {
+    hhi: null, gini: null, theil: null, atkinson: null, shannon: null, effectiveAssets: null, cr1: null, cr5: null,
+  }
+  const invalid = weights.length === 0
+    || weights.some(weight => !finite(weight) || weight < 0)
+    || weights.reduce((sum, weight) => sum + weight, 0) <= 0
+  if (invalid) return empty
   const sorted = [...weights].sort((left, right) => left - right)
   const total = sorted.reduce((sum, weight) => sum + weight, 0)
-  const probabilities = sorted.map((weight) => weight / total)
+  const probabilities = sorted.map(weight => weight / total)
   const count = probabilities.length
   const sumSquares = probabilities.reduce((sum, value) => sum + value ** 2, 0)
   const shannon = -probabilities.reduce((sum, value) => sum + (value > 0 ? value * Math.log(value) : 0), 0)
@@ -478,12 +483,12 @@ export function riskContributions(weights: number[], covariance: number[][]): nu
   const invalid =
     size === 0 ||
     covariance.length !== size ||
-    weights.some((weight) => !finite(weight) || weight < 0) ||
-    covariance.some((row) => row.length !== size || row.some((value) => !finite(value))) ||
+    weights.some(weight => !finite(weight) || weight < 0) ||
+    covariance.some(row => row.length !== size || row.some(value => !finite(value))) ||
     weights.reduce((sum, weight) => sum + weight, 0) <= 0
   if (invalid) return Array<number>(size).fill(Number.NaN)
   const total = weights.reduce((sum, weight) => sum + weight, 0)
-  const normalized = weights.map((weight) => weight / total)
+  const normalized = weights.map(weight => weight / total)
   const products = covariance.map((row, index) =>
     row.reduce((sum, value, column) => sum + (normalized[index] ?? 0) * value * (normalized[column] ?? 0), 0),
   )
@@ -492,6 +497,6 @@ export function riskContributions(weights: number[], covariance: number[][]): nu
   const contributions = normalized.map((weight, index) => (weight * (products[index] ?? 0)) / portfolioVariance)
   const contributionTotal = contributions.reduce((sum, value) => sum + value, 0)
   return contributionTotal > 0 && finite(contributionTotal)
-    ? contributions.map((value) => value / contributionTotal)
+    ? contributions.map(value => value / contributionTotal)
     : Array<number>(size).fill(Number.NaN)
 }

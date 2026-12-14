@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MailEngine, parseWith, type MailEngineDeps } from '../../src/mail/mail-engine.ts'
 import { MailStore, type MailAccount } from '../../src/mail/mail-state.ts'
-import type { ImapClientLike, ParsedMessage, PopLines, SmtpTransportLike } from '../../src/mail/mail-net.ts'
+import type { ImapClientLike, ImapFetchLike, ParsedMessage, PopLines, SmtpTransportLike } from '../../src/mail/mail-net.ts'
+import { fetchStream } from './fetch-stream.ts'
 
 const roots: string[] = []
 afterEach(() => {
@@ -33,6 +34,13 @@ const accountFixture = (patch: Partial<MailAccount> = {}): MailAccount => ({
   hasOutgoingSecret: true,
   lastErrorCode: null,
   lastErrorText: null,
+  signature: '',
+  lastSyncAt: null,
+  unreadCount: 0,
+  autoSend: false,
+  autoSendDailyLimit: 0,
+  autoSentDay: '',
+  autoSentCount: 0,
   createdAt: '2026-12-01T00:00:00.000Z',
   ...patch,
 })
@@ -47,7 +55,7 @@ function imapRows(rows: unknown[]): ImapClientLike {
     connect: vi.fn(async () => undefined),
     mailboxOpen: vi.fn(async () => ({})),
     search: vi.fn(async () => [[1, rows.length]]),
-    fetch: () => rows as Iterable<never>,
+    fetch: () => fetchStream(rows as ImapFetchLike[]),
     messageFlags: vi.fn(async () => undefined),
     logout: vi.fn(async () => undefined),
   }

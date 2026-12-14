@@ -2,6 +2,9 @@
  * 数字云盘 DriveStore 的行为测试：由小世界 runtime 的 drive 测试移植，
  * 断言语义保持一致（文件夹/条目/版本、元数据与搜索、分享与回收、索引化、端到端分片下载）。
  */
+/* oxlint-disable typescript/no-unsafe-member-access, typescript/no-unsafe-assignment */
+/* oxlint-disable typescript/no-unsafe-argument, typescript/no-unnecessary-type-assertion, typescript/no-unsafe-call */
+// 移植自小世界 runtime 的 drive 测试，驱动未类型化的 vendored drive.mjs；声明面见 src/assets/drive.d.mts。
 import { createServer } from 'node:http'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -72,7 +75,7 @@ describe('drive folders, items and versions', () => {
     expect(updated.version).toBe(2)
     expect(drive.versions(item.id)).toHaveLength(2)
     const manifest = { version: '2', size: 19, pieceSize: 16, pieces: [], root: '' }
-    expect(JSON.parse(drive.setManifest(item.id, 2, manifest).manifest_json).version).toBe('2')
+    expect(JSON.parse(drive.setManifest(item.id, 2, manifest).manifest_json!).version).toBe('2')
     expect(drive.quota().bytes).toBeGreaterThan(0)
     expect(drive.stats().items).toBe(1)
 
@@ -105,11 +108,11 @@ describe('drive folders, items and versions', () => {
     })
     const { dir, drive } = await fixture({ manifestOf })
     const item = await drive.importFile({ sourcePath: await sourceFile(dir, 'manifest.bin', 'abc') })
-    expect(JSON.parse(drive.versions(item.id)[0].manifest_json).version).toBe('1')
+    expect(JSON.parse(drive.versions(item.id)[0]!.manifest_json!).version).toBe('1')
     const updated = await drive.addVersion({ itemId: item.id, sourcePath: await sourceFile(dir, 'manifest-v2.bin', 'abcd') })
     expect(updated.version).toBe(2)
     const second = drive.versions(item.id).find((row: { version: number }) => row.version === 2)
-    expect(JSON.parse(second.manifest_json).version).toBe('2')
+    expect(JSON.parse(second!.manifest_json!).version).toBe('2')
   })
 })
 
@@ -125,17 +128,17 @@ describe('drive metadata, search and lifecycle', () => {
       metadata: { mediaKind: 'video', title: '剧集', category: '电视剧', year: 2019, season: 1, episode: 1, genres: ['古装'] },
     })
 
-    expect(drive.metadata(music.id).metadata.title).toBe('夜曲')
+    expect(drive.metadata(music.id).metadata!.title).toBe('夜曲')
     expect(drive.search({ query: '测试艺人' }).total).toBe(1)
     expect(drive.search({ genre: '古装' }).total).toBe(1)
     expect(drive.search({ mediaKind: 'video' }).total).toBe(1)
     expect(drive.search({ year: 2019 }).total).toBe(1)
     expect(drive.search({ tag: '经典' }).total).toBe(1)
     expect(drive.search({ query: '不存在' }).total).toBe(0)
-    expect(drive.search({ sort: 'year', direction: 'desc' }).items[0].year).toBe(2019)
+    expect(drive.search({ sort: 'year', direction: 'desc' }).items[0]!.year).toBe(2019)
 
     const facets = drive.facets()
-    expect(facets.media.find((entry: { value: string }) => entry.value === 'audio').count).toBe(1)
+    expect(facets.media.find((entry: { value: string }) => entry.value === 'audio')!.count).toBe(1)
 
     drive.trashItem(movie.id)
     expect(drive.list(undefined)).toHaveLength(1)
@@ -158,13 +161,13 @@ describe('drive metadata, search and lifecycle', () => {
     expect(indexed.index_token).toBeTruthy()
     const entries = drive.assetEntries()
     expect(entries).toHaveLength(1)
-    expect(entries[0].kind).toBe('asset')
-    expect(entries[0].entry).toBe(`/s/${indexed.index_token}`)
-    expect(drive.resolveShare(indexed.index_token).item.id).toBe(item.id)
+    expect(entries[0]!.kind).toBe('asset')
+    expect(entries[0]!.entry).toBe(`/s/${indexed.index_token!}`)
+    expect(drive.resolveShare(indexed.index_token!).item.id).toBe(item.id)
 
     const next = await drive.addVersion({ itemId: item.id, sourcePath: await sourceFile(dir, 'roadmap.md', '路线图正文'), mime: 'text/markdown' })
     expect(next.index_token).not.toBe(indexed.index_token)
-    expect(() => drive.resolveShare(indexed.index_token)).toThrow(/revoked/)
+    expect(() => drive.resolveShare(indexed.index_token!)).toThrow(/revoked/)
   })
 })
 
@@ -208,7 +211,7 @@ describe('drive p2p download', () => {
           res.end(JSON.stringify({
             item: { name: page.item.name, mime: page.item.mime },
             version: { version: page.version.version, sha256: (owner.store.db.prepare('SELECT sha256 FROM files WHERE id=?').get(page.version.file_id) as { sha256: string }).sha256, size: page.version.size },
-            manifest: JSON.parse(page.version.manifest_json),
+            manifest: JSON.parse(page.version.manifest_json!),
           }))
           return
         }
@@ -235,7 +238,7 @@ describe('drive p2p download', () => {
     expect(downloaded.equals(payload)).toBe(true)
 
     server.closeAllConnections?.()
-    await new Promise<void>(resolve => { server.close(() => { resolve() }) })
+    await new Promise<void>((resolve) => { server.close(() => { resolve() }) })
     owner.store.db.close()
     puller.store.db.close()
   })

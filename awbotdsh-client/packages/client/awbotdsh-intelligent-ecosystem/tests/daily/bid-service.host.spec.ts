@@ -1,25 +1,28 @@
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { BidService, DEFAULT_SECTION_PROMPT, generatedOutline, parseOutline } from '../../src/daily/bid-service.ts'
 import type { LlmRunner } from '../../src/llm.ts'
 
 let dir = ''
 let service: BidService
 let llm: LlmRunner
+/** complete 的 mock 句柄：直接引用它，避免在断言里取未绑定的 LlmRunner 方法。 */
+let completeMock: Mock<LlmRunner['complete']>
 
 function makeLlm(replies: string[]): LlmRunner {
   let index = 0
+  completeMock = vi.fn<LlmRunner['complete']>(async () => {
+    const reply = replies[index] ?? replies[replies.length - 1] ?? ''
+    index += 1
+    return reply
+  })
   return {
     catalog: async () => ({ providers: [], defaultSelection: null }),
     selection: () => ({ provider: 'p', model: 'm' }),
-    complete: vi.fn(async () => {
-      const reply = replies[index] ?? replies[replies.length - 1] ?? ''
-      index += 1
-      return reply
-    }),
-    json: vi.fn(async () => JSON.parse('{}')),
+    complete: completeMock,
+    json: vi.fn(async () => JSON.parse('{}') as unknown),
   }
 }
 
@@ -33,7 +36,7 @@ beforeEach(async () => {
   service = new BidService({
     llm,
     knowledge: () => '知识条目：类似项目业绩',
-    skill: async (name) => (name === 'bid-writer' ? '技能正文：严格应答评分点' : ''),
+    skill: async name => (name === 'bid-writer' ? '技能正文：严格应答评分点' : ''),
   }, join(dir, 'bid-projects.json'))
   await service.init()
 })
@@ -48,7 +51,7 @@ describe('bid service', () => {
     const outlined = await service.outline(project.id, {})
     expect(outlined.outlineSource).toBe('extracted')
     expect(outlined.requirements).toContain('资质')
-    expect(outlined.sections.map((section) => section.title)).toEqual(['技术方案', '商务部分'])
+    expect(outlined.sections.map(section => section.title)).toEqual(['技术方案', '商务部分'])
     expect(outlined.sections[0]?.targetChars).toBe(37_500)
     expect(outlined.sections[1]?.targetChars).toBe(22_500)
     expect(outlined.outlineConfirmed).toBe(false)
@@ -77,7 +80,7 @@ describe('bid service', () => {
     const generated = await service.generateSection(project.id, section.id)
     expect(generated.sections[0]?.status).toBe('done')
     expect(generated.sections[0]?.content).toBe('技术方案正文内容')
-    const prompt = vi.mocked(llm.complete).mock.calls.at(-1)?.[0]
+    const prompt = completeMock.mock.calls.at(-1)?.[0]
     expect(prompt?.system).toContain('技能正文：严格应答评分点')
     expect(prompt?.system).toContain('知识条目：类似项目业绩')
   })
@@ -88,7 +91,7 @@ describe('bid service', () => {
     const section = outlined.sections[0]
     if (!section) throw new Error('section missing')
     await service.saveOutline(project.id, { sections: outlined.sections, confirm: true })
-    vi.mocked(llm.complete).mockRejectedValueOnce(new Error('模型超时'))
+    completeMock.mockRejectedValueOnce(new Error('模型超时'))
     await expect(service.generateSection(project.id, section.id)).rejects.toThrow('模型超时')
     const reloaded = service.get(project.id)
     expect(reloaded.sections[0]?.status).toBe('failed')
@@ -122,7 +125,7 @@ describe('bid service', () => {
     await service.generateSection(project.id, section.id)
     const current = service.get(project.id)
     const edited = await service.saveOutline(project.id, {
-      sections: current.sections.map((item) => ({ ...item, title: item.title + '（修订）' })),
+      sections: current.sections.map(item => ({ ...item, title: item.title + '（修订）' })),
     })
     expect(edited.sections[0]?.title).toContain('（修订）')
     expect(edited.sections[0]?.content).toBe('技术方案正文内容')

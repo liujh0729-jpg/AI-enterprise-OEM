@@ -45,7 +45,7 @@ describe('asset math', () => {
     expect(indicators.rsi14[14]).not.toBeNull()
     expect(indicators.momentum20[20]).not.toBeNull()
     const bad = technicalIndicators([100, -1, 100])
-    expect(bad.sma20.every((value) => value === null)).toBe(true)
+    expect(bad.sma20.every(value => value === null)).toBe(true)
   })
 
   it('computes correlations and rejects degenerate series', () => {
@@ -66,7 +66,7 @@ describe('asset math', () => {
     const contributions = riskContributions([0.5, 0.5], [[0.04, 0.01], [0.01, 0.09]])
     const total = contributions.reduce((sum, value) => sum + value, 0)
     expect(total).toBeCloseTo(1)
-    expect(riskContributions([0], []).every((value) => Number.isNaN(value))).toBe(true)
+    expect(riskContributions([0], []).every(value => Number.isNaN(value))).toBe(true)
   })
 })
 
@@ -91,7 +91,7 @@ describe('asset import parser', () => {
     expect(result.rows).toHaveLength(1)
     expect(result.rows[0]?.tradeDate).toBe('2026-01-02')
     expect(result.rows[0]?.volume).toBe(1200)
-    expect(result.issues.some((issue) => issue.severity === 'error')).toBe(true)
+    expect(result.issues.some(issue => issue.severity === 'error')).toBe(true)
     expect(result.summary).toEqual({ total: 2, valid: 1, invalid: 1 })
 
     const newsColumns = ['标题', '发布时间']

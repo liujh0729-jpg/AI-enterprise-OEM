@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /** 面板源码是 TS 但不含模块语句：转译成浏览器脚本后再 eval。 */
 const runScript = (source: string): void => {
-  window.eval(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText)
+  // 面板源不含 import/export，ESNext 与已弃用的 ModuleKind.None 产出完全一致。
+  window.eval(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText)
 }
 
 async function flush (): Promise<void> {
@@ -383,7 +384,7 @@ describe('insight panel', () => {
     view.click()
     await flush()
     expect(document.body.textContent).toContain('1.234')
-    expect(JSON.parse(window.localStorage.getItem('insight.asset.records') || '[]').length).toBe(1)
+    expect((JSON.parse(window.localStorage.getItem('insight.asset.records') || '[]') as unknown[]).length).toBe(1)
   })
 
   it('offers a confirmed network download on the asset page and renders the result', async () => {
@@ -394,11 +395,11 @@ describe('insight panel', () => {
     const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
     const assetViews = await readFile(join(panelDir, 'asset-views.ts'), 'utf8')
     const app = await readFile(join(panelDir, 'app.ts'), 'utf8')
-    const calls: Array<{ url: string; body: any }> = []
+    const calls: Array<{ url: string; body: unknown }> = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : ''
       if (url.includes('/api/intelligent-work/assets')) {
-        calls.push({ url, body: init && typeof init.body === 'string' ? JSON.parse(init.body) : null })
+        calls.push({ url, body: init && typeof init.body === 'string' ? JSON.parse(init.body) as unknown : null })
         return json({ path: '/home/plugin/downloads/a.pdf', sha256: 'a'.repeat(64), bytes: 42, pieces: 3, endpoint: 'http://peer-a' })
       }
       return json({})

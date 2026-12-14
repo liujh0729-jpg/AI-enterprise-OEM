@@ -243,7 +243,7 @@ function reconcile(parsed: ParsedNode, state: ReconcileState, allowExisting: boo
   // 子节点数量变化后，摘要与边界的区间可能失效，按新长度裁剪。
   if (node.summaries) {
     const next = node.summaries
-      .map(summary => {
+      .map((summary) => {
         const start = Math.min(summary.range[0], Math.max(0, children.length - 1))
         const end = Math.min(Math.max(summary.range[1], start + 1), children.length)
         return start < children.length ? { ...summary, range: [start, end] as [number, number] } : null
@@ -254,7 +254,7 @@ function reconcile(parsed: ParsedNode, state: ReconcileState, allowExisting: boo
   }
   if (node.boundaries) {
     const next = node.boundaries
-      .map(boundary => {
+      .map((boundary) => {
         if (boundary.range === 'master') return boundary
         const start = Math.min(boundary.range[0], Math.max(0, children.length - 1))
         const end = Math.min(Math.max(boundary.range[1], start + 1), children.length)
@@ -279,7 +279,7 @@ export function applyOutline(base: MindMapDoc, source: string, sheetId?: string)
   const doc = cloneDoc(base)
   const sheet = findSheet(doc, sheetId)
   const existing = new Map<string, MindMapNode>()
-  walkSheetNodes(sheet, node => { existing.set(node.id, node) })
+  walkSheetNodes(sheet, (node) => { existing.set(node.id, node) })
   const state: ReconcileState = { existing, used: new Set() }
   const oldRoot = sheet.root
   // 根节点没有显式 ID 时沿用原标题的根。

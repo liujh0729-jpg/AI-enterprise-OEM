@@ -128,7 +128,7 @@ describe('git status card helpers', () => {
   })
 
   it('throws when git init fails', async () => {
-    const executor = new FakeGit((command) => (command.includes(' init')
+    const executor = new FakeGit(command => (command.includes(' init')
       ? { output: 'fatal: cannot mkdir .git: Permission denied\n', exitCode: 128 }
       : { output: 'true\n' }))
     await expect(gitInit(executor, dir)).rejects.toThrow(/git init 失败/)

@@ -97,7 +97,7 @@ export function safeMapping(kind: AssetImportKind, candidate: unknown): Record<s
   const allowed = new Set(Object.keys(SPECS[kind]))
   const mapping: Record<string, string> = {}
   for (const [column, field] of Object.entries(candidate)) {
-    if (typeof field === 'string' && allowed.has(field)) mapping[String(column).slice(0, 120)] = field
+    if (typeof field === 'string' && allowed.has(field)) mapping[column.slice(0, 120)] = field
   }
   return mapping
 }
@@ -158,7 +158,7 @@ export function normalizeImportRows(
     const output: Record<string, unknown> = {}
     let invalid = false
     for (const [field, spec] of Object.entries(specs)) {
-      const column = columns.find((item) => mapping[item] === field)
+      const column = columns.find(item => mapping[item] === field)
       const raw = column === undefined ? undefined : source[column]
       const empty = raw === undefined || raw === null || scalarText(raw).trim() === ''
       if (empty) {
@@ -206,7 +206,11 @@ export function normalizeImportRows(
 }
 
 /** 表头映射的模型提示词：只做语义映射，不编造数据、不给投资建议。 */
-export function importPrompt(kind: AssetImportKind, columns: string[], samples: Record<string, unknown>[]): { system: string; user: string } {
+export function importPrompt(
+  kind: AssetImportKind,
+  columns: string[],
+  samples: Record<string, unknown>[],
+): { system: string; user: string } {
   const fields = Object.entries(SPECS[kind]).map(([field, spec]) => ({ field, required: Boolean(spec.required), aliases: spec.aliases }))
   return {
     system:

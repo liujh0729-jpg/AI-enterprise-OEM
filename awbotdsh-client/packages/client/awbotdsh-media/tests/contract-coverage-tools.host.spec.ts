@@ -9,7 +9,7 @@ import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { describe, expect, it, vi } from 'vitest'
 import { isToolResult } from '../src/contract/model.ts'
 import type { CapabilityCatalogPayload } from '../src/models/model-catalog.ts'
-import { DramaService } from '../src/service.ts'
+import { CreationService } from '../src/service.ts'
 import { toolboxTools } from '../src/toolbox/agent-tools.ts'
 import { EXECUTORS } from '../src/toolbox/registry.ts'
 import { TOOLS, agentToolName, CONTEXT_TOOL_ALIASES, TOOL_CONTEXTS } from '../src/toolbox/spec.ts'
@@ -22,7 +22,7 @@ type JsonSchema = {
 }
 
 function schemaOf(definition: ToolDefinition): JsonSchema {
-  return definition.parameters as unknown as JsonSchema
+  return definition.parameters
 }
 
 function requiredOf(definition: ToolDefinition): string[] {
@@ -33,7 +33,7 @@ const ABSOLUTE = /(?:^|[^A-Za-z0-9])(?:[A-Za-z]:[\\/]|\\\\[A-Za-z0-9]|\/(?:Users
 
 function expectNoAbsolutePaths(value: unknown, where = '$'): void {
   if (typeof value === 'string') { expect(value, where).not.toMatch(ABSOLUTE); return }
-  if (Array.isArray(value)) { value.forEach((item, index) => expectNoAbsolutePaths(item, `${where}[${String(index)}]`)); return }
+  if (Array.isArray(value)) { value.forEach((item, index) =>{  expectNoAbsolutePaths(item, `${where}[${String(index)}]`) }); return }
   if (value !== null && typeof value === 'object') {
     for (const [key, item] of Object.entries(value)) expectNoAbsolutePaths(item, `${where}.${key}`)
   }
@@ -67,8 +67,8 @@ const CATALOG = {
 const JOB = { id: 'job_1', status: 'running' }
 
 /** 只装配本文件需要的方法；执行器自身的 schema/映射仍走真实代码。 */
-function serviceStub(): DramaService {
-  const service = Object.create(DramaService.prototype) as DramaService
+function serviceStub(): CreationService {
+  const service = Object.create(CreationService.prototype) as CreationService
   const methods: Record<string, unknown> = {
     check: vi.fn(async () => ({ ok: true, host: { text: 'deepseek-v4' }, workspace: 'C:\\Users\\me\\.dsh' })),
     projects: vi.fn(async () => [{ id: 'prj-a', title: 'A' }]),

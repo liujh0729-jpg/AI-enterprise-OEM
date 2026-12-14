@@ -5,7 +5,9 @@
 import type { ApiContext } from './http.js'
 
 export function registerGenerationRoutes(api: ApiContext): void {
-  const { send, text, service } = api
+  const { send, service } = api
+  // text 在接口上是方法签名：单独取别名会丢掉接收者，这里包一层保持调用点不变。
+  const text = (value: unknown): string => api.text(value)
 
   api.get('tools/catalog', (_req, res) => { send(res, 200, service.toolboxCatalog()) })
   api.get('tools/models', async (_req, res) => { send(res, 200, await service.toolboxModels()) })

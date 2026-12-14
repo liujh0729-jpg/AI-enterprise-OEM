@@ -51,7 +51,7 @@ describe('awbotdsh_mytask', () => {
 
   it('list 返回快照，缺标题的 create 报可操作错误', async () => {
     const tool = executor()
-    expect(JSON.parse(await tool({ action: 'create' }))).toMatchObject({ ok: false, error: expect.stringContaining('title') })
+    expect(JSON.parse(await tool({ action: 'create' }))).toMatchObject({ ok: false, error: expect.stringContaining('title') as unknown })
     expect(JSON.parse(await tool({ action: 'list' }))).toEqual([])
   })
 

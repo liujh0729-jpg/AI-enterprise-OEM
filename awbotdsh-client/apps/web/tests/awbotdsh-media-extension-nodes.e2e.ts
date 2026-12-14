@@ -55,7 +55,11 @@ it('loads every manifest node and renders its body/config', async () => {
 
     const dramaFrame = page.frames().find(candidate => candidate.url().includes('/drama'))
     if (!dramaFrame) throw new Error('drama frame not found')
-    await dramaFrame.waitForFunction(() => (window as unknown as { DramaPanel: { NODE_DEFS: unknown[] } }).DramaPanel.NODE_DEFS.length >= 23, undefined, { timeout: 15_000 })
+    await dramaFrame.waitForFunction(
+      () => (window as unknown as { DramaPanel: { NODE_DEFS: unknown[] } }).DramaPanel.NODE_DEFS.length >= 23,
+      undefined,
+      { timeout: 15_000 },
+    )
 
     const meta = await dramaFrame.evaluate(() => {
       const DP = (window as unknown as { DramaPanel: {
@@ -66,7 +70,7 @@ it('loads every manifest node and renders its body/config', async () => {
         renderConfig(detail: unknown): void
       } }).DramaPanel
       DP.state.positions = {}
-      DP.NODE_DEFS.forEach(def => { DP.state.positions[def.id] = { x: 60, y: 60 } })
+      DP.NODE_DEFS.forEach((def) => { DP.state.positions[def.id] = { x: 60, y: 60 } })
       DP.render()
       const fields: Record<string, number> = {}
       for (const id of ['ai-image', 'image-edit', 'shot']) {

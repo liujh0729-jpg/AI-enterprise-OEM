@@ -58,11 +58,11 @@ function parseBounds(input: WeightBounds | WeightBounds[] | undefined, size: num
 
 /** 把任意权重向量投影回 [min,max] 盒约束且和为 1 的可行域。 */
 export function projectWeights(values: number[], bounds: Bounds[]): number[] {
-  if (values.length !== bounds.length || values.some((value) => !finite(value))) throw new RangeError('invalid weight vector')
+  if (values.length !== bounds.length || values.some(value => !finite(value))) throw new RangeError('invalid weight vector')
   const minSum = bounds.reduce((sum, bound) => sum + bound.min, 0)
   const maxSum = bounds.reduce((sum, bound) => sum + bound.max, 0)
   if (minSum > 1 + 1e-12 || maxSum < 1 - 1e-12) throw new RangeError('bounds are infeasible')
-  const magnitude = Math.max(...values.map((value) => Math.abs(value)))
+  const magnitude = Math.max(...values.map(value => Math.abs(value)))
   let low = -magnitude - 1
   let high = magnitude + 1
   const at = (offset: number): number[] =>
@@ -84,10 +84,12 @@ export function projectWeights(values: number[], bounds: Bounds[]): number[] {
         const bound = bounds[index] ?? { min: 0, max: 1 }
         return { index, room: residual > 0 ? bound.max - value : value - bound.min }
       })
-      .filter((candidate) => candidate.room > 1e-12)
+      .filter(candidate => candidate.room > 1e-12)
     const totalRoom = candidates.reduce((sum, candidate) => sum + candidate.room, 0)
     if (totalRoom > 0) {
-      for (const candidate of candidates) projected[candidate.index] = (projected[candidate.index] ?? 0) + (residual * candidate.room) / totalRoom
+      for (const candidate of candidates) {
+        projected[candidate.index] = (projected[candidate.index] ?? 0) + (residual * candidate.room) / totalRoom
+      }
     }
   }
   return projected
@@ -168,7 +170,7 @@ function riskParity(initial: number[], covariance: number[][], bounds: Bounds[])
 function inverseVolatility(covariance: number[][], bounds: Bounds[]): number[] {
   const scores = covariance.map((row, index) => 1 / Math.sqrt(Math.max(row[index] ?? 0, 1e-16)))
   const total = scores.reduce((sum, value) => sum + value, 0)
-  return projectWeights(scores.map((value) => value / total), bounds)
+  return projectWeights(scores.map(value => value / total), bounds)
 }
 
 interface HierarchyNode {
@@ -239,9 +241,9 @@ function validateInput(input: OptimizePortfolioInput): Bounds[] {
     size === 0 ||
     input.expectedReturns.length !== size ||
     input.covariances.length !== size ||
-    input.weights.some((value) => !finite(value) || value < 0) ||
-    input.expectedReturns.some((value) => !finite(value)) ||
-    input.covariances.some((row) => row.length !== size || row.some((value) => !finite(value))) ||
+    input.weights.some(value => !finite(value) || value < 0) ||
+    input.expectedReturns.some(value => !finite(value)) ||
+    input.covariances.some(row => row.length !== size || row.some(value => !finite(value))) ||
     input.covariances.some((row, index) => (row[index] ?? 0) < 0)
   ) {
     throw new RangeError('invalid portfolio dimensions or values')
@@ -286,7 +288,7 @@ export function optimizePortfolio(input: OptimizePortfolioInput): OptimizationRe
       for (let sample = 0; sample < samples; sample += 1) {
         const raw = Array.from({ length: size }, () => -Math.log(Math.max(1e-15, random())))
         const total = raw.reduce((sum, value) => sum + value, 0)
-        const candidate = projectWeights(raw.map((value) => value / total), bounds)
+        const candidate = projectWeights(raw.map(value => value / total), bounds)
         const values = portfolioValues(candidate, expectedReturns, covariances)
         const sharpe = values.expectedVolatility > 0 ? values.expectedReturn / values.expectedVolatility : -Infinity
         if (sharpe > bestSharpe) {
@@ -325,9 +327,9 @@ export function frontierPoints(
   for (let index = 0; index <= 80; index += 1) {
     const reward = index === 0 ? 0 : 10 ** (-8 + (16 * index) / 80)
     const weights = pairwiseDescent(equal, covariances, expectedReturns, parsed, reward)
-    candidates.set(weights.map((value) => value.toFixed(10)).join(','), weights)
+    candidates.set(weights.map(value => value.toFixed(10)).join(','), weights)
   }
-  const values = [...candidates.values()].map((weights) => ({ weights, ...portfolioValues(weights, expectedReturns, covariances) }))
+  const values = [...candidates.values()].map(weights => ({ weights, ...portfolioValues(weights, expectedReturns, covariances) }))
   const byReturn = new Map<number, (typeof values)[number]>()
   for (const candidate of values) {
     const key = Number(candidate.expectedReturn.toFixed(10))
@@ -344,7 +346,7 @@ export function frontierPoints(
     const point = frontier[position]
     if (point) selected.push(point)
   }
-  return selected.map((candidate) => ({
+  return selected.map(candidate => ({
     weights: candidate.weights,
     method: 'minVariance',
     expectedReturn: candidate.expectedReturn,

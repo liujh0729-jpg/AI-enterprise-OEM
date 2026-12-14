@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { BigDataService } from '../src/bigdata/service.ts'
+import { BigDataService, lanAdvertiseEndpoint } from '../src/bigdata/service.ts'
 
 let home = ''
 let service: BigDataService | null = null
@@ -32,7 +32,7 @@ beforeAll(async () => {
   originBase = `http://127.0.0.1:${(origin.address() as AddressInfo).port}`
 })
 afterAll(async () => {
-  await new Promise<void>((resolve) => { origin.close(() =>{  resolve() }) })
+  await new Promise<void>((resolve) => { origin.close(() => { resolve() }) })
 })
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), 'bigdata-service-deep-'))
@@ -74,6 +74,36 @@ function ctx(credentials: { key?: string; throws?: boolean; env?: unknown } = {}
   if (credentials.env) c.provide('awbotdshEnv', credentials.env as never)
   return c
 }
+
+describe('lan advertise endpoint', () => {
+  const port = 47998
+  const lanCards = () => ['10.0.0.5', '192.168.1.7']
+
+  it('keeps an explicit advertiseEndpoint verbatim', () => {
+    expect(lanAdvertiseEndpoint({ peerBind: '127.0.0.1', advertiseEndpoint: 'https://peer.example.com' }, port, lanCards))
+      .toBe('https://peer.example.com')
+    expect(lanAdvertiseEndpoint({ peerBind: '0.0.0.0', advertiseEndpoint: 'https://peer.example.com' }, port, lanCards))
+      .toBe('https://peer.example.com')
+  })
+
+  it('keeps advertising loopback when it binds loopback', () => {
+    expect(lanAdvertiseEndpoint({ peerBind: '127.0.0.1', advertiseEndpoint: '' }, port, lanCards)).toBe(`http://127.0.0.1:${port}`)
+    expect(lanAdvertiseEndpoint({ peerBind: '::1', advertiseEndpoint: '' }, port, lanCards)).toBe(`http://[::1]:${port}`)
+  })
+
+  it('advertises the first external IPv4 for the unspecified bind', () => {
+    expect(lanAdvertiseEndpoint({ peerBind: '0.0.0.0', advertiseEndpoint: '' }, port, lanCards)).toBe(`http://10.0.0.5:${port}`)
+    expect(lanAdvertiseEndpoint({ peerBind: '::', advertiseEndpoint: '' }, port, lanCards)).toBe(`http://10.0.0.5:${port}`)
+    // 没有任何非回环网卡时如实回落回环，不编造地址
+    expect(lanAdvertiseEndpoint({ peerBind: '0.0.0.0', advertiseEndpoint: '' }, port, () => []))
+      .toBe(`http://127.0.0.1:${port}`)
+  })
+
+  it('advertises a concrete bind address as is', () => {
+    expect(lanAdvertiseEndpoint({ peerBind: '192.168.1.9', advertiseEndpoint: '' }, port, lanCards)).toBe(`http://192.168.1.9:${port}`)
+    expect(lanAdvertiseEndpoint({ peerBind: 'fd00::12', advertiseEndpoint: '' }, port, lanCards)).toBe(`http://[fd00::12]:${port}`)
+  })
+})
 
 describe('service deep edges', () => {
   it('survives a credential store outage', async () => {

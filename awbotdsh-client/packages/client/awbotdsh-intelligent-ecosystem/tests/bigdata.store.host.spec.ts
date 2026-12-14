@@ -192,7 +192,7 @@ describe('bigdata license gate', () => {
     const peerId = createHash('sha256').update(Buffer.from(pubkey, 'base64')).digest('hex').slice(0, 40)
     const header = Buffer.from(JSON.stringify({ alg: 'EdDSA', pk: pubkey })).toString('base64url')
     const payload = Buffer.from(JSON.stringify({ sub: peerId, scope: ['query', 'download'], verified: 'self', iat: Math.floor(Date.now() / 1000) - 5, exp: Math.floor(Date.now() / 1000) + 3600, jti: 'j' })).toString('base64url')
-    gate.setToken(`${header}.${payload}.${sign(null, Buffer.from(`${header}.${payload}`), privateKey).toString('base64url')}`, new Date(Date.now() + 3600_000).toISOString(), ['query', 'download'])
+    void gate.setToken(`${header}.${payload}.${sign(null, Buffer.from(`${header}.${payload}`), privateKey).toString('base64url')}`, new Date(Date.now() + 3600_000).toISOString(), ['query', 'download'])
     const network = gate.evaluate()
     expect(network.network_allowed).toBe(true)
     expect(gate.requireNetwork('query').peer_id).toBe(state.licenseValue('peer_id'))

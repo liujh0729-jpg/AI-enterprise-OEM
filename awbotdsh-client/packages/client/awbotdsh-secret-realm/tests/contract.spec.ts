@@ -81,7 +81,7 @@ describe('生态契约依赖', () => {
 
   it('缺少必需能力时拒绝启动', () => {
     const services = healthy()
-    services.awbotdshEcosystemInfo = { version: 1, capabilities: ['p2p.records', 'tickets'], panelIds: {} }
+    services.awbotdshEcosystemInfo = { version: MIN_ECOSYSTEM_API_VERSION, capabilities: ['p2p.records', 'tickets'], panelIds: {} }
     const resolution = resolveEcosystem(contextOf(services))
     expect(resolution.ok).toBe(false)
     if (!resolution.ok) expect(resolution.problem.missing).toContain('world.social')

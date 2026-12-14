@@ -559,7 +559,10 @@ export class RealmService {
   }
 
   /** 派灵使去好友洞府：只发送角色名片与留言，回执由对方确定性生成。 */
-  async sendEnvoy(input: { characterId: string; code: string; message?: string; gift?: string }, queueOnFailure = true): Promise<EnvoyResult> {
+  async sendEnvoy(
+    input: { characterId: string; code: string; message?: string; gift?: string },
+    queueOnFailure = true,
+  ): Promise<EnvoyResult> {
     await this.requireOnline()
     const payload = decodeInvite(input.code)
     if (!payload || payload.expiresAt <= Date.now() || !isPublicEndpoint(payload.endpoint)) {
@@ -705,7 +708,12 @@ export class RealmService {
       const entry = item as Record<string, unknown>
       if (typeof entry.realmId !== 'string' || typeof entry.peerId !== 'string' || typeof entry.name !== 'string' || typeof entry.endpoint !== 'string') continue
       if (!entry.realmId || !entry.endpoint) continue
-      await store.upsertFriend({ realmId: entry.realmId.slice(0, 80), peerId: entry.peerId.slice(0, 64), name: entry.name.slice(0, 80), endpoint: entry.endpoint.slice(0, 500) })
+      await store.upsertFriend({
+        realmId: entry.realmId.slice(0, 80),
+        peerId: entry.peerId.slice(0, 64),
+        name: entry.name.slice(0, 80),
+        endpoint: entry.endpoint.slice(0, 500),
+      })
       importedFriends += 1
     }
     return { characters: importedCharacters, friends: importedFriends }
@@ -802,7 +810,12 @@ export class RealmService {
     }
     const snapshot = publicSnapshotOf(parsed)
     if (!snapshot) throw new RealmError('VISIT_FAILED', '对方返回的洞府快照无效')
-    await this.requireStore().upsertFriend({ realmId: payload.realmId, peerId: payload.peerId, name: payload.name, endpoint: payload.endpoint })
+    await this.requireStore().upsertFriend({
+      realmId: payload.realmId,
+      peerId: payload.peerId,
+      name: payload.name,
+      endpoint: payload.endpoint,
+    })
     return { remote: payload, snapshot }
   }
 

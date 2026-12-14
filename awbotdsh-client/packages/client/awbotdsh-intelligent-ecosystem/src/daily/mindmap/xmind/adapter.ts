@@ -401,7 +401,7 @@ export interface XmindExportOptions {
 /** 导出 .xmind；兼容读取 content.json 的 XMind（本设计以 27.01 为基准）。 */
 export function exportXmind(doc: MindMapDoc, options: XmindExportOptions = {}): Uint8Array {
   const ctx: ExportContext = { resources: new Map(), readAsset: options.readAsset ?? (() => null) }
-  const content = doc.sheets.map(sheet => {
+  const content = doc.sheets.map((sheet) => {
     const sheetBag = sheet.xmind ?? {}
     return {
       ...sheetBag,

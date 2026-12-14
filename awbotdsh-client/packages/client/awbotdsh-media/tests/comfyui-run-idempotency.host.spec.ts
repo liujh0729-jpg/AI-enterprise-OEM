@@ -13,7 +13,7 @@ import { FileArtifactStore } from '../src/comfyui/host/artifacts.js'
 const DIGEST = 'wf-hash-in-hash'
 
 interface Harness {
-  runtime: Record<string, any>
+  runtime: Record<string, unknown>
   commands: { action: string; args: Record<string, unknown> }[]
   requests: { path: string; method: string; body?: string }[]
   queue: { running: string[]; pending: string[] }
@@ -25,13 +25,13 @@ function harness(options: { artifactFile?: string } = {}): Harness {
   const requests: Harness['requests'] = []
   const queue: Harness['queue'] = { running: [], pending: [] }
   let submitted = 0
-  const monitor = new GenerationMonitor({ url: 'http://127.0.0.1:9', request: async () => ({}), tasksChanged() {} } as never)
+  const monitor = new GenerationMonitor({ url: 'http://127.0.0.1:9', request: async () => ({}), tasksChanged() {} })
   // The monitor's socket and reconcile loops are transport work, not the logic under test.
   monitor.connect = async () => {}
   monitor.schedule = () => {}
   const artifacts = options.artifactFile ? new FileArtifactStore(options.artifactFile) : undefined
   if (artifacts) (monitor.runtime as unknown as { artifacts?: FileArtifactStore }).artifacts = artifacts
-  const runtime: Record<string, any> = {
+  const runtime: Record<string, unknown> = {
     url: 'http://127.0.0.1:9', token: 'token', mcpEnabled: true, generations: monitor,
     ...(artifacts ? { artifacts } : {}),
     status: () => ({}), taskResults: () => [],
@@ -40,7 +40,8 @@ function harness(options: { artifactFile?: string } = {}): Harness {
     request: async (path: string, init: RequestInit = {}) => {
       requests.push({ path, method: init.method ?? 'GET', ...(typeof init.body === 'string' ? { body: init.body } : {}) })
       if (path === '/queue' && init.method === 'POST') {
-        const body = JSON.parse(String(init.body ?? '{}')) as { delete?: string[] }
+        const raw = typeof init.body === 'string' ? init.body : '{}'
+        const body = JSON.parse(raw) as { delete?: string[] }
         for (const id of body.delete ?? []) queue.pending = queue.pending.filter(item => item !== id)
         return {}
       }
@@ -58,7 +59,7 @@ function harness(options: { artifactFile?: string } = {}): Harness {
       }
       if (action === 'run') {
         submitted += 1
-        return { submitted: true, prompt_id: 'prompt-' + submitted, digest: DIGEST, workflowHash: 'wf-hash', inputHash: 'in-hash', workflowPath: 'workflows/demo.json' }
+        return { submitted: true, prompt_id: `prompt-${submitted}`, digest: DIGEST, workflowHash: 'wf-hash', inputHash: 'in-hash', workflowPath: 'workflows/demo.json' }
       }
       return {}
     },
@@ -156,7 +157,8 @@ describe('产物 provenance', () => {
     const store = runtime.artifacts as FileArtifactStore
     const monitor = runtime.generations as GenerationMonitor
     const result = await callComfyTool(runtime as never, 'run', {}, { dshSessionId: 'session-a' })
-    const record = monitor.records.get('prompt-1') as any
+    const record = monitor.records.get('prompt-1')
+    if (record === undefined) throw new Error('提交后应登记生成记录')
     expect(record.provenance).toMatchObject({
       promptId: 'prompt-1', sessionId: 'session-a', workflowPath: 'workflows/demo.json',
       workflowHash: 'wf-hash', inputHash: 'in-hash', digest: DIGEST, jobId: null,
@@ -164,7 +166,7 @@ describe('产物 provenance', () => {
     expect(result.structuredContent.provenance).toMatchObject({ promptId: 'prompt-1', digest: DIGEST })
 
     monitor.attachJob(record, 'job-42')
-    expect(record.provenance.jobId).toBe('job-42')
+    expect(record.provenance?.jobId).toBe('job-42')
 
     monitor.settle(record, { status: 'completed', finished: true,
       images: [{ filename: 'a.png', subfolder: '', type: 'output', nodeId: '9' }] })

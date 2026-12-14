@@ -1,4 +1,5 @@
 import type { Host } from './types.js'
+import { records, strOf } from './narrow.js'
 
 type Pending = Record<string, { title: string; updatedAt: string }>
 export function readableSessionTitle(value: unknown, id: string) {
@@ -23,14 +24,17 @@ export class PendingTitles {
   async resolve(host: Host, pending: Pending): Promise<Pending> {
     const ids = Object.keys(pending)
     if (!ids.length) return {}
-    const rows = await host.listSessions().catch(() => [])
-    const titles = new Map<string, string>(rows.map(row => [row.id, readableSessionTitle(row.title, row.id)] as [string, string]))
+    const rows = records(await host.listSessions())
+    const titles = new Map<string, string>(rows.map((row) => {
+      const id = strOf(row.id)
+      return [id, readableSessionTitle(row.title, id)] as [string, string]
+    }))
     const result: Pending = {}
     let index = 0
     await Promise.all(Array.from({ length: Math.min(4, ids.length) }, async () => {
       while (index < ids.length) {
         const id = ids[index++]
-        const entry = pending[id]
+        const entry = pending[id] as Pending[string] | undefined
         const title = titles.get(id) || await this.one(host, id, entry ? entry.title : '')
         if (entry) result[id] = { ...entry, title }
       }

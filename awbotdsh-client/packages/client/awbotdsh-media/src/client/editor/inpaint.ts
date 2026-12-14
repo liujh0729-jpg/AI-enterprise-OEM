@@ -147,7 +147,7 @@ export function inpaintMask(
   const limit = clampIterations(options.iterations)
   const scratch = new Float64Array(frontier.length * RGBA_STRIDE)
   const fills: number[] = []
-  let remaining = frontier
+  const remaining = frontier
   for (let iteration = 0; iteration < limit && remaining.length > 0; iteration += 1) {
     let filled = 0
     for (let slot = 0; slot < remaining.length; slot += 1) {

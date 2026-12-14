@@ -119,7 +119,8 @@ export class KnowledgeService {
       if(!title)throw new Error('请填写知识名称')
       const body=typeof input.body==='string'?input.body:''
       const typeOf=(value:unknown):Entry['type']=>['note','method','pitfall','project'].includes(text(value))?text(value) as Entry['type']:'note'
-      const tags=Array.isArray(input.tags)?input.tags.map(tag=>text(tag).trim()).filter(Boolean):text(input.tags).split(/[,，]/).map(tag=>tag.trim()).filter(Boolean)
+      const tags=Array.isArray(input.tags)?input.tags.map(tag=>text(tag).trim()).filter(Boolean)
+        :text(input.tags).split(/[,，]/).map(tag=>tag.trim()).filter(Boolean)
       const now=new Date().toISOString()
       const entry:Entry={
         id:randomUUID(),title,type:typeOf(input.type),tags:[...new Set(tags)].slice(0,12),

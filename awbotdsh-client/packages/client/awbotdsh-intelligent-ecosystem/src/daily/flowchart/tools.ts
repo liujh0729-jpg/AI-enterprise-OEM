@@ -40,6 +40,7 @@ export function flowchartTools(service: FlowchartService): ToolDefinition[] {
       parameters: {},
       output,
       deferLoading: true,
+      // oxlint-disable-next-line typescript/require-await -- tool execute 契约返回 Promise，同步实现由 async 包装
       execute: async () => jsonValue(service.list()),
     }),
     defineTool({

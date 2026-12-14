@@ -44,6 +44,23 @@ import { taskBoardTools } from './tasks/tools.ts'
 export const name = 'awbotdsh-link'
 export const inject = ['webServer', 'settings', 'credentials']
 
+/** 手机命令用的默认模型：读 `agentDefaultModel`，服务不在场或未选模型时当作未选择。 */
+function defaultModelOptions(ctx: Context): { provider: string; model: string } | undefined {
+  try {
+    const defaults: unknown = ctx.get('agentDefaultModel')
+    const current = typeof defaults === 'object' && defaults !== null
+      ? (defaults as { currentSelection?: () => unknown }).currentSelection?.()
+      : undefined
+    const row = typeof current === 'object' && current !== null ? current as Record<string, unknown> : {}
+    const provider = strOf(row.provider)
+    const model = strOf(row.model)
+    if (provider && model) return { provider, model }
+  } catch {
+    /* Default model service unavailable: treat as unselected. */
+  }
+  return undefined
+}
+
 /** Build the platform fiber and the unified `/api/platform/link` routes. */
 export async function apply(ctx: Context, digitalAssets?: Volatile<DigitalAssetsConfig>): Promise<void> {
   let pluginCtx: Context | null = null
@@ -104,7 +121,6 @@ export async function apply(ctx: Context, digitalAssets?: Volatile<DigitalAssets
   }
 
   const workspaceBrowser = new WorkspaceBrowser({ ctx })
-  let commandRunner: CommandRunner
   let directTunnel: DirectTunnel | undefined
 
   const directLink = new DirectLink({
@@ -141,7 +157,7 @@ export async function apply(ctx: Context, digitalAssets?: Volatile<DigitalAssets
     logger: { info: (message: string) => { ctx.logger.info(message) }, warn: (message: string) => { ctx.logger.warn(message) } },
   })
   ctx.effect(() => {
-    void directLink.start().catch((error: unknown) => { ctx.logger?.warn?.(`手机直连未启动：${error instanceof Error ? error.message : String(error)}`) })
+    void directLink.start().catch((error: unknown) => { ctx.logger.warn(`手机直连未启动：${error instanceof Error ? error.message : String(error)}`) })
     return () => { void directLink.stop() }
   })
 
@@ -184,24 +200,10 @@ export async function apply(ctx: Context, digitalAssets?: Volatile<DigitalAssets
     },
   })
 
-  commandRunner = new CommandRunner({
+  const commandRunner: CommandRunner = new CommandRunner({
     ctx,
     board,
-    agentOptions: async () => {
-      try {
-        const defaults: unknown = ctx.get('agentDefaultModel')
-        const current = typeof defaults === 'object' && defaults !== null
-          ? (defaults as { currentSelection?: () => unknown }).currentSelection?.()
-          : undefined
-        const row = typeof current === 'object' && current !== null ? current as Record<string, unknown> : {}
-        const provider = strOf(row.provider)
-        const model = strOf(row.model)
-        if (provider && model) return { provider, model }
-      } catch {
-        /* Default model service unavailable: treat as unselected. */
-      }
-      return undefined
-    },
+    agentOptions: () => Promise.resolve(defaultModelOptions(ctx)),
     peerName: (peerId: string) => directLink.list().find(peer => peer.id === peerId)?.name ?? '',
     logger: { info: (message) => { ctx.logger.info(message) }, warn: (message) => { ctx.logger.warn(message) } },
     onProgress: (commandId, text) => { phoneBridge.publishCommandProgress(commandId, text) },
@@ -261,7 +263,7 @@ export async function apply(ctx: Context, digitalAssets?: Volatile<DigitalAssets
     : new AssetsService(ctx, {
       read: () => {
         const raw = assetsSource.get()
-        return { ...raw, localRoot: raw.localRoot || raw.localRoots?.[0] || '', localRoots: [...(raw.localRoots ?? [])], p2pEnabled: raw.p2pEnabled === true }
+        return { ...raw, localRoot: raw.localRoot || raw.localRoots?.[0] || '', localRoots: [...(raw.localRoots ?? [])], p2pEnabled: raw.p2pEnabled }
       },
       write: async (path, value) => {
         const settings = ctx.get('settings')

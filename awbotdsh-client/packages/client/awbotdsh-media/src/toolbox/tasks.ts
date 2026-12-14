@@ -252,7 +252,8 @@ export class ToolTaskManager {
     const { task, work, controller } = entry
     let finish!: () => void
     const settled = new Promise<void>((resolve) => { finish = resolve })
-    let began = false
+    // 记录 work 是否真的开始执行：宿主提交在 work 启动后才抛错时不能再走「未提交」分支。
+    const state = { began: false }
     const owner = this.owners.get(task.id)
     try {
       const legacy = submitJob(jobs, {
@@ -260,7 +261,7 @@ export class ToolTaskManager {
         label: task.kind,
         ...(owner === undefined ? {} : { owner }),
         work: async (controls) => {
-          began = true
+          state.began = true
           try {
             return await this.execute(task, work, controller, controls)
           } finally {
@@ -271,7 +272,7 @@ export class ToolTaskManager {
       task.harnessJobId = String(legacy.id)
       void this.persist(true)
     } catch (error) {
-      if (began) {
+      if (state.began) {
         this.logger?.warn?.(`工具任务 ${task.id} 提交时宿主动作异常，执行已开始：${String(error)}`)
       } else {
         finish()

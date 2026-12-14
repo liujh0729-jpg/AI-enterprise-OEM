@@ -74,7 +74,9 @@ describe('模板目录：单一索引', () => {
   it('每个精选模板字段完整，列举项带 source: featured', () => {
     const summaries = listTemplates()
     for (const [index, template] of VECTCUT_TEMPLATES.entries()) {
-      for (const value of [template.name, template.tagline, template.description, template.category, template.aspect, template.accent, template.exampleBrief]) {
+      const fields = [template.name, template.tagline, template.description, template.category,
+        template.aspect, template.accent, template.exampleBrief]
+      for (const value of fields) {
         expect(value.trim()).not.toBe('')
       }
       expect(template.targetDurationSec).toBeGreaterThan(0)

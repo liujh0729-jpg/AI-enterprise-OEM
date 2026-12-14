@@ -1,6 +1,6 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ParameterPropertySpec, ToolDefinition } from '@deepseek-ai/dsh-tools'
-import type { DramaService } from './service.js'
+import type { CreationService } from './service.js'
 import { scrub } from './api/job-events.js'
 import { modelToolView, resolveDirectoryModel, type CapabilityCatalogPayload } from './models/model-catalog.js'
 import { MODEL_TOOL_ALIAS, type ContextToolAlias } from './toolbox/spec.js'
@@ -193,8 +193,10 @@ function contextTool(spec: ContextToolSpec, targets: ReadonlyMap<string, ToolDef
     parameters: { ...spec.parameters },
     output,
     async execute(rawArgs, exec) {
-      const args = rawArgs !== null && typeof rawArgs === 'object' && !Array.isArray(rawArgs)
-        ? rawArgs as Record<string, unknown>
+      // 参数表按 unknown 校验：宿主可能传 null 或数组，都不能当成参数对象。
+      const raw = rawArgs as unknown
+      const args = raw !== null && typeof raw === 'object' && !Array.isArray(raw)
+        ? raw as Record<string, unknown>
         : {}
       const action = text(args, 'action')
       const route = routes.get(action)
@@ -211,7 +213,7 @@ function contextTool(spec: ContextToolSpec, targets: ReadonlyMap<string, ToolDef
   })
 }
 
-export function dramaTools(service: DramaService): ToolDefinition[] {
+export function dramaTools(service: CreationService): ToolDefinition[] {
   const legacy: ToolDefinition[] = [
     tool({
       name: 'drama_check',
@@ -282,8 +284,9 @@ export function dramaTools(service: DramaService): ToolDefinition[] {
         projectId: { type: 'string', required: true, description: '项目 id' },
       },
       output,
+      // oxlint-disable-next-line typescript/require-await -- tool execute 契约返回 Promise，同步实现由 async 包装
       async execute(args: Record<string, unknown>) {
-        return json({ job: await service.startIngest(text(args, 'projectId')) })
+        return json({ job:  service.startIngest(text(args, 'projectId')) })
       },
     }),
     tool({
@@ -294,8 +297,9 @@ export function dramaTools(service: DramaService): ToolDefinition[] {
         count: { type: 'integer', description: '集数；省略用项目设置' },
       },
       output,
+      // oxlint-disable-next-line typescript/require-await -- tool execute 契约返回 Promise，同步实现由 async 包装
       async execute(args: Record<string, unknown>) {
-        return json({ job: await service.startEpisodes(text(args, 'projectId'), numberOr(args, 'count')) })
+        return json({ job:  service.startEpisodes(text(args, 'projectId'), numberOr(args, 'count')) })
       },
     }),
     tool({
@@ -316,7 +320,7 @@ export function dramaTools(service: DramaService): ToolDefinition[] {
           if (!episode) throw new Error('保存故事需要 episode')
           return json(await service.saveStoryText(id, episode, story))
         }
-        return json({ job: await service.startStory(id, episode, text(args, 'notes') || undefined) })
+        return json({ job:  service.startStory(id, episode, text(args, 'notes') || undefined) })
       },
     }),
     tool({
@@ -328,8 +332,9 @@ export function dramaTools(service: DramaService): ToolDefinition[] {
         beats: { type: 'integer', description: '目标 beat 数；省略用项目设置' },
       },
       output,
+      // oxlint-disable-next-line typescript/require-await -- tool execute 契约返回 Promise，同步实现由 async 包装
       async execute(args: Record<string, unknown>) {
-        return json({ job: await service.startScript(text(args, 'projectId'), numberOr(args, 'episode'), numberOr(args, 'beats')) })
+        return json({ job:  service.startScript(text(args, 'projectId'), numberOr(args, 'episode'), numberOr(args, 'beats')) })
       },
     }),
     tool({
@@ -340,10 +345,11 @@ export function dramaTools(service: DramaService): ToolDefinition[] {
         kind: { type: 'string', enum: ['characters', 'scenes', 'props'], description: '规划类型' },
       },
       output,
+      // oxlint-disable-next-line typescript/require-await -- tool execute 契约返回 Promise，同步实现由 async 包装
       async execute(args: Record<string, unknown>) {
         const kind = text(args, 'kind') as 'characters' | 'scenes' | 'props'
         if (!['characters', 'scenes', 'props'].includes(kind)) throw new Error('kind 只能是 characters / scenes / props')
-        return json({ job: await service.startPlan(text(args, 'projectId'), kind) })
+        return json({ job:  service.startPlan(text(args, 'projectId'), kind) })
       },
     }),
     tool({
@@ -353,8 +359,9 @@ export function dramaTools(service: DramaService): ToolDefinition[] {
         projectId: { type: 'string', required: true, description: '项目 id' },
       },
       output,
+      // oxlint-disable-next-line typescript/require-await -- tool execute 契约返回 Promise，同步实现由 async 包装
       async execute(args: Record<string, unknown>) {
-        return json({ job: await service.startPrompts(text(args, 'projectId')) })
+        return json({ job:  service.startPrompts(text(args, 'projectId')) })
       },
     }),
     tool({
@@ -369,6 +376,7 @@ export function dramaTools(service: DramaService): ToolDefinition[] {
         engine: { type: 'string', enum: ['auto', 'volc', 'local'], description: '仅 enhance：auto 有火山 Key 走 MediaKit 否则本机 ffmpeg；volc 强制云端超分；local 强制本机放大+锐化' },
       },
       output,
+      // oxlint-disable-next-line typescript/require-await -- tool execute 契约返回 Promise，同步实现由 async 包装
       async execute(args: Record<string, unknown>) {
         const kind = text(args, 'kind')
         if (!kind) throw new Error('请提供 kind')
@@ -380,7 +388,7 @@ export function dramaTools(service: DramaService): ToolDefinition[] {
         if (args.force === true) options.force = true
         if (resolution) options.resolution = resolution
         if (engine) options.engine = engine
-        return json({ job: await service.startMedia(text(args, 'projectId'), kind, options) })
+        return json({ job:  service.startMedia(text(args, 'projectId'), kind, options) })
       },
     }),
     tool({
@@ -394,6 +402,7 @@ export function dramaTools(service: DramaService): ToolDefinition[] {
         targetBeats: { type: 'integer', description: '覆盖每集 beat 数（仅在重做剧本时生效）' },
       },
       output,
+      // oxlint-disable-next-line typescript/require-await -- tool execute 契约返回 Promise，同步实现由 async 包装
       async execute(args: Record<string, unknown>) {
         const through = text(args, 'through') || 'text'
         if (!['text', 'media', 'final'].includes(through)) throw new Error('through 只能是 text / media / final')
@@ -405,7 +414,7 @@ export function dramaTools(service: DramaService): ToolDefinition[] {
         const targetBeats = numberOr(args, 'targetBeats')
         if (targetEpisodes) options.targetEpisodes = targetEpisodes
         if (targetBeats) options.targetBeats = targetBeats
-        return json({ job: await service.startRun(text(args, 'projectId'), options) })
+        return json({ job:  service.startRun(text(args, 'projectId'), options) })
       },
     }),
     tool({

@@ -45,9 +45,9 @@ export function createLlmRunner(ctx: Context, readSettings: () => MarketingSetti
   }
   const shared = createSharedLlmRunner(ctx, () => readSettings(), options)
   return {
-    selection: shared.selection,
-    complete: shared.complete,
-    json: shared.json,
+    selection: preferred => shared.selection(preferred),
+    complete: (input, preferred) => shared.complete(input, preferred),
+    json: (input, preferred) => shared.json(input, preferred),
     catalog: async () => {
       const catalog = await shared.catalog()
       return {

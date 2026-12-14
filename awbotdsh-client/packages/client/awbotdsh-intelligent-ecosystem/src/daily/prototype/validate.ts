@@ -106,7 +106,7 @@ function interactionOf(value: unknown): PrototypeInteraction | undefined {
   if (!value || typeof value !== 'object') return undefined
   const source = value as Record<string, unknown>
   if (typeof source.event !== 'string' || !Array.isArray(source.cases)) return undefined
-  const cases = source.cases.flatMap(candidate => {
+  const cases = source.cases.flatMap((candidate) => {
     if (!candidate || typeof candidate !== 'object') return []
     const entry = candidate as Record<string, unknown>
     return [{
@@ -170,7 +170,7 @@ export function normalizeNode(input: unknown, path: string): PrototypeNode {
   if (typeof source.placeholder === 'string') node.placeholder = source.placeholder.slice(0, 500)
   if (typeof source.value === 'string') node.value = source.value.slice(0, 10_000)
   if (Array.isArray(source.options)) {
-    node.options = source.options.flatMap(item => {
+    node.options = source.options.flatMap((item) => {
       if (!item || typeof item !== 'object') return []
       const entry = item as Record<string, unknown>
       const label = typeof entry.label === 'string' ? entry.label.slice(0, 500) : ''
@@ -185,9 +185,9 @@ export function normalizeNode(input: unknown, path: string): PrototypeNode {
     if (value !== undefined) node[key] = value
   }
   if (Array.isArray(source.rows)) {
-    node.rows = source.rows.flatMap(row => {
+    node.rows = source.rows.flatMap((row) => {
       if (!Array.isArray(row)) return []
-      return [row.flatMap(cell => {
+      return [row.flatMap((cell) => {
         if (!cell || typeof cell !== 'object') return [{}]
         const entry = cell as Record<string, unknown>
         return [{
@@ -201,7 +201,7 @@ export function normalizeNode(input: unknown, path: string): PrototypeNode {
   if (typeof source.clip === 'boolean') node.clip = source.clip
   if (typeof source.activeStateId === 'string') node.activeStateId = source.activeStateId.slice(0, 80)
   if (Array.isArray(source.states)) {
-    node.states = source.states.flatMap(item => {
+    node.states = source.states.flatMap((item) => {
       if (!item || typeof item !== 'object') return []
       const entry = item as Record<string, unknown>
       const stateId = typeof entry.id === 'string' && entry.id ? entry.id.slice(0, 80) : randomUUID()
@@ -227,7 +227,7 @@ export function normalizePage(input: unknown, index: number): PrototypePage {
   const height = Math.max(1, finiteOf(source.height) ?? 900)
   const nodes = Array.isArray(source.nodes) ? source.nodes.map((node, nodeIndex) => normalizeNode(node, `pages[${index}].nodes[${nodeIndex}]`)) : []
   const page: PrototypePage = { id, name, width, height, nodes }
-  if (Array.isArray(source.folder)) page.folder = source.folder.filter(item => typeof item === 'string').map(item => String(item).slice(0, 200))
+  if (Array.isArray(source.folder)) page.folder = source.folder.filter(item => typeof item === 'string').map(item => item.slice(0, 200))
   const background = colorOf(source.background)
   if (background) page.background = background
   const notes = textOf(source.notes, PROTOTYPE_LIMITS.note)
@@ -269,7 +269,7 @@ export function normalizeDoc(input: unknown, options: { id: string; now?: string
   for (const page of pages) {
     if (ids.has(page.id)) throw new PrototypeError('duplicate_id', `页面 ID 重复：${page.id}`, 'id')
     ids.add(page.id)
-    walkNodes(page.nodes, node => {
+    walkNodes(page.nodes, (node) => {
       nodeCount += 1
       if (ids.has(node.id)) throw new PrototypeError('duplicate_id', `节点 ID 重复：${node.id}`, 'id')
       ids.add(node.id)
@@ -285,7 +285,7 @@ export function normalizeDoc(input: unknown, options: { id: string; now?: string
     background: colorOf(canvasSource.background) ?? '#FFFFFF',
   }
   const variables = Array.isArray(source.variables)
-    ? source.variables.flatMap(item => {
+    ? source.variables.flatMap((item) => {
       if (!item || typeof item !== 'object') return []
       const entry = item as Record<string, unknown>
       const name = typeof entry.name === 'string' ? entry.name.slice(0, 200) : ''
@@ -359,7 +359,8 @@ export function nodeIds(nodes: PrototypeNode[]): Set<string> {
 export function findNode(nodes: PrototypeNode[], id: string, page: PrototypePage): LocatedNode | null {
   const walk = (list: PrototypeNode[], parent: PrototypeNode | null): LocatedNode | null => {
     for (let index = 0; index < list.length; index += 1) {
-      const node = list[index]!
+      const node = list[index]
+      if (!node) continue
       if (node.id === id) return { node, parent, list, index, page }
       const child = node.children ? walk(node.children, node) : null
       if (child) return child

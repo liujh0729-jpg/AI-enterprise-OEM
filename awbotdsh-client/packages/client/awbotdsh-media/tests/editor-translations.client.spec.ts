@@ -35,7 +35,7 @@ describe('editor translations', () => {
   it('translates every English key in every locale', () => {
     for (const locale of TRANSLATED_LOCALES) {
       const table = EDITOR_TRANSLATIONS[locale as Exclude<EditorLocale, 'zh' | 'en'>]
-      const missing = SOURCE_KEYS.filter((key) => typeof table[key] !== 'string' || table[key].trim() === '')
+      const missing = SOURCE_KEYS.filter(key => typeof table[key] !== 'string' || table[key].trim() === '')
       expect(missing, `${locale} is missing ${missing.length} of ${SOURCE_KEYS.length} strings`).toEqual([])
     }
   })

@@ -1,6 +1,6 @@
 import { jobSummary } from '../jobs-adapters.js'
 import type { JobOperation } from '../jobs/step-journal.js'
-import { contractError } from '../contract/errors.js'
+import { throwContract } from '../contract/errors.js'
 import { probeMediaGateway } from '../media/backend.js'
 import {
   generatePrompts,
@@ -159,7 +159,10 @@ export class GenerationService extends AppService {
         await this.backfillMediaSizes(pipe, false)
       }
       return { through, project: projectSummary(project) }
-    }, steps), { ...(options.owner === undefined ? {} : { owner: options.owner }), ...(options.resumeFrom === undefined ? {} : { resumeFrom: options.resumeFrom }) })
+    }, steps), {
+      ...(options.owner === undefined ? {} : { owner: options.owner }),
+      ...(options.resumeFrom === undefined ? {} : { resumeFrom: options.resumeFrom }),
+    })
   }
 
   startIngest(id: string): Record<string, unknown> {
@@ -281,7 +284,9 @@ export class GenerationService extends AppService {
       ...(resolution === '' ? {} : { resolution }),
       ...(engine === '' ? {} : { engine }),
     }
-    return this.runMedia(id, kind, labels[kind], mediaOptions, { ...(options.resumeFrom === undefined ? {} : { resumeFrom: options.resumeFrom }) })
+    return this.runMedia(id, kind, labels[kind], mediaOptions, {
+      ...(options.resumeFrom === undefined ? {} : { resumeFrom: options.resumeFrom }),
+    })
   }
 
   /**
@@ -303,10 +308,12 @@ export class GenerationService extends AppService {
       kind: 'media',
       projectId: id,
       label: kind,
-      params: { kind, options: mediaOptions as unknown as Record<string, unknown> },
+      params: { kind, options: mediaOptions },
     }
     return this.submitOperation(id, label, operation, (controls, steps) => this.withProject(id, controls, pipe =>
-      this.executeMedia(pipe, kind, mediaOptions), steps), { ...(options.resumeFrom === undefined ? {} : { resumeFrom: options.resumeFrom }) })
+      this.executeMedia(pipe, kind, mediaOptions), steps), {
+      ...(options.resumeFrom === undefined ? {} : { resumeFrom: options.resumeFrom }),
+    })
   }
 
   /** 执行一个媒体阶段；已提交 Step 由管道内的检查点跳过，取消后不再提交。 */
@@ -365,9 +372,9 @@ export class GenerationService extends AppService {
     const jobs = this.jobs
     if (jobs === null) throw new Error(`任务 ${jobId} 不存在`)
     const job = jobs.get(jobId as Parameters<typeof jobs.get>[0])
-    const hostStatus = String(job.status)
+    const hostStatus = job.status
     if (hostStatus === 'running' || hostStatus === 'stopping') {
-      throw contractError({
+      throwContract({
         code: 'CONFLICT',
         message: `任务 ${jobId} 仍在运行，无需恢复`,
         requestId: 'local',
@@ -375,7 +382,7 @@ export class GenerationService extends AppService {
       })
     }
     if (hostStatus === 'killed') {
-      throw contractError({
+      throwContract({
         code: 'CONFLICT',
         message: `任务 ${jobId} 已被取消：恢复只重跑失败 Step，取消的任务请重新发起`,
         requestId: 'local',
@@ -383,7 +390,7 @@ export class GenerationService extends AppService {
       })
     }
     if (hostStatus === 'completed') {
-      throw contractError({
+      throwContract({
         code: 'CONFLICT',
         message: `任务 ${jobId} 已成功完成，没有可恢复的 Step`,
         requestId: 'local',
@@ -392,7 +399,7 @@ export class GenerationService extends AppService {
     }
     const operation = this.journal.operationOf(jobId)
     if (operation === undefined) {
-      throw contractError({
+      throwContract({
         code: 'CONFLICT',
         message: `任务 ${jobId} 没有 Step 检查点，无法恢复`,
         requestId: 'local',
@@ -401,7 +408,7 @@ export class GenerationService extends AppService {
     }
     const plan = this.journal.resumePlan(jobId)
     if (plan.retryable.length === 0) {
-      throw contractError({
+      throwContract({
         code: 'CONFLICT',
         message: `任务 ${jobId} 没有可恢复 Step：失败项不可重试或已达重试上限`,
         requestId: 'local',
@@ -438,14 +445,14 @@ export class GenerationService extends AppService {
       const kind = typeof operation.params.kind === 'string' ? operation.params.kind : ''
       const options = operation.params.options
       if (kind === '' || typeof options !== 'object' || options === null) {
-        throw contractError({
+        throwContract({
           code: 'CONFLICT',
           message: `任务 ${sourceJobId} 的操作描述不完整，无法恢复`,
           requestId: 'local',
           details: { reason: 'operation_not_resumable', implemented: true },
         })
       }
-      return this.runMedia(operation.projectId, kind, kind, options as MediaOptions, { resumeFrom: sourceJobId })
+      return this.runMedia(operation.projectId, kind, kind, options, { resumeFrom: sourceJobId })
     }
     if (operation.kind === 'run') {
       const params = operation.params
@@ -460,7 +467,7 @@ export class GenerationService extends AppService {
         resumeFrom: sourceJobId,
       })
     }
-    throw contractError({
+    throwContract({
       code: 'CONFLICT',
       message: `任务 ${sourceJobId} 不是可恢复的生成任务`,
       requestId: 'local',

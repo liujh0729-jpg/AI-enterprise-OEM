@@ -69,9 +69,9 @@ describe('房间票据路由', () => {
   it('签发写入审计', async () => {
     const { mkdtemp, readFile, rm } = await import('node:fs/promises')
     const { tmpdir } = await import('node:os')
-    const { join } = await import('node:path')
-    const root = await mkdtemp(join(tmpdir(), 'ec-room-ticket-'))
-    const auditFile = join(root, 'audit.jsonl')
+    const path = await import('node:path')
+    const root = await mkdtemp(path.join(tmpdir(), 'ec-room-ticket-'))
+    const auditFile = path.join(root, 'audit.jsonl')
     const handler = harness(tickets(), auditFile)
     const res = reply()
     await handler(request({ roomId: 'room-1' }), res.res, peer('owner'))

@@ -67,7 +67,7 @@ function textStyleOf(node: PrototypeNode): Required<Pick<TextStyle, 'fontSize' |
 }
 
 const COLOR_VALUE = /^(#[0-9a-fA-F]{3,8}|(?:rgb|hsl)a?([0-9.,%s/]+)|[a-zA-Z]+)$/
-const FONT_VALUE = /^[A-Za-z0-9s,'"-]{1,200}$/
+const FONT_VALUE = /^[a-z0-9,'"-]{1,200}$/i
 
 function safeColor (value: unknown, fallback: string): string {
   const raw = typeof value === 'string' ? value.trim() : ''
@@ -189,7 +189,10 @@ function svgNode(node: PrototypeNode, assets: AssetLookup, depth = 0): string {
         const cy = y + rowIndex * rowHeight
         if (rowIndex > 0) parts.push(`<line x1="${x}" y1="${cy}" x2="${x + w}" y2="${cy}" stroke="#E5E7EB"/>`)
         if (colIndex > 0) parts.push(`<line x1="${cx}" y1="${cy}" x2="${cx}" y2="${cy + rowHeight}" stroke="#E5E7EB"/>`)
-        if (cell.text) parts.push(svgText({ ...node, text: cell.text, textStyle: { ...node.textStyle, fontSize: node.textStyle?.fontSize ?? 12 } }, cx + 4, cy + 2, colWidth - 8, rowHeight - 4))
+        if (cell.text) {
+          const textNode = { ...node, text: cell.text, textStyle: { ...node.textStyle, fontSize: node.textStyle?.fontSize ?? 12 } }
+          parts.push(svgText(textNode, cx + 4, cy + 2, colWidth - 8, rowHeight - 4))
+        }
       })
     })
   } else if (node.type === 'frame' || node.type === 'hotspot') {
@@ -280,7 +283,7 @@ function htmlNode(node: PrototypeNode, assets: AssetLookup, depth = 0): string {
   const data = ` data-node-id="${attr(node.id)}"`
   const style = htmlBox(node)
   if (node.type === 'panel') {
-    const states = (node.states ?? []).map(state => {
+    const states = (node.states ?? []).map((state) => {
       const active = state.id === (node.activeStateId ?? node.states?.[0]?.id)
       const children = state.nodes.map(child => htmlNode(child, assets, depth + 1)).join('')
       return `<div data-panel-state="${attr(state.id)}" style="position:absolute;left:0;top:0;right:0;bottom:0;${active ? '' : 'display:none'}">${children}</div>`
@@ -322,7 +325,7 @@ function htmlNode(node: PrototypeNode, assets: AssetLookup, depth = 0): string {
 function collectActions(doc: PrototypeDoc): { pages: Record<string, PrototypeAction[]>; nodes: Record<string, PrototypeAction[]> } {
   const pages: Record<string, PrototypeAction[]> = {}
   const nodes: Record<string, PrototypeAction[]> = {}
-  const flatten = (interactions: PrototypeNode['interactions'] | PrototypePage['interactions']): PrototypeAction[] =>
+  const flatten = (interactions: PrototypeNode['interactions']  ): PrototypeAction[] =>
     (interactions ?? []).flatMap(interaction => interaction.cases.flatMap(entry => entry.actions))
   const walk = (list: PrototypeNode[]): void => {
     for (const node of list) {
@@ -348,7 +351,7 @@ export interface HtmlOptions {
 export function renderHtml(doc: PrototypeDoc, assets: AssetLookup, options: HtmlOptions = {}): string {
   const initial = options.pageId && doc.pages.some(page => page.id === options.pageId) ? options.pageId : doc.pages[0]?.id
   const tabs = doc.pages.map(page => `<button data-page-target="${attr(page.id)}"${page.id === initial ? ' class="active"' : ''}>${escapeHtml(page.name)}</button>`).join('')
-  const sections = doc.pages.map(page => {
+  const sections = doc.pages.map((page) => {
     const active = page.id === initial
     return `<section class="proto-page" data-page-id="${attr(page.id)}" style="width:${safeNumber(page.width, 0, 0, 100_000)}px;height:${safeNumber(page.height, 0, 0, 100_000)}px;background:${attr(page.background ?? doc.canvas.background)};${active ? '' : 'display:none'}">${page.nodes.map(node => htmlNode(node, assets)).join('')}</section>`
   }).join('')

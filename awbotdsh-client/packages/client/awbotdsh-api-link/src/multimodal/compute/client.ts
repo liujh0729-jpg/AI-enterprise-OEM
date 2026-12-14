@@ -61,6 +61,11 @@ export interface ComputeCall {
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 const MAX_REDIRECTS = 5
 
+/** 查询串只带能无损转成文本的标量；对象与空值留给请求体。 */
+function isQueryScalar(value: unknown): value is string | number | boolean {
+  return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+}
+
 async function request(source: ComputeSourceConfig, path: string, init: ComputeCall): Promise<Response> {
   const timeoutMs = init.timeoutMs ?? 120_000
   const headers: Record<string, string> = {
@@ -78,7 +83,7 @@ async function request(source: ComputeSourceConfig, path: string, init: ComputeC
     // GET/HEAD 不能带请求体：json 参数改为查询串。
     if (method === 'GET') {
       for (const [key, value] of Object.entries(init.json as Record<string, unknown>)) {
-        if (value === undefined || value === null || typeof value === 'object') continue
+        if (!isQueryScalar(value)) continue
         target.searchParams.set(key, String(value))
       }
     } else {

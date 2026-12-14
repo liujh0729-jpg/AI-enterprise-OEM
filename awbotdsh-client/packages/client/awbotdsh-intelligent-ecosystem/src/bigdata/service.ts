@@ -1,3 +1,5 @@
+import { isIP } from 'node:net'
+import { networkInterfaces } from 'node:os'
 import { join } from 'node:path'
 import { readJsonFile, writeJsonFile } from '../shared/json-store.ts'
 import type { Context } from '@deepseek-ai/cordis'
@@ -54,6 +56,55 @@ function strOf(value: unknown): string {
   if (!value) return ''
   if (typeof value === 'string') return value
   return typeof value === 'number' || typeof value === 'boolean' ? String(value) : ''
+}
+
+/** 回环判定：127.0.0.0/8、::1 与 IPv4 映射形式（::ffff:127.0.0.1）。 */
+function isLoopbackHost(host: string): boolean {
+  const lower = host.toLowerCase()
+  if (isIP(lower) === 6) {
+    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower)
+    if (mapped) return (mapped[1] ?? '').startsWith('127.')
+    return lower === '::1'
+  }
+  return lower.startsWith('127.')
+}
+
+/** 本机非回环 IPv4，保持系统枚举顺序；没有可用网卡时为空（离线、仅回环）。 */
+function externalIpv4Addresses(): string[] {
+  const addresses: string[] = []
+  for (const entries of Object.values(networkInterfaces())) {
+    for (const entry of entries ?? []) {
+      if (entry.family !== 'IPv4' || entry.internal) continue
+      addresses.push(entry.address)
+    }
+  }
+  return addresses
+}
+
+/** URL 主机段：IPv6 字面量必须加方括号。 */
+function hostLiteral(host: string): string {
+  return isIP(host) === 6 ? `[${host}]` : host
+}
+
+/**
+ * 局域网通告地址。跨机发现只能拿到这里给出的 endpoint，因此不能总是回落到回环：
+ * 显式配置的 advertiseEndpoint 原样优先；绑定回环时如实通告回环（本机本就不对外）；
+ * 绑定 0.0.0.0/:: 时通告本机首个非回环 IPv4（无网卡才回落回环）；绑定具体地址则原样通告。
+ */
+export function lanAdvertiseEndpoint(
+  settings: Pick<BigdataSettings, 'peerBind' | 'advertiseEndpoint'>,
+  port: number,
+  ipv4s: () => readonly string[] = externalIpv4Addresses,
+): string {
+  const explicit = settings.advertiseEndpoint.trim()
+  if (explicit) return explicit
+  const bind = settings.peerBind.trim()
+  if (isLoopbackHost(bind)) return `http://${hostLiteral(bind)}:${port}`
+  if (bind === '' || bind === '0.0.0.0' || bind === '::') {
+    const first = ipv4s().find(candidate => isIP(candidate) === 4 && !isLoopbackHost(candidate))
+    return `http://${first ?? '127.0.0.1'}:${port}`
+  }
+  return `http://${hostLiteral(bind)}:${port}`
 }
 
 /**
@@ -115,7 +166,7 @@ export class BigDataService {
       state.setLicense('token', '')
     }
     const license = new LicenseGate(state, store, () => settingsRef.value, Date.now, {
-      write: async token => { await ctx.credentials.set(credentialRef(ORIGIN_TOKEN_REF), token) },
+      write: async (token) => { await ctx.credentials.set(credentialRef(ORIGIN_TOKEN_REF), token) },
     })
     license.hydrateToken(originToken)
 
@@ -378,8 +429,7 @@ export class BigDataService {
   /** 局域网发现：无需种子即可在家庭/办公网内发现母机与其它节点。 */
   private async startLan(): Promise<void> {
     if (this.lan?.active || !this.settingsValue.lanDiscovery) return
-    const bindHost = this.settingsValue.peerBind.includes(':') ? '[::1]' : '127.0.0.1'
-    const endpoint = this.settingsValue.advertiseEndpoint || `http://${bindHost}:${this.server.listeningPort}`
+    const endpoint = lanAdvertiseEndpoint(this.settingsValue, this.server.listeningPort)
     const lan = new LanDiscovery({
       port: this.settingsValue.lanDiscoveryPort || LAN_DISCOVERY_PORT,
       endpoint: () => endpoint,

@@ -97,7 +97,8 @@ function mockSession (overrides: Partial<WorldSessionLike> = {}): { session: Wor
     diagnose: vi.fn(async () => ({ ready: true })),
     shutdown: vi.fn(async () => undefined),
   }
-  return { session: { available: true, ...calls, ...overrides }, calls }
+  // 上游 runtime 未加载：路由只用下面这几个动作，其余成员不参与本套用例。
+  return { session: { available: true, ...calls, ...overrides } as never, calls }
 }
 
 function apiOf (harnessed: Harness): Handler {

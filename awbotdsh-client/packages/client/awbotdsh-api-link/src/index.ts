@@ -98,7 +98,7 @@ export const inject: string[] = Array.from(new Set([
 export async function apply(ctx: Context, config: Config): Promise<void> {
   // 先搬旧配置，再用搬到的值装配：volatile 引用要等重载才更新，同 tick 直接读会拿到默认值。
   const migrated = await runConfigMigration(ctx)
-  await compose.apply(ctx as never, config.digitalAssets)
+  await compose.apply(ctx, config.digitalAssets)
   media.apply(ctx)
   await api.apply(ctx, config, name)
   mountMcp(ctx, resolveMountConfig(migrated, { path: config.path.get(), consent: config.consent.get() }))

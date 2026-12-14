@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { patchBeats, reorderBeats } from '../src/story/beat-context.ts'
 import { registerRoutes } from '../src/routes.ts'
-import { DramaService } from '../src/service.ts'
+import { CreationService } from '../src/service.ts'
 import { createProject, loadProject, projectDir, saveProject } from '../src/store.ts'
 
 type DramaHandler = WebRoute['handler']
@@ -117,7 +117,7 @@ async function seedAudio(name = 'a.mp3'): Promise<string> {
   return `ep001/audio/${name}`
 }
 
-function bootRoutes(service?: DramaService): DramaRoute[] {
+function bootRoutes(service?: CreationService): DramaRoute[] {
   const ctx = new Context()
   const routes: DramaRoute[] = []
   ctx.provide('webServer', {
@@ -126,7 +126,7 @@ function bootRoutes(service?: DramaService): DramaRoute[] {
       return () => {}
     },
   } as never)
-  registerRoutes(ctx, service ?? (Object.create(DramaService.prototype) as DramaService))
+  registerRoutes(ctx, service ?? (Object.create(CreationService.prototype) as CreationService))
   return routes
 }
 
@@ -285,7 +285,7 @@ describe('分镜重排 / 删除', () => {
 
 describe('通用接口路由', () => {
   it('转发 beats/patch、beats/reorder 与 research 参数', async () => {
-    const service = Object.create(DramaService.prototype) as DramaService
+    const service = Object.create(CreationService.prototype) as CreationService
     const patchBeatsOf = vi.fn(async () => ({ projectId: 'p1', applied: [] }))
     const reorderBeatsOf = vi.fn(async () => ({ projectId: 'p1', removed: [] }))
     const researchOf = vi.fn(async () => ({ items: [] }))
@@ -314,7 +314,7 @@ describe('通用接口路由', () => {
   })
 
   it('研究接口只转发 researchMedia，不伪造扣费结果', async () => {
-    const service = Object.create(DramaService.prototype) as DramaService
+    const service = Object.create(CreationService.prototype) as CreationService
     const researchMedia = vi.fn(async () => ({
       platform: 'xhs', platformLabel: '小红书', keyword: '护肤', items: [{ title: 'a' }], costNote: '按次计费', notices: [],
     }))

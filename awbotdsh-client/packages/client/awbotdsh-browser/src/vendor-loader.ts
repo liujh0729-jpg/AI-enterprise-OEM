@@ -43,6 +43,7 @@ export interface VendorProfile {
     port?: number
     authMode?: string
     user?: string
+    passwordCipher?: string
     hasPassword?: boolean
   }
   extensionIds?: string[]
@@ -79,7 +80,7 @@ export interface VendorProfiles {
 export interface VendorOpenWindow {
   profileId: string
   name: string
-  cdpPort: number
+  cdpPort?: number
   pid?: number
   openedAt: string
 }
@@ -91,6 +92,8 @@ export interface VendorPage {
   type?: string
   url?: string
   title?: string
+  profileId?: string
+  profileName?: string
 }
 
 /** CDP 会话（ws-client.cjs 的 browserSession 返回值）。 */
@@ -122,7 +125,7 @@ export interface VendorLaunch {
   close(id: string): Promise<{ closed: boolean }>
   closeAll(): Promise<{ closed: boolean }>
   listOpen(): VendorOpenWindow[]
-  pages(): Promise<Array<VendorPage & { profileId: string; profileName: string }>>
+  pages(): Promise<VendorPage[]>
   navigateAgent(profileId: string, rawUrl: string, signal?: AbortSignal): Promise<{ profileId: string; url: string }>
   evaluateAgent(profileId: string, expression: string, timeoutMs?: number, signal?: AbortSignal): Promise<unknown>
   maxOpen(): number

@@ -24,7 +24,7 @@ const CB_MAX_TOKENS = 6000
 const CB_CONCURRENCY = 4
 const SYN_MAX_TOKENS = 6000
 
-const CONSULTING_KEYS = CONSULTING_FRAMEWORKS.map((item) => item.key)
+const CONSULTING_KEYS = CONSULTING_FRAMEWORKS.map(item => item.key)
 
 function objectOf(raw: unknown): Record<string, unknown> | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
@@ -94,7 +94,7 @@ export class InsightAnalysisService {
       if (!result) throw new Error('模型返回的分析结果不完整，请重试，或到「设置 → 模型」更换更强的文本模型')
       const updated = await this.store.update(created.id, {
         status: 'success',
-        result: result as unknown as Record<string, unknown>,
+        result: result,
         model: this.llm.selection().model,
         error: '',
       })
@@ -137,7 +137,7 @@ export class InsightAnalysisService {
       if (!result) throw new Error('模型返回的综合建议不完整，请重试')
       const updated = await this.store.update(created.id, {
         status: 'success',
-        result: result as unknown as Record<string, unknown>,
+        result: result,
         model: this.llm.selection().model,
         error: '',
       })
@@ -164,6 +164,6 @@ export class InsightAnalysisService {
       }
     }
     await Promise.all(Array.from({ length: Math.min(CB_CONCURRENCY, queue.length) }, () => worker()))
-    return frameworks.map((key) => results.find((item) => item.key === key)).filter((item): item is FrameworkResult => Boolean(item))
+    return frameworks.map(key => results.find(item => item.key === key)).filter((item): item is FrameworkResult => Boolean(item))
   }
 }

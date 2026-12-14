@@ -82,7 +82,7 @@ export async function fetchWithSelfHeal(
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     if (liveAborted(options.signal)) throw options.signal.reason
     const controller = new AbortController()
-    const timeout = setTimeout(() =>{  controller.abort(new Error('timeout')) }, options.timeoutMs ?? 120_000)
+    const timeout = setTimeout(() => { controller.abort(new Error('timeout')) }, options.timeoutMs ?? 120_000)
     const signal = AbortSignal.any([options.signal, controller.signal])
     try {
       const response = await fetch(url, { ...init, signal })

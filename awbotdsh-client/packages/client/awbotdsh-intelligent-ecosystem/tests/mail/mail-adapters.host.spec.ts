@@ -2,12 +2,13 @@ import { describe, expect, it, vi } from 'vitest'
 import { imapClient, messageParser, pop3Lines, smtpTransport, streamLines, type TcpSocket } from '../../src/mail/mail-adapters.ts'
 import { MAIL_PORTS, type ImapClientLike, type ParsedMessage, type SmtpTransportLike } from '../../src/mail/mail-net.ts'
 import { type MailAccount } from '../../src/mail/mail-state.ts'
+import { fetchStream } from './fetch-stream.ts'
 
 const idleClient = (): ImapClientLike => ({
   connect: async () => undefined,
   mailboxOpen: async () => undefined,
   search: async () => [],
-  fetch: () => [],
+  fetch: () => fetchStream([]),
   messageFlags: async () => undefined,
   logout: async () => undefined,
 })
@@ -28,6 +29,13 @@ const account = (patch: Partial<MailAccount> = {}): MailAccount => ({
   hasOutgoingSecret: true,
   lastErrorCode: null,
   lastErrorText: null,
+  signature: '',
+  lastSyncAt: null,
+  unreadCount: 0,
+  autoSend: false,
+  autoSendDailyLimit: 0,
+  autoSentDay: '',
+  autoSentCount: 0,
   createdAt: '2026-12-01T00:00:00.000Z',
   ...patch,
 })

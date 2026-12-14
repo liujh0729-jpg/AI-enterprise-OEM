@@ -5,7 +5,9 @@
 import type { ApiContext } from './http.js'
 
 export function registerVectcutRoutes(api: ApiContext): void {
-  const { send, text, service } = api
+  const { send, service } = api
+  // text 在接口上是方法签名：单独取别名会丢掉接收者，这里包一层保持调用点不变。
+  const text = (value: unknown): string => api.text(value)
 
   api.get('vectcut/automation', async (_req, res, url) => {
     const id = url.searchParams.get('id') || ''

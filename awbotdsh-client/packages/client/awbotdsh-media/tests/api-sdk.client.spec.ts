@@ -131,7 +131,7 @@ describe('SDK submitTool', () => {
     expect(created.id).toBe('task-1')
     expect(calls[0]?.url).toBe('/api/drama/tools/submit')
     expect(calls[0]?.init?.method).toBe('POST')
-    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({
+    expect(JSON.parse(calls[0]?.init?.body as string)).toEqual({
       projectId: 'p1', kind: 'image-generate', input: { prompt: 'a cat' },
     })
   })
@@ -177,7 +177,7 @@ describe('SDK pollTool', () => {
     expect((error as ApiError).code).toBe('TIMEOUT')
     const cancels = calls.filter(call => call.url.includes('/api/drama/tools/cancel'))
     expect(cancels).toHaveLength(1)
-    expect(JSON.parse(String(cancels[0]?.init?.body))).toEqual({ id: 'task-2' })
+    expect(JSON.parse(cancels[0]?.init?.body as string)).toEqual({ id: 'task-2' })
     const polls = calls.filter(call => call.url.includes('/api/drama/tools/task?id='))
     await vi.advanceTimersByTimeAsync(10_000)
     expect(calls.filter(call => call.url.includes('/api/drama/tools/task?id='))).toHaveLength(polls.length)

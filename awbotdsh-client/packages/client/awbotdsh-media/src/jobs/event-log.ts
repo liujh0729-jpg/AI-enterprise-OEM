@@ -92,12 +92,12 @@ function entryOf(value: unknown): JobEventLogEntry | null {
     progress: typeof rawPayload.progress === 'string' ? rawPayload.progress : '',
     ...(isRecord(rawPayload.error) && typeof rawPayload.error.message === 'string'
       ? {
-          error: {
-            code: typeof rawPayload.error.code === 'string' ? rawPayload.error.code : 'JOB_FAILED',
-            message: rawPayload.error.message,
-            retryable: rawPayload.error.retryable === true,
-          },
-        }
+        error: {
+          code: typeof rawPayload.error.code === 'string' ? rawPayload.error.code : 'JOB_FAILED',
+          message: rawPayload.error.message,
+          retryable: rawPayload.error.retryable === true,
+        },
+      }
       : {}),
   }
   return { id: String(id), jobId, name, at, payload }
@@ -176,7 +176,7 @@ export class JobEventLog {
     const entries = this.read(jobId)
     const last = numericId(lastEventId)
     if (last === null) return [...entries]
-    return entries.filter(entry => {
+    return entries.filter((entry) => {
       const id = numericId(entry.id)
       return id !== null && id > last
     })
@@ -249,7 +249,7 @@ export class JobEventLog {
   /** 按条数与时长裁剪；无法判定时间的条目保留。 */
   private pruneEntries(entries: readonly JobEventLogEntry[]): JobEventLogEntry[] {
     const cutoff = (this.options.now?.() ?? Date.now()) - this.maxAgeMs()
-    const fresh = entries.filter(entry => {
+    const fresh = entries.filter((entry) => {
       const at = Date.parse(entry.at)
       return Number.isNaN(at) || at >= cutoff
     })

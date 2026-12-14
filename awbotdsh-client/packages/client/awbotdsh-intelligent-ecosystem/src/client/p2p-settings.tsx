@@ -17,7 +17,12 @@ interface BigdataState {
   node?: { peer_id?: string }
   dht?: { nodes?: number }
   listen?: { ok?: boolean; port?: number }
-  ipv6?: { ready?: boolean; preferredAddress?: string; message?: { zh?: string; en?: string }; steps?: Array<{ title?: string | { zh?: string; en?: string }; detail?: string | { zh?: string; en?: string } }> }
+  ipv6?: {
+    ready?: boolean
+    preferredAddress?: string
+    message?: { zh?: string; en?: string }
+    steps?: Array<{ title?: string | { zh?: string; en?: string }; detail?: string | { zh?: string; en?: string } }>
+  }
   contribute_back?: boolean
   registry_version?: number
   last_sync?: { at?: string; registered?: boolean; error?: string; dht_nodes?: number; registry_version?: number }
@@ -32,7 +37,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const data = await response.json().catch(() => null) as (Record<string, unknown> & { error?: string; error_message?: string }) | null
   if (!response.ok || (data && typeof data.error === 'string' && data.error)) {
     const message = (data && (data.error_message || data.error)) || `请求失败（HTTP ${response.status}）`
-    throw new Error(String(message))
+    throw new Error(message)
   }
   return data as T
 }
@@ -51,7 +56,8 @@ function pickText(value: unknown): string {
   if (typeof value === 'string') return value
   if (value && typeof value === 'object') {
     const record = value as { zh?: unknown; en?: unknown }
-    return String(record.zh ?? record.en ?? '')
+    if (typeof record.zh === 'string') return record.zh
+    if (typeof record.en === 'string') return record.en
   }
   return ''
 }
@@ -86,7 +92,7 @@ export function P2PSettingsCard({ t }: PropsLocale<typeof InsightNS>): ReactNode
 
   useEffect(() => { void load() }, [load])
 
-  const run = async (key: string, action: () => Promise<unknown>, success: string): Promise<void> => {
+  const run = useCallback(async (key: string, action: () => Promise<unknown>, success: string): Promise<void> => {
     setBusy(key)
     setMessage(null)
     try {
@@ -98,40 +104,43 @@ export function P2PSettingsCard({ t }: PropsLocale<typeof InsightNS>): ReactNode
     } finally {
       setBusy('')
     }
-  }
+  }, [load])
 
   const enabled = bd?.enabled === true
   const ipv6 = bd?.ipv6 ?? null
   const assetsEnabled = assets?.p2p?.enabled === true
-  const peers = Number(bd?.dht?.nodes ?? 0)
-  const peerId = String(bd?.node?.peer_id ?? '')
+  const peers = (bd?.dht?.nodes ?? 0)
+  const peerId = (bd?.node?.peer_id ?? '')
 
-  const toggle = (): Promise<void> => {
+  const toggle = useCallback((): void => {
     if (enabled) {
-      return run('toggle', async () => {
+      void run('toggle', async () => {
         await post(`${LINK}/assets/p2p`, { enabled: false })
         await post(`${IW}/leave`, { mode: 'keep' })
       }, t('p2p.disabledMsg'))
+      return
     }
-    return run('toggle', async () => {
+    void run('toggle', async () => {
       await post(`${IW}/join`)
       await post(`${LINK}/assets/p2p`, { enabled: true })
     }, t('p2p.enabledMsg'))
-  }
+  }, [enabled, run, t])
 
-  const saveContribute = (next: boolean): void => {
+  const saveContribute = useCallback((next: boolean): void => {
     setContribute(next)
     void run('contribute', () => post(`${IW}/settings`, { contributeBack: next }), t('p2p.saved'))
-  }
+  }, [run, t])
 
-  const enableIpv6 = (): void => {
+  const enableIpv6 = useCallback((): void => {
     if (!window.confirm(t('p2p.ipv6EnableConfirm'))) return
     void run('ipv6', () => post(`${LINK}/env/ipv6-enable`), t('p2p.saved'))
-  }
+  }, [run, t])
 
-  const syncNow = (): void => {
+  const syncNow = useCallback((): void => {
     void run('sync', () => post(`${IW}/sync`), t('p2p.syncDone'))
-  }
+  }, [run, t])
+
+  const reload = useCallback((): void => { void load() }, [load])
 
   if (loading && !bd) return <p style={hint}>{t('p2p.loading')}</p>
 
@@ -139,7 +148,7 @@ export function P2PSettingsCard({ t }: PropsLocale<typeof InsightNS>): ReactNode
     <section style={card}>
       <div style={row}>
         <strong style={{ fontSize: 14, flex: 1 }}>{t('p2p.title')}</strong>
-        <Button size="sm" variant={enabled ? 'primary' : 'outline'} disabled={!!busy} onClick={() => void toggle()}>
+        <Button size="sm" variant={enabled ? 'primary' : 'outline'} disabled={!!busy} onClick={toggle}>
           {busy === 'toggle' ? t('p2p.working') : enabled ? t('p2p.disable') : t('p2p.enable')}
         </Button>
         {enabled
@@ -153,16 +162,17 @@ export function P2PSettingsCard({ t }: PropsLocale<typeof InsightNS>): ReactNode
           <span style={enabled ? okText : hint}>{enabled ? t('p2p.enabled') : t('p2p.disabled')}</span>
           {peerId ? <span style={hint}>{t('p2p.node')} {peerId.slice(0, 12)}</span> : null}
           <span style={hint}>{t('p2p.peers')} {peers}</span>
-          <span style={bd.listen?.ok ? okText : hint}>{t('p2p.listen')} {bd.listen?.ok ? '✓' : '✗'}{bd.listen?.port ? ' :' + bd.listen.port : ''}</span>
+          <span style={bd.listen?.ok ? okText : hint}>{t('p2p.listen')} {bd.listen?.ok ? '✓' : '✗'}{bd.listen?.port ? ' :' + String(bd.listen.port) : ''}</span>
           <span style={ipv6?.ready ? okText : hint}>{t('p2p.ipv6')} {ipv6?.ready ? '✓' : '✗'}</span>
           <span style={assetsEnabled ? okText : hint}>{t('p2p.assets')} {assetsEnabled ? t('p2p.assetsOn') : t('p2p.assetsOff')}</span>
           <span style={datasets > 0 ? okText : hint}>{t('p2p.datasets')} {datasets}</span>
         </div>}
       {bd?.last_sync?.error ? <p style={errorText}>{t('p2p.syncError')} {bd.last_sync.error}</p> : null}
-      {bd && bd.last_sync?.registered === false && !bd.last_sync?.error ? <p style={hint}>{t('p2p.notRegistered')}</p> : null}
+      {bd && bd.last_sync?.registered === false && !bd.last_sync.error ? <p style={hint}>{t('p2p.notRegistered')}</p> : null}
       {enabled && peers === 0 ? <p style={hint}>{t('p2p.noPeers')}</p> : null}
       {enabled && peers > 0 && datasets === 0 ? <p style={hint}>{t('p2p.noDatasets')}</p> : null}
       <p style={hint}>{t('p2p.scope')}</p>
+      <p style={hint}>{t('p2p.bindHint')}</p>
       {!enabled && assetsEnabled ? <p style={hint}>{t('p2p.assetsStale')}</p> : null}
     </section>
 
@@ -172,7 +182,7 @@ export function P2PSettingsCard({ t }: PropsLocale<typeof InsightNS>): ReactNode
         <p style={hint}>{t('p2p.ipv6Blocked')} {pickText(ipv6.message)}</p>
         <div style={row}>
           <Button size="sm" variant="outline" disabled={!!busy} onClick={enableIpv6}>{busy === 'ipv6' ? t('p2p.working') : t('p2p.ipv6Enable')}</Button>
-          <Button size="sm" variant="outline" disabled={!!busy} onClick={() => void load()}>{t('p2p.refresh')}</Button>
+          <Button size="sm" variant="outline" disabled={!!busy} onClick={reload}>{t('p2p.refresh')}</Button>
         </div>
       </section>
       : null}

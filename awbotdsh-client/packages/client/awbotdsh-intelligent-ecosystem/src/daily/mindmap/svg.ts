@@ -74,7 +74,8 @@ function renderNode(node: LayoutNode, options: SvgOptions): string {
       parts.push(markerBadge(marker, node.x + 8 + index * 18, node.y + 6))
     })
   }
-  const textTop = node.y + (node.markers.length ? 22 : 0) + (node.h - (node.markers.length ? 22 : 0)) / 2 - (node.lines.length * node.fontSize * 1.35) / 2
+  const markerOffset = node.markers.length ? 22 : 0
+  const textTop = node.y + markerOffset + (node.h - markerOffset) / 2 - (node.lines.length * node.fontSize * 1.35) / 2
   node.lines.forEach((line, index) => {
     const y = textTop + index * node.fontSize * 1.35 + node.fontSize * 0.95
     parts.push(`<text x="${node.x + node.w / 2}" y="${y}" font-size="${node.fontSize}" fill="${node.textColor}" text-anchor="middle" font-family="system-ui, 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-weight="${node.depth === 0 ? 700 : node.depth === 1 ? 600 : 400}">${escapeXml(line)}</text>`)
@@ -92,7 +93,7 @@ function renderNode(node: LayoutNode, options: SvgOptions): string {
     const shown = node.labels.slice(0, 3)
     let x = node.x + 4
     const y = node.y - 20
-    shown.forEach(label => {
+    shown.forEach((label) => {
       const width = Math.max(28, label.length * 12 + 14)
       parts.push(`<rect x="${x}" y="${y}" width="${width}" height="17" rx="8.5" fill="${node.color}22" stroke="${node.color}55"/>`)
       parts.push(`<text x="${x + width / 2}" y="${y + 12}" font-size="10" fill="${node.textColor}" text-anchor="middle">${escapeXml(label)}</text>`)

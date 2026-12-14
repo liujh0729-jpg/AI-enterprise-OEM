@@ -4,13 +4,13 @@ import type { ToolExecutor } from '../fields.js'
 import type { ToolRun } from '../run.js'
 import { flag, oneOf, text, uploads } from './shared.js'
 
-const POSITIONS: Readonly<Record<string, number>> = {
+const POSITIONS: Readonly<Record<'bottom' | 'middle' | 'top', number>> = {
   bottom: 0.86,
   middle: 0.5,
   top: 0.14,
 }
 
-const COLORS: Readonly<Record<string, string>> = {
+const COLORS: Readonly<Record<'white' | 'yellow' | 'black', string>> = {
   white: '&H00FFFFFF',
   yellow: '&H0000E6FF',
   black: '&H00000000',
@@ -127,7 +127,7 @@ async function runDynamicCaptions(input: Record<string, unknown>, run: ToolRun):
     const srt = toSrt(asr, info.durationSec)
     if (!srt.trim()) throw new Error(`没有识别到可用的字幕文本：${video.name}`)
     const size = Number.isFinite(fontSize) && fontSize > 0 ? Math.round(fontSize) : Math.max(28, Math.round((info.height || 1920) / 32))
-    const ass = assHeader(info.width, info.height, size, COLORS[color] ?? COLORS.white!, POSITIONS[position] ?? POSITIONS.bottom!)
+    const ass = assHeader(info.width, info.height, size, COLORS[color], POSITIONS[position])
       + '\n' + srtToAssEvents(srt, highlight)
     const assFile = await run.asset(`captions-${Date.now().toString(36)}-${index}.ass`)
     await writeFile(assFile.path, ass, 'utf8')

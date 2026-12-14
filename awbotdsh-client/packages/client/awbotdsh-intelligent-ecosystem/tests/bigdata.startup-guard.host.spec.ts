@@ -40,7 +40,11 @@ function build (): Harness {
   const state = { close: () => {} }
   // 构造函数是私有的：测试只填被这些后台路径读到的依赖，其余按未注入处理。
   const Ctor = BigDataService as unknown as new (...args: unknown[]) => BigDataService
-  const service = new Ctor(ctx, settings, state, store, undefined, undefined, undefined, undefined, undefined, undefined, watermark, server, undefined, undefined)
+  const service = new Ctor(
+    ctx, settings, state, store,
+    undefined, undefined, undefined, undefined, undefined, undefined,
+    watermark, server, undefined, undefined,
+  )
   return { service, warnings }
 }
 
@@ -53,7 +57,7 @@ function trackUnhandled (): { reasons: unknown[]; stop: () => void } {
 }
 
 function settle (): Promise<void> {
-  return new Promise<void>(resolve => { setTimeout(resolve, 10) })
+  return new Promise<void>((resolve) => { setTimeout(resolve, 10) })
 }
 
 describe('大数据后台路径的拒绝兜底', () => {

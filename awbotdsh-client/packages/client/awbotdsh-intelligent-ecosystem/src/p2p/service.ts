@@ -114,7 +114,10 @@ export interface P2PService {
   /** 发布一条资产记录（无母机：不经 Registry，也不查发布者白名单）。 */
   publishAsset(input: AssetRecordInput): Promise<{ recordKey: string; stored: number }>
   /** 按文件哈希查找资产记录（同键多份，各自验签）。 */
-  findAssets(fileSha256: string, version?: number): Promise<Array<AssetRecordInput & { publisher: string; expiresAt: number; manifest?: unknown; piecePath?: string }>>
+  findAssets(
+    fileSha256: string,
+    version?: number,
+  ): Promise<Array<AssetRecordInput & { publisher: string; expiresAt: number; manifest?: unknown; piecePath?: string }>>
   /** 按关键词搜索 DHT 上的名称索引；返回按命中数排序的去重命中。 */
   searchAssets(keyword: string, limit?: number): Promise<AssetSearchHit[]>
   /** 发布世界目录记录与名称索引（自签，无母机）。 */
@@ -513,6 +516,9 @@ export function createP2PService(deps: P2PDeps): P2PService {
     },
     publishKnowledgePack: async (pack) => {
       if (deps.dht === null || deps.identity === null) throw new Error('P2P 尚未启动：请稍后重试')
+      // 闭包内不保留 `deps` 的空值收窄，先取出已校验的节点与身份。
+      const dht = deps.dht
+      const identity = deps.identity
       const packId = pack.packId.trim()
       if (!packId) throw new Error('知识包 ID 无效')
       if (!pack.entries.length) throw new Error('知识包没有条目')
@@ -532,17 +538,24 @@ export function createP2PService(deps: P2PDeps): P2PService {
       if (JSON.stringify(payload).length > KNOWLEDGE_PACK_MAX_BYTES) throw new Error('知识包过大：请减少条目后再分享')
       const now = Date.now()
       const expiresAt = now + KNOWLEDGE_TTL_MS
-      const existing = await deps.dht.fetchAll(knowledgeKey(packId))
+      const existing = await dht.fetchAll(knowledgeKey(packId))
       const version = existing.reduce((max, record) => Math.max(max, record.version), 0) + 1
-      const record = signRecord(deps.identity, {
+      const record = signRecord(identity, {
         recordKey: knowledgeKey(packId), kind: 'knowledge', dataset: packId, version, payload, expiresAt,
       })
-      const stored = await deps.dht.store(record)
+      const stored = await dht.store(record)
       // 标题分词索引：让目录能按关键词发现知识包；索引失败不影响主记录已发布的事实。
       const tokens = pack.title ? nameTokens(pack.title) : []
-      const indexPayload = { packId, title: payload.title, industry: payload.industry, visibility: payload.visibility, entryCount: payload.entries.length, updatedAt: payload.updatedAt }
-      await Promise.all(tokens.map(async token => {
-        await deps.dht!.store(signRecord(deps.identity!, {
+      const indexPayload = {
+        packId,
+        title: payload.title,
+        industry: payload.industry,
+        visibility: payload.visibility,
+        entryCount: payload.entries.length,
+        updatedAt: payload.updatedAt,
+      }
+      await Promise.all(tokens.map(async (token) => {
+        await dht.store(signRecord(identity, {
           recordKey: knowledgeNameKey(token), kind: 'knowledge-name', dataset: token, version, payload: indexPayload, expiresAt,
         })).catch(() => undefined)
       }))
@@ -563,7 +576,7 @@ export function createP2PService(deps: P2PDeps): P2PService {
         industry: strOf(payload.industry),
         visibility: payload.visibility === 'ORG' ? 'ORG' : 'PUBLIC',
         tags: Array.isArray(payload.tags) ? payload.tags.map(strOf) : [],
-        entries: Array.isArray(payload.entries) ? payload.entries.map(entry => {
+        entries: Array.isArray(payload.entries) ? payload.entries.map((entry) => {
           const row = entry as Record<string, unknown>
           return {
             id: strOf(row.id), title: strOf(row.title), body: strOf(row.body), type: strOf(row.type) || 'note',

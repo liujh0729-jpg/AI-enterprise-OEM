@@ -986,7 +986,11 @@ describe('BotHostService', () => {
       after.commands.find(
         (row) => row.commandCode === sent.command.commandCode,
       ),
-    ).toMatchObject({ status: 'DONE', resultText: '做完了', progressText: '做到一半' });
+    ).toMatchObject({
+      status: 'DONE',
+      resultText: '做完了',
+      progressText: '做到一半',
+    });
   });
 
   it('模型设置来源：客户端同步的覆盖项可见，清掉后回到跟随平台默认文本模型', async () => {

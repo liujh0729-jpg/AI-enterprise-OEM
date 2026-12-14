@@ -110,8 +110,9 @@ export class LicenseGate {
       this.state.setLicense(LICENSE_KEYS.scopes, JSON.stringify(scopes))
       return Promise.resolve()
     }
+    const tokenStore = this.tokenStore
     const task = (async (): Promise<void> => {
-      await this.tokenStore!.write(token)
+      await tokenStore.write(token)
       this.token = token
       this.state.setLicense(LICENSE_KEYS.expiresAt, expiresAt)
       this.state.setLicense(LICENSE_KEYS.scopes, JSON.stringify(scopes))

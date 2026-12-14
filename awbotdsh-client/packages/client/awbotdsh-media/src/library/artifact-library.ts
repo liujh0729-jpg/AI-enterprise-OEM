@@ -36,7 +36,7 @@ import {
   type ArtifactGroupView,
   type BindingView,
 } from './artifact-store.ts'
-import { libraryError } from './errors.ts'
+import { throwLibraryError } from './errors.ts'
 import { requireProvenance } from './provenance.ts'
 
 export interface ArtifactLibraryOptions {
@@ -134,7 +134,7 @@ export class ArtifactLibrary {
     const probe = probeBytes(input.bytes)
     assertKindMime(input.kind, probe.mime)
     if (input.mime !== undefined && input.mime !== probe.mime) {
-      throw libraryError('VALIDATION_FAILED', `产物 MIME 与内容不一致：声明 ${input.mime}，探测 ${probe.mime}`, {
+      throwLibraryError('VALIDATION_FAILED', `产物 MIME 与内容不一致：声明 ${input.mime}，探测 ${probe.mime}`, {
         declared: input.mime,
         detected: probe.mime,
       })
@@ -175,7 +175,7 @@ export class ArtifactLibrary {
     const kind = input.kind ?? previous.kind
     assertKindMime(kind, probe.mime)
     if (input.mime !== undefined && input.mime !== probe.mime) {
-      throw libraryError('VALIDATION_FAILED', `产物 MIME 与内容不一致：声明 ${input.mime}，探测 ${probe.mime}`, {
+      throwLibraryError('VALIDATION_FAILED', `产物 MIME 与内容不一致：声明 ${input.mime}，探测 ${probe.mime}`, {
         declared: input.mime,
         detected: probe.mime,
       })
@@ -226,7 +226,7 @@ export class ArtifactLibrary {
   async group(input: GroupInput): Promise<ArtifactGroupView> {
     parseId('project', input.projectId)
     if (!(ARTIFACT_SLOTS as readonly string[]).includes(input.slot)) {
-      throw libraryError('VALIDATION_FAILED', `候选组槽位非法：${String(input.slot)}`, { slot: input.slot })
+      throwLibraryError('VALIDATION_FAILED', `候选组槽位非法：${input.slot}`, { slot: input.slot })
     }
     const artifactIds: ArtifactId[] = []
     for (const artifactId of input.artifactIds ?? []) {
@@ -235,7 +235,7 @@ export class ArtifactLibrary {
     }
     const primary = input.primaryArtifactId
     if (primary !== undefined && !artifactIds.includes(primary)) {
-      throw libraryError('VALIDATION_FAILED', `主选 ${primary} 不在候选组内`, { artifactId: primary })
+      throwLibraryError('VALIDATION_FAILED', `主选 ${primary} 不在候选组内`, { artifactId: primary })
     }
     const group: ArtifactGroup = {
       groupId: newArtifactGroupId(),
@@ -252,7 +252,7 @@ export class ArtifactLibrary {
     parseId('artifactGroup', groupId)
     return this.serialize(`group:${groupId}`, async () => {
       const current = await this.store.readGroup(groupId)
-      if (current === undefined) throw libraryError('NOT_FOUND', `候选组不存在：${groupId}`)
+      if (current === undefined) throwLibraryError('NOT_FOUND', `候选组不存在：${groupId}`)
       const artifact = await this.requireGroupable(artifactId, current.group.projectId)
       if (current.group.artifactIds.includes(artifact.artifactId)) return current
       const artifactIds = [...current.group.artifactIds, artifact.artifactId]
@@ -275,13 +275,13 @@ export class ArtifactLibrary {
     parseId('artifactGroup', groupId)
     return this.serialize(`group:${groupId}`, async () => {
       const current = await this.store.readGroup(groupId)
-      if (current === undefined) throw libraryError('NOT_FOUND', `候选组不存在：${groupId}`)
+      if (current === undefined) throwLibraryError('NOT_FOUND', `候选组不存在：${groupId}`)
       if (!current.group.artifactIds.includes(artifactId)) {
-        throw libraryError('VALIDATION_FAILED', `产物 ${artifactId} 不在候选组 ${groupId} 内`)
+        throwLibraryError('VALIDATION_FAILED', `产物 ${artifactId} 不在候选组 ${groupId} 内`)
       }
       await this.requireGroupable(artifactId, current.group.projectId)
       if (options.expectedRevision !== undefined && options.expectedRevision !== current.revision) {
-        throw libraryError('CONFLICT', `候选组 ${groupId} 已被并发修改（磁盘版本 ${String(current.revision)}）`, {
+        throwLibraryError('CONFLICT', `候选组 ${groupId} 已被并发修改（磁盘版本 ${String(current.revision)}）`, {
           groupId,
           expectedRevision: options.expectedRevision,
           revision: current.revision,
@@ -309,7 +309,7 @@ export class ArtifactLibrary {
       const bindings = await this.store.listBindings()
       const referencing = bindings.filter(view => view.binding.groupId === groupId)
       if (referencing.length > 0) {
-        throw libraryError('CONFLICT', `候选组 ${groupId} 仍被绑定引用，请先解除绑定`, {
+        throwLibraryError('CONFLICT', `候选组 ${groupId} 仍被绑定引用，请先解除绑定`, {
           bindings: referencing.map(view => view.key),
         })
       }
@@ -329,13 +329,13 @@ export class ArtifactLibrary {
     parseId('artifactGroup', input.groupId)
     return this.serialize(`binding:${key}`, async () => {
       const current = await this.store.readGroup(input.groupId)
-      if (current === undefined) throw libraryError('NOT_FOUND', `候选组不存在：${input.groupId}`)
+      if (current === undefined) throwLibraryError('NOT_FOUND', `候选组不存在：${input.groupId}`)
       const primaryArtifactId = input.primaryArtifactId ?? current.group.primaryArtifactId
       if (primaryArtifactId === undefined) {
-        throw libraryError('VALIDATION_FAILED', `候选组 ${input.groupId} 尚未选择主选，无法绑定`)
+        throwLibraryError('VALIDATION_FAILED', `候选组 ${input.groupId} 尚未选择主选，无法绑定`)
       }
       if (!current.group.artifactIds.includes(primaryArtifactId)) {
-        throw libraryError('VALIDATION_FAILED', `主选 ${primaryArtifactId} 不在候选组 ${input.groupId} 内`)
+        throwLibraryError('VALIDATION_FAILED', `主选 ${primaryArtifactId} 不在候选组 ${input.groupId} 内`)
       }
       await this.requireGroupable(primaryArtifactId, current.group.projectId)
       return this.store.commitBinding(key, { groupId: input.groupId, primaryArtifactId })
@@ -368,7 +368,7 @@ export class ArtifactLibrary {
     const artifact = await this.store.readArtifact(artifactId)
     requireProvenance(artifact.provenance, `产物 ${artifactId} 的`)
     if (artifact.projectId !== projectId) {
-      throw libraryError('VALIDATION_FAILED', `产物 ${artifactId} 属于其他项目，不能跨项目引用`)
+      throwLibraryError('VALIDATION_FAILED', `产物 ${artifactId} 属于其他项目，不能跨项目引用`)
     }
     return artifact
   }
@@ -376,8 +376,8 @@ export class ArtifactLibrary {
 
 function normalizeBindingKey(raw: string): string {
   const key = typeof raw === 'string' ? raw.trim() : ''
-  if (key === '') throw libraryError('VALIDATION_FAILED', '绑定键不能为空')
-  if (key.length > 200) throw libraryError('VALIDATION_FAILED', `绑定键过长（${String(key.length)} > 200）`)
-  if (/[\u0000-\u001f\u007f]/.test(key)) throw libraryError('VALIDATION_FAILED', '绑定键含控制字符')
+  if (key === '') throwLibraryError('VALIDATION_FAILED', '绑定键不能为空')
+  if (key.length > 200) throwLibraryError('VALIDATION_FAILED', `绑定键过长（${String(key.length)} > 200）`)
+  if (/[\u0000-\u001f\u007f]/.test(key)) throwLibraryError('VALIDATION_FAILED', '绑定键含控制字符')
   return key
 }

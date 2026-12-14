@@ -17,7 +17,7 @@ import { contractError, ERROR_CODES } from '../src/contract/errors.js'
 import { isApiErrorBody, isApiErrorCode } from '../src/contract/http.js'
 import type { ModelCatalogPayload } from '../src/models/model-catalog.js'
 import { registerRoutes } from '../src/routes.js'
-import { DramaService } from '../src/service.js'
+import { CreationService } from '../src/service.js'
 
 type DramaHandler = WebRoute['handler']
 type DramaPeer = Parameters<DramaHandler>[2]
@@ -119,7 +119,13 @@ function lastEventData(body: string): Record<string, unknown> {
   return JSON.parse(last[1] ?? '{}') as Record<string, unknown>
 }
 
-/** 用 Composition Root 原型造桩，只装配本次要验证的服务方法。 */function harness(setup: (service: DramaService) => void): { v1: DramaRoute; legacy: DramaRoute; service: DramaService } {
+/** 事件日志每行是 JSON 文本；`JSON.parse` 返回 `any`，这里收窄成帧头用到的字段。 */
+function eventHeader(line: string): { readonly id?: string; readonly name?: string } {
+  return JSON.parse(line) as { readonly id?: string; readonly name?: string }
+}
+
+/** 用 Composition Root 原型造桩，只装配本次要验证的服务方法。 */
+function harness(setup: (service: CreationService) => void): { v1: DramaRoute; legacy: DramaRoute; service: CreationService } {
   const ctx = new Context()
   const routes: DramaRoute[] = []
   ctx.provide('webServer', {
@@ -128,7 +134,7 @@ function lastEventData(body: string): Record<string, unknown> {
       return () => {}
     },
   } as never)
-  const service = Object.create(DramaService.prototype) as DramaService
+  const service = Object.create(CreationService.prototype) as CreationService
   setup(service)
   registerRoutes(ctx, service)
   const v1 = routes.find(route => route.path === '/api/creation/v1')
@@ -176,7 +182,7 @@ describe('creation v1 project resources', () => {
       { id: 'prj-b', title: 'B' },
       { id: 'prj-c', title: 'C' },
     ])
-    const { v1 } = harness(service => { service.projects = projects })
+    const { v1 } = harness((service) => { service.projects = projects })
     expect(v1.kind).toBe('prefix')
     expect(v1.auth).toBe('required')
 
@@ -232,7 +238,7 @@ describe('creation v1 project resources', () => {
       },
       library: 'ignored',
     }))
-    const { v1, service } = harness(service => {
+    const { v1, service } = harness((service) => {
       service.projectDetail = projectDetail
       service.canvasOf = canvasOf
       service.assetsOf = assetsOf
@@ -277,7 +283,7 @@ describe('creation v1 project resources', () => {
 
   it('serves the host model catalog with ModelRef shapes', async () => {
     const capabilityCatalog = vi.fn(async () => CATALOG)
-    const { v1 } = harness(service => { service.capabilityCatalog = capabilityCatalog })
+    const { v1 } = harness((service) => { service.capabilityCatalog = capabilityCatalog })
     const models = reply()
     await v1.handler(request('GET', '/api/creation/v1/models'), models.res, peer())
     expect(models.status()).toBe(200)
@@ -297,7 +303,7 @@ describe('creation v1 project resources', () => {
 
   it('keeps an unavailable catalog readable with a warning', async () => {
     const capabilityCatalog = vi.fn(async () => ({ ...CATALOG, models: [], error: '未发现可用模型' }))
-    const { v1 } = harness(service => { service.capabilityCatalog = capabilityCatalog })
+    const { v1 } = harness((service) => { service.capabilityCatalog = capabilityCatalog })
     const models = reply()
     await v1.handler(request('GET', '/api/creation/v1/models'), models.res, peer())
     expect(models.status()).toBe(200)
@@ -317,7 +323,7 @@ describe('creation v1 project resources', () => {
     }
     // 已登记：service.status 把显式 projectId 附在任务投影上。
     const status = vi.fn(() => ({ job: { ...job, projectId: 'prj-a', projectIdKnown: true } }))
-    const { v1, service } = harness(service => { service.status = status })
+    const { v1, service } = harness((service) => { service.status = status })
     const found = reply()
     await v1.handler(request('GET', '/api/creation/v1/jobs/job_1'), found.res, peer())
     expect(found.status()).toBe(200)
@@ -421,7 +427,7 @@ describe('creation v1 error envelope', () => {
     const projectDetail = vi.fn(async () => {
       throw new Error("项目 prj-a 不存在：ENOENT: no such file or directory, open 'C:\\work\\prj-a\\project.json'")
     })
-    const { v1, service } = harness(service => { service.projectDetail = projectDetail })
+    const { v1, service } = harness((service) => { service.projectDetail = projectDetail })
     const missing = reply()
     await v1.handler(request('GET', '/api/creation/v1/projects/prj-a'), missing.res, peer())
     expect(missing.status()).toBe(404)
@@ -479,7 +485,7 @@ describe('creation v1 error envelope', () => {
 
   it('answers other service failures as 400 and scrubs posix paths', async () => {
     const canvasOf = vi.fn(async () => { throw new Error('无法读取 /var/data/prj-a/canvas.json') })
-    const { v1, service } = harness(service => { service.canvasOf = canvasOf })
+    const { v1, service } = harness((service) => { service.canvasOf = canvasOf })
     const failed = reply()
     await v1.handler(request('GET', '/api/creation/v1/projects/prj-a/canvas'), failed.res, peer())
     expect(failed.status()).toBe(400)
@@ -497,7 +503,7 @@ describe('creation v1 error envelope', () => {
 
   it('separates unknown paths, unsupported methods and already-sent responses', async () => {
     const projects = vi.fn(async () => { throw new Error('不应被调用') })
-    const { v1 } = harness(service => { service.projects = projects })
+    const { v1 } = harness((service) => { service.projects = projects })
 
     for (const path of ['', '/api/creation/v1', '/api/creation/v1/unknown', '/api/creation/v1/projects/prj-a/other']) {
       const unknown = reply()
@@ -525,7 +531,7 @@ describe('legacy /api/drama compatibility', () => {
   it('keeps the legacy action responses and envelope unchanged', async () => {
     const payload = { providers: [], defaultSelection: null, selected: null }
     const modelCatalog = vi.fn(async () => payload)
-    const { legacy } = harness(service => { service.modelCatalog = modelCatalog })
+    const { legacy } = harness((service) => { service.modelCatalog = modelCatalog })
 
     const models = reply()
     await legacy.handler(request('GET', '/api/drama/models'), models.res, peer())
@@ -571,7 +577,7 @@ describe('creation v1 job events stream', () => {
   it('writes SSE headers, persists job.progressed first, then job.succeeded and closes', async () => {
     let job: Record<string, unknown> = { id: 'job_1', status: 'running', progress: '1/2 生成故事', detail: '' }
     const status = vi.fn(() => ({ job }))
-    const { v1 } = harness(service => { service.status = status })
+    const { v1 } = harness((service) => { service.status = status })
     const stream = streamReply()
 
     await v1.handler(request('GET', '/api/creation/v1/jobs/job_1/events', { 'x-request-id': 'req-sse' }), stream.res, peer())
@@ -583,7 +589,7 @@ describe('creation v1 job events stream', () => {
     expect(lastEventData(stream.body())).toEqual({ jobId: 'job_1', status: 'running', progress: '1/2 生成故事' })
     expect(stream.ended()).toBe(false)
     // 先落盘再发送：首帧已在日志里拿到 id 1，帧里带同一个 id。
-    expect(eventLogLines('job_1').map(line => JSON.parse(line).id)).toEqual(['1'])
+    expect(eventLogLines('job_1').map(line => eventHeader(line).id)).toEqual(['1'])
     expect(stream.body()).toContain('id: 1\n')
 
     // 服务端按 1s 重新读取既有状态；浏览器侧没有任何轮询。
@@ -594,11 +600,11 @@ describe('creation v1 job events stream', () => {
     expect(lastEventData(stream.body())).toEqual({ jobId: 'job_1', status: 'succeeded', progress: '' })
     expect(stream.ended()).toBe(true)
     // 终态只落盘一次，且帧 id 单调递增。
-    expect(eventLogLines('job_1').map(line => JSON.parse(line).name)).toEqual([
+    expect(eventLogLines('job_1').map(line => eventHeader(line).name)).toEqual([
       'job.progressed',
       'job.succeeded',
     ])
-    expect(eventLogLines('job_1').map(line => JSON.parse(line).id)).toEqual(['1', '2'])
+    expect(eventLogLines('job_1').map(line => eventHeader(line).id)).toEqual(['1', '2'])
 
     // 终态后不再有帧。
     const frames = eventNames(stream.body()).length
@@ -609,7 +615,7 @@ describe('creation v1 job events stream', () => {
   it('closes immediately for an already terminal job and summarises its error', async () => {
     for (const [hostStatus, name] of [['failed', 'job.failed'], ['killed', 'job.cancelled']] as const) {
       const jobId = `job_${hostStatus}`
-      const { v1 } = harness(service => {
+      const { v1 } = harness((service) => {
         service.status = vi.fn(() => ({ job: { id: jobId, status: hostStatus, progress: '', detail: '/work/prj-a/out.log' } }))
       })
       const stream = streamReply()
@@ -629,7 +635,7 @@ describe('creation v1 job events stream', () => {
   })
 
   it('keeps an unchanged running job alive with heartbeat comments', async () => {
-    const { v1 } = harness(service => {
+    const { v1 } = harness((service) => {
       service.status = vi.fn(() => ({ job: { id: 'job_1', status: 'stopping', progress: '取消中' } }))
     })
     const stream = streamReply()
@@ -649,7 +655,7 @@ describe('creation v1 job events stream', () => {
   it('shares one poller and one id sequence between subscribers', async () => {
     let job: Record<string, unknown> = { id: 'job_1', status: 'running', progress: '1/3' }
     const status = vi.fn(() => ({ job }))
-    const { v1 } = harness(service => { service.status = status })
+    const { v1 } = harness((service) => { service.status = status })
     const first = streamReply()
     const second = streamReply()
 
@@ -677,13 +683,13 @@ describe('creation v1 job events stream', () => {
     await vi.advanceTimersByTimeAsync(1000)
     expect(eventNames(second.body())).toEqual(['job.progressed', 'job.progressed', 'job.succeeded'])
     expect(second.ended()).toBe(true)
-    expect(eventLogLines('job_1').map(line => JSON.parse(line).id)).toEqual(['1', '2', '3'])
+    expect(eventLogLines('job_1').map(line => eventHeader(line).id)).toEqual(['1', '2', '3'])
   })
 
   it('replays persisted events after Last-Event-ID before subscribing', async () => {
     let job: Record<string, unknown> = { id: 'job_1', status: 'running', progress: '1/2' }
     const status = vi.fn(() => ({ job }))
-    const { v1 } = harness(service => { service.status = status })
+    const { v1 } = harness((service) => { service.status = status })
     const live = streamReply()
     await v1.handler(request('GET', '/api/creation/v1/jobs/job_1/events'), live.res, peer())
     job = { id: 'job_1', status: 'completed', progress: '' }
@@ -717,7 +723,7 @@ describe('creation v1 job events stream', () => {
 
   it('stops reading the registry once the client disconnects', async () => {
     const status = vi.fn(() => ({ job: { id: 'job_1', status: 'running', progress: '1/2' } }))
-    const { v1 } = harness(service => { service.status = status })
+    const { v1 } = harness((service) => { service.status = status })
     const stream = streamReply()
     await v1.handler(request('GET', '/api/creation/v1/jobs/job_1/events'), stream.res, peer())
     expect(status).toHaveBeenCalledTimes(1)
@@ -729,7 +735,7 @@ describe('creation v1 job events stream', () => {
 
   it('answers 404 for an unknown job without opening a stream', async () => {
     for (const result of [{ job: null }, {}]) {
-      const { v1 } = harness(service => { service.status = vi.fn(() => result) })
+      const { v1 } = harness((service) => { service.status = vi.fn(() => result) })
       const stream = streamReply()
       await v1.handler(request('GET', '/api/creation/v1/jobs/job_missing/events'), stream.res, peer())
       expect(stream.status()).toBe(404)
@@ -742,7 +748,7 @@ describe('creation v1 job events stream', () => {
   })
 
   it('only accepts GET on the events path', async () => {
-    const { v1 } = harness(service => { service.status = vi.fn(() => ({ job: { id: 'job_1', status: 'running' } })) })
+    const { v1 } = harness((service) => { service.status = vi.fn(() => ({ job: { id: 'job_1', status: 'running' } })) })
     const head = reply()
     await v1.handler(request('HEAD', '/api/creation/v1/jobs/job_1/events'), head.res, peer())
     expect(head.status()).toBe(405)

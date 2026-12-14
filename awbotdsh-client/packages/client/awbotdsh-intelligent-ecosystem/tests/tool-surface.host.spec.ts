@@ -40,7 +40,7 @@ function registeredSurface (): ToolDefinition[] {
     ...flowchartTools({} as never),
     ...prototypeTools({} as never),
     ...codeTools({} as never),
-    ...localMarketingTools({} as never) as unknown as ToolDefinition[],
+    ...localMarketingTools({} as never),
   ]
 }
 
@@ -162,7 +162,7 @@ describe('bounded tool results', () => {
   it('caps long local marketing lists at 50 entries with a total', async () => {
     const articles = Array.from({ length: 60 }, (_, index) => ({ id: index + 1, title: `文章${index + 1}` }))
     const service = { articleState: () => ({ articles, logs: [] }) }
-    const raw = await toolOf(localMarketingTools(service as never) as unknown as ToolDefinition[], 'marketing_article')
+    const raw = await toolOf(localMarketingTools(service as never), 'marketing_article')
       .execute({ action: 'list' }, exec) as string
     const value = JSON.parse(raw) as { articles: { total: number; items: unknown[] } }
     expect(value.articles.total).toBe(60)

@@ -15,9 +15,7 @@ import type { MailWiring } from '../mail/mail-wiring.ts'
 import {
   ECOSYSTEM_CAPABILITIES,
   type DiagramKind,
-  type DiagramRef,
   type DocumentKind,
-  type DocumentRef,
   type EcosystemAppCenter,
   type EcosystemCapability,
   type EcosystemContent,
@@ -63,31 +61,32 @@ function failure (code: string, message: string): Error {
   return Object.assign(new Error(message), { code })
 }
 
-function documentRef (kind: DocumentKind, row: Record<string, unknown>): DocumentRef {
-  return {
-    kind,
-    id: String(row.id ?? ''),
-    title: String(row.title ?? ''),
-    updatedAt: String(row.updatedAt ?? ''),
-  }
+/** 外部数据行里的字段转文本：只接受标量，其余按空串，避免 `[object Object]` 进摘要。 */
+function textOf (value: unknown): string {
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') return String(value)
+  return ''
 }
 
-function diagramRef (kind: DiagramKind, row: Record<string, unknown>): DiagramRef {
+function refOf<K extends DocumentKind | DiagramKind> (
+  kind: K,
+  row: Record<string, unknown>,
+): { kind: K; id: string; title: string; updatedAt: string } {
   return {
     kind,
-    id: String(row.id ?? ''),
-    title: String(row.title ?? ''),
-    updatedAt: String(row.updatedAt ?? ''),
+    id: textOf(row.id),
+    title: textOf(row.title),
+    updatedAt: textOf(row.updatedAt),
   }
 }
 
 function runnerProject (row: Record<string, unknown>): RunnerProjectSummary {
   return {
     id: Number(row.id) || 0,
-    name: String(row.name ?? ''),
-    path: String(row.path ?? ''),
-    kind: String(row.kind ?? ''),
-    updatedAt: String(row.updatedAt ?? ''),
+    name: textOf(row.name),
+    path: textOf(row.path),
+    kind: textOf(row.kind),
+    updatedAt: textOf(row.updatedAt),
   }
 }
 
@@ -95,32 +94,34 @@ function runnerRun (row: Record<string, unknown>): RunnerRunSummary {
   return {
     id: Number(row.id) || 0,
     projectId: Number(row.projectId) || 0,
-    kind: String(row.kind ?? ''),
-    command: String(row.command ?? ''),
-    status: String(row.status ?? ''),
+    kind: textOf(row.kind),
+    command: textOf(row.command),
+    status: textOf(row.status),
     exitCode: typeof row.exitCode === 'number' ? row.exitCode : null,
-    startedAt: String(row.startedAt ?? ''),
+    startedAt: textOf(row.startedAt),
     ...(typeof row.endedAt === 'string' ? { endedAt: row.endedAt } : {}),
   }
 }
 
 function createDocuments (daily: DailyService): EcosystemDocuments {
   return {
+    // oxlint-disable-next-line typescript/require-await -- 契约要求返回 Promise，实现本身同步。
     async list (kind) {
-      const words = kind === undefined || kind === 'word' ? daily.word.list().map(row => documentRef('word', row as never)) : []
-      const ppts = kind === undefined || kind === 'ppt' ? daily.ppt.list().map(row => documentRef('ppt', row as never)) : []
-      const excels = kind === undefined || kind === 'excel' ? daily.excel.list().map(row => documentRef('excel', row as never)) : []
+      const words = kind === undefined || kind === 'word' ? daily.word.list().map(row => refOf('word', row as never)) : []
+      const ppts = kind === undefined || kind === 'ppt' ? daily.ppt.list().map(row => refOf('ppt', row as never)) : []
+      const excels = kind === undefined || kind === 'excel' ? daily.excel.list().map(row => refOf('excel', row as never)) : []
       return [...words, ...ppts, ...excels].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     },
     async create (kind, input) {
-      if (kind === 'word') return documentRef('word', await daily.word.create({ title: input.title, sourceText: input.sourceText ?? '' }) as never)
-      if (kind === 'ppt') return documentRef('ppt', await daily.ppt.create({ title: input.title, sourceText: input.sourceText ?? '' }) as never)
+      if (kind === 'word') return refOf('word', await daily.word.create({ title: input.title, sourceText: input.sourceText ?? '' }) as never)
+      if (kind === 'ppt') return refOf('ppt', await daily.ppt.create({ title: input.title, sourceText: input.sourceText ?? '' }) as never)
       throw failure('documents.unsupported', 'Excel 项目请使用 import() 导入 .xlsx')
     },
     async import (kind, bytes, filename) {
       if (kind !== 'excel') throw failure('documents.unsupported', `暂不支持导入 ${kind}；请先创建空白项目`)
-      return documentRef('excel', await daily.excel.importXlsx({ bytes, filename }) as never)
+      return refOf('excel', await daily.excel.importXlsx({ bytes, filename }) as never)
     },
+    // oxlint-disable-next-line typescript/require-await -- 契约要求返回 Promise，实现本身同步。
     async export (kind, id, format) {
       const numeric = Number(id)
       if (!Number.isInteger(numeric) || numeric <= 0) throw failure('documents.invalid_id', '文档 id 不合法')
@@ -133,20 +134,21 @@ function createDocuments (daily: DailyService): EcosystemDocuments {
 
 function createDiagrams (daily: DailyService): EcosystemDiagrams {
   return {
+    // oxlint-disable-next-line typescript/require-await -- 契约要求返回 Promise，实现本身同步。
     async list (kind) {
-      const maps = kind === undefined || kind === 'mindmap' ? daily.mindmap.list().map(row => diagramRef('mindmap', row as never)) : []
-      const flows = kind === undefined || kind === 'flowchart' ? daily.flowchart.list().map(row => diagramRef('flowchart', row as never)) : []
-      const protos = kind === undefined || kind === 'prototype' ? daily.prototype.list().map(row => diagramRef('prototype', row as never)) : []
+      const maps = kind === undefined || kind === 'mindmap' ? daily.mindmap.list().map(row => refOf('mindmap', row as never)) : []
+      const flows = kind === undefined || kind === 'flowchart' ? daily.flowchart.list().map(row => refOf('flowchart', row as never)) : []
+      const protos = kind === undefined || kind === 'prototype' ? daily.prototype.list().map(row => refOf('prototype', row as never)) : []
       return [...maps, ...flows, ...protos].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     },
     async create (kind, input) {
-      if (kind === 'mindmap') return diagramRef('mindmap', await daily.mindmap.create({ title: input.title }) as never)
-      if (kind === 'flowchart') return diagramRef('flowchart', await daily.flowchart.create(input.title) as never)
-      return diagramRef('prototype', await daily.prototype.create({ title: input.title }) as never)
+      if (kind === 'mindmap') return refOf('mindmap', await daily.mindmap.create({ title: input.title }) as never)
+      if (kind === 'flowchart') return refOf('flowchart', await daily.flowchart.create(input.title) as never)
+      return refOf('prototype', await daily.prototype.create({ title: input.title }) as never)
     },
     async import (kind, bytes, filename) {
-      if (kind === 'mindmap') return diagramRef('mindmap', await daily.mindmap.importXmindBytes(bytes, filename.replace(/\.xmind$/i, '')) as never)
-      if (kind === 'prototype') return diagramRef('prototype', await daily.prototype.importRp(bytes, { fileName: filename }) as never)
+      if (kind === 'mindmap') return refOf('mindmap', await daily.mindmap.importXmindBytes(bytes, filename.replace(/\.xmind$/i, '')) as never)
+      if (kind === 'prototype') return refOf('prototype', await daily.prototype.importRp(bytes, { fileName: filename }) as never)
       throw failure('diagrams.unsupported', '流程图暂不支持导入；请使用 create() 新建')
     },
     async render (kind, id) {
@@ -217,6 +219,7 @@ function createContent (assets: AssetsService, p2p: EcosystemP2P): EcosystemCont
     find: (fileSha256, version) => p2p.findAssets(fileSha256, version),
     search: (keyword, limit) => p2p.searchAssets(keyword, limit),
     download: input => assets.networkDownload(input),
+    // oxlint-disable-next-line typescript/require-await -- 契约要求返回 Promise，保留 async 包装。
     shareInfo: async token => assets.shareInfo(token),
   }
 }
@@ -226,10 +229,10 @@ function createMail (mail: MailWiring): EcosystemMail {
     async accounts () {
       const rows = await mail.engine.handle('accounts', {}) as Array<Record<string, unknown>>
       return rows.map((row): MailAccountSummary => ({
-        id: String(row.id ?? ''),
-        name: String(row.name ?? ''),
-        email: String(row.email ?? ''),
-        protocol: String(row.protocol ?? ''),
+        id: textOf(row.id),
+        name: textOf(row.name),
+        email: textOf(row.email),
+        protocol: textOf(row.protocol),
         enabled: row.enabled === true,
       }))
     },
@@ -244,6 +247,7 @@ function createMail (mail: MailWiring): EcosystemMail {
 
 function createAppCenter (store: AppCenterStore): EcosystemAppCenter {
   return {
+    // oxlint-disable-next-line typescript/require-await -- 契约要求返回 Promise，实现本身同步。
     async installed () {
       return store.list().map((row): InstalledAppSummary => ({
         appId: row.appId,

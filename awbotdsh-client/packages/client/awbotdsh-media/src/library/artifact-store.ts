@@ -30,7 +30,7 @@ import {
 } from '../contract/artifact.ts'
 import { parseId, type ArtifactGroupId, type ArtifactId, type ProjectId } from '../contract/ids.ts'
 import { insideRoot, resolveExistingFile, resolveStoredPath, assertSafeSegment } from './artifact-paths.ts'
-import { errorCodeOf, libraryError } from './errors.ts'
+import { errorCodeOf, throwLibraryError } from './errors.ts'
 import { requireProvenance } from './provenance.ts'
 
 /** 产物文档 schema 版本；破坏性变更必须升版并提供迁移。 */
@@ -300,9 +300,9 @@ const PROBES = [
  * 避免“写进去了但打不开”的产物进入候选组。
  */
 export function probeBytes(bytes: Uint8Array, label = '产物'): ByteProbeResult {
-  if (bytes.length === 0) throw libraryError('VALIDATION_FAILED', `${label}为空，无法提交`)
+  if (bytes.length === 0) throwLibraryError('VALIDATION_FAILED', `${label}为空，无法提交`)
   if (bytes.length > MAX_ARTIFACT_BYTES) {
-    throw libraryError('VALIDATION_FAILED', `${label}超过大小上限 ${String(MAX_ARTIFACT_BYTES)} 字节`, {
+    throwLibraryError('VALIDATION_FAILED', `${label}超过大小上限 ${String(MAX_ARTIFACT_BYTES)} 字节`, {
       bytes: bytes.length,
       limit: MAX_ARTIFACT_BYTES,
     })
@@ -314,7 +314,7 @@ export function probeBytes(bytes: Uint8Array, label = '产物'): ByteProbeResult
   }
   if (body === undefined) body = probeText(bytes)
   if (body === undefined) {
-    throw libraryError('VALIDATION_FAILED', `${label}格式无法识别或已损坏，未通过 MIME/解码探测`)
+    throwLibraryError('VALIDATION_FAILED', `${label}格式无法识别或已损坏，未通过 MIME/解码探测`)
   }
   const base = { mime: body.mime, bytes: bytes.length }
   return {
@@ -329,14 +329,14 @@ export function probeBytes(bytes: Uint8Array, label = '产物'): ByteProbeResult
 export function assertKindMime(kind: ArtifactKind, mime: string, label = '产物'): void {
   const families = KIND_MIME_FAMILIES[kind]
   if (!families.some(family => mime.startsWith(family))) {
-    throw libraryError('VALIDATION_FAILED', `${label}类型不匹配：${kind} 不接受 ${mime}`, { kind, mime })
+    throwLibraryError('VALIDATION_FAILED', `${label}类型不匹配：${kind} 不接受 ${mime}`, { kind, mime })
   }
 }
 
 /** MIME 到落盘扩展名；未知 MIME 拒绝（探测只产出已知 MIME，走到这里说明调用方绕过探测）。 */
 export function extensionForMime(mime: string): string {
   const extension = EXTENSION_BY_MIME[mime]
-  if (extension === undefined) throw libraryError('VALIDATION_FAILED', `不支持的产物类型：${mime}`, { mime })
+  if (extension === undefined) throwLibraryError('VALIDATION_FAILED', `不支持的产物类型：${mime}`, { mime })
   return extension
 }
 
@@ -344,7 +344,7 @@ export function extensionForMime(mime: string): string {
 export function artifactFileKey(artifactId: ArtifactId, version: number, mime: string): string {
   assertSafeSegment(artifactId, 'artifactId')
   if (!Number.isSafeInteger(version) || version < 1) {
-    throw libraryError('VALIDATION_FAILED', `产物版本号非法：${String(version)}`, { version })
+    throwLibraryError('VALIDATION_FAILED', `产物版本号非法：${String(version)}`, { version })
   }
   return `${FILES_DIR}/${artifactId}-v${String(version)}${extensionForMime(mime)}`
 }
@@ -380,7 +380,7 @@ function isJsonObject(value: unknown): value is Record<string, unknown> {
 }
 
 function corrupt(label: string): never {
-  throw libraryError('INTERNAL', `${label}损坏，无法读取；请从备份恢复或重新生成产物`)
+  throwLibraryError('INTERNAL', `${label}损坏，无法读取；请从备份恢复或重新生成产物`)
 }
 
 function optionalText(value: unknown): string | undefined {
@@ -498,7 +498,7 @@ async function writeExclusive(path: string, data: string | Uint8Array): Promise<
   try {
     handle = await open(path, 'wx', 0o600)
   } catch (error) {
-    if (errorCodeOf(error) === 'EEXIST') throw libraryError('CONFLICT', `产物文件已存在，禁止覆盖：${basename(path)}`)
+    if (errorCodeOf(error) === 'EEXIST') throwLibraryError('CONFLICT', `产物文件已存在，禁止覆盖：${basename(path)}`)
     throw error
   }
   try {
@@ -527,7 +527,7 @@ async function readJsonFile(path: string, label: string): Promise<unknown> {
   try {
     text = await readFile(path, 'utf8')
   } catch (error) {
-    if (errorCodeOf(error) === 'ENOENT') throw libraryError('NOT_FOUND', `${label}不存在`)
+    if (errorCodeOf(error) === 'ENOENT') throwLibraryError('NOT_FOUND', `${label}不存在`)
     throw error
   }
   try {
@@ -575,7 +575,7 @@ export class ArtifactStore {
     try {
       projectReal = await realpath(resolve(projectDir))
     } catch (error) {
-      if (errorCodeOf(error) === 'ENOENT') throw libraryError('NOT_FOUND', `项目目录不存在：${projectDir}`)
+      if (errorCodeOf(error) === 'ENOENT') throwLibraryError('NOT_FOUND', `项目目录不存在：${projectDir}`)
       throw error
     }
     const root = resolve(projectReal, ARTIFACTS_DIR)
@@ -589,7 +589,7 @@ export class ArtifactStore {
       rootReal = await realpath(root)
     }
     if (!insideRoot(projectReal, rootReal)) {
-      throw libraryError('VALIDATION_FAILED', `产物目录必须是项目目录内的真实路径：${root}`)
+      throwLibraryError('VALIDATION_FAILED', `产物目录必须是项目目录内的真实路径：${root}`)
     }
     for (const dir of [FILES_DIR, RECORDS_DIR, GROUPS_DIR, BINDINGS_DIR]) {
       await mkdir(join(rootReal, dir), { recursive: true })
@@ -613,7 +613,7 @@ export class ArtifactStore {
     const filePath = this.absolute(artifact.file)
     const recordPath = this.absolute(recordKeyOf(artifact.artifactId))
     if (payload.length !== artifact.bytes) {
-      throw libraryError('VALIDATION_FAILED', `产物大小与探测结果不一致：${String(payload.length)} ≠ ${String(artifact.bytes)}`)
+      throwLibraryError('VALIDATION_FAILED', `产物大小与探测结果不一致：${String(payload.length)} ≠ ${String(artifact.bytes)}`)
     }
     await mkdir(dirname(filePath), { recursive: true })
     await writeExclusive(filePath, payload)
@@ -640,7 +640,7 @@ export class ArtifactStore {
     try {
       path = await resolveExistingFile(this.root, artifact.file)
     } catch (error) {
-      if (errorCodeOf(error) === 'NOT_FOUND') throw libraryError('NOT_FOUND', `产物文件已丢失：${artifact.file}`)
+      if (errorCodeOf(error) === 'NOT_FOUND') throwLibraryError('NOT_FOUND', `产物文件已丢失：${artifact.file}`)
       throw error
     }
     return { artifact, bytes: new Uint8Array(await readFile(path)) }
@@ -680,7 +680,7 @@ export class ArtifactStore {
     const current = await this.readGroup(group.groupId)
     const revision = current?.revision ?? 0
     if (expectedRevision !== undefined && expectedRevision !== revision) {
-      throw libraryError('CONFLICT', `候选组 ${group.groupId} 已被并发修改（磁盘版本 ${String(revision)}）`, {
+      throwLibraryError('CONFLICT', `候选组 ${group.groupId} 已被并发修改（磁盘版本 ${String(revision)}）`, {
         groupId: group.groupId,
         expectedRevision,
         revision,

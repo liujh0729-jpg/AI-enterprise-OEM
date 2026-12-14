@@ -46,12 +46,12 @@ describe('finance-core mirror', () => {
 describe('ABS waterfall', () => {
   it('books bullet principal in the period that actually pays it', () => {
     const result = absWaterfall(bulletPool)
-    const senior = result.tranches.find((tranche) => tranche.name === 'Senior')
-    const equity = result.tranches.find((tranche) => tranche.name === 'Equity')
+    const senior = result.tranches.find(tranche => tranche.name === 'Senior')
+    const equity = result.tranches.find(tranche => tranche.name === 'Equity')
     // cashFlows[0] 是投资流出；本金只落在最后一期，前两期不出现本金。
     expect(senior?.cashFlows).toEqual([-800, 0, 0, 800])
     expect(equity?.cashFlows).toEqual([-200, 0, 0, 200])
-    expect(result.periods.map((period) => period.tranchePrincipal)).toEqual([0, 0, 1000])
+    expect(result.periods.map(period => period.tranchePrincipal)).toEqual([0, 0, 1000])
     expect(result.periods[0]?.tranches[0]?.principal).toBe(0)
     expect(result.periods[2]?.tranches[0]?.principal).toBe(800)
   })

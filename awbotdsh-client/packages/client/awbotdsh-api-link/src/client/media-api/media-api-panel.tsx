@@ -198,8 +198,8 @@ export function MediaApiPanel(props: PanelProps) {
           {t('panel.autoLabel')}
           {status?.resolved
             ? <span style={{ color: 'var(--dsw-alias-label-tertiary,#6b7280)' }}>
-                {`· ${t('panel.autoResolved')}: ${status.resolved === 'points' ? t('panel.pointsLabel') : t('panel.awcoinLabel')}`}
-              </span>
+              {`· ${t('panel.autoResolved')}: ${status.resolved === 'points' ? t('panel.pointsLabel') : t('panel.awcoinLabel')}`}
+            </span>
             : null}
         </label>
       </div>

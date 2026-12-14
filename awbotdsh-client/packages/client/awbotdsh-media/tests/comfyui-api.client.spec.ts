@@ -77,7 +77,7 @@ describe('comfyApi', () => {
 
   it('非 2xx 用服务端 error 文本映射成普通 Error', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ error: 'Authentication failed' }, 403)))
-    const error = await comfyApi({ op: 'check' }, 'bad').catch(value => value as Error)
+    const error = await comfyApi({ op: 'check' }, 'bad').catch((value: unknown) => value as Error)
     expect(error).toBeInstanceOf(Error)
     expect(error.name).toBe('Error')
     expect(error.message).toBe('Authentication failed')
@@ -114,7 +114,7 @@ describe('requestComfyTicket', () => {
     expect(init.method).toBe('POST')
     expect(init.body).toBe(JSON.stringify({ sessionId: 's 1' }))
     expect(new Headers(init.headers).get(COMFYUI_TOKEN_HEADER)).toBe('master')
-    expect(String(path)).not.toContain('master')
+    expect(path).not.toContain('master')
   })
 
   it('未授权或缺 ticket 时抛出可展示错误', async () => {
@@ -135,7 +135,7 @@ describe('openComfyTaskStream', () => {
       sessionId: 's 1',
       loadTicket: async () => 'tk-1',
       onTasks: value => tasks.push(value),
-      eventSource: url => {
+      eventSource: (url) => {
         recorded.push(url)
         const handle: ComfyEventStream = { onmessage: null, onerror: null, close() {} }
         streams.push(handle)
@@ -158,10 +158,10 @@ describe('openComfyTaskStream', () => {
     let ticketCalls = 0
     const handle = openComfyTaskStream({
       sessionId: 's1',
-      loadTicket: async () => 'tk' + ++ticketCalls,
+      loadTicket: async () => `tk${++ticketCalls}`,
       onTasks: () => undefined,
       retryMs: 100,
-      eventSource: url => {
+      eventSource: (url) => {
         urls.push(url)
         const stream = { onmessage: null, onerror: null, closed: 0, close() { this.closed += 1 } }
         streams.push(stream)
@@ -191,7 +191,7 @@ describe('openComfyTaskStream', () => {
       loadTicket: async () => { calls += 1; throw new Error('连接失败') },
       onTasks: () => undefined,
       retryMs: 50,
-      eventSource: url => { urls.push(url); return { onmessage: null, onerror: null, close() {} } },
+      eventSource: (url) => { urls.push(url); return { onmessage: null, onerror: null, close() {} } },
     })
     await vi.advanceTimersByTimeAsync(0)
     expect(calls).toBe(1)

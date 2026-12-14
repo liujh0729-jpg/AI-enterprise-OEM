@@ -51,7 +51,7 @@ function freePort(): Promise<number> {
     const server = createServer()
     server.listen(0, '127.0.0.1', () => {
       const port = (server.address() as { port: number }).port
-      server.close(() =>{  resolve(port) })
+      server.close(() => { resolve(port) })
     })
   })
 }
@@ -319,7 +319,7 @@ describe.skipIf(!available)('live master alignment', () => {
       reports.push(await sync.tick())
       if (store.list('docs', ['active', 'holding']).length) break
     }
-    const last = reports[reports.length - 1]!
+    const last = reports.at(-1)!
     expect(last.registered).toBe(true)
     expect(last.error).toBe('')
 

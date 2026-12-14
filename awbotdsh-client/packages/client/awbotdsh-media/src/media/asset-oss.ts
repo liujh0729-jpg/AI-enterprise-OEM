@@ -258,8 +258,8 @@ export async function assetChannelStatus(ctx: Context, settings: DramaSettings):
     publicBaseUrl: settings.assetPublicBaseUrl,
     detail: channel === 'local'
       ? (localBaseUrl
-          ? '本地直连已配置'
-          : '本地直连缺少公开地址：本机相对地址无法被外部模型访问，请填写本机可被外部访问的 IPv6/域名地址，或改用对象存储通道')
+        ? '本地直连已配置'
+        : '本地直连缺少公开地址：本机相对地址无法被外部模型访问，请填写本机可被外部访问的 IPv6/域名地址，或改用对象存储通道')
       : ready ? `${channel} 已配置` : `${channel} 配置不完整：请填写桶与访问密钥`,
     aliyun: {
       region: settings.aliyunOssRegion,
@@ -337,7 +337,7 @@ export async function uploadAssetExternal(
  */
 export type AssetUrlSigner = (channel: string, key: string, ttl?: number) => Promise<string | null>
 
-export async function createAssetUrlSigner(ctx: Context, settings: DramaSettings): Promise<AssetUrlSigner> {
+export function createAssetUrlSigner(ctx: Context, settings: DramaSettings): AssetUrlSigner {
   const aliyun = lazy(() => loadAliyun(ctx, settings))
   const tencent = lazy(() => loadTencent(ctx, settings))
   const tos = lazy(() => loadTosConfig(ctx, settings))

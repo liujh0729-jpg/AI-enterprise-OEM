@@ -71,7 +71,7 @@ describe('editor recent project images', () => {
       setItem: () => { throw new Error('quota') },
     }
     const broken = recentProjectStore(throwing)
-    expect(() => broken.write('proj-1')).not.toThrow()
+    expect(() =>{  broken.write('proj-1') }).not.toThrow()
     expect(broken.read()).toBe('')
     expect(recentProjectStore(null).read()).toBe('')
   })

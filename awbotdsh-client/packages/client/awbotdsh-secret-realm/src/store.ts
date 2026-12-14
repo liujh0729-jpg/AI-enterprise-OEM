@@ -57,12 +57,24 @@ function rowOf(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null ? value as Record<string, unknown> : {}
 }
 
+/**
+ * 读 SQLite TEXT 列：只认标量，缺省与结构不符时得到回落值。
+ * @param value - 行里读出的原始值。
+ * @param fallback - 非标量时的结果。
+ * @returns 文本。
+ */
+function textOf(value: unknown, fallback = ''): string {
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  return fallback
+}
+
 function playerOf(value: unknown): PlayerRow {
   const row = rowOf(value)
   return {
-    id: String(row.id ?? 'local'),
-    name: String(row.name ?? '守界人'),
-    realm: String(row.realm ?? '未名洞府'),
+    id: textOf(row.id, 'local'),
+    name: textOf(row.name, '守界人'),
+    realm: textOf(row.realm, '未名洞府'),
     spirit: Number(row.spirit ?? 0),
     stones: Number(row.stones ?? 0),
     created_at: Number(row.created_at ?? Date.now()),
@@ -73,23 +85,33 @@ function dayOf(value: unknown): DayRow {
   const row = rowOf(value)
   return {
     day: Number(row.day ?? 1),
-    season: String(row.season ?? '春'),
-    phase: String(row.phase ?? '晨'),
-    weather: String(row.weather ?? '晴'),
-    omen: String(row.omen ?? '诸事平常'),
+    season: textOf(row.season, '春'),
+    phase: textOf(row.phase, '晨'),
+    weather: textOf(row.weather, '晴'),
+    omen: textOf(row.omen, '诸事平常'),
     actions_used: Number(row.actions_used ?? 0),
-    recap: String(row.recap ?? ''),
+    recap: textOf(row.recap),
   }
 }
 
 function characterOf(value: unknown): CharacterRow {
   const row = rowOf(value)
   return {
-    id: String(row.id ?? ''),
-    name: String(row.name ?? '无名'),
-    persona_json: String(row.persona_json ?? '{}'),
-    mood: String(row.mood ?? '平静'),
+    id: textOf(row.id),
+    name: textOf(row.name, '无名'),
+    persona_json: textOf(row.persona_json, '{}'),
+    mood: textOf(row.mood, '平静'),
   }
+}
+
+interface OutboxRow {
+  id: number
+  code: string
+  characterId: string
+  message: string
+  gift: string
+  attempts: number
+  lastError: string
 }
 
 export class RealmStore {
@@ -272,13 +294,13 @@ export class RealmStore {
 
   async listExpeditions(limit = 20): Promise<ExpeditionRow[]> {
     const db = await this.open()
-    return db.prepare('SELECT * FROM expeditions ORDER BY created_at DESC LIMIT ?').all(Math.max(1, Math.min(100, limit))).map(value => {
+    return db.prepare('SELECT * FROM expeditions ORDER BY created_at DESC LIMIT ?').all(Math.max(1, Math.min(100, limit))).map((value) => {
       const row = rowOf(value)
       return {
-        id: String(row.id ?? ''),
+        id: textOf(row.id),
         seed: Number(row.seed ?? 0),
-        state_json: String(row.state_json ?? '{}'),
-        status: String(row.status ?? 'active'),
+        state_json: textOf(row.state_json, '{}'),
+        status: textOf(row.status, 'active'),
         result_json: typeof row.result_json === 'string' ? row.result_json : null,
         created_at: Number(row.created_at ?? 0),
       }
@@ -304,18 +326,18 @@ export class RealmStore {
     return Number(result.lastInsertRowid) || 0
   }
 
-  async listOutbox(): Promise<Array<{ id: number; code: string; characterId: string; message: string; gift: string; attempts: number; lastError: string }>> {
+  async listOutbox(): Promise<OutboxRow[]> {
     const db = await this.open()
-    return db.prepare('SELECT * FROM outbox ORDER BY created_at').all().map(value => {
+    return db.prepare('SELECT * FROM outbox ORDER BY created_at').all().map((value) => {
       const row = rowOf(value)
       return {
         id: Number(row.id) || 0,
-        code: String(row.code ?? ''),
-        characterId: String(row.character_id ?? ''),
-        message: String(row.message ?? ''),
-        gift: String(row.gift ?? ''),
+        code: textOf(row.code),
+        characterId: textOf(row.character_id),
+        message: textOf(row.message),
+        gift: textOf(row.gift),
         attempts: Number(row.attempts) || 0,
-        lastError: String(row.last_error ?? ''),
+        lastError: textOf(row.last_error),
       }
     })
   }
@@ -364,9 +386,9 @@ export class RealmStore {
 
   async loadRoomSessions(roomId: string): Promise<Array<{ token: string; joinedAt: number }>> {
     const db = await this.open()
-    return db.prepare('SELECT * FROM room_sessions WHERE room_id=?').all(roomId).map(value => {
+    return db.prepare('SELECT * FROM room_sessions WHERE room_id=?').all(roomId).map((value) => {
       const row = rowOf(value)
-      return { token: String(row.token ?? ''), joinedAt: Number(row.joined_at) || 0 }
+      return { token: textOf(row.token), joinedAt: Number(row.joined_at) || 0 }
     }).filter(item => item.token)
   }
 
@@ -392,13 +414,13 @@ export class RealmStore {
 
   async listFriends(): Promise<FriendRow[]> {
     const db = await this.open()
-    return db.prepare('SELECT * FROM friends ORDER BY last_seen DESC').all().map(value => {
+    return db.prepare('SELECT * FROM friends ORDER BY last_seen DESC').all().map((value) => {
       const row = rowOf(value)
       return {
-        realmId: String(row.realm_id ?? ''),
-        peerId: String(row.peer_id ?? ''),
-        name: String(row.name ?? ''),
-        endpoint: String(row.endpoint ?? ''),
+        realmId: textOf(row.realm_id),
+        peerId: textOf(row.peer_id),
+        name: textOf(row.name),
+        endpoint: textOf(row.endpoint),
         lastSeen: Number(row.last_seen ?? 0),
         createdAt: Number(row.created_at ?? 0),
       }
@@ -431,7 +453,7 @@ export class RealmStore {
       )
   }
 
-  async aiToday(day: number): Promise<{ calls: number, tokens: number }> {
+  async aiToday(day: number): Promise<{ calls: number; tokens: number }> {
     const db = await this.open()
     const row = rowOf(db.prepare('SELECT COUNT(*) AS calls, COALESCE(SUM(input_tokens + output_tokens), 0) AS tokens FROM ai_calls WHERE day=?').get(day))
     return { calls: Number(row.calls ?? 0), tokens: Number(row.tokens ?? 0) }

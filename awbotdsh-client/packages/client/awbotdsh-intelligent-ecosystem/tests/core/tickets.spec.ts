@@ -88,9 +88,9 @@ describe('ticket service: revocation and tampering', () => {
   it('rejects tampered claims and tokens signed with another key', async () => {
     const { tickets } = service()
     const token = tickets.issue('room', 'room-1', 600)
-    expect(await tickets.verify(rewrite(token, row => { row.target = 'room-2' }), 'room', 'room-2')).toEqual({ ok: false, code: 'SIGNATURE' })
-    expect(await tickets.verify(rewrite(token, row => { row.expiresAt = Number(row.expiresAt) + 3600 }), 'room', 'room-1')).toEqual({ ok: false, code: 'SIGNATURE' })
-    expect(await tickets.verify(rewrite(token, row => { row.epoch = Number(row.epoch) + 1 }), 'room', 'room-1')).toEqual({ ok: false, code: 'SIGNATURE' })
+    expect(await tickets.verify(rewrite(token, (row) => { row.target = 'room-2' }), 'room', 'room-2')).toEqual({ ok: false, code: 'SIGNATURE' })
+    expect(await tickets.verify(rewrite(token, (row) => { row.expiresAt = Number(row.expiresAt) + 3600 }), 'room', 'room-1')).toEqual({ ok: false, code: 'SIGNATURE' })
+    expect(await tickets.verify(rewrite(token, (row) => { row.epoch = Number(row.epoch) + 1 }), 'room', 'room-1')).toEqual({ ok: false, code: 'SIGNATURE' })
     const other = service({ key: 'another-key-0123456789' }).tickets
     expect(await other.verify(token, 'room', 'room-1')).toEqual({ ok: false, code: 'SIGNATURE' })
   })

@@ -5,7 +5,7 @@
  * 领域层不抛裸 `Error`，避免上层无法按错误码分支。
  */
 
-import { contractError, type ContractError, type ErrorCode } from '../contract/errors.ts'
+import { contractError, throwContract, type ContractError, type ErrorCode } from '../contract/errors.ts'
 
 /** 进程内错误的 requestId 占位。 */
 export const LOCAL_REQUEST_ID = 'local'
@@ -18,6 +18,25 @@ export function libraryError(
   return details === undefined
     ? contractError({ code, message, requestId: LOCAL_REQUEST_ID })
     : contractError({ code, message, requestId: LOCAL_REQUEST_ID, details })
+}
+
+/**
+ * 抛出 library 契约错误。
+ *
+ * 与 {@link libraryError} 同参，便于把 `throw libraryError(...)` 写成不触发 `only-throw-error` 的形式；
+ * 例外本身登记在 `../contract/errors.ts` 的 {@link throwContract} 里。
+ *
+ * @param code - 契约错误码。
+ * @param message - 用户可见的错误消息。
+ * @param details - 可选的机器可读细节。
+ */
+export function throwLibraryError(
+  code: ErrorCode,
+  message: string,
+  details?: Readonly<Record<string, unknown>>,
+): never {
+  if (details === undefined) throwContract({ code, message, requestId: LOCAL_REQUEST_ID })
+  throwContract({ code, message, requestId: LOCAL_REQUEST_ID, details })
 }
 
 /** 判断某错误对象是否是指定错误码的契约错误。 */

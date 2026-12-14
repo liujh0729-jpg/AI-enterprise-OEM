@@ -95,6 +95,54 @@ interface WorkspaceFilesLike {
 /** 按会话解析工作区根；不可用时返回 undefined。 */
 type WorkspaceResolver = (sessionId: string) => Promise<string | undefined>
 
+/** `DriveStore.store` 在 `.mjs` 里没有具体类型；这里只声明本服务用到的 sqlite 面。 */
+interface SqliteStatement {
+  get(...params: unknown[]): unknown
+}
+interface DriveSqliteStore {
+  db: {
+    close(): void
+    prepare(sql: string): SqliteStatement
+  }
+}
+
+/** `DriveStore.files` 同上：只声明按内容摘要取落盘路径。 */
+interface DriveFilesLike {
+  pathFor(id: string): Promise<string>
+}
+
+/** 可做种分享记录（`seedableShares()` 的字段在 `.mjs` 里没有具体类型）。 */
+interface SeedableShare {
+  fileSha256: string
+  version: number
+  size: number
+  pieces: number
+  pieceSize: number
+  shareId: string
+  name: string
+}
+
+/** tsgolint 对 `.mjs` 导出的类型会退化为 error；这里声明本服务真正调用的面。 */
+interface DriveStoreLike {
+  seedableShares(): SeedableShare[]
+  baseUrl(): string
+  clock(): number
+  seedManifest(sha256: string, version: number): Promise<{ manifest: unknown; fileId: string }>
+  createShare(input: Record<string, unknown>): unknown
+}
+
+/** 公开分享页里本服务读取的字段。 */
+interface SharePageFields {
+  item: { name: string; mime: string }
+  version: { version: number; file_id: string; size: number; manifest_json?: string | null }
+}
+
+/** 已消耗下载次数的分享里本服务读取的字段。 */
+interface ConsumedShareFields {
+  item: { name: string }
+  version: { file_id: string }
+}
+
 /**
  * 显式动作表：面板与路由只能转发这里列出的云盘动作。
  * 不在表里的名字一律拒绝，避免把请求体里的任意字符串当成 DriveStore 的方法名调用。
@@ -248,7 +296,9 @@ function pickNetworkSource(records: ReadonlyArray<NetworkRecord>): NetworkSource
       ? '网络记录缺少可用的分片清单或分片地址（manifest/piecePath/endpoint），无法安全下载：请让发布者重新开启 P2P 分享后再发布'
       : '网络里没有该文件的可用记录：请确认内容摘要、版本正确，且发布者在线')
   }
-  return usable.sort((left, right) => right.version - left.version)[0]!
+  const [best] = usable.sort((left, right) => right.version - left.version)
+  if (!best) throw new Error('网络记录缺少可用的分片清单或分片地址（manifest/piecePath/endpoint），无法安全下载')
+  return best
 }
 
 /** 一片字节的长度：最后一片可能短于 pieceSize。 */
@@ -330,7 +380,8 @@ export class AssetsService {
 
   /** 插件退出时释放库句柄，让数据目录可以被删除或备份。 */
   dispose(): void {
-    try { this.drive.store.db.close() } catch { /* 已关闭或未打开 */ }
+    const store = this.drive.store as DriveSqliteStore
+    try { store.db.close() } catch { /* 已关闭或未打开 */ }
   }
 
   /** 建出服务并完成首次迁移与做种恢复。 */
@@ -410,8 +461,8 @@ export class AssetsService {
 
   /** 把可做种的分享声明为资产记录（含展示名，供 DHT 名称索引搜索）；同一文件只发最高版本。 */
   private static async publishSeedable(p2p: P2PService, drive: DriveStore): Promise<void> {
-    const seedable = drive.seedableShares() as Array<{ fileSha256: string; version: number; size: number; pieces: number; pieceSize: number; shareId: string; name: string }>
-    const latest = new Map<string, typeof seedable[number]>()
+    const seedable = (drive as unknown as DriveStoreLike).seedableShares()
+    const latest = new Map<string, SeedableShare>()
     for (const entry of seedable) {
       const current = latest.get(entry.fileSha256)
       if (!current || current.version < entry.version) latest.set(entry.fileSha256, entry)
@@ -420,7 +471,10 @@ export class AssetsService {
       let shareId = entry.shareId
       let manifest: unknown
       try {
-        const info = await drive.networkManifest({ fileSha256: entry.fileSha256, version: entry.version }) as { manifest?: unknown; shareId?: string }
+        const info = await drive.networkManifest({ fileSha256: entry.fileSha256, version: entry.version }) as {
+          manifest?: unknown
+          shareId?: string
+        }
         manifest = info.manifest
         if (info.shareId) shareId = info.shareId
       } catch {
@@ -435,7 +489,7 @@ export class AssetsService {
         size: entry.size,
         pieces: entry.pieces,
         pieceSize: entry.pieceSize,
-        endpoint: drive.baseUrl(),
+        endpoint: (drive as unknown as DriveStoreLike).baseUrl(),
         name: entry.name,
         extra: {
           shareId,
@@ -453,11 +507,11 @@ export class AssetsService {
 
   /** 公开分享的清单信息（旧 `/api/drive/share/<token>` 的兼容面）；不回显分享票据的任何摘要。 */
   shareInfo(token: string): Record<string, unknown> {
-    const page = this.drive.publicSharePage(token)
+    const page = this.drive.publicSharePage(token) as SharePageFields
     return {
       item: { name: page.item.name, mime: page.item.mime },
       version: { version: page.version.version, sha256: this.fileShaOf(page.version.file_id), size: page.version.size },
-      manifest: page.version.manifest_json ? JSON.parse(page.version.manifest_json as string) : null,
+      manifest: page.version.manifest_json ? JSON.parse(page.version.manifest_json) : null,
     }
   }
 
@@ -477,7 +531,8 @@ export class AssetsService {
     if (!/^[A-Za-z0-9_-]{1,200}$/.test(shareId)) throw new Error('分享 ID 无效')
     if (!Number.isInteger(version) || version <= 0) throw new Error('version 必须是正整数')
     if (!Number.isInteger(index) || index < 0) throw new Error('index 必须是非负整数')
-    const row = this.drive.store.db.prepare(
+    const store = this.drive.store as DriveSqliteStore
+    const row = store.db.prepare(
       `SELECT f.sha256 AS sha256 FROM drive_shares s
          JOIN drive_items i ON i.id = s.item_id
          JOIN drive_versions v ON v.item_id = s.item_id AND v.version = s.version
@@ -486,18 +541,20 @@ export class AssetsService {
           AND s.revoked_at IS NULL AND (s.expires_at IS NULL OR s.expires_at > ?)
           AND i.trashed_at IS NULL
         LIMIT 1`,
-    ).get(shareId, version, this.drive.clock()) as { sha256?: string } | undefined
+    ).get(shareId, version, (this.drive as unknown as DriveStoreLike).clock()) as { sha256?: string } | undefined
     if (!row?.sha256) throw new Error('该分享未开放 P2P 做种或已失效')
-    const seeded = await this.drive.seedManifest(row.sha256, version)
+    const seeded = await (this.drive as unknown as DriveStoreLike).seedManifest(row.sha256, version)
     const manifest = seeded.manifest as { size: number; pieceSize: number; pieces: string[] }
     if (index >= manifest.pieces.length) throw new Error('分片序号超出清单范围')
     const start = index * manifest.pieceSize
     const length = Math.min(manifest.pieceSize, manifest.size - start)
-    const handle = await open(await this.drive.files.pathFor(seeded.fileId), 'r')
+    const handle = await open(await (this.drive.files as DriveFilesLike).pathFor(seeded.fileId), 'r')
     try {
       const buffer = Buffer.alloc(length)
       await handle.read(buffer, 0, length, start)
-      return { body: buffer, sha256: manifest.pieces[index]! }
+      const sha256 = manifest.pieces[index]
+      if (!sha256) throw new Error('分片清单缺少该分片摘要')
+      return { body: buffer, sha256 }
     } finally {
       await handle.close()
     }
@@ -530,7 +587,8 @@ export class AssetsService {
     const handle = await open(partial, 'wx', 0o600)
     try {
       for (let index = 0; index < source.manifest.pieces.length; index += 1) {
-        const expected = source.manifest.pieces[index]!
+        const expected = source.manifest.pieces[index]
+        if (!expected) throw new Error(`分片清单缺少第 ${index} 片摘要`)
         const url = `${source.endpoint}${source.piecePath.replace(/\{index\}/g, String(index))}`
         const body = await fetchVerifiedPiece(url, expected, pieceLength(source.manifest, index), index)
         digest.update(body)
@@ -579,8 +637,8 @@ export class AssetsService {
 
   /** 公开下载：消耗一次下载计数并打开内容流。 */
   async openShareDownload(token: string): Promise<{ stream: NodeJS.ReadableStream; size: number; name: string }> {
-    const resolved = this.drive.consumeShare(token)
-    const filePath = await this.drive.files.pathFor(resolved.version.file_id)
+    const resolved = this.drive.consumeShare(token) as ConsumedShareFields
+    const filePath = await (this.drive.files as DriveFilesLike).pathFor(resolved.version.file_id)
     const { createReadStream, statSync } = await import('node:fs')
     const size = statSync(filePath).size
     return { stream: createReadStream(filePath), size, name: resolved.item.name }
@@ -588,19 +646,20 @@ export class AssetsService {
 
   /** 文件行的内容摘要，供分享信息回显。 */
   private fileShaOf(fileId: string): string {
-    const row = this.drive.store.db.prepare('SELECT sha256 FROM files WHERE id=?').get(fileId) as { sha256?: string } | undefined
+    const store = this.drive.store as DriveSqliteStore
+    const row = store.db.prepare('SELECT sha256 FROM files WHERE id=?').get(fileId) as { sha256?: string } | undefined
     return row?.sha256 ?? ''
   }
 
   /** 面板与 Agent 的统一动作入口；只有表内动作会转发给云盘，文件路径另行限定目录。 */
   async dispatch(action: string, input: Record<string, unknown>): Promise<unknown> {
-    if (action === 'search') return await this.drive.search(input)
+    if (action === 'search') return  this.drive.search(input)
     if (action === 'network-search') return await this.networkSearch(input)
     if (action === 'migration') return this.migration
-    if (action === 'seedable') return await this.drive.seedableShares()
+    if (action === 'seedable') return  (this.drive as unknown as DriveStoreLike).seedableShares()
     if (action === 'import-base64') return await this.importBase64(input)
     if (action === 'share') {
-      const share = await this.drive.createShare(input)
+      const share =  (this.drive as unknown as DriveStoreLike).createShare(input)
       if (this.p2p) await AssetsService.publishSeedable(this.p2p, this.drive)
       return share
     }
@@ -673,7 +732,7 @@ export class AssetsService {
   /** 网络数据资产搜索：按标题/描述/标签过滤本机索引，再列出可做种的 DHT 记录。 */
   private async networkSearch(input: Record<string, unknown>): Promise<unknown> {
     const query = typeof input.query === 'string' ? input.query : ''
-    const local = await this.drive.search({ query, limit: 50 }) as { items?: Array<Record<string, unknown>> }
+    const local =  this.drive.search({ query, limit: 50 }) as { items?: Array<Record<string, unknown>> }
     const sha = typeof input.fileSha256 === 'string' ? input.fileSha256 : ''
     let remote: unknown[] = []
     const wantedVersion = typeof input.version === 'number' ? input.version : undefined

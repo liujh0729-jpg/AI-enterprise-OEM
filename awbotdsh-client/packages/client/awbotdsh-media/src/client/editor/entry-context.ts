@@ -135,5 +135,5 @@ export function watchImageEditorEntry(listener: (entry: ImageEditorEntry) => voi
     if (entry) listener(entry)
   }
   window.addEventListener('storage', onStorage)
-  return () => window.removeEventListener('storage', onStorage)
+  return () =>{  window.removeEventListener('storage', onStorage) }
 }

@@ -45,7 +45,7 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  await new Promise<void>((resolve) => { origin.close(() =>{  resolve() }) })
+  await new Promise<void>((resolve) => { origin.close(() => { resolve() }) })
 })
 
 interface Harness {

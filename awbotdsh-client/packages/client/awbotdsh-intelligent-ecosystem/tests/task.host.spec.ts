@@ -37,20 +37,20 @@ describe('runTask', () => {
   })
 
   it('submits to jobs when available with an owner', async () => {
-    const captured: any[] = []
-    const ctx = contextWithJobs({ start: (spec: unknown) => { captured.push(spec); return 'job-1' } })
+    const captured: Array<{ kind: string; owner: string }> = []
+    const ctx = contextWithJobs({ start: (spec: { kind: string; owner: string }) => { captured.push(spec); return 'job-1' } })
     const result = await runTask(ctx, {
       kind: 'insight.test',
       label: 'test',
       owner: 'session-1',
       run: async () => 7,
-      settle: (value) => ({ status: 'completed', result: String(value) }),
+      settle: value => ({ status: 'completed', result: String(value) }),
     })
     expect(result.mode).toBe('job')
     expect(result.jobId).toBe('job-1')
     expect(captured).toHaveLength(1)
-    expect(captured[0].kind).toBe('insight.test')
-    expect(captured[0].owner).toBe('session-1')
+    expect(captured[0]!.kind).toBe('insight.test')
+    expect(captured[0]!.owner).toBe('session-1')
   })
 
   it('falls back to synchronous when jobs.start throws', async () => {

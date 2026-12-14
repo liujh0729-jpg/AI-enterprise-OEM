@@ -13,6 +13,7 @@ import {
   type ChapterMeta,
   type EpisodeState,
   type ProjectState,
+  type WhiteModelAsset,
 } from './types.js'
 
 const SOURCE_FILE = 'source.txt'
@@ -131,8 +132,10 @@ function migrateProjectDocument(doc: JsonObject, label: string): { project: Proj
   project.characters = Array.isArray(project.characters) ? project.characters : []
   project.scenes = Array.isArray(project.scenes) ? project.scenes : []
   project.props = Array.isArray(project.props) ? project.props : []
+  // whiteModels 来自 JSON 文件：非对象或缺 id/file 的条目直接丢弃。
   project.whiteModels = Array.isArray(project.whiteModels)
-    ? project.whiteModels.filter(entry => entry !== null && typeof entry === 'object'
+    ? (project.whiteModels as unknown[]).filter((entry): entry is WhiteModelAsset =>
+      entry !== null && typeof entry === 'object'
       && typeof (entry as { id?: unknown }).id === 'string'
       && typeof (entry as { file?: unknown }).file === 'string')
     : []
@@ -141,7 +144,7 @@ function migrateProjectDocument(doc: JsonObject, label: string): { project: Proj
     if (!isJsonObject(episode)) throw new Error(`${label} 的 episodes[${String(position)}] 不是对象，无法读取`)
     const row = episode as unknown as EpisodeState
     row.stages = { ...defaultEpisodeStages(), ...(isJsonObject(row.stages) ? row.stages : {}) }
-    row.beats = Array.isArray(row.beats) ? row.beats.filter(isJsonObject) as unknown as Beat[] : []
+    row.beats = Array.isArray(row.beats) ? row.beats.filter(isJsonObject) : []
     return row
   })
   const addedIds = ensureBeatIds(project)

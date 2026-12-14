@@ -240,6 +240,8 @@ export async function waitAiTask(taskId: string, options: WaitAiTaskOptions = {}
   return new Promise<AiTask>((resolve, reject) => {
     /** 已经交付过终态；后到的快照与重复终态一律丢弃。 */
     let settled = false
+    /** `settled` 只在 `fail()` / `finish()` 里写入；闭包写入逃过静态分析，守卫经读函数。 */
+    const isSettled = (): boolean => settled
     /** 最近一次完整任务行；SSE 不带结果，终态时用它或补读一次。 */
     let last: AiTask | null = null
     let deadline: ReturnType<typeof setTimeout> | null = null
@@ -254,7 +256,7 @@ export async function waitAiTask(taskId: string, options: WaitAiTaskOptions = {}
       stopStream()
     }
     /** 结束等待；`cancelHost` 只在超时与取消时请求宿主取消运行中的任务。 */
-    const fail = (error: unknown, cancelHost: boolean): void => {
+    const fail = (error: Error, cancelHost: boolean): void => {
       if (settled) return
       settled = true
       release()
@@ -286,7 +288,7 @@ export async function waitAiTask(taskId: string, options: WaitAiTaskOptions = {}
       } catch {
         task = aiTaskOfSnapshot(taskId, snapshot)
       }
-      if (settled) return
+      if (isSettled()) return
       finish(task)
     }
 

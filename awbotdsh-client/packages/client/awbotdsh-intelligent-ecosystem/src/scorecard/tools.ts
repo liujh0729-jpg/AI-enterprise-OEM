@@ -4,7 +4,7 @@ import { absWaterfall, type AbsWaterfallInput } from './abs.ts'
 import { buildScorecard } from './engine.ts'
 
 function json(value: unknown): string {
-  return JSON.stringify(value).replace(/[<>&]/g, (character) => ({ '<': '\\u003c', '>': '\\u003e', '&': '\\u0026' })[character] ?? character)
+  return JSON.stringify(value).replace(/[<>&]/g, character => ({ '<': '\\u003c', '>': '\\u003e', '&': '\\u0026' })[character] ?? character)
 }
 
 function jsonValue(value: unknown): JsonValue {
@@ -12,6 +12,13 @@ function jsonValue(value: unknown): JsonValue {
 }
 
 const output = { schema: { type: 'json' as const }, render: (_args: unknown, value: unknown) => [{ type: 'text' as const, text: json(value) }] }
+
+/** 外部入参里的文本字段：只接受标量，其余用缺省值，避免 `[object Object]` 进模型。 */
+function textOr(value: unknown, fallback: string): string {
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') return String(value)
+  return fallback
+}
 
 function recordOf(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -41,8 +48,14 @@ export function scorecardTools(): ToolDefinition[] {
         try {
           const samples = Array.isArray(args.samples) ? args.samples.map(recordOf) : []
           const features = Array.isArray(args.features) ? args.features.map(String) : []
-          const model = buildScorecard(samples, features, String(args.label ?? 'label'), recordOf(args.options))
-          return Promise.resolve(jsonValue({ bins: model.bins, coefficients: model.coefficients, scale: model.scale, metrics: model.metrics, warnings: model.warnings }))
+          const model = buildScorecard(samples, features, textOr(args.label, 'label'), recordOf(args.options))
+          return Promise.resolve(jsonValue({
+            bins: model.bins,
+            coefficients: model.coefficients,
+            scale: model.scale,
+            metrics: model.metrics,
+            warnings: model.warnings,
+          }))
         } catch (error) {
           return Promise.resolve(failure(error))
         }
@@ -77,7 +90,12 @@ export function scorecardTools(): ToolDefinition[] {
             tranches: Array.isArray(args.tranches)
               ? args.tranches.map((item) => {
                 const row = recordOf(item)
-                return { name: String(row.name ?? ''), balance: Number(row.balance ?? 0), rate: Number(row.rate ?? 0), seniority: Number(row.seniority ?? 0) }
+                return {
+                  name: textOr(row.name, ''),
+                  balance: Number(row.balance ?? 0),
+                  rate: Number(row.rate ?? 0),
+                  seniority: Number(row.seniority ?? 0),
+                }
               })
               : [],
             ...(args.ocTrigger === undefined ? {} : { ocTrigger: Number(args.ocTrigger) }),
@@ -88,7 +106,7 @@ export function scorecardTools(): ToolDefinition[] {
             tranches: result.tranches,
             pool: result.pool,
             warnings: result.warnings,
-            periods: result.periods.map((period) => ({
+            periods: result.periods.map(period => ({
               period: period.period,
               beginBalance: period.beginBalance,
               endBalance: period.endBalance,

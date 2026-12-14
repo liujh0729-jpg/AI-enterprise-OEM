@@ -92,7 +92,7 @@ export function RealmPanel({ t }: PanelProps): ReactElement {
       setRoomId(saved.roomId)
       setRoomMode(saved.mode)
       void request(saved.mode === 'host' ? 'room-state' : 'room-remote-state', { roomId: saved.roomId })
-        .then(value => setRoomState(value as RealmExpedition))
+        .then((value) =>{  setRoomState(value as RealmExpedition) })
         .catch(() => undefined)
     } catch {
       // 本地房间记录损坏时忽略，不阻断面板。
@@ -129,7 +129,7 @@ export function RealmPanel({ t }: PanelProps): ReactElement {
     try {
       await navigator.clipboard.writeText(invite.code)
       setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
+      setTimeout(() =>{  setCopied(false) }, 1500)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     }
@@ -398,13 +398,13 @@ export function RealmPanel({ t }: PanelProps): ReactElement {
       {error ? (
         <div className={css.error} role="alert">
           <span>{t('error', { message: error })}</span>
-          <button type="button" className={css.close} aria-label={t('dismiss')} onClick={() => setError('')}>×</button>
+          <button type="button" className={css.close} aria-label={t('dismiss')} onClick={() =>{  setError('') }}>×</button>
         </div>
       ) : null}
       {notice ? (
         <div className={css.notice} role="status">
           <span>{notice}</span>
-          <button type="button" className={css.close} aria-label={t('dismiss')} onClick={() => setNotice('')}>×</button>
+          <button type="button" className={css.close} aria-label={t('dismiss')} onClick={() =>{  setNotice('') }}>×</button>
         </div>
       ) : null}
 
@@ -416,7 +416,7 @@ export function RealmPanel({ t }: PanelProps): ReactElement {
             role="tab"
             aria-selected={activeTab === tab.id}
             className={activeTab === tab.id ? css.tabActive : css.tab}
-            onClick={() => setActiveTab(tab.id)}
+            onClick={() =>{  setActiveTab(tab.id) }}
           >
             {tab.label}
             {tab.badge ? <span className={css.badge}>{tab.badge}</span> : null}
@@ -425,248 +425,248 @@ export function RealmPanel({ t }: PanelProps): ReactElement {
       </nav>
 
       {activeTab === 'home' && <div role="tabpanel" className={css.tabPanel}>
-      <div className={css.grid}>
-        <article className={css.card}>
-          <h2>{t('player')}</h2>
-          <p className={css.big}>{player?.name ?? '-'}</p>
-          <p className={css.muted}>{t('realm')}：{player?.realm ?? '-'}</p>
-          <p>{t('spirit')}：{player?.spirit ?? 0}　{t('stones')}：{player?.stones ?? 0}</p>
-          <p className={css.muted}>{t('aiUsage', { calls: status?.ai?.calls ?? 0, tokens: status?.ai?.tokens ?? 0 })}</p>
-        </article>
+        <div className={css.grid}>
+          <article className={css.card}>
+            <h2>{t('player')}</h2>
+            <p className={css.big}>{player?.name ?? '-'}</p>
+            <p className={css.muted}>{t('realm')}：{player?.realm ?? '-'}</p>
+            <p>{t('spirit')}：{player?.spirit ?? 0}　{t('stones')}：{player?.stones ?? 0}</p>
+            <p className={css.muted}>{t('aiUsage', { calls: status?.ai?.calls ?? 0, tokens: status?.ai?.tokens ?? 0 })}</p>
+          </article>
 
-        <article className={css.card}>
-          <h2>{day ? t('day', { day: day.day }) : t('day', { day: 1 })}</h2>
-          <p>{day ? `${t('season', { season: day.season })} · ${t('phase', { phase: day.phase })}` : '-'}</p>
-          <p className={css.muted}>{day ? t('weather', { weather: day.weather }) : ''}</p>
-          <p className={css.muted}>{day ? t('omen', { omen: day.omen }) : ''}</p>
-        </article>
+          <article className={css.card}>
+            <h2>{day ? t('day', { day: day.day }) : t('day', { day: 1 })}</h2>
+            <p>{day ? `${t('season', { season: day.season })} · ${t('phase', { phase: day.phase })}` : '-'}</p>
+            <p className={css.muted}>{day ? t('weather', { weather: day.weather }) : ''}</p>
+            <p className={css.muted}>{day ? t('omen', { omen: day.omen }) : ''}</p>
+          </article>
 
-        <article className={css.card}>
-          <h2>{t('characters')}</h2>
-          <div className={css.chips}>
-            {(status?.characters ?? []).map(character => (
-              <span key={character.id} className={css.chip}>{character.name}<small>{character.mood}</small></span>
-            ))}
-          </div>
-        </article>
-      </div>
-
-      <article className={css.card}>
-        <h2>{t('todayRecap')}</h2>
-        <p>{day?.recap || t('noRecap')}</p>
-        <div className={css.actions}>
-          <button type="button" className={css.button} disabled={shareBusy} onClick={() => void shareToday()}>{t('shareToday')}</button>
+          <article className={css.card}>
+            <h2>{t('characters')}</h2>
+            <div className={css.chips}>
+              {(status?.characters ?? []).map(character => (
+                <span key={character.id} className={css.chip}>{character.name}<small>{character.mood}</small></span>
+              ))}
+            </div>
+          </article>
         </div>
-        {shareResult ? <p className={css.muted}>{t('shared', { title: shareResult.title })}</p> : null}
-        {!expedition ? (
-          <div className={css.onboarding}>
-            <h3>{t('startHere')}</h3>
-            <p>{t('startHint')}</p>
-            <button type="button" className={css.primary} disabled={busy || !player || player.spirit <= 0} onClick={() => void act('expedition-start')}>{t('start')}</button>
+
+        <article className={css.card}>
+          <h2>{t('todayRecap')}</h2>
+          <p>{day?.recap || t('noRecap')}</p>
+          <div className={css.actions}>
+            <button type="button" className={css.button} disabled={shareBusy} onClick={() => void shareToday()}>{t('shareToday')}</button>
           </div>
-        ) : null}
-      </article>
+          {shareResult ? <p className={css.muted}>{t('shared', { title: shareResult.title })}</p> : null}
+          {!expedition ? (
+            <div className={css.onboarding}>
+              <h3>{t('startHere')}</h3>
+              <p>{t('startHint')}</p>
+              <button type="button" className={css.primary} disabled={busy || !player || player.spirit <= 0} onClick={() => void act('expedition-start')}>{t('start')}</button>
+            </div>
+          ) : null}
+        </article>
       </div>}
 
       {activeTab === 'adventure' && <div role="tabpanel" className={css.tabPanel}>
-      <article className={css.card}>
-        <div className={css.cardHead}>
-          <h2>{t('expedition')}</h2>
-          {expedition ? <span className={css.tag}>{expedition.status === 'active' ? t('active', { index: expedition.index + 1, total: expedition.nodes.length }) : expedition.status === 'won' ? t('won') : t('failed')}</span> : null}
-        </div>
-        {!expedition ? <p className={css.muted}>{t('noExpedition')}</p> : (
-          <>
-            <p className={css.muted}>{t('hp')}：{expedition.hp}　{t('spirit')}：{expedition.spirit}</p>
-            {expedition.narration ? <p className={css.narration}>{expedition.narration}</p> : null}
-            {currentNode ? (
-              <div className={css.node}>
-                <h3>{currentNode.title}</h3>
-                <p>{currentNode.description}</p>
-                <div className={css.actions}>
-                  {currentNode.choices.map(choice => (
-                    <button
-                      key={choice.id}
-                      type="button"
-                      className={css.choice}
-                      disabled={busy}
-                      onClick={() => void act('expedition-choice', { expeditionId: expedition.id, choiceId: choice.id })}
-                    >
-                      <span>{choice.label}</span>
-                      <small>风险 {choice.risk}</small>
-                    </button>
-                  ))}
+        <article className={css.card}>
+          <div className={css.cardHead}>
+            <h2>{t('expedition')}</h2>
+            {expedition ? <span className={css.tag}>{expedition.status === 'active' ? t('active', { index: expedition.index + 1, total: expedition.nodes.length }) : expedition.status === 'won' ? t('won') : t('failed')}</span> : null}
+          </div>
+          {!expedition ? <p className={css.muted}>{t('noExpedition')}</p> : (
+            <>
+              <p className={css.muted}>{t('hp')}：{expedition.hp}　{t('spirit')}：{expedition.spirit}</p>
+              {expedition.narration ? <p className={css.narration}>{expedition.narration}</p> : null}
+              {currentNode ? (
+                <div className={css.node}>
+                  <h3>{currentNode.title}</h3>
+                  <p>{currentNode.description}</p>
+                  <div className={css.actions}>
+                    {currentNode.choices.map(choice => (
+                      <button
+                        key={choice.id}
+                        type="button"
+                        className={css.choice}
+                        disabled={busy}
+                        onClick={() => void act('expedition-choice', { expeditionId: expedition.id, choiceId: choice.id })}
+                      >
+                        <span>{choice.label}</span>
+                        <small>风险 {choice.risk}</small>
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            ) : <p className={css.result}>{expedition.status === 'won' ? t('won') : t('failed')}</p>}
-            <h3 className={css.subhead}>{t('log')}</h3>
-            <ol className={css.log}>
-              {expedition.log.slice(-6).map((line, index) => <li key={`${index}-${line}`}>{line}</li>)}
-            </ol>
-          </>
-        )}
-        <p className={css.help}>{t('help')}</p>
-      </article>
+              ) : <p className={css.result}>{expedition.status === 'won' ? t('won') : t('failed')}</p>}
+              <h3 className={css.subhead}>{t('log')}</h3>
+              <ol className={css.log}>
+                {expedition.log.slice(-6).map((line, index) => <li key={`${index}-${line}`}>{line}</li>)}
+              </ol>
+            </>
+          )}
+          <p className={css.help}>{t('help')}</p>
+        </article>
       </div>}
 
       {activeTab === 'settings' && <div role="tabpanel" className={css.tabPanel}>
-      <article className={css.card}>
-        <h2>{t('dataTitle')}</h2>
-        <div className={css.actions}>
-          <button type="button" className={css.button} disabled={dataBusy} onClick={() => void doExport()}>{t('dataExport')}</button>
-        </div>
-        {exportBundle ? <textarea className={css.code} readOnly rows={6} value={JSON.stringify(exportBundle, null, 2)} /> : null}
-        <textarea className={css.code} rows={4} value={importText} placeholder={t('dataImportPlaceholder')} onChange={event => setImportText(event.target.value)} />
-        <div className={css.actions}>
-          <button type="button" className={css.button} disabled={dataBusy || !importText.trim()} onClick={() => void doImport()}>{t('dataImport')}</button>
-        </div>
-        {importResult ? <p className={css.muted}>{t('dataImported', { characters: importResult.characters, friends: importResult.friends })}</p> : null}
-      </article>
+        <article className={css.card}>
+          <h2>{t('dataTitle')}</h2>
+          <div className={css.actions}>
+            <button type="button" className={css.button} disabled={dataBusy} onClick={() => void doExport()}>{t('dataExport')}</button>
+          </div>
+          {exportBundle ? <textarea className={css.code} readOnly rows={6} value={JSON.stringify(exportBundle, null, 2)} /> : null}
+          <textarea className={css.code} rows={4} value={importText} placeholder={t('dataImportPlaceholder')} onChange={(event) =>{  setImportText(event.target.value) }} />
+          <div className={css.actions}>
+            <button type="button" className={css.button} disabled={dataBusy || !importText.trim()} onClick={() => void doImport()}>{t('dataImport')}</button>
+          </div>
+          {importResult ? <p className={css.muted}>{t('dataImported', { characters: importResult.characters, friends: importResult.friends })}</p> : null}
+        </article>
 
-      <article className={css.card}>
-        <h2>{t('syncPacks')}</h2>
-        <div className={css.actions}>
-          <button type="button" className={css.button} disabled={packsBusy} onClick={() => void syncPacks()}>{t('syncPacks')}</button>
-        </div>
-        {packsResult ? <p className={css.muted}>{t('packsSynced', { packs: packsResult.packs.length, imported: packsResult.imported })}</p> : null}
-        <p className={css.help}>{t('settingsHint')}</p>
-      </article>
+        <article className={css.card}>
+          <h2>{t('syncPacks')}</h2>
+          <div className={css.actions}>
+            <button type="button" className={css.button} disabled={packsBusy} onClick={() => void syncPacks()}>{t('syncPacks')}</button>
+          </div>
+          {packsResult ? <p className={css.muted}>{t('packsSynced', { packs: packsResult.packs.length, imported: packsResult.imported })}</p> : null}
+          <p className={css.help}>{t('settingsHint')}</p>
+        </article>
       </div>}
 
       {activeTab === 'social' && <div role="tabpanel" className={css.tabPanel}>
-      <article className={css.card}>
-        <h2>{t('social')}</h2>
-        <div className={css.actions}>
-          <button type="button" className={css.button} disabled={inviteBusy} onClick={() => void createInvite()}>{t('createInvite')}</button>
-        </div>
-        {invite ? (
-          <div className={css.inviteBox}>
-            <textarea className={css.code} readOnly value={invite.code} rows={3} />
-            <div className={css.actions}>
-              <button type="button" className={css.button} onClick={() => void copyInvite()}>{copied ? t('copied') : t('copy')}</button>
-              <span className={css.muted}>{t('inviteExpires', { time: new Date(invite.expiresAt).toLocaleTimeString() })}</span>
-            </div>
-          </div>
-        ) : null}
-        <p className={css.help}>{t('inviteHint')}</p>
-        <div className={css.actions}>
-          <button type="button" className={css.button} disabled={publishBusy} onClick={() => void publishRealm()}>{t('publishWorld')}</button>
-        </div>
-        {publishResult ? <p className={css.muted}>{t('published', { worldId: publishResult.worldId, version: publishResult.version })}</p> : null}
-        <div className={css.actions}>
-          <input
-            className={css.input}
-            value={searchKeyword}
-            placeholder={t('searchPlaceholder')}
-            onChange={event => setSearchKeyword(event.target.value)}
-          />
-          <button type="button" className={css.button} disabled={searchBusy || !searchKeyword.trim()} onClick={() => void doSearch()}>{t('search')}</button>
-        </div>
-        {worlds ? (worlds.length > 0 ? (
-          <ul className={css.worldList}>
-            {worlds.map(world => <li key={world.worldId}>{t('worldEntry', { name: world.name, endpoint: world.endpoint })}</li>)}
-          </ul>
-        ) : <p className={css.muted}>{t('noWorlds')}</p>) : null}
-        <textarea
-          className={css.code}
-          rows={3}
-          value={visitCode}
-          placeholder={t('visitPlaceholder')}
-          onChange={event => setVisitCode(event.target.value)}
-        />
-        <div className={css.actions}>
-          <button type="button" className={css.primary} disabled={visitBusy || !visitCode.trim()} onClick={() => void doVisit()}>{t('visit')}</button>
-        </div>
-        <p className={css.help}>{t('visitHint')}</p>
-        <div className={css.envoyBox}>
-          <h3>{t('envoyTitle')}</h3>
-          <select className={css.input} value={envoyCharacter || status?.characters?.[0]?.id || ''} onChange={event => setEnvoyCharacter(event.target.value)}>
-            {(status?.characters ?? []).map(character => <option key={character.id} value={character.id}>{character.name}</option>)}
-          </select>
-          <input className={css.input} value={envoyCode} placeholder={t('visitPlaceholder')} onChange={event => setEnvoyCode(event.target.value)} />
-          <input className={css.input} value={envoyMessage} placeholder={t('envoyMessage')} onChange={event => setEnvoyMessage(event.target.value)} />
-          <input className={css.input} value={envoyGift} placeholder={t('envoyGift')} onChange={event => setEnvoyGift(event.target.value)} />
+        <article className={css.card}>
+          <h2>{t('social')}</h2>
           <div className={css.actions}>
-            <button type="button" className={css.primary} disabled={envoyBusy || !envoyCode.trim()} onClick={() => void sendEnvoy()}>{t('envoySend')}</button>
+            <button type="button" className={css.button} disabled={inviteBusy} onClick={() => void createInvite()}>{t('createInvite')}</button>
           </div>
-          {envoyResult ? (
-            <div>
-              <h3 className={css.subhead}>{t('envoyResult')}</h3>
-              <p className={css.narration}>{envoyResult.receipt.travelogue}</p>
+          {invite ? (
+            <div className={css.inviteBox}>
+              <textarea className={css.code} readOnly value={invite.code} rows={3} />
+              <div className={css.actions}>
+                <button type="button" className={css.button} onClick={() => void copyInvite()}>{copied ? t('copied') : t('copy')}</button>
+                <span className={css.muted}>{t('inviteExpires', { time: new Date(invite.expiresAt).toLocaleTimeString() })}</span>
+              </div>
             </div>
           ) : null}
-        </div>
-        {status?.friends?.length ? (
-          <div className={css.roomBox}>
-            <h3>{t('friendsTitle')}</h3>
+          <p className={css.help}>{t('inviteHint')}</p>
+          <div className={css.actions}>
+            <button type="button" className={css.button} disabled={publishBusy} onClick={() => void publishRealm()}>{t('publishWorld')}</button>
+          </div>
+          {publishResult ? <p className={css.muted}>{t('published', { worldId: publishResult.worldId, version: publishResult.version })}</p> : null}
+          <div className={css.actions}>
+            <input
+              className={css.input}
+              value={searchKeyword}
+              placeholder={t('searchPlaceholder')}
+              onChange={(event) =>{  setSearchKeyword(event.target.value) }}
+            />
+            <button type="button" className={css.button} disabled={searchBusy || !searchKeyword.trim()} onClick={() => void doSearch()}>{t('search')}</button>
+          </div>
+          {worlds ? (worlds.length > 0 ? (
             <ul className={css.worldList}>
-              {status.friends.map(friend => (
-                <li key={friend.realmId}>
-                  {friend.name} · {friend.endpoint}
-                  {pendingFriend === friend.realmId ? (
-                    <>
-                      <button type="button" className={css.button} disabled={busy} onClick={() => { setPendingFriend(''); void act('friend-remove', { realmId: friend.realmId }) }}>{t('confirmRemove')}</button>
-                      <button type="button" className={css.button} onClick={() => setPendingFriend('')}>{t('cancel')}</button>
-                    </>
-                  ) : (
-                    <button type="button" className={css.button} onClick={() => setPendingFriend(friend.realmId)}>{t('removeFriend')}</button>
-                  )}
-                </li>
-              ))}
+              {worlds.map(world => <li key={world.worldId}>{t('worldEntry', { name: world.name, endpoint: world.endpoint })}</li>)}
             </ul>
+          ) : <p className={css.muted}>{t('noWorlds')}</p>) : null}
+          <textarea
+            className={css.code}
+            rows={3}
+            value={visitCode}
+            placeholder={t('visitPlaceholder')}
+            onChange={(event) =>{  setVisitCode(event.target.value) }}
+          />
+          <div className={css.actions}>
+            <button type="button" className={css.primary} disabled={visitBusy || !visitCode.trim()} onClick={() => void doVisit()}>{t('visit')}</button>
           </div>
-        ) : <p className={css.muted}>{t('friendsEmpty')}</p>}
-        {status?.outbox ? (
-          <p className={css.muted}>
-            {t('outboxPending', { count: status.outbox })}
-            <button type="button" className={css.button} disabled={busy} onClick={() => void act('outbox-retry')}>{t('retryOutbox')}</button>
-          </p>
-        ) : null}
-        {visit ? (
-          <div className={css.visitBox}>
-            <strong>{visit.snapshot.name}</strong>
-            <span className={css.muted}>{visit.snapshot.keeper}</span>
-            <p>{t('remoteDay', { day: visit.snapshot.day.day, season: visit.snapshot.day.season, weather: visit.snapshot.day.weather })}</p>
-            <p className={css.muted}>{t('remoteCharacters')}：{visit.snapshot.characters.map(item => item.name).join('、') || '-'}</p>
-            {visit.snapshot.expedition?.narration ? <p className={css.narration}>{visit.snapshot.expedition.narration}</p> : null}
+          <p className={css.help}>{t('visitHint')}</p>
+          <div className={css.envoyBox}>
+            <h3>{t('envoyTitle')}</h3>
+            <select className={css.input} value={envoyCharacter || status?.characters?.[0]?.id || ''} onChange={(event) =>{  setEnvoyCharacter(event.target.value) }}>
+              {(status?.characters ?? []).map(character => <option key={character.id} value={character.id}>{character.name}</option>)}
+            </select>
+            <input className={css.input} value={envoyCode} placeholder={t('visitPlaceholder')} onChange={(event) =>{  setEnvoyCode(event.target.value) }} />
+            <input className={css.input} value={envoyMessage} placeholder={t('envoyMessage')} onChange={(event) =>{  setEnvoyMessage(event.target.value) }} />
+            <input className={css.input} value={envoyGift} placeholder={t('envoyGift')} onChange={(event) =>{  setEnvoyGift(event.target.value) }} />
+            <div className={css.actions}>
+              <button type="button" className={css.primary} disabled={envoyBusy || !envoyCode.trim()} onClick={() => void sendEnvoy()}>{t('envoySend')}</button>
+            </div>
+            {envoyResult ? (
+              <div>
+                <h3 className={css.subhead}>{t('envoyResult')}</h3>
+                <p className={css.narration}>{envoyResult.receipt.travelogue}</p>
+              </div>
+            ) : null}
           </div>
-        ) : null}
-      </article>
+          {status?.friends?.length ? (
+            <div className={css.roomBox}>
+              <h3>{t('friendsTitle')}</h3>
+              <ul className={css.worldList}>
+                {status.friends.map(friend => (
+                  <li key={friend.realmId}>
+                    {friend.name} · {friend.endpoint}
+                    {pendingFriend === friend.realmId ? (
+                      <>
+                        <button type="button" className={css.button} disabled={busy} onClick={() => { setPendingFriend(''); void act('friend-remove', { realmId: friend.realmId }) }}>{t('confirmRemove')}</button>
+                        <button type="button" className={css.button} onClick={() =>{  setPendingFriend('') }}>{t('cancel')}</button>
+                      </>
+                    ) : (
+                      <button type="button" className={css.button} onClick={() =>{  setPendingFriend(friend.realmId) }}>{t('removeFriend')}</button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : <p className={css.muted}>{t('friendsEmpty')}</p>}
+          {status?.outbox ? (
+            <p className={css.muted}>
+              {t('outboxPending', { count: status.outbox })}
+              <button type="button" className={css.button} disabled={busy} onClick={() => void act('outbox-retry')}>{t('retryOutbox')}</button>
+            </p>
+          ) : null}
+          {visit ? (
+            <div className={css.visitBox}>
+              <strong>{visit.snapshot.name}</strong>
+              <span className={css.muted}>{visit.snapshot.keeper}</span>
+              <p>{t('remoteDay', { day: visit.snapshot.day.day, season: visit.snapshot.day.season, weather: visit.snapshot.day.weather })}</p>
+              <p className={css.muted}>{t('remoteCharacters')}：{visit.snapshot.characters.map(item => item.name).join('、') || '-'}</p>
+              {visit.snapshot.expedition?.narration ? <p className={css.narration}>{visit.snapshot.expedition.narration}</p> : null}
+            </div>
+          ) : null}
+        </article>
       </div>}
 
       {activeTab === 'room' && <div role="tabpanel" className={css.tabPanel}>
-      <article className={css.card}>
-        <h2>{t('roomTitle')}</h2>
-        <div className={css.actions}>
-          <button type="button" className={css.button} disabled={roomBusy} onClick={() => void createRoom()}>{t('createRoom')}</button>
-        </div>
-        {roomCode ? <textarea className={css.code} readOnly rows={2} value={roomCode} /> : null}
-        {roomCode ? <p className={css.help}>{t('roomCodeHint')}</p> : null}
-        <div className={css.actions}>
-          <input className={css.input} value={joinCode} placeholder={t('visitPlaceholder')} onChange={event => setJoinCode(event.target.value)} />
-          <button type="button" className={css.button} disabled={roomBusy || !joinCode.trim()} onClick={() => void joinRoom()}>{t('joinRoom')}</button>
-          {roomId ? <button type="button" className={css.button} disabled={roomBusy} onClick={() => void refreshRoom()}>{t('refreshRoom')}</button> : null}
-          {roomId && roomMode === 'guest' ? <button type="button" className={css.button} disabled={roomBusy} onClick={() => void takeoverRoom()}>{t('takeoverRoom')}</button> : null}
-        </div>
-        {roomState ? (
-          <div>
-            <p className={css.muted}>{t('roomState', { index: roomState.index + 1, total: roomState.nodes.length })}</p>
-            {roomState.status === 'active' && roomNode ? (
-              <div className={css.node}>
-                <h3>{roomNode.title}</h3>
-                <p>{roomNode.description}</p>
-                <div className={css.actions}>
-                  {roomNode.choices.map(choice => (
-                    <button key={choice.id} type="button" className={css.choice} disabled={roomBusy} onClick={() => void roomAct(choice.id)}>
-                      <span>{choice.label}</span>
-                      <small>风险 {choice.risk}</small>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ) : <p className={css.result}>{roomState.status === 'won' ? t('won') : t('failed')}</p>}
+        <article className={css.card}>
+          <h2>{t('roomTitle')}</h2>
+          <div className={css.actions}>
+            <button type="button" className={css.button} disabled={roomBusy} onClick={() => void createRoom()}>{t('createRoom')}</button>
           </div>
-        ) : <p className={css.muted}>{t('startHint')}</p>}
-      </article>
+          {roomCode ? <textarea className={css.code} readOnly rows={2} value={roomCode} /> : null}
+          {roomCode ? <p className={css.help}>{t('roomCodeHint')}</p> : null}
+          <div className={css.actions}>
+            <input className={css.input} value={joinCode} placeholder={t('visitPlaceholder')} onChange={(event) =>{  setJoinCode(event.target.value) }} />
+            <button type="button" className={css.button} disabled={roomBusy || !joinCode.trim()} onClick={() => void joinRoom()}>{t('joinRoom')}</button>
+            {roomId ? <button type="button" className={css.button} disabled={roomBusy} onClick={() => void refreshRoom()}>{t('refreshRoom')}</button> : null}
+            {roomId && roomMode === 'guest' ? <button type="button" className={css.button} disabled={roomBusy} onClick={() => void takeoverRoom()}>{t('takeoverRoom')}</button> : null}
+          </div>
+          {roomState ? (
+            <div>
+              <p className={css.muted}>{t('roomState', { index: roomState.index + 1, total: roomState.nodes.length })}</p>
+              {roomState.status === 'active' && roomNode ? (
+                <div className={css.node}>
+                  <h3>{roomNode.title}</h3>
+                  <p>{roomNode.description}</p>
+                  <div className={css.actions}>
+                    {roomNode.choices.map(choice => (
+                      <button key={choice.id} type="button" className={css.choice} disabled={roomBusy} onClick={() => void roomAct(choice.id)}>
+                        <span>{choice.label}</span>
+                        <small>风险 {choice.risk}</small>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : <p className={css.result}>{roomState.status === 'won' ? t('won') : t('failed')}</p>}
+            </div>
+          ) : <p className={css.muted}>{t('startHint')}</p>}
+        </article>
       </div>}
     </section>
   )

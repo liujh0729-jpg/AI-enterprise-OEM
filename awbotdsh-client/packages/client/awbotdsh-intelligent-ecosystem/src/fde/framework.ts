@@ -166,7 +166,7 @@ const CROSS_INDUSTRY_RULES = [
 ]
 
 function fieldOf(key: string) {
-  return FDE_PROFILE_FIELDS.find((item) => item.key === key)
+  return FDE_PROFILE_FIELDS.find(item => item.key === key)
 }
 
 function profileValue(profile: Record<string, string>, key: string): string {
@@ -174,7 +174,7 @@ function profileValue(profile: Record<string, string>, key: string): string {
   if (!raw) return '（未提供）'
   const field = fieldOf(key)
   if (field?.control === 'select') {
-    return field.options.find((item) => item.value === raw)?.label ?? raw
+    return field.options.find(item => item.value === raw)?.label ?? raw
   }
   return raw
 }
@@ -185,7 +185,7 @@ export function normalizeFdeProfile(body: Record<string, unknown>): Record<strin
   for (const field of FDE_PROFILE_FIELDS) {
     const value = text(body[field.key]).trim().slice(0, field.maxLength || 2000)
     if (field.required && !value) throw new Error(`请填写「${field.label}」`)
-    if (field.control === 'select' && value && field.options.length && !field.options.some((item) => item.value === value)) {
+    if (field.control === 'select' && value && field.options.length && !field.options.some(item => item.value === value)) {
       throw new Error(`「${field.label}」取值不合法`)
     }
     profile[field.key] = value
@@ -311,7 +311,13 @@ function normalizeDimension(raw: unknown) {
   const key = str(raw.key, 64)
   const label = str(raw.label, 64)
   if (!key && !label) return null
-  return { key: key || label, label: label || key, score: score(raw.score), verdict: str(raw.verdict, 400), evidence: str(raw.evidence, 600) }
+  return {
+    key: key || label,
+    label: label || key,
+    score: score(raw.score),
+    verdict: str(raw.verdict, 400),
+    evidence: str(raw.evidence, 600),
+  }
 }
 
 function normalizeOpportunity(raw: unknown) {
@@ -354,7 +360,9 @@ export function normalizeFdeResult(raw: Record<string, unknown>): FdeResult | nu
   const overviewRaw = isRecord(raw.overview) ? raw.overview : {}
   const dimensions = Array.isArray(raw.dimensions) ? raw.dimensions.map(normalizeDimension).filter(defined) : []
   const opportunities = Array.isArray(raw.opportunities) ? raw.opportunities.map(normalizeOpportunity).filter(defined) : []
-  const deferredOpportunities = Array.isArray(raw.deferredOpportunities) ? raw.deferredOpportunities.map(normalizeOpportunity).filter(defined) : []
+  const deferredOpportunities = Array.isArray(raw.deferredOpportunities)
+    ? raw.deferredOpportunities.map(normalizeOpportunity).filter(defined)
+    : []
   const deliveryRaw = isRecord(raw.deliveryModel) ? raw.deliveryModel : {}
   const pod = Array.isArray(deliveryRaw.pod)
     ? deliveryRaw.pod.map((item) => {
@@ -412,7 +420,9 @@ export function normalizeFdeResult(raw: Record<string, unknown>): FdeResult | nu
     }).filter(defined)
     : []
 
-  if (dimensions.length < 3 || opportunities.length < 3 || architecture.length < 1 || roadmap.length < 2 || kpis.length < 1 || risks.length < 1) {
+  const coreMissing = dimensions.length < 3 || opportunities.length < 3 || architecture.length < 1
+  const planMissing = roadmap.length < 2 || kpis.length < 1 || risks.length < 1
+  if (coreMissing || planMissing) {
     return null
   }
 

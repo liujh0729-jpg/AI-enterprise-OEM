@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { ECOSYSTEM_PANEL_IDS } from '../src/api.ts'
 import { apply } from '../src/client/index.ts'
+
+// 与宿主 api.ts 的 ECOSYSTEM_PANEL_IDS 对齐；client 测试不跨平面 import host 源。
+const WORLD_PANEL_ID = 'awbotdsh-intelligent-ecosystem-world'
+const APP_CENTER_PANEL_ID = 'awbotdsh-intelligent-ecosystem-appcenter'
 
 interface Registered {
   name: string
@@ -69,11 +72,11 @@ describe('insight client entry', () => {
   it('keeps the app center out of the host sidebar: it is a section of the world shell', () => {
     const registrations: Registered[] = []
     apply(fakeCtx(registrations) as never)
-    const appCenter = ECOSYSTEM_PANEL_IDS.appCenter
+    const appCenter = APP_CENTER_PANEL_ID
     // 应用中心并入小世界左侧导航，不再占用宿主的侧栏入口或独立主面板。
     expect(registrations.some(item => item.name === 'sidebar.panellist' && item.id === appCenter)).toBe(false)
     expect(registrations.some(item => item.name === 'main' && item.key === appCenter)).toBe(false)
     // 宿主面板表里保留 world：世界仍是一个真正的 main / sidebar.panellist 入口。
-    expect(registrations.some(item => item.name === 'main' && item.key === ECOSYSTEM_PANEL_IDS.world)).toBe(true)
+    expect(registrations.some(item => item.name === 'main' && item.key === WORLD_PANEL_ID)).toBe(true)
   })
 })

@@ -31,7 +31,12 @@ describe('ComfyUI 配置单写', () => {
       settings.update(current => ({ ...current, launcher: { path: 'C:\\AI\\run.bat', kind: 'launcher' } })),
       settings.update(current => ({ ...current, customNodesDir: 'C:\\AI\\ComfyUI\\custom_nodes' })),
     ])
-    const document = JSON.parse(await readFile(file, 'utf8'))
+    const document = JSON.parse(await readFile(file, 'utf8')) as {
+      url: string
+      mcpEnabled: boolean
+      launcher: { path: string; kind: string }
+      customNodesDir: string
+    }
     expect(document).toEqual({
       url: 'http://127.0.0.1:8188',
       mcpEnabled: false,
@@ -51,7 +56,12 @@ describe('ComfyUI 配置单写', () => {
       runtime.settings.update(current => ({ ...current, customNodesDir: 'C:\\nodes' })),
       runtime.settings.update(current => ({ ...current, launcher: { path: 'C:\\AI\\main.py', kind: 'comfyui' } })),
     ])
-    const document = JSON.parse(await readFile(file, 'utf8'))
+    const document = JSON.parse(await readFile(file, 'utf8')) as {
+      url: string
+      mcpEnabled: boolean
+      launcher: { path: string; kind: string }
+      customNodesDir: string
+    }
     expect(document.mcpEnabled).toBe(false)
     expect(document.url).toBe('http://127.0.0.1:8188')
     expect(document.customNodesDir).toBe('C:\\nodes')

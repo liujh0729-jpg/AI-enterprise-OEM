@@ -15,7 +15,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GenerationService, mediaEngineOf, videoResolutionOf } from '../src/app/generation-service.ts'
 import { registerRoutes } from '../src/routes.ts'
-import { DramaService } from '../src/service.ts'
+import { CreationService } from '../src/service.ts'
 import { createProject, saveProject } from '../src/store.ts'
 import {
   defaultEpisodeStages,
@@ -37,7 +37,7 @@ const pipeline = vi.hoisted(() => ({
 
 vi.mock('../src/pipeline/media.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/pipeline/media.ts')>()
-  return { ...actual, ...pipeline } as typeof actual
+  return { ...actual, ...pipeline }
 })
 
 const backend = vi.hoisted(() => ({ probeMediaGateway: vi.fn(async () => ({ available: true, backend: 'aipdd', detail: '' })) }))
@@ -318,7 +318,7 @@ describe('HTTP 请求体：/media 带全分辨率与引擎直达管道', () => {
         return () => {}
       },
     } as never)
-    const service = Object.create(DramaService.prototype) as DramaService
+    const service = Object.create(CreationService.prototype) as CreationService
     service.startMedia = (id: string, kind: string, options?: Parameters<GenerationService['startMedia']>[2]) =>
       generation.startMedia(id, kind, options)
     registerRoutes(ctx, service)

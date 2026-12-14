@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { DramaService } from '../src/service.js'
+import { CreationService } from '../src/service.js'
 import { createProject, projectDir } from '../src/store.js'
 import type { DramaSettings } from '../src/types.js'
 
@@ -16,8 +16,8 @@ afterEach(async () => {
   await rm(workspaceDir, { recursive: true, force: true })
 })
 
-function service(): DramaService {
-  return Object.assign(Object.create(DramaService.prototype) as DramaService, {
+function service(): CreationService {
+  return Object.assign(Object.create(CreationService.prototype) as CreationService, {
     settings: { workspaceDir } as DramaSettings,
   })
 }

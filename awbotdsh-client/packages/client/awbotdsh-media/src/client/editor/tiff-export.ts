@@ -108,7 +108,7 @@ function le32(value: number): Uint8Array {
 
 function le16List(values: readonly number[]): Uint8Array {
   const bytes = new Uint8Array(values.length * 2)
-  values.forEach((value, index) => bytes.set(le16(value), index * 2))
+  values.forEach((value, index) =>{  bytes.set(le16(value), index * 2) })
   return bytes
 }
 

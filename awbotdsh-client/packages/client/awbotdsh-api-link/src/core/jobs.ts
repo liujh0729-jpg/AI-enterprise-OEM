@@ -5,12 +5,21 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 
+/** 后台作业服务在本处的使用面：起一个带进度回显与取消的后台作业。 */
+interface JobStarter {
+  start(spec: {
+    kind: string
+    label: string
+    run: (job: { updateProgress(line: string): void }) => { done: Promise<unknown>; cancel(reason?: string): void }
+  }): unknown
+}
+
 /** Run `spec.run` inside a job when the host provides one, otherwise inline. */
 export async function runAsJob<T>(
   ctx: Context,
   spec: { kind: string; label: string; run: (job: { signal: AbortSignal; progress: (line: string) => void }) => Promise<T> },
 ): Promise<T> {
-  const jobs = ctx.get('jobs')
+  const jobs = ctx.get('jobs') as JobStarter | undefined
   if (!jobs) return await spec.run({ signal: new AbortController().signal, progress: () => undefined })
   const controller = new AbortController()
   let resolveResult: (value: T) => void = () => undefined
@@ -23,7 +32,7 @@ export async function runAsJob<T>(
       run: (job: { updateProgress(line: string): void }) => {
         const done = (async () => {
           try {
-            const value = await spec.run({ signal: controller.signal, progress: line => { job.updateProgress(line) } })
+            const value = await spec.run({ signal: controller.signal, progress: (line) => { job.updateProgress(line) } })
             resolveResult(value)
             return { status: 'completed' as const }
           } catch (error) {

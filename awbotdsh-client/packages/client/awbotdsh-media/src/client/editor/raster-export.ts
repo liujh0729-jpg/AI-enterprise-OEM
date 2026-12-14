@@ -60,7 +60,7 @@ export type RasterProbe = (format: RasterFormat) => boolean
  * is the only reliable answer.
  */
 function dataUrlProbe(owner: Document | undefined): RasterProbe {
-  return format => {
+  return (format) => {
     if (!owner) return false
     const mime = rasterMime(format)
     try {
@@ -139,13 +139,13 @@ export interface RasterEncoder {
  */
 export const browserRasterEncoder: RasterEncoder = {
   encode(canvas, mime, quality) {
-    return new Promise<Blob | null>(resolve => {
+    return new Promise<Blob | null>((resolve) => {
       if (typeof canvas.toBlob !== 'function') {
         resolve(null)
         return
       }
       try {
-        canvas.toBlob(blob => resolve(blob), mime, quality)
+        canvas.toBlob((blob) =>{  resolve(blob) }, mime, quality)
       } catch {
         resolve(null)
       }

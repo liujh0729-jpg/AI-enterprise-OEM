@@ -27,7 +27,9 @@ export class PlatformAssetStore {
   constructor(private readonly account: AccountStore) {}
 
   /** Read one page of the platform digital-asset ledger. */
-  async list(query: { page: number; pageSize: number; type?: string; keyword?: string }): Promise<{ list: Array<Record<string, unknown>>; total: number }> {
+  async list(
+    query: { page: number; pageSize: number; type?: string; keyword?: string },
+  ): Promise<{ list: Array<Record<string, unknown>>; total: number }> {
     const search = new URLSearchParams({ page: String(query.page), pageSize: String(query.pageSize) })
     if (query.type) search.set('type', query.type)
     if (query.keyword) search.set('keyword', query.keyword)

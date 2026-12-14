@@ -214,7 +214,7 @@ export class CodeService {
     })
     const outcome = await Promise.race([
       handle.done,
-      new Promise<{ exitCode: number | null }>((resolve) => setTimeout(() => resolve({ exitCode: null }), 10 * 60_000)),
+      new Promise<{ exitCode: number | null }>(resolve => setTimeout(() =>{  resolve({ exitCode: null }) }, 10 * 60_000)),
     ])
     if (outcome.exitCode === null) handle.kill()
     if (outcome.exitCode !== 0) {
@@ -378,10 +378,14 @@ export class CodeService {
           `--screenshot=${quote(out)}`,
           quote(url),
         ].join(' ')
-        const handle = await this.executor.start({ command, cwd: run.cwd, onData: (chunk) => { lastOutput = (lastOutput + chunk).slice(-4000) } })
+        const handle = await this.executor.start({
+          command,
+          cwd: run.cwd,
+          onData: (chunk) => { lastOutput = (lastOutput + chunk).slice(-4000) },
+        })
         const outcome = await Promise.race([
           handle.done,
-          new Promise<{ exitCode: number | null }>((resolve) => setTimeout(() => resolve({ exitCode: null }), 60_000)),
+          new Promise<{ exitCode: number | null }>(resolve => setTimeout(() =>{  resolve({ exitCode: null }) }, 60_000)),
         ])
         if (outcome.exitCode === null) handle.kill()
         const exists = await stat(out).then(info => info.isFile() && info.size > 0).catch(() => false)
@@ -474,7 +478,10 @@ export class CodeService {
     return { ...result, project: updated }
   }
 
-  async wechatLook (projectId: number, page?: string): Promise<{ page: string; screenshot: string; errors: string[]; project: CodeProject }> {
+  async wechatLook (
+    projectId: number,
+    page?: string,
+  ): Promise<{ page: string; screenshot: string; errors: string[]; project: CodeProject }> {
     const project = this.store.getProject(projectId)
     if (!project.devtoolsPort) throw new Error('还没有在微信开发者工具里打开这个工程；先点「打开微信开发者工具」')
     const result = await lookWechatDevtools({
@@ -485,7 +492,10 @@ export class CodeService {
     return { ...result, project }
   }
 
-  async androidLook (projectId: number, serial?: string): Promise<{ serial: string; screenshot: string; ui: string[]; crash: string[] }> {
+  async androidLook (
+    projectId: number,
+    serial?: string,
+  ): Promise<{ serial: string; screenshot: string; ui: string[]; crash: string[] }> {
     if (!this.executor) throw new Error('当前客户端未挂载终端能力，无法读取安卓模拟器；请使用桌面客户端')
     const project = this.store.getProject(projectId)
     const { adb, emulator } = await this.androidTools()
@@ -499,7 +509,11 @@ export class CodeService {
     })
   }
 
-  async androidTap (projectId: number, x: number, y: number): Promise<{ serial: string; screenshot: string; ui: string[]; crash: string[] }> {
+  async androidTap (
+    projectId: number,
+    x: number,
+    y: number,
+  ): Promise<{ serial: string; screenshot: string; ui: string[]; crash: string[] }> {
     if (!this.executor) throw new Error('当前客户端未挂载终端能力，无法操作安卓模拟器；请使用桌面客户端')
     const project = this.store.getProject(projectId)
     const { adb, emulator } = await this.androidTools()
@@ -547,8 +561,22 @@ export class CodeService {
     if (!line) throw new Error(`模拟器界面上没有找到「${needle}」`)
     const point = /\((\d+),(\d+)\)/.exec(line)
     if (!point) throw new Error(`「${needle}」没有可点击的坐标`)
-    await androidTapDevice({ executor: this.executor, adb, serial: first.serial, cwd: project.path, x: Number(point[1]), y: Number(point[2]) })
-    return await androidLook({ executor: this.executor, adb, emulator, cwd: project.path, dataDir: join(pluginRoot(), 'code-artifacts'), serial: first.serial })
+    await androidTapDevice({
+      executor: this.executor,
+      adb,
+      serial: first.serial,
+      cwd: project.path,
+      x: Number(point[1]),
+      y: Number(point[2]),
+    })
+    return await androidLook({
+      executor: this.executor,
+      adb,
+      emulator,
+      cwd: project.path,
+      dataDir: join(pluginRoot(), 'code-artifacts'),
+      serial: first.serial,
+    })
   }
 
   async androidScroll (projectId: number, direction: 'up' | 'down'): Promise<{ serial: string; screenshot: string; ui: string[]; crash: string[] }> {
@@ -560,7 +588,10 @@ export class CodeService {
     return await androidLook({ executor: this.executor, adb, emulator, cwd: project.path, dataDir: join(pluginRoot(), 'code-artifacts'), serial })
   }
 
-  async androidOpen (projectId: number, apkPath?: string): Promise<{ serial: string; packageName: string; screenshot: string; ui: string[]; crash: string[] }> {
+  async androidOpen (
+    projectId: number,
+    apkPath?: string,
+  ): Promise<{ serial: string; packageName: string; screenshot: string; ui: string[]; crash: string[] }> {
     if (!this.executor) throw new Error('当前客户端未挂载终端能力，无法安装安卓 APK；请使用桌面客户端')
     const project = this.store.getProject(projectId)
     const { adb, emulator } = await this.androidTools()
@@ -732,8 +763,15 @@ const REDACTED = '[已隐藏凭据]'
 
 const PRIVATE_KEY_BLOCK = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g
 const JWT_VALUE = /\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g
-const AUTH_SCHEME = /\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{8,}/gi
-const SECRET_ASSIGNMENT = /\b(api[_-]?key|apikey|access[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|secret|password|passwd|pwd|token)\b(\s*[:=]\s*|"\s*:\s*)(["']?)[^\s"',;}]{6,}/gi
+const AUTH_SCHEME = /\b(Bearer|Basic|Token)\s+[a-z0-9._~+/=-]{8,}/gi
+const SECRET_KEY_NAMES = [
+  'api[_-]?key', 'apikey', 'access[_-]?key', 'access[_-]?token', 'refresh[_-]?token',
+  'auth[_-]?token', 'client[_-]?secret', 'secret', 'password', 'passwd', 'pwd', 'token',
+]
+const SECRET_ASSIGNMENT = new RegExp(
+  `\\b(${SECRET_KEY_NAMES.join('|')})\\b(\\s*[:=]\\s*|"\\s*:\\s*)(["']?)[^\\s"',;}]{6,}`,
+  'gi',
+)
 const SK_VALUE = /\bsk-[A-Za-z0-9_-]{16,}/g
 
 /**

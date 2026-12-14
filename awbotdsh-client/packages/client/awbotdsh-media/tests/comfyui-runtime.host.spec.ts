@@ -15,6 +15,27 @@ import { BRIDGE_PROTOCOL, ComfyRuntime, EXTERNAL_SESSION } from '../src/comfyui/
 const pane = { clientId: 'client-1111-aaaa-bbbb', sessionId: 'session-1111-aaaa-bbbb' }
 const second = { clientId: 'client-2222-cccc-dddd', sessionId: 'session-2222-cccc-dddd' }
 
+/** bootstrap 响应体；401 时不返回任何凭证字段，因此每个字段都可能缺失。 */
+interface BootstrapBody {
+  readonly token?: string
+  readonly bridgeToken?: string
+  readonly bridgeTicket?: string
+  readonly bridgeProtocol?: string
+  readonly bridgeVersion?: string
+  readonly bridgeBase?: string
+}
+
+/** 桥接失败响应体：只声明本 spec 断言到的字段。 */
+interface BridgeErrorBody {
+  readonly code?: string
+  readonly lease?: { readonly holder: string | null } | null
+}
+
+/** `Response.json()` 返回 `any`；断言前统一收窄到上面声明的线上形状。 */
+async function jsonAs<T>(res: Response): Promise<T> {
+  return await res.json() as T
+}
+
 let upstream: http.Server
 let upstreamPort = 0
 let upstreamRequests: { method: string; url: string }[] = []
@@ -38,30 +59,38 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await runtime.stop()
-  await new Promise<void>(ready => upstream.close(() => ready()))
+  await new Promise<void>(ready => upstream.close(() =>{  ready() }))
   await rm(directory, { recursive: true, force: true })
 })
 
 const grantFor = async (identity: { clientId: string; sessionId: string }): Promise<string> => {
   const res = await fetch(`${base}/__dsh_comfyui/bootstrap?clientId=${identity.clientId}&sessionId=${identity.sessionId}`)
   expect(res.status).toBe(200)
-  return (await res.json()).bridgeToken as string
+  const body = await jsonAs<BootstrapBody>(res)
+  return body.bridgeToken ?? ''
 }
 /** The one-time ticket the same handshake hands the command stream; a URL may carry only this. */
 const ticketFor = async (identity: { clientId: string; sessionId: string }): Promise<string> => {
   const res = await fetch(`${base}/__dsh_comfyui/bootstrap?clientId=${identity.clientId}&sessionId=${identity.sessionId}`)
   expect(res.status).toBe(200)
-  return (await res.json()).bridgeTicket as string
+  const body = await jsonAs<BootstrapBody>(res)
+  return body.bridgeTicket ?? ''
 }
 const postBridge = (path: string, body: unknown, token: string) => fetch(`${base}/__dsh_comfyui/${path}`, {
-  method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Dsh-Comfy-Token': token }, body: JSON.stringify(body)
+  method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Dsh-Comfy-Token': token }, body: JSON.stringify(body),
 })
+
+/** 命令流地址：query 一处拼好，`bridgeProtocol` 与一次性 ticket 一起声明。 */
+function commandsUrl(params: Record<string, string>): string {
+  const query = new URLSearchParams({ ...params, bridgeProtocol: String(BRIDGE_PROTOCOL) })
+  return `${base}/__dsh_comfyui/commands?${query.toString()}`
+}
 
 describe('ComfyUI 桥接凭证发放', () => {
   it('没有面板页身份的 bootstrap 得到 401，且不返回任何 token', async () => {
     const anonymous = await fetch(`${base}/__dsh_comfyui/bootstrap`)
     expect(anonymous.status).toBe(401)
-    const body = await anonymous.json()
+    const body = await jsonAs<BootstrapBody>(anonymous)
     expect(body.token).toBeUndefined()
     expect(body.bridgeToken).toBeUndefined()
     expect(JSON.stringify(body)).not.toContain(runtime.token)
@@ -74,23 +103,29 @@ describe('ComfyUI 桥接凭证发放', () => {
   it('凭证绑定面板页与会话，且不等于主 token', async () => {
     const res = await fetch(`${base}/__dsh_comfyui/bootstrap?clientId=${pane.clientId}&sessionId=${pane.sessionId}`)
     expect(res.status).toBe(200)
-    const body = await res.json()
+    const body = await jsonAs<BootstrapBody>(res)
     expect(body.bridgeToken).not.toBe(runtime.token)
     expect(JSON.stringify(body)).not.toContain(runtime.token)
-    expect(runtime.verifyBridgeGrant(body.bridgeToken)).toEqual({
-      clientId: pane.clientId, sessionId: pane.sessionId, origin: `http://127.0.0.1:${upstreamPort}`, expiresAt: expect.any(Number)
-    })
+    const grant = runtime.verifyBridgeGrant(body.bridgeToken ?? '')
+    expect(grant?.clientId).toBe(pane.clientId)
+    expect(grant?.sessionId).toBe(pane.sessionId)
+    expect(grant?.origin).toBe(`http://127.0.0.1:${upstreamPort}`)
+    expect(typeof grant?.expiresAt).toBe('number')
   })
 
   it('bootstrap 仍然保留 bridge 启动所需的版本与协议信息', async () => {
-    const body = await (await fetch(`${base}/__dsh_comfyui/bootstrap?clientId=${pane.clientId}&sessionId=${pane.sessionId}`)).json()
+    const body = await jsonAs<BootstrapBody>(await fetch(
+      `${base}/__dsh_comfyui/bootstrap?clientId=${pane.clientId}&sessionId=${pane.sessionId}`,
+    ))
     expect(body.bridgeProtocol).toBe(BRIDGE_PROTOCOL)
     expect(body.bridgeVersion).toBe(runtime.bridgeVersion)
     expect(body.bridgeBase).toBe(base)
   })
 
   it('bootstrap 只交出一次性 ticket，不把主 token 放进任何地址', async () => {
-    const body = await (await fetch(`${base}/__dsh_comfyui/bootstrap?clientId=${pane.clientId}&sessionId=${pane.sessionId}`)).json()
+    const body = await jsonAs<BootstrapBody>(await fetch(
+      `${base}/__dsh_comfyui/bootstrap?clientId=${pane.clientId}&sessionId=${pane.sessionId}`,
+    ))
     expect(typeof body.bridgeTicket).toBe('string')
     expect(body.bridgeTicket).not.toBe(runtime.token)
     expect(JSON.stringify(body)).not.toContain(runtime.token)
@@ -125,7 +160,8 @@ describe('ComfyUI 桥接通道的会话绑定', () => {
     const grant = await grantFor(pane)
     const foreign = await postBridge('state', { clientId: pane.clientId, sessionId: second.sessionId, bridgeProtocol: BRIDGE_PROTOCOL }, grant)
     expect(foreign.status).toBe(403)
-    expect((await foreign.json()).code).toBe('unauthorized')
+    const foreignBody = await jsonAs<BridgeErrorBody>(foreign)
+    expect(foreignBody.code).toBe('unauthorized')
     const bogus = await postBridge('state', { clientId: pane.clientId, sessionId: pane.sessionId, bridgeProtocol: BRIDGE_PROTOCOL }, 'not-a-grant')
     expect(bogus.status).toBe(403)
     const own = await postBridge('state', { clientId: pane.clientId, sessionId: pane.sessionId, bridgeProtocol: BRIDGE_PROTOCOL, ready: true }, grant)
@@ -134,38 +170,36 @@ describe('ComfyUI 桥接通道的会话绑定', () => {
 
   it('命令流要求凭证与流自身声明的是同一个面板页', async () => {
     const ticket = await ticketFor(pane)
-    const query = new URLSearchParams({ ticket, clientId: second.clientId, sessionId: second.sessionId, bridgeProtocol: String(BRIDGE_PROTOCOL) })
-    const mismatched = await fetch(`${base}/__dsh_comfyui/commands?${query}`)
+    const mismatched = await fetch(commandsUrl({ ticket, clientId: second.clientId, sessionId: second.sessionId }))
     expect(mismatched.status).toBe(403)
   })
 
   it('命令流不再接受 query 里的可复用凭证或主 token', async () => {
     const grant = await grantFor(pane)
-    const grantQuery = new URLSearchParams({ token: grant, clientId: pane.clientId, sessionId: pane.sessionId, bridgeProtocol: String(BRIDGE_PROTOCOL) })
-    expect((await fetch(`${base}/__dsh_comfyui/commands?${grantQuery}`)).status).toBe(403)
-    const masterQuery = new URLSearchParams({ token: runtime.token, clientId: pane.clientId, sessionId: pane.sessionId, bridgeProtocol: String(BRIDGE_PROTOCOL) })
-    expect((await fetch(`${base}/__dsh_comfyui/commands?${masterQuery}`)).status).toBe(403)
+    const identity = { clientId: pane.clientId, sessionId: pane.sessionId }
+    expect((await fetch(commandsUrl({ token: grant, ...identity }))).status).toBe(403)
+    expect((await fetch(commandsUrl({ token: runtime.token, ...identity }))).status).toBe(403)
     expect(runtime.token).not.toBe('')
   })
 
   it('一次性 ticket 只能用一次：复用或换会话都被拒绝', async () => {
     const ticket = await ticketFor(pane)
-    const own = new URLSearchParams({ ticket, clientId: pane.clientId, sessionId: pane.sessionId, bridgeProtocol: String(BRIDGE_PROTOCOL) })
-    const first = await fetch(`${base}/__dsh_comfyui/commands?${own}`, { signal: AbortSignal.timeout(5000) })
+    const own = commandsUrl({ ticket, clientId: pane.clientId, sessionId: pane.sessionId })
+    const first = await fetch(own, { signal: AbortSignal.timeout(5000) })
     expect(first.status).toBe(200)
     await first.body?.cancel()
-    const replay = await fetch(`${base}/__dsh_comfyui/commands?${own}`)
+    const replay = await fetch(own)
     expect(replay.status).toBe(403)
     // A fresh ticket minted for one pane does not open another pane's stream.
     const foreign = await ticketFor(pane)
-    const other = new URLSearchParams({ ticket: foreign, clientId: second.clientId, sessionId: second.sessionId, bridgeProtocol: String(BRIDGE_PROTOCOL) })
-    expect((await fetch(`${base}/__dsh_comfyui/commands?${other}`)).status).toBe(403)
+    const other = commandsUrl({ ticket: foreign, clientId: second.clientId, sessionId: second.sessionId })
+    expect((await fetch(other)).status).toBe(403)
   })
 
   it('过期 ticket 被拒绝', async () => {
     const expired = runtime.mintEventTicket(pane.sessionId, pane.clientId, -1)
-    const query = new URLSearchParams({ ticket: expired.ticket, clientId: pane.clientId, sessionId: pane.sessionId, bridgeProtocol: String(BRIDGE_PROTOCOL) })
-    expect((await fetch(`${base}/__dsh_comfyui/commands?${query}`)).status).toBe(403)
+    const query = commandsUrl({ ticket: expired.ticket, clientId: pane.clientId, sessionId: pane.sessionId })
+    expect((await fetch(query)).status).toBe(403)
   })
 })
 
@@ -174,7 +208,8 @@ describe('ComfyUI 反代的会话与租约授权', () => {
     upstreamRequests = []
     const read = await fetch(`${base}/object_info`)
     expect(read.status).toBe(401)
-    expect((await read.json()).code).toBe('unauthorized')
+    const readBodyForbidden = await jsonAs<BridgeErrorBody>(read)
+    expect(readBodyForbidden.code).toBe('unauthorized')
     const write = await fetch(`${base}/prompt`, { method: 'POST', body: '{}' })
     expect(write.status).toBe(401)
     expect(upstreamRequests).toHaveLength(0)
@@ -192,7 +227,8 @@ describe('ComfyUI 反代的会话与租约授权', () => {
     upstreamRequests = []
     const master = await fetch(`${base}/object_info?token=${encodeURIComponent(runtime.token)}`)
     expect(master.status).toBe(401)
-    expect((await master.json()).code).toBe('unauthorized')
+    const masterBody = await jsonAs<BridgeErrorBody>(master)
+    expect(masterBody.code).toBe('unauthorized')
     expect(upstreamRequests).toHaveLength(0)
 
     const ticket = runtime.mintEventTicket(pane.sessionId, pane.clientId).ticket
@@ -208,7 +244,8 @@ describe('ComfyUI 反代的会话与租约授权', () => {
     upstreamRequests = []
     const res = await fetch(`${base}/prompt`, { method: 'POST', body: '{}', headers: { 'X-Dsh-Comfy-Token': runtime.token } })
     expect(res.status).toBe(403)
-    expect((await res.json()).code).toBe('session_required')
+    const writeBody = await jsonAs<BridgeErrorBody>(res)
+    expect(writeBody.code).toBe('session_required')
     expect(upstreamRequests).toHaveLength(0)
   })
 
@@ -217,9 +254,9 @@ describe('ComfyUI 反代的会话与租约授权', () => {
     upstreamRequests = []
     const res = await fetch(`${base}/prompt`, { method: 'POST', body: '{}', headers: { 'X-Dsh-Comfy-Token': grant } })
     expect(res.status).toBe(403)
-    const body = await res.json()
+    const body = await jsonAs<BridgeErrorBody>(res)
     expect(body.code).toBe('lease_conflict')
-    expect(body.lease.holder).toBeNull()
+    expect(body.lease?.holder).toBeNull()
     expect(upstreamRequests).toHaveLength(0)
   })
 
@@ -227,9 +264,8 @@ describe('ComfyUI 反代的会话与租约授权', () => {
     const grant = await grantFor(pane)
     const ticket = await ticketFor(pane)
     const stream = new AbortController()
-    const commands = await fetch(`${base}/__dsh_comfyui/commands?` + new URLSearchParams({
-      ticket, clientId: pane.clientId, sessionId: pane.sessionId, bridgeProtocol: String(BRIDGE_PROTOCOL)
-    }), { signal: stream.signal })
+    const commands = await fetch(commandsUrl({ ticket, clientId: pane.clientId, sessionId: pane.sessionId }),
+      { signal: stream.signal })
     expect(commands.status).toBe(200)
     try {
       upstreamRequests = []
@@ -241,7 +277,8 @@ describe('ComfyUI 反代的会话与租约授权', () => {
       const foreignGrant = await grantFor(second)
       const conflict = await fetch(`${base}/queue`, { method: 'POST', body: '{}', headers: { 'X-Dsh-Comfy-Token': foreignGrant } })
       expect(conflict.status).toBe(403)
-      expect((await conflict.json()).code).toBe('lease_conflict')
+      const conflictBody = await jsonAs<BridgeErrorBody>(conflict)
+      expect(conflictBody.code).toBe('lease_conflict')
     } finally {
       stream.abort()
       runtime.releaseLease(pane.sessionId, true)
@@ -252,7 +289,7 @@ describe('ComfyUI 反代的会话与租约授权', () => {
     const status = await new Promise<number>((ready, fail) => {
       const request = http.request({ host: '127.0.0.1', port: Number(new URL(base).port),
         path: '/ws', headers: { Connection: 'Upgrade', Upgrade: 'websocket' } })
-      request.on('response', response => { response.resume(); ready(response.statusCode ?? 0) })
+      request.on('response', (response) => { response.resume(); ready(response.statusCode ?? 0) })
       request.on('upgrade', (response, socket) => { socket.destroy(); ready(response.statusCode ?? 0) })
       request.on('error', fail)
       request.end()

@@ -3,6 +3,7 @@ import {
   firstSender, flattenUids, MAIL_PORTS, plainBody, probeIncoming, probeOutgoing, receiveImap, receivePop3, sendViaSmtp,
   type ImapClientLike, type ImapFetchLike, type ParsedMessage, type PopLines, type SmtpTransportLike,
 } from '../../src/mail/mail-net.ts'
+import { fetchStream } from './fetch-stream.ts'
 import { type MailAccount } from '../../src/mail/mail-state.ts'
 
 const account = (patch: Partial<MailAccount> = {}): MailAccount => ({
@@ -21,6 +22,13 @@ const account = (patch: Partial<MailAccount> = {}): MailAccount => ({
   hasOutgoingSecret: true,
   lastErrorCode: null,
   lastErrorText: null,
+  signature: '',
+  lastSyncAt: null,
+  unreadCount: 0,
+  autoSend: false,
+  autoSendDailyLimit: 0,
+  autoSentDay: '',
+  autoSentCount: 0,
   createdAt: '2026-12-01T00:00:00.000Z',
   ...patch,
 })
@@ -47,7 +55,7 @@ function imapClient(rows: ImapFetchLike[], found: Array<number[] | number> = [[1
     connect: vi.fn(async () => ({})),
     mailboxOpen: vi.fn(async () => ({})),
     search: searchSpy,
-    fetch: sequence => rows.filter(row => String(row.uid) === sequence),
+    fetch: sequence => fetchStream(rows.filter(row => String(row.uid) === sequence)),
     messageFlags: messageFlagsSpy,
     logout: vi.fn(async () => undefined),
   }
@@ -256,7 +264,7 @@ describe('connection probes', () => {
         return {}
       }),
       search: vi.fn(async () => []),
-      fetch: () => [],
+      fetch: () => fetchStream([]),
       messageFlags: vi.fn(async () => undefined),
       logout,
     }

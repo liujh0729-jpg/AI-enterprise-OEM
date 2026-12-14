@@ -19,14 +19,14 @@ export const zh = {
   'directoryRow.failed': '保存失败，请重试',
 } satisfies Record<string, string>
 
-/**
- * 文案键集合。
- * @deprecated 旧名，新代码使用 CreationKey；仅为兼容既有调用方保留。
- */
-export type DramaKey = keyof typeof zh
+/** 文案键集合：本包内部与调用方都应使用这个名字。 */
+export type CreationKey = keyof typeof zh
 
-/** 内部主名：DramaKey 的文案键别名；新代码优先使用本名。 */
-export type CreationKey = DramaKey
+/**
+ * 旧名，新代码使用 {@link CreationKey}。
+ * @deprecated 仅为兼容既有调用方保留。
+ */
+export type DramaKey = CreationKey
 
 export const en = {
   ...toolboxEn,
@@ -43,7 +43,7 @@ export const en = {
   'directoryRow.browse': 'Choose directory',
   'directoryRow.saved': 'Saved',
   'directoryRow.failed': 'Save failed, please retry',
-} satisfies Record<DramaKey, string>
+} satisfies Record<CreationKey, string>
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {

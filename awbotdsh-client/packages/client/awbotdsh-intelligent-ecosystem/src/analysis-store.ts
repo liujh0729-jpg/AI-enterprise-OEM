@@ -41,7 +41,7 @@ function normalize(raw: unknown): AnalysisDatabase {
   if (!raw || typeof raw !== 'object') return base
   const input = raw as Partial<AnalysisDatabase>
   const rows = Array.isArray(input.rows) ? input.rows : []
-  const nextId = Math.max(Number(input.nextId) || 1, rows.reduce((max, row) => Math.max(max, Number(row?.id) || 0), 0) + 1)
+  const nextId = Math.max(Number(input.nextId) || 1, rows.reduce((max, row) => Math.max(max, row.id || 0), 0) + 1)
   return { version: 1, nextId, rows }
 }
 
@@ -71,11 +71,11 @@ export class AnalysisStore {
   }
 
   list(kind: AnalysisRecord['kind']): AnalysisRecord[] {
-    return this.ensure().rows.filter((row) => row.kind === kind).sort((a, b) => b.id - a.id)
+    return this.ensure().rows.filter(row => row.kind === kind).sort((a, b) => b.id - a.id)
   }
 
   get(id: number): AnalysisRecord {
-    const row = this.ensure().rows.find((item) => item.id === id)
+    const row = this.ensure().rows.find(item => item.id === id)
     if (!row) throw new Error(`分析记录 #${id} 不存在`)
     return structuredClone(row)
   }
@@ -92,7 +92,7 @@ export class AnalysisStore {
 
   async update(id: number, patch: Partial<Pick<AnalysisRecord, 'status' | 'result' | 'model' | 'error'>>): Promise<AnalysisRecord> {
     return this.mutate((db) => {
-      const row = db.rows.find((item) => item.id === id)
+      const row = db.rows.find(item => item.id === id)
       if (!row) throw new Error(`分析记录 #${id} 不存在`)
       Object.assign(row, patch, { updatedAt: new Date().toISOString() })
       return structuredClone(row)
@@ -101,7 +101,7 @@ export class AnalysisStore {
 
   async remove(id: number): Promise<{ id: number; deleted: true }> {
     return this.mutate((db) => {
-      const index = db.rows.findIndex((item) => item.id === id)
+      const index = db.rows.findIndex(item => item.id === id)
       if (index < 0) throw new Error(`分析记录 #${id} 不存在`)
       db.rows.splice(index, 1)
       return { id, deleted: true as const }

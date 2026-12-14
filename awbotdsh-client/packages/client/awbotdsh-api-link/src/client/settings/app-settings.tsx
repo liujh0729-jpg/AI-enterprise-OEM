@@ -106,7 +106,7 @@ export function AppSettings({ t, renderSlot, useAppCards, close }: AppSettingsPr
   const card = (row: AppCardRow): ReactNode => h('button', {
     type: 'button',
     className: `${css.card} ${selected === row.id ? css.cardActive : ''}`,
-    onClick: () =>{  setSelected(row.id) },
+    onClick: () => { setSelected(row.id) },
   },
   h('span', { className: css.cardCopy },
     h('strong', { className: css.cardTitle }, row.label),
@@ -125,7 +125,7 @@ export function AppSettings({ t, renderSlot, useAppCards, close }: AppSettingsPr
       h('div', { className: css.grid }, ...application.map(row => h('span', { key: row.id, className: css.cardCell }, card(row))))),
     active === undefined && general.length === 0 && application.length === 0 && h('div', { className: css.empty }, t('app.empty')),
     active !== undefined && h('section', { className: css.detail },
-      h('button', { type: 'button', className: css.back, onClick: () =>{  setSelected(undefined) } }, '← ' + t('app.back')),
+      h('button', { type: 'button', className: css.back, onClick: () => { setSelected(undefined) } }, '← ' + t('app.back')),
       h('div', { className: css.detailBody },
         activeInGeneral
           ? renderSlot('settings.app.general', { close }, { only: active.id })

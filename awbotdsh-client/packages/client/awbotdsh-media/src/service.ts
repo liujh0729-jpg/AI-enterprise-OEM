@@ -39,12 +39,10 @@ export { RATIOS } from './app/deps.js'
  *
  * 只负责装配共享依赖（Context/jobs/settings/llm/toolbox）与各应用服务，
  * 并把既有的 public 方法原样转发出去；领域逻辑在 `src/app/*-service.ts`。
- * 单测用 `Object.create(DramaService.prototype)` 造桩：转发方法按需装配，
+ * 单测用 `Object.create(CreationService.prototype)` 造桩：转发方法按需装配，
  * 桩上直接赋值的 `settings`/`jobs` 照旧生效。
- *
- * @deprecated 旧名，新代码使用 CreationService；仅为兼容既有注入与单测保留。
  */
-export class DramaService {
+export class CreationService {
   private settings: DramaSettings
   private readonly llm: LlmRunner
   private readonly toolbox: DramaToolbox
@@ -72,12 +70,12 @@ export class DramaService {
     this.toolbox = new DramaToolbox(ctx, () => this.workspaceDir, () => this.settings, this.llm, toolTasks)
   }
 
-  static async create(ctx: Context): Promise<DramaService> {
+  static async create(ctx: Context): Promise<CreationService> {
     const settings = await loadSettings()
     const jobs = ctx.get('jobs') as JobStarter | undefined
     const toolTasks = new ToolTaskManager(join(pluginRoot(), 'tool-tasks.json'), jobs ?? null, ctx.logger)
     await toolTasks.init()
-    return new DramaService(ctx, jobs ?? null, toolTasks, settings)
+    return new CreationService(ctx, jobs ?? null, toolTasks, settings)
   }
 
   private get workspaceDir(): string {
@@ -108,7 +106,7 @@ export class DramaService {
       llm: this.llm,
       toolbox: this.toolbox,
       currentSettings: () => this.settings,
-      replaceSettings: next => { this.settings = next },
+      replaceSettings: (next) => { this.settings = next },
       host: this,
     }
     return this.depsCache
@@ -463,7 +461,7 @@ export class DramaService {
    */
   status(projectId?: string, jobId?: string): Record<string, unknown> {
     // 单测桩用 Object.create 造宿主，`jobs` 可能未赋值，仍按「未加载」处理。
-    const jobs: JobStarter | null | undefined = this.jobs
+    const jobs = this.jobs as JobStarter | null | undefined
     if (jobs === null || jobs === undefined) return jobId ? { job: null } : { jobs: [] }
     if (jobId) return { job: this.jobProjects.view(jobs.get(jobId as Parameters<typeof jobs.get>[0])) }
     const rows = jobs.list()
@@ -549,8 +547,8 @@ export class DramaService {
   }
 }
 
-/** 内部主名：DramaService 的创作服务别名；新代码优先使用本名。 */
-export { DramaService as CreationService }
+/** 旧名别名：新代码使用 {@link CreationService}；仅保留给既有注入与单测。 */
+export { CreationService as DramaService }
 
 /** 内部主名：DramaState 的系统状态读模型别名；新代码优先使用本名。 */
 export type CreationState = DramaState

@@ -48,7 +48,7 @@ describe('Job 迁移表', () => {
   it.each(LEGAL)('合法迁移 %s -> %s', (from, to) => {
     expect(canTransition(from, to)).toBe(true)
     expect(JOB_TRANSITIONS[from]).toContain(to)
-    expect(() => assertTransition(from, to)).not.toThrow()
+    expect(() =>{  assertTransition(from, to) }).not.toThrow()
   })
 
   it.each(ILLEGAL)('非法迁移 %s -> %s 显式报错', (from, to) => {

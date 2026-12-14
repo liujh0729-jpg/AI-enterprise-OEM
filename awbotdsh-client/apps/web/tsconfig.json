@@ -25,6 +25,7 @@
   "exclude": [
     "tests/awbotdsh-drama.e2e.ts",
     "tests/awbotdsh-api-link.e2e.ts",
+    "tests/awbotdsh-api-link-tasks.e2e.ts",
     "tests/awbotdsh-browser-settings.e2e.ts",
     "tests/awbotdsh-secret-realm.e2e.ts",
     "tests/awbotdsh-media-components.e2e.ts",

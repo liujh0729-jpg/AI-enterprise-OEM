@@ -47,7 +47,7 @@ function readBody(request: IncomingMessage): Promise<string> {
     let text = ''
     request.setEncoding('utf8')
     request.on('data', (chunk: string) => { text += chunk })
-    request.on('end', () =>{  resolve(text) })
+    request.on('end', () => { resolve(text) })
   })
 }
 
@@ -136,7 +136,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   delete process.env.AIPDD_BASE_URL
-  await new Promise<void>(resolve => server.close(() =>{  resolve() }))
+  await new Promise<void>(resolve => server.close(() => { resolve() }))
 })
 
 beforeEach(async () => {

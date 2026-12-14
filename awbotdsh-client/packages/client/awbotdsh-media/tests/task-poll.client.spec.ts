@@ -90,7 +90,7 @@ describe('pollTask', () => {
     let received: AbortSignal | undefined
     const fetchSnapshot = vi.fn((signal: AbortSignal) => new Promise<never>((_, reject) => {
       received = signal
-      signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+      signal.addEventListener('abort', () =>{  reject(new DOMException('Aborted', 'AbortError')) })
     }))
     const stop = pollTask({ fetch: fetchSnapshot, onData, onError })
     await vi.advanceTimersByTimeAsync(0)
@@ -194,6 +194,7 @@ describe('subscribeJobEvents', () => {
 
   it('EventSource 构造抛错时同样降级轮询', async () => {
     vi.useFakeTimers()
+    // oxlint-disable-next-line typescript/no-extraneous-class -- 桩类只需构造即抛错，没有其它成员
     vi.stubGlobal('EventSource', class {
       constructor() { throw new Error('blocked') }
     })

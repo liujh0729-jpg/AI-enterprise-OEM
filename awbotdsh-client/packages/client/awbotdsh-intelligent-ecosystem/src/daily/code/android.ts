@@ -11,7 +11,12 @@ function quote (value: string): string {
   return shellQuote(value)
 }
 
-async function run (executor: CodeExecutor, command: string, cwd: string, timeoutMs = 120_000): Promise<{ exitCode: number | null; output: string }> {
+async function run (
+  executor: CodeExecutor,
+  command: string,
+  cwd: string,
+  timeoutMs = 120_000,
+): Promise<{ exitCode: number | null; output: string }> {
   let output = ''
   const handle = await executor.start({
     command,
@@ -20,7 +25,7 @@ async function run (executor: CodeExecutor, command: string, cwd: string, timeou
   })
   const outcome = await Promise.race([
     handle.done,
-    new Promise<{ exitCode: number | null }>((resolve) => setTimeout(() => resolve({ exitCode: null }), timeoutMs)),
+    new Promise<{ exitCode: number | null }>(resolve => setTimeout(() =>{  resolve({ exitCode: null }) }, timeoutMs)),
   ])
   if (outcome.exitCode === null) handle.kill()
   return { exitCode: outcome.exitCode, output }

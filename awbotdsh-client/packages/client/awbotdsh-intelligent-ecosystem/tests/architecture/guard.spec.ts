@@ -23,11 +23,11 @@ interface GuardReport {
   scanned: number
   violations: GuardIssue[]
   exceptions: GuardIssue[]
-  cleared: Array<{ rule: string, target: string }>
-  summary: { violations: number, exceptions: number, cleared: number }
+  cleared: Array<{ rule: string; target: string }>
+  summary: { violations: number; exceptions: number; cleared: number }
 }
 
-function runGuard (root: string, args: string[] = [], script = GUARD): { status: number, report: GuardReport } {
+function runGuard (root: string, args: string[] = [], script = GUARD): { status: number; report: GuardReport } {
   const result = spawnSync(process.execPath, [script, ...args], { cwd: root, encoding: 'utf8' })
   const stdout = result.stdout ?? ''
   if (stdout === '') throw new Error(`架构守卫没有输出：${result.stderr ?? ''}`)
@@ -57,22 +57,22 @@ const FIXTURE: Record<string, string> = {
     "import type { A } from './world/x.ts'",
     "export type { B } from './world/x.ts'",
     "import { real } from './world/x.ts'",
-    ''
+    '',
   ].join('\n'),
   'src/daily/a.ts': [
     "import { strOf } from '../knowledge/narrow.ts'",
     'export const a = strOf',
-    ''
+    '',
   ].join('\n'),
   'src/scorecard/b.ts': [
     "import { x } from '../world/x.ts'",
     'export const b = x',
-    ''
+    '',
   ].join('\n'),
   'src/scorecard/c.ts': [
     "import { x } from '../world/public.ts'",
     'export const c = x',
-    ''
+    '',
   ].join('\n'),
   'src/world/public.ts': "export { x } from './x.ts'\n",
   'src/world/x.ts': [
@@ -89,18 +89,18 @@ const FIXTURE: Record<string, string> = {
     "export const dataRoot = join(home, 'awbotdsh-insight')",
     'export const worldPath = `awbotdsh-insight/world.sqlite`',
     'export const segment = `${home}/awbotdsh-marketing`',
-    ''
+    '',
   ].join('\n'),
   'src/knowledge/narrow.ts': 'export const strOf = 1\n',
   'src/settings.ts': "export const LEGACY = 'awbotdsh-insight'\n",
-  'src/index.ts': ["import { a } from './daily/a.ts'", 'export const root = a', ''].join('\n')
+  'src/index.ts': ["import { a } from './daily/a.ts'", 'export const root = a', ''].join('\n'),
 }
 
 describe('plugin architecture guard', () => {
   it('src/api.ts 的模块依赖全部是类型 import', () => {
     const source = readFileSync(join(PACKAGE_ROOT, 'src/api.ts'), 'utf8')
     // 只看真正带模块说明符的语句：`export const` 与接口方法名 `import(...)` 不算依赖。
-    const moduleLines = source.split(/\r?\n/).filter((line) => /\bfrom\s*['"]/.test(line))
+    const moduleLines = source.split(/\r?\n/).filter(line => /\bfrom\s*['"]/.test(line))
     expect(moduleLines.length).toBeGreaterThan(0)
     for (const line of moduleLines) expect(line.trim()).toMatch(/^(import|export)\s+type\b/)
     expect(source).not.toMatch(/\brequire\s*\(\s*['"]/)
@@ -127,33 +127,33 @@ describe('plugin architecture guard', () => {
     withFixture(FIXTURE, (root, script) => {
       const { status, report } = runGuard(root, ['--json'], script)
       expect(status).toBe(1)
-      const rules = new Set(report.violations.map((item) => item.rule))
+      const rules = new Set(report.violations.map(item => item.rule))
       expect(rules).toEqual(new Set(['api-purity', 'knowledge-internal', 'cross-domain', 'legacy-data-root']))
 
       // 注释、纯常量（平台标识/技能名）、面板 id 长字面量、`:命名空间` 与设置文件都不算数据根；
       // 只有带路径语义的用法才报。
       const legacy = report.violations
-        .filter((item) => item.rule === 'legacy-data-root')
+        .filter(item => item.rule === 'legacy-data-root')
         .sort((left, right) => left.line - right.line)
-      expect(legacy.map((item) => item.file)).toEqual([
+      expect(legacy.map(item => item.file)).toEqual([
         'src/world/x.ts',
         'src/world/x.ts',
         'src/world/x.ts',
-        'src/world/x.ts'
+        'src/world/x.ts',
       ])
-      expect(legacy.map((item) => item.line)).toEqual([8, 9, 10, 11])
-      expect(legacy.map((item) => item.specifier)).toEqual([
+      expect(legacy.map(item => item.line)).toEqual([8, 9, 10, 11])
+      expect(legacy.map(item => item.specifier)).toEqual([
         'awbotdsh-intelligent-work',
         'awbotdsh-insight',
         'awbotdsh-insight',
-        'awbotdsh-marketing'
+        'awbotdsh-marketing',
       ])
 
       // 根级装配文件与 shared 层不被当成域，因此不产生域间违规；
       // 经 `src/<域>/public.ts` 的跨域引用是显式公共面，也不算深层 import。
       const crossFiles = report.violations
-        .filter((item) => item.rule === 'cross-domain')
-        .map((item) => item.file)
+        .filter(item => item.rule === 'cross-domain')
+        .map(item => item.file)
         .sort()
       expect(crossFiles).toEqual(['src/daily/a.ts', 'src/scorecard/b.ts'])
     })

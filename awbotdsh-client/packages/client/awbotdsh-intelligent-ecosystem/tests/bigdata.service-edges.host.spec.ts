@@ -45,7 +45,7 @@ beforeAll(async () => {
     if (url.pathname === '/p2p/peer/register') {  send(200, { status: 'ok', data: { peer_id: 'p2p_self', peer_key: 'k', token: token(), expires_at: 9_999_999_999 } }); return }
     if (url.pathname === '/p2p/peer/heartbeat') {
       req.resume()
-      req.on('end', () =>{  send(200, { status: 'ok', data: { registry_version: 1, watermarks: {}, revocations: [], revocation_seq: 0, assign: [], revoked: false } }) })
+      req.on('end', () => { send(200, { status: 'ok', data: { registry_version: 1, watermarks: {}, revocations: [], revocation_seq: 0, assign: [], revoked: false } }) })
       return
     }
     if (url.pathname === '/p2p/overlay') {
@@ -61,7 +61,7 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  await new Promise<void>((resolve) => { origin.close(() =>{  resolve() }) })
+  await new Promise<void>((resolve) => { origin.close(() => { resolve() }) })
 })
 
 beforeEach(async () => {

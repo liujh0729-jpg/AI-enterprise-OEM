@@ -36,8 +36,14 @@ function tempFile(name: string, size: number): string {
   return file
 }
 
+/** fetch 的第一个实参可能是字符串、URL 或 Request；这里统一取出请求地址。 */
+function requestUrl(url: string | URL | Request): string {
+  if (typeof url === 'string') return url
+  return url instanceof URL ? url.href : url.url
+}
+
 function stubFetch(handler: (url: string, init: RequestInit) => Response): ReturnType<typeof vi.fn> {
-  const mock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => handler(String(url), init ?? {}))
+  const mock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => handler(requestUrl(url), init ?? {}))
   vi.stubGlobal('fetch', mock)
   return mock
 }
@@ -90,7 +96,10 @@ describe('S3 兼容客户端', () => {
     expect(result.size).toBe(1024)
     const init = mock.mock.calls[0]?.[1] as RequestInit
     const headers = init.headers as Record<string, string>
-    expect(headers.authorization).toMatch(/^AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE\/\d{8}\/cn-hangzhou\/s3\/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=[0-9a-f]{64}$/)
+    expect(headers.authorization).toMatch(new RegExp(
+      '^AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/\\d{8}/cn-hangzhou/s3/aws4_request, '
+      + 'SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=[0-9a-f]{64}$',
+    ))
     expect(headers['x-amz-content-sha256']).toBe(createHash('sha256').update(Buffer.alloc(1024, 7)).digest('hex'))
   })
 

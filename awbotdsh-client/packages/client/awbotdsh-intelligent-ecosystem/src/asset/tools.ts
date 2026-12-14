@@ -4,7 +4,7 @@ import { isAssetImportKind, normalizeImportRows, ruleMapping } from './import-pa
 import { priceSeriesMetrics, technicalIndicators, concentration } from './math.ts'
 
 function json(value: unknown): string {
-  return JSON.stringify(value).replace(/[<>&]/g, (character) => ({ '<': '\\u003c', '>': '\\u003e', '&': '\\u0026' })[character] ?? character)
+  return JSON.stringify(value).replace(/[<>&]/g, character => ({ '<': '\\u003c', '>': '\\u003e', '&': '\\u0026' })[character] ?? character)
 }
 
 function jsonValue(value: unknown): JsonValue {
@@ -18,7 +18,7 @@ function recordOf(value: unknown): Record<string, unknown> {
 }
 
 function numbersOf(value: unknown): number[] {
-  return Array.isArray(value) ? value.map(Number).filter((item) => Number.isFinite(item)) : []
+  return Array.isArray(value) ? value.map(Number).filter(item => Number.isFinite(item)) : []
 }
 
 /**
@@ -72,11 +72,12 @@ export function assetTools(): ToolDefinition[] {
       },
       output,
       execute: (args: Record<string, unknown>) => {
-        const kind = String(args.kind ?? '')
+        const kind = typeof args.kind === 'string' ? args.kind : ''
         if (!isAssetImportKind(kind)) return Promise.resolve(jsonValue({ ok: false, error: 'kind 只接受 quotes / valuations / news / credit-loans' }))
         const columns = Array.isArray(args.columns) ? args.columns.map(String) : []
         const rows = Array.isArray(args.rows) ? args.rows.map(recordOf) : []
-        const mapping = Object.keys(recordOf(args.mapping)).length ? recordOf(args.mapping) as Record<string, string> : ruleMapping(kind, columns)
+        const providedMapping = recordOf(args.mapping)
+        const mapping = Object.keys(providedMapping).length ? providedMapping as Record<string, string> : ruleMapping(kind, columns)
         return Promise.resolve(jsonValue(normalizeImportRows(kind, columns, rows, mapping)))
       },
     }),

@@ -72,7 +72,9 @@ export function parsePe(data: Uint8Array): BinaryFacts {
   const magic = view.getUint16(optional, true)
   const pe32Plus = magic === 0x20B
   facts.machine = '0x' + machine.toString(16)
-  facts.imageBase = pe32Plus ? view.getUint32(optional + 24, true) + view.getUint32(optional + 28, true) * 0x100000000 : view.getUint32(optional + 28, true)
+  facts.imageBase = pe32Plus
+    ? view.getUint32(optional + 24, true) + view.getUint32(optional + 28, true) * 0x100000000
+    : view.getUint32(optional + 28, true)
   facts.entryRva = view.getUint32(optional + 16, true)
   const dataDir = optional + (pe32Plus ? 112 : 96)
   const importRva = view.getUint32(dataDir + 8, true)
@@ -94,12 +96,20 @@ export function parsePe(data: Uint8Array): BinaryFacts {
   }
   facts.sections = sections.map(({ rawSize: _raw, ...rest }) => rest)
   const rvaToOffset = (rva: number): number => {
-    for (const section of sections) if (rva >= section.rva && rva < section.rva + Math.max(section.rawSize, section.size)) return section.offset + (rva - section.rva)
+    for (const section of sections) {
+      if (rva >= section.rva && rva < section.rva + Math.max(section.rawSize, section.size)) {
+        return section.offset + (rva - section.rva)
+      }
+    }
     return -1
   }
   if (importRva && importSize) {
     const imports: Array<{ dll: string; symbols: string[] }> = []
-    for (let descriptor = rvaToOffset(importRva); descriptor > 0 && descriptor + 20 <= data.length && imports.length < 64; descriptor += 20) {
+    for (
+      let descriptor = rvaToOffset(importRva);
+      descriptor > 0 && descriptor + 20 <= data.length && imports.length < 64;
+      descriptor += 20
+    ) {
       const nameRva = view.getUint32(descriptor + 12, true)
       if (!nameRva) break
       const thunkRva = view.getUint32(descriptor, true)
@@ -180,7 +190,7 @@ export function extractStrings(data: Uint8Array, limit = 100): Array<{ offset: n
     for (const match of text.matchAll(pattern)) {
       const raw = match[0]
       rows.push({
-        offset: match.index ?? 0,
+        offset: match.index,
         encoding,
         text: (encoding === 'utf16le' ? Buffer.from(raw, 'latin1').toString('utf16le') : raw).slice(0, 500),
       })

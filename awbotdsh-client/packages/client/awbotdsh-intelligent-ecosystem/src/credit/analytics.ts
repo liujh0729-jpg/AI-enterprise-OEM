@@ -127,34 +127,34 @@ export function creditProfile(loans: readonly LoanRecord[]) {
   const sumBy = (predicate: (loan: LoanRecord) => boolean): number =>
     loans.reduce((sum, loan) => sum + (predicate(loan) ? (nonNegative(loan.balance) ?? 0) : 0), 0)
   const nonPerformingBalance = sumBy(isNonPerforming)
-  const overdueBalance = sumBy((loan) => (numberValue(loan.dpd) ?? 0) > 0)
+  const overdueBalance = sumBy(loan => (numberValue(loan.dpd) ?? 0) > 0)
   const specialMentionBalance = sumBy(isSpecialMention)
-  const stage2Balance = sumBy((loan) => textValue(loan.stage) === '2')
-  const stage3Balance = sumBy((loan) => textValue(loan.stage) === '3')
-  const securedBalance = sumBy((loan) => (nonNegative(loan.collateralValue) ?? 0) > 0)
+  const stage2Balance = sumBy(loan => textValue(loan.stage) === '2')
+  const stage3Balance = sumBy(loan => textValue(loan.stage) === '3')
+  const securedBalance = sumBy(loan => (nonNegative(loan.collateralValue) ?? 0) > 0)
   const collateralValue = loans.reduce((sum, loan) => sum + (nonNegative(loan.collateralValue) ?? 0), 0)
   const allowance = loans.reduce((sum, loan) => sum + (nonNegative(loan.allowance) ?? 0), 0)
-  const restructuredBalance = sumBy((loan) => booleanValue(loan.restructured))
-  const forbearanceBalance = sumBy((loan) => booleanValue(loan.forbearance))
-  const hasCollateral = loans.some((loan) => nonNegative(loan.collateralValue) !== undefined)
-  const hasAllowance = loans.some((loan) => nonNegative(loan.allowance) !== undefined)
-  const currencies = [...new Set(loans.map((loan) => textValue(loan.currency)).filter((item): item is string => Boolean(item)))]
+  const restructuredBalance = sumBy(loan => booleanValue(loan.restructured))
+  const forbearanceBalance = sumBy(loan => booleanValue(loan.forbearance))
+  const hasCollateral = loans.some(loan => nonNegative(loan.collateralValue) !== undefined)
+  const hasAllowance = loans.some(loan => nonNegative(loan.allowance) !== undefined)
+  const currencies = [...new Set(loans.map(loan => textValue(loan.currency)).filter((item): item is string => Boolean(item)))]
   const warnings: string[] = []
   if (currencies.length > 1) warnings.push('贷款包含多种币种，汇总金额不可直接横向比较')
-  if (loans.some((loan) => nonNegative(loan.balance) === undefined)) warnings.push('部分贷款缺少有效余额')
-  if (loans.some((loan) => numberValue(loan.dpd) === undefined)) warnings.push('部分贷款缺少 DPD')
-  if (loans.some((loan) => textValue(loan.stage) === undefined && textValue(loan.classification) === undefined)) {
+  if (loans.some(loan => nonNegative(loan.balance) === undefined)) warnings.push('部分贷款缺少有效余额')
+  if (loans.some(loan => numberValue(loan.dpd) === undefined)) warnings.push('部分贷款缺少 DPD')
+  if (loans.some(loan => textValue(loan.stage) === undefined && textValue(loan.classification) === undefined)) {
     warnings.push('部分贷款缺少 Stage 或五级分类')
   }
 
-  const weightedAverageRate = weightedAverage(loans, (loan) => numberValue(loan.interestRate))
+  const weightedAverageRate = weightedAverage(loans, loan => numberValue(loan.interestRate))
   return {
     loanCount: loans.length,
     totalBalance,
     averageBalance: loans.length > 0 ? totalBalance / loans.length : 0,
     weightedAverageRate,
     weightedAverageInterestRate: weightedAverageRate,
-    weightedAverageRemainingDays: weightedAverage(loans, (loan) => numberValue(loan.remainingDays)),
+    weightedAverageRemainingDays: weightedAverage(loans, loan => numberValue(loan.remainingDays)),
     nonPerformingBalance,
     nonPerformingRate: ratio(nonPerformingBalance, totalBalance),
     overdueBalance,
@@ -195,7 +195,7 @@ export function dpdBuckets(loans: readonly LoanRecord[]) {
   ]
   const totalBalance = loans.reduce((sum, loan) => sum + (nonNegative(loan.balance) ?? 0), 0)
   return definitions.map((definition) => {
-    const selected = loans.filter((loan) => dpdBucket(numberValue(loan.dpd)) === definition.bucket)
+    const selected = loans.filter(loan => dpdBucket(numberValue(loan.dpd)) === definition.bucket)
     const balance = selected.reduce((sum, loan) => sum + (nonNegative(loan.balance) ?? 0), 0)
     return { ...definition, count: selected.length, balance, share: ratio(balance, totalBalance) }
   })
@@ -211,15 +211,17 @@ function distributionOf(loans: readonly LoanRecord[], keyOf: (loan: LoanRecord) 
     current.balance += nonNegative(loan.balance) ?? 0
     groups.set(key, current)
   }
-  return [...groups.entries()].map(([key, value]) => ({ key, count: value.count, balance: value.balance, share: ratio(value.balance, totalBalance) }))
+  return [...groups.entries()].map(([key, value]) => (
+    { key, count: value.count, balance: value.balance, share: ratio(value.balance, totalBalance) }
+  ))
 }
 
 export function stageDistribution(loans: readonly LoanRecord[]): DistributionRow[] {
-  return distributionOf(loans, (loan) => textValue(loan.stage) ?? 'Unknown').sort((a, b) => a.key.localeCompare(b.key, undefined, { numeric: true }))
+  return distributionOf(loans, loan => textValue(loan.stage) ?? 'Unknown').sort((a, b) => a.key.localeCompare(b.key, undefined, { numeric: true }))
 }
 
 export function exposureDistribution(loans: readonly LoanRecord[], field: string): DistributionRow[] {
-  return distributionOf(loans, (loan) => textValue(loan[field]) ?? 'Unknown').sort((a, b) => b.balance - a.balance || a.key.localeCompare(b.key))
+  return distributionOf(loans, loan => textValue(loan[field]) ?? 'Unknown').sort((a, b) => b.balance - a.balance || a.key.localeCompare(b.key))
 }
 
 export type VintageRow = DistributionRow & { nplBalance: number; nplRate: number; source: 'startDate' | 'maturityDate' | 'unknown' }
@@ -241,7 +243,15 @@ export function vintageDistribution(loans: readonly LoanRecord[]): VintageRow[] 
     groups.set(key, current)
   }
   return [...groups.entries()]
-    .map(([key, value]) => ({ key, count: value.count, balance: value.balance, share: ratio(value.balance, totalBalance), nplBalance: value.nplBalance, nplRate: ratio(value.nplBalance, value.balance), source: value.source }))
+    .map(([key, value]) => ({
+      key,
+      count: value.count,
+      balance: value.balance,
+      share: ratio(value.balance, totalBalance),
+      nplBalance: value.nplBalance,
+      nplRate: ratio(value.nplBalance, value.balance),
+      source: value.source,
+    }))
     .sort((a, b) => a.key.localeCompare(b.key, undefined, { numeric: true }))
 }
 
@@ -280,13 +290,13 @@ export function transitionMatrix(previous: readonly LoanRecord[], current: reado
     }
   }
 
-  const previousCurrencies = new Set(previous.map((loan) => textValue(loan.currency)).filter(Boolean))
-  const currentCurrencies = new Set(current.map((loan) => textValue(loan.currency)).filter(Boolean))
+  const previousCurrencies = new Set(previous.map(loan => textValue(loan.currency)).filter(Boolean))
+  const currentCurrencies = new Set(current.map(loan => textValue(loan.currency)).filter(Boolean))
   if (new Set([...previousCurrencies, ...currentCurrencies]).size > 1 || [...previousCurrencies].sort().join('|') !== [...currentCurrencies].sort().join('|')) {
     warnings.push('两期快照币种或币种覆盖不一致，迁徙金额仅供同口径核对')
   }
-  const previousSources = new Set(previous.map((loan) => transitionState(loan).source))
-  const currentSources = new Set(current.map((loan) => transitionState(loan).source))
+  const previousSources = new Set(previous.map(loan => transitionState(loan).source))
+  const currentSources = new Set(current.map(loan => transitionState(loan).source))
   if (previousSources.size > 1 || currentSources.size > 1 || [...previousSources].join('|') !== [...currentSources].join('|')) {
     warnings.push('两期快照状态口径不一致（DPD、Stage 或分类混用）')
   }
@@ -295,8 +305,8 @@ export function transitionMatrix(previous: readonly LoanRecord[], current: reado
   const amountMatrix: Record<string, Record<string, number>> = {}
   const countMatrix: Record<string, Record<string, number>> = {}
   const transitions: TransitionState['transitions'] = []
-  const previousOnly = [...previousById.keys()].filter((id) => !currentById.has(id))
-  const currentOnly = [...currentById.keys()].filter((id) => !previousById.has(id))
+  const previousOnly = [...previousById.keys()].filter(id => !currentById.has(id))
+  const currentOnly = [...currentById.keys()].filter(id => !previousById.has(id))
 
   for (const [id, previousLoan] of previousById) {
     const currentLoan = currentById.get(id)
@@ -311,7 +321,7 @@ export function transitionMatrix(previous: readonly LoanRecord[], current: reado
     transitions.push({ loanId: id, from, to, previousBalance, currentBalance })
   }
 
-  const states = [...new Set(transitions.flatMap((item) => [item.from, item.to]))].sort()
+  const states = [...new Set(transitions.flatMap(item => [item.from, item.to]))].sort()
   const rates: Record<string, Record<string, number>> = {}
   const countRates: Record<string, Record<string, number>> = {}
   for (const from of states) {
@@ -328,7 +338,10 @@ export function transitionMatrix(previous: readonly LoanRecord[], current: reado
   if (previousOnly.length > 0) warnings.push(`上期有 ${previousOnly.length} 笔贷款未出现在本期`)
   if (currentOnly.length > 0) warnings.push(`本期有 ${currentOnly.length} 笔贷款未出现在上期`)
 
-  return { matrix, amountMatrix, countMatrix, rates, countRates, states, transitions, previousOnly, currentOnly, matched: transitions.length, warnings }
+  return {
+    matrix, amountMatrix, countMatrix, rates, countRates, states,
+    transitions, previousOnly, currentOnly, matched: transitions.length, warnings,
+  }
 }
 
 /** 专家法 LGD：折现后的回收现金流与 EAD 之比。 */

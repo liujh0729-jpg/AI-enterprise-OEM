@@ -27,6 +27,12 @@ import { PROFILE_TEMPLATES } from '@deepseek-ai/dsh-official-bundles'
 
 const BRAND_PLUGIN = '@aipdd/dsh-awbotdsh-api-link'
 const RETIRED_BRAND_PLUGIN = '@aipdd/dsh-awbotdsh-link'
+
+/** The profile manifest fields these provisioning assertions read. */
+interface ProfileManifest {
+  dsh: { profile: { bundles: string[] } }
+  dependencies: Record<string, string>
+}
 const roots: string[] = []
 
 function workspace(): string {
@@ -95,7 +101,7 @@ describe('shipped AWBotDSH plugin provisioning', () => {
     const profile = join(root, 'profiles', 'desktop')
     initProfile(profile, PROFILE_TEMPLATES.web?.bundles ?? [])
 
-    const manifest = JSON.parse(readFileSync(join(profile, 'package.json'), 'utf8'))
+    const manifest = JSON.parse(readFileSync(join(profile, 'package.json'), 'utf8')) as ProfileManifest
     expect(manifest.dsh.profile.bundles).toContain(BRAND_PLUGIN)
     expect(manifest.dependencies[BRAND_PLUGIN]).toBe(DEFAULT_PROFILE_PLUGINS[BRAND_PLUGIN])
     for (const bundle of DEFAULT_PROFILE_BUNDLES) expect(manifest.dsh.profile.bundles).toContain(bundle)
@@ -128,7 +134,7 @@ describe('shipped AWBotDSH plugin provisioning', () => {
 
     initProfile(profile, PROFILE_TEMPLATES.web?.bundles ?? [])
 
-    const manifest = JSON.parse(readFileSync(join(profile, 'package.json'), 'utf8'))
+    const manifest = JSON.parse(readFileSync(join(profile, 'package.json'), 'utf8')) as ProfileManifest
     expect(manifest.dsh.profile.bundles).toContain(BRAND_PLUGIN)
     expect(manifest.dsh.profile.bundles).not.toContain(RETIRED_BRAND_PLUGIN)
     expect(manifest.dependencies[BRAND_PLUGIN]).toBe(DEFAULT_PROFILE_PLUGINS[BRAND_PLUGIN])

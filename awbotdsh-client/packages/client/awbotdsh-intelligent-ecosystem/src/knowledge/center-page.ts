@@ -1,29 +1,86 @@
 /* 知识中心页面：平台知识库、内部共享、行业知识库（P2P）与部分分享。 */
+
+/** 本地知识条目（「本地知识库」列表项）。 */
+interface LocalEntry { id: string; title: string; type: string; tags?: string[]; project: string; updatedAt: string; chars: number }
+/** 平台可见知识空间（「我的知识库」列表项）。 */
+interface MineSpace { id: number; name: string; description?: string; visibility?: string; pageCount?: number }
+/** 平台知识库：主题 / 分类 / 条目三层。 */
+interface PlatformItem { id?: number | string; title?: string; fileName?: string; fileSize?: number; description?: string }
+interface PlatformSystem { name?: string; items?: PlatformItem[] }
+interface PlatformTopic { name?: string; systems?: PlatformSystem[] }
+interface PlatformCatalog { topics?: PlatformTopic[] }
+/** P2P 行业知识包：目录项同时存在 snake_case 与 camelCase 两种来源。 */
+interface IndustryPack {
+  pack_id?: string
+  packId?: string
+  title?: string
+  industry?: string
+  description?: string
+  entry_count?: number
+  entryCount?: number
+  bytes?: number
+}
+interface IndustryCatalog { packs?: IndustryPack[]; list?: IndustryPack[] }
+interface PlatformStatus { connected?: boolean; username?: string }
+interface P2PStatus { connected?: boolean; error?: string; peerId?: string; consented?: boolean }
+interface KbStatus { platform?: PlatformStatus; p2p?: P2PStatus; local?: { entries?: number; projects?: string[] }; error?: string }
+interface KbCenterState {
+  tab: string
+  platform: PlatformCatalog | null
+  internal: MineSpace[] | null
+  industry: IndustryCatalog | null
+  local: LocalEntry[] | null
+  status: KbStatus | null
+  result: string
+  busy: boolean
+  query: string
+  selected: Set<string>
+  spaceId: number
+}
+
 const token = document.body.dataset.kbToken || ''
 const app = document.getElementById('app') as HTMLElement
-const S: any = { tab: 'local', platform: null, internal: null, industry: null, local: null, status: null, result: '', busy: false, query: '', selected: new Set(), spaceId: 0 }
+const S: KbCenterState = { tab: 'local', platform: null, internal: null, industry: null, local: null, status: null, result: '', busy: false, query: '', selected: new Set<string>(), spaceId: 0 }
 
 const ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
-const esc = (value: unknown): string => String(value ?? '').replace(/[&<>"']/g, ch => ENTITIES[ch] ?? ch)
-const size = (bytes) => { const n = Number(bytes) || 0; if (n < 1024) return n + ' B'; if (n < 1048576) return (n / 1024).toFixed(1) + ' KB'; if (n < 1073741824) return (n / 1048576).toFixed(2) + ' MB'; return (n / 1073741824).toFixed(2) + ' GB' };
+const esc = (value: string | number | null | undefined): string => String(value ?? '').replace(/[&<>"']/g, ch => ENTITIES[ch] ?? ch)
+const size = (bytes: number | string | null | undefined): string => { const n = Number(bytes) || 0; if (n < 1024) return String(n) + ' B'; if (n < 1048576) return (n / 1024).toFixed(1) + ' KB'; if (n < 1073741824) return (n / 1048576).toFixed(2) + ' MB'; return (n / 1073741824).toFixed(2) + ' GB' }
 
-async function api(action: string, body?: unknown): Promise<any> {
+/** 从响应体里读取 `{ error }` 文案；非对象或没有字符串错误时返回空串。 */
+function errorOf(data: unknown): string {
+  if (typeof data === 'object' && data !== null) {
+    const value = (data as { error?: unknown }).error
+    if (typeof value === 'string') return value
+  }
+  return ''
+}
+
+async function api<T>(action: string, body?: unknown): Promise<T> {
   const res = await fetch('/api/kb/center/' + action, {
     method: body === undefined ? 'GET' : 'POST',
     headers: { 'x-kb-token': token, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
-  const data = await res.json().catch(() => null)
-  if (!res.ok) throw new Error((data && data.error) || ('请求失败 HTTP ' + res.status))
-  return data
+  const data = (await res.json().catch(() => null)) as unknown
+  if (!res.ok) throw new Error(errorOf(data) || ('请求失败 HTTP ' + String(res.status)))
+  return data as T
 }
 
-function result(value) { S.result = typeof value === 'string' ? value : JSON.stringify(value, null, 2); S.busy = false; render() }
-function fail(error) { S.result = '失败：' + (error && error.message ? error.message : error); S.busy = false; render() }
+/** 错误文案：优先取对象上的非空 `message`，其余情况按字符串化处理。 */
+function messageOf(error: unknown): string {
+  if (typeof error === 'object' && error !== null) {
+    const message = (error as { message?: unknown }).message
+    if (typeof message === 'string' && message) return message
+  }
+  return String(error)
+}
 
-async function run(work) { S.busy = true; S.result = '处理中…'; render(); try { await work() } catch (error) { fail(error) } }
+function result(value: unknown) { S.result = typeof value === 'string' ? value : JSON.stringify(value, null, 2); S.busy = false; render() }
+function fail(error: unknown) { S.result = '失败：' + messageOf(error); S.busy = false; render() }
 
-async function loadStatus() { try { S.status = await api('state') } catch (error) { S.status = { error: String(error instanceof Error ? error.message : error) } } }
+async function run(work: () => Promise<unknown>) { S.busy = true; S.result = '处理中…'; render(); try { await work() } catch (error) { fail(error) } }
+
+async function loadStatus() { try { S.status = await api<KbStatus>('state') } catch (error) { S.status = { error: String(error instanceof Error ? error.message : error) } } }
 
 function cards() {
   const status = S.status || {}
@@ -55,13 +112,15 @@ function platformTab() {
   return `<div class="panel"><div class="row between"><h2>平台知识库</h2><div class="row"><button class="btn" data-action="platform-sync-all">同步全部</button><button class="btn primary" data-action="platform-sync-selected">同步选中</button></div></div><p class="muted">平台管理员发布的行业知识内容。同步后写入本地知识库。</p><div class="list scroll">${rows.join('')}</div></div>`
 }
 
-const VISIBILITY = {
+type VisibilityKey = 'personal' | 'org' | 'shared'
+
+const VISIBILITY: Record<VisibilityKey, { label: string; hint: string }> = {
   personal: { label: '个人知识库', hint: '仅自己可见（PRIVATE）' },
   org: { label: '组织知识库', hint: '企业/服务商成员可见（ORG）' },
   shared: { label: '已共享知识库', hint: '设置范围内或全站可读（SHARED / PUBLIC）' },
 }
 
-function visibilityGroup(space) {
+function visibilityGroup(space: MineSpace): VisibilityKey {
   if (space.visibility === 'ORG') return 'org'
   if (space.visibility === 'SHARED' || space.visibility === 'PUBLIC') return 'shared'
   return 'personal'
@@ -69,17 +128,17 @@ function visibilityGroup(space) {
 
 function mineSection() {
   const platform = (S.status && S.status.platform) || {}
-  if (!platform.connected) return `<div class="panel"><h2>我的知识库</h2><div class="notice warn">需要平台登录：请先在「设置 → 账号与余额」完成设备绑定。 <a href="/kb">返回知识库</a></div></div>`
+  if (!platform.connected) return '<div class="panel"><h2>我的知识库</h2><div class="notice warn">需要平台登录：请先在「设置 → 账号与余额」完成设备绑定。 <a href="/kb">返回知识库</a></div></div>'
   if (!S.internal) return '<div class="empty">加载我的知识库…</div>'
-  const groups: any = { personal: [], org: [], shared: [] }
+  const groups: Record<VisibilityKey, MineSpace[]> = { personal: [], org: [], shared: [] }
   for (const space of S.internal) groups[visibilityGroup(space)].push(space)
-  const section = (key) => {
+  const section = (key: VisibilityKey) => {
     const rows = groups[key]
     if (!rows.length) return ''
     return `<div class="panel"><h3>${VISIBILITY[key].label} <span class="muted">· ${VISIBILITY[key].hint}</span></h3><div class="list">${rows.map(space => `<div class="item"><div class="grow"><div class="name">${esc(space.name)}</div><div class="muted">${esc(space.description || '')} · ${space.pageCount || 0} 页 · ${esc(space.visibility)}</div></div><button class="btn" data-action="mine-sync" data-id="${space.id}">同步到本地</button></div>`).join('')}</div></div>`
   }
   const body = section('personal') + section('org') + section('shared')
-  return body || `<div class="panel"><h2>我的知识库</h2><div class="empty">云平台上还没有可见的知识库。<button class="btn" data-action="ensure-internal">创建组织知识库</button></div></div>`
+  return body || '<div class="panel"><h2>我的知识库</h2><div class="empty">云平台上还没有可见的知识库。<button class="btn" data-action="ensure-internal">创建组织知识库</button></div></div>'
 }
 
 function cloudTab() {
@@ -119,21 +178,31 @@ function render() {
     ${S.result ? `<div class="panel"><h2>结果</h2><div class="result">${esc(S.result)}</div></div>` : ''}`
 }
 
-async function selectTab(tab) {
+async function selectTab(tab: string) {
   S.tab = tab; render()
   try {
-    if (tab === 'local' && !S.local) { S.local = (await api('local')).list || [] }
-    if (tab === 'cloud' && !S.platform) { S.platform = await api('platform-catalog'); S.internal = (await api('my-spaces')).list || [] }
-    if (tab === 'industry' && !S.industry) { S.industry = await api('industry-catalog') }
-    if (tab === 'share' && !S.local) { S.local = (await api('local')).list || []; if (!S.internal) S.internal = (await api('my-spaces')).list || [] }
+    if (tab === 'local' && !S.local) { S.local = (await api<{ list?: LocalEntry[] }>('local')).list || [] }
+    if (tab === 'cloud' && !S.platform) { S.platform = await api<PlatformCatalog>('platform-catalog'); S.internal = (await api<{ list?: MineSpace[] }>('my-spaces')).list || [] }
+    if (tab === 'industry' && !S.industry) { S.industry = await api<IndustryCatalog>('industry-catalog') }
+    if (tab === 'share' && !S.local) { S.local = (await api<{ list?: LocalEntry[] }>('local')).list || []; if (!S.internal) S.internal = (await api<{ list?: MineSpace[] }>('my-spaces')).list || [] }
   } catch (error) { S.result = '加载失败：' + (error instanceof Error ? error.message : String(error)) }
   render()
 }
 
 document.addEventListener('change', (event) => {
   const target = event.target as HTMLInputElement
-  if (target.matches('[data-pick]')) { const id = Number(target.dataset.pick); target.checked ? S.selected.add('item:' + id) : S.selected.delete('item:' + id) }
-  if (target.matches('[data-entry]')) { target.checked ? S.selected.add(target.dataset.entry) : S.selected.delete(target.dataset.entry) }
+  if (target.matches('[data-pick]')) {
+    const key = 'item:' + String(Number(target.dataset.pick))
+    if (target.checked) S.selected.add(key)
+    else S.selected.delete(key)
+  }
+  if (target.matches('[data-entry]')) {
+    const entry = target.dataset.entry
+    if (entry) {
+      if (target.checked) S.selected.add(entry)
+      else S.selected.delete(entry)
+    }
+  }
   if (target.id === 'p2p-consent') {
     const checked = target.checked
     void run(async () => {
@@ -144,25 +213,26 @@ document.addEventListener('change', (event) => {
     })
   }
 })
-document.addEventListener('click', async (event) => {
+async function handleClick(event: Event) {
   const target = event.target as HTMLElement
   const tab = target.closest<HTMLElement>('[data-tab]')
-  if (tab) return void selectTab(tab.dataset.tab)
+  if (tab) return void selectTab(tab.dataset.tab ?? '')
   const button = target.closest<HTMLElement>('[data-action]')
   if (!button || S.busy) return
   const action = button.dataset.action
-  if (action === 'platform-sync-all') return run(async () =>{  result(await api('platform-sync', {})); })
-  if (action === 'platform-sync-selected') { const ids = [...S.selected].filter(id => id.startsWith('item:')).map(id => Number(id.slice(5))); return run(async () =>{  result(await api('platform-sync', { itemIds: ids })); }) }
-  if (action === 'mine-sync') return run(async () =>{  result(await api('mine-sync', { spaceIds: [Number(button.dataset.id)] })); })
-  if (action === 'ensure-internal') return run(async () => { result(await api('ensure-internal-space', {})); S.internal = (await api('my-spaces')).list || [] });
-  if (action === 'industry-refresh') return run(async () => { S.industry = await api('industry-catalog'); result('已刷新行业知识目录') });
-  if (action === 'industry-download') return run(async () =>{  result(await api('industry-download', { packId: button.dataset.id })); })
-  if (action === 'local-search') { S.query = (document.getElementById('local-query') as HTMLInputElement).value || ''; return run(async () => { S.local = (await api('local?q=' + encodeURIComponent(S.query))).list || []; result('已搜索') }); }
-  if (action === 'share-cloud') { const spaceId = Number((document.getElementById('share-space') as HTMLSelectElement).value); const entryIds = [...S.selected].filter(id => !id.startsWith('item:')); return run(async () =>{  result(await api('cloud-share', { spaceId, entryIds })); }) }
+  if (action === 'platform-sync-all') return run(async () =>{  result(await api('platform-sync', {})) })
+  if (action === 'platform-sync-selected') { const ids = [...S.selected].filter(id => id.startsWith('item:')).map(id => Number(id.slice(5))); return run(async () =>{  result(await api('platform-sync', { itemIds: ids })) }) }
+  if (action === 'mine-sync') return run(async () =>{  result(await api('mine-sync', { spaceIds: [Number(button.dataset.id)] })) })
+  if (action === 'ensure-internal') return run(async () => { result(await api('ensure-internal-space', {})); S.internal = (await api<{ list?: MineSpace[] }>('my-spaces')).list || [] })
+  if (action === 'industry-refresh') return run(async () => { S.industry = await api<IndustryCatalog>('industry-catalog'); result('已刷新行业知识目录') })
+  if (action === 'industry-download') return run(async () =>{  result(await api('industry-download', { packId: button.dataset.id })) })
+  if (action === 'local-search') { S.query = (document.getElementById('local-query') as HTMLInputElement).value || ''; return run(async () => { S.local = (await api<{ list?: LocalEntry[] }>('local?q=' + encodeURIComponent(S.query))).list || []; result('已搜索') }) }
+  if (action === 'share-cloud') { const spaceId = Number((document.getElementById('share-space') as HTMLSelectElement).value); const entryIds = [...S.selected].filter(id => !id.startsWith('item:')); return run(async () =>{  result(await api('cloud-share', { spaceId, entryIds })) }) }
   if (action === 'publish-industry') {
     const entryIds = [...S.selected].filter(id => !id.startsWith('item:'))
-    return run(async () =>{  result(await api('industry-publish', { entryIds, title: (document.getElementById('pack-title') as HTMLInputElement).value, industry: (document.getElementById('pack-industry') as HTMLInputElement).value, visibility: (document.getElementById('pack-visibility') as HTMLInputElement).value, description: (document.getElementById('pack-description') as HTMLInputElement).value, legalConfirm: (document.getElementById('pack-legal') as HTMLInputElement).checked })); })
+    return run(async () =>{  result(await api('industry-publish', { entryIds, title: (document.getElementById('pack-title') as HTMLInputElement).value, industry: (document.getElementById('pack-industry') as HTMLInputElement).value, visibility: (document.getElementById('pack-visibility') as HTMLInputElement).value, description: (document.getElementById('pack-description') as HTMLInputElement).value, legalConfirm: (document.getElementById('pack-legal') as HTMLInputElement).checked })) })
   }
-});
+}
+document.addEventListener('click', (event) => { void handleClick(event) })
 
-(async () => { await loadStatus(); render(); await selectTab('local') })()
+void (async () => { await loadStatus(); render(); await selectTab('local') })()

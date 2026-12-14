@@ -241,86 +241,86 @@ function Panel({ t }: { t: TranslateLink }): ReturnType<typeof h> {
           border: '1px solid var(--dsw-alias-border-l2,#e5e7eb)', background: 'var(--dsw-alias-bg-layer-2,#fff)',
         },
       },
-    h('div', { style: row },
-      h('strong', { style: { fontSize: 16 } }, t('account.panel.title')),
-      h('span', { style: muted }, t('account.panel.hint'))),
-    h('div', { style: row }, tab('account', t('account.panel.tabAccount')), tab('code', t('account.panel.tabCode'))),
-    field(t('account.panel.baseUrl'), 'baseUrl', h('input', {
-      style: input,
-      value: baseUrl,
-      placeholder: 'https://your-platform.example.com',
-      'aria-invalid': missing.baseUrl !== undefined,
-      onChange: edit('baseUrl', setBaseUrl),
-    })),
-    method === 'account'
-      ? h('div', { style: column },
-        field(t('account.panel.username'), 'username', h('input', {
-          style: input,
-          value: username,
-          autoComplete: 'username',
-          placeholder: t('account.panel.usernamePlaceholder'),
-          'aria-invalid': missing.username !== undefined,
-          onChange: edit('username', setUsername),
-        })),
-        field(t('account.panel.password'), 'password', h('input', {
-          style: input, type: 'password', value: password, autoComplete: 'current-password', placeholder: t('account.panel.passwordPlaceholder'),
-          'aria-invalid': missing.password !== undefined,
-          onChange: edit('password', setPassword),
-          onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
-            if (event.key === 'Enter') submit()
-          },
-        })),
-        h('div', { style: muted }, t('account.panel.passwordHint')),
-      )
-      : h('div', { style: column },
-        field(t('account.panel.code'), 'code', h('input', {
-          style: input, value: code, maxLength: 9, autoComplete: 'one-time-code',
-          placeholder: t('account.panel.codePlaceholder'),
-          'aria-invalid': missing.code !== undefined,
-          onChange: edit('code', (value) => { setCode(value.toUpperCase().replace(/[^A-Z0-9-]/g, '')) }),
-          onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
-            if (event.key === 'Enter') submit()
-          },
-        })),
-        h('div', { style: muted }, t('account.panel.codeHint')),
-      ),
-    h('div', { style: row },
-      h('button', {
-        style: primary,
-        disabled: !!busy,
-        onClick: submit,
-      }, busy === 'login' ? t('account.panel.loggingIn') : busy === 'claim' ? t('account.panel.binding') : method === 'account' ? t('account.panel.login') : t('account.panel.bindCode'))),
-    h('div', { style: { fontSize: 12, color: good ? 'var(--dsw-alias-state-success-primary,#047857)' : 'var(--dsw-alias-state-error-primary,#b91c1c)' } }, message || ''),
-    servers.length
-      ? h('div', { style: { ...row, alignItems: 'stretch', flexDirection: 'column' as const, borderTop: '1px solid var(--dsw-alias-border-l2,#e5e7eb)', paddingTop: 10 } },
-        h('div', { style: muted }, t('account.panel.servers')),
-        ...servers.map((entry) => {
-          const fields = recordOf(entry)
-          const serverBase = strOf(fields.baseUrl)
-          const serverLabel = labelOf(fields)
-          const active = Boolean(fields.active)
-          return h('div', { key: serverBase, style: row },
-            h('span', { style: { flex: 1, minWidth: 0 } }, `${serverLabel} · ${serverBase}`),
-            active
-              ? h('span', { style: { fontSize: 12, color: 'var(--dsw-alias-state-success-primary,#047857)' } }, t('account.panel.current'))
-              : h('button', { style: button, disabled: !!busy, onClick: () => void run('switch', { baseUrl: serverBase }, () => t('account.panel.switched')) }, t('account.panel.switch')),
-            active
-              ? h('button', { style: button, disabled: !!busy, onClick: () => void run('unbind', {}, () => t('account.panel.unboundServer')) }, t('account.panel.unbindServer'))
-              : null)
-        }))
-      : null,
-    h('div', { style: row },
-      h('span', { style: { ...muted, flex: 1, minWidth: 0 } },
-        currentBase
-          ? t('account.panel.currentLine', {
-            name: currentName,
-            base: currentBase,
-            phone: currentPaired ? t('account.panel.phoneReady') : '',
-          })
-          : t('account.panel.notBound')),
-      signedIn
-        ? h('button', { style: danger, disabled: !!busy, onClick: signOut }, busy === 'logout' ? t('account.panel.signingOut') : t('account.panel.signOut'))
-        : null)),
+      h('div', { style: row },
+        h('strong', { style: { fontSize: 16 } }, t('account.panel.title')),
+        h('span', { style: muted }, t('account.panel.hint'))),
+      h('div', { style: row }, tab('account', t('account.panel.tabAccount')), tab('code', t('account.panel.tabCode'))),
+      field(t('account.panel.baseUrl'), 'baseUrl', h('input', {
+        style: input,
+        value: baseUrl,
+        placeholder: 'https://your-platform.example.com',
+        'aria-invalid': missing.baseUrl !== undefined,
+        onChange: edit('baseUrl', setBaseUrl),
+      })),
+      method === 'account'
+        ? h('div', { style: column },
+          field(t('account.panel.username'), 'username', h('input', {
+            style: input,
+            value: username,
+            autoComplete: 'username',
+            placeholder: t('account.panel.usernamePlaceholder'),
+            'aria-invalid': missing.username !== undefined,
+            onChange: edit('username', setUsername),
+          })),
+          field(t('account.panel.password'), 'password', h('input', {
+            style: input, type: 'password', value: password, autoComplete: 'current-password', placeholder: t('account.panel.passwordPlaceholder'),
+            'aria-invalid': missing.password !== undefined,
+            onChange: edit('password', setPassword),
+            onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
+              if (event.key === 'Enter') submit()
+            },
+          })),
+          h('div', { style: muted }, t('account.panel.passwordHint')),
+        )
+        : h('div', { style: column },
+          field(t('account.panel.code'), 'code', h('input', {
+            style: input, value: code, maxLength: 9, autoComplete: 'one-time-code',
+            placeholder: t('account.panel.codePlaceholder'),
+            'aria-invalid': missing.code !== undefined,
+            onChange: edit('code', (value) => { setCode(value.toUpperCase().replace(/[^A-Z0-9-]/g, '')) }),
+            onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
+              if (event.key === 'Enter') submit()
+            },
+          })),
+          h('div', { style: muted }, t('account.panel.codeHint')),
+        ),
+      h('div', { style: row },
+        h('button', {
+          style: primary,
+          disabled: !!busy,
+          onClick: submit,
+        }, busy === 'login' ? t('account.panel.loggingIn') : busy === 'claim' ? t('account.panel.binding') : method === 'account' ? t('account.panel.login') : t('account.panel.bindCode'))),
+      h('div', { style: { fontSize: 12, color: good ? 'var(--dsw-alias-state-success-primary,#047857)' : 'var(--dsw-alias-state-error-primary,#b91c1c)' } }, message || ''),
+      servers.length
+        ? h('div', { style: { ...row, alignItems: 'stretch', flexDirection: 'column' as const, borderTop: '1px solid var(--dsw-alias-border-l2,#e5e7eb)', paddingTop: 10 } },
+          h('div', { style: muted }, t('account.panel.servers')),
+          ...servers.map((entry) => {
+            const fields = recordOf(entry)
+            const serverBase = strOf(fields.baseUrl)
+            const serverLabel = labelOf(fields)
+            const active = Boolean(fields.active)
+            return h('div', { key: serverBase, style: row },
+              h('span', { style: { flex: 1, minWidth: 0 } }, `${serverLabel} · ${serverBase}`),
+              active
+                ? h('span', { style: { fontSize: 12, color: 'var(--dsw-alias-state-success-primary,#047857)' } }, t('account.panel.current'))
+                : h('button', { style: button, disabled: !!busy, onClick: () => void run('switch', { baseUrl: serverBase }, () => t('account.panel.switched')) }, t('account.panel.switch')),
+              active
+                ? h('button', { style: button, disabled: !!busy, onClick: () => void run('unbind', {}, () => t('account.panel.unboundServer')) }, t('account.panel.unbindServer'))
+                : null)
+          }))
+        : null,
+      h('div', { style: row },
+        h('span', { style: { ...muted, flex: 1, minWidth: 0 } },
+          currentBase
+            ? t('account.panel.currentLine', {
+              name: currentName,
+              base: currentBase,
+              phone: currentPaired ? t('account.panel.phoneReady') : '',
+            })
+            : t('account.panel.notBound')),
+        signedIn
+          ? h('button', { style: danger, disabled: !!busy, onClick: signOut }, busy === 'logout' ? t('account.panel.signingOut') : t('account.panel.signOut'))
+          : null)),
     // 账户页下方：手机与主机（B↔C），与上面的平台↔主机（R_AB）各自独立成卡。
     h(PhoneBindingCard, { t }))
 }

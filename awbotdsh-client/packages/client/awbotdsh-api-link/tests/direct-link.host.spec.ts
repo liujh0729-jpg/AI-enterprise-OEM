@@ -456,7 +456,8 @@ describe('多手机配对握手', () => {
     const reply = await call(host, '/direct/pair', { code: value.code, publicKey: device.publicKey, ...input })
     expect(reply.ok, JSON.stringify(reply)).toBe(true)
     const peerId = String(reply.peerId)
-    return { device, key: device.keyFor(String(reply.hostPublicKey), String(reply.hostId), peerId), reply, peerId, token: String(reply.token) }
+    const key = device.keyFor(String(reply.hostPublicKey), String(reply.hostId), peerId)
+    return { device, key, reply, peerId, token: String(reply.token) }
   }
 
   it('连续配对两台手机：各自 clientVersion/capabilities 落到 list()，台账与 outbox 互不干扰', async () => {
@@ -620,7 +621,7 @@ describe('手机递交主机绑定票据（D2）', () => {
     const { device, token, peerId, key } = await pairedDevice(host)
     const sent = await call(host, '/direct/host-claim', { token, frame: claimFrame(device, key, 'https://platform.test', 'AB12-CD34') })
     expect(sent).toMatchObject({ ok: true })
-    expect(host.listClaims()).toEqual([{ id: peerId, site: 'https://platform.test', at: expect.any(String) }])
+    expect(host.listClaims()).toEqual([{ id: peerId, site: 'https://platform.test', at: expect.any(String) as unknown }])
     expect(host.claimOf(peerId)).toMatchObject({ bindCode: 'AB12-CD34' })
     // 一机一张：新票据替换旧票据
     await call(host, '/direct/host-claim', { token, frame: claimFrame(device, key, 'https://other.test', 'ZZZZ-9AAA') })
@@ -655,7 +656,12 @@ describe('手机递交主机绑定票据（D2）', () => {
     const { device, token, peerId, key } = await pairedDevice(host)
     await call(host, '/direct/host-claim', { token, frame: claimFrame(device, key, 'https://platform.test', 'AB12-CD34') })
     const calls: Array<[unknown, unknown]> = []
-    const store = { claim: vi.fn(async (site: unknown, code: unknown) => { calls.push([site, code]); return { paired: true, baseUrl: String(site) } }) }
+    const store = {
+      claim: vi.fn(async (site: unknown, code: unknown) => {
+        calls.push([site, code])
+        return { paired: true, baseUrl: String(site) }
+      }),
+    }
     const status = await acceptHostClaim(host, store, peerId)
     expect(status).toMatchObject({ paired: true, baseUrl: 'https://platform.test' })
     expect(store.claim).toHaveBeenCalledTimes(1)

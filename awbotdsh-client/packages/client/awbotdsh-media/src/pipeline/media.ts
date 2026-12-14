@@ -205,7 +205,7 @@ function hashText(text: string): string {
 
 /** 稳定 JSON：键排序、丢弃 undefined，供参数哈希使用（同一输入永远同一哈希）。 */
 function stableJson(value: unknown): string {
-  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null'
+  if (value === null || typeof value !== 'object') return JSON.stringify(value)
   if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`
   const entries = Object.entries(value as Record<string, unknown>)
     .filter(([, item]) => item !== undefined)
@@ -729,7 +729,7 @@ export async function generateVideos(pipe: PipelineContext, options: MediaOption
   const resolution = resolveVideoResolution(options)
   if (options.superResolution) {
     const volc = await probeVolc(pipe.ctx)
-    if (!volc.available) throw new Error(`超清增强需要火山 AI MediaKit：${volc.detail ?? ''}`)
+    if (!volc.available) throw new Error(`超清增强需要火山 AI MediaKit：${volc.detail}`)
   }
   const writer = await MediaArtifactWriter.open(pipe)
   markMedia(pipe, 'running')
@@ -1147,7 +1147,12 @@ export async function composeEpisodes(pipe: PipelineContext, options: MediaOptio
       const claim = claimItem(pipe, 'compose', slotKey)
       if (claim.skipped) {
         if (claim.record === undefined || claim.record.status === 'succeeded') {
-          results.push({ episode: episode.index, composed: episode.finalFile !== undefined, finalFile: episode.finalFile ?? null, skipped: true })
+          results.push({
+            episode: episode.index,
+            composed: episode.finalFile !== undefined,
+            finalFile: episode.finalFile ?? null,
+            skipped: true,
+          })
         } else {
           failures.push(`第 ${episode.index} 集：${claimBlockedLabel(claim.record)}`)
           results.push({ episode: episode.index, composed: false, error: claimBlockedLabel(claim.record) })

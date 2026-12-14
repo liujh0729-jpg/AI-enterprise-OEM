@@ -19,11 +19,11 @@ describe('flowchart model', () => {
     const again = normalizeFlowDoc(JSON.parse(JSON.stringify(doc)))
     expect(again.nodes).toHaveLength(3)
     expect(again.edges).toHaveLength(2)
-    const raw = JSON.parse(JSON.stringify(doc)) as any
-    raw.edges[0].to = 'missing'
+    const raw = JSON.parse(JSON.stringify(doc)) as FlowDoc
+    raw.edges[0]!.to = 'missing'
     expect(() => normalizeFlowDoc(raw)).toThrow(FlowError)
-    const dup = JSON.parse(JSON.stringify(doc)) as any
-    dup.nodes[1].id = dup.nodes[0].id
+    const dup = JSON.parse(JSON.stringify(doc)) as FlowDoc
+    dup.nodes[1]!.id = dup.nodes[0]!.id
     expect(() => normalizeFlowDoc(dup)).toThrow(FlowError)
   })
 
@@ -95,7 +95,7 @@ describe('flowchart service', () => {
     const svc = await service()
     const doc = await svc.create('导出')
     const json = await svc.export(doc.id, 'json')
-    expect(JSON.parse(String(json.body)).title).toBe('导出')
+    expect((JSON.parse(String(json.body)) as { title: string }).title).toBe('导出')
     const svg = await svc.export(doc.id, 'svg')
     expect(String(svg.body)).toContain('<svg')
     const png = await svc.export(doc.id, 'png', { scale: 1 })

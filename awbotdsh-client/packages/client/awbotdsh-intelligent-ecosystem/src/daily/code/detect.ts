@@ -41,7 +41,10 @@ export async function ensureDirectory (path: string): Promise<void> {
   if (!await isDirectory(path)) throw new Error(`目录不存在：${path}`)
 }
 
-function packageManagerOf (packageJson: { packageManager?: unknown } | null, locks: { pnpm: boolean; yarn: boolean; bun: boolean }): CodePackageManager {
+function packageManagerOf (
+  packageJson: { packageManager?: unknown } | null,
+  locks: { pnpm: boolean; yarn: boolean; bun: boolean },
+): CodePackageManager {
   const declared = typeof packageJson?.packageManager === 'string' ? packageJson.packageManager.toLowerCase() : ''
   if (declared.startsWith('pnpm@')) return 'pnpm'
   if (declared.startsWith('yarn@')) return 'yarn'
@@ -66,14 +69,17 @@ function installCommand (manager: CodePackageManager): string {
 }
 
 function pickScript (scripts: Record<string, unknown>, name: string): string {
-  return typeof scripts[name] === 'string' ? scripts[name] as string : ''
+  return typeof scripts[name] === 'string' ? scripts[name] : ''
 }
 
 function firstScript (scripts: Record<string, unknown>, names: string[]): string {
   return names.find(name => pickScript(scripts, name)) || ''
 }
 
-function hasDep (packageJson: { dependencies?: Record<string, unknown>; devDependencies?: Record<string, unknown> } | null, name: string): boolean {
+function hasDep (
+  packageJson: { dependencies?: Record<string, unknown>; devDependencies?: Record<string, unknown> } | null,
+  name: string,
+): boolean {
   return Boolean(packageJson && (packageJson.dependencies?.[name] ?? packageJson.devDependencies?.[name]))
 }
 

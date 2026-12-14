@@ -33,14 +33,14 @@ beforeEach(async () => {
   workspace = await mkdtemp(join(tmpdir(), 'drama-ledger-'))
   for (const key of ENV_KEYS) {
     savedEnv[key] = process.env[key]
-    delete process.env[key]
+    Reflect.deleteProperty(process.env, key)
   }
 })
 
 afterEach(async () => {
   vi.unstubAllGlobals()
   for (const key of ENV_KEYS) {
-    if (savedEnv[key] === undefined) delete process.env[key]
+    if (savedEnv[key] === undefined) Reflect.deleteProperty(process.env, key)
     else process.env[key] = savedEnv[key]
   }
   await rm(workspace, { recursive: true, force: true })
@@ -146,7 +146,7 @@ describe('台账 revision 冲突', () => {
 
     const observed: number[] = []
     let injected = false
-    const names = await transactLibrary(workspace, 'p1', async draft => {
+    const names = await transactLibrary(workspace, 'p1', async (draft) => {
       observed.push(draft.baseRevision)
       if (!injected) {
         injected = true
@@ -175,7 +175,7 @@ describe('台账 revision 冲突', () => {
 
     let conflict: unknown
     try {
-      await transactLibrary(workspace, 'p1', async draft => {
+      await transactLibrary(workspace, 'p1', async (draft) => {
         const raw = await rawLedger()
         await writeJson(ledgerFile(), {
           revision: (raw.revision ?? 0) + 1,

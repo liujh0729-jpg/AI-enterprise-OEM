@@ -79,20 +79,20 @@ describe('visibleGroupRows', () => {
 })
 
 describe('groupDepth', () => {  it('counts hops to a root', () => {
-    expect(groupDepth(tree, 'root-a')).toBe(0)
-    expect(groupDepth(tree, 'root-b')).toBe(0)
-    expect(groupDepth(tree, 'child-b1')).toBe(1)
-    expect(groupDepth(tree, 'child-a1')).toBe(1)
-    expect(groupDepth(tree, 'grand-a1x')).toBe(2)
-  })
+  expect(groupDepth(tree, 'root-a')).toBe(0)
+  expect(groupDepth(tree, 'root-b')).toBe(0)
+  expect(groupDepth(tree, 'child-b1')).toBe(1)
+  expect(groupDepth(tree, 'child-a1')).toBe(1)
+  expect(groupDepth(tree, 'grand-a1x')).toBe(2)
+})
 
-  it('returns -1 for a missing id, a cycle, or a dangling ancestor', () => {
-    expect(groupDepth(tree, 'missing')).toBe(-1)
-    const cycle = [group('c1', 'c2'), group('c2', 'c1')]
-    expect(groupDepth(cycle, 'c1')).toBe(-1)
-    expect(groupDepth([group('self', 'self')], 'self')).toBe(-1)
-    expect(groupDepth([group('orphan', 'ghost')], 'orphan')).toBe(-1)
-  })
+it('returns -1 for a missing id, a cycle, or a dangling ancestor', () => {
+  expect(groupDepth(tree, 'missing')).toBe(-1)
+  const cycle = [group('c1', 'c2'), group('c2', 'c1')]
+  expect(groupDepth(cycle, 'c1')).toBe(-1)
+  expect(groupDepth([group('self', 'self')], 'self')).toBe(-1)
+  expect(groupDepth([group('orphan', 'ghost')], 'orphan')).toBe(-1)
+})
 })
 
 describe('descendantGroupIds', () => {

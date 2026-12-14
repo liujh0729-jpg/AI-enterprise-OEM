@@ -40,7 +40,7 @@ function alphas(pixels: Uint8ClampedArray): number[] {
 
 function grayRow(levels: readonly number[], alpha = 255): Uint8ClampedArray {
   const pixels = new Uint8ClampedArray(levels.length * 4)
-  levels.forEach((level, index) => write(pixels, levels.length, index, 0, [level, level, level, alpha]))
+  levels.forEach((level, index) =>{  write(pixels, levels.length, index, 0, [level, level, level, alpha]) })
   return pixels
 }
 
@@ -58,6 +58,7 @@ describe('applyExposure', () => {
   it('writes the buffer in place and reports nothing', () => {
     const data = Uint8ClampedArray.from([10, 20, 30, 40])
     const before = bytes(data)
+    // oxlint-disable-next-line typescript/no-confusing-void-expression -- 断言写入型 API 就地修改后不返回值
     expect(applyExposure(data, 1)).toBeUndefined()
     expect(bytes(data)).not.toEqual(before)
   })

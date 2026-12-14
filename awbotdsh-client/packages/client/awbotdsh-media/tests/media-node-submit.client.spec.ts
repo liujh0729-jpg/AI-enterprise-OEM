@@ -9,12 +9,13 @@
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { runInThisContext } from 'node:vm'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const panelDir = resolve(import.meta.dirname, '../panel')
 
 function load(file: string): void {
-  new Function(readFileSync(resolve(panelDir, file), 'utf8'))()
+  runInThisContext(readFileSync(resolve(panelDir, file), 'utf8'))
 }
 
 interface PanelRuntime {

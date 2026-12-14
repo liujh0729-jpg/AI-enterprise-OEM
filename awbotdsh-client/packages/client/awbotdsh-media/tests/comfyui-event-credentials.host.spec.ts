@@ -36,7 +36,7 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  await new Promise<void>(ready => ticketServer.close(() => ready()))
+  await new Promise<void>(ready => ticketServer.close(() =>{  ready() }))
 })
 
 describe('事件流凭证：POST /dsh-comfyui/ticket', () => {
@@ -47,7 +47,7 @@ describe('事件流凭证：POST /dsh-comfyui/ticket', () => {
       body: JSON.stringify({ sessionId: pane.sessionId }),
     })
     expect(res.status).toBe(200)
-    const body = await res.json()
+    const body = await res.json() as { ticket: string; expiresAt: number }
     expect(typeof body.ticket).toBe('string')
     expect(body.ticket).not.toBe(runtime.token)
     expect(body.expiresAt).toBeGreaterThan(Date.now())
@@ -176,8 +176,10 @@ describe('媒体直链 ticket 有界', () => {
     const { url } = media.describe(file, 'prompt-1', pane.sessionId)
     expect(url).toMatch(/^\/dsh-comfyui\/media\?ticket=/)
     const ticket = new URL('http://localhost' + url).searchParams.get('ticket')
-    expect(media.verify(ticket)).toMatchObject({ filename: 'preview.png', sessionId: pane.sessionId,
-      server: 'http://127.0.0.1:8188', expiresAt: expect.any(Number) })
+    const verified = media.verify(ticket)
+    expect(verified).toMatchObject({ filename: 'preview.png', sessionId: pane.sessionId,
+      server: 'http://127.0.0.1:8188' })
+    expect(typeof verified.expiresAt).toBe('number')
   })
 
   it('过期或被改绑到别的会话的媒体 ticket 被拒绝', () => {

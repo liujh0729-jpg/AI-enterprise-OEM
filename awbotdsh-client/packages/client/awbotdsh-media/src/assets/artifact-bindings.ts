@@ -351,12 +351,12 @@ export function applyBeatBindings(beat: Beat, prepared: readonly PreparedBeatBin
   for (const item of prepared) {
     const mirror = BEAT_MIRROR_FIELD[item.slot]
     if (item.binding === null) {
-      delete bindings[item.slot]
-      delete beat[mirror]
+      Reflect.deleteProperty(bindings, item.slot)
+      Reflect.deleteProperty(beat, mirror)
       continue
     }
     bindings[item.slot] = item.binding
-    if (item.relative === null) delete beat[mirror]
+    if (item.relative === null) Reflect.deleteProperty(beat, mirror)
     else beat[mirror] = item.relative
   }
   if (Object.keys(bindings).length === 0) delete beat.bindings

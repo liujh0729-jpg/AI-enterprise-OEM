@@ -36,7 +36,8 @@ describe('JobEventLog', () => {
 
     const file = log.fileOf('job_1')
     expect(file).toBe(join(dir, 'job_1.jsonl'))
-    const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line))
+    const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean)
+      .map(line => JSON.parse(line) as { id: string; name: string })
     expect(lines.map((line: { id: string }) => line.id)).toEqual(['1', '2', '3'])
     expect(lines.map((line: { name: string }) => line.name)).toEqual([
       'job.progressed',

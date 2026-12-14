@@ -75,7 +75,7 @@ export function registerRoutes (ctx: Context, service: MarketingService): void {
   }
   const statics: WebRoute[] = STATIC_FILES.map(name => ({
     kind: 'exact',
-    path: `/marketing/${(Object.keys(STATIC_ALIASES) as string[]).find(key => STATIC_ALIASES[key] === name) ?? name}`,
+    path: `/marketing/${(Object.keys(STATIC_ALIASES)).find(key => STATIC_ALIASES[key] === name) ?? name}`,
     auth: 'required',
     handler: async (req, res, peer) => {
       if (!host.isOwner(peer)) {
@@ -233,7 +233,7 @@ export function registerRoutes (ctx: Context, service: MarketingService): void {
         }
         if (action === 'loop/save') return reply(200, await service.saveLoop(body))
         if (action === 'loop/delete') return reply(200, await service.removeLoop(Number(body.id || 0)))
-        if (action === 'run/eval') return reply(200, await service.runEval(Number(body.runId || 0)))
+        if (action === 'run/eval') return reply(200,  service.runEval(Number(body.runId || 0)))
         if (action === 'article/create') return reply(200, await service.createArticle(body))
         if (action === 'article/save') return reply(200, await service.saveArticle(body))
         if (action === 'article/delete') return reply(200, await service.removeArticle(Number(body.id || 0)))

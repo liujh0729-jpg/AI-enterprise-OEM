@@ -35,16 +35,17 @@ describe('世界域凭据适配器', () => {
   })
 
   it('凭据服务晚激活后无需重建会话即可读写', async () => {
-    let credentials: HostCredentials | undefined
+    // 晚激活：先用一个可变的持有者占位，适配器建好后再挂上凭据服务。
+    const holder: { credentials?: HostCredentials } = {}
     const resolve = vi.fn<HostCredentials['resolve']>(async () => ({ value: 'pem', source: 'file' }))
     const set = vi.fn<HostCredentials['set']>(async () => undefined)
     const context = {
-      get: (name: string) => (name === 'credentials' ? credentials : undefined),
+      get: (name: string) => (name === 'credentials' ? holder.credentials : undefined),
     } as unknown as Context
     const adapter = runtimeCredentialAdapter(context)
     await expect(adapter.getCredential?.('small-world-social-identity')).rejects.toThrow(/凭据服务不可用/u)
 
-    credentials = { resolve, set }
+    holder.credentials = { resolve, set }
     await expect(adapter.getCredential?.('small-world-social-identity')).resolves.toBe('pem')
     await adapter.setCredential?.('small-world-social-identity', 'pem')
     expect(set).toHaveBeenCalledWith('SMALL_WORLD_SOCIAL_IDENTITY', 'pem')

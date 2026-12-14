@@ -381,7 +381,7 @@ it.each(['usage', 'top-up'] as const)('shows an accessible spinner until %s fini
   expect(screen.queryByRole('status', { name: en.loading })).toBeNull()
 })
 
-it("keeps the account section profile out of the page while the sidebar label follows the profile", async () => {
+it('keeps the account section profile out of the page while the sidebar label follows the profile', async () => {
   const operations = mount({ status: 'credential-stored', attempt: null }, en, {
     profile: { status: 'ready', value: { id: null, name: 'Harness Mock (TEST ONLY)', contact: '138****0000' } },
   })

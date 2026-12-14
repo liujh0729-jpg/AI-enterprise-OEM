@@ -194,7 +194,7 @@ function defaultEventStream(url: string): ComfyEventStream {
   const ctor = (globalThis as unknown as { EventSource?: new (url: string) => EventSource }).EventSource
   if (!ctor) throw new Error(FALLBACK_ERROR)
   const source = new ctor(url)
-  const stream: ComfyEventStream = { onmessage: null, onerror: null, close: () => source.close() }
+  const stream: ComfyEventStream = { onmessage: null, onerror: null, close: () =>{  source.close() } }
   source.onmessage = event => stream.onmessage?.(event)
   source.onerror = () => stream.onerror?.()
   return stream
@@ -212,6 +212,8 @@ export function openComfyTaskStream(options: ComfyTaskStreamOptions): ComfyTaskS
   let stream: ComfyEventStream | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
   let controller: AbortController | null = null
+  /** `closed` 只在 `close()` 里写入；闭包写入逃过静态分析，守卫统一经这个读函数。 */
+  const isClosed = (): boolean => closed
   const retry = () => {
     if (closed) return
     timer = setTimeout(() => {
@@ -225,13 +227,14 @@ export function openComfyTaskStream(options: ComfyTaskStreamOptions): ComfyTaskS
     const attempt = (controller = new AbortController())
     try {
       const ticket = await options.loadTicket(attempt.signal)
-      if (closed) return
-      const next = create(COMFYUI_PATHS.events + '?' + new URLSearchParams({ sessionId: options.sessionId, ticket }))
+      if (isClosed()) return
+      const query = new URLSearchParams({ sessionId: options.sessionId, ticket })
+      const next = create(COMFYUI_PATHS.events + '?' + query.toString())
       stream = next
-      next.onmessage = event => {
+      next.onmessage = (event) => {
         if (closed || stream !== next) return
         try {
-          const data = JSON.parse(event.data) as { tasks?: unknown }
+          const data = JSON.parse(String(event.data)) as { tasks?: unknown }
           options.onTasks(Array.isArray(data.tasks) ? data.tasks : [])
         } catch {
           // 半条事件忽略；下一次推送会补齐整份任务列表。
@@ -243,7 +246,7 @@ export function openComfyTaskStream(options: ComfyTaskStreamOptions): ComfyTaskS
         retry()
       }
     } catch (error) {
-      if (!closed && !isAbortError(error)) retry()
+      if (!isClosed() && !isAbortError(error)) retry()
     }
   }
   void connect()

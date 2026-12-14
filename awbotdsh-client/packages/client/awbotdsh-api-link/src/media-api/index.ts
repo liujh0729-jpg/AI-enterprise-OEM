@@ -84,7 +84,7 @@ export async function apply(ctx: Context, config: MediaApiEntryConfig, entryId: 
   ctx.effect(() => () => { void service.dispose() })
   // 配对就绪后异步催一次广场配置同步，避免用户第一次调工具时才知道通道状态。
   ctx.effect(() => ctx.provide('awbotdshMediaApi', {
-    status: (refresh = false) => service.status(refresh),
+    status: refresh => service.status(refresh),
     call: (tool: string, platform: unknown, operation: unknown, args: Record<string, unknown>, billing: unknown, signal: AbortSignal) =>
       service.call(tool, platform, operation, args, billing, signal),
     matrix: () => MEDIA_ROUTES.map(route => ({ platform: route.platform, operation: route.operation, path: route.path })),

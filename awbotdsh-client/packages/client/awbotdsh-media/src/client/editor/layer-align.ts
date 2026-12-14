@@ -54,7 +54,7 @@ export function alignOffsets(
   docHeight: number,
   mode: AlignMode,
 ): Offset[] {
-  return bounds.map(rect => {
+  return bounds.map((rect) => {
     switch (mode) {
       case 'left':
         return { dx: negate(rect.x), dy: 0 }

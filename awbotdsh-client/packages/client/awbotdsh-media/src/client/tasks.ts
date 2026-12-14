@@ -51,6 +51,8 @@ export function pollTask<T>(options: PollTaskOptions<T>): () => void {
   let timer: ReturnType<typeof setTimeout> | null = null
   let timeoutTimer: ReturnType<typeof setTimeout> | null = null
   let stopped = false
+  /** `stopped` 只在 `finish()` 里写入；闭包写入逃过静态分析，守卫统一经这个读函数。 */
+  const isStopped = (): boolean => stopped
 
   const finish = (reason: PollStopReason): void => {
     if (stopped) return
@@ -82,17 +84,17 @@ export function pollTask<T>(options: PollTaskOptions<T>): () => void {
     if (stopped) return
     try {
       const data = await options.fetch(controller.signal)
-      if (stopped) return
+      if (isStopped()) return
       options.onData(data)
       if (options.isTerminal?.(data) === true) {
         finish('terminal')
         return
       }
     } catch (error) {
-      if (stopped || controller.signal.aborted) return
+      if (isStopped() || controller.signal.aborted) return
       options.onError?.(error)
       // onError 可能直接停止轮询（例如等终态时失败即结论）。
-      if (stopped) return
+      if (isStopped()) return
     }
     schedule()
   }
@@ -121,6 +123,15 @@ export class PollStoppedError extends Error {
     this.name = 'PollStoppedError'
     this.reason = reason
   }
+}
+
+/**
+ * 拒绝理由必须是 `Error`；`PollTaskOptions.onError` 拿到的是 `unknown`。
+ * @param cause - 拉取失败时抛出的原始值。
+ * @returns 原始错误本身，或包一层并把原始值挂在 `cause` 上的错误。
+ */
+function rejectionError(cause: unknown): Error {
+  return cause instanceof Error ? cause : new Error(String(cause), { cause })
 }
 
 /** {@link pollUntil} 的配置；`fetch` 与间隔语义同 {@link pollTask}。 */
@@ -168,7 +179,7 @@ export function pollUntil<T>(options: PollUntilOptions<T>): Promise<T> {
         if (options.isTerminal(data)) settle(() => { resolve(data) })
       },
       onError: (error) => {
-        settle(() => { reject(error) })
+        settle(() => { reject(rejectionError(error)) })
         cancel.abort()
       },
       onStop: (reason) => {
@@ -325,7 +336,7 @@ export function subscribeJobEvents(jobId: string, handlers: SubscribeJobEventsHa
     stopPoll = pollTask<JobEventSnapshot>({
       fetch: fetchSnapshot,
       isTerminal: snapshot => isTerminalStatus(snapshot.status),
-      onData: snapshot => { update(snapshot) },
+      onData: (snapshot) => { update(snapshot) },
       onError: (error) => { handlers.onError?.(error) },
       signal: control.signal,
       ...(handlers.pollIntervalMs === undefined ? {} : { intervalMs: handlers.pollIntervalMs }),
@@ -371,7 +382,8 @@ export function subscribeJobEvents(jobId: string, handlers: SubscribeJobEventsHa
   }
 
   const consume = (event: MessageEvent): void => {
-    const eventId = typeof (event as JobEventMessage).lastEventId === 'string' ? (event as JobEventMessage).lastEventId ?? '' : ''
+    const lastEventId = (event as JobEventMessage).lastEventId
+    const eventId = typeof lastEventId === 'string' ? lastEventId : ''
     if (isStale(eventId)) return
     let parsed: unknown
     try {

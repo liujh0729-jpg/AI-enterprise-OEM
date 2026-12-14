@@ -9,12 +9,13 @@
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { runInThisContext } from 'node:vm'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const panelDir = resolve(import.meta.dirname, '../panel')
 
 function load(file: string): void {
-  new Function(readFileSync(resolve(panelDir, file), 'utf8'))()
+  runInThisContext(readFileSync(resolve(panelDir, file), 'utf8'))
 }
 
 type ApiCall = { path: string; body: unknown }
@@ -167,7 +168,7 @@ const artifactsView = {
 }
 
 async function renderWith(assets: Record<string, unknown>, calls?: ApiCall[]): Promise<string> {
-  installApi(path => {
+  installApi((path) => {
     if (path.startsWith('/project?')) return { detail: project }
     if (path.startsWith('/assets?')) return assets
     return {}
@@ -217,7 +218,7 @@ describe('结果库：产物分组', () => {
     const rowOf = (artifactId: string): string => {
       const match = html.match(new RegExp(`data-key="artifact\\|${artifactId}"[\\s\\S]*?</button>`))
       expect(match, artifactId).toBeTruthy()
-      return match![0]!
+      return match![0]
     }
 
     const candidates = rowOf('a2')

@@ -150,7 +150,7 @@ describe('browserRasterEncoder', () => {
   })
 
   it('resolves null when the browser refuses the MIME type', async () => {
-    const canvas = canvasWithToBlob(callback => callback(null))
+    const canvas = canvasWithToBlob((callback) =>{  callback(null) })
     await expect(browserRasterEncoder.encode(canvas, 'image/avif')).resolves.toBeNull()
   })
 

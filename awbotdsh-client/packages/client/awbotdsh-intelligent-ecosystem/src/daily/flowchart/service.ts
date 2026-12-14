@@ -157,7 +157,7 @@ export class FlowchartService {
   }
 
   update(id: string, patch: { title?: string; expectedRevision?: number }): Promise<FlowDoc> {
-    return this.mutate(id, patch.expectedRevision, doc => {
+    return this.mutate(id, patch.expectedRevision, (doc) => {
       if (patch.title !== undefined) doc.title = patch.title.slice(0, 200).trim() || doc.title
       return doc
     })
@@ -173,8 +173,8 @@ export class FlowchartService {
   }
 
   apply(id: string, ops: FlowOp[], expectedRevision?: number): Promise<FlowDoc> {
-    return this.mutate(id, expectedRevision, doc => {
-      ops.forEach((op, index) => this.applyOp(doc, op, `ops[${index}]`))
+    return this.mutate(id, expectedRevision, (doc) => {
+      ops.forEach((op, index) =>{  this.applyOp(doc, op, `ops[${index}]`) })
       return doc
     })
   }
@@ -254,11 +254,8 @@ export class FlowchartService {
       Object.assign(edge, op.patch)
       return
     }
-    if (op.op === 'removeEdge') {
-      if (!edge) throw new FlowError('not_found', `连线不存在：${op.id}`, path)
-      doc.edges = doc.edges.filter(item => item.id !== op.id)
-      return
-    }
+    if (!edge) throw new FlowError('not_found', `连线不存在：${op.id}`, path)
+    doc.edges = doc.edges.filter(item => item.id !== op.id)
   }
 
   private enqueue<T>(work: () => Promise<T>): Promise<T> {

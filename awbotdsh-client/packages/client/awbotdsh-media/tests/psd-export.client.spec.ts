@@ -179,7 +179,8 @@ describe('buildPsdLayers', () => {
 
 describe('exportPsd', () => {
   function stubCanvasDocument(): void {
-    const ctx = new Proxy({} as Record<string, unknown>, {
+    const backing: Record<string, unknown> = {}
+    const ctx = new Proxy(backing, {
       get(target, property) {
         if (property === 'getImageData') {
           return (_x: number, _y: number, width: number, height: number) => ({
@@ -193,7 +194,7 @@ describe('exportPsd', () => {
         return () => undefined
       },
       set(target, property, value) {
-        target[property as string] = value
+        target[property as string] = value as unknown
         return true
       },
     })

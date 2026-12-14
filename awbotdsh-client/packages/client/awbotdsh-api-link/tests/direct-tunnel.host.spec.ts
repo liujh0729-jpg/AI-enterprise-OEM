@@ -26,7 +26,7 @@ import {
 
 /** 让排队的微任务与 setImmediate 跑完：帧处理都是异步链路。 */
 async function flush(): Promise<void> {
-  for (let attempt = 0; attempt < 10; attempt += 1) await new Promise(resolve => { setImmediate(resolve) })
+  for (let attempt = 0; attempt < 10; attempt += 1) await new Promise((resolve) => { setImmediate(resolve) })
 }
 
 function b64(text: string): string {
@@ -47,7 +47,7 @@ async function until(check: () => boolean, label: string, timeoutMs = 5000): Pro
   const deadline = Date.now() + timeoutMs
   while (!check()) {
     if (Date.now() > deadline) throw new Error(`等待超时：${label}`)
-    await new Promise(resolve => { setTimeout(resolve, 25) })
+    await new Promise((resolve) => { setTimeout(resolve, 25) })
   }
 }
 
@@ -184,8 +184,8 @@ describe('隧道 mux 套接字', () => {
       sockets.push(socket)
       seen.push({
         url: request.url ?? '',
-        host: String(request.headers.host ?? ''),
-        origin: String(request.headers.origin ?? ''),
+        host: (request.headers.host ?? ''),
+        origin: (request.headers.origin ?? ''),
       })
       const accept = createHash('sha1')
         .update(`${String(request.headers['sec-websocket-key'])}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
@@ -492,7 +492,7 @@ afterAll(async () => {
       await rm(home, { recursive: true, force: true })
       return
     } catch {
-      await new Promise(resolve => { setTimeout(resolve, 100) })
+      await new Promise((resolve) => { setTimeout(resolve, 100) })
     }
   }
 })
@@ -642,7 +642,7 @@ describe('直连服务的隧道路由与帧分流', () => {
         await rm(join(home, 'awbotdsh-link'), { recursive: true, force: true })
         break
       } catch {
-        await new Promise(resolve => { setTimeout(resolve, 100) })
+        await new Promise((resolve) => { setTimeout(resolve, 100) })
       }
     }
     connections = []

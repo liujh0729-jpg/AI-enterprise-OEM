@@ -29,7 +29,7 @@ function settingsBodyOf(raw: unknown): Record<string, unknown> {
   if (version === undefined) return doc
   if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1) {
     throw new Error(
-      `settings.json 的 schemaVersion 非法（${String(version)}），当前最高支持 ${String(SETTINGS_SCHEMA_VERSION)}；`
+      `settings.json 的 schemaVersion 非法（${JSON.stringify(version)}），当前最高支持 ${String(SETTINGS_SCHEMA_VERSION)}；`
       + '请修复该字段，或删除文件恢复默认设置',
     )
   }
@@ -166,7 +166,7 @@ export function normalizeSettings(raw: unknown, base: DramaSettings = defaultSet
 export function cleanArtifactSync(value: unknown, fallback: ArtifactSyncTargets): ArtifactSyncTargets {
   const input = value && typeof value === 'object' ? value as Record<string, unknown> : {}
   const pick = (key: keyof ArtifactSyncTargets): boolean =>
-    typeof input[key] === 'boolean' ? input[key] as boolean : fallback[key]
+    typeof input[key] === 'boolean' ? input[key] : fallback[key]
   return { project: pick('project'), local: pick('local'), cloud: pick('cloud') }
 }
 

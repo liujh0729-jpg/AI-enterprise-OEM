@@ -97,7 +97,7 @@ function textValue(value: unknown): string | undefined {
 }
 
 function normalizeFeatures(features: readonly (string | ScorecardFeatureSpec)[]): ScorecardFeatureSpec[] {
-  return features.map((feature) => (typeof feature === 'string' ? { name: feature } : { ...feature }))
+  return features.map(feature => (typeof feature === 'string' ? { name: feature } : { ...feature }))
 }
 
 function quantile(sorted: readonly number[], probability: number): number {
@@ -111,7 +111,7 @@ function quantile(sorted: readonly number[], probability: number): number {
 }
 
 function makeNumericBins(points: NumericPoint[], maxBins: number): RawBin[] {
-  const sorted = points.map((point) => point.value).sort((a, b) => a - b)
+  const sorted = points.map(point => point.value).sort((a, b) => a - b)
   const unique = [...new Set(sorted)]
   const first = unique[0] ?? 0
   const last = unique[unique.length - 1] ?? 0
@@ -135,8 +135,8 @@ function makeNumericBins(points: NumericPoint[], maxBins: number): RawBin[] {
   return upperBounds.map((upper) => {
     const lower = previous
     const indices = points
-      .filter((point) => (lower === null || point.value > lower) && (upper === null || point.value <= upper))
-      .map((point) => point.index)
+      .filter(point => (lower === null || point.value > lower) && (upper === null || point.value <= upper))
+      .map(point => point.index)
     const label =
       lower === null && upper !== null
         ? `<= ${upper}`
@@ -151,14 +151,14 @@ function makeNumericBins(points: NumericPoint[], maxBins: number): RawBin[] {
 }
 
 function makeCategoricalBins(points: Array<{ index: number; value: string }>, categories?: string[]): RawBin[] {
-  const values = categories ?? [...new Set(points.map((point) => point.value))]
-  return values.map((value) => ({
+  const values = categories ?? [...new Set(points.map(point => point.value))]
+  return values.map(value => ({
     kind: 'category',
     label: value,
     lower: null,
     upper: null,
     values: [value],
-    indices: points.filter((point) => point.value === value).map((point) => point.index),
+    indices: points.filter(point => point.value === value).map(point => point.index),
   }))
 }
 
@@ -176,21 +176,26 @@ export function informationValue(bins: readonly ScorecardBin[]): number {
   return Math.max(0, bins.reduce((sum, bin) => sum + (bin.good / goodSum - bin.bad / badSum) * bin.woe, 0))
 }
 
-function buildFeatureBins(samples: readonly ScorecardSample[], labels: readonly number[], spec: ScorecardFeatureSpec, options: ScorecardOptions): FeatureBins {
+function buildFeatureBins(
+  samples: readonly ScorecardSample[],
+  labels: readonly number[],
+  spec: ScorecardFeatureSpec,
+  options: ScorecardOptions,
+): FeatureBins {
   const warnings: string[] = []
-  const values = samples.map((sample) => sample[spec.name])
+  const values = samples.map(sample => sample[spec.name])
   const numericPoints = values
     .map((value, index) => ({ value: numericValue(value), index }))
     .filter((point): point is NumericPoint => point.value !== undefined)
-  const nonMissing = values.filter((value) => value !== undefined && value !== null && value !== '').length
+  const nonMissing = values.filter(value => value !== undefined && value !== null && value !== '').length
   const inferredNumeric = nonMissing > 0 && numericPoints.length / nonMissing >= 0.8
   const type = spec.type ?? (inferredNumeric ? 'numeric' : 'categorical')
   const maxBins = Math.max(2, Math.floor(spec.bins ?? options.maxBins ?? options.bins ?? options.binCount ?? 5))
   const minBinSamples = Math.max(1, Math.floor(options.minBinSamples ?? 5))
   const missingIndices = values
     .map((value, index) => ({ value, index }))
-    .filter((point) => point.value === undefined || point.value === null || point.value === '')
-    .map((point) => point.index)
+    .filter(point => point.value === undefined || point.value === null || point.value === '')
+    .map(point => point.index)
 
   let rawBins: RawBin[]
   if (type === 'numeric') {
@@ -229,9 +234,9 @@ function buildFeatureBins(samples: readonly ScorecardSample[], labels: readonly 
       iv: (goodDistribution - badDistribution) * woe,
     }
   })
-  const missingBin = bins.find((bin) => bin.kind === 'missing') ?? null
-  const regularBins = bins.filter((bin) => bin.kind !== 'missing')
-  if (regularBins.some((bin) => bin.count < minBinSamples)) warnings.push(`${spec.name} 存在小于 ${minBinSamples} 条样本的分箱，WOE 已做平滑`)
+  const missingBin = bins.find(bin => bin.kind === 'missing') ?? null
+  const regularBins = bins.filter(bin => bin.kind !== 'missing')
+  if (regularBins.some(bin => bin.count < minBinSamples)) warnings.push(`${spec.name} 存在小于 ${minBinSamples} 条样本的分箱，WOE 已做平滑`)
   if (type === 'categorical' && regularBins.length > 50) warnings.push(`${spec.name} 类别过多，建议合并低频类别`)
   if (missingBin) warnings.push(`${spec.name} 含缺失值，已单列 Missing 分箱`)
   if (goodTotal === 0 || badTotal === 0) warnings.push(`${spec.name} 的标签单一，WOE/IV 不具区分度`)
@@ -251,10 +256,10 @@ function binForValue(feature: FeatureBins, value: unknown): ScorecardBin | undef
   if (feature.type === 'numeric') {
     const numeric = numericValue(value)
     if (numeric === undefined) return feature.missingBin ?? feature.bins[feature.bins.length - 1]
-    return feature.bins.find((bin) => bin.upper === null || numeric <= bin.upper) ?? feature.bins[feature.bins.length - 1]
+    return feature.bins.find(bin => bin.upper === null || numeric <= bin.upper) ?? feature.bins[feature.bins.length - 1]
   }
   const text = textValue(value)
-  return feature.bins.find((bin) => bin.values.includes(text ?? ''))
+  return feature.bins.find(bin => bin.values.includes(text ?? ''))
 }
 
 function woeForValue(feature: FeatureBins, value: unknown): number {
@@ -291,13 +296,13 @@ function splitLabels(labels: readonly number[], options: ScorecardOptions): Spli
   for (const label of [0, 1]) {
     const indices = labels
       .map((value, index) => ({ value, index }))
-      .filter((item) => item.value === label)
-      .map((item) => item.index)
+      .filter(item => item.value === label)
+      .map(item => item.index)
     const shuffled = shuffle(indices, random)
     const trainCount = Math.min(shuffled.length, Math.max(1, Math.round(shuffled.length * trainRatio)))
     const testCount = Math.min(shuffled.length - trainCount, Math.round(shuffled.length * testRatio))
-    shuffled.slice(0, trainCount).forEach((index) => (splits[index] = 'train'))
-    shuffled.slice(trainCount, trainCount + testCount).forEach((index) => (splits[index] = 'test'))
+    shuffled.slice(0, trainCount).forEach(index => (splits[index] = 'train'))
+    shuffled.slice(trainCount, trainCount + testCount).forEach(index => (splits[index] = 'test'))
   }
   return splits
 }
@@ -337,18 +342,29 @@ function solveLinearSystem(matrix: number[][], vector: number[]): number[] | nul
       }
     }
   }
-  return augmented.map((row) => row[size] ?? 0)
+  return augmented.map(row => row[size] ?? 0)
 }
 
-function fitLogistic(rows: readonly WorkingRow[], l2: number, maxIterations: number, tolerance: number): { standardized: number[]; converged: boolean } {
+function fitLogistic(
+  rows: readonly WorkingRow[],
+  l2: number,
+  maxIterations: number,
+  tolerance: number,
+): { standardized: number[]; converged: boolean } {
   const width = rows[0]?.woe.length ?? 0
   if (rows.length === 0) return { standardized: Array.from({ length: width + 1 }, () => 0), converged: false }
   const means = Array.from({ length: width }, () => 0)
   const scales = Array.from({ length: width }, () => 0)
-  for (const row of rows) row.woe.forEach((value, index) => (means[index] = (means[index] ?? 0) + value / rows.length))
-  for (const row of rows) row.woe.forEach((value, index) => (scales[index] = (scales[index] ?? 0) + (value - (means[index] ?? 0)) ** 2 / rows.length))
-  const standardDeviations = scales.map((value) => (value > 1e-12 ? Math.sqrt(value) : 1))
-  const design = rows.map((row) => [1, ...row.woe.map((value, index) => (value - (means[index] ?? 0)) / (standardDeviations[index] ?? 1))])
+  for (const row of rows) {
+    row.woe.forEach((value, index) => (means[index] = (means[index] ?? 0) + value / rows.length))
+  }
+  for (const row of rows) {
+    row.woe.forEach((value, index) => {
+      scales[index] = (scales[index] ?? 0) + (value - (means[index] ?? 0)) ** 2 / rows.length
+    })
+  }
+  const standardDeviations = scales.map(value => (value > 1e-12 ? Math.sqrt(value) : 1))
+  const design = rows.map(row => [1, ...row.woe.map((value, index) => (value - (means[index] ?? 0)) / (standardDeviations[index] ?? 1))])
   let beta = Array.from({ length: width + 1 }, () => 0)
   let converged = false
   for (let iteration = 0; iteration < maxIterations; iteration += 1) {
@@ -361,15 +377,19 @@ function fitLogistic(rows: readonly WorkingRow[], l2: number, maxIterations: num
       for (let left = 0; left <= width; left += 1) {
         gradient[left] = (gradient[left] ?? 0) + (values[left] ?? 0) * residual
         for (let right = 0; right <= width; right += 1) {
-          hessian[left]![right] = (hessian[left]?.[right] ?? 0) + (values[left] ?? 0) * (values[right] ?? 0) * weight
+          const target = hessian[left]
+          if (target) target[right] = (target[right] ?? 0) + (values[left] ?? 0) * (values[right] ?? 0) * weight
         }
       }
     })
-    for (let index = 1; index <= width; index += 1) hessian[index]![index] = (hessian[index]?.[index] ?? 0) + l2
+    for (let index = 1; index <= width; index += 1) {
+      const target = hessian[index]
+      if (target) target[index] = (target[index] ?? 0) + l2
+    }
     const delta = solveLinearSystem(hessian, gradient)
     if (!delta) break
     beta = beta.map((value, index) => Math.max(-30, Math.min(30, value + (delta[index] ?? 0))))
-    if (delta.every((value) => Math.abs(value) < tolerance)) {
+    if (delta.every(value => Math.abs(value) < tolerance)) {
       converged = true
       break
     }
@@ -377,18 +397,28 @@ function fitLogistic(rows: readonly WorkingRow[], l2: number, maxIterations: num
   return { standardized: beta, converged }
 }
 
-function metricForSplit(rows: readonly WorkingRow[], probabilities: readonly number[], split: SplitName, baseline?: readonly number[]): BinaryMetrics | null {
-  const indices = rows.map((row, index) => ({ row, index })).filter((item) => item.row.split === split)
+function metricForSplit(
+  rows: readonly WorkingRow[],
+  probabilities: readonly number[],
+  split: SplitName,
+  baseline?: readonly number[],
+): BinaryMetrics | null {
+  const indices = rows.map((row, index) => ({ row, index })).filter(item => item.row.split === split)
   if (indices.length === 0) return null
   return binaryMetrics(
-    indices.map((item) => item.row.label),
-    indices.map((item) => probabilities[item.index] ?? Number.NaN),
+    indices.map(item => item.row.label),
+    indices.map(item => probabilities[item.index] ?? Number.NaN),
     baseline,
   )
 }
 
 /** 建可解释的 WOE 评分卡与确定性 IRLS 逻辑回归。 */
-export function scorecardTransform(samples: readonly ScorecardSample[], featureNames: readonly (string | ScorecardFeatureSpec)[], labelName: string, config: ScorecardOptions = {}): ScorecardModel {
+export function scorecardTransform(
+  samples: readonly ScorecardSample[],
+  featureNames: readonly (string | ScorecardFeatureSpec)[],
+  labelName: string,
+  config: ScorecardOptions = {},
+): ScorecardModel {
   const specs = normalizeFeatures(featureNames)
   const options: ScorecardOptions = { ...config }
   const warnings: string[] = []
@@ -397,27 +427,32 @@ export function scorecardTransform(samples: readonly ScorecardSample[], featureN
     .filter((item): item is { sample: ScorecardSample; index: number; label: number } => item.label !== undefined)
   if (valid.length !== samples.length) warnings.push('部分样本标签不是 0/1，已剔除')
   if (valid.length < (options.minSamples ?? 20)) warnings.push('有效样本不足 20 条，模型指标仅供方法验证')
-  if (new Set(valid.map((item) => item.label)).size < 2) warnings.push('标签只有一类，逻辑回归不具区分度')
+  if (new Set(valid.map(item => item.label)).size < 2) warnings.push('标签只有一类，逻辑回归不具区分度')
 
-  const labels = valid.map((item) => item.label)
-  const featureBins = specs.map((spec) => buildFeatureBins(valid.map((item) => item.sample), labels, spec, options))
-  featureBins.forEach((feature) => warnings.push(...feature.warnings))
+  const labels = valid.map(item => item.label)
+  const featureBins = specs.map(spec => buildFeatureBins(valid.map(item => item.sample), labels, spec, options))
+  featureBins.forEach(feature => warnings.push(...feature.warnings))
   const splits = splitLabels(labels, options)
   const rows: WorkingRow[] = valid.map((item, index) => ({
     sample: item.sample,
     label: item.label,
     sourceIndex: item.index,
     split: splits[index] ?? 'oot',
-    woe: featureBins.map((feature) => woeForValue(feature, item.sample[feature.feature])),
+    woe: featureBins.map(feature => woeForValue(feature, item.sample[feature.feature])),
   }))
   const first = rows[0]
-  if (rows.filter((row) => row.split === 'train').length === 0 && first) {
+  if (rows.filter(row => row.split === 'train').length === 0 && first) {
     first.split = 'train'
     warnings.push('训练集为空，已将首条样本纳入训练')
   }
-  const activeTrainRows = rows.filter((row) => row.split === 'train')
+  const activeTrainRows = rows.filter(row => row.split === 'train')
   const l2 = Math.max(0, options.l2 ?? options.l2Regularization ?? 0.1)
-  const fitted = fitLogistic(activeTrainRows, l2, Math.max(1, Math.floor(options.maxIterations ?? 100)), Math.max(1e-12, options.tolerance ?? 1e-8))
+  const fitted = fitLogistic(
+    activeTrainRows,
+    l2,
+    Math.max(1, Math.floor(options.maxIterations ?? 100)),
+    Math.max(1e-12, options.tolerance ?? 1e-8),
+  )
   if (!fitted.converged) warnings.push('IRLS 未在设定迭代内收敛，请调整 L2 或迭代上限')
   const standardized = fitted.standardized
   const width = featureBins.length
@@ -448,13 +483,13 @@ export function scorecardTransform(samples: readonly ScorecardSample[], featureN
   const factor = pdo / Math.LN2
   const scale: ScorecardScale = { baseScore, baseOdds, pdo, factor, offset: -factor * Math.log(baseOdds), method: 'logit' }
   const linearPredictors = rows.map(
-    (row) => intercept + row.woe.reduce((sum, value, index) => sum + value * (coefficients[index]?.coefficient ?? 0), 0),
+    row => intercept + row.woe.reduce((sum, value, index) => sum + value * (coefficients[index]?.coefficient ?? 0), 0),
   )
   const probabilities = linearPredictors.map(sigmoid)
   const trainProbabilities = rows
     .map((row, index) => ({ row, probability: probabilities[index] ?? Number.NaN }))
-    .filter((item) => item.row.split === 'train')
-    .map((item) => item.probability)
+    .filter(item => item.row.split === 'train')
+    .map(item => item.probability)
   const trainMetric = metricForSplit(rows, probabilities, 'train')
   const metrics: ScorecardMetrics = {
     train: trainMetric ?? { count: 0, positives: 0, auc: null, ks: null, gini: null, psi: null },
@@ -463,7 +498,7 @@ export function scorecardTransform(samples: readonly ScorecardSample[], featureN
   }
   if (!metrics.test) warnings.push('测试集为空，无法计算测试指标')
   if (!metrics.oot) warnings.push('OOT 集为空，无法计算跨期指标')
-  if (featureBins.some((feature) => feature.iv < 0.02)) warnings.push('部分特征 IV 低于 0.02，建议复核区分度')
+  if (featureBins.some(feature => feature.iv < 0.02)) warnings.push('部分特征 IV 低于 0.02，建议复核区分度')
 
   const outputRows: ScorecardRow[] = rows.map((row, index) => ({
     index: row.sourceIndex,
@@ -478,23 +513,32 @@ export function scorecardTransform(samples: readonly ScorecardSample[], featureN
   return { bins: featureBins, coefficients, intercept, scale, metrics, rows: outputRows, warnings }
 }
 
-export function buildScorecard(samples: readonly ScorecardSample[], features: readonly (string | ScorecardFeatureSpec)[], label: string, options: ScorecardOptions = {}): ScorecardModel {
+export function buildScorecard(
+  samples: readonly ScorecardSample[],
+  features: readonly (string | ScorecardFeatureSpec)[],
+  label: string,
+  options: ScorecardOptions = {},
+): ScorecardModel {
   return scorecardTransform(samples, features, label, options)
 }
 
 /** 用已有评分卡给新记录打分；不产出任何信贷决策。 */
-export function scoreRecords(samples: readonly ScorecardSample[], model: ScorecardModel, features: readonly (string | ScorecardFeatureSpec)[]) {
+export function scoreRecords(
+  samples: readonly ScorecardSample[],
+  model: ScorecardModel,
+  features: readonly (string | ScorecardFeatureSpec)[],
+) {
   const specs = normalizeFeatures(features)
   return samples.map((sample, index) => {
     const transformed = specs.map((spec) => {
-      const feature = model.bins.find((item) => item.feature === spec.name)
+      const feature = model.bins.find(item => item.feature === spec.name)
       return feature ? woeForValue(feature, sample[spec.name]) : 0
     })
     const linearPredictor =
       model.intercept +
       transformed.reduce(
         (sum, value, featureIndex) =>
-          sum + value * (model.coefficients.find((coefficient) => coefficient.feature === specs[featureIndex]?.name)?.coefficient ?? 0),
+          sum + value * (model.coefficients.find(coefficient => coefficient.feature === specs[featureIndex]?.name)?.coefficient ?? 0),
         0,
       )
     const probability = sigmoid(linearPredictor)

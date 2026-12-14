@@ -310,7 +310,7 @@ export interface MediaLegacyFields {
 export function mediaLegacyFields(payload: CapabilityCatalogPayload, selected: unknown): MediaLegacyFields {
   const groups: Record<string, Array<Record<string, unknown>>> = {}
   for (const kind of MEDIA_KINDS) {
-    const options = payload.pickers[kind] ?? []
+    const options = payload.pickers[kind]
     if (options.length === 0) continue
     groups[kind] = options.map(option => ({
       id: option.id,
@@ -368,10 +368,10 @@ export async function toolboxModels(ctx: Context, settings?: DramaSettings): Pro
   const ownText = settings === undefined ? '' : creationDefaultOf(settings, 'text')
   const textValue = textDefaultId(catalog.textModels, catalog.textSelection, ownText || platformDefaults.text)
   if (textValue) defaults.text = textValue
-  const hasMedia = MEDIA_KINDS.some(kind => (catalog.pickers[kind] ?? []).length > 0)
+  const hasMedia = MEDIA_KINDS.some(kind => catalog.pickers[kind].length > 0)
   if (hasMedia) {
     for (const kind of MEDIA_KINDS) {
-      const options = catalog.pickers[kind] ?? []
+      const options = catalog.pickers[kind]
       const own = settings === undefined ? '' : creationDefaultOf(settings, kind)
       if (own && options.some(option => option.id === own)) {
         defaults[kind] = own
@@ -384,12 +384,12 @@ export async function toolboxModels(ctx: Context, settings?: DramaSettings): Pro
   return {
     ...unified,
     text: catalog.textModels,
-    image: catalog.pickers.image ?? [],
-    video: catalog.pickers.video ?? [],
-    audio: catalog.pickers.audio ?? [],
-    music: catalog.pickers.music ?? [],
-    asr: catalog.pickers.asr ?? [],
-    vision: catalog.pickers.vision ?? [],
+    image: catalog.pickers.image,
+    video: catalog.pickers.video,
+    audio: catalog.pickers.audio,
+    music: catalog.pickers.music,
+    asr: catalog.pickers.asr,
+    vision: catalog.pickers.vision,
     defaultText: catalog.textSelection,
     defaults,
     ...(hasMedia ? {} : { error: mediaDirectoryError(catalog.error) }),
@@ -484,9 +484,10 @@ export function resolveDirectoryModel(
 ): { readonly choice: ModelChoice; readonly resolvedModel: ModelRef } {
   const requested = (explicit ?? '').trim()
   if (requested) return { choice: { model: requested, source: 'explicit' }, resolvedModel: refOfModel(payload, '', requested) }
-  const creation = (payload.modelDefaults.creation[kind] ?? '').trim()
+  // 目录来自宿主/旧接口，分类键可能缺失；缺键按「该层没有默认」处理，继续往下解析。
+  const creation = ((payload.modelDefaults.creation as Partial<Record<ToolMediaKind, string>>)[kind] ?? '').trim()
   if (creation) return { choice: { model: creation, source: 'creation' }, resolvedModel: refOfModel(payload, '', creation) }
-  const global = payload.modelDefaults.global[kind]
+  const global = (payload.modelDefaults.global as Partial<Record<ToolMediaKind, HostModelDefault>>)[kind]
   if (global !== undefined && global.value.trim()) {
     return { choice: { model: global.value, source: 'global' }, resolvedModel: refOfModel(payload, global.provider, global.value) }
   }

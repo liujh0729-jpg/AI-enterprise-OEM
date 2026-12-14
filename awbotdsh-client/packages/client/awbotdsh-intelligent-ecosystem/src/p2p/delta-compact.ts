@@ -38,7 +38,11 @@ interface MergedRow {
  * @param options - Delta 目录与压实阈值；不满足阈值时不做任何改写。
  * @returns 本次合并的 Delta 数与合并到的最大学号；不满足条件时均为 0。
  */
-export async function compactDeltas(state: P2PSqlState, dataset: string, options: CompactOptions): Promise<{ compacted: number; seq: number }> {
+export async function compactDeltas(
+  state: P2PSqlState,
+  dataset: string,
+  options: CompactOptions,
+): Promise<{ compacted: number; seq: number }> {
   const keepAfter = options.keepAfter ?? 50
   const deltasDir = options.deltasDir
   const applied = state.get<{ applied_seq: number }>('SELECT applied_seq FROM dataset_watermark WHERE dataset = ?', dataset)?.applied_seq ?? 0

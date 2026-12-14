@@ -1,7 +1,7 @@
 // DirectoryRow: one tool's storage directory as a settings row. Cordis-free:
 // the owner supplies the localized copy and the read/write/pick callbacks.
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from './client/Button.tsx'
 import { Input } from './client/Input.tsx'
 import css from './DirectoryRow.module.css'
@@ -54,7 +54,7 @@ export function DirectoryRow({ labels, read, write, pick }: DirectoryRowProps) {
     return () => { live = false }
   }, [])
 
-  const save = async (next: string): Promise<void> => {
+  const save = useCallback(async (next: string): Promise<void> => {
     setBusy(true)
     setMessage('')
     try {
@@ -66,12 +66,17 @@ export function DirectoryRow({ labels, read, write, pick }: DirectoryRowProps) {
     } finally {
       setBusy(false)
     }
-  }
+  }, [write, labels.saved, labels.failed])
 
-  const browse = async (): Promise<void> => {
+  const browse = useCallback(async (): Promise<void> => {
     const picked = await pick().catch(() => null)
     if (picked) setValue(picked)
-  }
+  }, [pick])
+
+  const onChange = useCallback((event: React.ChangeEvent<HTMLInputElement>) => { setValue(event.target.value) }, [])
+  const onBrowse = useCallback(() => { void browse() }, [browse])
+  const onSave = useCallback(() => { void save(value) }, [save, value])
+  const onReset = useCallback(() => { void save('') }, [save])
 
   return (
     <div className={css.row}>
@@ -81,15 +86,15 @@ export function DirectoryRow({ labels, read, write, pick }: DirectoryRowProps) {
           {...(css.input ? { className: css.input } : {})}
           value={value}
           placeholder={labels.placeholder}
-          onChange={(event: React.ChangeEvent<HTMLInputElement>) => { setValue(event.target.value) }}
+          onChange={onChange}
         />
-        <Button variant="outline" size="sm" disabled={busy} onClick={() => void browse()}>
+        <Button variant="outline" size="sm" disabled={busy} onClick={onBrowse}>
           {labels.browse}
         </Button>
-        <Button variant="primary" size="sm" disabled={busy} onClick={() => void save(value)}>
+        <Button variant="primary" size="sm" disabled={busy} onClick={onSave}>
           {labels.save}
         </Button>
-        <Button variant="outline" size="sm" disabled={busy} onClick={() => void save('')}>
+        <Button variant="outline" size="sm" disabled={busy} onClick={onReset}>
           {labels.reset}
         </Button>
       </div>

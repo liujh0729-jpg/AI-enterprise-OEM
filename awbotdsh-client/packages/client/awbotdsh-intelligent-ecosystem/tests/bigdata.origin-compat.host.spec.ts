@@ -232,10 +232,10 @@ describe('origin protocol compatibility', () => {
     const body = { registry_version: 3, datasets: { demo: { label: '演示', p2p_status: 'active' } }, removed: [] }
     const signed = { ...body, signature: sign(null, Buffer.from(canonicalJson(body)), privateKey.export({ type: 'pkcs8', format: 'pem' })).toString('base64'), key_id: 'k' }
     const fetchImpl = (async (input: RequestInfo | URL) => {
-      const url = String(input)
+      const url = input instanceof URL ? input.href : typeof input === 'string' ? input : input.url
       if (url.endsWith('/p2p/pubkey')) return new Response(JSON.stringify({ status: 'ok', data: { public_key: pubkey } }))
       return new Response(JSON.stringify({ status: 'ok', data: signed }))
-    }) as typeof fetch
+    })
     const dir = await tempRoot()
     const original = globalThis.fetch
     globalThis.fetch = fetchImpl

@@ -9,14 +9,14 @@
 
 import { lstat, realpath } from 'node:fs/promises'
 import { isAbsolute, normalize, relative, resolve, sep } from 'node:path'
-import { errorCodeOf, libraryError } from './errors.ts'
+import { errorCodeOf, throwLibraryError } from './errors.ts'
 
 const SAFE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/
 
 /** 校验单段文件名 / 标识，拒绝空值、路径分隔符与 `..`。 */
 export function assertSafeSegment(value: string, label: string): string {
   if (!SAFE_SEGMENT.test(value) || value.includes('..')) {
-    throw libraryError('VALIDATION_FAILED', `${label} 不是安全的文件名：${value}`)
+    throwLibraryError('VALIDATION_FAILED', `${label} 不是安全的文件名：${value}`)
   }
   return value
 }
@@ -30,15 +30,15 @@ export function insideRoot(rootReal: string, candidate: string): boolean {
 /** 把项目内相对存储键解析为绝对路径；越界或绝对路径直接拒绝。 */
 export function resolveStoredPath(rootReal: string, key: string): string {
   if (key === '' || isAbsolute(key) || /^[A-Za-z]:/.test(key)) {
-    throw libraryError('VALIDATION_FAILED', `产物存储键必须是项目内相对路径：${key}`)
+    throwLibraryError('VALIDATION_FAILED', `产物存储键必须是项目内相对路径：${key}`)
   }
   const normalized = normalize(key)
   if (normalized === '..' || normalized.startsWith(`..${sep}`)) {
-    throw libraryError('VALIDATION_FAILED', `产物存储键越界：${key}`)
+    throwLibraryError('VALIDATION_FAILED', `产物存储键越界：${key}`)
   }
   const absolute = resolve(rootReal, normalized)
   if (!insideRoot(rootReal, absolute)) {
-    throw libraryError('VALIDATION_FAILED', `产物存储键越界：${key}`)
+    throwLibraryError('VALIDATION_FAILED', `产物存储键越界：${key}`)
   }
   return absolute
 }
@@ -54,14 +54,14 @@ export async function resolveExistingFile(rootReal: string, key: string): Promis
   try {
     info = await lstat(absolute)
   } catch (error) {
-    if (errorCodeOf(error) === 'ENOENT') throw libraryError('NOT_FOUND', `产物文件不存在：${key}`)
+    if (errorCodeOf(error) === 'ENOENT') throwLibraryError('NOT_FOUND', `产物文件不存在：${key}`)
     throw error
   }
-  if (info.isSymbolicLink()) throw libraryError('VALIDATION_FAILED', `产物文件不允许是符号链接：${key}`)
-  if (!info.isFile()) throw libraryError('VALIDATION_FAILED', `产物路径不是普通文件：${key}`)
+  if (info.isSymbolicLink()) throwLibraryError('VALIDATION_FAILED', `产物文件不允许是符号链接：${key}`)
+  if (!info.isFile()) throwLibraryError('VALIDATION_FAILED', `产物路径不是普通文件：${key}`)
   const real = await realpath(absolute)
   if (!insideRoot(rootReal, real)) {
-    throw libraryError('VALIDATION_FAILED', `产物路径越界（realpath 在项目目录之外）：${key}`)
+    throwLibraryError('VALIDATION_FAILED', `产物路径越界（realpath 在项目目录之外）：${key}`)
   }
   return real
 }

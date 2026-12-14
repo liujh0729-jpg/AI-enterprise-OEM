@@ -87,10 +87,10 @@
                 onclick: function () {
                   if (!window.confirm(t('analysis.removeConfirm'))) return
                   api(kind + '/remove', { id: row.id }).then(function () { toast(t('msg.deleted'), 'ok'); kit.reload?.() }).catch(reportError)
-                }
+                },
               }, t('analysis.remove')))
-          }
-        }
+          },
+        },
       ], rows, t(kind === 'fde' ? 'fde.empty' : 'consulting.empty'))
     }
 
@@ -115,14 +115,14 @@
           { title: '维度', render: function (row) { return row.label } },
           { title: '分', key: 'score' },
           { title: '结论', key: 'verdict' },
-          { title: '依据', key: 'evidence' }
+          { title: '依据', key: 'evidence' },
         ], result.dimensions || [])),
         section(t('analysis.opportunities'), table([
           { title: '场景', key: 'name' },
           { title: '优先级', key: 'priority' },
           { title: '价值/可行', render: function (row) { return row.valueScore + ' / ' + row.feasibilityScore } },
           { title: '影响', key: 'expectedImpact' },
-          { title: '风险', key: 'risk' }
+          { title: '风险', key: 'risk' },
         ], result.opportunities || [])),
         section(t('analysis.roadmap'), (result.roadmap || []).map(function (phase) {
           return h('div', { class: 'panel' }, h('h4', null, phase.phase + ' · ' + phase.name + (phase.duration ? '（' + phase.duration + '）' : '')), h('p', null, phase.objective), listBlock(phase.deliverables))
@@ -131,7 +131,7 @@
           { title: '指标', key: 'name' },
           { title: '基线', key: 'baseline' },
           { title: '目标', key: 'target' },
-          { title: '口径', key: 'measure' }
+          { title: '口径', key: 'measure' },
         ], result.kpis || [])),
         section(t('analysis.risks'), listBlock((result.risks || []).map(function (risk) { return risk.type + '：' + risk.risk + '（缓解：' + risk.mitigation + '）' }))),
         section(t('analysis.infoGaps'), listBlock((result.infoGaps || []).map(function (gap) { return gap.topic + '：' + gap.question }))))
@@ -229,7 +229,7 @@
                 var keys = Object.keys(DRAFT.frameworks).filter(function (key) { return DRAFT.frameworks[key] })
                 if (!keys.length) { toast(t('consulting.frameworks') + '：' + t('common.none'), 'error'); return }
                 submit('consulting', Object.assign({}, draft, { frameworks: keys }), t('consulting.submit'))
-              }
+              },
             }, t('consulting.submit') + (selected.length ? '（' + selected.length + '）' : '')))),
         h('h3', { class: 'section-title' }, t('consulting.history')),
         historyTable('consulting', history))

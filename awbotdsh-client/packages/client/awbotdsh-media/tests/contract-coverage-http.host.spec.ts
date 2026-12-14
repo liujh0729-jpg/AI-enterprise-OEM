@@ -16,7 +16,7 @@ import {
   normalizePageLimit,
 } from '../src/contract/http.ts'
 import { registerRoutes } from '../src/routes.ts'
-import { DramaService } from '../src/service.ts'
+import { CreationService } from '../src/service.ts'
 
 type Handler = WebRoute['handler']
 type Peer = Parameters<Handler>[2]
@@ -43,11 +43,11 @@ function reply(): { res: ServerResponse; status: () => number; body: () => strin
 }
 
 /** Composition Root 原型造桩：只装配本文件用到的方法，路由仍走真实注册。 */
-function harness(setup: (service: DramaService) => void = () => {}): Route {
+function harness(setup: (service: CreationService) => void = () => {}): Route {
   const ctx = new Context()
   const routes: Route[] = []
   ctx.provide('webServer', { register(route: Route) { routes.push(route); return () => {} } } as never)
-  const service = Object.create(DramaService.prototype) as DramaService
+  const service = Object.create(CreationService.prototype) as CreationService
   setup(service)
   registerRoutes(ctx, service)
   const v1 = routes.find(route => route.path === '/api/creation/v1')
@@ -64,7 +64,7 @@ function expectNoAbsolutePaths(value: unknown, where = '$'): void {
     return
   }
   if (Array.isArray(value)) {
-    value.forEach((item, index) => expectNoAbsolutePaths(item, `${where}[${String(index)}]`))
+    value.forEach((item, index) =>{  expectNoAbsolutePaths(item, `${where}[${String(index)}]`) })
     return
   }
   if (value !== null && typeof value === 'object') {
@@ -106,7 +106,7 @@ async function get(route: Route, path: string, admitted = peer(), method = 'GET'
 interface ResourceCase {
   readonly case: string
   readonly path: string
-  readonly setup: (service: DramaService) => void
+  readonly setup: (service: CreationService) => void
   readonly assert: (data: Record<string, unknown>) => void
 }
 
@@ -266,7 +266,7 @@ type FailCase = {
   readonly status: number
   readonly code: string
   readonly message?: string
-  readonly setup?: (service: DramaService) => void
+  readonly setup?: (service: CreationService) => void
   readonly extra?: (body: { error: { code: string; message: string } }) => void
 }
 
@@ -275,7 +275,7 @@ const FAILURES: readonly FailCase[] = [
   { case: '未知资源', path: '/api/creation/v1/unknown', status: 404, code: 'NOT_FOUND', message: '接口不存在' },
   { case: '项目下未知子资源', path: '/api/creation/v1/projects/prj-a/other', status: 404, code: 'NOT_FOUND' },
   { case: '任务下未知子资源', path: '/api/creation/v1/jobs/job_1/other', status: 404, code: 'NOT_FOUND' },
-  { case: '未知任务', path: '/api/creation/v1/jobs/job_x', status: 404, code: 'NOT_FOUND', message: '任务 job_x 不存在', setup: s => { s.status = vi.fn(() => ({ job: null })) } },
+  { case: '未知任务', path: '/api/creation/v1/jobs/job_x', status: 404, code: 'NOT_FOUND', message: '任务 job_x 不存在', setup: (s) => { s.status = vi.fn(() => ({ job: null })) } },
   {
     case: '项目缺失且错误含绝对路径',
     path: '/api/creation/v1/projects/prj-a',
@@ -327,14 +327,14 @@ describe('游标分页上限', () => {
     [MAX_PAGE_LIMIT, MAX_PAGE_LIMIT],
     [MAX_PAGE_LIMIT + 1, MAX_PAGE_LIMIT],
   ])('normalizePageLimit(%s) = %s', (input, expected) => {
-    expect(normalizePageLimit(input as number | undefined)).toBe(expected)
+    expect(normalizePageLimit(input)).toBe(expected)
   })
 
   it('默认 50、上限 200，列表永不返回无界数组', async () => {
     expect(DEFAULT_PAGE_LIMIT).toBe(50)
     expect(MAX_PAGE_LIMIT).toBe(200)
     const rows = Array.from({ length: 250 }, (_, index) => ({ id: `prj-${String(index)}` }))
-    const route = harness(service => { service.projects = vi.fn(async () => rows) })
+    const route = harness((service) => { service.projects = vi.fn(async () => rows) })
 
     for (const [query, expected, next] of [
       ['', 50, '50'],

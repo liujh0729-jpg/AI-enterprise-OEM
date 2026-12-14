@@ -156,8 +156,8 @@ describe('nearestPaletteColor', () => {
     expect(nearestPaletteColor('#12', palette)).toBeNull()
     expect(nearestPaletteColor('#zzzzzz', palette)).toBeNull()
     expect(nearestPaletteColor('#ff0000', [])).toBeNull()
-    expect(nearestPaletteColor('#ff0000', null as unknown as PaletteColor[])).toBeNull()
-    expect(nearestPaletteColor('#ff0000', [null as unknown as PaletteColor])).toBeNull()
+    expect(nearestPaletteColor('#ff0000', null)).toBeNull()
+    expect(nearestPaletteColor('#ff0000', [null])).toBeNull()
   })
 
   it('does not modify the palette', () => {
@@ -175,6 +175,6 @@ describe('paletteCss', () => {
 
   it('returns an empty string for an empty or unusable palette', () => {
     expect(paletteCss([])).toBe('')
-    expect(paletteCss(null as unknown as PaletteColor[])).toBe('')
+    expect(paletteCss(null)).toBe('')
   })
 })

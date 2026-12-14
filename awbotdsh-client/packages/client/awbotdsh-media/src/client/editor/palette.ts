@@ -250,15 +250,18 @@ export function extractPalette(
     .slice(0, clampCount(count))
 }
 
+/** 运行时可能收到空值或混入空条目（JSON 数据、旧调用方），签名如实覆盖这些情况。 */
+type PaletteInput = readonly (PaletteColor | null | undefined)[] | null | undefined
+
 /**
  * The palette entry closest to `hex` in plain RGB space, or null when `hex` is
  * not a color or the palette has no usable entry. Equal distances keep the
  * earlier entry. Neither argument is modified.
  */
-export function nearestPaletteColor(hex: string, palette: readonly PaletteColor[]): PaletteColor | null {
+export function nearestPaletteColor(hex: string, palette: PaletteInput): PaletteColor | null {
   const target = parseHexColor(hex)
   if (!target) return null
-  if (!Array.isArray(palette) || palette.length === 0) return null
+  if (!palette) return null
   let best: PaletteColor | null = null
   let bestDistance = Number.POSITIVE_INFINITY
   for (const color of palette) {
@@ -273,7 +276,10 @@ export function nearestPaletteColor(hex: string, palette: readonly PaletteColor[
 }
 
 /** The palette as a comma-separated `#rrggbb` list for a CSS custom property. */
-export function paletteCss(palette: readonly PaletteColor[]): string {
-  if (!Array.isArray(palette)) return ''
-  return palette.map(color => color.hex).join(', ')
+export function paletteCss(palette: PaletteInput): string {
+  if (!palette) return ''
+  return palette
+    .filter((color): color is PaletteColor => color !== null && color !== undefined)
+    .map(color => color.hex)
+    .join(', ')
 }

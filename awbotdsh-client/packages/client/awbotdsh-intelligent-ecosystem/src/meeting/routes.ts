@@ -49,7 +49,7 @@ function textOf (value: unknown): string {
  * @param action - `meeting/` 之后的部分。
  * @param body - POST JSON 体。
  */
-export async function meetingAction (service: MeetingService, method: 'GET' | 'POST', action: string, body: Record<string, unknown>): Promise<unknown> {
+export function meetingAction (service: MeetingService, method: 'GET' | 'POST', action: string, body: Record<string, unknown>): unknown {
   if (method === 'GET') {
     if (action === 'state') return service.state()
     if (action === 'identity') return service.localIdentity()
@@ -87,10 +87,6 @@ export function registerMeetingGuestRoutes (ctx: Context, service: MeetingServic
     if (req.method === 'OPTIONS') {
       res.writeHead(204)
       res.end()
-      return
-    }
-    if (!service) {
-      send(res, 503, { error: '会议服务未启动', code: 'meeting.not-started' })
       return
     }
     const url = new URL(req.url ?? '/', 'http://local')

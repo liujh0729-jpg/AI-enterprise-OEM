@@ -8,7 +8,11 @@
 import type { FailureClass } from '../contract/job.js'
 
 /** 网络/限流/超时等临时故障的文本记号（供应商适配器抛出的英文机器码）。 */
-const RETRYABLE_TEXT = /(?:\bECONNRESET\b|\bECONNREFUSED\b|\bETIMEDOUT\b|\bEAI_AGAIN\b|\bENOTFOUND\b|\bEPIPE\b|socket hang up|fetch failed|network error|timed? ?out|超时|网络异常|请求过于频繁)/iu
+const RETRYABLE_TEXT = new RegExp(
+  String.raw`(?:\bECONNRESET\b|\bECONNREFUSED\b|\bETIMEDOUT\b|\bEAI_AGAIN\b|\bENOTFOUND\b|\bEPIPE\b`
+  + String.raw`|socket hang up|fetch failed|network error|timed? ?out|超时|网络异常|请求过于频繁)`,
+  'iu',
+)
 
 /** 参数/鉴权/内容拒绝等确定性故障的文本记号。 */
 const FATAL_TEXT = /(?:unauthori[sz]ed|forbidden|invalid[_ ]request|缺少|不合法|不支持|只支持|未设置|未指定|鉴权|无权限|内容拒绝|参数错误)/iu

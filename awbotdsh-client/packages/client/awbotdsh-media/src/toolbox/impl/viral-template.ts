@@ -4,7 +4,7 @@ import type { ToolRun } from '../run.js'
 import { oneOf, text, uploads } from './shared.js'
 
 /** 强调色：进度条用 ffmpeg 的 0xRRGGBB。 */
-const ACCENTS: Readonly<Record<string, string>> = {
+const ACCENTS: Readonly<Record<'blue' | 'yellow' | 'pink', string>> = {
   blue: '0x5BA0FF',
   yellow: '0xFACC15',
   pink: '0xFF5BA0',
@@ -62,7 +62,7 @@ async function runViralTemplate(input: Record<string, unknown>, run: ToolRun): P
   if (videos.length === 0) throw new Error('请至少上传一个视频')
   const template = oneOf(input.template, ['hook', 'progress', 'hook-progress', 'cta'] as const, 'hook-progress')
   const accentKey = oneOf(input.color, ['blue', 'yellow', 'pink'] as const, 'blue')
-  const accent = ACCENTS[accentKey] ?? ACCENTS.blue!
+  const accent = ACCENTS[accentKey]
   const hook = text(input.hook)
   const cta = text(input.cta)
   const wantHook = template === 'hook' || template === 'hook-progress' || template === 'cta'

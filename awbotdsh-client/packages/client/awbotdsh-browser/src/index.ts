@@ -9,35 +9,48 @@
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { Context } from '@deepseek-ai/cordis'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-tools'
 import { BrowserAutomationService, type BrowserServiceDeps } from './browser-service.ts'
 import { browserTools } from './browser-tools.ts'
-import { CuaToolDesktopBackend, RpaService } from './rpa/service.ts'
+import { record, records, strOf } from './narrow.ts'
+import { CuaToolDesktopBackend, RpaService, type RpaImageStore } from './rpa/service.ts'
 import { AdaptiveDesktopBackend, CuaProgramDesktopBackend, type CuaProgramInvoker } from './rpa/desktop-program.ts'
 import { RpaError, RPA_ERROR_CODES } from './rpa/contracts.ts'
 import type { CuaToolInvoker, RpaExecutionContext } from './rpa/desktop.ts'
-import { vendorRequire, type VendorLaunch, type VendorProfiles, type VendorWsClient } from './vendor-loader.ts'
+import {
+  vendorRequire,
+  type VendorConfig,
+  type VendorExtensions,
+  type VendorKernels,
+  type VendorLaunch,
+  type VendorProfile,
+  type VendorProfiles,
+  type VendorRpa,
+  type VendorWsClient,
+} from './vendor-loader.ts'
 
-const config = vendorRequire<Vendor>('config.cjs')
+const config = vendorRequire<VendorConfig>('config.cjs')
 const profiles = vendorRequire<VendorProfiles>('profiles.cjs')
-const extensions = vendorRequire<Vendor>('chrome-extensions.cjs')
+const extensions = vendorRequire<VendorExtensions>('chrome-extensions.cjs')
 const launch = vendorRequire<VendorLaunch>('launch.cjs')
-const kernels = vendorRequire<Vendor>('kernels.cjs')
-const rpa = vendorRequire<Vendor>('rpa-runner.cjs')
+const kernels = vendorRequire<VendorKernels>('kernels.cjs')
+const rpa = vendorRequire<VendorRpa>('rpa-runner.cjs')
 const wsClient = vendorRequire<VendorWsClient>('ws-client.cjs')
 
 export const name = 'awbotdsh-browser'
 export const inject = ['webServer', 'tools']
 
-// vendor 层是无标注 CJS，保持与改造前一致的宽松取值；真正的类型收口在 vendor-loader 侧。
-type Vendor = Record<string, any>
-
+/** RPA 轮询与执行共用的进程内状态。 */
 interface RpaState {
-  last: any
+  last: Record<string, unknown> | null
   busy: boolean
-  tasks: any[]
+  tasks: Array<Record<string, unknown>>
 }
 
 function resolveBundledExtensions(importMetaUrl: string): string {
@@ -54,39 +67,31 @@ function resolveBundledExtensions(importMetaUrl: string): string {
   return fileURLToPath(new URL('../bundled-extensions', importMetaUrl))
 }
 
-function projectProfile(profile: any) {
-  const proxy = Object.assign({}, profile.proxy || {})
+function projectProfile(profile: VendorProfile): Record<string, unknown> {
+  const base = record(profile)
+  const proxy = record(profile.proxy)
   delete proxy.passwordCipher
-  return Object.assign({}, profile, {
-    proxyEnabled: proxy.mode === 'proxy',
-    proxy: Object.assign(proxy, { username: proxy.user || '' }),
-  })
+  return { ...base, proxyEnabled: proxy.mode === 'proxy', proxy: { ...proxy, username: textOf(proxy.user) ?? '' } }
 }
 
-function profileInput(input: Record<string, any>): Record<string, any> {
-  const proxy = Object.assign({}, input.proxy || {})
-  if (input.proxyEnabled !== undefined) proxy.mode = input.proxyEnabled ? 'proxy' : 'direct'
+function profileInput(input: Record<string, unknown>): Record<string, unknown> {
+  const proxy: Record<string, unknown> = record(input.proxy)
+  if (input.proxyEnabled !== undefined) proxy.mode = input.proxyEnabled === true ? 'proxy' : 'direct'
   if (proxy.username !== undefined && proxy.user === undefined) proxy.user = proxy.username
-  return Object.assign({}, input, { proxy })
+  return { ...input, proxy }
 }
 
-function serviceProfile(profile: any): ReturnType<BrowserServiceDeps['profiles']['list']>[number] {
+function serviceProfile(profile: VendorProfile): ReturnType<BrowserServiceDeps['profiles']['list']>[number] {
   return {
-    id: String(profile?.id || ''),
-    name: String(profile?.name || ''),
-    platform: String(profile?.platform || ''),
+    id: profile.id,
+    name: profile.name,
+    platform: profile.platform,
     proxy: {
-      mode: String(profile?.proxy?.mode || 'direct'),
-      host: String(profile?.proxy?.host || ''),
-      hasPassword: profile?.proxy?.hasPassword === true,
+      mode: profile.proxy?.mode ?? 'direct',
+      host: profile.proxy?.host ?? '',
+      hasPassword: profile.proxy?.hasPassword === true,
     },
   }
-}
-
-function record(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : {}
 }
 
 function browserServiceDeps(kernelReady: () => boolean): BrowserServiceDeps {
@@ -108,62 +113,64 @@ function browserServiceDeps(kernelReady: () => boolean): BrowserServiceDeps {
       open: async (id: string, signal?: AbortSignal) => {
         const opened = await launch.open(id, signal)
         const result: Awaited<ReturnType<BrowserServiceDeps['launch']['open']>> = {
-          profileId: String(opened?.profileId || id),
-          cdpPort: Number(opened?.cdpPort) || 0,
+          profileId: opened.profileId || id,
+          cdpPort: opened.cdpPort || 0,
         }
-        if (opened?.name !== undefined) result.name = String(opened.name)
-        if (opened?.pid !== undefined) result.pid = Number(opened.pid) || 0
-        if (opened?.openedAt !== undefined) result.openedAt = String(opened.openedAt)
+        result.name = opened.name
+        if (opened.pid !== undefined) result.pid = opened.pid || 0
+        result.openedAt = opened.openedAt
         return result
       },
-      close: async (id: string) => ({ closed: (await launch.close(id))?.closed === true }),
-      closeAll: async () => ({ closed: (await launch.closeAll())?.closed === true }),
-      listOpen: () => launch.listOpen().map((item: any) => {
+      close: async (id: string) => ({ closed:  (await launch.close(id)).closed }),
+      closeAll: async () => ({ closed:  (await launch.closeAll()).closed }),
+      listOpen: () => launch.listOpen().map((item) => {
         const result: ReturnType<BrowserServiceDeps['launch']['listOpen']>[number] = {
-          profileId: String(item?.profileId || ''),
-          pid: Number(item?.pid) || 0,
+          profileId: item.profileId,
+          pid: item.pid ?? 0,
         }
-        if (item?.name !== undefined) result.name = String(item.name)
-        if (item?.openedAt !== undefined) result.openedAt = String(item.openedAt)
-        if (item?.cdpPort !== undefined) result.cdpPort = Number(item.cdpPort) || 0
+        result.name = item.name
+        result.openedAt = item.openedAt
+        if (item.cdpPort !== undefined) result.cdpPort = item.cdpPort || 0
         return result
       }),
       pages: async () => {
         const items = await launch.pages()
         if (!Array.isArray(items)) return []
-        return items.map((page: any) => ({
-          id: String(page?.id || ''),
-          ...(page?.targetId === undefined ? {} : { targetId: String(page.targetId) }),
-          url: String(page?.url || ''),
-          ...(page?.title === undefined ? {} : { title: String(page.title) }),
-          ...(page?.profileId === undefined ? {} : { profileId: String(page.profileId) }),
-          ...(page?.profileName === undefined ? {} : { profileName: String(page.profileName) }),
+        return items.map(page => ({
+          id: page.id,
+          ...(page.targetId === undefined ? {} : { targetId: page.targetId }),
+          url: page.url ?? '',
+          ...(page.title === undefined ? {} : { title: page.title }),
+          ...(page.profileId === undefined ? {} : { profileId: page.profileId }),
+          ...(page.profileName === undefined ? {} : { profileName: page.profileName }),
         }))
       },
       shutdown: async () => { await launch.shutdown() },
     },
     wsClient: {
-      listPages: async (port: number, signal?: AbortSignal) => (await wsClient.listPages(port, signal)).map((page: any) => ({
-        id: String(page?.id || ''),
-        ...(page?.targetId === undefined ? {} : { targetId: String(page.targetId) }),
-        url: String(page?.url || ''),
-        ...(page?.title === undefined ? {} : { title: String(page.title) }),
-        ...(page?.profileId === undefined ? {} : { profileId: String(page.profileId) }),
-        ...(page?.profileName === undefined ? {} : { profileName: String(page.profileName) }),
+      listPages: async (port: number, signal?: AbortSignal) => (await wsClient.listPages(port, signal)).map(page => ({
+        id: page.id,
+        ...(page.targetId === undefined ? {} : { targetId: page.targetId }),
+        url: page.url ?? '',
+        ...(page.title === undefined ? {} : { title: page.title }),
+        ...(page.profileId === undefined ? {} : { profileId: page.profileId }),
+        ...(page.profileName === undefined ? {} : { profileName: page.profileName }),
       })),
       browserSession: async (port: number, timeoutMs?: number, targetId?: string, signal?: AbortSignal) => {
         const session = await wsClient.browserSession(port, timeoutMs, targetId, signal)
         return {
           page: session.page === null ? null : {
-            targetId: String(session.page.targetId ?? ''),
-            ...(session.page.url === undefined ? {} : { url: String(session.page.url) }),
-            ...(session.page.title === undefined ? {} : { title: String(session.page.title) }),
+            targetId: session.page.targetId ?? '',
+            ...(session.page.url === undefined ? {} : { url: session.page.url }),
+            ...(session.page.title === undefined ? {} : { title: session.page.title }),
           },
           sessionId: session.sessionId,
-          call: (method: string, params?: Record<string, unknown>, ms?: number, sig?: AbortSignal) => session.call(method, params, ms, sig),
-          browserCall: (method: string, params?: Record<string, unknown>, ms?: number, sig?: AbortSignal) => session.browserCall(method, params, ms, sig),
+          call: (method: string, params?: Record<string, unknown>, ms?: number, sig?: AbortSignal) =>
+            session.call(method, params, ms, sig),
+          browserCall: (method: string, params?: Record<string, unknown>, ms?: number, sig?: AbortSignal) =>
+            session.browserCall(method, params, ms, sig),
           onEvent: (handler: (message: Record<string, unknown>) => void) => session.onEvent(handler),
-          close: () => session.close(),
+          close: () =>{  session.close() },
         }
       },
     },
@@ -181,21 +188,21 @@ function browserServiceDeps(kernelReady: () => boolean): BrowserServiceDeps {
         record(await rpa.stop(profileId, workflowId, options)),
     },
     extensions: {
-      list: () => extensions.list().map((item: any) => ({
-        id: String(item?.id || ''),
-        name: String(item?.name || ''),
-        version: String(item?.version || ''),
-        builtin: item?.builtin === true,
-        disabled: item?.disabled === true,
+      list: () => extensions.list().map(item => ({
+        id: item.id,
+        name: item.name,
+        version: item.version,
+        builtin: item.builtin,
+        disabled: item.disabled === true,
       })),
       setEnabled: (id: string, enabled: boolean) => extensions.setEnabled(id, enabled),
-      runtimeId: (id: string) => String(extensions.runtimeId(id) || ''),
+      runtimeId: (id: string) => extensions.runtimeId(id),
     },
     kernelReady,
   }
 }
 
-function projectKernels(items: any[], currentKernel: string) {
+function projectKernels(items: ReturnType<VendorKernels['list']>, currentKernel: string) {
   return items.map(item => ({
     id: item.version,
     name: item.version,
@@ -212,15 +219,15 @@ function dataDir(): string {
   return join(dshHome(), 'awbotdsh-browser')
 }
 
-async function readJson(file: string, fallback: any): Promise<any> {
+async function readJson<T>(file: string, fallback: T): Promise<T> {
   try {
-    return JSON.parse(await readFile(file, 'utf8'))
+    return JSON.parse(await readFile(file, 'utf8')) as T
   } catch {
     return fallback
   }
 }
 
-async function writeJson(file: string, value: any): Promise<void> {
+async function writeJson(file: string, value: unknown): Promise<void> {
   await mkdir(dirname(file), { recursive: true }).catch(() => undefined)
   await writeFile(file, JSON.stringify(value, null, 2))
 }
@@ -229,40 +236,44 @@ function settingsFile(): string {
   return join(dataDir(), 'settings.json')
 }
 
-async function settings(): Promise<Record<string, any>> {
+async function settings(): Promise<Record<string, unknown>> {
   return readJson(settingsFile(), { maxOpen: 20, kernelDir: '', rpaAutoRun: true })
 }
 
 async function linkState(): Promise<{ baseUrl: string; token: string } | null> {
-  const value = await readJson(join(dshHome(), 'awbotdsh-link', 'link.json'), null)
-  if (!value || !value.baseUrl || !value.token) return null
-  return { baseUrl: String(value.baseUrl), token: String(value.token) }
+  const value = await readJson<Record<string, unknown> | null>(join(dshHome(), 'awbotdsh-link', 'link.json'), null)
+  const baseUrl = textOf(value?.baseUrl)
+  const token = textOf(value?.token)
+  if (baseUrl === undefined || token === undefined || baseUrl === '' || token === '') return null
+  return { baseUrl, token }
 }
 
-async function platformRpa(pathname: string, init: RequestInit = {}): Promise<any> {
+async function platformRpa(pathname: string, init: RequestInit = {}): Promise<Record<string, unknown>> {
   const link = await linkState()
   if (!link) throw new Error('平台未配对：先在「设置 → 账号与余额」完成设备绑定')
+  const headers = new Headers(init.headers)
+  if (!headers.has('content-type')) headers.set('content-type', 'application/json')
+  if (!headers.has('x-bot-token')) headers.set('x-bot-token', link.token)
   const res = await fetch(`${link.baseUrl}/api/public/awbotdsh${pathname}`, {
     ...init,
-    headers: {
-      'content-type': 'application/json',
-      'x-bot-token': link.token,
-      ...(init.headers || {}),
-    },
+    headers,
     signal: AbortSignal.timeout(30000),
   })
-  const data = await res.json().catch(() => null)
-  if (!res.ok || !data || data.ok === false) {
-    throw new Error((data && data.message) || `平台返回 HTTP ${res.status}`)
+  const data: unknown = await res.json().catch(() => null)
+  const payload = record(data)
+  if (!res.ok || !data || payload.ok === false) {
+    throw new Error(textOf(payload.message) || `平台返回 HTTP ${res.status}`)
   }
-  return data
+  return payload
 }
 
-async function runRpaTask(task: any, runtime: RpaState, signal?: AbortSignal): Promise<any> {
+async function runRpaTask(
+  task: Record<string, unknown>, runtime: RpaState, signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
   if (runtime.busy) throw new Error('本机正在执行另一条 RPA 任务')
   runtime.busy = true
   try {
-    const outcome = await rpa.run(task, { signal })
+    const outcome = await rpa.run(task, signal === undefined ? {} : { signal })
     runtime.last = { taskId: task.taskId || 0, status: outcome.status, message: outcome.message || '', at: new Date().toISOString() }
     return outcome
   } finally {
@@ -272,21 +283,21 @@ async function runRpaTask(task: any, runtime: RpaState, signal?: AbortSignal): P
 
 async function refreshRpa(runtime: RpaState): Promise<void> {
   const list = await platformRpa('/rpa/tasks')
-  runtime.tasks = (Array.isArray(list.list) ? list.list : []).map((task: any) => ({
+  runtime.tasks = records(list.list).map(task => ({
     ...task,
     id: task.taskId ?? task.id,
     title: task.title || task.name || task.taskId || task.id || '',
-    done: ['done', 'completed', 'finished', 'success'].includes(String(task.status || '').toLowerCase()),
+    done: ['done', 'completed', 'finished', 'success'].includes(strOf(task.status).toLowerCase()),
     running: runtime.busy && (task.taskId ?? task.id) === runtime.last?.taskId,
   }))
 }
 
-async function executeRpaClaim(task: any, runtime: RpaState): Promise<any> {
-  let outcome: any
+async function executeRpaClaim(task: Record<string, unknown>, runtime: RpaState): Promise<Record<string, unknown>> {
+  let outcome: Record<string, unknown>
   try {
     outcome = await runRpaTask(task, runtime, AbortSignal.timeout(3_700_000))
-  } catch (error: any) {
-    outcome = { status: 'failed', message: error.message || '执行失败', output: {} }
+  } catch (error: unknown) {
+    outcome = { status: 'failed', message: error instanceof Error ? error.message : '执行失败', output: {} }
   }
   await platformRpa('/rpa/finish', {
     method: 'POST',
@@ -312,23 +323,40 @@ async function pollRpa(runtime: RpaState): Promise<void> {
   if (!link) return
   try {
     const list = await platformRpa('/rpa/tasks')
-    const items = Array.isArray(list.list) ? list.list : []
+    const items = records(list.list)
     if (!items.length) return
     const claimed = await platformRpa('/rpa/claim', { method: 'POST', body: JSON.stringify({}) })
-    const task = claimed.task || claimed
-    if (!task || !task.taskId) return
+    const task = record(claimed.task ?? claimed)
+    if (!task.taskId) return
     await executeRpaClaim(task, runtime)
   } catch {
     /* 平台不可达/暂无任务：下一轮再试 */
   }
 }
 
-function send(res: any, status: number, body: unknown) {
-  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
-  res.end(JSON.stringify(body))
+/** 读取成交付文本的标量：非字符串得到 `undefined`。 */
+function textOf(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined
 }
 
-async function body(req: any): Promise<Record<string, any>> {
+/** 错误消息：`Error` 取 `message`，其余结构按记录读取，缺失时用回退文本。 */
+function errorMessage(error: unknown, fallback: string): string {
+  const message = error instanceof Error ? error.message : record(error).message
+  return typeof message === 'string' && message !== '' ? message : fallback
+}
+
+/** 断言 vendor 写操作返回值：null 表示目标不存在或写入失败。 */
+function requireProfile(profile: VendorProfile | null): VendorProfile {
+  if (profile === null) throw new Error('窗口不存在或写入失败')
+  return profile
+}
+
+function send(res: ServerResponse, status: number, payload: unknown) {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
+  res.end(JSON.stringify(payload))
+}
+
+async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
   return new Promise((resolveBody) => {
     let raw = ''
     req.on('data', (chunk: Buffer) => {
@@ -337,17 +365,16 @@ async function body(req: any): Promise<Record<string, any>> {
     })
     req.on('end', () => {
       try {
-        const value = JSON.parse(raw || '{}')
-        resolveBody(value && typeof value === 'object' ? value : {})
+        resolveBody(record(JSON.parse(raw || '{}')))
       } catch {
         resolveBody({})
       }
     })
-    req.on('error', () => resolveBody({}))
+    req.on('error', () =>{  resolveBody({}) })
   })
 }
 
-function state(cfg: Record<string, any>, runtime: RpaState) {
+function state(cfg: Record<string, unknown>, runtime: RpaState) {
   return {
     profiles: profiles.list(),
     open: launch.listOpen(),
@@ -365,27 +392,86 @@ function state(cfg: Record<string, any>, runtime: RpaState) {
   }
 }
 
-function createCuaInvoker(ctx: any): CuaToolInvoker {
+/** 本文件读取的工具批处理入参类型（`ctx.tools.execute`）。 */
+type ToolBatchRequest = Parameters<Context['tools']['execute']>[0]
+/** 批处理入参里的 Agent 作用域类型。 */
+type BatchAgent = NonNullable<ToolBatchRequest['agent']>
+
+/** 宿主 Web 服务器的路由面（`webServer`），只声明本文件注册用到的成员。 */
+interface WebServerLike {
+  register(route: {
+    kind: 'prefix'
+    path: string
+    auth: 'required'
+    handler: (req: IncomingMessage, res: ServerResponse, peer?: WebPeerLike) => void | Promise<void>
+  }): () => void
+}
+
+/** 路由处理函数收到的对端身份。 */
+interface WebPeerLike {
+  readonly principal: { readonly kind: string }
+}
+
+/** 宿主侧的提问服务（`userQuestions`），只声明本文件读取的成员。 */
+interface UserQuestionsService {
+  ask(request: {
+    questions: Array<{ id: string; header: string; question: string; options: Array<{ label: string }> }>
+    agent: unknown
+    signal?: AbortSignal
+  }): Promise<{ answers?: Array<{ selected?: string[] }> }>
+}
+
+/** 宿主侧的插件管理器（`pluginManager`），只声明本文件读取的成员。 */
+interface PluginManagerService {
+  listBundles(): Promise<Array<Record<string, unknown>>>
+  listPlugins(): Promise<Array<Record<string, unknown>>>
+  setBundleEnabled(name: string, enabled: boolean): Promise<{ application?: unknown }>
+}
+
+/** 宿主侧的 CUA 权限面（`cuaAccess`），只声明本文件读取的成员。 */
+interface CuaAccessService {
+  systemStatus(): Promise<Record<string, unknown>>
+}
+
+/**
+ * 读取一个未在该包类型面声明的宿主服务。
+ * @param ctx - 宿主 Context。
+ * @param name - 服务名。
+ * @returns 服务实例；未提供时 `undefined`，类型由调用方断言。
+ */
+function hostService(ctx: Context, name: string): unknown {
+  return ctx.get(name, false) as unknown
+}
+
+/** RPA 执行上下文里的 Agent 作用域。 */
+function agentScope(exec: RpaExecutionContext): object | undefined {
+  return typeof exec.agent === 'object' && exec.agent !== null ? exec.agent : undefined
+}
+
+function createCuaInvoker(ctx: Context): CuaToolInvoker {
   return {
     available(exec: RpaExecutionContext): boolean {
-      return Boolean(exec.agent && typeof ctx.tools?.get === 'function' && ctx.tools.get('cua', exec.agent))
+      const scope = agentScope(exec)
+      return scope !== undefined && ctx.tools.get('cua', scope) !== undefined
     },
     async call(method: string, params: Record<string, unknown>, exec: RpaExecutionContext): Promise<unknown> {
-      if (!exec.agent || typeof ctx.tools?.execute !== 'function') {
+      const agent = agentScope(exec)
+      if (agent === undefined) {
         throw new RpaError('Computer Use is not available for this Agent.', RPA_ERROR_CODES.channelUnavailable)
       }
-      const batch = await ctx.tools.execute({
+      const request: ToolBatchRequest = {
         calls: [{
           type: 'tool-call',
-          id: 'rpa-cua-' + randomUUID(),
+          id: ToolCallId('rpa-cua-' + randomUUID()),
           name: 'cua',
           arguments: JSON.stringify({ method, params }),
         }],
-        agent: exec.agent,
+        agent: agent as BatchAgent,
         signal: exec.signal,
-      })
-      const result = batch?.results?.[0]?.result
-      if (!result || result.isError === true) {
+      }
+      const batch = await ctx.tools.execute(request)
+      const result = batch.results[0]?.result
+      if (result === undefined || result.isError) {
         throw new RpaError('Computer Use rejected the native operation.', RPA_ERROR_CODES.actionFailed)
       }
       return result.value
@@ -393,27 +479,30 @@ function createCuaInvoker(ctx: any): CuaToolInvoker {
   }
 }
 
-function createCuaProgramInvoker(ctx: any): CuaProgramInvoker {
+function createCuaProgramInvoker(ctx: Context): CuaProgramInvoker {
   return {
     available(exec: RpaExecutionContext): boolean {
-      return Boolean(exec.agent && typeof ctx.tools?.get === 'function' && ctx.tools.get('cua_run_code', exec.agent))
+      const scope = agentScope(exec)
+      return scope !== undefined && ctx.tools.get('cua_run_code', scope) !== undefined
     },
     async run(code: string, exec: RpaExecutionContext): Promise<unknown> {
-      if (!exec.agent || typeof ctx.tools?.execute !== 'function') {
+      const agent = agentScope(exec)
+      if (agent === undefined) {
         throw new RpaError('Computer Use program mode is not available for this Agent.', RPA_ERROR_CODES.channelUnavailable)
       }
-      const batch = await ctx.tools.execute({
+      const request: ToolBatchRequest = {
         calls: [{
           type: 'tool-call',
-          id: 'rpa-cua-program-' + randomUUID(),
+          id: ToolCallId('rpa-cua-program-' + randomUUID()),
           name: 'cua_run_code',
           arguments: JSON.stringify({ code, description: 'AWBotDSH RPA visual fallback' }),
         }],
-        agent: exec.agent,
+        agent: agent as BatchAgent,
         signal: exec.signal,
-      })
-      const result = batch?.results?.[0]?.result
-      if (!result || result.isError === true) {
+      }
+      const batch = await ctx.tools.execute(request)
+      const result = batch.results[0]?.result
+      if (result === undefined || result.isError) {
         throw new RpaError('Computer Use rejected the visual fallback program.', RPA_ERROR_CODES.actionFailed)
       }
       return result.value
@@ -421,9 +510,10 @@ function createCuaProgramInvoker(ctx: any): CuaProgramInvoker {
   }
 }
 
-async function confirmSensitive(ctx: any, message: string, exec: RpaExecutionContext): Promise<boolean> {
-  const questions = ctx.get?.('userQuestions') ?? ctx.userQuestions
-  if (!questions || !exec.agent) return false
+async function confirmSensitive(ctx: Context, message: string, exec: RpaExecutionContext): Promise<boolean> {
+  const questions = hostService(ctx, 'userQuestions') as UserQuestionsService | undefined
+  const agent = agentScope(exec)
+  if (questions === undefined || agent === undefined) return false
   const answer = await questions.ask({
     questions: [{
       id: 'rpa-confirm',
@@ -431,14 +521,14 @@ async function confirmSensitive(ctx: any, message: string, exec: RpaExecutionCon
       question: message,
       options: [{ label: 'Allow once' }, { label: 'Deny' }],
     }],
-    agent: exec.agent,
+    agent,
     signal: exec.signal,
   })
-  const selected = answer?.answers?.[0]?.selected
+  const selected = answer.answers?.[0]?.selected
   return Array.isArray(selected) && (selected.includes('Allow once') || selected.includes('允许本次'))
 }
 
-async function cuaStatus(ctx: any): Promise<{
+async function cuaStatus(ctx: Context): Promise<{
   installed: boolean
   enabled: boolean
   providerReady: boolean
@@ -446,10 +536,10 @@ async function cuaStatus(ctx: any): Promise<{
   error: string
 }> {
   try {
-    const manager = ctx.get?.('pluginManager') ?? ctx.pluginManager
-    if (!manager) return { installed: false, enabled: false, providerReady: false, permissionReady: false, error: 'plugin manager unavailable' }
-    const bundles: any[] = await manager.listBundles()
-    const plugins: any[] = await manager.listPlugins()
+    const manager = hostService(ctx, 'pluginManager') as PluginManagerService | undefined
+    if (manager === undefined) return { installed: false, enabled: false, providerReady: false, permissionReady: false, error: 'plugin manager unavailable' }
+    const bundles = await manager.listBundles()
+    const plugins = await manager.listPlugins()
     const bundle = bundles.find(item => item.name === '@deepseek-ai/dsh-cua-bundle')
     const providerReady = plugins.some(item => item.enabled === true
       && (item.moduleName === '@deepseek-ai/dsh-cua-windows'
@@ -459,8 +549,8 @@ async function cuaStatus(ctx: any): Promise<{
     let permissionReady = false
     if (bundle?.enabled === true) {
       try {
-        const access = ctx.get?.('cuaAccess') ?? ctx.cuaAccess
-        const permissions: Record<string, unknown> | null = access?.systemStatus === undefined
+        const access = hostService(ctx, 'cuaAccess') as CuaAccessService | undefined
+        const permissions: Record<string, unknown> | null = access === undefined
           ? null
           : await access.systemStatus()
         permissionReady = permissions?.platform === 'darwin'
@@ -480,20 +570,20 @@ async function cuaStatus(ctx: any): Promise<{
       error: '',
     }
   } catch (error) {
-    return { installed: false, enabled: false, providerReady: false, permissionReady: false, error: error instanceof Error ? error.message : String(error) }
+    return { installed: false, enabled: false, providerReady: false, permissionReady: false, error: errorMessage(error, 'unknown error') }
   }
 }
 
-async function enableCua(ctx: any): Promise<{ enabled: boolean; restartRequired: boolean }> {
-  const manager = ctx.get?.('pluginManager') ?? ctx.pluginManager
-  if (!manager) throw new Error('插件管理器尚未就绪')
+async function enableCua(ctx: Context): Promise<{ enabled: boolean; restartRequired: boolean }> {
+  const manager = hostService(ctx, 'pluginManager') as PluginManagerService | undefined
+  if (manager === undefined) throw new Error('插件管理器尚未就绪')
   const result = await manager.setBundleEnabled('@deepseek-ai/dsh-cua-bundle', true)
-  return { enabled: true, restartRequired: result?.application === 'restart-required' }
+  return { enabled: true, restartRequired: result.application === 'restart-required' }
 }
 
-async function browserSettingsState(cfg: Record<string, any>, runtime: RpaState, ctx?: any) {
+async function browserSettingsState(cfg: Record<string, unknown>, runtime: RpaState, ctx?: Context) {
   let currentKernel = ''
-  let kernelItems: any[] = []
+  let kernelItems: ReturnType<VendorKernels['list']> = []
   try {
     currentKernel = kernels.locate()
     kernelItems = kernels.list()
@@ -524,11 +614,11 @@ async function browserSettingsState(cfg: Record<string, any>, runtime: RpaState,
   }
 }
 
-export async function apply(ctx: any): Promise<void> {
+export async function apply(ctx: Context): Promise<void> {
   const cfg = await settings()
   config.configure({
     dataDir: dataDir(),
-    kernelDir: String(cfg.kernelDir || process.env.AWBOTDSH_KERNEL_DIR || join(dataDir(), 'kernels')),
+    kernelDir: strOf(cfg.kernelDir) || process.env.AWBOTDSH_KERNEL_DIR || join(dataDir(), 'kernels'),
     extensionsDir: resolveBundledExtensions(import.meta.url),
   })
   const rpaRuntime: RpaState = { last: null, busy: false, tasks: [] }
@@ -536,6 +626,7 @@ export async function apply(ctx: any): Promise<void> {
     try { return Boolean(kernels.locate()) } catch { return false }
   }))
 
+  const imageStore = hostService(ctx, 'attachments') as RpaImageStore | undefined
   const rpaService = new RpaService({
     browser: service,
     desktop: new AdaptiveDesktopBackend(
@@ -543,65 +634,68 @@ export async function apply(ctx: any): Promise<void> {
       new CuaProgramDesktopBackend(createCuaProgramInvoker(ctx)),
     ),
     dataDir: dataDir(),
-    ...(ctx.get?.('attachments') === undefined ? {} : { imageStore: ctx.get('attachments') }),
+    ...(imageStore === undefined ? {} : { imageStore }),
     confirmSensitive: (message, exec) => confirmSensitive(ctx, message, exec),
   })
-  for (const definition of browserTools(service, rpaService, () => ctx.get('awbotdshMediaApi'))) ctx.effect(() => ctx.tools.register(definition))
+  for (const definition of browserTools(service, rpaService, () => hostService(ctx, 'awbotdshMediaApi'))) {
+    ctx.effect(() => ctx.tools.register(definition))
+  }
 
-  ctx.inject(['webServer'], (child: any) => {
-    child.effect(() => child.webServer.register({
+  ctx.inject(['webServer'], (child) => {
+    const webServer = child.get('webServer', false) as WebServerLike
+    child.effect(() => webServer.register({
       kind: 'prefix',
       path: '/api/awbotdsh-browser',
       auth: 'required',
-      handler: async (req: any, res: any, peer?: any) => {
-        if (peer?.principal?.kind !== 'owner') return send(res, 403, { error: '仅宿主所有者可访问浏览器控制接口' })
+      handler: async (req, res, peer) => {
+        if (peer?.principal.kind !== 'owner') {  send(res, 403, { error: '仅宿主所有者可访问浏览器控制接口' }); return }
         try {
           const url = new URL(req.url || '/', 'http://local')
           const action = url.pathname.slice('/api/awbotdsh-browser/'.length)
           if (action === 'state' && req.method === 'GET') {
-            return send(res, 200, await browserSettingsState(await settings(), rpaRuntime, ctx))
+            send(res, 200, await browserSettingsState(await settings(), rpaRuntime, ctx)); return
           }
-          if (req.method !== 'POST') return send(res, 405, { error: '请使用 POST 请求' })
+          if (req.method !== 'POST') {  send(res, 405, { error: '请使用 POST 请求' }); return }
           const data = await body(req)
           const current = await settings()
-          if (action === 'profiles') return send(res, 200, projectProfile(profiles.create(profileInput(data))))
+          if (action === 'profiles') {  send(res, 200, projectProfile(requireProfile(profiles.create(profileInput(data))))); return }
           const profileMatch = action.match(/^profiles\/([^/]+)$/)
           if (profileMatch) {
             const id = decodeURIComponent(profileMatch[1] || '')
-            if (data.remove === true) return send(res, 200, profiles.remove(id))
-            return send(res, 200, projectProfile(profiles.update(id, profileInput(data))))
+            if (data.remove === true) {  send(res, 200, profiles.remove(id)); return }
+            send(res, 200, projectProfile(requireProfile(profiles.update(id, profileInput(data))))); return
           }
           if (action === 'open') {
-            return send(res, 200, await service.manage({ action: 'open', profileId: data.profileId }, AbortSignal.timeout(120_000)))
+            send(res, 200, await service.manage({ action: 'open', profileId: data.profileId }, AbortSignal.timeout(120_000))); return
           }
           if (action === 'default') {
-            const id = String(data.profileId || '')
+            const id = strOf(data.profileId)
             if (!profiles.get(id)) throw new Error('窗口不存在')
-            return send(res, 200, profiles.setAgentProfile(id))
+            send(res, 200, profiles.setAgentProfile(id)); return
           }
           if (action === 'navigate') {
-            return send(res, 200, await service.manage({ action: 'navigate', profileId: data.profileId, url: data.url }, AbortSignal.timeout(120_000)))
+            send(res, 200, await service.manage({ action: 'navigate', profileId: data.profileId, url: data.url }, AbortSignal.timeout(120_000))); return
           }
           const extensionMatch = action.match(/^extensions\/([^/]+)$/)
           if (extensionMatch) {
             extensions.setEnabled(decodeURIComponent(extensionMatch[1] || ''), data.enabled !== false)
-            return send(res, 200, { ok: true })
+            send(res, 200, { ok: true }); return
           }
           if (action === 'kernels') {
-            const target = String(data.path || '').trim()
+            const target = strOf(data.path).trim()
             if (!target) throw new Error('请填写内核 ZIP 或内核目录的完整路径')
             const installed = /\.zip$/i.test(target)
-              ? kernels.installFromZip(target, { version: data.version })
-              : kernels.installFromDir(target, { version: data.version })
-            return send(res, 200, installed)
+              ? kernels.installFromZip(target, { version: textOf(data.version) })
+              : kernels.installFromDir(target, { version: textOf(data.version) })
+            send(res, 200, installed); return
           }
           const kernelMatch = action.match(/^kernels\/([^/]+)$/)
-          if (kernelMatch) return send(res, 200, kernels.remove(decodeURIComponent(kernelMatch[1] || '')))
+          if (kernelMatch) {  send(res, 200, kernels.remove(decodeURIComponent(kernelMatch[1] || ''))); return }
           if (action === 'kernel-root') {
-            current.kernelDir = String(data.path || '').trim()
+            current.kernelDir = strOf(data.path).trim()
             await writeJson(settingsFile(), current)
             config.configure({ kernelDir: current.kernelDir || join(dataDir(), 'kernels') })
-            return send(res, 200, { ok: true })
+            send(res, 200, { ok: true }); return
           }
           if (action === 'rpa') {
             if (data.auto !== undefined) {
@@ -610,89 +704,91 @@ export async function apply(ctx: any): Promise<void> {
             }
             if (data.taskId) {
               const claimed = await platformRpa('/rpa/claim', { method: 'POST', body: JSON.stringify({ taskId: data.taskId }) })
-              const task = claimed.task || claimed
-              if (!task?.taskId) throw new Error('没有领取到可执行的 RPA 任务')
+              const task = record(claimed.task ?? claimed)
+              if (!task.taskId) throw new Error('没有领取到可执行的 RPA 任务')
               const outcome = await executeRpaClaim(task, rpaRuntime)
               await refreshRpa(rpaRuntime).catch(() => undefined)
-              return send(res, 200, outcome)
+              send(res, 200, outcome); return
             }
             await refreshRpa(rpaRuntime)
-            return send(res, 200, { ok: true })
+            send(res, 200, { ok: true }); return
           }
           if (action === 'cua/enable') {
             const result = await enableCua(ctx)
-            return send(res, 200, { ...result, cua: await cuaStatus(ctx) })
+            send(res, 200, { ...result, cua: await cuaStatus(ctx) }); return
           }
-          return send(res, 404, { error: '接口不存在' })
-        } catch (error: any) {
-          return send(res, 400, { error: error.message || '请求失败', ...(error.code ? { code: String(error.code) } : {}) })
+          send(res, 404, { error: '接口不存在' }); return
+        } catch (error: unknown) {
+          const detail = record(error)
+          send(res, 400, { error: errorMessage(error, '请求失败'), ...(detail.code ? { code: strOf(detail.code) } : {}) }); return
         }
       },
     }))
-    child.effect(() => child.webServer.register({
+    child.effect(() => webServer.register({
       kind: 'prefix',
       path: '/api/browser',
       auth: 'required',
-      handler: async (req: any, res: any, peer?: any) => {
-        if (peer?.principal?.kind !== 'owner') return send(res, 403, { error: '仅宿主所有者可访问浏览器控制接口' })
+      handler: async (req, res, peer) => {
+        if (peer?.principal.kind !== 'owner') {  send(res, 403, { error: '仅宿主所有者可访问浏览器控制接口' }); return }
         try {
           const url = new URL(req.url || '/', 'http://local')
           const action = url.pathname.slice('/api/browser/'.length)
           const data = req.method === 'POST' ? await body(req) : {}
           const current = await settings()
-          if (action === 'state') return send(res, 200, state(current, rpaRuntime))
-          if (action === 'profile/create') return send(res, 200, profiles.create(data))
-          if (action === 'profile/update') return send(res, 200, profiles.update(data.id, data))
-          if (action === 'profile/remove') return send(res, 200, profiles.remove(data.id))
-          if (action === 'profile/setAgent') return send(res, 200, profiles.setAgentProfile(data.id))
-          if (action === 'open') return send(res, 200, await service.manage({ action: 'open', profileId: data.id }, AbortSignal.timeout(120_000)))
-          if (action === 'close') return send(res, 200, await service.manage({ action: 'close', profileId: data.id }, AbortSignal.timeout(120_000)))
-          if (action === 'closeAll') return send(res, 200, await service.manage({ action: 'close_all' }, AbortSignal.timeout(120_000)))
-          if (action === 'navigate') return send(res, 200, await service.manage({ action: 'navigate', profileId: data.id, url: data.url }, AbortSignal.timeout(120_000)))
-          if (action === 'pages') return send(res, 200, { items: await launch.pages() })
+          if (action === 'state') {  send(res, 200, state(current, rpaRuntime)); return }
+          if (action === 'profile/create') {  send(res, 200, profiles.create(data)); return }
+          if (action === 'profile/update') {  send(res, 200, profiles.update(strOf(data.id), data)); return }
+          if (action === 'profile/remove') {  send(res, 200, profiles.remove(strOf(data.id))); return }
+          if (action === 'profile/setAgent') {  send(res, 200, profiles.setAgentProfile(strOf(data.id))); return }
+          if (action === 'open') {  send(res, 200, await service.manage({ action: 'open', profileId: data.id }, AbortSignal.timeout(120_000))); return }
+          if (action === 'close') {  send(res, 200, await service.manage({ action: 'close', profileId: data.id }, AbortSignal.timeout(120_000))); return }
+          if (action === 'closeAll') {  send(res, 200, await service.manage({ action: 'close_all' }, AbortSignal.timeout(120_000))); return }
+          if (action === 'navigate') {  send(res, 200, await service.manage({ action: 'navigate', profileId: data.id, url: data.url }, AbortSignal.timeout(120_000))); return }
+          if (action === 'pages') {  send(res, 200, { items: await launch.pages() }); return }
           if (action === 'settings/save') {
-            current.kernelDir = String(data.kernelDir || current.kernelDir || '')
+            current.kernelDir = strOf(data.kernelDir) || strOf(current.kernelDir)
             current.rpaAutoRun = data.rpaAutoRun === undefined ? current.rpaAutoRun : !!data.rpaAutoRun
             await writeJson(settingsFile(), current)
             config.configure({ kernelDir: current.kernelDir || join(dataDir(), 'kernels') })
-            return send(res, 200, state(current, rpaRuntime))
+            send(res, 200, state(current, rpaRuntime)); return
           }
           if (action === 'kernel/list') {
-            return send(res, 200, { items: kernels.list(), located: kernels.locate(), root: kernels.kernelsRoot() })
+            send(res, 200, { items: kernels.list(), located: kernels.locate(), root: kernels.kernelsRoot() }); return
           }
           if (action === 'kernel/import') {
-            const target = String(data.path || '').trim()
-            if (!target) return send(res, 400, { error: '请填写内核 ZIP 或内核目录的完整路径' })
+            const target = strOf(data.path).trim()
+            if (!target) {  send(res, 400, { error: '请填写内核 ZIP 或内核目录的完整路径' }); return }
             const installed = /\.zip$/i.test(target)
-              ? kernels.installFromZip(target, { version: data.version })
-              : kernels.installFromDir(target, { version: data.version })
-            return send(res, 200, installed)
+              ? kernels.installFromZip(target, { version: textOf(data.version) })
+              : kernels.installFromDir(target, { version: textOf(data.version) })
+            send(res, 200, installed); return
           }
           if (action === 'kernel/remove') {
-            return send(res, 200, kernels.remove(String(data.version || '')))
+            send(res, 200, kernels.remove(strOf(data.version))); return
           }
-          if (action === 'ext/list') return send(res, 200, { items: extensions.list() })
+          if (action === 'ext/list') {  send(res, 200, { items: extensions.list() }); return }
           if (action === 'ext/setEnabled') {
-            extensions.setEnabled(String(data.id || ''), !!data.enabled)
-            return send(res, 200, { items: extensions.list() })
+            extensions.setEnabled(strOf(data.id), !!data.enabled)
+            send(res, 200, { items: extensions.list() }); return
           }
           if (action === 'rpa/tasks') {
             const list = await platformRpa('/rpa/tasks')
-            return send(res, 200, { items: Array.isArray(list.list) ? list.list : [], last: rpaRuntime.last })
+            send(res, 200, { items: records(list.list), last: rpaRuntime.last }); return
           }
           if (action === 'rpa/runNow') {
             const claimed = await platformRpa('/rpa/claim', { method: 'POST', body: JSON.stringify({ taskId: data.taskId || undefined }) })
-            const task = claimed.task || claimed
+            const task = record(claimed.task ?? claimed)
             const outcome = await runRpaTask(task, rpaRuntime, AbortSignal.timeout(3_700_000))
             await platformRpa('/rpa/finish', {
               method: 'POST',
               body: JSON.stringify({ executionId: task.executionId, status: outcome.status, errorMessage: outcome.message || '', output: outcome.output || {}, logText: outcome.logText || '' }),
             }).catch(() => undefined)
-            return send(res, 200, outcome)
+            send(res, 200, outcome); return
           }
-          return send(res, 404, { error: '接口不存在' })
-        } catch (error: any) {
-          return send(res, 400, { error: error.message || '请求失败', ...(error.code ? { code: String(error.code) } : {}) })
+          send(res, 404, { error: '接口不存在' }); return
+        } catch (error: unknown) {
+          const detail = record(error)
+          send(res, 400, { error: errorMessage(error, '请求失败'), ...(detail.code ? { code: strOf(detail.code) } : {}) }); return
         }
       },
     }))

@@ -25,7 +25,7 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
     reportData: null,
     reportText: '',
     reportError: '',
-    pendingType: ''
+    pendingType: '',
   }
 
   function k (): import('./types/kit.ts').PanelKit {
@@ -38,14 +38,14 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
   }
 
   /** 提示条：可关闭，需要时给重试。 */
-  function noticeBox (message: string, opts?: { kind?: string, onRetry?: () => void, onClose?: () => void }) {
+  function noticeBox (message: string, opts?: { kind?: string; onRetry?: () => void; onClose?: () => void }) {
     var options = opts || {}
     var h = k().h
     var retry = options.onRetry
     var close = options.onClose
     return h('div', {
       class: 'notice ' + (options.kind || '') + ((retry || close) ? ' has-actions' : ''),
-      role: options.kind === 'error' ? 'alert' : 'status'
+      role: options.kind === 'error' ? 'alert' : 'status',
     },
     h('div', { class: 'notice-text' }, message),
     (retry || close)
@@ -162,7 +162,7 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
       api('prototype/import', {
         base64: base64,
         filename: file.name,
-        title: docTitle(file.name)
+        title: docTitle(file.name),
       }).then(function (doc: any) {
         S.importing = false
         toast(t('daily.protoImportDonePages', { count: doc.pages ? doc.pages.length : 0 }), 'ok')
@@ -399,10 +399,10 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
             : format === 'png' || format === 'jpg' || format === 'svg' ? S.pageId : undefined
           doExport(format, {
             ...(pageId ? { pageId } : {}),
-            ...(format === 'png' || format === 'jpg' ? { scale: Number(scale), background } : {})
+            ...(format === 'png' || format === 'jpg' ? { scale: Number(scale), background } : {}),
           })
-        }
-      }
+        },
+      },
     ], true)
   }
 
@@ -436,44 +436,44 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
     return h('div', {
       class: 'page prototype-page',
       ondragover: function (event: any) { event.preventDefault() },
-      ondrop: dropFiles
+      ondrop: dropFiles,
     },
-      h('section', { class: 'hero' },
-        h('h2', null, t('daily.protoList')),
-        h('p', null, t('daily.protoDesc')),
+    h('section', { class: 'hero' },
+      h('h2', null, t('daily.protoList')),
+      h('p', null, t('daily.protoDesc')),
+      h('div', { class: 'actions' },
+        h('button', { class: 'btn primary', disabled: S.busy, onclick: createDoc }, t('daily.protoNew')),
+        h('button', { class: 'btn', disabled: S.busy, onclick: pickFile }, S.importing ? t('daily.protoImporting') : t('daily.protoImport')),
+        h('input', { id: 'proto-file-input', class: 'file-input-hidden', type: 'file', accept: '.rp', 'aria-label': t('daily.protoImport'), onchange: importInput }))),
+    S.importing ? h('div', { class: 'notice' }, t('common.labelValue', { label: t('daily.protoImporting'), value: S.importName })) : null,
+    S.error ? noticeBox(S.error, {
+      kind: 'error',
+      onRetry: function () { S.error = ''; void loadList() },
+      onClose: function () { S.error = ''; render() },
+    }) : null,
+    rows.length
+      ? h('div', { class: 'proto-list-tools' },
+        h('input', {
+          type: 'search',
+          placeholder: t('daily.protoSearch'),
+          'aria-label': t('daily.protoSearch'),
+          value: S.query,
+          onchange: function (event: any) { S.query = event.target.value; render() },
+        }))
+      : null,
+    rows.length === 0 && !S.loading
+      ? h('div', { class: 'empty-state' },
+        h('h3', null, t('daily.protoEmptyTitle')),
+        h('p', null, t('daily.protoEmpty')),
+        h('p', { class: 'muted' }, t('daily.protoDrop')),
         h('div', { class: 'actions' },
           h('button', { class: 'btn primary', disabled: S.busy, onclick: createDoc }, t('daily.protoNew')),
-          h('button', { class: 'btn', disabled: S.busy, onclick: pickFile }, S.importing ? t('daily.protoImporting') : t('daily.protoImport')),
-          h('input', { id: 'proto-file-input', class: 'file-input-hidden', type: 'file', accept: '.rp', 'aria-label': t('daily.protoImport'), onchange: importInput }))),
-      S.importing ? h('div', { class: 'notice' }, t('common.labelValue', { label: t('daily.protoImporting'), value: S.importName })) : null,
-      S.error ? noticeBox(S.error, {
-        kind: 'error',
-        onRetry: function () { S.error = ''; void loadList() },
-        onClose: function () { S.error = ''; render() }
-      }) : null,
-      rows.length
-        ? h('div', { class: 'proto-list-tools' },
-            h('input', {
-              type: 'search',
-              placeholder: t('daily.protoSearch'),
-              'aria-label': t('daily.protoSearch'),
-              value: S.query,
-              onchange: function (event: any) { S.query = event.target.value; render() }
-            }))
-        : null,
-      rows.length === 0 && !S.loading
-        ? h('div', { class: 'empty-state' },
-            h('h3', null, t('daily.protoEmptyTitle')),
-            h('p', null, t('daily.protoEmpty')),
-            h('p', { class: 'muted' }, t('daily.protoDrop')),
-            h('div', { class: 'actions' },
-              h('button', { class: 'btn primary', disabled: S.busy, onclick: createDoc }, t('daily.protoNew')),
-              h('button', { class: 'btn', disabled: S.busy, onclick: pickFile }, t('daily.protoImport'))))
-        : null,
-      S.loading ? h('p', { class: 'muted' }, t('daily.protoLoading')) : null,
-      visible.length
-        ? h('div', { class: 'proto-grid' }, visible.map(docCard))
-        : rows.length && !S.loading ? h('p', { class: 'muted' }, t('daily.protoNoMatch')) : null)
+          h('button', { class: 'btn', disabled: S.busy, onclick: pickFile }, t('daily.protoImport'))))
+      : null,
+    S.loading ? h('p', { class: 'muted' }, t('daily.protoLoading')) : null,
+    visible.length
+      ? h('div', { class: 'proto-grid' }, visible.map(docCard))
+      : rows.length && !S.loading ? h('p', { class: 'muted' }, t('daily.protoNoMatch')) : null)
   }
 
   function thumbUrl (row: any): string {
@@ -492,7 +492,7 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
           onerror: function (event: any) {
             event.target.style.display = 'none'
             event.target.parentNode.classList.add('is-empty')
-          }
+          },
         })),
       h('div', { class: 'proto-card-body' },
         h('div', { class: 'proto-badge' }, source),
@@ -521,7 +521,7 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
           type: 'text',
           value: doc.title,
           'aria-label': t('daily.protoTitleLabel'),
-          onchange: function (event: any) { saveTitle(event.target.value) }
+          onchange: function (event: any) { saveTitle(event.target.value) },
         }),
         h('span', { class: 'proto-save ' + (S.sourceDirty ? 'dirty' : '') }, S.sourceDirty ? t('daily.protoUnsaved') : t('daily.protoSaved')),
         h('span', { class: 'proto-spacer' }),
@@ -533,7 +533,7 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
       S.error ? noticeBox(S.error, {
         kind: 'error',
         onRetry: function () { S.error = ''; render() },
-        onClose: function () { S.error = ''; render() }
+        onClose: function () { S.error = ''; render() },
       }) : null,
       h('div', { class: 'proto-workspace' + (S.sourceOpen ? ' has-source' : '') },
         h('div', { class: 'proto-preview' },
@@ -545,7 +545,7 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
               var loading = event.target.parentNode.querySelector('.proto-loading')
               if (loading) loading.parentNode.removeChild(loading)
               bindPreview(event.target)
-            }
+            },
           })),
         S.sourceOpen ? sourceDrawer() : null))
   }
@@ -559,7 +559,7 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
       { id: 'input', label: t('daily.protoCompInput') },
       { id: 'rect', label: t('daily.protoCompRect') },
       { id: 'image', label: t('daily.protoCompImage') },
-      { id: 'group', label: t('daily.protoCompGroup') }
+      { id: 'group', label: t('daily.protoCompGroup') },
     ]
     return h('div', { class: 'proto-palette' },
       h('span', { class: 'field-label' }, t('daily.protoPalette')),
@@ -567,7 +567,7 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
         return h('button', {
           class: 'btn small' + (S.pendingType === item.id ? ' primary' : ''),
           disabled: S.busy,
-          onclick: function () { S.pendingType = S.pendingType === item.id ? '' : item.id; render() }
+          onclick: function () { S.pendingType = S.pendingType === item.id ? '' : item.id; render() },
         }, item.label)
       }),
       S.pendingType ? h('span', { class: 'muted' }, t('daily.protoPlaceHint')) : null)
@@ -580,7 +580,7 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
       id: id, type: 'rect', name: 'button', text: t('daily.protoButtonText'),
       x: x, y: y, w: 120, h: 40,
       style: { fill: '#2563EB', radius: 8 },
-      textStyle: { color: '#FFFFFF', align: 'center', fontSize: 14 }
+      textStyle: { color: '#FFFFFF', align: 'center', fontSize: 14 },
     }
     if (type === 'text') return { id: id, type: 'text', text: t('daily.protoTextText'), x: x, y: y, w: 160, h: 32, textStyle: { fontSize: 14 } }
     if (type === 'image') return { id: id, type: 'image', x: x, y: y, w: 200, h: 140 }
@@ -597,7 +597,7 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
     api('prototype/apply', {
       id: S.doc.id,
       expectedRevision: S.doc.revision,
-      ops: [{ op: 'addNode', pageId: pageId, node: node }]
+      ops: [{ op: 'addNode', pageId: pageId, node: node }],
     }).then(function (doc: any) {
       S.doc = doc
       S.pageId = pageId
@@ -642,7 +642,7 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
     return h('div', { class: 'proto-tabs' }, pages.map(function (item: any) {
       return h('button', {
         class: 'proto-tab' + (item.id === S.pageId ? ' active' : ''),
-        onclick: function () { S.pageId = item.id; render() }
+        onclick: function () { S.pageId = item.id; render() },
       }, item.name)
     }))
   }
@@ -660,44 +660,44 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
         h('span', { id: 'proto-source-status', class: 'proto-save ' + (S.sourceDirty ? 'dirty' : '') }, tab === 'json' ? (S.sourceDirty ? t('daily.protoUnsaved') : t('daily.protoSaved')) : '')),
       tab === 'json'
         ? h('div', null,
-            S.sourceError ? h('div', { class: 'notice error' }, S.sourceError) : null,
-            h('textarea', {
-              class: 'proto-source-text',
-              'aria-label': t('daily.protoSource'),
-              spellcheck: 'false',
-              oninput: function (event: any) {
-                S.sourceText = event.target.value
-                S.sourceDirty = true
-                var status = document.getElementById('proto-source-status')
-                if (status) { status.textContent = t('daily.protoUnsaved'); status.className = 'proto-save dirty' }
-              }
-            }, value || ''),
-            h('div', { class: 'proto-source-actions' },
-              h('button', { class: 'btn small', onclick: formatJson }, t('daily.protoFormat')),
-              h('button', { class: 'btn small', onclick: function () { copyText(S.sourceText) } }, t('daily.protoCopy')),
-              h('button', { class: 'btn small', onclick: reloadSource }, t('daily.protoReload')),
-              h('button', { class: 'btn small primary', disabled: S.busy, onclick: saveSource }, t('daily.protoApply'))))
+          S.sourceError ? h('div', { class: 'notice error' }, S.sourceError) : null,
+          h('textarea', {
+            class: 'proto-source-text',
+            'aria-label': t('daily.protoSource'),
+            spellcheck: 'false',
+            oninput: function (event: any) {
+              S.sourceText = event.target.value
+              S.sourceDirty = true
+              var status = document.getElementById('proto-source-status')
+              if (status) { status.textContent = t('daily.protoUnsaved'); status.className = 'proto-save dirty' }
+            },
+          }, value || ''),
+          h('div', { class: 'proto-source-actions' },
+            h('button', { class: 'btn small', onclick: formatJson }, t('daily.protoFormat')),
+            h('button', { class: 'btn small', onclick: function () { copyText(S.sourceText) } }, t('daily.protoCopy')),
+            h('button', { class: 'btn small', onclick: reloadSource }, t('daily.protoReload')),
+            h('button', { class: 'btn small primary', disabled: S.busy, onclick: saveSource }, t('daily.protoApply'))))
         : tab === 'text'
           ? h('div', null,
-              h('p', { class: 'muted' }, t('daily.protoTextHint')),
-              S.textError ? noticeBox(t('common.labelValue', { label: t('daily.protoTextReadFailed'), value: S.textError }), {
-                kind: 'error',
-                onRetry: function () { S.textText = ''; S.textError = ''; loadSourceTab('text') },
-                onClose: function () { S.textError = ''; render() }
-              }) : null,
-              h('textarea', { class: 'proto-source-text', readonly: 'readonly', 'aria-label': t('daily.protoText') }, value || ''),
-              h('div', { class: 'proto-source-actions' },
-                h('button', { class: 'btn small', disabled: !S.textText, onclick: function () { copyText(S.textText) } }, t('daily.protoCopy'))))
+            h('p', { class: 'muted' }, t('daily.protoTextHint')),
+            S.textError ? noticeBox(t('common.labelValue', { label: t('daily.protoTextReadFailed'), value: S.textError }), {
+              kind: 'error',
+              onRetry: function () { S.textText = ''; S.textError = ''; loadSourceTab('text') },
+              onClose: function () { S.textError = ''; render() },
+            }) : null,
+            h('textarea', { class: 'proto-source-text', readonly: 'readonly', 'aria-label': t('daily.protoText') }, value || ''),
+            h('div', { class: 'proto-source-actions' },
+              h('button', { class: 'btn small', disabled: !S.textText, onclick: function () { copyText(S.textText) } }, t('daily.protoCopy'))))
           : h('div', null,
-              h('p', { class: 'muted' }, t('daily.protoReportHint')),
-              S.reportError ? noticeBox(t('common.labelValue', { label: t('daily.protoReportReadFailed'), value: S.reportError }), {
-                kind: 'error',
-                onRetry: function () { S.reportData = null; S.reportError = ''; loadSourceTab('report') },
-                onClose: function () { S.reportError = ''; render() }
-              }) : null,
-              S.reportError ? null : reportView(),
-              h('div', { class: 'proto-source-actions' },
-                h('button', { class: 'btn small', disabled: !S.reportData, onclick: function () { copyText(JSON.stringify(S.reportData || {}, null, 2)) } }, t('daily.protoCopy')))))
+            h('p', { class: 'muted' }, t('daily.protoReportHint')),
+            S.reportError ? noticeBox(t('common.labelValue', { label: t('daily.protoReportReadFailed'), value: S.reportError }), {
+              kind: 'error',
+              onRetry: function () { S.reportData = null; S.reportError = ''; loadSourceTab('report') },
+              onClose: function () { S.reportError = ''; render() },
+            }) : null,
+            S.reportError ? null : reportView(),
+            h('div', { class: 'proto-source-actions' },
+              h('button', { class: 'btn small', disabled: !S.reportData, onclick: function () { copyText(JSON.stringify(S.reportData || {}, null, 2)) } }, t('daily.protoCopy')))))
   }
 
   function reportView (): HTMLElement {
@@ -728,6 +728,6 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
     install: function (kit: import('./types/kit.ts').PanelKit) {
       K = kit
       return { page: page, go: go, back: back, atHome: atHome }
-    }
+    },
   }
-})();
+})()

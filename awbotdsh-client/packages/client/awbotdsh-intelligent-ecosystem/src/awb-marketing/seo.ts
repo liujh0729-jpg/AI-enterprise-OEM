@@ -195,9 +195,17 @@ export function parseSeoPage (
   }
 }
 
+/** 单条体检问题：类型、严重度、说明与修复建议。 */
+export interface SeoIssue {
+  type: string
+  severity: SeoSeverity
+  detail: string
+  fixHint: string
+}
+
 /** 从页面字段推导体检问题（纯函数）。 */
-export function seoIssuesOf (page: SeoPageFetch, seenTitles: Map<string, string>): Array<{ type: string; severity: SeoSeverity; detail: string; fixHint: string }> {
-  const issues: Array<{ type: string; severity: SeoSeverity; detail: string; fixHint: string }> = []
+export function seoIssuesOf (page: SeoPageFetch, seenTitles: Map<string, string>): SeoIssue[] {
+  const issues: SeoIssue[] = []
   if (page.fetchStatus !== 'OK') {
     issues.push({ type: 'HTTP_ERROR', severity: 'CRITICAL', detail: `抓取状态 ${page.fetchStatus}，HTTP ${page.httpStatus}`, fixHint: '确认页面可公开访问、未被防火墙拦截。' })
     return issues
@@ -240,7 +248,9 @@ export function classifyIntent (keyword: string): string {
 }
 
 /** 关键词聚类：按意图分组，组名取最高频的首词。 */
-export function clusterKeywords (rows: Array<{ keyword: string; intent: string }>): Array<{ name: string; intent: string; keywords: string[] }> {
+export function clusterKeywords (
+  rows: Array<{ keyword: string; intent: string }>,
+): Array<{ name: string; intent: string; keywords: string[] }> {
   const groups = new Map<string, string[]>()
   for (const row of rows) {
     const intent = row.intent || classifyIntent(row.keyword)

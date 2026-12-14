@@ -183,7 +183,7 @@ describe('左下角账户行', () => {
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith('/api/platform/link/unbind', expect.objectContaining({ method: 'POST' }))
     })
-    expect(dispatched.mock.calls.some(([event]) => (event as Event).type === 'awbotdsh-link-changed')).toBe(true)
+    expect(dispatched.mock.calls.some(([event]) => (event).type === 'awbotdsh-link-changed')).toBe(true)
   })
 
   it('折叠轨道隐藏用户名文本', () => {

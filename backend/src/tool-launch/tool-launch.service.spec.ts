@@ -801,6 +801,9 @@ describe('停止后再启动不重复收钱', () => {
   });
 
   it('存量免费过渡期内重启：回到过渡期状态，一期都不扣', async () => {
+    // 过渡期是相对「现在」判定的窗口：锚点必须跟着运行时刻走，
+    // 取 3 天前（远小于 transitionDays=15）以远离边界，不受钟点与时区影响。
+    const anchor = new Date(Date.now() - 3 * DAY);
     const { db, launch } = setup({
       balance: 1000,
       legacy: { brandShop: 2 },
@@ -808,7 +811,7 @@ describe('停止后再启动不重复收钱', () => {
         graceHours: 72,
         transitionDays: 15,
         suspendOnArrears: true,
-        legacyAnchor: T0.toISOString(),
+        legacyAnchor: anchor.toISOString(),
       },
     });
     await launch.state('u1', 'brand-mall');

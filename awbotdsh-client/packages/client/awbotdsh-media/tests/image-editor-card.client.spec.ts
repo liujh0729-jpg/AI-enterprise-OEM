@@ -163,9 +163,9 @@ describe('canvas image entry', () => {
       '<div class="cv-image-preview"><img src="/drama-media/p1/frames/E1%20A.png" /></div>' +
       '<div class="cv-card-thumb"><img src="https://cdn.test/remote.png" /></div>' +
       '</div>'
-    const decorate = (dp as unknown as { decorateImageEditorEntries(): void }).decorateImageEditorEntries
-    decorate()
-    decorate()
+    const panel = dp as unknown as { decorateImageEditorEntries(): void }
+    panel.decorateImageEditorEntries()
+    panel.decorateImageEditorEntries()
 
     const buttons = document.querySelectorAll('[data-act="open-image-editor"]')
     expect(buttons).toHaveLength(1)

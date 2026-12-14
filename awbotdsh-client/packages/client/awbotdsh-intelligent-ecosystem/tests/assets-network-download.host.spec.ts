@@ -22,8 +22,8 @@ afterEach(async () => {
   if (originalHome === undefined) delete process.env.DSH_HOME
   else process.env.DSH_HOME = originalHome
   for (const server of servers.splice(0)) {
-    await new Promise<void>(resolve => {
-      server.close(() => resolve())
+    await new Promise<void>((resolve) => {
+      server.close(() => { resolve() })
       server.closeAllConnections?.()
     })
   }
@@ -83,7 +83,7 @@ async function pieceServer(respond: (index: number, hit: number) => PieceReply):
   servers.push(server)
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => resolve())
+    server.listen(0, '127.0.0.1', () => { resolve() })
   })
   const address = server.address()
   return { origin: `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`, hits }

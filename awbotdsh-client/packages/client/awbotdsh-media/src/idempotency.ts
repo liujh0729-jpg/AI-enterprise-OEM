@@ -157,7 +157,7 @@ export class IdempotencyStore {
   private async withLock<T>(hash: string, work: () => Promise<T>): Promise<T> {
     const previous = this.locks.get(hash) ?? Promise.resolve()
     let release: () => void = () => undefined
-    const current = new Promise<void>(resolve => { release = resolve })
+    const current = new Promise<void>((resolve) => { release = resolve })
     const tail = previous.then(() => current)
     this.locks.set(hash, tail)
     await previous.catch(() => undefined)

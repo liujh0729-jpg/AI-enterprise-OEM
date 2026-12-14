@@ -290,7 +290,7 @@ export async function upsertEntry(
   if (!isAssetLedgerKind(input.kind)) {
     throw new Error(`素材台账只登记用户素材（${ASSET_LEDGER_KINDS.join(' / ')}）；生成产物请走 ArtifactStore：${String(input.kind)}`)
   }
-  return transactLibrary(workspaceDir, projectId, draft => {
+  return transactLibrary(workspaceDir, projectId, (draft) => {
     const existing = draft.entries.find(entry => entry.relative === input.relative)
     const entry: AssetEntry = {
       id: existing?.id || randomUUID(),
@@ -331,7 +331,7 @@ export async function attachExternal(
   relative: string,
   external: ExternalAttachment,
 ): Promise<AssetEntry | null> {
-  return transactLibrary(workspaceDir, projectId, draft => {
+  return transactLibrary(workspaceDir, projectId, (draft) => {
     const entry = draft.entries.find(item => item.relative === relative)
     if (!entry) return null
     applyExternal(entry, external)
@@ -365,7 +365,7 @@ export async function removeEntry(
   id: string,
   options: RemoveEntryOptions = {},
 ): Promise<boolean> {
-  const removed = await transactLibrary(workspaceDir, projectId, draft => {
+  const removed = await transactLibrary(workspaceDir, projectId, (draft) => {
     const index = draft.entries.findIndex(entry => entry.id === id)
     if (index < 0) return null
     const [row] = draft.entries.splice(index, 1)
@@ -406,7 +406,7 @@ async function projectReferencesFile(workspaceDir: string, projectId: string, re
 export async function createFolder(workspaceDir: string, projectId: string, name: string): Promise<AssetFolder> {
   const clean = name.trim().slice(0, 80)
   if (!clean) throw new Error('请填写文件夹名称')
-  return transactLibrary(workspaceDir, projectId, draft => {
+  return transactLibrary(workspaceDir, projectId, (draft) => {
     if (draft.folders.some(folder => folder.name === clean)) throw new Error('同名文件夹已存在')
     const folder: AssetFolder = { id: randomUUID(), name: clean, createdAt: new Date().toISOString() }
     draft.folders.push(folder)
@@ -415,7 +415,7 @@ export async function createFolder(workspaceDir: string, projectId: string, name
 }
 
 export async function deleteFolder(workspaceDir: string, projectId: string, id: string): Promise<{ removed: number }> {
-  return transactLibrary(workspaceDir, projectId, draft => {
+  return transactLibrary(workspaceDir, projectId, (draft) => {
     if (!draft.folders.some(folder => folder.id === id)) throw new Error('文件夹不存在')
     draft.folders = draft.folders.filter(folder => folder.id !== id)
     const affected = draft.entries.filter(entry => entry.folderId === id).length

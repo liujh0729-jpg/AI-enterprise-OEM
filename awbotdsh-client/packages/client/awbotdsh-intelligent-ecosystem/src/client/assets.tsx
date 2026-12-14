@@ -8,7 +8,7 @@
  * - P2P 资产搜索：搜 DHT 上他人发布的资产名称索引，命中后可下载到本地根目录。
  * - 设置（右上角入口）：本地根文件夹、生效云端来源与 OSS 连接、P2P 开通与精简环境配置。
  */
-import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { Button, fileSizeText, Input, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { NS as InsightNS } from './locales.ts'
@@ -30,7 +30,19 @@ interface LinkStatus {
   p2p: { enabled: boolean; online: boolean; peers: number }
 }
 interface LocalRow { path: string; name: string; root: string; rel: string; kind: 'file' | 'directory'; size: number; modifiedAt: string; type: string }
-interface CloudRow { id?: number | string; key?: string; name: string; url?: string; previewUrl?: string; type?: string; labels?: string[]; caption?: string; size?: number; modifiedAt?: string; updatedAt?: string }
+interface CloudRow {
+  id?: number | string
+  key?: string
+  name: string
+  url?: string
+  previewUrl?: string
+  type?: string
+  labels?: string[]
+  caption?: string
+  size?: number
+  modifiedAt?: string
+  updatedAt?: string
+}
 interface P2PRow { fileSha256: string; name: string; version: number; size: number; endpoint: string; publisher: string }
 
 async function link<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
@@ -85,6 +97,93 @@ function sourceLabel(t: T, source: CloudSource): string {
   return source === 'platform' ? t('assets.platform') : t(`assets.provider.${source}`)
 }
 
+/** 类型筛选按钮：点选即切换当前页签的类型过滤。 */
+function TypeTabButton(props: {
+  value: AssetTypeTab
+  active: boolean
+  disabled: boolean
+  label: string
+  onPick: (value: AssetTypeTab) => void
+}): ReactNode {
+  const { value, active, disabled, label, onPick } = props
+  const pick = useCallback((): void => { onPick(value) }, [onPick, value])
+  return <Button size="sm" variant={active ? 'primary' : 'outline'} disabled={disabled} onClick={pick}>{label}</Button>
+}
+
+/** 本地资产卡：就地预览，单个文件可同步到云端。 */
+function LocalAssetCard(props: { item: LocalRow; busy: string; t: T; onSync: (item: LocalRow) => void }): ReactNode {
+  const { item, busy, t, onSync } = props
+  const sync = useCallback((): void => { onSync(item) }, [item, onSync])
+  return <div style={assetTile}>
+    <div style={assetPreview}>{previewOf(t, `${LINK_API}/serve?rel=${encodeURIComponent(item.rel)}`, item.type)}</div>
+    <div style={{ ...row, gap: 6 }}>
+      <strong style={ellipsis} title={item.rel}>{item.name}</strong>
+      <Tag tone="neutral">{typeLabel(t, item.type)}</Tag>
+    </div>
+    <div style={muted}>{`${fileSizeText(item.size)} · ${item.modifiedAt ? item.modifiedAt.slice(0, 10) : '—'}`}</div>
+    <div style={{ ...row, gap: 6 }}>
+      <Button size="sm" variant="outline" disabled={busy !== ''} onClick={sync}>{busy === item.path ? t('assets.syncing') : t('assets.syncToCloud')}</Button>
+    </div>
+  </div>
+}
+
+/** P2P 命中行：展示名称、版本与大小，可下载到本地根目录。 */
+function P2PHitRow(props: { hit: P2PRow; busy: string; t: T; onDownload: (hit: P2PRow) => void }): ReactNode {
+  const { hit, busy, t, onDownload } = props
+  const download = useCallback((): void => { onDownload(hit) }, [hit, onDownload])
+  return <div style={row}>
+    <span style={{ ...hint, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const, fontSize: 13 }} title={hit.name}>{hit.name}{' · v'}{hit.version}</span>
+    {hit.size ? <span style={hint}>{fileSizeText(hit.size)}</span> : null}
+    <Button size="sm" variant="outline" disabled={busy !== ''} onClick={download}>{busy === hit.fileSha256 ? t('assets.downloading') : t('assets.download')}</Button>
+  </div>
+}
+
+/** 云端资产卡：预览、来源标签与打开/复制/删除入口。 */
+function CloudAssetCard(props: {
+  item: CloudRow
+  busy: string
+  t: T
+  onCopy: (url: string | undefined) => void
+  onRemove: (item: CloudRow) => void
+}): ReactNode {
+  const { item, busy, t, onCopy, onRemove } = props
+  const openOriginal = useCallback((): void => {
+    if (item.url) window.open(item.url, '_blank', 'noopener,noreferrer')
+  }, [item.url])
+  const copy = useCallback((): void => { onCopy(item.url) }, [item.url, onCopy])
+  const remove = useCallback((): void => { onRemove(item) }, [item, onRemove])
+  return <div style={assetTile}>
+    <div style={assetPreview}>{previewOf(t, item.previewUrl || item.url || '', item.type)}</div>
+    <div style={{ ...row, gap: 6 }}>
+      <strong style={ellipsis} title={item.name}>{item.name}</strong>
+      <Tag tone="neutral">{typeLabel(t, item.type)}</Tag>
+    </div>
+    {item.caption ? <div style={{ ...muted, ...ellipsis }} title={item.caption}>{item.caption}</div> : null}
+    <div style={{ ...row, gap: 4, flexWrap: 'wrap' as const }}>
+      {(item.labels ?? []).slice(0, 4).map(label => <Tag key={label} tone="neutral">{label}</Tag>)}
+    </div>
+    <div style={muted}>{(item.size ? fileSizeText(item.size) : '—') + ' · ' + ((item.modifiedAt || item.updatedAt || '').slice(0, 10) || '—')}</div>
+    <div style={{ ...row, gap: 6 }}>
+      {item.url ? <Button size="sm" variant="outline" onClick={openOriginal}>{t('assets.openOriginal')}</Button> : null}
+      {item.url ? <Button size="sm" variant="outline" onClick={copy}>{t('assets.copyLink')}</Button> : null}
+      <Button size="sm" variant="outline" disabled={busy !== ''} onClick={remove}>{t('delete')}</Button>
+    </div>
+  </div>
+}
+
+/** OSS 来源按钮：点选即切换正在编辑的连接来源。 */
+function OssSourceButton(props: {
+  source: 'aliyun' | 'tencent' | 'volcengine'
+  active: boolean
+  disabled: boolean
+  label: string
+  onPick: (source: 'aliyun' | 'tencent' | 'volcengine') => void
+}): ReactNode {
+  const { source, active, disabled, label, onPick } = props
+  const pick = useCallback((): void => { onPick(source) }, [onPick, source])
+  return <Button size="sm" variant={active ? 'primary' : 'outline'} disabled={disabled} onClick={pick}>{label}</Button>
+}
+
 const card = { padding: 12, borderRadius: 'var(--dsw-radius-md,10px)', border: '1px solid var(--dsw-alias-border-l2,#e5e7eb)', background: 'var(--dsw-alias-bg-layer-2,#fff)', display: 'flex', flexDirection: 'column' as const, gap: 8 }
 const row = { display: 'flex', gap: 8, alignItems: 'center' as const, flexWrap: 'wrap' as const }
 const hint = { margin: 0, fontSize: 12, color: 'var(--dsw-alias-label-tertiary,#6b7280)' }
@@ -105,7 +204,10 @@ export function AssetsPanel(props: PropsLocale<typeof InsightNS> & { pickDirecto
       style={{ padding: '6px 12px', borderRadius: 8, font: 'inherit', fontSize: 13, cursor: 'pointer', border: '1px solid var(--dsw-alias-border-l2,#d1d5db)', background: value === tab ? 'var(--dsw-alias-button-primary-fill,#111827)' : 'var(--dsw-alias-bg-layer-3,#fff)', color: value === tab ? 'var(--dsw-alias-label-primary-inverted,#fff)' : 'inherit' }}>
       {text}
     </button>
-  const shared: TabProps = { t, status, message, refresh, setMessage, ...(props.pickDirectory ? { pickDirectory: props.pickDirectory } : {}) }
+  const shared: TabProps = {
+    t, status, message, refresh, setMessage,
+    ...(props.pickDirectory ? { pickDirectory: props.pickDirectory } : {}),
+  }
   return <div style={{ flex: 1, height: '100%', minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12, padding: 16, maxWidth: 1080 }}>
     <div style={row}>
       <h2 style={{ margin: 0, fontSize: 17, flex: 1 }}>{t('assets.title')}</h2>
@@ -136,17 +238,19 @@ function RootFolderCard({ t, status, refresh, setMessage, pickDirectory }: TabPr
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
   useEffect(() => { setDraft(status?.localRoot ?? '') }, [status?.localRoot])
-  const save = async (): Promise<void> => {
+  const save = useCallback(async (): Promise<void> => {
     setBusy(true)
     try { await link('root', { root: draft.trim() }); setMessage(t('assets.saved')); await refresh() }
     catch (error) { setMessage(error instanceof Error ? error.message : String(error)) }
     finally { setBusy(false) }
-  }
-  const pick = (): void => {
+  }, [draft, refresh, setMessage, t])
+  const saveRoot = useCallback((): void => { void save() }, [save])
+  const pick = useCallback((): void => {
     if (!pickDirectory) return
-    void pickDirectory().then(value => { if (value) setDraft(value) })
+    void pickDirectory().then((value) => { if (value) setDraft(value) })
       .catch((error: unknown) => { setMessage(error instanceof Error ? error.message : String(error)) })
-  }
+  }, [pickDirectory, setMessage])
+  const onDraftInput = useCallback((event: ChangeEvent<HTMLInputElement>): void => { setDraft(event.target.value) }, [])
   return <section style={card}>
     <div style={row}>
       <strong style={{ fontSize: 14 }}>{t('assets.rootFolder')}</strong>
@@ -157,9 +261,9 @@ function RootFolderCard({ t, status, refresh, setMessage, pickDirectory }: TabPr
     {status?.rootCheck && !status.rootCheck.ok ? <p style={{ ...hint, color: 'var(--dsw-alias-state-error-primary,#b91c1c)' }}>{`${t('assets.unauthorized')}${status.rootCheck.reason}`}</p> : null}
     <div style={row}>
       <Input value={draft} placeholder={t('assets.folderPlaceholder')} aria-label={t('assets.rootFolder')}
-        onChange={(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => { setDraft(event.target.value) }} />
+        onChange={onDraftInput} />
       {pickDirectory ? <Button size="sm" variant="outline" disabled={busy} onClick={pick}>{t('assets.pickFolder')}</Button> : null}
-      <Button size="sm" variant="primary" disabled={busy} onClick={() => void save()}>{t('assets.saveRoot')}</Button>
+      <Button size="sm" variant="primary" disabled={busy} onClick={saveRoot}>{t('assets.saveRoot')}</Button>
     </div>
     <p style={hint}>{t('assets.rootHint')}</p>
   </section>
@@ -179,14 +283,18 @@ function LocalTab(props: TabProps): ReactNode {
     finally { setBusy('') }
   }, [setMessage])
   useEffect(() => { void load() }, [load, status?.localRoot])
-  const sync = async (item: LocalRow): Promise<void> => {
+  const sync = useCallback(async (item: LocalRow): Promise<void> => {
     setBusy(item.path)
     try {
       const result = await link<{ target: CloudSource }>('upload', { rel: item.rel })
       setMessage(`${t('assets.uploaded')}：${item.rel} → ${sourceLabel(t, result.target)}`)
     } catch (error) { setMessage(error instanceof Error ? error.message : String(error)) }
     finally { setBusy('') }
-  }
+  }, [setMessage, t])
+  const syncItem = useCallback((item: LocalRow): void => { void sync(item) }, [sync])
+  const reload = useCallback((): void => { void load() }, [load])
+  const onKeywordInput = useCallback((event: ChangeEvent<HTMLInputElement>): void => { setKeyword(event.target.value) }, [])
+  const pickType = useCallback((value: AssetTypeTab): void => { setType(value) }, [])
   const files = useMemo(() => items.filter(item => item.kind === 'file'), [items])
   const shown = useMemo(() => {
     const byType = type === 'all' ? files : files.filter(item => item.type === type)
@@ -200,30 +308,20 @@ function LocalTab(props: TabProps): ReactNode {
         <strong style={{ fontSize: 14 }}>{t('assets.listTitle')}</strong>
         <span style={muted}>{`${t('assets.total')} ${String(shown.length)}`}</span>
         <span style={{ flex: 1 }} />
-        <Button size="sm" variant="outline" disabled={!!busy} onClick={() => void load()}>{t('assets.refresh')}</Button>
+        <Button size="sm" variant="outline" disabled={busy !== ''} onClick={reload}>{t('assets.refresh')}</Button>
       </div>
       <div style={{ ...row, marginTop: 4 }}>
         <Input value={keyword} placeholder={t('assets.searchByName')} aria-label={t('assets.searchByName')}
-          onChange={(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => { setKeyword(event.target.value) }} />
+          onChange={onKeywordInput} />
         <div style={{ ...row, gap: 4, marginLeft: 'auto' }}>
-          {ASSET_TYPE_TABS.map(value => <Button key={value} size="sm" variant={type === value ? 'primary' : 'outline'}
-            disabled={!!busy} onClick={() => setType(value)}>{typeLabel(t, value)}</Button>)}
+          {ASSET_TYPE_TABS.map(value => <TypeTabButton key={value} value={value} active={type === value}
+            disabled={busy !== ''} label={typeLabel(t, value)} onPick={pickType} />)}
         </div>
       </div>
       {busy === 'list' ? <p style={hint}>{t('assets.scanning')}</p> : null}
       {shown.length
         ? <div style={assetGrid}>
-          {shown.map(item => <div key={item.path} style={assetTile}>
-            <div style={assetPreview}>{previewOf(t, `/api/platform/link/assets/serve?rel=${encodeURIComponent(item.rel)}`, item.type)}</div>
-            <div style={{ ...row, gap: 6 }}>
-              <strong style={ellipsis} title={item.rel}>{item.name}</strong>
-              <Tag tone="neutral">{typeLabel(t, item.type)}</Tag>
-            </div>
-            <div style={muted}>{`${fileSizeText(item.size)} · ${item.modifiedAt ? item.modifiedAt.slice(0, 10) : '—'}`}</div>
-            <div style={{ ...row, gap: 6 }}>
-              <Button size="sm" variant="outline" disabled={!!busy} onClick={() => void sync(item)}>{busy === item.path ? t('assets.syncing') : t('assets.syncToCloud')}</Button>
-            </div>
-          </div>)}
+          {shown.map(item => <LocalAssetCard key={item.path} item={item} busy={busy} t={t} onSync={syncItem} />)}
         </div>
         : <p style={hint}>{status?.localRoot ? (type === 'all' ? t('assets.emptyFolder') : t('assets.noAssetsOfType')) : t('assets.rootUnset')}</p>}
     </section>
@@ -242,13 +340,13 @@ function P2PSearchSection({ t, status, refresh, setMessage }: TabProps): ReactNo
   const [keyword, setKeyword] = useState('')
   const [hits, setHits] = useState<P2PRow[] | null>(null)
   const [busy, setBusy] = useState('')
-  const search = async (): Promise<void> => {
+  const search = useCallback(async (): Promise<void> => {
     setBusy('search'); setMessage('')
     try { setHits((await link<{ items: P2PRow[] }>('p2p-search', { keyword: keyword.trim() })).items) }
     catch (error) { setMessage(error instanceof Error ? error.message : String(error)) }
     finally { setBusy('') }
-  }
-  const download = async (hit: P2PRow): Promise<void> => {
+  }, [keyword, setMessage])
+  const download = useCallback(async (hit: P2PRow): Promise<void> => {
     setBusy(hit.fileSha256); setMessage(t('assets.downloading'))
     try {
       const result = await link<{ path: string; bytes: number }>('p2p-download', { fileSha256: hit.fileSha256, version: hit.version })
@@ -256,7 +354,13 @@ function P2PSearchSection({ t, status, refresh, setMessage }: TabProps): ReactNo
       await refresh()
     } catch (error) { setMessage(error instanceof Error ? error.message : String(error)) }
     finally { setBusy('') }
-  }
+  }, [refresh, setMessage, t])
+  const searchNow = useCallback((): void => { void search() }, [search])
+  const downloadHit = useCallback((hit: P2PRow): void => { void download(hit) }, [download])
+  const onKeywordInput = useCallback((event: ChangeEvent<HTMLInputElement>): void => { setKeyword(event.target.value) }, [])
+  const onKeywordKeyDown = useCallback((event: KeyboardEvent<HTMLInputElement>): void => {
+    if (event.key === 'Enter') void search()
+  }, [search])
   if (!status?.p2p.enabled) return <p style={hint}>{t('assets.p2pNeedEnable')}</p>
   return <section style={{ ...card, borderTopWidth: 1 }}>
     <div style={row}>
@@ -265,18 +369,14 @@ function P2PSearchSection({ t, status, refresh, setMessage }: TabProps): ReactNo
     </div>
     <div style={row}>
       <Input value={keyword} placeholder={t('assets.p2pPlaceholder')} aria-label={t('assets.p2pSection')}
-        onChange={(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => { setKeyword(event.target.value) }}
-        onKeyDown={(event) => { if (event.key === 'Enter') void search() }} />
-      <Button size="sm" variant="primary" disabled={!!busy || !keyword.trim()} onClick={() => void search()}>{busy === 'search' ? t('assets.p2pSearching') : t('assets.p2pSearch')}</Button>
+        onChange={onKeywordInput} onKeyDown={onKeywordKeyDown} />
+      <Button size="sm" variant="primary" disabled={busy !== '' || !keyword.trim()} onClick={searchNow}>{busy === 'search' ? t('assets.p2pSearching') : t('assets.p2pSearch')}</Button>
     </div>
     <p style={hint}>{t('assets.p2pHint')}</p>
     {hits?.length
       ? <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 360, overflow: 'auto' }}>
-        {hits.map(hit => <div key={`${hit.fileSha256}:${String(hit.version)}`} style={row}>
-          <span style={{ ...hint, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const, fontSize: 13 }} title={hit.name}>{hit.name}{' · v'}{hit.version}</span>
-          {hit.size ? <span style={hint}>{fileSizeText(hit.size)}</span> : null}
-          <Button size="sm" variant="outline" disabled={!!busy} onClick={() => void download(hit)}>{busy === hit.fileSha256 ? t('assets.downloading') : t('assets.download')}</Button>
-        </div>)}
+        {hits.map(hit => <P2PHitRow key={`${hit.fileSha256}:${String(hit.version)}`} hit={hit} busy={busy} t={t}
+          onDownload={downloadHit} />)}
       </div>
       : hits ? <p style={hint}>{t('assets.p2pEmpty')}</p> : null}
   </section>
@@ -313,25 +413,25 @@ function CloudTab({ t, status, message, refresh, setMessage }: TabProps): ReactN
 
   useEffect(() => {
     void link<{ items: LocalRow[] }>('local')
-      .then(data => { setLocalFiles(data.items.filter(item => item.kind === 'file')) })
+      .then((data) => { setLocalFiles(data.items.filter(item => item.kind === 'file')) })
       .catch((): void => { setLocalFiles([]) })
   }, [status?.localRoot])
 
-  const testConnection = async (): Promise<void> => {
+  const testConnection = useCallback(async (): Promise<void> => {
     setBusy('test')
     try {
       const data = await link<{ message?: string }>('test', { source: view })
       setMessage(data.message || t('assets.saved'))
     } catch (error) { setMessage(error instanceof Error ? error.message : String(error)) }
     finally { setBusy('') }
-  }
-  const setActive = async (): Promise<void> => {
+  }, [setMessage, t, view])
+  const setActive = useCallback(async (): Promise<void> => {
     setBusy('active')
     try { await link('source', { source: view }); setMessage(t('assets.saved')); await refresh() }
     catch (error) { setMessage(error instanceof Error ? error.message : String(error)) }
     finally { setBusy('') }
-  }
-  const uploadOne = async (): Promise<void> => {
+  }, [refresh, setMessage, t, view])
+  const uploadOne = useCallback(async (): Promise<void> => {
     if (!uploadRel) { setMessage(t('assets.uploadPick')); return }
     setBusy('upload')
     try {
@@ -343,8 +443,8 @@ function CloudTab({ t, status, message, refresh, setMessage }: TabProps): ReactN
       setMessage(t('assets.uploaded') + '：' + name + ' → ' + sourceLabel(t, result.target))
     } catch (error) { setMessage(error instanceof Error ? error.message : String(error)) }
     finally { setBusy('') }
-  }
-  const remove = async (item: CloudRow): Promise<void> => {
+  }, [load, setMessage, t, uploadRel, view])
+  const remove = useCallback(async (item: CloudRow): Promise<void> => {
     if (!window.confirm(t('assets.deleteConfirm'))) return
     setBusy(item.key || String(item.id))
     try {
@@ -353,11 +453,23 @@ function CloudTab({ t, status, message, refresh, setMessage }: TabProps): ReactN
       await load()
     } catch (error) { setMessage(error instanceof Error ? error.message : String(error)) }
     finally { setBusy('') }
-  }
-  const copyLink = (url: string | undefined): void => {
+  }, [load, setMessage, t, view])
+  const copyLink = useCallback((url: string | undefined): void => {
     if (!url) return
-    void navigator.clipboard?.writeText(url).then(() => setMessage(t('assets.copied'))).catch(() => setMessage(url))
-  }
+    void navigator.clipboard.writeText(url).then(() =>{  setMessage(t('assets.copied')) }).catch(() =>{  setMessage(url) })
+  }, [setMessage, t])
+
+  const testNow = useCallback((): void => { void testConnection() }, [testConnection])
+  const activate = useCallback((): void => { void setActive() }, [setActive])
+  const reload = useCallback((): void => { void load() }, [load])
+  const toggleUpload = useCallback((): void => { setUploadOpen(open => !open) }, [])
+  const uploadNow = useCallback((): void => { void uploadOne() }, [uploadOne])
+  const removeItem = useCallback((item: CloudRow): void => { void remove(item) }, [remove])
+  const onKeywordInput = useCallback((event: ChangeEvent<HTMLInputElement>): void => { setKeyword(event.target.value) }, [])
+  const onKeywordKeyDown = useCallback((event: KeyboardEvent<HTMLInputElement>): void => {
+    if (event.key === 'Enter') void load()
+  }, [load])
+  const pickType = useCallback((value: AssetTypeTab): void => { setType(value) }, [])
   const oss = view !== 'platform' ? status?.oss[view] : undefined
 
   return <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -373,11 +485,11 @@ function CloudTab({ t, status, message, refresh, setMessage }: TabProps): ReactN
         <span style={muted}>{t('assets.total') + ' ' + String(total) + (view === 'platform' ? ' · ' + t('assets.accountOnly') : oss?.bucket ? ' · ' + oss.bucket + ' · ' + oss.region : '')}</span>
         <span style={{ flex: 1 }} />
         {view !== status?.cloudSource
-          ? <Button size="sm" variant="outline" disabled={!!busy} onClick={() => void setActive()}>{t('assets.setActive')}</Button>
+          ? <Button size="sm" variant="outline" disabled={busy !== ''} onClick={activate}>{t('assets.setActive')}</Button>
           : null}
-        <Button size="sm" variant="outline" disabled={!!busy} onClick={() => void testConnection()}>{t('assets.test')}</Button>
-        <Button size="sm" variant="outline" disabled={!!busy} onClick={() => void load()}>{t('assets.refresh')}</Button>
-        <Button size="sm" variant="primary" disabled={!!busy} onClick={() => setUploadOpen(open => !open)}>{t('assets.uploadAsset')}</Button>
+        <Button size="sm" variant="outline" disabled={busy !== ''} onClick={testNow}>{t('assets.test')}</Button>
+        <Button size="sm" variant="outline" disabled={busy !== ''} onClick={reload}>{t('assets.refresh')}</Button>
+        <Button size="sm" variant="primary" disabled={busy !== ''} onClick={toggleUpload}>{t('assets.uploadAsset')}</Button>
       </div>
       {uploadOpen
         ? <div style={{ ...row, padding: 10, borderRadius: 8, border: '1px solid var(--dsw-alias-border-l3,#e5e7eb)' }}>
@@ -387,38 +499,22 @@ function CloudTab({ t, status, message, refresh, setMessage }: TabProps): ReactN
             <option value="">{localFiles.length ? t('assets.uploadPick') : t('assets.uploadNoLocal')}</option>
             {localFiles.map(file => <option key={file.path} value={file.rel}>{file.rel}</option>)}
           </select>
-          <Button size="sm" variant="primary" disabled={!!busy || !uploadRel} onClick={() => void uploadOne()}>{busy === 'upload' ? t('assets.syncing') : t('assets.upload')}</Button>
+          <Button size="sm" variant="primary" disabled={busy !== '' || !uploadRel} onClick={uploadNow}>{busy === 'upload' ? t('assets.syncing') : t('assets.upload')}</Button>
         </div>
         : null}
       <div style={{ ...row, marginTop: 4 }}>
         <Input value={keyword} placeholder={t('assets.searchByName')} aria-label={t('assets.searchByName')}
-          onChange={(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => { setKeyword(event.target.value) }}
-          onKeyDown={(event) => { if (event.key === 'Enter') void load() }} />
+          onChange={onKeywordInput} onKeyDown={onKeywordKeyDown} />
         <div style={{ ...row, gap: 4, marginLeft: 'auto' }}>
-          {ASSET_TYPE_TABS.filter(value => value !== 'document').map(value => <Button key={value} size="sm" variant={type === value ? 'primary' : 'outline'}
-            disabled={!!busy} onClick={() => setType(value)}>{typeLabel(t, value)}</Button>)}
+          {ASSET_TYPE_TABS.filter(value => value !== 'document').map(value => <TypeTabButton key={value} value={value}
+            active={type === value} disabled={busy !== ''} label={typeLabel(t, value)} onPick={pickType} />)}
         </div>
       </div>
       {busy === 'list' ? <p style={hint}>{t('assets.scanning')}</p> : null}
       {items.length
         ? <div style={assetGrid}>
-          {items.map(item => <div key={item.key || String(item.id)} style={assetTile}>
-            <div style={assetPreview}>{previewOf(t, item.previewUrl || item.url || '', item.type)}</div>
-            <div style={{ ...row, gap: 6 }}>
-              <strong style={ellipsis} title={item.name}>{item.name}</strong>
-              <Tag tone="neutral">{typeLabel(t, item.type)}</Tag>
-            </div>
-            {item.caption ? <div style={{ ...muted, ...ellipsis }} title={item.caption}>{item.caption}</div> : null}
-            <div style={{ ...row, gap: 4, flexWrap: 'wrap' as const }}>
-              {(item.labels ?? []).slice(0, 4).map(label => <Tag key={label} tone="neutral">{label}</Tag>)}
-            </div>
-            <div style={muted}>{(item.size ? fileSizeText(item.size) : '—') + ' · ' + ((item.modifiedAt || item.updatedAt || '').slice(0, 10) || '—')}</div>
-            <div style={{ ...row, gap: 6 }}>
-              {item.url ? <Button size="sm" variant="outline" onClick={() => window.open(item.url, '_blank', 'noopener,noreferrer')}>{t('assets.openOriginal')}</Button> : null}
-              {item.url ? <Button size="sm" variant="outline" onClick={() => copyLink(item.url)}>{t('assets.copyLink')}</Button> : null}
-              <Button size="sm" variant="outline" disabled={!!busy} onClick={() => void remove(item)}>{t('delete')}</Button>
-            </div>
-          </div>)}
+          {items.map(item => <CloudAssetCard key={item.key || String(item.id)} item={item} busy={busy} t={t}
+            onCopy={copyLink} onRemove={removeItem} />)}
         </div>
         : <p style={hint}>
           {busy === 'list'
@@ -441,7 +537,7 @@ function CloudSourceCard({ t, status, refresh, setMessage }: TabProps): ReactNod
   const [busy, setBusy] = useState('')
   useEffect(() => {
     if (!status) return
-    setDrafts(current => {
+    setDrafts((current) => {
       const merged = { ...current }
       for (const source of OSS_SOURCES) {
         const saved = status.oss[source]
@@ -451,16 +547,16 @@ function CloudSourceCard({ t, status, refresh, setMessage }: TabProps): ReactNod
     })
     if (status.cloudSource !== 'platform') setEditing(status.cloudSource)
   }, [status])
-  const setActive = async (source: CloudSource): Promise<void> => {
+  const setActive = useCallback(async (source: CloudSource): Promise<void> => {
     setBusy('source')
     try { await link('source', { source }); if (source !== 'platform') setEditing(source); setMessage(t('assets.saved')); await refresh() }
     catch (error) { setMessage(error instanceof Error ? error.message : String(error)) }
     finally { setBusy('') }
-  }
-  const edit = (key: keyof (OssFields & { secretAccessKey: string }), value: string): void => {
+  }, [refresh, setMessage, t])
+  const edit = useCallback((key: keyof (OssFields & { secretAccessKey: string }), value: string): void => {
     setDrafts(current => ({ ...current, [editing]: { ...current[editing], [key]: value } }))
-  }
-  const save = async (): Promise<void> => {
+  }, [editing])
+  const save = useCallback(async (): Promise<void> => {
     setBusy('save')
     try {
       const draft = drafts[editing]
@@ -468,7 +564,18 @@ function CloudSourceCard({ t, status, refresh, setMessage }: TabProps): ReactNod
       setMessage(t('assets.saved')); await refresh()
     } catch (error) { setMessage(error instanceof Error ? error.message : String(error)) }
     finally { setBusy('') }
-  }
+  }, [drafts, editing, refresh, setMessage, t])
+  const saveNow = useCallback((): void => { void save() }, [save])
+  const activateEditing = useCallback((): void => { void setActive(editing) }, [editing, setActive])
+  const pickSource = useCallback((source: 'aliyun' | 'tencent' | 'volcengine'): void => { setEditing(source) }, [])
+  const onRegionInput = useCallback((event: ChangeEvent<HTMLInputElement>): void => { edit('region', event.target.value) }, [edit])
+  const onEndpointInput = useCallback((event: ChangeEvent<HTMLInputElement>): void => { edit('endpoint', event.target.value) }, [edit])
+  const onBucketInput = useCallback((event: ChangeEvent<HTMLInputElement>): void => { edit('bucket', event.target.value) }, [edit])
+  const onPrefixInput = useCallback((event: ChangeEvent<HTMLInputElement>): void => { edit('prefix', event.target.value) }, [edit])
+  const onAccessKeyInput = useCallback((event: ChangeEvent<HTMLInputElement>): void => { edit('accessKeyId', event.target.value) }, [edit])
+  const onSecretKeyInput = useCallback((event: ChangeEvent<HTMLInputElement>): void => {
+    edit('secretAccessKey', event.target.value)
+  }, [edit])
   const draft = drafts[editing]
   const preset = status?.providers[editing]
   return <section style={card}>
@@ -487,36 +594,41 @@ function CloudSourceCard({ t, status, refresh, setMessage }: TabProps): ReactNod
     {status?.cloudSource === 'platform'
       ? <p style={hint}>{t('assets.ossOnlyWhenSelected')}</p>
       : <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 10, borderRadius: 8, border: '1px solid var(--dsw-alias-border-l3,#e5e7eb)' }}>
-      <div style={row}>
-        {OSS_SOURCES.map(source => <Button key={source} size="sm" variant={source === editing ? 'primary' : 'outline'} disabled={!!busy} onClick={() => { setEditing(source) }}>{sourceLabel(t, source)}</Button>)}
-      </div>
-      <div style={row}>
-        <label style={fieldLabel}><span style={hint}>{t('assets.region')}</span>
-          <Input value={draft.region} placeholder={status?.providers[editing]?.regionHint ?? ''} aria-label={t('assets.region')}
-            onChange={(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => { edit('region', event.target.value) }} /></label>
-        <label style={fieldLabel}><span style={hint}>{t('assets.endpoint')}</span>
-          <Input value={draft.endpoint} placeholder={preset ? preset.endpoint.replace('{region}', draft.region || '{region}') : ''} aria-label={t('assets.endpoint')}
-            onChange={(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => { edit('endpoint', event.target.value) }} /></label>
-      </div>
-      <div style={row}>
-        <label style={fieldLabel}><span style={hint}>{t('assets.bucket')}</span>
-          <Input value={draft.bucket} aria-label={t('assets.bucket')} onChange={(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => { edit('bucket', event.target.value) }} /></label>
-        <label style={fieldLabel}><span style={hint}>{t('assets.prefix')}</span>
-          <Input value={draft.prefix} aria-label={t('assets.prefix')} onChange={(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => { edit('prefix', event.target.value) }} /></label>
-      </div>
-      <div style={row}>
-        <label style={fieldLabel}><span style={hint}>{t('assets.accessKeyId')}</span>
-          <Input value={draft.accessKeyId} autoComplete="off" aria-label={t('assets.accessKeyId')} onChange={(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => { edit('accessKeyId', event.target.value) }} /></label>
-        <label style={fieldLabel}><span style={hint}>{t('assets.secretKey')}</span>
-          <Input type="password" autoComplete="new-password" placeholder={draft.secretConfigured ? t('assets.secretSaved') : ''} value={draft.secretAccessKey} aria-label={t('assets.secretKey')}
-            onChange={(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => { edit('secretAccessKey', event.target.value) }} /></label>
-      </div>
-      <p style={hint}>{t('assets.endpointHint')}</p>
-      <div style={row}>
-        <Button size="sm" variant="primary" disabled={!!busy} onClick={() => void save()}>{t('assets.saveOss')}</Button>
-        {editing !== status?.cloudSource ? <Button size="sm" variant="outline" disabled={!!busy} onClick={() => void setActive(editing)}>{t('assets.useSource')}</Button> : null}
-      </div>
-    </div>}
+        <div style={row}>
+          {OSS_SOURCES.map(source => <OssSourceButton key={source} source={source} active={source === editing}
+            disabled={busy !== ''} label={sourceLabel(t, source)} onPick={pickSource} />)}
+        </div>
+        <div style={row}>
+          <label style={fieldLabel}><span style={hint}>{t('assets.region')}</span>
+            <Input value={draft.region} placeholder={status?.providers[editing]?.regionHint ?? ''} aria-label={t('assets.region')}
+              onChange={onRegionInput} /></label>
+          <label style={fieldLabel}><span style={hint}>{t('assets.endpoint')}</span>
+            <Input value={draft.endpoint} aria-label={t('assets.endpoint')}
+              placeholder={preset ? preset.endpoint.replace('{region}', draft.region || '{region}') : ''}
+              onChange={onEndpointInput} /></label>
+        </div>
+        <div style={row}>
+          <label style={fieldLabel}><span style={hint}>{t('assets.bucket')}</span>
+            <Input value={draft.bucket} aria-label={t('assets.bucket')} onChange={onBucketInput} /></label>
+          <label style={fieldLabel}><span style={hint}>{t('assets.prefix')}</span>
+            <Input value={draft.prefix} aria-label={t('assets.prefix')} onChange={onPrefixInput} /></label>
+        </div>
+        <div style={row}>
+          <label style={fieldLabel}><span style={hint}>{t('assets.accessKeyId')}</span>
+            <Input value={draft.accessKeyId} autoComplete="off" aria-label={t('assets.accessKeyId')}
+              onChange={onAccessKeyInput} /></label>
+          <label style={fieldLabel}><span style={hint}>{t('assets.secretKey')}</span>
+            <Input type="password" autoComplete="new-password" value={draft.secretAccessKey}
+              placeholder={draft.secretConfigured ? t('assets.secretSaved') : ''} aria-label={t('assets.secretKey')}
+              onChange={onSecretKeyInput} /></label>
+        </div>
+        <p style={hint}>{t('assets.endpointHint')}</p>
+        <div style={row}>
+          <Button size="sm" variant="primary" disabled={busy !== ''} onClick={saveNow}>{t('assets.saveOss')}</Button>
+          {editing !== status?.cloudSource ? <Button size="sm" variant="outline" disabled={busy !== ''}
+            onClick={activateEditing}>{t('assets.useSource')}</Button> : null}
+        </div>
+      </div>}
   </section>
 }
 

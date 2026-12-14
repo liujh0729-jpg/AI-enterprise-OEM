@@ -3,11 +3,6 @@ import { createHash, randomUUID } from 'node:crypto'
 import { basename, extname } from 'node:path'
 import { readRp } from './rp/vendor/rp-read.js'
 
-// vendor 的 .rp 解析器没有随包发布类型声明；这里按使用面收窄，避免 any 扩散到业务层。
-type RpWidget = any
-type RpAction = any
-type RpInteraction = any
-type RpSummary = any
 import {
   PROTOTYPE_LIMITS,
   PrototypeError,
@@ -36,6 +31,34 @@ export interface RpImportResult {
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
 const JPG = [0xff, 0xd8, 0xff]
 const SEP = '\u0000'
+const TEXT_ALIGNS = ['left', 'center', 'right', 'justify'] as const
+const TEXT_VERTICAL_ALIGNS = ['top', 'middle', 'bottom'] as const
+
+// vendor 的 .rp 解析器没有随包发布类型声明，只保证「是个对象」；这里按使用面逐层收窄到 string/number/数组。
+type RpRecord = Record<string, unknown>
+
+function asRecord(value: unknown): RpRecord {
+  return typeof value === 'object' && value !== null ? value as RpRecord : {}
+}
+
+function asArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value as unknown[] : []
+}
+
+function textOf(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+/** 数字/字符串这类标量直接转文本；其它值不参与 id 拼接。 */
+function scalarOf(value: unknown): string {
+  return typeof value === 'number' || typeof value === 'string' ? String(value) : ''
+}
+
+function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T | undefined {
+  if (typeof value !== 'string') return undefined
+  for (const item of allowed) if (item === value) return item
+  return undefined
+}
 
 function idOf(value: unknown, fallback: string): string {
   const text = typeof value === 'string' ? value : ''
@@ -57,13 +80,17 @@ function isJpg(bytes: Uint8Array): boolean {
 
 class AssetCollector {
   readonly assets = new Map<string, RpAssetBytes>()
+  private readonly base64: RpRecord
 
-  constructor(private readonly base64: Record<string, string> | undefined) {}
+  constructor(base64: unknown) {
+    this.base64 = asRecord(base64)
+  }
 
-  add(key: string | undefined): { id?: string; error?: string } {
-    if (!key) return { error: '图片数据缺失' }
-    const encoded = this.base64?.[key]
+  add(key: unknown): { id?: string; error?: string } {
+    if (typeof key !== 'string' || !key) return { error: '图片数据缺失' }
+    const encoded = this.base64[key]
     if (!encoded) return { error: `资源包中找不到图片 ${key}` }
+    if (typeof encoded !== 'string') return { error: `图片 ${key} 不是合法 base64` }
     let bytes: Uint8Array
     try {
       bytes = new Uint8Array(Buffer.from(encoded, 'base64'))
@@ -84,7 +111,7 @@ interface ImportContext {
   pageName: string
   report: ImportReport
   collector: AssetCollector
-  childrenAt(prefix: string[]): RpWidget[]
+  childrenAt(prefix: string[]): RpRecord[]
   seen: Set<string>
 }
 
@@ -127,16 +154,14 @@ function urlFrom(rp1: Record<string, unknown>, human: string): string | undefine
   return found?.[0]
 }
 
-function mapAction(action: RpAction): PrototypeAction {
-  const rp1 = action.rp1 && typeof action.rp1 === 'object' ? action.rp1 as Record<string, unknown> : {}
-  const human = typeof action.human === 'string' ? action.human : ''
-  const type = typeof action.type === 'string' ? action.type : ''
-  const className = typeof action.className === 'string' ? action.className : ''
+function mapAction(action: RpRecord): PrototypeAction {
+  const rp1 = asRecord(action.rp1)
+  const human = textOf(action.human)
+  const type = textOf(action.type)
+  const className = textOf(action.className)
   if (type === 'set-panel-state') {
-    const target = typeof rp1.target === 'string' ? rp1.target : ''
-    const mode = typeof rp1.mode === 'string'
-      ? rp1.mode
-      : typeof rp1.state === 'string' ? rp1.state : 'next'
+    const target = textOf(rp1.target)
+    const mode = textOf(rp1.mode) || textOf(rp1.state) || 'next'
     if (target) return { type: 'setPanelState', panelId: target, stateId: mode }
     return { type: 'unknown', nativeType: 'set-panel-state', detail: human }
   }
@@ -151,7 +176,7 @@ function mapAction(action: RpAction): PrototypeAction {
     return { type: 'unknown', nativeType: className || 'link', detail: human }
   }
   if (/^(show|hide|toggle)$/u.test(type) || /(ShowHide|Toggle|ShowWidget|HideWidget)/u.test(className)) {
-    const target = typeof rp1.target === 'string' ? rp1.target : ''
+    const target = textOf(rp1.target)
     if (target) {
       const kind = type === 'hide' ? 'hide' : type === 'toggle' ? 'toggle' : 'show'
       return { type: kind, targetIds: [target] }
@@ -161,18 +186,24 @@ function mapAction(action: RpAction): PrototypeAction {
   return { type: 'unknown', nativeType: className || type || 'action', detail: human.slice(0, 200) }
 }
 
-function mapInteractions(list: RpInteraction[] | undefined): PrototypeInteraction[] | undefined {
-  if (!list?.length) return undefined
+function mapInteractions(list: unknown): PrototypeInteraction[] | undefined {
+  const interactions = asArray(list)
+  if (!interactions.length) return undefined
   const out: PrototypeInteraction[] = []
-  for (const interaction of list) {
-    if (!interaction || typeof interaction.event !== 'string') continue
-    const cases = (interaction.cases ?? []).map((entry: any) => ({
-      id: randomUUID(),
-      ...(entry.hasCondition ? { condition: entry.conditionHash ?? '条件' } : {}),
-      actions: (entry.actions ?? []).map(mapAction),
-    }))
+  for (const raw of interactions) {
+    const interaction = asRecord(raw)
+    const event = interaction.event
+    if (typeof event !== 'string') continue
+    const cases = asArray(interaction.cases).map((rawCase) => {
+      const entry = asRecord(rawCase)
+      return {
+        id: randomUUID(),
+        ...(entry.hasCondition ? { condition: typeof entry.conditionHash === 'string' ? entry.conditionHash : '条件' } : {}),
+        actions: asArray(entry.actions).map(item => mapAction(asRecord(item))),
+      }
+    })
     if (!cases.length) continue
-    out.push({ id: randomUUID(), event: eventName(interaction.event), cases })
+    out.push({ id: randomUUID(), event: eventName(event), cases })
   }
   return out.length ? out : undefined
 }
@@ -185,16 +216,17 @@ function firstNumber(...values: unknown[]): number | undefined {
   return undefined
 }
 
-function widgetType(widget: RpWidget): string {
-  return widget.type || widget.className.replace(/^Axure:(DiagramObject:)?/u, '')
+function widgetType(widget: RpRecord): string {
+  return textOf(widget.type) || textOf(widget.className).replace(/^Axure:(DiagramObject:)?/u, '')
 }
 
-function panelOf(widget: RpWidget, prefix: string[], ctx: ImportContext): Pick<PrototypeNode, 'states' | 'activeStateId'> {
-  const owner = widget.name || `#${widget.id}`
-  const declared = widget.panel?.length ? widget.panel : [{ name: 'State 1' }]
+function panelOf(widget: RpRecord, prefix: string[], ctx: ImportContext): Pick<PrototypeNode, 'states' | 'activeStateId'> {
+  const declared = asArray(widget.panel)
+  const owner = textOf(widget.name) || `#${scalarOf(widget.id)}`
   const seen = new Set<string>()
-  const states = declared.map((state: any, index: number) => {
-    const name = state.name || `状态 ${index + 1}`
+  const states = (declared.length ? declared : [{ name: 'State 1' }]).map((rawState, index) => {
+    const state = asRecord(rawState)
+    const name = textOf(state.name) || `状态 ${index + 1}`
     let id = idOf(state.guid, randomUUID())
     while (seen.has(id)) id = randomUUID()
     seen.add(id)
@@ -207,20 +239,20 @@ function panelOf(widget: RpWidget, prefix: string[], ctx: ImportContext): Pick<P
   return { states, activeStateId: states[0]?.id ?? randomUUID() }
 }
 
-function widgetNode(widget: RpWidget, prefix: string[], ctx: ImportContext): PrototypeNode | null {
+function widgetNode(widget: RpRecord, prefix: string[], ctx: ImportContext): PrototypeNode | null {
   const type = widgetType(widget)
-  const className = widget.className || ''
+  const className = textOf(widget.className)
   if (type === 'Layer' || className.endsWith(':Layer')) {
     issue(ctx, 'group-flattened', '分组已扁平化，子控件保持原坐标')
     return null
   }
-  const layout = widget.nativeLayout ?? {}
+  const layout = asRecord(widget.nativeLayout)
   const x = firstNumber(layout.x, widget.x, 0) ?? 0
   const y = firstNumber(layout.y, widget.y, 0) ?? 0
   const w = Math.max(1, firstNumber(layout.w, widget.w, 10) ?? 10)
   const h = Math.max(1, firstNumber(layout.h, widget.h, 10) ?? 10)
   const node: PrototypeNode = {
-    id: idOf(widget.guid, `node-${widget.id}-${randomUUID().slice(0, 8)}`),
+    id: idOf(widget.guid, `node-${scalarOf(widget.id)}-${randomUUID().slice(0, 8)}`),
     type: 'rect',
     x,
     y,
@@ -228,7 +260,8 @@ function widgetNode(widget: RpWidget, prefix: string[], ctx: ImportContext): Pro
     h,
     native: { axureType: type, className: widget.className },
   }
-  if (widget.name) node.name = widget.name.slice(0, 200)
+  const nodeName = textOf(widget.name)
+  if (nodeName) node.name = nodeName.slice(0, 200)
   const fill = color(layout.fill)
   const stroke = color(layout.stroke)
   const style: PrototypeNode['style'] = {}
@@ -248,7 +281,8 @@ function widgetNode(widget: RpWidget, prefix: string[], ctx: ImportContext): Pro
   if (rotation !== undefined && rotation !== 0) node.rotation = rotation
   if (layout.visible === false) node.hidden = true
   const textStyle: PrototypeNode['textStyle'] = {}
-  if (typeof layout.fontFamily === 'string' && layout.fontFamily) textStyle.fontFamily = layout.fontFamily.slice(0, 120)
+  const fontFamily = textOf(layout.fontFamily)
+  if (fontFamily) textStyle.fontFamily = fontFamily.slice(0, 120)
   const fontSize = firstNumber(layout.fontSize)
   if (fontSize !== undefined && fontSize > 0) textStyle.fontSize = Math.min(400, fontSize)
   const fontWeight = firstNumber(layout.fontWeight)
@@ -258,12 +292,16 @@ function widgetNode(widget: RpWidget, prefix: string[], ctx: ImportContext): Pro
   if (layout.strikethrough === true) textStyle.strikethrough = true
   const textColor = color(layout.color)
   if (textColor) textStyle.color = textColor
-  if (layout.textAlign) textStyle.align = layout.textAlign
-  if (layout.textVerticalAlign) textStyle.verticalAlign = layout.textVerticalAlign
+  const align = oneOf(layout.textAlign, TEXT_ALIGNS)
+  if (align) textStyle.align = align
+  const verticalAlign = oneOf(layout.textVerticalAlign, TEXT_VERTICAL_ALIGNS)
+  if (verticalAlign) textStyle.verticalAlign = verticalAlign
   if (Object.keys(textStyle).length) node.textStyle = textStyle
-  const text = typeof layout.text === 'string' ? layout.text : widget.text
+  const text = textOf(typeof layout.text === 'string' ? layout.text : widget.text)
   if (text) node.text = text.slice(0, PROTOTYPE_LIMITS.text)
-  for (const limit of layout.limits ?? []) issue(ctx, 'limit', limit, node.id)
+  for (const limit of asArray(layout.limits)) {
+    if (typeof limit === 'string') issue(ctx, 'limit', limit, node.id)
+  }
   if (className.endsWith(':ImageBox') || type === 'ImageBox') {
     node.type = 'image'
     const asset = ctx.collector.add(layout.image)
@@ -290,11 +328,15 @@ function widgetNode(widget: RpWidget, prefix: string[], ctx: ImportContext): Pro
   } else if (className.endsWith(':ComboBox') || type === 'ComboBox' || className.endsWith(':ListBox') || type === 'ListBox') {
     node.type = 'input'
     node.inputType = 'select'
-    node.options = (layout.options ?? []).map((option: any) => ({
-      label: option.text,
-      value: option.text,
-      ...(option.selected ? { selected: true } : {}),
-    }))
+    node.options = asArray(layout.options).map((rawOption) => {
+      const option = asRecord(rawOption)
+      const label = textOf(option.text)
+      return {
+        label,
+        value: label,
+        ...(option.selected ? { selected: true } : {}),
+      }
+    })
     if (layout.multiple === true) node.multiple = true
   } else if (className.endsWith(':Checkbox') || type === 'Checkbox') {
     node.type = 'input'
@@ -313,7 +355,7 @@ function widgetNode(widget: RpWidget, prefix: string[], ctx: ImportContext): Pro
     issue(ctx, 'connector-approximated', '连接线按外接框对角线近似', node.id)
   } else if (type === 'Table' || className.endsWith(':Table')) {
     node.type = 'table'
-    node.rows = [[{ text: text ?? '' }]]
+    node.rows = [[{ text }]]
     issue(ctx, 'table-simplified', '表格按单格简化，行列与合并信息未导入', node.id)
   } else if (type === 'InlineFrame' || className.endsWith(':InlineFrame')) {
     node.type = 'frame'
@@ -334,20 +376,19 @@ function widgetNode(widget: RpWidget, prefix: string[], ctx: ImportContext): Pro
   return node
 }
 
-type RpPage = RpSummary['pages'][number]
-
-function orderWidgets(page: RpPage): RpWidget[] {
-  const byId = new Map(page.widgets.map((widget: any) => [widget.id, widget]))
-  const ordered: RpWidget[] = []
-  const used = new Set<number>()
-  for (const id of page.diagramObjects ?? []) {
+function orderWidgets(page: RpRecord): RpRecord[] {
+  const widgets = asArray(page.widgets).map(item => asRecord(item))
+  const byId = new Map<unknown, RpRecord>(widgets.map(widget => [widget.id, widget]))
+  const ordered: RpRecord[] = []
+  const used = new Set<unknown>()
+  for (const id of asArray(page.diagramObjects)) {
     const widget = byId.get(id)
     if (widget && !used.has(id)) {
       ordered.push(widget)
       used.add(id)
     }
   }
-  for (const widget of page.widgets) {
+  for (const widget of widgets) {
     if (!used.has(widget.id)) ordered.push(widget)
   }
   return ordered
@@ -384,7 +425,7 @@ function shiftNode(node: PrototypeNode, dx: number, dy: number): void {
   for (const state of node.states ?? []) for (const child of state.nodes) shiftNode(child, dx, dy)
 }
 
-function pageOf(page: RpPage, index: number, ctx: ImportContext): PrototypePage {
+function pageOf(page: RpRecord, index: number, ctx: ImportContext): PrototypePage {
   const widgets = orderWidgets(page)
   const nodes = widgets
     .map(widget => widgetNode(widget, [], ctx))
@@ -397,13 +438,14 @@ function pageOf(page: RpPage, index: number, ctx: ImportContext): PrototypePage 
   const height = nodes.length ? Math.max(240, Math.ceil(bounds.maxY + dy)) : 900
   const result: PrototypePage = {
     id: idOf(page.guid, `page-${index}-${randomUUID().slice(0, 8)}`),
-    name: page.name || `页面 ${index + 1}`,
+    name: textOf(page.name) || `页面 ${index + 1}`,
     width,
     height,
     background: '#FFFFFF',
     nodes,
   }
-  if (page.folder?.length) result.folder = [...page.folder]
+  const folder = asArray(page.folder).filter((item): item is string => typeof item === 'string')
+  if (folder.length) result.folder = folder
   const interactions = mapInteractions(page.interactions)
   if (interactions) result.interactions = interactions
   return result
@@ -514,26 +556,29 @@ function countPanels(pages: PrototypePage[]): { panels: number; states: number }
 export function importAxureRp(bytes: Uint8Array, fileName: string): RpImportResult {
   if (!bytes.byteLength) throw new PrototypeError('empty_file', '文件为空', 'import')
   if (bytes.byteLength > PROTOTYPE_LIMITS.fileBytes) throw new PrototypeError('file_too_large', '文件超过 200MB', 'import')
-  let rp: RpSummary
+  let rp: RpRecord
   try {
-    rp = readRp(Buffer.from(bytes), { includeLayout: true, includeMasterWidgets: true })
+    rp = asRecord(readRp(Buffer.from(bytes), { includeLayout: true, includeMasterWidgets: true }))
   } catch (error) {
     throw new PrototypeError('rp_parse_failed', `无法读取 .rp：${error instanceof Error ? error.message : String(error)}`, 'import')
   }
   const sha256 = createHash('sha256').update(bytes).digest('hex')
   const now = nowIso()
+  const axureVersion = typeof rp.version === 'number' ? rp.version : 0
+  const problems = asArray(rp.problems).map(item => asRecord(item))
   const report: ImportReport = {
-    source: { fileName, sha256, bytes: bytes.byteLength, axureVersion: rp.version },
+    source: { fileName, sha256, bytes: bytes.byteLength, axureVersion },
     counts: { pages: 0, masters: 0, widgets: 0, panels: 0, panelStates: 0, interactions: 0, images: 0 },
     unsupported: [],
-    warnings: rp.problems.map((problem: any) => problem.message).slice(0, 50),
+    warnings: problems.map(problem => textOf(problem.message)).slice(0, 50),
     createdAt: now,
   }
-  if (rp.problems.length > 50) report.warnings.push(`另有 ${rp.problems.length - 50} 条解析提示未列出`)
-  const collector = new AssetCollector(rp.nativeLayout?.assets)
-  const contained = new Map<string, RpWidget[]>()
-  for (const widget of rp.containedWidgets) {
-    const key = (widget.container ?? []).join(SEP)
+  if (problems.length > 50) report.warnings.push(`另有 ${problems.length - 50} 条解析提示未列出`)
+  const collector = new AssetCollector(asRecord(rp.nativeLayout).assets)
+  const contained = new Map<string, RpRecord[]>()
+  for (const item of asArray(rp.containedWidgets)) {
+    const widget = asRecord(item)
+    const key = asArray(widget.container).join(SEP)
     const list = contained.get(key)
     if (list) list.push(widget)
     else contained.set(key, [widget])
@@ -542,10 +587,11 @@ export function importAxureRp(bytes: Uint8Array, fileName: string): RpImportResu
   const pages: PrototypePage[] = []
   const pageIds = new Set<string>()
   const pageNames = new Map<string, string>()
-  for (let index = 0; index < rp.pages.length; index += 1) {
-    const sourcePage = rp.pages[index]!
+  const rpPages = asArray(rp.pages)
+  for (let index = 0; index < rpPages.length; index += 1) {
+    const sourcePage = asRecord(rpPages[index])
     const ctx: ImportContext = {
-      pageName: sourcePage.name || `页面 ${index + 1}`,
+      pageName: textOf(sourcePage.name) || `页面 ${index + 1}`,
       report,
       collector,
       childrenAt: prefix => contained.get(prefix.join(SEP)) ?? [],
@@ -559,17 +605,20 @@ export function importAxureRp(bytes: Uint8Array, fileName: string): RpImportResu
   }
   for (const page of pages) resolvePage(page, pageNames)
   const panelCounts = countPanels(pages)
-  const variables: PrototypeVariable[] = rp.globalVariables.map((variable: any) => ({
-    id: randomUUID(),
-    name: variable.name.slice(0, 200),
-    value: typeof variable.value === 'string' ? variable.value.slice(0, 10_000) : '',
-  }))
-  const records = Array.isArray(rp.records) ? rp.records as Array<{ className?: string }> : []
+  const variables: PrototypeVariable[] = asArray(rp.globalVariables).map((item) => {
+    const variable = asRecord(item)
+    return {
+      id: randomUUID(),
+      name: textOf(variable.name).slice(0, 200),
+      value: typeof variable.value === 'string' ? variable.value.slice(0, 10_000) : '',
+    }
+  })
+  const records = asArray(rp.records).map(item => asRecord(item))
   if (records.some(record => record.className === 'Axure:Annotation')) {
     report.unsupported.push({ kind: 'annotation', detail: '备注/注释未纳入 v1 导入' })
   }
   if (report.unsupported.length > 500) {
-    report.warnings.push(`不支持项超过 500 条，仅保留前 500 条`)
+    report.warnings.push('不支持项超过 500 条，仅保留前 500 条')
     report.unsupported = report.unsupported.slice(0, 500)
   }
   const assets: PrototypeDoc['assets'] = {}
@@ -577,10 +626,11 @@ export function importAxureRp(bytes: Uint8Array, fileName: string): RpImportResu
     assets[id] = { sha256: asset.sha256, ext: asset.ext, bytes: asset.bytes.byteLength }
   }
   const nodeCount = countNodes(pages)
+  const widgetCount = asRecord(rp.counts).widgets
   report.counts = {
     pages: pages.length,
-    masters: rp.sitemap.masters.length,
-    widgets: rp.counts.widgets ?? nodeCount,
+    masters: asArray(asRecord(rp.sitemap).masters).length,
+    widgets: typeof widgetCount === 'number' ? widgetCount : nodeCount,
     panels: panelCounts.panels,
     panelStates: panelCounts.states,
     interactions: countInteractions(pages),
@@ -601,7 +651,7 @@ export function importAxureRp(bytes: Uint8Array, fileName: string): RpImportResu
       kind: 'rp',
       fileName,
       sha256,
-      axureVersion: rp.version,
+      axureVersion,
       bytes: bytes.byteLength,
       importedAt: now,
     },

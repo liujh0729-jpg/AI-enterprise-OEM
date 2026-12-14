@@ -7,12 +7,17 @@ import { handleSupplyAction } from '../../src/supply/routes.ts'
 import type { SupplyService } from '../../src/supply/service.ts'
 
 /** 世界路由以 `supply:api` 转发过来的正文：动作 + 读接口查询参数 + 写接口字段。 */
-function stubService (): SupplyService {
+function stubService () {
   return {
     market: vi.fn(async (query: Record<string, unknown>) => ({ echoed: query })),
     createDemand: vi.fn(async (input: Record<string, unknown>) => ({ title: input.title, body: input })),
     status: vi.fn(async () => ({ configured: true })),
-  } as unknown as SupplyService
+  }
+}
+
+/** 入口只接受完整 SupplyService；断言仍读 stubbed 的 vi.fn 句柄。 */
+function asService (mocks: ReturnType<typeof stubService>): SupplyService {
+  return mocks as unknown as SupplyService
 }
 
 let root = ''
@@ -29,18 +34,18 @@ afterEach(async () => {
 
 describe('supply:api action entry', () => {
   it('normalizes a bare path and merges the query field into read parameters', async () => {
-    const service = stubService()
+    const mocks = stubService()
     const result = await handleSupplyAction({
-      service,
+      service: asService(mocks),
       supplyAction: 'api/supply/market?page=2',
       query: { direction: 'SUPPLY', keyword: '探店' },
     })
     expect(result).toMatchObject({ echoed: { direction: 'SUPPLY', keyword: '探店', page: '2' } })
-    expect(service.market).toHaveBeenCalledTimes(1)
+    expect(mocks.market).toHaveBeenCalledTimes(1)
   })
 
   it('passes write parameters from the body and never forwards the routing fields', async () => {
-    const service = stubService()
+    const service = asService(stubService())
     const result = await handleSupplyAction({
       service,
       supplyAction: 'demand/draft',

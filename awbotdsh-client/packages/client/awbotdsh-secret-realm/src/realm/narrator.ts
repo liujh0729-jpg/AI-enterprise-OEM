@@ -82,8 +82,8 @@ export function createNarrator(ctx: Context): Narrator {
     for await (const chunk of call.stream({ ...call.config, messages, tools: [], signal })) {
       if (chunk.type === 'text-delta') text += chunk.text
       else if (chunk.type === 'usage') {
-        inputTokens += Math.max(0, Math.floor(chunk.usage?.inputTokens ?? 0))
-        outputTokens += Math.max(0, Math.floor(chunk.usage?.outputTokens ?? 0))
+        inputTokens += Math.max(0, Math.floor(chunk.usage.inputTokens))
+        outputTokens += Math.max(0, Math.floor(chunk.usage.outputTokens))
       } else if (chunk.type === 'finish') finish = chunk.reason
     }
     if (finish && finish.kind !== 'stop') {

@@ -19,17 +19,17 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { homedir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { gunzipSync } from 'node:zlib'
 import { inflateRawSync } from 'node:zlib'
+import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
 import { mergeCatalogs, readRemoteCatalog } from './remote-catalog.js'
-
-const tool: any = defineTool
 
 export const name = 'awbotdsh-market'
 export const inject = ['tools']
@@ -56,6 +56,38 @@ type Cfg = {
   catalogUrl: string
   catalogCacheMinutes: number
   catalogAllowedSpecs: string
+}
+
+/** 无类型边界（HTTP 报文、宿主服务返回值）的收窄工具。 */
+type JsonObject = Record<string, unknown>
+
+/**
+ * 收窄为非数组对象。
+ * @param value - 待检查的值。
+ * @returns 命中的对象；数组、标量与 nullish 一律得到空对象。
+ */
+function record(value: unknown): JsonObject {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as JsonObject : {}
+}
+
+/**
+ * 收窄为对象数组。
+ * @param value - 待检查的值。
+ * @returns 原数组逐元素收窄；非数组得到空数组。
+ */
+function records(value: unknown): JsonObject[] {
+  return Array.isArray(value) ? value.map(item => record(item)) : []
+}
+
+/**
+ * 把标量读成文本：假值得到空串，对象与数组得不到文本。
+ * @param value - 待读取的值。
+ * @returns 字符串原样返回，数字与布尔转成文本，其余得到空串。
+ */
+function strOf(value: unknown): string {
+  if (!value) return ''
+  if (typeof value === 'string') return value
+  return typeof value === 'number' || typeof value === 'boolean' ? String(value) : ''
 }
 
 type MarketPlugin = {
@@ -88,14 +120,14 @@ interface CatalogStatus {
 }
 
 async function marketCatalog(cfg: Cfg, refresh = false): Promise<{ plugins: Array<MarketPlugin & { source?: 'bundled' | 'remote' }>; status: CatalogStatus }> {
-  const prefixes = String(cfg.catalogAllowedSpecs || '')
+  const prefixes = (cfg.catalogAllowedSpecs || '')
     .split(/[,\n]/u)
     .map(value => value.trim())
     .filter(Boolean)
   const remote = await readRemoteCatalog({
     url: cfg.catalogUrl,
     cacheFile: join(dshHome(), 'awbotdsh-market', 'catalog-cache.json'),
-    ttlMs: Math.max(1, Number(cfg.catalogCacheMinutes) || 30) * 60_000,
+    ttlMs: Math.max(1, cfg.catalogCacheMinutes || 30) * 60_000,
     allowedSpecPrefixes: prefixes,
     userAgent: cfg.userAgent,
     timeoutMs: Math.max(5_000, Math.min(cfg.timeoutMs, 60_000)),
@@ -138,16 +170,16 @@ function profileDir(cfg: Cfg): string {
 }
 
 function httpBase(cfg: Cfg): string {
-  return String(cfg.apiBase || '').replace(/\/+$/, '')
+  return (cfg.apiBase || '').replace(/\/+$/, '')
 }
 
-async function fetchJson(cfg: Cfg, url: string): Promise<any> {
+async function fetchJson(cfg: Cfg, url: string): Promise<JsonObject> {
   const res = await fetch(url, {
     headers: { accept: 'application/json', 'user-agent': cfg.userAgent },
     signal: AbortSignal.timeout(cfg.timeoutMs),
   })
   if (!res.ok) throw new Error(`上游返回 HTTP ${res.status}`)
-  return res.json()
+  return record(await res.json())
 }
 
 async function fetchBytes(cfg: Cfg, url: string): Promise<Buffer> {
@@ -160,17 +192,17 @@ async function fetchBytes(cfg: Cfg, url: string): Promise<Buffer> {
 }
 
 function parseSlug(raw: unknown): string {
-  const text = String(raw || '').trim().replace(/^@/, '')
+  const text = strOf(raw).trim().replace(/^@/, '')
   const slug = text.includes('/') ? text.split('/').filter(Boolean).pop() || '' : text
   if (!/^[a-z0-9][a-z0-9_-]{0,127}$/i.test(slug)) throw new Error('无效技能 slug')
   return slug.toLowerCase()
 }
 
 function safeRel(raw: unknown): string {
-  const path = String(raw || '').replace(/\\/g, '/')
+  const path = strOf(raw).replace(/\\/g, '/')
   if (!path || path.startsWith('/') || /^[A-Za-z]:/.test(path)) throw new Error('技能包路径不安全')
   const parts = path.split('/')
-  if (parts.some((part) => !part || part === '.' || part === '..')) throw new Error('技能包路径不安全')
+  if (parts.some(part => !part || part === '.' || part === '..')) throw new Error('技能包路径不安全')
   return path
 }
 
@@ -238,8 +270,8 @@ function normalizeZip(files: Record<string, Buffer>): Record<string, Buffer> {
   const names = Object.keys(files)
   if (!names.length) return {}
   const first = String(names[0]).split('/')[0]
-  const shared = names.every((name) => name.split('/')[0] === first)
-  const prefix = shared && names.every((name) => name.includes('/')) ? `${first}/` : ''
+  const shared = names.every(name => name.split('/')[0] === first)
+  const prefix = shared && names.every(name => name.includes('/')) ? `${first}/` : ''
   const out: Record<string, Buffer> = {}
   for (const [name, body] of Object.entries(files)) {
     const rel = prefix && name.startsWith(prefix) ? name.slice(prefix.length) : name
@@ -260,8 +292,8 @@ function installedSlugs(cfg: Cfg): Set<string> {
   if (!existsSync(root)) return new Set()
   return new Set(
     readdirSync(root, { withFileTypes: true })
-      .filter((entry: any) => entry.isDirectory() && !entry.name.startsWith('.'))
-      .map((entry: any) => entry.name)
+      .filter(entry => entry.isDirectory() && !entry.name.startsWith('.'))
+      .map(entry => entry.name),
   )
 }
 
@@ -298,11 +330,24 @@ function parseSkillMeta(text: string): { name: string; description: string } {
   return { name: name.slice(0, 80), description: description.slice(0, 300) }
 }
 
-function listInstalledSkills(cfg: Cfg): Array<Record<string, unknown>> {
+/** 一个已安装技能行：市场目录与 Agent 目录共用的展示与删除面。 */
+type SkillRow = {
+  slug: string
+  name: string
+  description: string
+  path: string
+  updatedAt: string
+  bytes?: number
+  source?: string
+  managed?: boolean
+  removable?: boolean
+}
+
+function listInstalledSkills(cfg: Cfg): SkillRow[] {
   const root = skillRoot(cfg)
   if (!existsSync(root)) return []
-  const out: Array<Record<string, unknown>> = []
-  for (const entry of readdirSync(root, { withFileTypes: true }) as any[]) {
+  const out: SkillRow[] = []
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue
     const file = join(root, entry.name, 'SKILL.md')
     if (!existsSync(file)) continue
@@ -310,7 +355,7 @@ function listInstalledSkills(cfg: Cfg): Array<Record<string, unknown>> {
     const meta = parseSkillMeta(readFileSync(file, 'utf8'))
     let title = ''
     try {
-      title = String(JSON.parse(readFileSync(join(root, entry.name, '.awbotdsh.json'), 'utf8')).name || '')
+      title = strOf(record(JSON.parse(readFileSync(join(root, entry.name, '.awbotdsh.json'), 'utf8'))).name)
     } catch {
       title = ''
     }
@@ -334,35 +379,44 @@ async function searchSkills(cfg: Cfg, query: string, limit = 24) {
   params.set('page', '1')
   params.set('pageSize', String(Math.max(1, Math.min(80, limit))))
   const body = await fetchJson(cfg, `${httpBase(cfg)}/api/skills?${params.toString()}`)
-  if (body.code !== 0 || !body.data) throw new Error(body.message || 'SkillHub 返回错误')
+  if (body.code !== 0 || !body.data) throw new Error(strOf(body.message) || 'SkillHub 返回错误')
   const installed = installedSlugs(cfg)
-  const data = body.data || {}
-  const items = (Array.isArray(data.skills) ? data.skills : [])
-    .map((raw: any) => ({
-      slug: String(raw.slug || raw.namespace?.publicSlug || ''),
-      name: String(raw.name || raw.slug || ''),
-      description: String(raw.description_zh || raw.description || '').slice(0, 300),
-      category: String(raw.category || ''),
-      version: String(raw.version || ''),
+  const data = record(body.data)
+  const items = records(data.skills)
+    .map(raw => ({
+      slug: strOf(raw.slug) || strOf(record(raw.namespace).publicSlug),
+      name: strOf(raw.name) || strOf(raw.slug),
+      description: (strOf(raw.description_zh) || strOf(raw.description)).slice(0, 300),
+      category: strOf(raw.category),
+      version: strOf(raw.version),
       downloads: Number(raw.downloads) || 0,
-      installed: installed.has(String(raw.slug || '')),
-      pageUrl: `${String(cfg.webBase || '').replace(/\/+$/, '')}/skills/${encodeURIComponent(String(raw.slug || ''))}`,
+      installed: installed.has(strOf(raw.slug)),
+      pageUrl: `${(cfg.webBase || '').replace(/\/+$/, '')}/skills/${encodeURIComponent(strOf(raw.slug))}`,
     }))
-    .filter((item: any) => item.slug)
+    .filter(item => item.slug !== '')
   return { items, total: Number(data.total) || items.length }
 }
 
 /** Import a local skill: a ZIP package or a single SKILL.md/Markdown file. */
-async function importSkill(cfg: Cfg, rawSlug: unknown, data: unknown, filename?: unknown): Promise<any> {
+type ImportedSkill = {
+  imported: true
+  slug: string
+  name: string
+  path: string
+  files: number
+  filename: string
+}
+
+function importSkill(cfg: Cfg, rawSlug: unknown, data: unknown, filename?: unknown): ImportedSkill {
   const slug = parseSlug(rawSlug)
-  const buf = Buffer.from(String(data || ''), 'base64')
+  const buf = Buffer.from(strOf(data), 'base64')
   if (!buf.length) throw new Error('没有收到技能文件内容')
   if (buf.length > 20 * 1024 * 1024) throw new Error('技能包不能超过 20MB')
   const isZip = buf[0] === 0x50 && buf[1] === 0x4b
   let files: Record<string, Buffer> = isZip ? normalizeZip(unzip(buf)) : { 'SKILL.md': buf }
-  let skillKey = files['SKILL.md'] !== undefined
+  const skillKey = files['SKILL.md'] !== undefined
     ? 'SKILL.md'
-    : Object.keys(files).filter((key) => key.endsWith('/SKILL.md')).sort((a, b) => a.split('/').length - b.split('/').length)[0]
+    : Object.keys(files).filter(key => key.endsWith('/SKILL.md')).sort((a, b) => a.split('/').length - b.split('/').length)[0]
   if (!skillKey) throw new Error('技能包缺少 SKILL.md')
   const prefix = skillKey.slice(0, -'SKILL.md'.length)
   if (prefix) {
@@ -372,13 +426,15 @@ async function importSkill(cfg: Cfg, rawSlug: unknown, data: unknown, filename?:
     }
     files = stripped
   }
-  const original = files['SKILL.md']!.toString('utf8')
+  const entry = files['SKILL.md']
+  if (entry === undefined) throw new Error('技能包缺少 SKILL.md')
+  const original = entry.toString('utf8')
   scanSkill(original)
   const meta = parseSkillMeta(original)
   files['SKILL.md'] = Buffer.from(withSkillSlug(original, slug), 'utf8')
   const root = resolve(skillRoot(cfg))
   mkdirSync(root, { recursive: true })
-  const staging = join(root, `.staging-${slug}-${(process as any).pid}-${Date.now()}`)
+  const staging = join(root, `.staging-${slug}-${process.pid}-${Date.now()}`)
   const target = resolve(root, slug)
   if (!target.startsWith(root + sep)) throw new Error('拒绝路径穿越')
   try {
@@ -394,12 +450,20 @@ async function importSkill(cfg: Cfg, rawSlug: unknown, data: unknown, filename?:
     rmSync(staging, { recursive: true, force: true })
     throw error
   }
-  return { imported: true, slug, name: meta.name || slug, path: target, files: Object.keys(files).length, filename: String(filename || '') }
+  return { imported: true, slug, name: meta.name || slug, path: target, files: Object.keys(files).length, filename: strOf(filename) }
 }
 
-async function installSkill(cfg: Cfg, rawSlug: unknown, version?: unknown) {
+type InstalledSkill = {
+  slug: string
+  name: string
+  version: string
+  path: string
+  files: number
+}
+
+async function installSkill(cfg: Cfg, rawSlug: unknown, version?: unknown): Promise<InstalledSkill> {
   const slug = parseSlug(rawSlug)
-  const ver = String(version || '').trim()
+  const ver = strOf(version).trim()
   if (ver && !/^[0-9a-z][0-9a-z._+-]{0,31}$/i.test(ver)) throw new Error('无效版本号')
   const url = `${httpBase(cfg)}/api/v1/download?slug=${encodeURIComponent(slug)}${ver ? `&version=${encodeURIComponent(ver)}` : ''}&source=dsh`
   const buf = await fetchBytes(cfg, url)
@@ -411,7 +475,7 @@ async function installSkill(cfg: Cfg, rawSlug: unknown, version?: unknown) {
   files['SKILL.md'] = Buffer.from(withSkillSlug(text, slug), 'utf8')
   const root = resolve(skillRoot(cfg))
   mkdirSync(root, { recursive: true })
-  const staging = join(root, `.staging-${slug}-${(process as any).pid}-${Date.now()}`)
+  const staging = join(root, `.staging-${slug}-${process.pid}-${Date.now()}`)
   const target = resolve(root, slug)
   if (!target.startsWith(root + sep)) throw new Error('拒绝路径穿越')
   try {
@@ -435,12 +499,15 @@ async function installSkill(cfg: Cfg, rawSlug: unknown, version?: unknown) {
   return { slug, name: meta.name || slug, version: ver, path: target, files: Object.keys(files).length }
 }
 
-async function uninstallSkill(cfg: Cfg, rawSlug: unknown, source?: unknown, host?: any) {
+type SkillRemoval = { removed: boolean; hidden?: boolean }
+
+async function uninstallSkill(cfg: Cfg, rawSlug: unknown, source?: unknown, host?: Context): Promise<SkillRemoval> {
   const slug = parseSlug(rawSlug)
-  const kind = String(source || '').trim()
+  const kind = strOf(source).trim()
   if (kind === 'bundled') {
-    const skill = await host?.get?.('skills')?.get?.(slug)
-    const locator = String(skill?.path || '')
+    const registry = host === undefined ? undefined : host.get('skills', false) as SkillsRegistryService | undefined
+    const skill = await registry?.get?.(slug)
+    const locator = strOf(record(skill).path)
     if (!locator) { hideSkill(slug); return { removed: true, hidden: true } }
     const dir = resolve(locator, '..')
     if (dir.split(/[/]/).pop() !== slug) throw new Error('内置技能路径校验失败，已拒绝删除')
@@ -458,8 +525,8 @@ async function uninstallSkill(cfg: Cfg, rawSlug: unknown, source?: unknown, host
 function hiddenSkillsFile(): string { return join(dshHome(), 'awbotdsh-kb', 'skills-hidden.json') }
 function readHiddenSkills(): Set<string> {
   try {
-    const raw = JSON.parse(readFileSync(hiddenSkillsFile(), 'utf8'))
-    return new Set(Array.isArray(raw?.slugs) ? raw.slugs.map(String) : [])
+    const raw = record(JSON.parse(readFileSync(hiddenSkillsFile(), 'utf8')))
+    return new Set(Array.isArray(raw.slugs) ? raw.slugs.map(item => strOf(item)) : [])
   } catch {
     return new Set()
   }
@@ -471,11 +538,11 @@ function hideSkill(slug: string): void {
   writeFileSync(hiddenSkillsFile(), JSON.stringify({ slugs: [...hidden] }, null, 2))
 }
 
-function listAgentSkills(): Array<Record<string, unknown>> {
+function listAgentSkills(): SkillRow[] {
   const root = join(process.env.DSH_AGENTS_HOME || join(homedir(), '.agents'), 'skills')
   if (!existsSync(root)) return []
-  const out: Array<Record<string, unknown>> = []
-  for (const entry of readdirSync(root, { withFileTypes: true }) as any[]) {
+  const out: SkillRow[] = []
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue
     const file = join(root, entry.name, 'SKILL.md')
     if (!existsSync(file)) continue
@@ -496,8 +563,8 @@ function listAgentSkills(): Array<Record<string, unknown>> {
 
 function readInstalledPlugins(cfg: Cfg): Record<string, string> {
   try {
-    const raw = JSON.parse(readFileSync(join(profileDir(cfg), 'package.json'), 'utf8'))
-    const deps = raw && typeof raw.dependencies === 'object' && raw.dependencies ? raw.dependencies : {}
+    const raw = record(JSON.parse(readFileSync(join(profileDir(cfg), 'package.json'), 'utf8')))
+    const deps = record(raw.dependencies)
     return Object.fromEntries(Object.entries(deps).filter(([, spec]) => typeof spec === 'string')) as Record<
       string,
       string
@@ -522,19 +589,32 @@ function pluginCards(
 }
 
 /** 以插件管理器的真实清单判断“已安装”，避免目录里未落地的占位项被当成可打开。 */
-async function bundleAvailability(ctx: any): Promise<Map<string, string>> {
+async function bundleAvailability(ctx?: Context): Promise<Map<string, string>> {
   try {
-    const manager = ctx?.get?.('pluginManager')
+    const manager = ctx === undefined
+      ? undefined
+      : ctx.get('pluginManager', false) as PluginManagerService | undefined
     const list = await manager?.listBundles?.()
     return new Map(
-      (Array.isArray(list) ? list : []).map((bundle: any) => [String(bundle.name), String(bundle.availability)]),
+      records(list).map(bundle => [strOf(bundle.name), strOf(bundle.availability)]),
     )
   } catch {
     return new Map()
   }
 }
 
-async function searchRemotePlugins(cfg: Cfg, query: string): Promise<Array<Record<string, unknown>>> {
+type RemotePluginRow = {
+  name: string
+  owner: string
+  fullName: string
+  description: string
+  stars: number
+  repositoryUrl: string
+  installable: false
+  source: 'skillhub'
+}
+
+async function searchRemotePlugins(cfg: Cfg, query: string): Promise<RemotePluginRow[]> {
   const params = new URLSearchParams()
   if (query) params.set('q', query)
   params.set('scope', 'verified')
@@ -543,28 +623,29 @@ async function searchRemotePlugins(cfg: Cfg, query: string): Promise<Array<Recor
   params.set('page_size', '24')
   try {
     const body = await fetchJson(cfg, `${httpBase(cfg)}/api/v1/plugins?${params.toString()}`)
-    return (Array.isArray(body.items) ? body.items : [])
-      .map((raw: any) => ({
-        name: String(raw.name || ''),
-        owner: String(raw.owner || ''),
-        fullName: String(raw.fullName || `${raw.owner || ''}/${raw.name || ''}`),
-        description: String(raw.description || '').slice(0, 300),
+    return records(body.items)
+      .map(raw => ({
+        name: strOf(raw.name),
+        owner: strOf(raw.owner),
+        fullName: strOf(raw.fullName) || `${strOf(raw.owner)}/${strOf(raw.name)}`,
+        description: strOf(raw.description).slice(0, 300),
         stars: Number(raw.stars) || 0,
-        repositoryUrl: String(raw.repositoryUrl || ''),
-        installable: false,
-        source: 'skillhub',
+        repositoryUrl: strOf(raw.repositoryUrl),
+        installable: false as const,
+        source: 'skillhub' as const,
       }))
-      .filter((item: any) => item.name && item.owner)
+      .filter(item => item.name !== '' && item.owner !== '')
   } catch {
     return []
   }
 }
 
 function dshCommand(spec: string, profile: string): { bin: string; args: string[]; cwd?: string } {
-  const override = String(ENV.AWBOTDSH_DSH_BIN || '').trim()
+  const override = (ENV.AWBOTDSH_DSH_BIN || '').trim()
   if (override) return { bin: override, args: ['plugin', '--profile', profile, 'add', spec] }
-  const runtime = join((process as any).resourcesPath || '', 'runtime', 'cli', 'bin', process.platform === 'win32' ? 'dsh.cmd' : 'dsh')
-  if ((process as any).resourcesPath && existsSync(runtime)) {
+  const resourcesPath = electronResourcesPath()
+  const runtime = join(resourcesPath, 'runtime', 'cli', 'bin', process.platform === 'win32' ? 'dsh.cmd' : 'dsh')
+  if (resourcesPath !== '' && existsSync(runtime)) {
     return { bin: runtime, args: ['plugin', '--profile', profile, 'add', spec] }
   }
   const root = fileURLToPath(new URL('../../../../', import.meta.url))
@@ -575,10 +656,15 @@ function dshCommand(spec: string, profile: string): { bin: string; args: string[
   throw new Error('找不到 DSH CLI：请从桌面安装包运行，或用 dsh plugin --profile ' + profile + ' add ' + spec + ' 手动安装')
 }
 
+/** Electron 注入的资源根目录；纯 Node 进程下为空串。 */
+function electronResourcesPath(): string {
+  return strOf((process as { resourcesPath?: unknown }).resourcesPath)
+}
+
 function parseNpmSpec(spec: string): { name: string; version: string } | null {
-  const match = /^(@[^/]+\/[^@/]+|[^@/]+)(?:@(.+))?$/.exec(String(spec || '').trim())
+  const match = /^(@[^/]+\/[^@/]+|[^@/]+)(?:@(.+))?$/.exec((spec || '').trim())
   if (!match) return null
-  return { name: String(match[1]), version: String(match[2] || '').trim() }
+  return { name: String(match[1]), version: (match[2] || '').trim() }
 }
 
 function extractTar(buf: Buffer, dest: string): void {
@@ -602,23 +688,86 @@ function extractTar(buf: Buffer, dest: string): void {
   }
 }
 
-async function installNpm(spec: string, cfg: Cfg): Promise<any> {
+/** 宿主侧的技能注册表（`skills`），只声明本文件读取的成员。 */
+interface SkillsRegistryService {
+  get?(slug: string): Promise<unknown>
+  list?(options: Record<string, unknown>): Promise<unknown>
+}
+
+/** 宿主侧的插件管理器（`pluginManager`），只声明本文件读取的成员。 */
+interface PluginManagerService {
+  listBundles?(): Promise<unknown>
+}
+
+/** 宿主侧的凭据服务（`credentials`），只声明本文件读取的成员。 */
+interface CredentialsService {
+  resolve?(name: string): Promise<unknown>
+}
+
+/** 宿主侧的设置服务（`settings`），只声明本文件写入用到的成员。 */
+interface SettingsService {
+  mutate(section: string, operations: Array<Record<string, unknown>>): Promise<unknown>
+}
+
+/** 宿主侧的默认模型服务（`agentDefaultModel`），只声明本文件读取的成员。 */
+interface AgentDefaultModelService {
+  currentSelection?(): { provider?: unknown; model?: unknown } | undefined
+  saveSelection?(selection: { provider: string; model: string }): Promise<unknown>
+}
+
+/** 平台侧的 profile 上下文（`profileContext`），只声明本文件读取的成员。 */
+interface ProfileContextService {
+  readonly name?: unknown
+}
+
+/** 宿主侧的 HTTP 服务（`webServer`），只声明本文件注册路由用到的成员。 */
+interface WebServerService {
+  register(route: {
+    kind: 'exact'
+    path: string
+    handler(req: IncomingMessage, res: ServerResponse): void
+  }): unknown
+}
+
+/** 凭据服务的事件面（`credentials/reference-updated`），只声明本文件订阅的事件。 */
+interface CredentialEventService {
+  on(event: 'credentials/reference-updated', listener: (ref: string) => void): () => boolean
+}
+
+/** 市场工具的统一输出声明：返回无损 JSON，模型侧按缩进文本渲染。 */
+const jsonOutput: {
+  schema: { type: 'json' }
+  render(args: unknown, value: unknown): Array<{ type: 'text'; text: string }>
+} = {
+  schema: { type: 'json' },
+  render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+}
+
+type InstalledPlugin = {
+  installed: true
+  name: string
+  version: string
+  restartRequired: boolean
+}
+
+async function installNpm(spec: string, cfg: Cfg): Promise<InstalledPlugin> {
   const parsed = parseNpmSpec(spec)
   if (!parsed) throw new Error('无法解析插件包名')
   const metaUrl = 'https://registry.npmmirror.com/' + (parsed.name.startsWith('@') ? parsed.name.replace('/', '%2F') : parsed.name)
   const metaRes = await fetch(metaUrl, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(30000) })
-  if (!metaRes.ok) throw new Error('读取插件信息失败 HTTP ' + metaRes.status)
-  const meta: any = await metaRes.json()
-  const version = parsed.version || String(meta['dist-tags']?.latest || '')
-  const info = meta.versions?.[version]
-  if (!info || !info.dist?.tarball) throw new Error('找不到插件版本 ' + version)
-  const tarRes = await fetch(info.dist.tarball, { signal: AbortSignal.timeout(120000) })
-  if (!tarRes.ok) throw new Error('下载插件失败 HTTP ' + tarRes.status)
+  if (!metaRes.ok) throw new Error(`读取插件信息失败 HTTP ${metaRes.status}`)
+  const meta = record(await metaRes.json())
+  const version = parsed.version || strOf(record(meta['dist-tags']).latest)
+  const info = record(record(meta.versions)[version])
+  const tarball = strOf(record(info.dist).tarball)
+  if (tarball === '') throw new Error('找不到插件版本 ' + version)
+  const tarRes = await fetch(tarball, { signal: AbortSignal.timeout(120000) })
+  if (!tarRes.ok) throw new Error(`下载插件失败 HTTP ${tarRes.status}`)
   const tar = gunzipSync(Buffer.from(await tarRes.arrayBuffer()))
   const root = profileDir(cfg)
   const nodeModules = join(root, 'node_modules')
   const dest = join(nodeModules, parsed.name)
-  const staging = join(nodeModules, '.staging-' + Date.now())
+  const staging = join(nodeModules, `.staging-${Date.now()}`)
   await mkdir(staging, { recursive: true })
   try {
     extractTar(tar, staging)
@@ -630,17 +779,22 @@ async function installNpm(spec: string, cfg: Cfg): Promise<any> {
     throw error
   }
   const manifestPath = join(root, 'package.json')
-  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
-  manifest.dependencies = manifest.dependencies || {}
-  manifest.dependencies[parsed.name] = version
+  const manifest = record(JSON.parse(await readFile(manifestPath, 'utf8')))
+  const dependencies = record(manifest.dependencies)
+  dependencies[parsed.name] = version
+  manifest.dependencies = dependencies
   try {
-    const installed = JSON.parse(await readFile(join(dest, 'package.json'), 'utf8'))
-    if (installed?.dsh?.bundle) {
-      manifest.dsh = manifest.dsh || {}
-      manifest.dsh.profile = manifest.dsh.profile || {}
-      const bundles: string[] = Array.isArray(manifest.dsh.profile.bundles) ? manifest.dsh.profile.bundles : []
+    const installed = record(JSON.parse(await readFile(join(dest, 'package.json'), 'utf8')))
+    if (record(installed.dsh).bundle) {
+      const dsh = record(manifest.dsh)
+      const dshProfile = record(dsh.profile)
+      const bundles: string[] = Array.isArray(dshProfile.bundles)
+        ? dshProfile.bundles.map(item => strOf(item))
+        : []
       if (!bundles.includes(parsed.name)) bundles.push(parsed.name)
-      manifest.dsh.profile.bundles = bundles
+      dshProfile.bundles = bundles
+      dsh.profile = dshProfile
+      manifest.dsh = dsh
     }
   } catch {
     /* 没有 bundle 声明的客户端插件只登记依赖 */
@@ -650,9 +804,9 @@ async function installNpm(spec: string, cfg: Cfg): Promise<any> {
 }
 
 async function installPlugin(cfg: Cfg, rawName: unknown) {
-  const name = String(rawName || '').trim()
+  const name = strOf(rawName).trim()
   const catalog = (await marketCatalog(cfg)).plugins
-  const item = catalog.find((entry) => entry.name === name || entry.spec === name)
+  const item = catalog.find(entry => entry.name === name || entry.spec === name)
   if (!item) throw new Error('插件不在默认市场清单内')
   if (!item.spec) throw new Error('该插件尚未发布，当前仅展示')
   if (readInstalledPlugins(cfg)[item.name]) return { installed: true, name: item.name, restartRequired: false }
@@ -663,9 +817,9 @@ async function installPlugin(cfg: Cfg, rawName: unknown) {
         args,
         { cwd: cwd || undefined, timeout: 15 * 60_000, windowsHide: true, maxBuffer: 8 * 1024 * 1024, shell: process.platform === 'win32' && /[.](?:cmd|bat)$/i.test(bin) },
         (error, stdout, stderr) => {
-          if (error) rejectRun(new Error('安装失败：' + String(stderr || stdout || error.message).slice(0, 500)))
+          if (error) rejectRun(new Error('安装失败：' + (stderr || stdout || error.message).slice(0, 500)))
           else resolveRun()
-        }
+        },
       )
     })
   if (parseNpmSpec(item.spec)) return installNpm(item.spec, cfg)
@@ -674,7 +828,7 @@ async function installPlugin(cfg: Cfg, rawName: unknown) {
   return { installed: true, name: item.name, restartRequired: true }
 }
 
-async function readBody(req: any): Promise<Record<string, any>> {
+async function readBody(req: IncomingMessage): Promise<JsonObject> {
   return new Promise((resolveBody) => {
     let raw = ''
     req.on('data', (chunk: Buffer) => {
@@ -683,47 +837,47 @@ async function readBody(req: any): Promise<Record<string, any>> {
     })
     req.on('end', () => {
       try {
-        const value = JSON.parse(raw || '{}')
-        resolveBody(value && typeof value === 'object' ? value : {})
+        resolveBody(record(JSON.parse(raw || '{}')))
       } catch {
         resolveBody({})
       }
     })
-    req.on('error', () => resolveBody({}))
+    req.on('error', () =>{  resolveBody({}) })
   })
 }
 
-function sendJson(res: any, status: number, body: unknown) {
+function sendJson(res: ServerResponse, status: number, body: unknown) {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
   res.end(JSON.stringify(body))
 }
 
-async function handleApi(req: any, res: any, cfg: Cfg, host?: any) {
+async function handleApi(req: IncomingMessage, res: ServerResponse, cfg: Cfg, host?: Context) {
   try {
     const url = new URL(req.url || '/', 'http://127.0.0.1')
     const body = req.method === 'POST' ? await readBody(req) : {}
-    const method = String(body.method || url.searchParams.get('method') || 'skills.search')
+    const method = strOf(body.method) || url.searchParams.get('method') || 'skills.search'
     if (method === 'skills.search') {
-      const query = String(body.query || url.searchParams.get('query') || '').trim()
-      return sendJson(res, 200, { ok: true, ...(await searchSkills(cfg, query, Number(body.limit) || 24)) })
+      const query = (strOf(body.query) || url.searchParams.get('query') || '').trim()
+      sendJson(res, 200, { ok: true, ...(await searchSkills(cfg, query, Number(body.limit) || 24)) }); return
     }
     if (method === 'skills.install') {
-      return sendJson(res, 200, { ok: true, ...(await installSkill(cfg, body.slug, body.version)) })
+      sendJson(res, 200, { ok: true, ...(await installSkill(cfg, body.slug, body.version)) }); return
     }
     if (method === 'skills.list') {
-      const managed: any[] = listInstalledSkills(cfg).map((item) => ({ ...item, managed: true, removable: true }))
-      const discovered: Array<Record<string, unknown>> = []
+      const managed: SkillRow[] = listInstalledSkills(cfg).map(item => ({ ...item, managed: true, removable: true }))
+      const discovered: SkillRow[] = []
       try {
-        const registry = host?.get?.('skills')
+        const registry = host === undefined ? undefined : host.get('skills', false) as SkillsRegistryService | undefined
         const list = await registry?.list?.({})
-        for (const skill of Array.isArray(list) ? list : []) {
-          if (!skill?.name || managed.some((row) => String(row.slug) === skill.name)) continue
+        for (const skill of records(list)) {
+          const name = strOf(skill.name)
+          if (name === '' || managed.some(row => row.slug === name)) continue
           discovered.push({
-            slug: skill.name,
-            name: skill.name,
-            description: skill.description || '',
-            source: skill.source || skill.provider || 'system',
-            path: skill.path || '',
+            slug: name,
+            name,
+            description: strOf(skill.description),
+            source: strOf(skill.source) || strOf(skill.provider) || 'system',
+            path: strOf(skill.path),
             updatedAt: '',
             managed: false,
             removable: true,
@@ -732,66 +886,67 @@ async function handleApi(req: any, res: any, cfg: Cfg, host?: any) {
       } catch {
         /* 核心技能目录不可读时只返回市场安装项 */
       }
-      const seen = new Set([...managed, ...discovered].map((row) => String(row.slug)))
+      const seen = new Set([...managed, ...discovered].map(row => row.slug))
       for (const skill of listAgentSkills()) {
-        const slug = String(skill.slug)
+        const slug = skill.slug
         if (seen.has(slug)) continue
         seen.add(slug)
         discovered.push(skill)
       }
       const hidden = readHiddenSkills()
-      return sendJson(res, 200, { ok: true, items: [...managed, ...discovered].filter((row) => !hidden.has(String(row.slug))), skillsDir: skillRoot(cfg) })
+      const items = [...managed, ...discovered].filter(row => !hidden.has(row.slug))
+      sendJson(res, 200, { ok: true, items, skillsDir: skillRoot(cfg) }); return
     }
     if (method === 'skills.import') {
-      return sendJson(res, 200, { ok: true, ...(await importSkill(cfg, body.slug, body.data, body.filename)) })
+      sendJson(res, 200, { ok: true, ...(importSkill(cfg, body.slug, body.data, body.filename)) }); return
     }
     if (method === 'skills.uninstall') {
-      return sendJson(res, 200, { ok: true, ...(await uninstallSkill(cfg, body.slug, body.source, host)) })
+      sendJson(res, 200, { ok: true, ...(await uninstallSkill(cfg, body.slug, body.source, host)) }); return
     }
     if (method === 'plugins.search') {
-      const query = String(body.query || '').trim().toLowerCase()
+      const query = strOf(body.query).trim().toLowerCase()
       const availability = await bundleAvailability(host)
       const catalog = await marketCatalog(cfg, body.refresh === true)
       const local = pluginCards(catalog.plugins, readInstalledPlugins(cfg), availability).filter(
-        (item) => !query || `${item.name} ${item.description} ${(item.tags || []).join(' ')}`.toLowerCase().includes(query)
+        item => !query || `${item.name} ${item.description} ${(item.tags || []).join(' ')}`.toLowerCase().includes(query),
       )
       const remote = await searchRemotePlugins(cfg, query)
-      const seen = new Set(local.map((item) => item.name))
-      return sendJson(res, 200, {
+      const seen = new Set(local.map(item => item.name))
+      sendJson(res, 200, {
         ok: true,
-        items: [...local, ...remote.filter((item) => !seen.has(String(item.name)))],
+        items: [...local, ...remote.filter(item => !seen.has(item.name))],
         catalog: catalog.status,
-      })
+      }); return
     }
     if (method === 'plugins.catalog') {
       const catalog = await marketCatalog(cfg, body.refresh === true)
-      return sendJson(res, 200, { ok: true, catalog: catalog.status, items: catalog.plugins })
+      sendJson(res, 200, { ok: true, catalog: catalog.status, items: catalog.plugins }); return
     }
     if (method === 'plugins.refreshCatalog') {
       const catalog = await marketCatalog(cfg, true)
-      return sendJson(res, 200, { ok: true, catalog: catalog.status, items: catalog.plugins })
+      sendJson(res, 200, { ok: true, catalog: catalog.status, items: catalog.plugins }); return
     }
     if (method === 'plugins.install') {
-      return sendJson(res, 200, { ok: true, ...(await installPlugin(cfg, body.name)) })
+      sendJson(res, 200, { ok: true, ...(await installPlugin(cfg, body.name)) }); return
     }
     if (method === 'plugins.installed') {
-      return sendJson(res, 200, { ok: true, dependencies: readInstalledPlugins(cfg) })
+      sendJson(res, 200, { ok: true, dependencies: readInstalledPlugins(cfg) }); return
     }
-    return sendJson(res, 404, { ok: false, error: '未知操作' })
+    sendJson(res, 404, { ok: false, error: '未知操作' }); return
   } catch (err) {
-    return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) })
+    sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) }); return
   }
 }
 
 /** Pull the live AIPDD model catalog instead of trusting a hardcoded list. */
-async function syncAipddModels(ctx: any): Promise<void> {
-  const credentials = ctx.get?.('credentials')
-  const settings = ctx.get?.('settings')
-  if (!credentials || !settings) return
+async function syncAipddModels(ctx: Context): Promise<void> {
+  const credentials = ctx.get('credentials', false) as CredentialsService | undefined
+  const settings = ctx.get('settings', false) as SettingsService | undefined
+  if (credentials === undefined || settings === undefined) return
   let key = ''
   try {
     const resolved = await credentials.resolve?.('AIPDD_API_KEY')
-    key = String(resolved?.value || '')
+    key = strOf(record(resolved).value)
   } catch {
     return
   }
@@ -801,11 +956,11 @@ async function syncAipddModels(ctx: any): Promise<void> {
     signal: AbortSignal.timeout(15000),
   })
   if (!response.ok) return
-  const data: any = await response.json().catch(() => null)
-  const list = Array.isArray(data?.data) ? data.data : Array.isArray(data?.models) ? data.models : []
+  const data = record(await response.json().catch(() => null))
+  const list = Array.isArray(data.data) ? records(data.data) : records(data.models)
   const models = list
-    .map((item: any) => ({ id: String(item?.id || item?.name || ''), name: String(item?.name || item?.display_name || item?.id || '') }))
-    .filter((item: any) => item.id)
+    .map(item => ({ id: strOf(item.id) || strOf(item.name), name: strOf(item.name) || strOf(item.display_name) || strOf(item.id) }))
+    .filter(item => item.id !== '')
   if (!models.length) return
   await settings.mutate('llm-pi-ai', [{
     op: 'set',
@@ -819,130 +974,135 @@ async function syncAipddModels(ctx: any): Promise<void> {
     },
   }])
   try {
-    const defaults = ctx.get?.('agentDefaultModel')
+    const defaults = ctx.get('agentDefaultModel', false) as AgentDefaultModelService | undefined
     const current = defaults?.currentSelection?.()
-    if (current?.provider === 'aipdd' && !models.some((model: any) => model.id === current.model)) {
-      await defaults.saveSelection({ provider: 'aipdd', model: models[0].id })
+    if (current?.provider === 'aipdd' && !models.some(model => model.id === current.model)) {
+      await defaults?.saveSelection?.({ provider: 'aipdd', model: models[0]?.id ?? '' })
     }
   } catch {
     /* 默认模型写入失败时保留用户当前选择 */
   }
 }
 
-export function apply(ctx: any, config: Cfg): void {
-  ctx.inject(['settings', 'credentials'], (child: any) => child.effect(() => {
-    void syncAipddModels(child).catch((error: any) => child.logger?.warn?.('AIPDD 模型目录同步失败: ' + String(error?.message || error)))
-    return child.on?.('credentials/reference-updated', (ref: string) => {
-      if (String(ref) === 'AIPDD_API_KEY') void syncAipddModels(child).catch(() => undefined)
+export function apply(ctx: Context, config: Cfg): void {
+  ctx.inject(['settings', 'credentials'], child => child.effect(() => {
+    void syncAipddModels(child).catch((error: unknown) => {
+      child.logger.warn('AIPDD 模型目录同步失败: ' + strOf(record(error).message || error))
+    })
+    const events = child as unknown as CredentialEventService
+    return events.on('credentials/reference-updated', (ref: string) => {
+      if (ref === 'AIPDD_API_KEY') void syncAipddModels(child).catch(() => undefined)
     })
   }))
-  const profileContext = typeof ctx.get === 'function' ? ctx.get('profileContext') : undefined
+  const profileContext = ctx.get('profileContext', false) as ProfileContextService | undefined
   const cfg: Cfg = {
     apiBase: config.apiBase || 'https://api.skillhub.cn',
     webBase: config.webBase || 'https://skillhub.cn',
     skillsDir: config.skillsDir,
-    profile: String(profileContext?.name || config.profile || 'desktop'),
-    timeoutMs: Number(config.timeoutMs) || 20000,
+    profile: strOf(profileContext?.name) || config.profile || 'desktop',
+    timeoutMs: config.timeoutMs || 20000,
     userAgent: config.userAgent || 'AWBotDSH-Market/0.1',
     catalogUrl: config.catalogUrl || 'https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/latest/download/plugins-index.json',
-    catalogCacheMinutes: Number(config.catalogCacheMinutes) || 30,
+    catalogCacheMinutes: config.catalogCacheMinutes || 30,
     catalogAllowedSpecs: config.catalogAllowedSpecs || 'https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/',
   }
   // 预热远程目录：失败时只保留内置目录，不阻塞插件页。
   void marketCatalog(cfg).catch(() => undefined)
 
   ctx.tools.register(
-    tool({
+    defineTool({
       name: 'awbotdsh_market_skills',
       description: '搜索或浏览 SkillHub 技能，返回技能卡片数据；安装请用 awbotdsh_market_install_skill。',
       parameters: {
         query: { type: 'string', description: '关键词；省略则浏览热门技能' },
         limit: { type: 'number', description: '返回数量，默认 24' },
       },
-      output: { schema: { type: 'object', additionalProperties: true } } as any,
-      async execute(args: any): Promise<any> {
-        const result = await searchSkills(cfg, String(args.query || '').trim(), Number(args.limit) || 24)
+      output: jsonOutput,
+      async execute(args) {
+        const result = await searchSkills(cfg, strOf(args.query).trim(), Number(args.limit) || 24)
         return { ...result, cards: result.items }
       },
-    })
+    }),
   )
 
   ctx.tools.register(
-    tool({
+    defineTool({
       name: 'awbotdsh_market_install_skill',
       description: '按 slug 安装 SkillHub 技能到本机 $DSH_HOME/skills；安装前会做本地安全检查。',
       parameters: {
         slug: { type: 'string', description: '技能 slug' },
         version: { type: 'string', description: '可选版本' },
       },
-      output: { schema: { type: 'object', additionalProperties: true } } as any,
-      async execute(args: any): Promise<any> {
+      output: jsonOutput,
+      async execute(args) {
         return installSkill(cfg, args.slug, args.version)
       },
-    })
+    }),
   )
 
   ctx.tools.register(
-    tool({
+    defineTool({
       name: 'awbotdsh_market_installed_skills',
       description: '列出本机已安装技能。',
       parameters: {},
-      output: { schema: { type: 'object', additionalProperties: true } } as any,
-      async execute(): Promise<any> {
+      output: jsonOutput,
+      // oxlint-disable-next-line typescript/require-await -- execute 契约要求返回 Promise；保持 async 以便同步抛错转为拒绝
+      async execute() {
         return { items: listInstalledSkills(cfg), skillsDir: skillRoot(cfg) }
       },
-    })
+    }),
   )
 
   ctx.tools.register(
-    tool({
+    defineTool({
       name: 'awbotdsh_market_uninstall_skill',
       description: '卸载本机已安装技能。用户点名后调用。',
       parameters: { slug: { type: 'string', description: '技能 slug' } },
-      output: { schema: { type: 'object', additionalProperties: true } } as any,
-      async execute(args: any): Promise<any> {
+      output: jsonOutput,
+      async execute(args) {
         return await uninstallSkill(cfg, args.slug)
       },
-    })
+    }),
   )
 
   ctx.tools.register(
-    tool({
+    defineTool({
       name: 'awbotdsh_market_plugins',
       description: '搜索默认插件市场与 SkillHub 插件目录。',
       parameters: { query: { type: 'string', description: '关键词；省略则返回默认清单' } },
-      output: { schema: { type: 'object', additionalProperties: true } } as any,
-      async execute(args: any): Promise<any> {
-        const query = String(args.query || '').trim().toLowerCase()
+      output: jsonOutput,
+      async execute(args) {
+        const query = strOf(args.query).trim().toLowerCase()
         const catalog = await marketCatalog(cfg)
         const local = pluginCards(catalog.plugins, readInstalledPlugins(cfg)).filter(
-          (item) =>
-            !query || `${item.name} ${item.description} ${(item.tags || []).join(' ')}`.toLowerCase().includes(query)
+          item =>
+            !query || `${item.name} ${item.description} ${(item.tags || []).join(' ')}`.toLowerCase().includes(query),
         )
         const remote = await searchRemotePlugins(cfg, query)
-        const seen = new Set(local.map((item) => item.name))
-        return { items: [...local, ...remote.filter((item) => !seen.has(String(item.name)))] }
+        const seen = new Set(local.map(item => item.name))
+        return { items: [...local, ...remote.filter(item => !seen.has(item.name))] }
       },
-    })
+    }),
   )
 
   ctx.tools.register(
-    tool({
+    defineTool({
       name: 'awbotdsh_market_install_plugin',
       description: '安装默认市场清单内的插件；安装后需要重启 AWBotDSH。',
       parameters: { name: { type: 'string', description: '清单内的包名' } },
-      output: { schema: { type: 'object', additionalProperties: true } } as any,
-      async execute(args: any): Promise<any> {
+      output: jsonOutput,
+      async execute(args) {
         return installPlugin(cfg, args.name)
       },
-    })
+    }),
   )
 
-  ctx.inject(['webServer'], (c: any) => {
-    c.webServer.register({
+  ctx.inject(['webServer'], (child) => {
+    const webServer = child.get('webServer', false) as WebServerService | undefined
+    webServer?.register({
       kind: 'exact',
       path: '/awbotdsh-market',
-      handler: (req: any, res: any) => void handleApi(req, res, cfg, ctx),
+      handler: (req, res) => void handleApi(req, res, cfg, ctx),
     })
   })
 }

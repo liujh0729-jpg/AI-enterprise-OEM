@@ -16,11 +16,11 @@ function makeLayer(overrides: Record<string, unknown> = {}): Layer {
     right: 300,
     bottom: 160,
     ...overrides,
-  } as unknown as Layer
+  }
 }
 
 function makeText(overrides: Record<string, unknown> = {}): LayerTextData {
-  return { text: 'Hello', ...overrides } as unknown as LayerTextData
+  return { text: 'Hello', ...overrides }
 }
 
 function deepFreeze<T>(value: T): T {
@@ -170,7 +170,7 @@ describe('typography fallbacks', () => {
   })
 
   it('falls back to 16 without usable bounds or style', () => {
-    const result = psdTextToEditorText({} as Layer, makeText())
+    const result = psdTextToEditorText({}, makeText())
     expect(result?.fontSize).toBe(16)
     expect(result?.fontFamily).toBe('sans-serif')
     expect(result?.x).toBe(0)
@@ -190,7 +190,7 @@ describe('typography fallbacks', () => {
   })
 
   it('uses the text block origin when the layer carries no bounds', () => {
-    const result = psdTextToEditorText({ name: 'NoBounds' } as Layer, makeText({ left: 12, top: 34 }))
+    const result = psdTextToEditorText({ name: 'NoBounds' }, makeText({ left: 12, top: 34 }))
     expect(result?.x).toBe(12)
     expect(result?.y).toBe(34)
   })

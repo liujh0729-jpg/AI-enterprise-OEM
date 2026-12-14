@@ -16,7 +16,7 @@ import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { beatContextOf, updateBeatContext } from '../src/story/beat-context.ts'
 import { listNodeAssets, removeNodeAsset, uploadNodeAsset } from '../src/library/node-assets.ts'
 import { registerRoutes } from '../src/routes.ts'
-import { DramaService } from '../src/service.ts'
+import { CreationService } from '../src/service.ts'
 import { createProject, loadProject, projectDir, saveProject } from '../src/store.ts'
 
 type DramaHandler = WebRoute['handler']
@@ -75,7 +75,7 @@ function bootRoutes(): DramaRoute[] {
       return () => {}
     },
   } as never)
-  const service = Object.create(DramaService.prototype) as DramaService
+  const service = Object.create(CreationService.prototype) as CreationService
   registerRoutes(ctx, service)
   return routes
 }
@@ -255,7 +255,7 @@ describe('Beat 上下文接口', () => {
     } as never)
     const beatContextOfMock = vi.fn(async () => ({ beatContext: {} }))
     const saveBeatContextOf = vi.fn(async () => ({ beatContext: {} }))
-    const service = Object.create(DramaService.prototype) as DramaService
+    const service = Object.create(CreationService.prototype) as CreationService
     service.beatContextOf = beatContextOfMock
     service.saveBeatContextOf = saveBeatContextOf
     registerRoutes(ctx, service)
@@ -321,7 +321,7 @@ describe('节点产物接口', () => {
     const listNodeAssetsOf = vi.fn(async () => ({ projectId: 'p1', entries: [] }))
     const uploadNodeAssetOf = vi.fn(async () => ({ projectId: 'p1', entry: { id: 'a' } }))
     const removeNodeAssetOf = vi.fn(async () => ({ projectId: 'p1', removed: { id: 'a' } }))
-    const service = Object.create(DramaService.prototype) as DramaService
+    const service = Object.create(CreationService.prototype) as CreationService
     service.listNodeAssetsOf = listNodeAssetsOf
     service.uploadNodeAssetOf = uploadNodeAssetOf
     service.removeNodeAssetOf = removeNodeAssetOf

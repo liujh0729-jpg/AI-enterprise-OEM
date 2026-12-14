@@ -21,7 +21,7 @@ function userChosenRoots (service: DailyService): string[] {
   const roots = [pluginRoot()]
   try {
     const code = service.code as CodeService | undefined
-    for (const project of code?.listProjects?.() ?? []) {
+    for (const project of code?.listProjects() ?? []) {
       if (project.path) roots.push(project.path)
     }
   } catch {

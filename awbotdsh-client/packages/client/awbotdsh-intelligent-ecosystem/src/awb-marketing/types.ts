@@ -943,8 +943,23 @@ export interface AcqPlaybook {
   id: number
   name: string
   goal: string
-  persona: { alias: string; personality: string; canDo: string[]; cannotDo: string[]; tone: string; format: string; maxLinks: number }
-  boundaries: { noPricePromise: boolean; noTimelinePromise: boolean; noCompensationPromise: boolean; noCustomPromise: boolean; noFabricatedCases: boolean; extra: string[] }
+  persona: {
+    alias: string
+    personality: string
+    canDo: string[]
+    cannotDo: string[]
+    tone: string
+    format: string
+    maxLinks: number
+  }
+  boundaries: {
+    noPricePromise: boolean
+    noTimelinePromise: boolean
+    noCompensationPromise: boolean
+    noCustomPromise: boolean
+    noFabricatedCases: boolean
+    extra: string[]
+  }
   escalation: { triggers: string[]; handoffText: string; agentUserIds: string[] }
   openers: Array<{ scene: string; text: string }>
   objections: Array<{ topic: string; acknowledge: string; conclusion: string; evidence: string; nextStep: string }>
@@ -988,7 +1003,16 @@ export interface AcqQcReview {
 export interface AcqDashboard {
   range: { from: string; to: string }
   funnel: Array<{ stage: string; label: string; count: number; rate: number }>
-  channels: Array<{ key: string; label: string; leads: number; contacted: number; replied: number; qualified: number; promoted: number; conversionRate: number }>
+  channels: Array<{
+    key: string
+    label: string
+    leads: number
+    contacted: number
+    replied: number
+    qualified: number
+    promoted: number
+    conversionRate: number
+  }>
 }
 
 // ---------- SEO 优化（字段对齐平台 packages/contracts/src/seo.ts） ----------

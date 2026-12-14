@@ -19,7 +19,7 @@
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import type { JobView } from '@deepseek-ai/dsh-jobs'
-import { contractError, errorBody, isContractError, type ContractError, type ErrorCode } from '../contract/errors.js'
+import { contractError, errorBody, isContractError, throwContract, type ContractError, type ErrorCode } from '../contract/errors.js'
 import {
   CREATION_API_PREFIX,
   IDEMPOTENCY_HEADER,
@@ -118,7 +118,7 @@ function isMissing(error: unknown): boolean {
 function requireIndex(value: unknown, label: string, requestId: string): number {
   const parsed = typeof value === 'number' ? value : (typeof value === 'string' && value.trim() ? Number(value) : Number.NaN)
   if (!Number.isInteger(parsed) || parsed < 1) {
-    throw contractError({ code: 'INVALID_REQUEST', message: `${label} 必须是正整数`, requestId })
+    throwContract({ code: 'INVALID_REQUEST', message: `${label} 必须是正整数`, requestId })
   }
   return parsed
 }
@@ -131,7 +131,7 @@ function pageOf(url: URL, requestId: string): Page {
   if (rawCursor === null) return { offset: 0, limit }
   const offset = Number(rawCursor)
   if (!Number.isInteger(offset) || offset < 0) {
-    throw contractError({ code: 'INVALID_REQUEST', message: 'cursor 必须是非负整数偏移', requestId })
+    throwContract({ code: 'INVALID_REQUEST', message: 'cursor 必须是非负整数偏移', requestId })
   }
   return { offset, limit }
 }
@@ -146,7 +146,7 @@ function paginate<T>(items: readonly T[], page: Page): CursorPage<T> {
 /** 校验路径段里的资源 id；形状不合法抛 INVALID_ID（400）。 */
 function requireId(raw: string, requestId: string): string {
   if (!ID_SEGMENT.test(raw)) {
-    throw contractError({ code: 'INVALID_ID', message: '资源 id 不合法', requestId })
+    throwContract({ code: 'INVALID_ID', message: '资源 id 不合法', requestId })
   }
   return raw
 }
@@ -283,7 +283,7 @@ function idempotencyKeyOf(req: IncomingMessage, requestId: string): string {
   const key = headerText(req, IDEMPOTENCY_HEADER)
   if (!key) return ''
   if (key.length > 200 || /\s/u.test(key)) {
-    throw contractError({ code: 'INVALID_REQUEST', message: 'Idempotency-Key 必须是不超过 200 字符的无空白字符串', requestId })
+    throwContract({ code: 'INVALID_REQUEST', message: 'Idempotency-Key 必须是不超过 200 字符的无空白字符串', requestId })
   }
   return key
 }
@@ -450,7 +450,7 @@ export function registerCreationV1Routes(api: ApiContext): void {
               const body = await api.readBody(req)
               const confirmed = body.confirm === true || url.searchParams.get('confirm') === 'true'
               if (!confirmed) {
-                throw contractError({
+                throwContract({
                   code: 'CONFLICT',
                   message: '删除项目需要显式确认：传 ?confirm=true 或请求体 { "confirm": true }',
                   requestId,
@@ -476,12 +476,13 @@ export function registerCreationV1Routes(api: ApiContext): void {
           if (slot === 'generation-runs' && parts.length === 2 && method === 'POST') {
             const body = await api.readBody(req)
             if (typeof body.projectId === 'string' && body.projectId.trim() && body.projectId.trim() !== projectId) {
-              throw contractError({ code: 'INVALID_REQUEST', message: 'projectId 与路径不一致', requestId })
+              throwContract({ code: 'INVALID_REQUEST', message: 'projectId 与路径不一致', requestId })
             }
             const through = typeof body.through === 'string' ? body.through : 'text'
             if (through !== 'text' && through !== 'media' && through !== 'final') {
-              throw contractError({ code: 'INVALID_REQUEST', message: 'through 只能是 text / media / final', requestId })
+              throwContract({ code: 'INVALID_REQUEST', message: 'through 只能是 text / media / final', requestId })
             }
+            // oxlint-disable-next-line typescript/require-await -- write 契约要求返回 Promise，同步实现由 async 包装
             await write(async () => {
               const job = api.service.startRun(projectId, {
                 through,
@@ -489,7 +490,8 @@ export function registerCreationV1Routes(api: ApiContext): void {
                 ...(Number(body.targetEpisodes) ? { targetEpisodes: Number(body.targetEpisodes) } : {}),
                 ...(Number(body.targetBeats) ? { targetBeats: Number(body.targetBeats) } : {}),
               })
-              return { jobId: String(job.id ?? '') }
+              // startRun 返回 Record<string, unknown>：只有字符串 id 才算任务号，其余按空处理。
+              return { jobId: typeof job.id === 'string' ? job.id : '' }
             }, data => typeof data.jobId === 'string' && data.jobId ? data.jobId : undefined)
             return
           }
@@ -499,10 +501,10 @@ export function registerCreationV1Routes(api: ApiContext): void {
             const artifactId = requireId(parts[2] ?? '', requestId)
             const body = await api.readBody(req)
             const groupId = typeof body.groupId === 'string' ? body.groupId.trim() : ''
-            if (!groupId) throw contractError({ code: 'INVALID_REQUEST', message: '请提供 groupId', requestId })
+            if (!groupId) throwContract({ code: 'INVALID_REQUEST', message: '请提供 groupId', requestId })
             const bindSlot = typeof body.slot === 'string' ? body.slot.trim() : ''
             if (!BEAT_SLOTS.includes(bindSlot)) {
-              throw contractError({
+              throwContract({
                 code: 'INVALID_REQUEST',
                 message: `slot 必须是 ${BEAT_SLOT_HINT}`,
                 requestId,
@@ -512,7 +514,7 @@ export function registerCreationV1Routes(api: ApiContext): void {
             const beat = requireIndex(body.beat, 'beat', requestId)
             // 路径里的 artifactId 是主产物唯一事实；body 重复且不一致时明确拒绝，不静默取其一。
             if (body.primaryArtifactId !== undefined && body.primaryArtifactId !== artifactId) {
-              throw contractError({
+              throwContract({
                 code: 'INVALID_REQUEST',
                 message: 'primaryArtifactId 与路径 artifactId 不一致',
                 requestId,
@@ -544,6 +546,7 @@ export function registerCreationV1Routes(api: ApiContext): void {
               fail(404, 'NOT_FOUND', `任务 ${jobId} 不存在`)
               return
             }
+            // oxlint-disable-next-line typescript/require-await -- write 契约要求返回 Promise，同步实现由 async 包装
             await write(async () => {
               const result = api.service.cancelJob(jobId)
               return { jobId, job: result.job }
@@ -559,6 +562,7 @@ export function registerCreationV1Routes(api: ApiContext): void {
               fail(404, 'NOT_FOUND', `任务 ${jobId} 不存在`)
               return
             }
+            // oxlint-disable-next-line typescript/require-await -- write 契约要求返回 Promise，同步实现由 async 包装
             await write(async () => api.service.resumeJob(jobId), () => jobId)
             return
           }

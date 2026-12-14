@@ -137,13 +137,13 @@ export function discoveredTool(service: MediaApiService, entry: DiscoveredInterf
     description: `平台 API 广场发现的接口：${entry.name || entry.templateKey}（${entry.platform}/${entry.operation}，${entry.method} ${entry.path}）。按次计费，单价 ${String(entry.unitPoints)} 积分/次；空结果同样计一次。`,
     parameters: entry.platform === 'google'
       ? {
-          q: { type: 'string' as const, required: true, description: '搜索关键词。' },
-          billing: BILLING,
-        }
+        q: { type: 'string' as const, required: true, description: '搜索关键词。' },
+        billing: BILLING,
+      }
       : {
-          args: { type: 'object' as const, additionalProperties: true as const, description: '上游请求参数（字段名以平台目录为准）。' },
-          billing: BILLING,
-        },
+        args: { type: 'object' as const, additionalProperties: true as const, description: '上游请求参数（字段名以平台目录为准）。' },
+        billing: BILLING,
+      },
     output,
     execute: async (args: Record<string, unknown>, exec: { signal: AbortSignal }): Promise<JsonValue> => {
       const requested = entry.platform === 'google'

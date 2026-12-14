@@ -5,7 +5,7 @@ import type { ReceivedMail } from '../../src/mail/mail-net.ts'
 
 const mail: ReceivedMail = {
   key: 'mid:<m1>', uid: '1', subject: '关于合同', fromAddress: 'peer@other.test', fromName: '对方',
-  text: '请把报价发我。', receivedAt: '2026-12-05T00:00:00.000Z', unread: true,
+  text: '请把报价发我。', receivedAt: '2026-12-05T00:00:00.000Z', unread: true, hasAttachments: false, autoMail: false,
 }
 const persona = { id: 't1', name: '助理小 A', prompt: '简洁专业，中文回复' }
 

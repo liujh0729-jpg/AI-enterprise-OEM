@@ -4,7 +4,7 @@ import type {} from '@aipdd/dsh-awbotdsh-api-link'
 import type {} from '@deepseek-ai/dsh-skill'
 import { applyComfyUI } from './comfyui/index.js'
 import { registerRoutes } from './routes.js'
-import { DramaService } from './service.js'
+import { CreationService } from './service.js'
 import { DRAMA_SKILL_CONTENT, DRAMA_SKILL_DESCRIPTION, DRAMA_SKILL_NAME, DRAMA_SKILL_WHEN } from './skill.js'
 import { toolboxTools } from './toolbox/agent-tools.js'
 import { dramaTools } from './tools.js'
@@ -17,7 +17,7 @@ export const name = 'awbotdsh-media'
 export const inject = ['tools', 'webServer', 'llm', 'agentDefaultModel', 'skills', 'credentials']
 
 export async function apply(ctx: Context): Promise<void> {
-  const service = await DramaService.create(ctx)
+  const service = await CreationService.create(ctx)
   ctx.effect(() => async () => {
     await service.dispose()
   })
@@ -31,7 +31,7 @@ export async function apply(ctx: Context): Promise<void> {
   try {
     await applyComfyUI(ctx, fileURLToPath(new URL('../assets/comfyui/', import.meta.url)))
   } catch (error) {
-    ctx.logger?.warn?.(`ComfyUI 宿主未就绪：${error instanceof Error ? error.message : String(error)}`)
+    ctx.logger.warn(`ComfyUI 宿主未就绪：${error instanceof Error ? error.message : String(error)}`)
   }
   ctx.effect(() => ctx.skills.register({
     name: DRAMA_SKILL_NAME,
@@ -47,5 +47,5 @@ export async function apply(ctx: Context): Promise<void> {
     content: VECTCUT_SKILL_CONTENT,
     whenToUse: '用户要把本机视频、图片、音频或字幕剪成一条片子，或要求生成剪映/CapCut 可编辑草稿时使用。',
   }))
-  ctx.logger?.info('音视频已启用：原生工具箱 + 核心工具 + 本地剪辑草稿')
+  ctx.logger.info('音视频已启用：原生工具箱 + 核心工具 + 本地剪辑草稿')
 }

@@ -195,13 +195,13 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       flowZoom: 1,
       flowSaving: false,
       flowSaveTimer: null,
-      flowSaveStatus: ''
+      flowSaveStatus: '',
     }
     var codePollTimer: any = null
     var wsPollTimer: any = null
     var CODE_ENV_IDS = [
       'node', 'python', 'code-git', 'code-wechat-devtools', 'code-android-jdk',
-      'code-android-sdk', 'code-android-emulator', 'code-flutter', 'chromium-render'
+      'code-android-sdk', 'code-android-emulator', 'code-flutter', 'chromium-render',
     ]
     // 单次运行最长时长（分钟）：与宿主 CodeService.startRun 的 timeoutMinutes 取值范围一致。
     var CODE_TIMEOUT_DEFAULT = 120
@@ -309,7 +309,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         }),
         apiGet('daily/account').then(function (account) {
           if (account) D.account = account
-        }).catch(function () {})
+        }).catch(function () {}),
       ]).catch(function (error) {
         D.error = error && error.message ? error.message : String(error)
       })
@@ -328,20 +328,20 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       // 按用途分组：专业类 / 文档表格 / 开发 / 图示 / 沟通，卡片顺序与分组标题保持一致。
       var groups = [
         { title: t('daily.groupProfessional'), cards: [
-          { tag: 'BID', title: t('daily.bidSuiteTitle'), desc: t('daily.bidSuiteDesc'), id: 'bid-suite' }
+          { tag: 'BID', title: t('daily.bidSuiteTitle'), desc: t('daily.bidSuiteDesc'), id: 'bid-suite' },
         ] },
         { title: t('daily.groupDocuments'), cards: [
           { tag: 'PPT', title: t('daily.pptTitle'), desc: t('daily.pptDesc'), id: 'ppt' },
           { tag: 'WORD', title: t('daily.wordTitle'), desc: t('daily.wordDesc'), id: 'word' },
           { tag: 'XLS', title: t('daily.excelTitle'), desc: t('daily.excelDesc'), id: 'excel' },
-          { tag: 'TABLE', title: t('daily.tableTitle'), desc: t('daily.tableDesc'), id: 'tables' }
+          { tag: 'TABLE', title: t('daily.tableTitle'), desc: t('daily.tableDesc'), id: 'tables' },
         ] },
         { title: t('daily.groupEfficiency'), cards: [
-          { tag: 'CODE', title: t('daily.codeTitle'), desc: t('daily.codeDesc'), id: 'code' }
+          { tag: 'CODE', title: t('daily.codeTitle'), desc: t('daily.codeDesc'), id: 'code' },
         ] },
         { title: t('daily.groupDesign'), cards: [
           { tag: 'PROTO', title: t('daily.protoTitle'), desc: t('daily.protoDesc'), id: 'prototype' },
-          { tag: 'MAP', title: t('daily.diagramsTitle'), desc: t('daily.diagramsDesc'), id: 'diagrams' }
+          { tag: 'MAP', title: t('daily.diagramsTitle'), desc: t('daily.diagramsDesc'), id: 'diagrams' },
         ] },
         { title: t('daily.groupCommunication'), cards: (function () {
           var cards: any[] = []
@@ -349,7 +349,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
           // 会议脚本未加载时这张卡片不出现，避免点开空白。
           if (meetingViews) cards.push({ tag: 'MEET', title: t('daily.meetingCardTitle'), desc: t('daily.meetingCardDesc'), id: 'meeting' })
           return cards
-        })() }
+        })() },
       ]
       return h('div', { class: 'page' },
         h('section', { class: 'hero' },
@@ -418,7 +418,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
             onchange: function (event) {
               if (event.target.checked) { if (D.picked.indexOf(source.key) < 0) D.picked.push(source.key) }
               else D.picked = D.picked.filter(function (key) { return key !== source.key })
-            }
+            },
           }),
           h('span', null, source.name + (source.builtin ? '' : ' · ' + t('daily.custom'))),
           source.note ? h('span', { class: 'muted' }, source.note) : null),
@@ -427,7 +427,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
           onclick: function () {
             if (!window.confirm(t('daily.removeSourceConfirm', { name: source.name }))) return
             api('tender/source/remove', { key: source.key }).then(reloadMeta).catch(reportError)
-          }
+          },
         }, t('common.delete')) : null)
     }
 
@@ -445,7 +445,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
                 var name = (document.getElementById('daily-source-name') as any).value
                 var url = (document.getElementById('daily-source-url') as any).value
                 api('tender/source/save', { name: name, url: url }).then(function () { toast(t('msg.saved'), 'ok'); return reloadMeta() }).catch(reportError)
-              }
+              },
             }, t('daily.addSource')))),
         h('div', { class: 'panel' },
           h('div', { class: 'toolbar' },
@@ -481,7 +481,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         { title: t('daily.colRegion'), key: 'region' },
         { title: t('daily.budget'), render: function (row) { return row.budget === null ? t('common.none') : row.budget + ' ' + t('daily.wan') } },
         { title: t('daily.deadline'), key: 'deadline' },
-        { title: t('daily.source'), key: 'sourceName' }
+        { title: t('daily.source'), key: 'sourceName' },
       ]
       return h('div', { class: 'panel' },
         h('h3', null, t('daily.resultTitle', { count: rows.length })),
@@ -508,7 +508,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         rows: D.result.rows,
         target: D.saveTarget,
         tableId: D.saveTableId,
-        tableName: D.saveTableName
+        tableName: D.saveTableName,
       }).then(function (result) {
         toast(t('daily.savedRows', { created: result.created || 0, updated: result.updated || 0, skipped: result.skipped || 0 }), 'ok')
         if (D.saveTarget === 'cloud' && D.tableTab === 'cloud') D.cloudTables = null
@@ -556,7 +556,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
             if (!window.confirm(t('daily.deleteConfirm'))) return
             api('bid/project/remove', { id: row.id }).then(function () { return loadProjects() }).catch(reportError)
           } }, t('common.delete'))
-        } }
+        } },
       ]
       return h('div', null,
         h('div', { class: 'panel' },
@@ -578,7 +578,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         title: (document.getElementById('bid-new-title') as any).value,
         tenderText: (document.getElementById('bid-new-text') as any).value,
         targetMin: Number((document.getElementById('bid-new-min') as any).value) || 0,
-        targetMax: Number((document.getElementById('bid-new-max') as any).value) || 0
+        targetMax: Number((document.getElementById('bid-new-max') as any).value) || 0,
       }
       api('bid/project/create', body).then(function (project) {
         toast(t('msg.saved'), 'ok')
@@ -617,7 +617,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         id: D.project.id,
         targetMin: Number((document.getElementById('bid-outline-min') as any).value) || 0,
         targetMax: Number((document.getElementById('bid-outline-max') as any).value) || 0,
-        forceGenerate: forceGenerate
+        forceGenerate: forceGenerate,
       }).then(function (project) {
         D.project = project
         toast(t('daily.outlineReady'), 'ok')
@@ -756,7 +756,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         h('div', { class: 'tabs' }, tabs.map(function (tab) {
           return h('button', {
             class: 'tab ' + (D.tableTab === tab[0] ? 'active' : ''),
-            onclick: function () { D.tableTab = tab[0]; D.error = ''; D.tableId = 0; D.tableRows = null; render(); void loadTableData() }
+            onclick: function () { D.tableTab = tab[0]; D.error = ''; D.tableId = 0; D.tableRows = null; render(); void loadTableData() },
           }, tab[1])
         })),
         D.tableTab === 'cloud' && !connected
@@ -772,7 +772,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         } },
         { title: t('daily.fieldCount'), render: function (row) { return (row.fields || []).length } },
         { title: t('daily.rowCount'), render: function (row) { return row.rowCount === undefined ? t('common.none') : row.rowCount } },
-        { title: t('daily.updated'), render: function (row) { return formatTime(row.updatedAt) } }
+        { title: t('daily.updated'), render: function (row) { return formatTime(row.updatedAt) } },
       ]
       return h('div', { class: 'panel' },
         h('div', { class: 'toolbar' },
@@ -786,7 +786,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
                 toast(t('msg.saved'), 'ok')
                 openTable(created && created.id)
               }).catch(reportError)
-            }
+            },
           }, t('daily.newTable'))),
         table(columns, rows, t('daily.noTables')))
     }
@@ -854,7 +854,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
           h('input', { id: inputId, type: 'text', value: values[item.fieldKey] === undefined || values[item.fieldKey] === null ? '' : String(values[item.fieldKey]), onchange: function (event) { values[item.fieldKey] = event.target.value } }))
       })
       showModal(t('daily.rowEdit'), h('div', null, inputs.length ? inputs : h('div', { class: 'muted' }, t('daily.noFields'))), [
-        { label: t('common.save'), kind: 'primary', onClick: function (close) { onConfirm(values).then(close) } }
+        { label: t('common.save'), kind: 'primary', onClick: function (close) { onConfirm(values).then(close) } },
       ])
     }
 
@@ -950,22 +950,22 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
           : D.wsError
             ? h('div', { class: 'notice error' }, D.wsError)
             : h('div', { class: 'code-session-body' },
-                h('div', { class: 'code-session-tree' },
-                  entries.length
-                    ? entries.map(function (entry) {
-                        var path = wsJoin(D.wsPath, entry.name)
-                        return h('button', {
-                          class: 'code-session-row' + (entry.type === 'directory' ? ' dir' : '') + (D.wsFile === path ? ' active' : ''),
-                          onclick: function () {
-                            if (entry.type === 'directory') void loadWorkspace(path)
-                            else void loadWorkspaceFile(path)
-                          }
-                        },
-                        h('span', null, (entry.type === 'directory' ? '▸ ' : '') + entry.name),
-                        entry.size ? h('span', { class: 'muted' }, String(entry.size)) : null)
-                      })
-                    : h('p', { class: 'muted' }, t('daily.codeSessionEmpty'))),
-                h('pre', { class: 'code-session-preview', id: 'code-ws-preview' }, D.wsText || (D.wsFile ? t('common.loading') : t('daily.codeSessionPick')))))
+              h('div', { class: 'code-session-tree' },
+                entries.length
+                  ? entries.map(function (entry) {
+                    var path = wsJoin(D.wsPath, entry.name)
+                    return h('button', {
+                      class: 'code-session-row' + (entry.type === 'directory' ? ' dir' : '') + (D.wsFile === path ? ' active' : ''),
+                      onclick: function () {
+                        if (entry.type === 'directory') void loadWorkspace(path)
+                        else void loadWorkspaceFile(path)
+                      },
+                    },
+                    h('span', null, (entry.type === 'directory' ? '▸ ' : '') + entry.name),
+                    entry.size ? h('span', { class: 'muted' }, String(entry.size)) : null)
+                  })
+                  : h('p', { class: 'muted' }, t('daily.codeSessionEmpty'))),
+              h('pre', { class: 'code-session-preview', id: 'code-ws-preview' }, D.wsText || (D.wsFile ? t('common.loading') : t('daily.codeSessionPick')))))
     }
 
     function scheduleWorkspacePoll () {
@@ -1605,7 +1605,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
               placeholder: t('daily.codeTaskDetail'),
               value: D.codeTaskDetail,
               class: 'grow-input',
-              onchange: function (event) { D.codeTaskDetail = event.target.value }
+              onchange: function (event) { D.codeTaskDetail = event.target.value },
             })),
           h('button', { class: 'btn primary', disabled: D.codeBusy, onclick: function () { copyCodePrompt(project) } }, t('daily.codeCopyTask'))))
     }
@@ -1627,7 +1627,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
               placeholder: t('daily.codeCustomPlaceholder'),
               value: D.codeCommand,
               class: 'grow-input',
-              onchange: function (event) { D.codeCommand = event.target.value }
+              onchange: function (event) { D.codeCommand = event.target.value },
             })),
           field(t('daily.codeTimeoutLabel'), 'code-timeout',
             h('input', {
@@ -1640,7 +1640,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
               'aria-label': t('daily.codeTimeoutLabel'),
               value: D.codeTimeoutMinutes,
               class: 'w-80',
-              onchange: function (event) { D.codeTimeoutMinutes = event.target.value }
+              onchange: function (event) { D.codeTimeoutMinutes = event.target.value },
             }),
             { hint: t('daily.codeTimeoutHint') }),
           h('button', { class: 'btn', disabled: D.codeBusy, onclick: function () { runCode('custom') } }, t('daily.codeRunCustom'))),
@@ -1649,7 +1649,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
             return h('button', {
               class: 'btn small',
               title: cmd,
-              onclick: function () { D.codeCommand = cmd; render() }
+              onclick: function () { D.codeCommand = cmd; render() },
             }, cmd.length > 36 ? cmd.slice(0, 34) + '…' : cmd)
           })) : null,
         !(D.codeScripts && D.codeScripts.length) && project.kind !== 'miniprogram'
@@ -1668,7 +1668,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
               placeholder: t('daily.codeWechatPageHint'),
               value: D.codeWechatPage,
               class: 'grow-input',
-              onchange: function (event) { D.codeWechatPage = event.target.value }
+              onchange: function (event) { D.codeWechatPage = event.target.value },
             })),
           h('button', { class: 'btn', disabled: D.codeBusy, onclick: function () { lookWechat(project) } }, t('daily.codeWechatLook'))),
         h('div', { class: 'muted mt-6' }, t('daily.codeMiniprogramHint')),
@@ -1695,7 +1695,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
               'aria-label': t('daily.codeAndroidApkPath'),
               value: D.codeApkPath,
               class: 'grow-input',
-              onchange: function (event) { D.codeApkPath = event.target.value }
+              onchange: function (event) { D.codeApkPath = event.target.value },
             }),
             h('button', { class: 'btn primary', disabled: D.codeBusy || (!D.codeApkPath.trim() && !hasApk), onclick: function () { openAndroid(project) } }, t('daily.codeAndroidOpen')))),
         D.codeAndroid ? h('div', { class: 'code-result' },
@@ -1721,7 +1721,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
                 'aria-label': t('daily.codeAndroidTapTextHint'),
                 value: D.codeTapText,
                 class: 'grow-input',
-                onchange: function (event) { D.codeTapText = event.target.value }
+                onchange: function (event) { D.codeTapText = event.target.value },
               }),
               h('button', { class: 'btn small', disabled: D.codeBusy, onclick: function () { tapTextAndroid(project) } }, t('daily.codeAndroidTapText')))),
           h('div', { class: 'code-device-group' },
@@ -1734,7 +1734,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
                 'aria-label': t('daily.codeAndroidTypeHint'),
                 value: D.codeTypeText,
                 class: 'grow-input',
-                onchange: function (event) { D.codeTypeText = event.target.value }
+                onchange: function (event) { D.codeTypeText = event.target.value },
               }),
               h('button', { class: 'btn small', disabled: D.codeBusy, onclick: function () { typeAndroid(project) } }, t('daily.codeAndroidType')))),
           h('div', { class: 'code-device-group' },
@@ -1812,7 +1812,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         return h('button', {
           class: 'btn ' + (kind === 'dev' ? 'primary' : ''),
           disabled: D.codeBusy,
-          onclick: function () { runCode(kind) }
+          onclick: function () { runCode(kind) },
         }, t('daily.codeRun' + kind.charAt(0).toUpperCase() + kind.slice(1)))
       })
       var device = codeDevicePanel(project)
@@ -1910,7 +1910,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
               placeholder: t('daily.codePathPlaceholder'),
               value: D.codePath,
               class: 'grow-input',
-              onchange: function (event) { D.codePath = event.target.value }
+              onchange: function (event) { D.codePath = event.target.value },
             })),
             h('button', { class: 'btn primary', disabled: D.codeBusy, onclick: openCodeProject }, t('daily.codeOpen')),
             h('button', { class: 'btn', disabled: D.codeBusy, onclick: function () { D.codePath = ''; loadCode() } }, t('daily.codeRefresh'))),
@@ -1927,14 +1927,14 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
               placeholder: t('daily.codeNewPath'),
               value: D.codeNewPath,
               class: 'grow-input',
-              onchange: function (event) { D.codeNewPath = event.target.value }
+              onchange: function (event) { D.codeNewPath = event.target.value },
             })),
             field(t('daily.codeNewName'), 'code-new-name', h('input', {
               type: 'text',
               id: 'code-new-name',
               placeholder: t('daily.codeNewName'),
               value: D.codeNewName,
-              onchange: function (event) { D.codeNewName = event.target.value }
+              onchange: function (event) { D.codeNewName = event.target.value },
             })),
             h('button', { class: 'btn primary', disabled: D.codeBusy, onclick: createCodeProject }, t('daily.codeCreate'))),
           t('daily.codeNewHint')) : null,
@@ -1946,7 +1946,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
               placeholder: t('daily.codeCloneUrl'),
               value: D.codeCloneUrl,
               class: 'grow-input',
-              onchange: function (event) { D.codeCloneUrl = event.target.value }
+              onchange: function (event) { D.codeCloneUrl = event.target.value },
             })),
             field(t('daily.codeClonePath'), 'code-clone-path', h('input', {
               type: 'text',
@@ -1954,14 +1954,14 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
               placeholder: t('daily.codeNewPath'),
               value: D.codeClonePath,
               class: 'grow-input',
-              onchange: function (event) { D.codeClonePath = event.target.value }
+              onchange: function (event) { D.codeClonePath = event.target.value },
             })),
             field(t('daily.codeNewName'), 'code-clone-name', h('input', {
               type: 'text',
               id: 'code-clone-name',
               placeholder: t('daily.codeNewName'),
               value: D.codeCloneName,
-              onchange: function (event) { D.codeCloneName = event.target.value }
+              onchange: function (event) { D.codeCloneName = event.target.value },
             })),
             h('button', { class: 'btn', disabled: D.codeBusy, onclick: cloneCodeProject }, t('daily.codeClone'))),
           t('daily.codeCloneHint')),
@@ -2003,7 +2003,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       ['timeline-vertical', 'daily.mindmapStructure.timelineV'],
       ['timeline-horizontal', 'daily.mindmapStructure.timelineH'],
       ['fishbone-left', 'daily.mindmapStructure.fishbone'],
-      ['unbalanced', 'daily.mindmapStructure.unbalanced']
+      ['unbalanced', 'daily.mindmapStructure.unbalanced'],
     ]
     var MAP_THEMES = ['dawn', 'classic', 'forest', 'ocean', 'mono', 'dark']
 
@@ -2131,7 +2131,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       render()
       return Promise.all([
         apiGet('mindmap/get', { id: id }),
-        apiGet('mindmap/outline', { id: id })
+        apiGet('mindmap/outline', { id: id }),
       ]).then(function (results) {
         var doc = results[0]
         var outline = results[1]
@@ -2192,7 +2192,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         id: before.id,
         ops: ops,
         expectedRevision: before.revision,
-        sheet: D.mapSheetId
+        sheet: D.mapSheetId,
       }).then(function (doc) {
         D.mapSaving = false
         if (!silent) D.mapBusy = false
@@ -2225,7 +2225,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         labels: String(value('mm-labels')).split(',').map(function (item) { return item.trim() }).filter(Boolean),
         markers: String(value('mm-markers')).split(',').map(function (item) { return item.trim() }).filter(Boolean),
         width: Number(value('mm-width')) || 0,
-        collapsed: checked('mm-collapsed')
+        collapsed: checked('mm-collapsed'),
       }
       return applyMapOps([{ op: 'update', id: D.mapSelected, patch: patch }], t('daily.mindmapUpdated'), { silent: !!silent })
     }
@@ -2351,10 +2351,10 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       showModal(t('daily.mindmapExport'), h('div', { class: 'panel' },
         field(t('daily.mindmapExportFormat'), 'mm-export-format',
           h('select', { id: 'mm-export-format', onchange: function (event) { format = event.target.value } },
-            formats.map(function (item) { return h('option', { value: item }, t('daily.mindmapExport.' + item)) })))
+            formats.map(function (item) { return h('option', { value: item }, t('daily.mindmapExport.' + item)) }))),
       ), [
         { label: t('common.cancel'), kind: 'ghost' },
-        { label: t('daily.mindmapExport'), kind: 'primary', onClick: function (close) { close(); exportMap(format) } }
+        { label: t('daily.mindmapExport'), kind: 'primary', onClick: function (close) { close(); exportMap(format) } },
       ])
     }
 
@@ -2400,7 +2400,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       }))
       var dialog = showModal(t('daily.mindmapNew'), h('div', { class: 'panel' },
         h('label', { class: 'field' }, h('span', null, t('daily.mindmapNewTitle')), titleInput),
-        h('label', { class: 'field' }, h('span', null, t('daily.mindmapStructure')), select)
+        h('label', { class: 'field' }, h('span', null, t('daily.mindmapStructure')), select),
       ), [{
         label: t('daily.mindmapNew'),
         kind: 'primary',
@@ -2409,7 +2409,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
             close()
             return openMap(doc.id)
           }).catch(reportError)
-        }
+        },
       }])
       return dialog
     }
@@ -2424,7 +2424,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
           D.mapTool = 'select'
           render()
         },
-        ondblclick: function (event) { event.stopPropagation(); renameMapNode(node) }
+        ondblclick: function (event) { event.stopPropagation(); renameMapNode(node) },
       },
       h('span', { class: 'mm-tree-text' }, node.text || t('daily.mindmapUntitled')),
       (node.children && node.children.length) ? h('span', { class: 'muted' }, String(node.children.length)) : null))
@@ -2438,7 +2438,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         accept: '.xmind',
         style: 'display:none',
         id: 'mm-import',
-        onchange: function (event) { importMapFile(event.target) }
+        onchange: function (event) { importMapFile(event.target) },
       })
       var cards = (list || []).map(function (item) {
         return h('article', { class: 'feature-card mm-card' },
@@ -2456,7 +2456,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
               onclick: function () {
                 if (!window.confirm(t('daily.mindmapDeleteConfirm'))) return
                 api('mindmap/remove', { id: item.id }).then(loadMindmaps).catch(reportError)
-              }
+              },
             }, t('daily.mindmapDelete'))))
       })
       return h('div', { class: 'page' },
@@ -2474,7 +2474,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
             ? h('div', { class: 'feature-grid' }, cards)
             : h('div', { class: 'panel' }, emptyState(t('daily.mindmapEmpty'), { actions: [
               h('button', { class: 'btn primary', onclick: newMapDialog }, t('daily.mindmapNew')),
-              h('button', { class: 'btn', onclick: function () { var input = document.getElementById('mm-import'); if (input) (input as any).click() } }, t('daily.mindmapImport'))
+              h('button', { class: 'btn', onclick: function () { var input = document.getElementById('mm-import'); if (input) (input as any).click() } }, t('daily.mindmapImport')),
             ] }))))
     }
 
@@ -2482,14 +2482,14 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       if (!node) return
       var input = h('input', { type: 'text', value: node.text || '' })
       return showModal(t('daily.mindmapText'), h('div', { class: 'panel' },
-        h('label', { class: 'field' }, h('span', null, t('daily.mindmapText')), input)
+        h('label', { class: 'field' }, h('span', null, t('daily.mindmapText')), input),
       ), [{
         label: t('daily.mindmapApply'),
         kind: 'primary',
         onClick: function (close) {
           close()
           void applyMapOps([{ op: 'update', id: node.id, patch: { text: input.value } }], t('daily.mindmapUpdated'))
-        }
+        },
       }])
     }
 
@@ -2497,14 +2497,14 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       if (!D.mapSelected) return
       var input = h('input', { type: 'text', value: t('daily.mindmapBoundary') })
       return showModal(t('daily.mindmapBoundary'), h('div', { class: 'panel' },
-        h('label', { class: 'field' }, h('span', null, t('daily.mindmapText')), input)
+        h('label', { class: 'field' }, h('span', null, t('daily.mindmapText')), input),
       ), [{
         label: t('daily.mindmapApply'),
         kind: 'primary',
         onClick: function (close) {
           close()
           void applyMapOps([{ op: 'addBoundary', id: D.mapSelected, text: input.value }], t('daily.mindmapUpdated'))
-        }
+        },
       }])
     }
 
@@ -2512,14 +2512,14 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       if (!D.mapSelected) return
       var input = h('input', { type: 'text', value: t('daily.mindmapSummary') })
       return showModal(t('daily.mindmapSummary'), h('div', { class: 'panel' },
-        h('label', { class: 'field' }, h('span', null, t('daily.mindmapText')), input)
+        h('label', { class: 'field' }, h('span', null, t('daily.mindmapText')), input),
       ), [{
         label: t('daily.mindmapApply'),
         kind: 'primary',
         onClick: function (close) {
           close()
           void applyMapOps([{ op: 'addSummary', id: D.mapSelected, text: input.value }], t('daily.mindmapUpdated'))
-        }
+        },
       }])
     }
 
@@ -2558,7 +2558,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       if (!D.mapDoc) return
       var input = h('input', { type: 'text', value: 'Sheet ' + (D.mapDoc.sheets.length + 1) })
       return showModal(t('daily.mindmapNewSheet'), h('div', { class: 'panel' },
-        h('label', { class: 'field' }, h('span', null, t('daily.mindmapSheetTitle')), input)
+        h('label', { class: 'field' }, h('span', null, t('daily.mindmapSheetTitle')), input),
       ), [{
         label: t('daily.mindmapNewSheet'),
         kind: 'primary',
@@ -2570,7 +2570,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
             id: D.mapDoc.id,
             ops: [{ op: 'addSheet', title: input.value }],
             expectedRevision: D.mapDoc.revision,
-            sheet: D.mapSheetId
+            sheet: D.mapSheetId,
           }).then(function (doc) {
             var last = doc.sheets[doc.sheets.length - 1]
             D.mapBusy = false
@@ -2583,7 +2583,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
             D.mapBusy = false
             reportError(error)
           })
-        }
+        },
       }])
     }
 
@@ -2598,7 +2598,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         id: D.mapDoc.id,
         ops: [{ op: 'removeSheet', sheetId: sheet.id }],
         expectedRevision: D.mapDoc.revision,
-        sheet: sheet.id
+        sheet: sheet.id,
       }).then(function (doc) {
         D.mapBusy = false
         D.mapSheetId = doc.sheets[0] ? doc.sheets[0].id : ''
@@ -2615,14 +2615,14 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       if (!sheet) return
       var input = h('input', { type: 'text', value: sheet.title })
       return showModal(t('daily.mindmapSheetTitle'), h('div', { class: 'panel' },
-        h('label', { class: 'field' }, h('span', null, t('daily.mindmapSheetTitle')), input)
+        h('label', { class: 'field' }, h('span', null, t('daily.mindmapSheetTitle')), input),
       ), [{
         label: t('daily.mindmapApply'),
         kind: 'primary',
         onClick: function (close) {
           close()
           void applyMapOps([{ op: 'renameSheet', sheetId: sheet.id, title: input.value }], t('daily.mindmapUpdated'))
-        }
+        },
       }])
     }
 
@@ -2686,7 +2686,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
             return h('button', {
               class: 'btn small' + (item.id === D.mapSheetId ? ' primary' : ''),
               onclick: function () { switchMapSheet(item.id) },
-              ondblclick: function (event) { event.stopPropagation(); renameMapSheet(item) }
+              ondblclick: function (event) { event.stopPropagation(); renameMapSheet(item) },
             }, item.title)
           }), h('button', { class: 'btn small', onclick: addMapSheet }, '+ ' + t('daily.mindmapNewSheet')),
           doc.sheets.length > 1 ? h('button', { class: 'btn small danger', onclick: removeMapSheet }, t('daily.mindmapRemoveSheet')) : null),
@@ -2697,13 +2697,13 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
               id: 'mm-structure',
               'aria-label': t('daily.mindmapStructure'),
               value: sheet ? sheet.structure : 'logic-right',
-              onchange: function (event) { void applyMapOps([{ op: 'setStructure', structure: event.target.value }]) }
+              onchange: function (event) { void applyMapOps([{ op: 'setStructure', structure: event.target.value }]) },
             }, MAP_STRUCTURES.map(function (item) { return h('option', { value: item[0], selected: sheet && sheet.structure === item[0] }, t(item[1])) })),
             h('select', {
               id: 'mm-theme',
               'aria-label': t('daily.mindmapTheme'),
               value: sheet ? sheet.theme : 'dawn',
-              onchange: function (event) { void applyMapOps([{ op: 'setTheme', theme: event.target.value }]) }
+              onchange: function (event) { void applyMapOps([{ op: 'setTheme', theme: event.target.value }]) },
             }, MAP_THEMES.map(function (item) { return h('option', { value: item, selected: sheet && sheet.theme === item }, t('daily.mindmapTheme.' + item)) })),
             h('button', { class: 'btn small', onclick: function () { D.mapZoom = Math.min(3, D.mapZoom + 0.2); paintMapSvg() } }, '+'),
             h('button', { class: 'btn small', onclick: function () { D.mapZoom = Math.max(0.4, D.mapZoom - 0.2); paintMapSvg() } }, '-'),
@@ -2737,7 +2737,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       ['database', 'daily.flowShape.database'],
       ['connector', 'daily.flowShape.connector'],
       ['note', 'daily.flowShape.note'],
-      ['text', 'daily.flowShape.text']
+      ['text', 'daily.flowShape.text'],
     ]
 
     function flowShapeLabel (shape) {
@@ -2766,7 +2766,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
     function diagramsPage () {
       var cards = [
         { tag: 'MIND', title: t('daily.mindmapTitle'), desc: t('daily.mindmapDesc'), id: 'mindmap' },
-        { tag: 'FLOW', title: t('daily.flowchartTitle'), desc: t('daily.flowchartDesc'), id: 'flowchart' }
+        { tag: 'FLOW', title: t('daily.flowchartTitle'), desc: t('daily.flowchartDesc'), id: 'flowchart' },
       ]
       return h('div', { class: 'page' },
         h('section', { class: 'hero' },
@@ -2930,7 +2930,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
               onclick: function () {
                 if (!window.confirm(t('daily.flowchartDeleteConfirm'))) return
                 api('flowchart/remove', { id: item.id }).then(loadFlowcharts).catch(reportError)
-              }
+              },
             }, t('daily.flowchartDelete'))))
       })
       return h('div', { class: 'page' },
@@ -2945,7 +2945,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
           : (cards.length
             ? h('div', { class: 'feature-grid' }, cards)
             : h('div', { class: 'panel' }, emptyState(t('daily.flowchartEmpty'), { actions: [
-              h('button', { class: 'btn primary', onclick: newFlowDialog }, t('daily.flowchartNew'))
+              h('button', { class: 'btn primary', onclick: newFlowDialog }, t('daily.flowchartNew')),
             ] }))))
     }
 
@@ -2957,7 +2957,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         h('option', { value: 'approval' }, t('daily.flowchartTemplateApproval')))
       return showModal(t('daily.flowchartNew'), h('div', { class: 'panel' },
         h('label', { class: 'field' }, h('span', null, t('daily.flowchartNewTitle')), titleInput),
-        h('label', { class: 'field' }, h('span', null, t('daily.flowchartShape')), template)
+        h('label', { class: 'field' }, h('span', null, t('daily.flowchartShape')), template),
       ), [{
         label: t('daily.flowchartNew'),
         kind: 'primary',
@@ -2966,7 +2966,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
             close()
             return openFlowchart(doc.id)
           }).catch(reportError)
-        }
+        },
       }])
     }
 
@@ -2996,7 +2996,14 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       D.flowTool = 'select'
       return applyFlowOps([{
         op: 'addNode',
-        node: { shape: shape, x: Math.max(0, Math.round(x)), y: Math.max(0, Math.round(y)), w: size[0], h: size[1], text: flowShapeLabel(shape) }
+        node: {
+          shape: shape,
+          x: Math.max(0, Math.round(x)),
+          y: Math.max(0, Math.round(y)),
+          w: size[0],
+          h: size[1],
+          text: flowShapeLabel(shape),
+        },
       }], t('daily.flowchartUpdated'))
     }
 
@@ -3019,7 +3026,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       D.flowTool = 'select'
       return applyFlowOps([{
         op: 'addEdge',
-        edge: { from: from, to: id, router: 'orthogonal', arrowEnd: true }
+        edge: { from: from, to: id, router: 'orthogonal', arrowEnd: true },
       }], t('daily.flowchartUpdated'))
     }
 
@@ -3046,8 +3053,8 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
           ...(node.fill ? { fill: node.fill } : {}),
           ...(node.stroke ? { stroke: node.stroke } : {}),
           ...(node.textColor ? { textColor: node.textColor } : {}),
-          ...(node.fontSize ? { fontSize: node.fontSize } : {})
-        }
+          ...(node.fontSize ? { fontSize: node.fontSize } : {}),
+        },
       }], t('daily.flowchartUpdated'))
     }
 
@@ -3065,7 +3072,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         stroke: value('fc-stroke'),
         textColor: value('fc-textcolor'),
         note: value('fc-note'),
-        link: value('fc-link')
+        link: value('fc-link'),
       }
       return applyFlowOps([{ op: 'updateNode', id: D.flowSelected, patch: patch }], t('daily.flowchartUpdated'), { silent: !!silent })
     }
@@ -3084,8 +3091,8 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
           router: value('fc-router'),
           dashed: checked('fc-dashed'),
           arrowStart: checked('fc-arrow-start'),
-          arrowEnd: checked('fc-arrow-end')
-        }
+          arrowEnd: checked('fc-arrow-end'),
+        },
       }], t('daily.flowchartUpdated'), { silent: !!silent })
     }
 
@@ -3352,7 +3359,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
             h('span', { class: 'fc-palette' }, FLOW_SHAPES.map(function (item) {
               return h('button', {
                 class: 'btn small' + (D.flowTool === item[0] ? ' primary' : ''),
-                onclick: function () { D.flowTool = item[0]; D.flowConnectFrom = ''; render() }
+                onclick: function () { D.flowTool = item[0]; D.flowConnectFrom = ''; render() },
               }, t(item[1]))
             })),
             h('button', { class: 'btn small', disabled: D.flowBusy || D.flowHistoryIndex <= 0, onclick: flowUndo }, t('daily.flowchartUndo')),
@@ -3437,7 +3444,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
             if (!window.confirm(t('daily.wordDeleteConfirm'))) return
             api('word/project/remove', { id: row.id }).then(loadWord).catch(reportError)
           } }, t('common.delete'))
-        } }
+        } },
       ]
       return h('div', { class: 'page' },
         h('section', { class: 'hero' }, h('h2', null, t('daily.wordTitle')), h('p', null, t('daily.wordDesc'))),
@@ -3461,7 +3468,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         title: (document.getElementById('word-new-title') as any).value,
         sourceText: (document.getElementById('word-new-source') as any).value,
         targetMin: Number((document.getElementById('word-new-min') as any).value) || 0,
-        targetMax: Number((document.getElementById('word-new-max') as any).value) || 0
+        targetMax: Number((document.getElementById('word-new-max') as any).value) || 0,
       }).then(function (project) {
         toast(t('msg.saved'), 'ok')
         openWordProject(project.id)
@@ -3501,7 +3508,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         id: D.wordProject.id,
         targetMin: Number((document.getElementById('word-outline-min') as any).value) || 0,
         targetMax: Number((document.getElementById('word-outline-max') as any).value) || 0,
-        forceGenerate: forceGenerate
+        forceGenerate: forceGenerate,
       }).then(function (project) {
         D.wordProject = project
         D.wordContent = {}
@@ -3528,7 +3535,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
             onclick: function () {
               project.sections.forEach(function (section) { D.wordOpen[section.id] = !allOpen })
               renderKeepScroll()
-            }
+            },
           }, allOpen ? t('common.collapseAll') : t('common.expandAll'))),
         h('div', { class: 'muted' }, t('daily.wordOutlineHint')),
         project.sections.map(function (section) { return wordSectionRow(project, section) }),
@@ -3536,7 +3543,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
           h('input', {
             type: 'text', id: 'word-new-section', value: D.wordNewTitle,
             placeholder: t('daily.wordNewSectionPlaceholder'), style: 'width:200px',
-            onchange: function (event) { D.wordNewTitle = event.target.value }
+            onchange: function (event) { D.wordNewTitle = event.target.value },
           }),
           h('button', { class: 'btn', onclick: addWordSection }, t('daily.wordAddSection')),
           h('button', { class: 'btn primary', onclick: function () { saveWordOutline(project, !locked) } }, locked ? t('common.save') : t('daily.confirmOutline')),
@@ -3561,7 +3568,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
             class: 'btn small primary',
             title: project.outlineConfirmed ? '' : t('daily.confirmFirst'),
             disabled: !project.outlineConfirmed || D.busy,
-            onclick: function () { generateWordSection(section.id) }
+            onclick: function () { generateWordSection(section.id) },
           }, section.content ? t('daily.regen') : t('daily.generate')),
           h('button', { class: 'btn small', onclick: function () { D.wordOpen[section.id] = !open; renderKeepScroll() } }, open ? t('common.collapse') : t('common.expand')),
           h('button', { class: 'btn small danger', onclick: function () { removeWordSection(section.id) } }, t('common.delete'))),
@@ -3724,7 +3731,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
             if (!window.confirm(t('daily.excelDeleteConfirm'))) return
             api('excel/project/remove', { id: row.id }).then(loadExcel).catch(reportError)
           } }, t('common.delete'))
-        } }
+        } },
       ]
       return h('div', { class: 'page' },
         h('section', { class: 'hero' }, h('h2', null, t('daily.excelTitle')), h('p', null, t('daily.excelDesc'))),
@@ -3749,7 +3756,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       fetch('/api/intelligent-work/daily/excel/import-upload?filename=' + encodeURIComponent(file.name), {
         method: 'POST',
         headers: { 'content-type': 'application/octet-stream' },
-        body: file
+        body: file,
       }).then(function (response) {
         return response.json().then(function (data) {
           if (!response.ok) throw new Error(data && data.error ? String(data.error) : 'HTTP ' + response.status)
@@ -3830,7 +3837,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         h('input', { type: 'text', id: 'excel-cell-ref', value: ref, placeholder: 'A1', style: 'width:84px', onchange: function (event) { D.excelCell = String(event.target.value || '').toUpperCase() } }),
         h('input', {
           type: 'text', id: 'excel-cell-value', value: value, placeholder: t('daily.excelCellHint'), style: 'flex:1',
-          onkeydown: function (event) { if (event.key === 'Enter') { event.preventDefault(); saveExcelCell() } }
+          onkeydown: function (event) { if (event.key === 'Enter') { event.preventDefault(); saveExcelCell() } },
         }),
         h('button', { class: 'btn primary', onclick: saveExcelCell }, t('daily.excelCellApply')))
     }
@@ -3894,7 +3901,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
                 D.excelCell = target
                 rerenderExcelSelection()
               }
-            })(ref)
+            })(ref),
           }, text))
         }
         body.push(h('tr', null, cells))
@@ -3994,7 +4001,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         apiGet('daily/ppt/projects').then(function (rows) { D.pptProjects = Array.isArray(rows) ? rows : [] }).catch(function (error) {
           D.pptProjects = []
           D.error = error && error.message ? error.message : String(error)
-        })
+        }),
       ]
       if (!D.pptStyles) {
         tasks.push(apiGet('daily/ppt/styles').then(function (rows) { D.pptStyles = Array.isArray(rows) ? rows : [] }).catch(function () {}))
@@ -4030,7 +4037,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
             if (!window.confirm(t('daily.pptDeleteConfirm'))) return
             api('ppt/project/remove', { id: row.id }).then(loadPpt).catch(reportError)
           } }, t('common.delete'))
-        } }
+        } },
       ]
       return h('div', { class: 'page' },
         h('section', { class: 'hero' }, h('h2', null, t('daily.pptTitle')), h('p', null, t('daily.pptDesc'))),
@@ -4057,7 +4064,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         title: (document.getElementById('ppt-new-title') as any).value,
         sourceText: (document.getElementById('ppt-new-source') as any).value,
         styleId: (document.getElementById('ppt-new-style') as any).value,
-        pageTarget: Number((document.getElementById('ppt-new-pages') as any).value) || 0
+        pageTarget: Number((document.getElementById('ppt-new-pages') as any).value) || 0,
       }).then(function (project) {
         toast(t('msg.saved'), 'ok')
         openPptProject(project.id)
@@ -4137,7 +4144,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       var subtitle = content.subtitle || (kind === 'cover' || kind === 'section' ? (slide.intent || '') : '')
       return h('div', {
         class: 'ppt-slide-preview ' + kind,
-        style: 'background:' + (colors.background || '#14151d') + ';color:' + (colors.text || '#e8eaf0') + ';'
+        style: 'background:' + (colors.background || '#14151d') + ';color:' + (colors.text || '#e8eaf0') + ';',
       },
       h('div', { class: 'ppt-slide-inner' },
         h('div', { class: 'ppt-slide-kicker', style: 'color:' + accent },
@@ -4161,7 +4168,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
             onclick: function () {
               project.slides.forEach(function (slide) { D.pptOpen[slide.id] = !allOpen })
               renderKeepScroll()
-            }
+            },
           }, allOpen ? t('common.collapseAll') : t('common.expandAll'))),
         h('div', { class: 'muted' }, t('daily.pptOutlineHint')),
         project.slides.map(function (slide, index) { return pptSlideRow(project, slide, index, locked) }),
@@ -4192,7 +4199,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
             class: 'btn small primary',
             title: locked ? '' : t('daily.confirmFirst'),
             disabled: !locked || D.busy,
-            onclick: function () { generatePptSlide(slide.id) }
+            onclick: function () { generatePptSlide(slide.id) },
           }, slide.content ? t('daily.regen') : t('daily.generate')),
           h('button', { class: 'btn small', title: t('daily.moveUp'), 'aria-label': t('daily.moveUp'), onclick: function () { movePptSlide(slide.id, 'up') } }, '↑'),
           h('button', { class: 'btn small', title: t('daily.moveDown'), 'aria-label': t('daily.moveDown'), onclick: function () { movePptSlide(slide.id, 'down') } }, '↓'),
@@ -4332,7 +4339,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         title: read('ppt-edit-title-' + slide.id),
         subtitle: read('ppt-edit-subtitle-' + slide.id),
         bullets: parsePptBullets(read('ppt-edit-bullets-' + slide.id)),
-        notes: read('ppt-edit-notes-' + slide.id)
+        notes: read('ppt-edit-notes-' + slide.id),
       }
       if (isTwo) {
         patch.left = { heading: read('ppt-edit-left-h-' + slide.id), bullets: parsePptBullets(read('ppt-edit-left-' + slide.id)) }
@@ -4441,5 +4448,5 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
   }
 
   ;(window as any).AwbotdshInsightDailyViews = { install: install }
-})();
+})()
 
