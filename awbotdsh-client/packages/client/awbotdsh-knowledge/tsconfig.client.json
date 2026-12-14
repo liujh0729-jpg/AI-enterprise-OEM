@@ -1,0 +1,21 @@
+{
+  "extends": "../../../tsconfig.base.client.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types",
+    "tsBuildInfoFile": "node_modules/.tmp/tsconfig.client.tsbuildinfo",
+    "jsx": "react",
+    "types": ["node"]
+  },
+  "include": ["src/client.tsx", "src/persona-client.ts", "src/locales.ts"],
+  "references": [
+    { "path": "../../../vendor/cordis" },
+    { "path": "../locale/tsconfig.client.json" },
+    { "path": "../ui-layout" },
+    { "path": "../ui-renderer" },
+    { "path": "../ui-settings/tsconfig.client.json" },
+    { "path": "../ui-sidebar" },
+    { "path": "../ui-slots" },
+    { "path": "../ui-primitives" }
+  ]
+}

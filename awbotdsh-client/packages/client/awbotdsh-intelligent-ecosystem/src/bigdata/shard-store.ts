@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { BIGDATA_DEFAULTS, DEPRECATED_GRACE_MS, shardPathOf } from './constants.ts'
 import type { LocalShard, ManifestShard } from './types.ts'
 import { shardsDir } from './settings.ts'
-import { merkleRoot, sha256File, sha256Hex } from '../p2p/crypto.ts'
+import { merkleRoot, sha256File, sha256Hex } from '../p2p/public.ts'
 import type { BigdataState } from './state-db.ts'
 
 const MAX_OPEN_SHARDS = 6

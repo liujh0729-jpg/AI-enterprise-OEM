@@ -1,0 +1,14 @@
+{
+  "name": "@aipdd/dsh-awbotdsh-ecosystem-stub",
+  "version": "0.0.0",
+  "type": "module",
+  "main": "index.js",
+  "dsh": {
+    "id": "awbotdsh-ecosystem-stub",
+    "name": "Ecosystem stub",
+    "version": "0.0.0",
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

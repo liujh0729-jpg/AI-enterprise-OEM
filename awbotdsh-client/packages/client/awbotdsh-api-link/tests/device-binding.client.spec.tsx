@@ -34,7 +34,8 @@ function jsonOf(payload: Record<string, unknown>): Response {
 async function entries(): Promise<SlotEntry[]> {
   const ctx = new Context()
   const collected: SlotEntry[] = []
-  ctx.provide('locale', new LocaleRuntime(ctx))
+  const locale = new LocaleRuntime(ctx)
+  ctx.provide('locale', locale)
   ctx.provide('uiWorkspace', { startSession: vi.fn() } as never)
   ctx.provide('slots', {
     inject(_name: string, setup: () => unknown) { setup(); return () => {} },
@@ -44,6 +45,8 @@ async function entries(): Promise<SlotEntry[]> {
     },
   } as never)
   await ctx.plugin({ inject: [...inject], apply }).await()
+  // 断言写的是中文文案：字典已由插件注册，这里把活动语言固定到 zh。
+  locale.setLocale('zh')
   return collected
 }
 

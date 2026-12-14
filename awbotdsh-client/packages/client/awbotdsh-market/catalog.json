@@ -37,8 +37,8 @@
     },
     {
       "name": "@aipdd/dsh-awbotdsh-media",
-      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-media-0.5.1.tgz",
-      "version": "0.5.1",
+      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-media-0.6.0.tgz",
+      "version": "0.6.0",
       "description": "AWBotDSH 创作：小说/剧集/画布、提示词预设、内置 ComfyUI 工作台与 VectCut 本地剪辑草稿",
       "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
       "tags": [
@@ -55,8 +55,8 @@
     },
     {
       "name": "@aipdd/dsh-awbotdsh-intelligent-ecosystem",
-      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-intelligent-ecosystem-0.1.1.tgz",
-      "version": "0.1.1",
+      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-intelligent-ecosystem-0.2.0.tgz",
+      "version": "0.2.0",
       "description": "AWBotDSH 智慧生态：智慧分析（热点/趋势/电商情报/企业智能/资产与金融等功能集群）、日常工作、营销工具、小世界与社交直播、应用中心；本机为主 + P2P 共享网络",
       "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
       "tags": [

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { mediaPlatformOf, researchMedia } from '../src/media-research.ts'
+import { mediaPlatformOf, researchMedia } from '../src/media/media-research.ts'
 
 const bridge = (reply: unknown) => ({ call: vi.fn(async () => reply) })
 

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { ensureCloudAssets, syncArtifact, syncToolArtifacts } from '../src/artifacts.ts'
+import { ensureCloudAssets, syncArtifact, syncToolArtifacts } from '../src/library/artifact-sync.ts'
 import { listLibrary } from '../src/assets/library.ts'
 import { defaultSettings, normalizeSettings } from '../src/settings.ts'
 
@@ -49,7 +49,7 @@ describe('产物同步', () => {
     await expect(ensureCloudAssets(ready)).resolves.toBeUndefined()
   })
 
-  it('同步到项目、本地与云端，云端外链写回台账', async () => {
+  it('生成产物不写素材台账：项目目标缺 provenance 时跳过，本地与云端照常', async () => {
     const path = await artifact('shot.png')
     const uploaded: string[] = []
     const ctx = fakeCtx({ upload: async (input) => { uploaded.push(input.path); return { id: 7, url: 'https://cdn.example.com/shot.png' } } })
@@ -60,10 +60,11 @@ describe('产物同步', () => {
       relative: 'toolbox/assets/shot.png',
       targets: { project: true, local: true, cloud: true },
     })
-    expect(outcome).toMatchObject({ project: 'done', local: 'done', cloud: 'done' })
+    expect(outcome).toMatchObject({ project: 'skipped', local: 'done', cloud: 'done' })
     expect(uploaded).toEqual([path])
-    const entry = (await listLibrary(workspace, 'p1')).entries.find(item => item.relative === 'toolbox/assets/shot.png')
-    expect(entry?.externalUrl).toBe('https://cdn.example.com/shot.png')
+    // 素材台账只登记用户素材：生成产物既不新增行，也不因云端上传得到台账外链。
+    expect((await listLibrary(workspace, 'p1')).entries).toEqual([])
+    expect(outcome.messages.join('')).toContain('provenance')
     expect(await readdir(join(workspace, '_digital-assets'))).toEqual(['shot.png'])
   })
 
@@ -77,7 +78,7 @@ describe('产物同步', () => {
       relative: 'toolbox/assets/clip.mp4',
       targets: { project: true, local: true, cloud: true },
     })
-    expect(outcome).toMatchObject({ project: 'done', local: 'done', cloud: 'failed' })
+    expect(outcome).toMatchObject({ project: 'skipped', local: 'done', cloud: 'failed' })
     expect(outcome.messages.join('')).toContain('网络失败')
   })
 
@@ -91,6 +92,6 @@ describe('产物同步', () => {
     })
     expect(rows).toHaveLength(1)
     expect(rows[0]?.file).toBe('toolbox/assets/frame.png')
-    expect(rows[0]?.outcome).toMatchObject({ project: 'done', local: 'skipped', cloud: 'skipped' })
+    expect(rows[0]?.outcome).toMatchObject({ project: 'skipped', local: 'skipped', cloud: 'skipped' })
   })
 })

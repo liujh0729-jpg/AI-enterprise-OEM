@@ -1,5 +1,11 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import {
+  Config as jobsConfig,
+  apply as jobsApply,
+  inject as jobsInject,
+  name as jobsName,
+} from '@deepseek-ai/dsh-tool-jobs'
 
 /** The plugin module a controller fiber installs; `default` is unwrapped when present. */
 type JobPlugin = Parameters<Context['plugin']>[0]
@@ -7,9 +13,28 @@ type JobPlugin = Parameters<Context['plugin']>[0]
 /** One agent's in-flight controller installation, shared by every concurrent caller. */
 type ControllerWork = Promise<unknown>
 
-// Install the official controller only after admission confirms it is absent.
-// Loading below agent.ctx keeps its tools and notifications in that session.
-export function createJobControllerLoader(ctx: Context, loadPlugin: () => Promise<unknown> = () => import('@deepseek-ai/dsh-tool-jobs')) {
+/**
+ * The official background-job controller, reassembled from its named exports so this
+ * package imports it statically. Importing only evaluates the module; the controller
+ * attaches when its fiber installs it under an agent's context, below.
+ */
+const jobController = {
+  name: jobsName,
+  inject: jobsInject,
+  Config: jobsConfig,
+  apply: jobsApply,
+} satisfies JobPlugin
+
+/**
+ * Build the per-agent installer of the official background-job controller.
+ *
+ * It installs only after admission confirms the controller is absent, and loading it
+ * below `agent.ctx` keeps its tools and notifications in that session.
+ * @param ctx - the Host context whose disposal unloads every installed controller.
+ * @param loadPlugin - resolves the controller plugin to install; defaults to the statically imported one.
+ * @returns the loader, which installs the controller once per agent and shares that work.
+ */
+export function createJobControllerLoader(ctx: Context, loadPlugin: () => unknown = () => jobController) {
   const loading = new WeakMap<Agent, ControllerWork>(), fibers = new Set<ReturnType<Context['plugin']>>()
   let stopped = false
   ctx.effect(() => async () => {

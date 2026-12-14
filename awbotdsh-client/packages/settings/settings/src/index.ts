@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { readFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parse } from 'yaml'
-import { Context, FiberState, Service, resolveConfig, type Fiber } from '@deepseek-ai/cordis'
+import { Context, Service, resolveConfig, type Fiber, type FiberState } from '@deepseek-ai/cordis'
 import type z from '@deepseek-ai/schemastery'
 import { interpolate, type Entry } from '@deepseek-ai/cordis-plugin-loader'
 import type {} from '@deepseek-ai/dsh-config-editor'
@@ -11,6 +11,9 @@ import type {} from '@deepseek-ai/dsh-app-boot'
 import { redactSecrets, type RedactedSecret } from './redact.ts'
 import { isVolatilePath, plainConfig, projectForm, volatileForm } from './schema.ts'
 import type { SettingsNamespace } from './types.ts'
+
+/** Numeric ACTIVE state: const enums have no runtime object under single-file transpilers. */
+const FIBER_ACTIVE = 2 as FiberState.ACTIVE
 
 export { redactSecrets } from './redact.ts'
 export type { RedactedSecret, RedactedValue } from './redact.ts'
@@ -281,7 +284,7 @@ export class SettingsForms extends Service {
     this.scheduled = true
     queueMicrotask(() => {
       this.scheduled = false
-      if (this.closed || this.ownerContext.fiber.state !== FiberState.ACTIVE) return
+      if (this.closed || this.ownerContext.fiber.state !== FIBER_ACTIVE) return
       try { this.describe() } catch (error) { this.ownerContext.logger.error(error) }
     })
   }
@@ -304,7 +307,7 @@ export class SettingsForms extends Service {
     const descriptors = this.ownerContext.configEditor.configuration().flatMap(({ entry, inherited, override }) => {
       const schema = this.schema(entry)
       if (schema === undefined || entry.fiber === undefined
-        || entry.fiber.runtime === null || entry.fiber.state !== FiberState.ACTIVE) return []
+        || entry.fiber.runtime === null || entry.fiber.state !== FIBER_ACTIVE) return []
       const form = volatileForm(schema)
       if (form === undefined) return []
       active.add(entry.id)

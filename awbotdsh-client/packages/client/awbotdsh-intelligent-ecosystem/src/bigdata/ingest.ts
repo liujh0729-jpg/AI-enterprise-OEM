@@ -4,7 +4,7 @@ import { P2PError } from './errors.ts'
 import type { LicenseGate } from './license.ts'
 import type { BigdataState } from './state-db.ts'
 import type { IngestEvent, IngestOp, IngestProvenance, InboxRow, ProvenanceSourceType } from './types.ts'
-import type { ProtocolClient } from '../p2p/protocol-client.ts'
+import type { ProtocolClient } from '../p2p/public.ts'
 
 export interface IngestInput {
   dataset: string

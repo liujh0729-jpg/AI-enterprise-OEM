@@ -58,7 +58,10 @@ export class InsightStore {
   async init(): Promise<void> {
     try {
       this.data = normalizeDatabase(JSON.parse(await readFile(this.file, 'utf8')))
-    } catch {
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      // 只有文件不存在或内容不是 JSON 才按空库初始化；权限/占用等读失败必须上抛，不能清库。
+      if (code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error
       this.data = emptyDatabase()
       await this.persist(this.data)
     }

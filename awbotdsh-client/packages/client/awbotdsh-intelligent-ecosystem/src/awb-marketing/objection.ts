@@ -4,6 +4,7 @@
  * 推送只做两种最小实现：企业微信群机器人（webhook）与微信公众号客服消息（认证服务号、48 小时窗口）。
  * 本模块不持有任何密钥，webhook 与 token 由调用方从凭据服务取出后传入。
  */
+import { OutboundHttpError, fetchJson } from '../net.ts'
 import type { ObjectionPreset } from './types.ts'
 
 /** 内置预设异议：覆盖常见销售阻力，用户可停用但不可删除。 */
@@ -85,38 +86,45 @@ export function normalizeDiagnosis (raw: unknown): ObjectionDiagnosis {
  * @param webhook - 群机器人 webhook 地址。
  * @param title - 消息标题。
  * @param markdown - markdown 正文。
- * @param fetchImpl - 可注入的 fetch（测试用）。
+ * @param fetchImpl - 可注入的 fetch（测试用）；不传时由统一出站出口取全局 fetch。
  * @returns 上游是否受理。
  */
 export async function pushWecom (
   webhook: string,
   title: string,
   markdown: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl?: typeof fetch,
 ): Promise<{ ok: boolean; note: string }> {
   const url = webhook.trim()
   if (!/^https:\/\/qyapi\.weixin\.qq\.com\/cgi-bin\/webhook\/send\?key=/.test(url) && !/^https:\/\//.test(url)) {
     throw new Error('企业微信 webhook 无效：应为 https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=... 的群机器人地址')
   }
-  const response = await fetchImpl(url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      msgtype: 'markdown',
-      markdown: { content: `**${title}**\n${markdown}`.slice(0, 4000) },
-    }),
-    signal: AbortSignal.timeout(20_000),
-  })
-  let errcode = 0
-  let errmsg = ''
+  let payload: WechatPushEnvelope | null = null
   try {
-    const payload = await response.json() as { errcode?: number; errmsg?: string }
-    errcode = payload.errcode ?? 0
-    errmsg = textOf(payload.errmsg)
-  } catch {
-    errmsg = `HTTP ${response.status}`
+    payload = await fetchJson<WechatPushEnvelope | null>(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        msgtype: 'markdown',
+        markdown: { content: `**${title}**\n${markdown}`.slice(0, 4000) },
+      }),
+      timeoutMs: 20_000,
+      fetchImpl,
+    })
+  } catch (error) {
+    if (error instanceof OutboundHttpError && error.kind === 'status') {
+      const status = error.detail.status ?? 0
+      const body = error.detail.payload
+      const errmsg = body && typeof body === 'object' ? textOf((body as { errmsg?: unknown }).errmsg) : ''
+      return { ok: false, note: `企业微信返回错误：${errmsg || `HTTP ${status}`}` }
+    }
+    if (error instanceof OutboundHttpError && error.kind === 'payload') {
+      return { ok: false, note: `企业微信返回非 JSON（HTTP ${error.detail.status ?? 0}）：无法确认推送结果` }
+    }
+    throw error
   }
-  if (!response.ok || errcode !== 0) return { ok: false, note: `企业微信返回错误：${errmsg || `HTTP ${response.status}`}` }
+  const errcode = payload && typeof payload === 'object' ? payload.errcode ?? 0 : 0
+  if (errcode !== 0) return { ok: false, note: `企业微信返回错误：${textOf(payload?.errmsg) || `errcode ${errcode}`}` }
   return { ok: true, note: '已推送到企业微信群' }
 }
 
@@ -125,39 +133,55 @@ export async function pushWecom (
  * @param token - access_token。
  * @param openId - 接收人 OpenID。
  * @param text - 文本内容。
- * @param fetchImpl - 可注入的 fetch（测试用）。
+ * @param fetchImpl - 可注入的 fetch（测试用）；不传时由统一出站出口取全局 fetch。
  * @returns 上游是否受理。
  */
 export async function pushWechatCustomerService (
   token: string,
   openId: string,
   text: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl?: typeof fetch,
 ): Promise<{ ok: boolean; note: string }> {
   const to = openId.trim()
   if (!to) throw new Error('请填写接收人的公众号 OpenID')
-  const response = await fetchImpl(`https://api.weixin.qq.com/cgi-bin/message/custom/send?access_token=${encodeURIComponent(token)}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ touser: to, msgtype: 'text', text: { content: text.slice(0, 2000) } }),
-    signal: AbortSignal.timeout(20_000),
-  })
-  let errcode = 0
-  let errmsg = ''
+  let payload: WechatPushEnvelope | null = null
   try {
-    const payload = await response.json() as { errcode?: number; errmsg?: string }
-    errcode = payload.errcode ?? 0
-    errmsg = textOf(payload.errmsg)
-  } catch {
-    errmsg = `HTTP ${response.status}`
+    payload = await fetchJson<WechatPushEnvelope | null>(`https://api.weixin.qq.com/cgi-bin/message/custom/send?access_token=${encodeURIComponent(token)}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ touser: to, msgtype: 'text', text: { content: text.slice(0, 2000) } }),
+      timeoutMs: 20_000,
+      fetchImpl,
+    })
+  } catch (error) {
+    if (error instanceof OutboundHttpError && error.kind === 'status') {
+      const status = error.detail.status ?? 0
+      const body = error.detail.payload
+      const errcode = body && typeof body === 'object' && typeof (body as { errcode?: unknown }).errcode === 'number'
+        ? (body as { errcode: number }).errcode
+        : 0
+      const errmsg = body && typeof body === 'object' ? textOf((body as { errmsg?: unknown }).errmsg) : ''
+      return { ok: false, note: `公众号返回错误：${errmsg || `HTTP ${status}`}${wechatPushHint(errcode)}` }
+    }
+    if (error instanceof OutboundHttpError && error.kind === 'payload') {
+      return { ok: false, note: `公众号返回非 JSON（HTTP ${error.detail.status ?? 0}）：无法确认推送结果` }
+    }
+    throw error
   }
-  if (!response.ok || errcode !== 0) {
-    const hint = errcode === 45015
-      ? '（超过 48 小时未互动，客服消息发不出去：请让对方先给公众号发一条消息）'
-      : errcode === 48001
-        ? '（该公众号没有客服消息权限：需要认证服务号）'
-        : ''
-    return { ok: false, note: `公众号返回错误：${errmsg || `HTTP ${response.status}`}${hint}` }
-  }
+  const errcode = payload && typeof payload === 'object' ? payload.errcode ?? 0 : 0
+  if (errcode !== 0) return { ok: false, note: `公众号返回错误：${textOf(payload?.errmsg) || `errcode ${errcode}`}${wechatPushHint(errcode)}` }
   return { ok: true, note: '已通过公众号客服消息发送' }
+}
+
+/** 推送响应里用到的字段。 */
+interface WechatPushEnvelope {
+  errcode?: number
+  errmsg?: string
+}
+
+/** 客服消息常见失败码的中文补充说明。 */
+function wechatPushHint (errcode: number): string {
+  if (errcode === 45015) return '（超过 48 小时未互动，客服消息发不出去：请让对方先给公众号发一条消息）'
+  if (errcode === 48001) return '（该公众号没有客服消息权限：需要认证服务号）'
+  return ''
 }

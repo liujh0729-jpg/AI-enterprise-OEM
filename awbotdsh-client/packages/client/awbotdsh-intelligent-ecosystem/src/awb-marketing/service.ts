@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { credentialRef, resolveCredentialRef } from '@deepseek-ai/dsh-credentials'
+import { OutboundHttpError, fetchText } from '../net.ts'
 import { GEO_PLATFORMS, GEO_QUESTION_TYPES, MARKETING_FEATURES } from './constants.ts'
 import {
   AIPDD_KEY_REF,
@@ -236,6 +237,14 @@ const EMPTY_PLATFORM_SYNC: PlatformSyncInfo = {
   error: '',
 }
 
+/** SEO 体检单页抓取的时限：与统一出站出口的默认值一致。 */
+const SEO_PAGE_FETCH_TIMEOUT_MS = 15_000
+
+export interface MarketingServiceOptions {
+  /** 注入的出站 fetch（测试用）；不传时由统一出站出口在调用时取全局 fetch。 */
+  fetchImpl?: typeof fetch
+}
+
 function decorateProject(project: GeoProject): GeoProject & { brandAliasList: string[] } {
   return { ...project, brandAliasList: brandAliases(project) }
 }
@@ -253,21 +262,22 @@ export class MarketingService {
     private readonly ctx: Context,
     private readonly store: MarketingStore,
     settings: MarketingSettings,
+    private readonly fetchImpl?: typeof fetch,
   ) {
     this.settings = settings
     this.llm = createLlmRunner(ctx, () => this.settings)
     this.collector = new GeoCollector(ctx, store, () => this.settings, this.llm)
-    this.connections = ConnectionsClient.fromContext(ctx)
-    this.serp = SerpApiClient.fromContext(ctx)
-    this.dataforseo = DataForSeoClient.fromContext(ctx)
-    this.wechat = new WechatMpClient()
+    this.connections = ConnectionsClient.fromContext(ctx, { fetchImpl: this.fetchImpl })
+    this.serp = SerpApiClient.fromContext(ctx, { fetchImpl: this.fetchImpl })
+    this.dataforseo = DataForSeoClient.fromContext(ctx, { fetchImpl: this.fetchImpl })
+    this.wechat = new WechatMpClient({ fetchImpl: this.fetchImpl })
   }
 
-  static async create(ctx: Context): Promise<MarketingService> {
+  static async create(ctx: Context, options: MarketingServiceOptions = {}): Promise<MarketingService> {
     const settings = await loadSettings()
     const store = new MarketingStore()
     await store.init()
-    const service = new MarketingService(ctx, store, settings)
+    const service = new MarketingService(ctx, store, settings, options.fetchImpl)
     await service.seedNav()
     await service.seedObjectionPresets()
     service.collector.start()
@@ -291,8 +301,16 @@ export class MarketingService {
 
   async models(): Promise<unknown> {
     const catalog = await this.llm.catalog()
+    // 营销 AI 动作只允许平台「模型设置」同步的渠道；本地自建供应商不进入候选。
+    const providers = catalog.providers.filter(provider => provider.source === 'platform')
+    const defaultSelection = catalog.defaultSelection
+      && providers.some(provider => provider.id === catalog.defaultSelection?.provider)
+      ? catalog.defaultSelection
+      : null
     return {
       ...catalog,
+      providers,
+      defaultSelection,
       parserSelection: this.settings.parserSelection,
       bindings: this.settings.modelBindings,
     }
@@ -609,8 +627,22 @@ export class MarketingService {
     const parserSelection = valid(current.parserSelection) ? current.parserSelection : null
     const pruned = Object.keys(bindings).length !== Object.keys(current.modelBindings).length
       || parserSelection !== current.parserSelection
-    if (pruned) this.settings = await saveSettings({ parserSelection, modelBindings: bindings, wechat: current.wechat })
+    if (pruned) this.settings = await saveSettings({ ...current, parserSelection, modelBindings: bindings, wechat: current.wechat })
     return { platformSync, models: await this.models(), pruned }
+  }
+
+  /**
+   * 运行时校验：HTTP/工具传入的 `provider::model` 必须来自平台「模型设置」同步的渠道。
+   * 保存/同步时的 assertPlatformBindings 仍保留；这里堵住“面板传 model 绕过绑定”的旁路。
+   */
+  async assertPlatformModel(value: string): Promise<void> {
+    const picked = selectionOf(value)
+    if (!picked) throw new Error('模型选择格式不正确：请使用 provider::model')
+    const catalog = await this.llm.catalog()
+    const provider = catalog.providers.find(item => item.id === picked.provider && item.source === 'platform')
+    if (!provider || !provider.models.some(model => model.id === picked.model)) {
+      throw new Error('营销模型必须来自平台「模型设置」渠道；本地自建供应商不能用于营销 AI 动作')
+    }
   }
 
   /**
@@ -2045,7 +2077,7 @@ export class MarketingService {
       groups: [...OBJECTION_GROUPS],
       records: db.objectionRecords.slice().sort((left, right) => right.id - left.id).slice(0, 500),
       push: {
-        wecom: this.objectionWecomStatus(),
+        wecom: await this.objectionWecomStatus(),
         wechat: {
           appConfigured: Boolean(this.settings.wechat.appId.trim()),
           secret: await this.credentialStatus(WECHAT_MP_SECRET_REF),
@@ -2055,10 +2087,9 @@ export class MarketingService {
   }
 
   /** 企业微信 webhook 只回显掩码，不回显明文。 */
-  private objectionWecomStatus(): { configured: boolean; masked: string } {
+  private async objectionWecomStatus(): Promise<{ configured: boolean; masked: string }> {
     const ref = this.settings.objectionPush?.wecomWebhookRef || OBJECTION_WECOM_REF
-    const value = process.env[ref]?.trim() || ''
-    return { configured: Boolean(value), masked: value ? maskCredential(value.replace(/key=([^&]+)/, 'key=••••')) : '' }
+    return await this.credentialStatus(ref)
   }
 
   /**
@@ -2075,7 +2106,7 @@ export class MarketingService {
       if (!webhook) throw new Error('请填写企业微信群机器人 webhook')
       await credentials.set(credentialRef(OBJECTION_WECOM_REF), webhook)
     }
-    return { wecom: this.objectionWecomStatus() }
+    return { wecom: await this.objectionWecomStatus() }
   }
 
   /** 预设新增 / 更新（自定义）或停用（内置）。 */
@@ -3064,7 +3095,22 @@ export class MarketingService {
 
   // ---------- SEO 优化（字段对齐平台 packages/contracts/src/seo.ts） ----------
 
+  private seoRecovered = false
   async seoState(): Promise<unknown> {
+    if (!this.seoRecovered) {
+      this.seoRecovered = true
+      const current = this.store.snapshot()
+      if (current.seoAudits.some(row => row.status === 'RUNNING')) {
+        await this.store.mutate((state) => {
+          for (const row of state.seoAudits) {
+            if (row.status !== 'RUNNING') continue
+            row.status = 'FAILED'
+            row.errorCode = 'AUDIT_INTERRUPTED'
+            row.finishedAt = nowIso()
+          }
+        })
+      }
+    }
     const db = this.store.snapshot()
     const project = db.seoProjects.slice().sort((a, b) => b.id - a.id)[0] ?? null
     const projectKeywords = project ? db.seoKeywords.filter(row => row.projectId === project.id) : []
@@ -3678,24 +3724,44 @@ export class MarketingService {
 
   /**
    * 抓取单个页面：超时、非 HTML、被拦截都如实记为 fetchStatus，不伪造内容；
-   * 同时返回同源可继续抓取的链接。
+   * 同时返回同源可继续抓取的链接。地址策略、超时与大小上限都交给统一出站出口，
+   * 非 2xx 时按状态码与正文继续归类（403/429 记 BLOCKED，其它 >=400 记 ERROR）。
    */
   private async fetchSeoPage(url: string): Promise<{ page: SeoPageFetch; links: string[] }> {
     const started = Date.now()
-    let response: Response
-    try {
-      response = await fetch(url, {
-        redirect: 'follow',
-        signal: AbortSignal.timeout(15_000),
-        headers: { 'user-agent': 'awbotdsh-marketing-seo/1.0' },
-      })
-    } catch {
-      return { page: parseSeoPage(url, 0, '', '', Date.now() - started), links: [] }
-    }
+    let httpStatus = 0
+    let contentType = ''
     let body = ''
-    try { body = await response.text() } catch { body = '' }
-    const page = parseSeoPage(url, response.status, response.headers.get('content-type') || '', body, Date.now() - started)
-    const origin = new URL(url).origin
+    try {
+      const result = await fetchText(url, {
+        headers: { 'user-agent': 'awbotdsh-marketing-seo/1.0' },
+        timeoutMs: SEO_PAGE_FETCH_TIMEOUT_MS,
+        fetchImpl: this.fetchImpl,
+      })
+      httpStatus = result.status
+      contentType = result.contentType
+      body = result.text
+    } catch (error) {
+      if (!(error instanceof OutboundHttpError) || error.kind !== 'status') {
+        // 地址策略拒绝（含 http、内网）、超时、传输失败与超大响应：按 ERROR 记账，不发第二次请求。
+        return { page: parseSeoPage(url, 0, '', '', Date.now() - started), links: [] }
+      }
+      httpStatus = error.detail.status ?? 0
+      contentType = error.detail.contentType ?? ''
+      body = error.detail.bodyText ?? ''
+    }
+    const page = parseSeoPage(url, httpStatus, contentType, body, Date.now() - started)
+    return { page, links: this.seoLinksOf(url, body) }
+  }
+
+  /** 从页面正文抽取同源可继续抓取的链接（跳过锚点、邮箱、电话与脚本）。 */
+  private seoLinksOf(url: string, body: string): string[] {
+    let origin = ''
+    try {
+      origin = new URL(url).origin
+    } catch {
+      return []
+    }
     const links = new Set<string>()
     for (const match of body.matchAll(/<a\b[^>]*>/gi)) {
       const tag = match[0]
@@ -3711,7 +3777,7 @@ export class MarketingService {
         // 相对地址解析失败就跳过
       }
     }
-    return { page, links: [...links] }
+    return [...links]
   }
 
   private requireDistribution(db: MarketingDatabase, id: number): DistributionContent {

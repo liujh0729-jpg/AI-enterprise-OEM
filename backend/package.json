@@ -32,6 +32,7 @@
   },
   "dependencies": {
     "@enterprise/contracts": "workspace:*",
+    "@enterprise/finance-core": "workspace:*",
     "@hono/node-server": "^2.1.5",
     "@hono/zod-openapi": "^1.6.3",
     "@prisma/client": "^5.22.0",

@@ -13,9 +13,10 @@
     var reportError = kit.reportError
     var render = kit.render
     var formatTime = kit.formatTime
+    var showModal = kit.showModal
 
-    // 当前工具、每个工具的活动页签、上一次计算结果与忙碌标记。
-    var A: any = { tool: 'asset-research', tab: {}, result: {}, busy: false }
+    // 当前工具、每个工具的活动页签、上一次计算结果与忙碌标记；network 是「从网络下载」的独立状态。
+    var A: any = { tool: 'asset-research', tab: {}, result: {}, busy: false, network: { busy: false, result: null, error: '' } }
 
     var TOOLS: Array<{ id: string; title: string; desc: string; tabs: Array<{ key: string; label: string }> }> = [
       {
@@ -218,13 +219,130 @@
       } catch (error) { toast(t('asset.exportFailed'), 'error') }
     }
 
-    // 计算动作：POST → 存结果 → render；失败留错误提示。
+    // —— 从网络下载：按内容摘要从 P2P 成员分片取回，只写本机插件下载目录 ——
+    // 与 Agent 工具 `intelligent_work_asset_network_download` 走同一条所有者动作：
+    // `/api/intelligent-work/assets` 只接受 POST，动作名放在请求体 `action` 里（`networkDownload`）。
+    // 逐片与整包都校验 SHA-256，成功返回落盘路径 / 字节数 / 分片数，失败给可行动的下一步。
+    var SHA256_HEX = /^[0-9a-f]{64}$/i
+
+    /** 底层错误补一句可行动的下一步；未识别的错误原样显示。 */
+    function networkErrorText (error) {
+      var detail = (error && error.message ? String(error.message) : String(error)).trim() || t('common.error')
+      if (/尚未启动|未启动|not started|unavailable|no dht|P2P 公共服务|awbotdshp2p/i.test(detail)) return detail + ' ' + t('asset.networkHintP2P')
+      if (/未找到|没有成员|没有该文件|可用记录|no peers|no record|not found|no active/i.test(detail)) return detail + ' ' + t('asset.networkHintSource')
+      if (/sha|hash|校验|mismatch|corrupt/i.test(detail)) return detail + ' ' + t('asset.networkHintVerify')
+      return detail
+    }
+
+    function startNetworkDownload (sha, version, destination) {
+      A.network.busy = true
+      A.network.error = ''
+      A.network.result = null
+      render()
+      var payload: any = { action: 'networkDownload', fileSha256: sha }
+      if (version !== undefined) payload.version = version
+      if (destination) payload.destination = destination
+      api('assets', payload).then(function (data) {
+        A.network.result = data || null
+      }).catch(function (error) {
+        A.network.error = networkErrorText(error)
+      }).then(function () {
+        A.network.busy = false
+        render()
+      })
+    }
+
+    /** 二次确认：先把摘要、版本、落盘范围摊开给用户看一眼，确认后才发请求。 */
+    function confirmNetworkDownload (sha, version, destination) {
+      showModal(t('asset.networkConfirmTitle'), h('div', { class: 'kv-list' },
+        h('div', { class: 'kv-row' },
+          h('div', { class: 'kv-key' }, t('asset.networkSha')),
+          h('div', { class: 'kv-cell' }, sha)),
+        version !== undefined ? h('div', { class: 'kv-row' },
+          h('div', { class: 'kv-key' }, t('asset.networkVersion')),
+          h('div', { class: 'kv-cell' }, String(version))) : null,
+        h('div', { class: 'kv-row' },
+          h('div', { class: 'kv-key' }, t('asset.networkDestination')),
+          h('div', { class: 'kv-cell' }, destination || t('asset.networkAutoName'))),
+        h('div', { class: 'kv-row' },
+          h('div', { class: 'kv-key' }, t('asset.networkScope')),
+          h('div', { class: 'kv-cell' }, t('asset.networkNote')))
+      ), [
+        { label: t('common.cancel') },
+        {
+          label: t('asset.networkConfirm'),
+          kind: 'primary',
+          onClick: function (close) { close(); startNetworkDownload(sha, version, destination) }
+        }
+      ])
+    }
+
+    /** 提交前校验：摘要必须是 64 位十六进制，版本要么留空要么是正整数。 */
+    function submitNetworkDownload () {
+      var sha = (fieldVal('n-sha') || '').trim().toLowerCase()
+      var versionText = (fieldVal('n-version') || '').trim()
+      var destination = (fieldVal('n-dest') || '').trim()
+      A.network.error = ''
+      A.network.result = null
+      if (!SHA256_HEX.test(sha)) {
+        A.network.error = t('asset.networkShaInvalid')
+        return render()
+      }
+      var version: any
+      if (versionText) {
+        version = Math.floor(Number(versionText))
+        if (!Number.isInteger(version) || version <= 0) {
+          A.network.error = t('asset.networkVersionInvalid')
+          return render()
+        }
+      }
+      confirmNetworkDownload(sha, version, destination)
+    }
+
+    function networkResultBox (result) {
+      var rows = [
+        h('div', { class: 'kv-row' },
+          h('div', { class: 'kv-key' }, t('asset.networkPath')),
+          h('div', { class: 'kv-cell' }, String(result.path || t('common.none')))),
+        h('div', { class: 'kv-row' },
+          h('div', { class: 'kv-key' }, t('asset.networkBytes')),
+          h('div', { class: 'kv-cell' }, fmt(Number(result.bytes) || 0) + ' ' + t('asset.bytesUnit'))),
+        h('div', { class: 'kv-row' },
+          h('div', { class: 'kv-key' }, t('asset.networkPieces')),
+          h('div', { class: 'kv-cell' }, fmt(Number(result.pieces) || 0)))
+      ]
+      if (result.endpoint) {
+        rows.push(h('div', { class: 'kv-row' },
+          h('div', { class: 'kv-key' }, t('asset.networkEndpoint')),
+          h('div', { class: 'kv-cell' }, String(result.endpoint))))
+      }
+      return h('div', { class: 'asset-result' },
+        h('div', { class: 'toolbar' }, h('h3', null, t('asset.networkResult'))),
+        h('div', { class: 'kv-list' }, rows))
+    }
+
+    function networkSection () {
+      var busy = A.network.busy
+      return h('section', { class: 'panel asset-network' },
+        h('div', { class: 'toolbar' }, h('h3', null, t('asset.networkTitle'))),
+        h('p', { class: 'muted' }, t('asset.networkNote')),
+        h('div', { class: 'row' },
+          textField(t('asset.networkSha'), 'n-sha', '', t('asset.networkShaPlaceholder')),
+          textField(t('asset.networkVersion'), 'n-version', '', '1'),
+          textField(t('asset.networkDestination'), 'n-dest', '', 'reports/q3.pdf')),
+        h('div', { class: 'toolbar' },
+          h('button', { class: 'btn primary', disabled: busy, onclick: function () { submitNetworkDownload() } }, busy ? t('asset.networkDownloading') : t('asset.networkDownload'))),
+        A.network.error ? h('div', { class: 'notice error', role: 'alert' }, A.network.error) : null,
+        A.network.result ? networkResultBox(A.network.result) : null)
+    }
+
+    // 计算动作：POST → 存结果 → render；失败留错误提示。后端只认 asset/ 前缀。
     function compute (action, payload) {
       if (A.busy) return
       A.busy = true
       A.error = ''
       render()
-      api(action, payload).then(function (data) {
+      api(action.indexOf('asset/') === 0 ? action : 'asset/' + action, payload).then(function (data) {
         A.result[A.tool + ':' + actionKey()] = data
       }).catch(function (error) {
         A.error = error && error.message ? error.message : String(error)
@@ -561,7 +679,8 @@
           }, tab.label)
         })),
         h('div', { class: 'panel' }, h('div', { class: 'asset-tab' }, tabBody())),
-        recordsSection())
+        recordsSection(),
+        networkSection())
     }
 
     function go (toolId) {

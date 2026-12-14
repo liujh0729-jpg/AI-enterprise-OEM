@@ -41,6 +41,7 @@ interface PanelRuntime {
   api: PanelApi
   state: CanvasState
   configLayer: HTMLElement
+  registerNode(spec: unknown): boolean
   renderConfig(): void
 }
 
@@ -214,5 +215,57 @@ describe('画布配置层', () => {
     close.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(dp.state.selectedNode).toBe('')
     expect(dp.configLayer.classList.contains('is-on')).toBe(false)
+  })
+
+  it('生成按钮只按节点的 generate 声明渲染，kind 取声明本身', () => {
+    const { dp } = boot()
+    const kinds: Record<string, string | undefined> = {}
+    for (const id of ['image', 'video', 'audio']) {
+      dp.state.selectedNode = id
+      dp.renderConfig()
+      kinds[id] = (dp.configLayer.querySelector('.dp-generate') as HTMLElement).dataset.kind
+    }
+    expect(kinds).toEqual({ image: 'portraits', video: 'videos', audio: 'audio' })
+    // 多 kind 的节点给出切换行：图像节点可在定妆 / 场景 / 首帧间切换。
+    dp.state.selectedNode = 'image'
+    dp.renderConfig()
+    expect(Array.from(dp.configLayer.querySelectorAll('.dp-target')).map(node => (node as HTMLElement).dataset.target))
+      .toEqual(['portraits', 'scenes', 'frames'])
+    expect(dp.configLayer.querySelectorAll('.dp-target.is-on')[0]?.getAttribute('data-target')).toBe('portraits')
+  })
+
+  it('扩展节点有配置字段但没有 generate 声明时不出生成按钮', () => {
+    const { dp } = boot()
+    dp.registerNode({
+      def: { id: 'probe-node', titleKey: 'node.note', x: 10, y: 10, w: 320, h: 240 },
+      fields: [{ key: 'prompt', type: 'textarea', label: 'canvas.fieldPrompt' }],
+    })
+    dp.state.selectedNode = 'probe-node'
+    dp.renderConfig()
+    expect(dp.configLayer.classList.contains('is-on')).toBe(true)
+    expect(dp.configLayer.querySelectorAll('.dp-field').length).toBe(1)
+    expect(dp.configLayer.querySelector('.dp-generate')).toBeNull()
+    expect(dp.configLayer.querySelector('.dp-ops-targets')?.innerHTML).toBe('')
+  })
+
+  it('扩展节点声明 generate 后按声明出按钮与切换项', () => {
+    const { dp } = boot()
+    dp.registerNode({
+      def: {
+        id: 'declared-node',
+        titleKey: 'node.note',
+        x: 10,
+        y: 10,
+        w: 320,
+        h: 240,
+        generate: { kinds: ['frames', 'videos'], default: 'videos' },
+      },
+      fields: [{ key: 'prompt', type: 'textarea', label: 'canvas.fieldPrompt' }],
+    })
+    dp.state.selectedNode = 'declared-node'
+    dp.renderConfig()
+    expect((dp.configLayer.querySelector('.dp-generate') as HTMLElement).dataset.kind).toBe('videos')
+    expect(Array.from(dp.configLayer.querySelectorAll('.dp-target')).map(node => (node as HTMLElement).dataset.target))
+      .toEqual(['frames', 'videos'])
   })
 })

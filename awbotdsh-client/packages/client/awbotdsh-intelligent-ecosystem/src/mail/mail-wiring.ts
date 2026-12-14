@@ -3,18 +3,18 @@
  *
  * 库对象通过 {@link MailLibraries} 注入，因此这一段可测；`realLibraries` 只做一次导入，
  * 不做任何决定。口令只进宿主 `ctx.credentials`，不写状态文件、不进日志。
- * @module @aipdd/dsh-awbotdsh-intelligent-work/mail-wiring
+ * @module @aipdd/dsh-awbotdsh-intelligent-ecosystem/mail-wiring
  */
 
 import { join } from 'node:path'
 import { ImapFlow } from 'imapflow'
-import { simpleParser } from 'mailparser'
+import { simpleParser, type ParsedMail } from 'mailparser'
 import nodemailer from 'nodemailer'
 import { connect } from 'node:tls'
 import { MailEngine, type MailChannels, type MailSecrets } from './mail-engine.ts'
 import { imapClient, messageParser, pop3Lines, smtpTransport, type MailLibraries, type TcpSocket } from './mail-adapters.ts'
 import { createGeneration, type MailLlm } from './mail-generate.ts'
-import { MailStore } from './mail-state.ts'
+import { MailStore, type MailAccount } from './mail-state.ts'
 import type { ImapClientLike, ParsedMessage, SmtpTransportLike } from './mail-net.ts'
 import type { MailPersona } from './mail-engine.ts'
 
@@ -28,8 +28,15 @@ export interface MailKnowledge {
 export interface MailWiring {
   store: MailStore
   engine: MailEngine
+  /** 协议通道：实时收信按账号重新建立连接，因此与引擎共用同一套通道。 */
+  channels: MailChannels
   libs: MailLibraries
   secrets: MailSecrets & { exists(name: string): Promise<boolean> }
+}
+
+/** ParsedMail 的 headers 是 Map；引擎按小写键读取，这里只做类型收窄，不改内容。 */
+function asParsedMessage(mail: ParsedMail): ParsedMessage {
+  return mail as unknown as ParsedMessage
 }
 
 /** 真实库的注入实现。 */
@@ -37,7 +44,7 @@ export function realLibraries(): MailLibraries {
   return {
     imap: (options): ImapClientLike => new ImapFlow(options) as unknown as ImapClientLike,
     smtp: (options): SmtpTransportLike => nodemailer.createTransport(options as never),
-    parse: async (raw): Promise<ParsedMessage> => simpleParser(new TextDecoder().decode(raw)),
+    parse: async (raw): Promise<ParsedMessage> => asParsedMessage(await simpleParser(new TextDecoder().decode(raw))),
     socket: (options): TcpSocket => connect(options),
   }
 }
@@ -98,7 +105,7 @@ export async function createMailWiring(options: {
     personas: async () => (options.knowledge === undefined ? [] : options.knowledge.personas()),
     knowledge: async query => (options.knowledge === undefined ? '' : options.knowledge.knowledge(query)),
   })
-  return { store, engine, libs, secrets }
+  return { store, engine, libs, secrets, channels }
 }
 
 /**
@@ -121,5 +128,80 @@ export function startMailTimer(engine: MailEngine, warn: (message: string) => vo
   }, intervalMs)
   return () => {
     clearInterval(timer)
+  }
+}
+
+/**
+ * IMAP 实时收信：每个启用的 IMAP 账号保持一条长连接，服务端有新邮件就收一轮；
+ * 连接断开后按 {@link reconnectMs} 重连。
+ *
+ * 生命周期归本函数所有：停止时必须清理重连定时器并登出全部连接，
+ * 否则账号被删除/插件卸载后仍会留着一组 IMAP 会话。
+ * @param wiring - 装配好的邮箱。
+ * @param warn - 记录异常；不把错误扔进定时器回调。
+ * @param reconnectMs - 断线重连间隔。
+ * @returns 停止函数：清定时器并登出全部连接。
+ */
+export function startMailIdle(wiring: MailWiring, warn: (message: string) => void, reconnectMs = 1000): () => void {
+  let stopped = false
+  const clients = new Map<string, ImapClientLike>()
+  const timers = new Set<ReturnType<typeof setTimeout>>()
+
+  const schedule = (account: MailAccount): void => {
+    if (stopped) return
+    const timer = setTimeout(() => {
+      timers.delete(timer)
+      void connect(account)
+    }, reconnectMs)
+    timers.add(timer)
+  }
+
+  const connect = async (account: MailAccount): Promise<void> => {
+    if (stopped || clients.has(account.id)) return
+    let client: ImapClientLike | undefined
+    try {
+      const secret = await wiring.channels.secret(account, 'incoming')
+      client = await wiring.channels.imap(account, secret)
+      if (stopped) {
+        await client.logout().catch(() => undefined)
+        return
+      }
+      clients.set(account.id, client)
+      const current = client
+      client.on?.('exists', () => {
+        void wiring.engine.sync(account.id).catch((error: unknown) => {
+          warn(error instanceof Error ? error.message : String(error))
+        })
+      })
+      client.on?.('close', () => {
+        if (clients.get(account.id) !== current) return
+        clients.delete(account.id)
+        schedule(account)
+      })
+      client.on?.('error', () => {
+        if (clients.get(account.id) !== current) return
+        clients.delete(account.id)
+      })
+      await client.mailboxOpen('INBOX')
+      // 没有 idle 能力的客户端只是一次连接；断开事件仍由上面的 close 处理重连。
+      await client.idle?.()
+    } catch (error) {
+      clients.delete(account.id)
+      if (client !== undefined) await client.logout().catch(() => undefined)
+      if (!stopped) warn(error instanceof Error ? error.message : String(error))
+      schedule(account)
+    }
+  }
+
+  for (const account of wiring.store.state.accounts) {
+    if (account.enabled && account.protocol === 'IMAP') void connect(account)
+  }
+
+  return () => {
+    stopped = true
+    for (const timer of timers) clearTimeout(timer)
+    timers.clear()
+    for (const client of clients.values()) void client.logout().catch(() => undefined)
+    clients.clear()
   }
 }

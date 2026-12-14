@@ -26,7 +26,9 @@ export function HeaderLeadingControls({
 }: HeaderLeadingControlsProps) {
   // A page whose access snapshot excludes starting a Session keeps only the sidebar toggle here.
   const canStartSession = useRemoteAccess('session/create')
+  // Windows desktop marks the native caption instead of data-platform.
   const desktop = document.documentElement.hasAttribute('data-platform')
+    || document.documentElement.hasAttribute('data-windows-titlebar')
   const shortcut = useShortcuts(rows => rows.find(row => row.id === 'sidebar.left.toggle'))
   const newShortcut = useShortcuts(rows => rows.find(row => row.id === 'session.new'))
   return (

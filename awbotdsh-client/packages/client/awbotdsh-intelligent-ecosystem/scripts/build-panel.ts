@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import ts from 'typescript'
 import { fileURLToPath } from 'node:url'
 
-const SOURCES = ['locales.ts', 'analysis-views.ts', 'daily-views.ts', 'meeting-views.ts', 'asset-views.ts', 'app.ts']
+const SOURCES = ['locales.ts', 'analysis-views.ts', 'daily-views.ts', 'prototype-views.ts', 'meeting-views.ts', 'asset-views.ts', 'app.ts']
 
 const here = fileURLToPath(new URL('../panel', import.meta.url))
 const out = join(here, 'dist')

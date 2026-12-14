@@ -2,13 +2,14 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { saveProjectDraft } from '../src/vectcut-draft.js'
+import { saveProjectDraft } from '../src/tools/vectcut/draft.js'
+import { installLibraryDraft } from '../src/tools/vectcut/library.js'
 import { loadSettings, normalizeSettings, saveSettings } from '../src/settings.js'
-import { bindRoot, defaultRoot, rootDir } from '../src/vectcut-paths.js'
-import { VECTCUT_SKILL_NAME } from '../src/vectcut-skill.js'
-import { vectcutTools } from '../src/vectcut-tools.js'
-import { parseSubtitleText, probeMedia } from '../src/vectcut-media.js'
-import { addClip, addText, createProject, importSubtitles, loadProject, removeItem, updateClip } from '../src/vectcut-project.js'
+import { bindRoot, defaultRoot, rootDir } from '../src/tools/vectcut/paths.js'
+import { VECTCUT_SKILL_NAME } from '../src/tools/vectcut/skill.js'
+import { vectcutTools } from '../src/tools/vectcut/tools.js'
+import { parseSubtitleText, probeMedia } from '../src/tools/vectcut/media.js'
+import { addClip, addText, createProject, importSubtitles, loadProject, removeItem, updateClip } from '../src/tools/vectcut/project.js'
 
 let home = ''
 
@@ -186,6 +187,32 @@ describe('local timeline and draft generation', () => {
     }
   })
 
+  it.skipIf(process.platform !== 'win32')('草稿库安装与保存后安装落到同一个编辑器目录', async () => {
+    const editorHome = join(home, 'editor-local-lib')
+    const editorDraftDir = join(editorHome, 'JianyingPro', 'User Data', 'Projects', 'com.lveditor.draft')
+    await mkdir(editorDraftDir, { recursive: true })
+    const previousLocalAppData = process.env.LOCALAPPDATA
+    process.env.LOCALAPPDATA = editorHome
+    bindRoot('')
+    try {
+      const video = join(home, 'clip.mp4')
+      await writeFile(video, mp4())
+      const project = await createProject({ name: '库安装片' })
+      await addClip(project.id, { path: video, durationMs: 1000 })
+      const saved = await saveProjectDraft(await loadProject(project.id), { name: '库安装片' })
+      expect(saved.installed).toBeNull()
+      // 草稿库入口与保存入口共用 installSavedDraft，目标目录一致。
+      const fromLibrary = await installLibraryDraft('库安装片', { overwrite: true })
+      expect(fromLibrary.draftDir).toBe(join(editorDraftDir, '库安装片'))
+      const fromSave = await saveProjectDraft(await loadProject(project.id), { name: '保存安装片', install: true })
+      expect(fromSave.installed?.editor.id).toBe('jianying')
+      expect(fromSave.installed?.draftDir).toBe(join(editorDraftDir, '保存安装片'))
+    } finally {
+      if (previousLocalAppData === undefined) delete process.env.LOCALAPPDATA
+      else process.env.LOCALAPPDATA = previousLocalAppData
+    }
+  })
+
   it('imports subtitles, edits clips and removes items', async () => {
     const video = join(home, 'clip.mp4')
     const subtitles = join(home, 'captions.srt')
@@ -204,9 +231,9 @@ describe('local timeline and draft generation', () => {
 })
 
 describe('并入创作后的剪辑面', () => {
-  it('保留 13 个 vectcut_* 工具与可编辑草稿技能名', () => {
+  it('保留原有 13 个 vectcut_* 工具并扩展自动化工具', () => {
     const names = vectcutTools().map(definition => definition.name)
-    expect(names).toHaveLength(13)
+    expect(names.length).toBeGreaterThanOrEqual(13)
     expect(names).toContain('vectcut_save_draft')
     expect(VECTCUT_SKILL_NAME).toBe('aipdd-vectcut')
   })
@@ -245,10 +272,32 @@ describe('剪辑目录随创作设置落盘', () => {
   })
 })
 
+describe('草稿保存的取消传播', () => {
+  it('开始前已取消时不创建草稿目录', async () => {
+    const project = await createProject({ name: '取消片' })
+    const outputDir = join(home, 'drafts')
+    const controller = new AbortController()
+    controller.abort()
+    await expect(saveProjectDraft(project, { outputDir, name: '取消片' }, controller.signal)).rejects.toThrow()
+    expect(await readdir(outputDir).catch(() => [])).toEqual([])
+  })
+
+  it('保存中途取消时清掉半成品草稿目录，恢复时不会撞上「已存在」', async () => {
+    const project = await createProject({ name: '取消片' })
+    const outputDir = join(home, 'drafts')
+    const controller = new AbortController()
+    const pending = saveProjectDraft(project, { outputDir, name: '取消片' }, controller.signal)
+    // 调用已进入异步写盘：模板已复制后才观察到取消，必须回滚目录。
+    controller.abort()
+    await expect(pending).rejects.toThrow()
+    expect(await readdir(outputDir).catch(() => [])).toEqual([])
+  })
+})
+
 describe('network isolation', () => {
   it('has no runtime network API or external URL in source', async () => {
-    const sourceDir = join(import.meta.dirname, '..', 'src')
-    const files = (await readdir(sourceDir)).filter(file => file.startsWith('vectcut-') && file.endsWith('.ts'))
+    const sourceDir = join(import.meta.dirname, '..', 'src', 'tools', 'vectcut')
+    const files = (await readdir(sourceDir)).filter(file => file.endsWith('.ts'))
     expect(files.length).toBeGreaterThan(0)
     for (const file of files) {
       const source = await readFile(join(sourceDir, file), 'utf8')

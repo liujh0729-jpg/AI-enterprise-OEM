@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-mcp-server",
   "description": "Expose every DSH Agent tool as a local MCP Streamable HTTP server",
-  "version": "1.8.3",
+  "version": "1.8.4",
   "publishConfig": {
     "access": "public"
   },

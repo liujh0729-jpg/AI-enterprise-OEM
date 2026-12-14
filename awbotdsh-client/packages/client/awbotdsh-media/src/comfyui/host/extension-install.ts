@@ -1,6 +1,6 @@
-import { readFile, mkdir, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, parse } from 'node:path'
-import { comfyAssetPath } from '../assets.js'
+import type { ComfyAssets } from '../assets.js'
+import { ensureDir, readTextFile, writeTextFile } from './io.js'
 
 /** The launcher-related keys installComfyExtension reads from ~/.dsh/comfyui/config.json. */
 export interface ComfyExtensionConfig {
@@ -24,7 +24,7 @@ const englishMessages: Record<string, string> = {
 }
 const errorEn = (message: string): string => englishMessages[message] ?? message
 
-export async function installComfyExtension(config: ComfyExtensionConfig, bridgeOrigin: string): Promise<ComfyExtensionResult> {
+export async function installComfyExtension(assets: ComfyAssets, config: ComfyExtensionConfig, bridgeOrigin: string): Promise<ComfyExtensionResult> {
   const custom = config.customNodesDir, frontend = config.frontendExtensionsDir
   if (!custom && !frontend) return { status: 'unconfigured', message: '尚未配置 ComfyUI 桥接扩展。' + setupHint,
     messageEn: 'The ComfyUI bridge extension has not been configured. ' + setupHintEn }
@@ -38,11 +38,11 @@ export async function installComfyExtension(config: ComfyExtensionConfig, bridge
     }
     const directory = join(target, custom ? 'dsh-comfyui-bridge' : 'dsh-comfyui')
     const web = custom ? join(directory, 'web') : directory
-    const source = await readFile(comfyAssetPath('comfy-extension.js'), 'utf8')
-    await mkdir(web, { recursive: true })
-    await writeFile(join(web, 'loader.js'), source.replaceAll('__DSH_DEFAULT_BRIDGE__', JSON.stringify(bridgeOrigin)), 'utf8')
-    if (custom) await writeFile(join(directory, '__init__.py'),
-      'WEB_DIRECTORY = "./web"\nNODE_CLASS_MAPPINGS = {}\n__all__ = ["WEB_DIRECTORY", "NODE_CLASS_MAPPINGS"]\n', 'utf8')
+    const source = await readTextFile(assets.path('comfy-extension.js'))
+    await ensureDir(web)
+    await writeTextFile(join(web, 'loader.js'), source.replaceAll('__DSH_DEFAULT_BRIDGE__', JSON.stringify(bridgeOrigin)))
+    if (custom) await writeTextFile(join(directory, '__init__.py'),
+      'WEB_DIRECTORY = "./web"\nNODE_CLASS_MAPPINGS = {}\n__all__ = ["WEB_DIRECTORY", "NODE_CLASS_MAPPINGS"]\n')
     return { status: 'installed', mode, directory,
       messageEn: 'Bridge extension installed. After first installation, restart ComfyUI and refresh the dsh panel. For Docker, make sure this directory is mounted into the container’s custom_nodes directory.',
       message: '桥接扩展已写入。首次安装请重启 ComfyUI，再刷新 dsh 面板；Docker 需确认此目录已挂载到容器的 custom_nodes。' }

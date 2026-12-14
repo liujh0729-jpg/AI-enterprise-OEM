@@ -1,5 +1,5 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { shrink } from '../marketing/tools.ts'
+import { shrink } from '../marketing/public.ts'
 import type { MarketingService } from './service.ts'
 import type { GrowthLeadType } from './types.ts'
 
@@ -421,11 +421,11 @@ export function marketingTools (service: MarketingService): ReturnType<typeof de
             identityType: list(args, 'identityType'),
             associationType: list(args, 'associationType'),
             categoryKey: list(args, 'categoryKey'),
-            minFollowers: text(args, 'minFollowers'),
-            maxFollowers: text(args, 'maxFollowers'),
-            minScore: text(args, 'minScore'),
-            minMembers: text(args, 'minMembers'),
-            maxMembers: text(args, 'maxMembers'),
+            minFollowers: num(args, 'minFollowers'),
+            maxFollowers: num(args, 'maxFollowers'),
+            minScore: num(args, 'minScore'),
+            minMembers: num(args, 'minMembers'),
+            maxMembers: num(args, 'maxMembers'),
             sort: text(args, 'sort'),
             page: num(args, 'page') || 1,
             pageSize: num(args, 'pageSize') || 9,

@@ -1,0 +1,626 @@
+/**
+ * 思维导图服务：本机 JSON 存储、增量操作、XMind 互操作与导出。
+ * 界面路由与 Agent 工具只经由这里。
+ */
+import { randomUUID } from 'node:crypto'
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { basename, extname, join } from 'node:path'
+import { pluginRoot } from '../../settings.ts'
+import { toMarkdown } from './markdown.ts'
+import { applyOutline, serializeOutline } from './outline.ts'
+import { pdfFromJpeg } from './pdf.ts'
+import { rasterizeSvg } from './raster.ts'
+import { renderSvg, renderThumbnailSvg } from './svg.ts'
+import { themeOf } from './theme.ts'
+import {
+  MindMapError,
+  MINDMAP_LIMITS,
+  type MindMapDoc,
+  type MindMapExportFormat,
+  type MindMapExportOptions,
+  type MindMapExportResult,
+  type MindMapNode,
+  type MindMapOp,
+  type MindMapSheet,
+  type MindMapSummaryItem,
+  type MindMapStructure,
+  type MindMapTheme,
+} from './types.ts'
+import {
+  cloneDoc,
+  findNodeInSheet,
+  findSheet,
+  newDoc,
+  newSheet,
+  normalizeDoc,
+  walkSheetNodes,
+} from './validate.ts'
+import { exportXmind, importXmind } from './xmind/adapter.ts'
+
+const DOC_ID = /^[a-zA-Z0-9_-]{1,80}$/u
+const ASSET_NAME = /^[a-zA-Z0-9._-]{1,120}$/u
+const MIME: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+}
+
+interface IndexFile {
+  version: 1
+  docs: MindMapSummaryItem[]
+}
+
+interface Located {
+  sheet: MindMapSheet
+  node: MindMapNode
+  parent: MindMapNode | null
+  list: MindMapNode[]
+  index: number
+}
+
+function ensureId(value: unknown): string {
+  const id = typeof value === 'string' && DOC_ID.test(value) ? value : randomUUID()
+  return id
+}
+
+function safeAsset(name: string): string {
+  const base = basename(name)
+  if (!ASSET_NAME.test(base)) throw new MindMapError('invalid_asset', `非法资源名：${name}`, 'asset')
+  return base
+}
+
+function locate(sheet: MindMapSheet, id: string): Located | null {
+  let found: Located | null = null
+  const walk = (node: MindMapNode, parent: MindMapNode | null, list: MindMapNode[]): void => {
+    if (found) return
+    if (node.id === id) {
+      found = { sheet, node, parent, list, index: list.indexOf(node) }
+      return
+    }
+    for (const group of [node.children, node.detached, node.callouts]) {
+      for (const child of group ?? []) walk(child, node, group as MindMapNode[])
+    }
+  }
+  walk(sheet.root, null, [sheet.root])
+  return found
+}
+
+function countNodes(doc: MindMapDoc): number {
+  let count = 0
+  for (const sheet of doc.sheets) walkSheetNodes(sheet, () => { count += 1 })
+  return count
+}
+
+function nodeIds(sheet: MindMapSheet): Set<string> {
+  const ids = new Set<string>()
+  walkSheetNodes(sheet, node => ids.add(node.id))
+  return ids
+}
+
+function isDescendant(sheet: MindMapSheet, ancestorId: string, id: string): boolean {
+  const ancestor = findNodeInSheet(sheet, ancestorId)
+  if (!ancestor) return false
+  let found = false
+  const walk = (node: MindMapNode): void => {
+    if (found) return
+    if (node.id === id) {
+      found = true
+      return
+    }
+    for (const child of node.children ?? []) walk(child)
+  }
+  for (const child of ancestor.children ?? []) walk(child)
+  return found
+}
+
+function safeFileName(value: string): string {
+  return (value || 'mindmap').replace(/[\\/:*?"<>|]/g, '_').slice(0, 120)
+}
+
+function dataUrl(name: string, bytes: Uint8Array): string {
+  const mime = MIME[extname(name).toLowerCase()] ?? 'application/octet-stream'
+  return `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`
+}
+
+export interface MindMapServiceOptions {
+  root?: string
+  creatorVersion?: string
+}
+
+export class MindMapService {
+  private readonly root: string
+  private readonly creatorVersion: string
+  private index: MindMapSummaryItem[] = []
+  private queue: Promise<unknown> = Promise.resolve()
+
+  constructor(options: MindMapServiceOptions = {}) {
+    this.root = options.root ?? join(pluginRoot(), 'mindmaps')
+    this.creatorVersion = options.creatorVersion ?? '0.4.4'
+  }
+
+  async init(): Promise<void> {
+    await mkdir(this.root, { recursive: true })
+    await this.refreshIndex()
+  }
+
+  private docFile(id: string): string {
+    return join(this.root, `${ensureId(id)}.json`)
+  }
+
+  private assetDir(id: string): string {
+    return join(this.root, 'assets', ensureId(id))
+  }
+
+  private exportsDir(): string {
+    return join(this.root, 'exports')
+  }
+
+  private async refreshIndex(): Promise<void> {
+    const docs: MindMapSummaryItem[] = []
+    let names: string[] = []
+    try {
+      names = await readdir(this.root)
+    } catch {
+      names = []
+    }
+    for (const name of names) {
+      if (!name.endsWith('.json') || name === 'index.json') continue
+      const id = name.slice(0, -'.json'.length)
+      if (!DOC_ID.test(id)) continue
+      try {
+        const raw = await readFile(this.docFile(id), 'utf8')
+        const doc = normalizeDoc(JSON.parse(raw) as unknown, { id })
+        docs.push({
+          id,
+          title: doc.title,
+          sheetCount: doc.sheets.length,
+          nodeCount: countNodes(doc),
+          updatedAt: doc.updatedAt,
+          hasThumbnail: await this.hasThumb(id),
+        })
+      } catch {
+        continue
+      }
+    }
+    docs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    this.index = docs
+    await this.persistIndex()
+  }
+
+  private async persistIndex(): Promise<void> {
+    const payload: IndexFile = { version: 1, docs: this.index }
+    await this.atomicWrite(join(this.root, 'index.json'), Buffer.from(JSON.stringify(payload), 'utf8'))
+  }
+
+  private async atomicWrite(file: string, bytes: Uint8Array): Promise<void> {
+    const temp = `${file}.${process.pid}.${Date.now()}.tmp`
+    await writeFile(temp, bytes)
+    await rename(temp, file)
+  }
+
+  private async hasThumb(id: string): Promise<boolean> {
+    try {
+      await stat(join(this.assetDir(id), 'thumbnail.svg'))
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  list(): MindMapSummaryItem[] {
+    return this.index.map(item => ({ ...item }))
+  }
+
+  async get(id: string): Promise<MindMapDoc> {
+    const file = this.docFile(id)
+    let raw: string
+    try {
+      raw = await readFile(file, 'utf8')
+    } catch {
+      throw new MindMapError('not_found', '思维导图不存在', 'id')
+    }
+    if (Buffer.byteLength(raw) > MINDMAP_LIMITS.docBytes) throw new MindMapError('doc_too_large', '思维导图超过 8MB', 'id')
+    return normalizeDoc(JSON.parse(raw) as unknown, { id: ensureId(id) })
+  }
+
+  create(input: { title: string; structure?: MindMapStructure; theme?: MindMapTheme; outline?: string }): Promise<MindMapDoc> {
+    return this.enqueue(async () => {
+      const doc = newDoc(input.title, input.structure ?? 'logic-right', input.theme ?? 'dawn')
+      if (input.outline?.trim()) {
+        const merged = applyOutline(doc, input.outline, doc.sheets[0]?.id)
+        merged.id = doc.id
+        await this.writeDoc(merged)
+        return merged
+      }
+      await this.writeDoc(doc)
+      return doc
+    })
+  }
+
+  update(id: string, patch: { title?: string; expectedRevision?: number }): Promise<MindMapDoc> {
+    return this.mutate(id, patch.expectedRevision, doc => {
+      if (patch.title !== undefined) doc.title = patch.title.slice(0, 200).trim() || doc.title
+      return doc
+    })
+  }
+
+  saveOutline(id: string, outline: string, expectedRevision?: number, sheetId?: string): Promise<MindMapDoc> {
+    return this.mutate(id, expectedRevision, (doc, currentSheet) => applyOutline(doc, outline, currentSheet), sheetId)
+  }
+
+  replace(id: string, next: unknown, expectedRevision?: number): Promise<MindMapDoc> {
+    return this.mutate(id, expectedRevision, (_doc, _sheetId, current) => {
+      const normalized = normalizeDoc(next, { id: current.id })
+      normalized.id = current.id
+      normalized.createdAt = current.createdAt
+      return normalized
+    })
+  }
+
+  apply(id: string, ops: MindMapOp[], expectedRevision?: number, sheetId?: string): Promise<MindMapDoc> {
+    return this.mutate(id, expectedRevision, (doc, currentSheet) => {
+      let sheet = findSheet(doc, currentSheet)
+      ops.forEach((op, index) => {
+        if (op.op === 'addSheet') {
+          const next = newSheet(op.title || `Sheet ${doc.sheets.length + 1}`, op.structure ?? 'logic-right', op.theme ?? 'dawn')
+          doc.sheets.push(next)
+          sheet = next
+          return
+        }
+        if (op.op === 'removeSheet') {
+          if (doc.sheets.length <= 1) throw new MindMapError('cannot_remove_last_sheet', '至少保留一个工作表', `ops[${index}]`)
+          doc.sheets = doc.sheets.filter(item => item.id !== op.sheetId)
+          sheet = doc.sheets[0] as MindMapSheet
+          return
+        }
+        if (op.op === 'renameSheet') {
+          const target = doc.sheets.find(item => item.id === op.sheetId)
+          if (!target) throw new MindMapError('not_found', '工作表不存在', `ops[${index}]`)
+          target.title = op.title.slice(0, 200).trim() || target.title
+          return
+        }
+        this.applyOp(doc, sheet, op, `ops[${index}]`)
+      })
+      return doc
+    }, sheetId)
+  }
+
+  private applyOp(_doc: MindMapDoc, sheet: MindMapSheet, op: MindMapOp, path: string): void {
+    // 工作表级操作在 apply() 里已消费；这里收窄类型，防止 addSheet 等落到节点分支。
+    if (op.op === 'addSheet' || op.op === 'removeSheet' || op.op === 'renameSheet') return
+    if (op.op === 'setStructure') {
+      sheet.structure = op.structure
+      return
+    }
+    if (op.op === 'setTheme') {
+      sheet.theme = op.theme
+      return
+    }
+    if (op.op === 'addRelationship') {
+      const ids = nodeIds(sheet)
+      if (!ids.has(op.from) || !ids.has(op.to)) throw new MindMapError('dangling_relationship', '关系线端点不存在', path)
+      sheet.relationships = [...(sheet.relationships ?? []), {
+        id: randomUUID(),
+        from: op.from,
+        to: op.to,
+        ...(op.label ? { label: op.label.slice(0, 200) } : {}),
+      }]
+      return
+    }
+    if (op.op === 'removeRelationship') {
+      sheet.relationships = (sheet.relationships ?? []).filter(relation => relation.id !== op.id)
+      if (!sheet.relationships.length) delete sheet.relationships
+      return
+    }
+    if (op.op === 'add') {
+      const parent = locate(sheet, op.parentId)
+      if (!parent) throw new MindMapError('not_found', `父节点不存在：${op.parentId}`, path)
+      const children = parent.node.children ?? (parent.node.children = [])
+      const node: MindMapNode = {
+        id: op.node.id && !nodeIds(sheet).has(op.node.id) ? op.node.id : randomUUID(),
+        text: op.node.text.slice(0, MINDMAP_LIMITS.text),
+        ...(op.node.note ? { note: op.node.note.slice(0, MINDMAP_LIMITS.note) } : {}),
+        ...(op.node.href ? { href: op.node.href } : {}),
+        ...(op.node.labels?.length ? { labels: op.node.labels.slice(0, MINDMAP_LIMITS.labels) } : {}),
+        ...(op.node.markers?.length ? { markers: op.node.markers.slice(0, MINDMAP_LIMITS.markers) } : {}),
+      }
+      const index = op.index === undefined ? children.length : Math.max(0, Math.min(children.length, op.index))
+      children.splice(index, 0, node)
+      return
+    }
+    const target = locate(sheet, op.id)
+    if (!target) throw new MindMapError('not_found', `节点不存在：${op.id}`, path)
+    if (op.op === 'addBoundary') {
+      target.node.boundaries = [...(target.node.boundaries ?? []), {
+        id: randomUUID(),
+        range: op.range ?? 'master',
+        ...(op.text ? { text: op.text.slice(0, 500) } : {}),
+      }]
+      return
+    }
+    if (op.op === 'addSummary') {
+      const count = target.node.children?.length ?? 0
+      if (!count) throw new MindMapError('no_children', '摘要需要节点至少有一个子节点', path)
+      target.node.summaries = [...(target.node.summaries ?? []), {
+        id: randomUUID(),
+        range: op.range ?? [0, count],
+        text: op.text.slice(0, MINDMAP_LIMITS.text),
+      }]
+      return
+    }
+    if (op.op === 'update') {
+      const patch = op.patch
+      if (patch.text !== undefined) target.node.text = patch.text.slice(0, MINDMAP_LIMITS.text)
+      if (patch.note !== undefined) {
+        if (patch.note) target.node.note = patch.note.slice(0, MINDMAP_LIMITS.note)
+        else delete target.node.note
+      }
+      if (patch.href !== undefined) {
+        if (patch.href) target.node.href = patch.href.slice(0, 2000)
+        else delete target.node.href
+      }
+      if (patch.labels !== undefined) {
+        const labels = patch.labels.filter(Boolean).slice(0, MINDMAP_LIMITS.labels)
+        if (labels.length) target.node.labels = labels
+        else delete target.node.labels
+      }
+      if (patch.markers !== undefined) {
+        const markers = patch.markers.filter(Boolean).slice(0, MINDMAP_LIMITS.markers)
+        if (markers.length) target.node.markers = markers
+        else delete target.node.markers
+      }
+      if (patch.collapsed !== undefined) {
+        if (patch.collapsed) target.node.collapsed = true
+        else delete target.node.collapsed
+      }
+      if (patch.width !== undefined) {
+        if (patch.width > 0) target.node.width = Math.min(MINDMAP_LIMITS.width, Math.max(60, patch.width))
+        else delete target.node.width
+      }
+      return
+    }
+    if (target.node.id === sheet.root.id) throw new MindMapError('cannot_modify_root', '根节点不能移动或删除', path)
+    if (op.op === 'remove') {
+      if (target.node.children?.length) {
+        throw new MindMapError('has_children', '该节点仍有子节点；请先移动或删除子节点', path)
+      }
+      target.list.splice(target.index, 1)
+      if (sheet.relationships) {
+        const next = sheet.relationships.filter(relation => relation.from !== target.node.id && relation.to !== target.node.id)
+        if (next.length) sheet.relationships = next
+        else delete sheet.relationships
+      }
+      return
+    }
+    if (op.op === 'move') {
+      if (isDescendant(sheet, target.node.id, op.parentId)) {
+        throw new MindMapError('invalid_move', '不能把节点移动到自己的子树里', path)
+      }
+      const parent = locate(sheet, op.parentId)
+      if (!parent) throw new MindMapError('not_found', `父节点不存在：${op.parentId}`, path)
+      target.list.splice(target.index, 1)
+      const children = parent.node.children ?? (parent.node.children = [])
+      const index = op.index === undefined ? children.length : Math.max(0, Math.min(children.length, op.index))
+      children.splice(index, 0, target.node)
+      return
+    }
+  }
+
+  private enqueue<T>(work: () => Promise<T>): Promise<T> {
+    const task = this.queue.then(work)
+    this.queue = task.then(() => undefined, () => undefined)
+    return task
+  }
+
+  private async mutate(
+    id: string,
+    expectedRevision: number | undefined,
+    work: (doc: MindMapDoc, sheetId: string, current: MindMapDoc) => MindMapDoc,
+    sheetId?: string,
+  ): Promise<MindMapDoc> {
+    return this.enqueue(async () => {
+      const current = await this.get(id)
+      if (expectedRevision !== undefined && current.revision !== expectedRevision) {
+        throw new MindMapError('revision_conflict', `文档已更新（当前版本 ${current.revision}），请刷新后重试`, 'revision')
+      }
+      const next = work(cloneDoc(current), sheetId ?? current.sheets[0]?.id ?? '', current)
+      next.id = current.id
+      next.revision = current.revision + 1
+      next.updatedAt = new Date().toISOString()
+      await this.writeDoc(next)
+      return next
+    })
+  }
+
+  private async writeDoc(doc: MindMapDoc): Promise<void> {
+    const normalized = normalizeDoc(doc, { id: doc.id })
+    normalized.revision = doc.revision
+    normalized.updatedAt = doc.updatedAt
+    normalized.createdAt = doc.createdAt
+    const bytes = Buffer.from(JSON.stringify(normalized), 'utf8')
+    if (bytes.byteLength > MINDMAP_LIMITS.docBytes) throw new MindMapError('doc_too_large', '思维导图超过 8MB', 'doc')
+    await mkdir(this.assetDir(normalized.id), { recursive: true })
+    await this.atomicWrite(this.docFile(normalized.id), bytes)
+    const first = normalized.sheets[0]
+    if (first) {
+      try {
+        const thumbnail = renderThumbnailSvg(first)
+        await writeFile(join(this.assetDir(normalized.id), 'thumbnail.svg'), Buffer.from(thumbnail, 'utf8'))
+      } catch {
+        // 缩略图失败不影响文档保存。
+      }
+    }
+    this.index = [
+      {
+        id: normalized.id,
+        title: normalized.title,
+        sheetCount: normalized.sheets.length,
+        nodeCount: countNodes(normalized),
+        updatedAt: normalized.updatedAt,
+        hasThumbnail: await this.hasThumb(normalized.id),
+      },
+      ...this.index.filter(item => item.id !== normalized.id),
+    ]
+    await this.persistIndex()
+  }
+
+  async remove(id: string): Promise<void> {
+    await this.enqueue(async () => {
+      await rm(this.docFile(id), { force: true })
+      await rm(this.assetDir(id), { recursive: true, force: true })
+      this.index = this.index.filter(item => item.id !== id)
+      await this.persistIndex()
+    })
+  }
+
+  async importXmindBytes(bytes: Uint8Array, title?: string): Promise<MindMapDoc> {
+    if (bytes.byteLength > MINDMAP_LIMITS.importBytes) throw new MindMapError('import_too_large', '导入文件超过 50MB', 'file')
+    const imported = importXmind(bytes, title)
+    const id = randomUUID()
+    imported.doc.id = id
+    imported.doc.revision = 0
+    return this.enqueue(async () => {
+      await mkdir(this.assetDir(id), { recursive: true })
+      for (const [name, data] of imported.resources) {
+        const safe = safeAsset(name)
+        await writeFile(join(this.assetDir(id), safe), data)
+      }
+      await this.writeDoc(imported.doc)
+      return imported.doc
+    })
+  }
+
+  async importXmindFile(path: string, title?: string): Promise<MindMapDoc> {
+    const info = await stat(path).catch(() => null)
+    if (!info || !info.isFile()) throw new MindMapError('not_found', '导入文件不存在', 'path')
+    if (info.size > MINDMAP_LIMITS.importBytes) throw new MindMapError('import_too_large', '导入文件超过 50MB', 'path')
+    return this.importXmindBytes(new Uint8Array(await readFile(path)), title)
+  }
+
+  async assetFile(id: string, name: string): Promise<{ path: string; type: string }> {
+    const safe = safeAsset(name)
+    const path = join(this.assetDir(id), safe)
+    const info = await stat(path).catch(() => null)
+    if (!info || !info.isFile()) throw new MindMapError('not_found', '资源不存在', 'asset')
+    return { path, type: MIME[extname(safe).toLowerCase()] ?? 'application/octet-stream' }
+  }
+
+  private async imageData(doc: MindMapDoc): Promise<(src: string) => string | null> {
+    const cache = new Map<string, string>()
+    for (const sheet of doc.sheets) {
+      walkSheetNodes(sheet, node => {
+        const src = node.image?.src
+        if (!src?.startsWith('awb-asset:')) return
+        cache.set(src, '')
+      })
+    }
+    for (const src of cache.keys()) {
+      const name = safeAsset(src.slice('awb-asset:'.length))
+      try {
+        const bytes = await readFile(join(this.assetDir(doc.id), name))
+        cache.set(src, dataUrl(name, bytes))
+      } catch {
+        cache.set(src, '')
+      }
+    }
+    return src => {
+      const value = cache.get(src)
+      return value ? value : null
+    }
+  }
+
+  async export(id: string, format: MindMapExportFormat, options: MindMapExportOptions = {}): Promise<MindMapExportResult> {
+    const doc = await this.get(id)
+    const sheet = findSheet(doc, options.sheetId)
+    const safe = safeFileName(doc.title)
+    if (format === 'json') return { filename: `${safe}.json`, type: 'application/json; charset=utf-8', body: JSON.stringify(normalizeDoc(doc, { id: doc.id }), null, 2) }
+    if (format === 'outline') return { filename: `${safe}.outline.md`, type: 'text/markdown; charset=utf-8', body: serializeOutline(doc, sheet.id) }
+    if (format === 'md') return {
+      filename: `${safe}.md`,
+      type: 'text/markdown; charset=utf-8',
+      body: toMarkdown(doc, {
+        ...(options.sheetId ? { sheetId: options.sheetId } : {}),
+        includeNotes: options.includeNotes ?? true,
+        includeMeta: true,
+      }),
+    }
+    const resolver = await this.imageData(doc)
+    if (format === 'svg') {
+      const rendered = renderSvg(sheet, {
+        background: options.background ?? 'theme',
+        resolveImage: resolver,
+        interactive: options.interactive === true,
+      })
+      return { filename: `${safe}.svg`, type: 'image/svg+xml', body: rendered.svg }
+    }
+    if (format === 'xmind') {
+      const assets = new Map<string, Uint8Array>()
+      for (const docSheet of doc.sheets) {
+        walkSheetNodes(docSheet, node => {
+          const src = node.image?.src
+          if (src?.startsWith('awb-asset:')) {
+            const name = safeAsset(src.slice('awb-asset:'.length))
+            if (!assets.has(name)) assets.set(name, new Uint8Array())
+          }
+        })
+      }
+      for (const name of assets.keys()) {
+        try {
+          assets.set(name, new Uint8Array(await readFile(join(this.assetDir(doc.id), name))))
+        } catch {
+          assets.delete(name)
+        }
+      }
+      const body = exportXmind(doc, {
+        creatorVersion: this.creatorVersion,
+        readAsset: (name) => assets.get(safeAsset(name)) ?? null,
+      })
+      return { filename: `${safe}.xmind`, type: 'application/zip', body }
+    }
+    const scale = Math.min(4, Math.max(1, options.scale ?? (format === 'pdf' ? 3 : 2)))
+    const background = options.background ?? 'theme'
+    const svg = renderSvg(sheet, {
+      background: background === 'transparent' && format !== 'png' ? 'white' : background,
+      resolveImage: resolver,
+    })
+    if (format === 'png' || format === 'jpg') {
+      const bytes = await rasterizeSvg(svg.svg, {
+        format: format === 'png' ? 'png' : 'jpeg',
+        scale,
+        ...(background !== 'transparent' ? { background: background === 'white' ? '#ffffff' : themeOf(sheet.theme).background } : {}),
+      })
+      return {
+        filename: `${safe}.${format === 'png' ? 'png' : 'jpg'}`,
+        type: format === 'png' ? 'image/png' : 'image/jpeg',
+        body: bytes,
+      }
+    }
+    if (format === 'pdf') {
+      const jpeg = await rasterizeSvg(svg.svg, {
+        format: 'jpeg',
+        scale,
+        background: background === 'white' ? '#ffffff' : themeOf(sheet.theme).background,
+      })
+      const body = pdfFromJpeg(jpeg, svg.width * scale, svg.height * scale, {
+        title: doc.title,
+        pageSize: options.pageSize ?? 'a4',
+        orientation: options.orientation ?? 'auto',
+      })
+      return { filename: `${safe}.pdf`, type: 'application/pdf', body }
+    }
+    throw new MindMapError('unsupported_format', `不支持的导出格式：${format}`, 'format')
+  }
+
+  async writeExport(id: string, format: MindMapExportFormat, options: MindMapExportOptions = {}): Promise<{ path: string; filename: string; type: string; bytes: number }> {
+    const exported = await this.export(id, format, options)
+    await mkdir(this.exportsDir(), { recursive: true })
+    const filename = `${Date.now()}-${exported.filename}`
+    const path = join(this.exportsDir(), filename)
+    const bytes = typeof exported.body === 'string' ? Buffer.from(exported.body, 'utf8') : Buffer.from(exported.body)
+    await writeFile(path, bytes)
+    return { path, filename: exported.filename, type: exported.type, bytes: bytes.byteLength }
+  }
+}

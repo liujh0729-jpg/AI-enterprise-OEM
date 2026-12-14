@@ -41,7 +41,7 @@ export class RecallSearch {
       }
       let query = input.query
       if (this.owner.recall.options().smartRewrite && !degraded) {
-        query = await rewriteModel(input.query, this.owner.host, query, Math.min(60, deadline - (performance.now() - start)))
+        query = await rewriteModel(input.query, this.owner.host, query, Math.min(120, deadline - (performance.now() - start)))
       }
       combined.throwIfAborted()
       const rows = await this.pool.query({ query: query + '\n' + input.cwd + '\n' + recent.join('\n'), currentQuery: input.query, limited, limit }, combined, Math.min(150, deadline - (performance.now() - start)))
@@ -54,6 +54,10 @@ export class RecallSearch {
     } catch (error) {
       const failure = record(error)
       if (!signal.aborted && (text(failure.name) === 'RecallTimeout' || controller.signal.aborted)) {
+        const reason = controller.signal.aborted ? 'timeout' : strOf(failure.reason) || 'timeout'
+        if (reason === 'worker_busy' || reason === 'cancelled' || reason === 'disposed') {
+          throw Object.assign(new RecallTimeout(reason), { policy: this.lastPolicy })
+        }
         const failures = (this.failures.get(input.sessionId) || 0) + 1
         this.failures.set(input.sessionId, failures)
         if (failures >= 2) this.degraded.add(input.sessionId)

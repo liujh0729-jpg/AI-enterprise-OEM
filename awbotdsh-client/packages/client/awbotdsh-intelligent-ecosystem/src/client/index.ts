@@ -10,7 +10,6 @@ import { en, NS, zh } from './locales.ts'
 import { apply as applyKnowledgeClient } from './knowledge/client.tsx'
 import { MailboxPanel } from './mail.tsx'
 import { AssetsPanel } from './assets.tsx'
-import { AppCenterPanel } from './appcenter.tsx'
 import { WorldSettings } from './world/settings.tsx'
 import { P2PSettingsCard } from './p2p-settings.tsx'
 import { WorldShell } from './world/world-shell.tsx'
@@ -22,11 +21,71 @@ export const inject = ['slots', 'locale', 'uiSession', 'layout']
 const SLOT_ID = 'awbotdsh-intelligent-work'
 const DAILY_PANEL_ID = 'awbotdsh-intelligent-work-daily' as MainPanelId
 const MAIL_PANEL_ID = 'awbotdsh-intelligent-work-mail' as MainPanelId
-const APP_CENTER_PANEL_ID = 'awbotdsh-intelligent-ecosystem-appcenter' as MainPanelId
 const LOCALE_MESSAGE = 'awbotdsh-intelligent-work:locale'
 const THEME_MESSAGE = 'awbotdsh:theme'
 const READY_MESSAGE = 'awbotdsh-intelligent-work:ready'
 const OPEN_MAIL_MESSAGE = 'awbotdsh-intelligent-work:open-mail'
+const OPEN_OFFICE_MESSAGE = 'awbotdsh-intelligent-work:open-office'
+const OPEN_OFFICE_RESULT = 'awbotdsh-intelligent-work:open-office-result'
+const SESSION_MESSAGE = 'awbotdsh-intelligent-work:session'
+const NEED_SESSION_MESSAGE = 'awbotdsh-intelligent-work:need-session'
+
+/** 本插件按需读取的客户端服务；用 ctx.get 读取，不扩展 Context 声明。 */
+interface NativeUISession {
+  current: {
+    getSnapshot(): { props?: { sessionId?: string }; key?: string } | undefined
+  } | undefined
+}
+
+interface NativeSidebarRight {
+  openResource(address: string): void
+}
+
+/** 当前活动 Agent 会话 id；没有活动会话时返回空串。 */
+function currentSessionId(ctx: Context): string {
+  const uiSession = ctx.get('uiSession') as NativeUISession | undefined
+  const session = uiSession?.current
+  const snapshot = session ? session.getSnapshot() : undefined
+  return snapshot?.props?.sessionId || snapshot?.key || ''
+}
+
+/** 会话文件地址：与文档预览 / 资源模型共用同一套 `dsh-resource://file/session` 记法。 */
+function sessionFileAddress(sessionId: string, path: string): string {
+  const encoded = path.split('/').filter(segment => segment.length > 0)
+    .map(segment => encodeURIComponent(segment).replace(/%3A/gi, ':')).join('/')
+  return `dsh-resource://file/session/${encodeURIComponent(sessionId)}/${encoded}`
+}
+
+/**
+ * 把日常工作的文档导出到当前会话工作区的 ai-docs，再交给侧栏原生预览打开。
+ * @param ctx - 客户端上下文，提供当前会话与侧栏导航。
+ * @param frame - 发出请求的面板 iframe，用于回传成功或失败。
+ * @param payload - `what`（word / ppt / excel）与项目 id。
+ */
+async function openNativeOffice(ctx: Context, frame: HTMLIFrameElement, payload: { what?: unknown; id?: unknown }): Promise<void> {
+  const reply = (ok: boolean): void => {
+    frame.contentWindow?.postMessage({ type: OPEN_OFFICE_RESULT, ok }, window.location.origin)
+  }
+  const sidebarRight = ctx.get('sidebarRight') as NativeSidebarRight | undefined
+  try {
+    const sessionId = currentSessionId(ctx)
+    if (!sessionId) throw new Error('没有活动会话')
+    if (!sidebarRight) throw new Error('侧栏预览不可用')
+    const what = payload.what === 'word' ? 'word' : payload.what === 'excel' ? 'excel' : 'ppt'
+    const response = await fetch('/api/intelligent-work/daily/export-to-workspace', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionId, what, id: payload.id }),
+    })
+    const result = await response.json() as { path?: string; error?: string }
+    if (!response.ok || typeof result.path !== 'string') throw new Error(result.error || '导出到工作区失败')
+    sidebarRight.openResource(sessionFileAddress(sessionId, result.path))
+    reply(true)
+  } catch (error) {
+    reply(false)
+    ctx.logger.warn(error)
+  }
+}
 
 /** 内嵌面板的 postMessage 协议：营销面板沿用它自己的消息名，主题消息宿主统一广播。 */
 interface FrameProtocol {
@@ -61,22 +120,36 @@ function connectFrame(ctx: Context, frame: HTMLIFrameElement, protocol: FramePro
     ? null
     : new MutationObserver(sendTheme)
   themeObserver?.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme'] })
+  // 面板里的编程工作台只读展示当前会话工作区，需要活动会话 id。
+  const sendSession = (): void => {
+    frame.contentWindow?.postMessage({
+      type: SESSION_MESSAGE,
+      sessionId: currentSessionId(ctx),
+    }, window.location.origin)
+  }
   const receive = (event: MessageEvent<unknown>): void => {
     if (event.source !== frame.contentWindow || event.origin !== window.location.origin) return
     if (typeof event.data !== 'object' || event.data === null) return
-    if ('type' in event.data && event.data.type === protocol.ready) { sendLocale(); sendTheme() }
+    if ('type' in event.data && event.data.type === protocol.ready) { sendLocale(); sendTheme(); sendSession() }
+    if ('type' in event.data && event.data.type === NEED_SESSION_MESSAGE) sendSession()
     // 日常工作卡片里的「AI 邮箱」跳到宿主面板；邮箱 UI 只在 React 侧实现一次。
     if ('type' in event.data && event.data.type === OPEN_MAIL_MESSAGE) ctx.layout.selectPanel(MAIL_PANEL_ID)
+    // 日常工作卡片里的「原生精修」把文档导出到会话工作区，再打开侧栏预览。
+    if ('type' in event.data && event.data.type === OPEN_OFFICE_MESSAGE) {
+      void openNativeOffice(ctx, frame, event.data as { what?: unknown; id?: unknown })
+    }
   }
   window.addEventListener('message', receive)
   frame.addEventListener('load', sendLocale)
   frame.addEventListener('load', sendTheme)
+  frame.addEventListener('load', sendSession)
   const unsubscribe = ctx.locale.subscribe(sendLocale)
   sendLocale()
   return () => {
     window.removeEventListener('message', receive)
     frame.removeEventListener('load', sendLocale)
     frame.removeEventListener('load', sendTheme)
+    frame.removeEventListener('load', sendSession)
     themeObserver?.disconnect()
     unsubscribe()
   }
@@ -234,33 +307,6 @@ export function apply(ctx: Context): void {
     label: () => t('world.settingsTitle'),
     locale: NS,
   }, (props: PropsLocale<typeof NS>) => createElement(WorldSettings, props)))
-  // 应用中心：目录（安装）+ 开发（接入网络指引），合并为一个侧栏入口。
-  ctx.slots.inject('main', () => ctx.slots.register({
-    name: 'main',
-    key: APP_CENTER_PANEL_ID,
-    locale: NS,
-  }, (props: PropsLocale<typeof NS>) => createElement(AppCenterPanel, props)))
-  ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
-    name: 'sidebar.panellist',
-    id: APP_CENTER_PANEL_ID,
-    order: 50,
-    label: () => t('appcenter.panel'),
-    locale: NS,
-  }, ({ size }: { size?: number }) => createElement('svg', {
-    width: size ?? 18,
-    height: size ?? 18,
-    viewBox: '0 0 24 24',
-    fill: 'none',
-    stroke: 'currentColor',
-    strokeWidth: 1.7,
-    strokeLinecap: 'round',
-    strokeLinejoin: 'round',
-    'aria-hidden': true,
-  },
-  createElement('rect', { x: 3, y: 3, width: 7, height: 7, rx: 1.5 }),
-  createElement('rect', { x: 14, y: 3, width: 7, height: 7, rx: 1.5 }),
-  createElement('rect', { x: 3, y: 14, width: 7, height: 7, rx: 1.5 }),
-  createElement('rect', { x: 14, y: 14, width: 7, height: 7, rx: 1.5 }))))
   // AI 邮箱只在「日常工作」卡片里进入：主面板保留供卡片跳转，不再单独占侧栏入口。
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main',
@@ -309,8 +355,8 @@ export function apply(ctx: Context): void {
     label: () => t('p2p.settingsTitle'),
     locale: NS,
   }, (props: PropsLocale<typeof NS>) => createElement(P2PSettingsCard, props)))
-  // 小世界：社交 / 我的世界 / 私域直播 / 供需服务收在同一个左侧导航下；
-  // 应用中心已有独立入口，不再放进这列导航。
+  // 小世界：社交 / 我的世界 / 私域直播 / 供需服务 / 应用中心收在同一个左侧导航下，
+  // 不再为应用中心单独占宿主侧栏入口。
   const WORLD_PANEL_ID = 'awbotdsh-intelligent-ecosystem-world' as MainPanelId
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main',

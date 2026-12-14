@@ -3,6 +3,7 @@
  * 文字为原生可编辑文本框；背景色与配色取自演示风格。
  * 生成的包结构：presentation、三份母版级部件（master/layouts/theme）、逐页 slide。
  */
+import { escapeXml } from '../shared/xml.ts'
 import type { PptStyle } from './ppt-styles.ts'
 import { zipStore } from './docx.ts'
 
@@ -44,9 +45,7 @@ function layoutIndex(kind: SlideKind): number {
   return kind === 'cover' ? 1 : kind === 'section' ? 2 : kind === 'two-column' ? 4 : 3
 }
 
-function escapeXml(value: string): string {
-  return value.replace(/[<>&"']/g, char => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' })[char] ?? char)
-}
+
 
 /** 去掉模型偶尔带回的 Markdown 标记，保留文字本身。 */
 export function plainText(value: string): string {

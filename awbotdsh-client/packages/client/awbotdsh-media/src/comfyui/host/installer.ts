@@ -2,11 +2,12 @@
 // download a user-chosen archive URL, extract it into a user-chosen folder, and prove the
 // result is a real ComfyUI installation by its files. It never executes anything from the
 // archive; starting the installed app stays the launcher's job.
-import { spawn, type ChildProcessByStdio } from 'node:child_process';
+import type { ChildProcessByStdio } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, open, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import type { Readable } from 'node:stream';
 import { isAbsolute, join, resolve } from 'node:path';
+import type { InstallPolicy } from './contracts.js';
+import { appendTextFile, directoryExists, ensureDir, fileExists, httpFetch, openForWrite, readDirectory, removePath, spawnProcess } from './io.js';
 
 export type InstallerPhase = 'idle' | 'downloading' | 'extracting' | 'verifying' | 'done' | 'failed' | 'cancelled';
 
@@ -21,23 +22,28 @@ export interface InstallerStatus {
   logPath?: string;
   startedAt?: number;
   finishedAt?: number;
+  /** The archive digest this install was verified against, when one was required. */
+  sha256?: string;
 }
 
-export interface InstallRequest { dir?: unknown; url?: unknown }
+export interface InstallRequest { dir?: unknown; url?: unknown; sha256?: unknown }
 
 /** Node seams the tests replace; every one matches the node builtin signature it stands in for. */
 export interface InstallerDependencies {
   platform?: string;
-  spawn?: typeof spawn;
-  fetch?: typeof globalThis.fetch;
+  spawn?: typeof spawnProcess;
+  fetch?: (url: string, init?: RequestInit) => Promise<Response>;
   now?: () => number;
   /** Called after a successful install; the host uses it to auto-detect and select the new installation. */
   onDone?: (status: InstallerStatus) => void | Promise<void>;
+  /** The optional host policy: an allow-list of download hosts and an expected archive digest. */
+  policy?: InstallPolicy | (() => InstallPolicy | undefined | Promise<InstallPolicy | undefined>);
 }
 
 type SpawnedChild = ChildProcessByStdio<null, Readable, Readable>;
 
 const ARCHIVE_LIMIT_BYTES = 20 * 1024 * 1024 * 1024;
+const SHA256 = /^[0-9a-f]{64}$/i;
 const idle: InstallerStatus = { phase: 'idle' };
 
 function httpsUrl(value: unknown): string {
@@ -45,6 +51,23 @@ function httpsUrl(value: unknown): string {
   try { url = new URL(String(value)); } catch { throw new Error('请填写有效的压缩包下载地址（http/https 直链）'); }
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('下载地址只能是 http/https 直链');
   return url.origin + url.pathname;
+}
+
+/** A configured entry may be a bare host, a host:port or a full URL; the policy compares hosts. */
+function hostOf(entry: string): string {
+  const raw = entry.trim().toLowerCase();
+  if (!raw) return '';
+  try { return new URL(raw.includes('://') ? raw : 'http://' + raw).host.toLowerCase() } catch { return raw }
+}
+
+function allowedHost(url: string, policy: InstallPolicy | undefined): void {
+  const hosts = (policy?.allowedHosts ?? []).filter((host): host is string => typeof host === 'string')
+    .map(hostOf).filter(host => host !== '');
+  if (!hosts.length) return;
+  const host = new URL(url).host.toLowerCase();
+  const bare = host.replace(/:\d+$/, '');
+  if (hosts.some(allowed => host === allowed || bare === allowed || host.endsWith('.' + allowed))) return;
+  throw new Error('该下载地址不在允许的主机列表内（installer.allowedHosts）：' + host);
 }
 
 function archiveKind(url: string): 'zip' | '7z' {
@@ -63,26 +86,22 @@ function installDir(value: unknown): string {
   return dir;
 }
 
-async function exists(path: string): Promise<boolean> {
-  return stat(path).then(() => true, () => false);
-}
-
 /** Depth-capped scan for a folder that looks like the portable bundle root (ComfyUI/main.py or python_embeded). */
 async function findComfyRoot(dir: string): Promise<string | null> {
   const candidates = [dir, join(dir, 'ComfyUI_windows_portable')];
-  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  const entries = await readDirectory(dir);
   for (const entry of entries) if (entry.isDirectory() && candidates.length < 24) candidates.push(join(dir, entry.name));
   for (const root of candidates) {
-    if (await exists(join(root, 'ComfyUI', 'main.py'))) return join(root, 'ComfyUI');
-    if (await exists(join(root, 'main.py')) && await exists(join(root, 'comfy'))) return root;
+    if (await fileExists(join(root, 'ComfyUI', 'main.py'))) return join(root, 'ComfyUI');
+    if (await fileExists(join(root, 'main.py')) && await directoryExists(join(root, 'comfy'))) return root;
   }
   return null;
 }
 
 export class ComfyInstaller {
   private readonly platform: string;
-  private readonly spawnFn: typeof spawn;
-  private readonly fetchFn: typeof globalThis.fetch;
+  private readonly spawnFn: typeof spawnProcess;
+  private readonly fetchFn: (url: string, init?: RequestInit) => Promise<Response>;
   private readonly now: () => number;
   private status: InstallerStatus = idle;
   private controller: AbortController | null = null;
@@ -91,8 +110,8 @@ export class ComfyInstaller {
 
   constructor(private readonly workDir: string, private readonly options: InstallerDependencies = {}) {
     this.platform = options.platform || process.platform;
-    this.spawnFn = options.spawn || spawn;
-    this.fetchFn = options.fetch || globalThis.fetch;
+    this.spawnFn = options.spawn || spawnProcess;
+    this.fetchFn = options.fetch || httpFetch;
     this.now = options.now || Date.now;
   }
 
@@ -119,54 +138,72 @@ export class ComfyInstaller {
     return this.getStatus();
   }
 
+  private async policy(): Promise<InstallPolicy | undefined> {
+    const source = this.options.policy;
+    return typeof source === 'function' ? await source() : source;
+  }
+
   async start(request: InstallRequest): Promise<InstallerStatus> {
     if (this.platform !== 'win32') throw new Error('一键安装目前仅支持 Windows，其他系统请按安装说明手动部署 ComfyUI');
     if (['downloading', 'extracting', 'verifying'].includes(this.status.phase)) throw new Error('已有一个安装任务正在进行，请先等待完成或取消');
     const dir = installDir(request.dir);
     const url = httpsUrl(request.url);
+    const policy = await this.policy();
+    allowedHost(url, policy);
     const kind = archiveKind(url);
+    const requested = request.sha256 ?? policy?.sha256;
+    // An empty string means "do not verify", exactly like omitting the key.
+    const expected = typeof requested === 'string' && requested.trim() === '' ? undefined : requested;
+    if (expected !== undefined && (typeof expected !== 'string' || !SHA256.test(expected))) {
+      throw new Error('sha256 必须是 64 位十六进制摘要，或留空不校验');
+    }
     const runId = createHash('sha256').update(url + this.now()).digest('hex').slice(0, 12);
     // The multi-gigabyte archive lands next to its destination, not in $DSH_HOME on the system drive.
     const temp = join(dir, '.dsh-comfyui-install');
     const archive = join(temp, `comfyui-${runId}.${kind}`);
     const logPath = join(this.workDir, 'install.log');
-    await mkdir(temp, { recursive: true }).catch(() => { throw new Error('无法创建安装目录，请检查路径与磁盘权限'); });
+    await ensureDir(temp).catch(() => { throw new Error('无法创建安装目录，请检查路径与磁盘权限'); });
     const controller = new AbortController();
     this.controller = controller;
     const startedAt = this.now();
     this.status = { phase: 'downloading', dir, url, received: 0, total: null, startedAt, logPath };
     // The heavy lifting runs detached from this call: the panel polls status(), and an MCP
     // tool reply must not sit on a multi-gigabyte download.
-    void this.run(dir, url, kind, temp, archive, logPath, controller, startedAt).finally(() => {
+    void this.run(dir, url, kind, temp, archive, logPath, controller, startedAt, typeof expected === 'string' ? expected.toLowerCase() : null).finally(() => {
       this.controller = null;
       for (const waiter of this.settleWaiters.splice(0)) waiter();
     });
     return this.getStatus();
   }
 
-  private async run(dir: string, url: string, kind: 'zip' | '7z', temp: string, archive: string, logPath: string, controller: AbortController, startedAt: number): Promise<void> {
+  private async run(dir: string, url: string, kind: 'zip' | '7z', temp: string, archive: string, logPath: string, controller: AbortController, startedAt: number, expected: string | null): Promise<void> {
     try {
-      await this.download(url, archive, controller);
+      const digest = await this.download(url, archive, controller);
       if (controller.signal.aborted) throw new Error('已取消安装');
-      this.status = { ...this.status, phase: 'extracting' };
+      // Verified before anything is extracted: an archive that does not match the policy is not
+      // unpacked at all, let alone run.
+      if (expected !== null && digest.toLowerCase() !== expected) {
+        throw new Error('安装包校验失败：下载内容的 sha256 与配置不一致（' + digest + '），已停止，未解压任何内容');
+      }
+      this.status = { ...this.status, phase: 'extracting', ...(expected !== null ? { sha256: digest } : {}) };
       await this.extract(kind, archive, dir, logPath, controller);
       this.status = { ...this.status, phase: 'verifying' };
       const comfyRoot = await findComfyRoot(dir);
       if (!comfyRoot) throw new Error('解压完成，但目录里没有 ComfyUI（main.py 或 ComfyUI 子目录）。请确认下载的是 ComfyUI_windows_portable 完整包');
-      this.status = { phase: 'done', dir, url, comfyRoot, startedAt, finishedAt: this.now(), logPath };
-      await writeFile(logPath, `[${new Date().toISOString()}] done ${comfyRoot}\n`, { flag: 'a' }).catch(() => undefined);
-      await rm(temp, { recursive: true, force: true }).catch(() => undefined);
+      this.status = { phase: 'done', dir, url, comfyRoot, startedAt, finishedAt: this.now(), logPath, ...(expected !== null ? { sha256: digest } : {}) };
+      await appendTextFile(logPath, `[${new Date().toISOString()}] done ${comfyRoot}\n`).catch(() => undefined);
+      await removePath(temp, { recursive: true }).catch(() => undefined);
       try { await this.options.onDone?.(this.getStatus()); } catch { /* A failed auto-select must not rewrite a finished install. */ }
     } catch (error) {
       const message = controller.signal.aborted ? '安装已取消。下载或解压中断，安装目录里可能留有部分文件，可手动清理后重试。'
         : error instanceof Error ? error.message : String(error);
       this.status = { ...this.status, phase: controller.signal.aborted ? 'cancelled' : 'failed', error: message, finishedAt: this.now() };
-      await rm(archive, { force: true }).catch(() => undefined);
-      await writeFile(logPath, `[${new Date().toISOString()}] ${this.status.phase} ${message}\n`, { flag: 'a' }).catch(() => undefined);
+      await removePath(archive).catch(() => undefined);
+      await appendTextFile(logPath, `[${new Date().toISOString()}] ${this.status.phase} ${message}\n`).catch(() => undefined);
     }
   }
 
-  private async download(url: string, archive: string, controller: AbortController): Promise<void> {
+  private async download(url: string, archive: string, controller: AbortController): Promise<string> {
     const response = await this.fetchFn(url, { signal: controller.signal }).catch((error: unknown) => {
       throw new Error('下载失败：' + (error instanceof Error ? error.message : String(error)));
     });
@@ -175,7 +212,8 @@ export class ComfyInstaller {
     const totalHeader = Number(response.headers.get('content-length'));
     const total = Number.isSafeInteger(totalHeader) && totalHeader > 0 ? totalHeader : null;
     this.status = { ...this.status, total };
-    const handle = await open(archive, 'w');
+    const handle = await openForWrite(archive);
+    const hash = createHash('sha256');
     const reader = response.body.getReader();
     let received = 0;
     try {
@@ -185,13 +223,15 @@ export class ComfyInstaller {
         if (done) break;
         received += value.byteLength;
         if (received > ARCHIVE_LIMIT_BYTES) throw new Error('安装包超过 20 GB，已停止下载');
+        hash.update(value);
         await handle.write(value, 0, value.byteLength, received - value.byteLength);
         this.status = { ...this.status, received };
       }
     } finally {
       await handle.close().catch(() => undefined);
-      if (this.status.phase !== 'downloading') { await rm(archive, { force: true }).catch(() => undefined); throw new Error('已取消安装'); }
+      if (this.status.phase !== 'downloading') { await removePath(archive).catch(() => undefined); throw new Error('已取消安装'); }
     }
+    return hash.digest('hex');
   }
 
   private async extract(kind: 'zip' | '7z', archive: string, dir: string, logPath: string, controller: AbortController): Promise<void> {
@@ -201,9 +241,9 @@ export class ComfyInstaller {
     const args = kind === 'zip'
       ? ['-NoProfile', '-NonInteractive', '-Command', `Expand-Archive -LiteralPath ${JSON.stringify(archive)} -DestinationPath ${JSON.stringify(dir)} -Force`]
       : ['x', `-o${dir}`, '-y', archive];
-    await writeFile(logPath, `[${new Date().toISOString()}] extract ${kind} ${archive} -> ${dir}\n`, { flag: 'a' }).catch(() => undefined);
+    await appendTextFile(logPath, `[${new Date().toISOString()}] extract ${kind} ${archive} -> ${dir}\n`).catch(() => undefined);
     await new Promise<void>((resolvePromise, rejectPromise) => {
-      const child = this.spawnFn(command, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = this.spawnFn(command, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }) as unknown as SpawnedChild;
       this.child = child;
       let stderr = '';
       child.stderr?.on('data', chunk => { stderr = (stderr + String(chunk)).slice(-4000); });
@@ -224,7 +264,7 @@ export class ComfyInstaller {
       .filter((value): value is string => !!value);
     for (const root of roots) {
       const path = join(root, '7-Zip', '7z.exe');
-      if (await exists(path)) return path;
+      if (await fileExists(path)) return path;
     }
     return '7z.exe';
   }

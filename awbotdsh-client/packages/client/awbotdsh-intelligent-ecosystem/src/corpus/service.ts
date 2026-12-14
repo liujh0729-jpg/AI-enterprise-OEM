@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 import { pluginRoot } from '../settings.ts'
 import type { InsightStore } from '../store.ts'
 import type { InsightContent, InsightDatabase, InsightProduct, InsightRun, InsightSource } from '../types.ts'
-import type { BigDataService } from '../bigdata/service.ts'
+import type { BigDataService } from '../bigdata/public.ts'
 import { CORPUS_BATCH_LIMIT, CORPUS_DATASETS, CORPUS_SOURCE_NAME, CORPUS_SYNC_LIMIT, corpusCanContribute, corpusCanSync, corpusDatasetOf, type CorpusScope } from './constants.ts'
 import type { CorpusActionResult, CorpusStatus, CorpusStore } from './types.ts'
 

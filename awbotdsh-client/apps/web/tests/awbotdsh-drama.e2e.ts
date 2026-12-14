@@ -7,7 +7,7 @@ import type { Browser, Page } from 'playwright'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { launchWebScaffold, watchConsole, type WebScaffold } from './scaffold.ts'
-import { openSettings, ZH_BROWSER_LOCALE } from './support.ts'
+import { ZH_BROWSER_LOCALE } from './support.ts'
 
 const DRAMA_TOOLS = [
   'drama_check', 'drama_projects', 'drama_ingest', 'drama_episodes', 'drama_script',
@@ -63,8 +63,8 @@ describe('web e2e: AWBotDSH drama integration', () => {
   })
 
   it.each([
-    { locale: 'zh', browserLocale: ZH_BROWSER_LOCALE, sidebar: '创作', settings: '设置', appSettings: '应用设置', title: '创作', panelTitle: '创作工作台', heading: '影视画布' },
-    { locale: 'en', browserLocale: 'en-US', sidebar: 'Create', settings: 'Settings', appSettings: 'App settings', title: 'Create', panelTitle: 'Create workspace', heading: 'Canvas' },
+    { locale: 'zh', browserLocale: ZH_BROWSER_LOCALE, sidebar: '创作', settings: '设置', appSettings: '应用基础设置', title: '创作', panelTitle: '创作工作台', heading: '影视画布' },
+    { locale: 'en', browserLocale: 'en-US', sidebar: 'Create', settings: 'Settings', appSettings: 'App basic settings', title: 'Create', panelTitle: 'Create workspace', heading: 'Canvas' },
   ] as const)('renders the workspace and settings frame in $locale', async ({ locale, browserLocale, sidebar, settings, appSettings, title, panelTitle, heading }) => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: browserLocale })
     await page.addInitScript(() => { localStorage.setItem('awbotdsh.welcome.seen.v1', '1') })
@@ -77,14 +77,32 @@ describe('web e2e: AWBotDSH drama integration', () => {
       await workspace.getByRole('heading', { name: heading, exact: true }).waitFor({ timeout: 30_000 })
       await expectFrameLocale(workspace, locale)
 
-      await openSettings(page, locale)
+      // api-link 把左下角账户行换成「平台账户」菜单，设置入口文案随之改变。
+      const accountTrigger = page.getByRole('button', {
+        name: locale === 'zh' ? '平台账户' : 'Platform account', exact: true, includeHidden: true,
+      })
+      await accountTrigger.waitFor({ state: 'attached', timeout: 30_000 })
+      await accountTrigger.click()
+      await page.getByRole('menuitem', { name: settings, exact: true }).click()
       const dialog = page.getByRole('dialog', { name: settings, exact: true })
       await dialog.getByRole('button', { name: appSettings, exact: true }).click()
       await dialog.getByRole('button', { name: title }).click()
       const frame = page.frameLocator(`iframe[title="${locale === 'zh' ? '创作设置' : 'Create settings'}"]`)
       await frame.getByRole('heading', { name: locale === 'zh' ? '影视生产设置' : 'Film production settings', exact: true }).waitFor({ timeout: 30_000 })
-      // 设置改成左目录 + 右内容后，资产外链需要从目录切过去。
-      await frame.locator('.settings-nav button', { hasText: locale === 'zh' ? '资产外链' : 'Asset links' }).click()
+      // 模型分类设置：9 类 tab 全部在，且不预选默认（空目录时列表为空而不是空白页）。
+      await frame.locator('.settings-nav button[data-section="models"]').click()
+      await frame.locator('.model-tabs').waitFor()
+      const modelTabs = frame.locator('.model-tabs button')
+      await expect.poll(() => modelTabs.count()).toBe(9)
+      expect((await modelTabs.allInnerTexts()).map(label => label.replace(' ✓', ''))).toEqual(
+        locale === 'zh'
+          ? ['图片', '视频', '音频', '音乐', '文本', '视觉理解', '向量（Embedding）', '超清', '其它']
+          : ['Image', 'Video', 'Audio', 'Music', 'Text', 'Vision', 'Embedding', 'Super resolution', 'Other'],
+      )
+      await frame.locator('.model-list .hint, .model-list .empty, .model-list .model-row').first().waitFor()
+      expect(await frame.locator('.model-tabs button.active').innerText()).toBe(locale === 'zh' ? '图片' : 'Image')
+      // 设置改成左目录 + 右内容后，资产（OSS）需要从目录切过去。
+      await frame.locator('.settings-nav button', { hasText: locale === 'zh' ? '资产（OSS）' : 'Assets (OSS)' }).click()
       await frame.locator('#set-asset-channel').waitFor()
       await expectFrameLocale(frame, locale)
       expect(tripwire.pageErrors).toEqual([])
@@ -125,7 +143,18 @@ describe('web e2e: AWBotDSH drama integration', () => {
       await page.locator('.cv-add [data-act="add-node"][data-node="video"]').click()
       await page.locator('[data-node="video"] .cv-node-head').click()
       await page.locator('#config-layer.is-on').waitFor({ timeout: 5_000 })
-      expect(await page.locator('#config-layer .dp-field').count()).toBe(4)
+      // 视频节点的参数就是这 6 项（顺序即面板展示顺序），不多不少。
+      const fieldKeys = await page.locator('#config-layer .dp-field').evaluateAll(fields =>
+        fields.map(field => Array.from(field.classList).filter(name => name.startsWith('dp-field-')).join(' ')),
+      )
+      expect(fieldKeys).toEqual([
+        'dp-field-prompt',
+        'dp-field-videoModel',
+        'dp-field-resolution',
+        'dp-field-superResolution',
+        'dp-field-ratio',
+        'dp-field-durationSec',
+      ])
       expect(await page.locator('#config-layer .dp-prompt-input').count()).toBe(1)
       const placement = await page.evaluate(() => {
         const node = document.querySelector('[data-node="video"]')!.getBoundingClientRect()

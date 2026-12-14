@@ -1,6 +1,7 @@
+import { escapeXml } from '../shared/xml.ts'
 /**
- * 无依赖的最小 DOCX 生成：ZIP（store 方式）+ WordprocessingML 段落。
- * 只支持标题与正文段落；Word / WPS 可直接打开。
+ * 无依赖的最小 DOCX 生成：ZIP（store 方式）+ WordprocessingML 块。
+ * 支持多级标题、正文段落、项目符号与简单表格；Word / WPS 可直接打开。
  */
 
 const CRC_TABLE = (() => {
@@ -91,24 +92,100 @@ export function zipStore(entries: ZipEntry[]): Uint8Array {
   return out
 }
 
-function escapeXml(value: string): string {
-  return value.replace(/[<>&"']/g, char => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' })[char] ?? char)
-}
-
 export interface DocxParagraph {
   text: string
-  /** 0 为正文；1-3 为标题级别。 */
+  /** 0 为正文；1-6 为标题级别。 */
   heading?: number
 }
 
+/** 文档块：段落 / 标题（heading 1-6）、项目符号项、简单表格。 */
+export type DocxBlock =
+  | { kind: 'paragraph'; text: string; heading?: number }
+  | { kind: 'bullet'; text: string; level?: number }
+  | { kind: 'table'; rows: string[][]; header?: boolean }
+
 const FONT = '<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="宋体"/>'
 
+const HEADING_SIZE: Readonly<Record<number, number>> = { 1: 36, 2: 30, 3: 26, 4: 24, 5: 22, 6: 22 }
+
 function paragraphXml(item: DocxParagraph): string {
-  const heading = item.heading ?? 0
-  const size = heading === 1 ? 36 : heading === 2 ? 30 : heading === 3 ? 26 : 24
+  const heading = Math.max(0, Math.min(6, Math.floor(item.heading ?? 0)))
+  const size = heading ? HEADING_SIZE[heading] ?? 22 : 24
   const bold = heading > 0 ? '<w:b/>' : ''
-  const style = heading > 0 ? `<w:pStyle w:val="Heading${Math.min(heading, 3)}"/>` : ''
+  const style = heading > 0 ? `<w:pStyle w:val="Heading${heading}"/>` : ''
   return `<w:p><w:pPr>${style}<w:spacing w:after="120" w:line="360" w:lineRule="auto"/></w:pPr><w:r><w:rPr>${FONT}${bold}<w:sz w:val="${size}"/><w:szCs w:val="${size}"/></w:rPr><w:t xml:space="preserve">${escapeXml(item.text)}</w:t></w:r></w:p>`
+}
+
+/** 项目符号段落：用字符项目符号与缩进，不额外引入 numbering 部件。 */
+function bulletXml(text: string, level = 0): string {
+  const indent = 360 + Math.max(0, Math.min(4, Math.floor(level))) * 360
+  return `<w:p><w:pPr><w:spacing w:after="60" w:line="360" w:lineRule="auto"/><w:ind w:left="${indent}" w:hanging="180"/></w:pPr><w:r><w:rPr>${FONT}<w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr><w:t xml:space="preserve">• ${escapeXml(text)}</w:t></w:r></w:p>`
+}
+
+function cellParagraphXml(text: string, bold: boolean): string {
+  return `<w:p><w:pPr><w:spacing w:after="0" w:line="300" w:lineRule="auto"/></w:pPr><w:r><w:rPr>${FONT}${bold ? '<w:b/>' : ''}<w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr><w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r></w:p>`
+}
+
+/** 简单表格：单线边框、按列数均分页宽，首行可加粗。 */
+function tableXml(rows: string[][], header: boolean): string {
+  const columns = Math.max(1, ...rows.map(row => row.length))
+  const colWidth = Math.floor(9360 / columns)
+  const borders = ['top', 'left', 'bottom', 'right', 'insideH', 'insideV']
+    .map(side => `<w:${side} w:val="single" w:sz="4" w:space="0" w:color="BFBFBF"/>`)
+    .join('')
+  const body = rows.map((row, rowIndex) => {
+    const cells = Array.from({ length: columns }, (_, index) => row[index] ?? '')
+    return `<w:tr>${cells.map(cell => `<w:tc><w:tcPr><w:tcW w:w="${colWidth}" w:type="dxa"/></w:tcPr>${cellParagraphXml(cell, header && rowIndex === 0)}</w:tc>`).join('')}</w:tr>`
+  }).join('')
+  const grid = Array.from({ length: columns }, () => `<w:gridCol w:w="${colWidth}"/>`).join('')
+  return `<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders>${borders}</w:tblBorders></w:tblPr><w:tblGrid>${grid}</w:tblGrid>${body}</w:tbl>`
+}
+
+function blockXml(block: DocxBlock): string {
+  if (block.kind === 'bullet') return bulletXml(block.text, block.level ?? 0)
+  // 表格后补一个空段落，避免正文以表格结尾时部分阅读器排版异常
+  if (block.kind === 'table') return tableXml(block.rows, block.header !== false) + '<w:p/>'
+  return paragraphXml({ text: block.text, ...(block.heading === undefined ? {} : { heading: block.heading }) })
+}
+
+/** 去掉行内轻量 Markdown 标记（加粗）；表格与列表按块处理。 */
+function stripInline(text: string): string {
+  return text.replace(/\*\*([^*]+)\*\*/g, '$1')
+}
+
+/** Markdown 转文档块：`#` 标题（1-6）、`-`/`*` 列表、`|` 表格、其余按正文段落。 */
+export function blocksFromMarkdown(markdown: string): DocxBlock[] {
+  const out: DocxBlock[] = []
+  let table: string[][] = []
+  const flushTable = (): void => {
+    if (!table.length) return
+    out.push({ kind: 'table', rows: table, header: true })
+    table = []
+  }
+  for (const line of markdown.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (/^\|.*\|$/.test(trimmed)) {
+      const cells = trimmed.replace(/^\|/, '').replace(/\|$/, '').split('|').map(cell => cell.trim())
+      if (cells.length && cells.every(cell => /^:?-{2,}:?$/.test(cell))) continue
+      table.push(cells)
+      continue
+    }
+    flushTable()
+    if (!trimmed) continue
+    const heading = trimmed.match(/^(#{1,6})\s+(.*)$/)
+    if (heading?.[2] !== undefined && heading[1]) {
+      out.push({ kind: 'paragraph', text: stripInline(heading[2]), heading: heading[1].length })
+      continue
+    }
+    const bullet = trimmed.match(/^[-*+]\s+(.*)$/)
+    if (bullet?.[1] !== undefined) {
+      out.push({ kind: 'bullet', text: stripInline(bullet[1]) })
+      continue
+    }
+    out.push({ kind: 'paragraph', text: stripInline(trimmed) })
+  }
+  flushTable()
+  return out
 }
 
 /** Markdown 文本转段落：`#` 标题、空行分段，其余按正文。 */
@@ -124,17 +201,27 @@ export function paragraphsFromMarkdown(markdown: string): DocxParagraph[] {
   return out
 }
 
-/** 组装完整 DOCX 字节。 */
+/** 组装完整 DOCX 字节（段落模型，保留原有行为）。 */
 export function buildDocx(paragraphs: DocxParagraph[], title = ''): Uint8Array {
+  return buildDocxFromBlocks(paragraphs.map(paragraph => ({
+    kind: 'paragraph' as const,
+    text: paragraph.text,
+    ...(paragraph.heading === undefined ? {} : { heading: paragraph.heading }),
+  })), title)
+}
+
+/** 组装完整 DOCX 字节：标题（多级）、段落、项目符号与表格。 */
+export function buildDocxFromBlocks(blocks: DocxBlock[], title = ''): Uint8Array {
   const encoder = new TextEncoder()
+  const head: DocxBlock[] = title ? [{ kind: 'paragraph', text: title, heading: 1 }] : []
   const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
-${(title ? [{ text: title, heading: 1 }, ...paragraphs] : paragraphs).map(paragraphXml).join('\n')}
+${[...head, ...blocks].map(blockXml).join('\n')}
 <w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>
 </w:body></w:document>`
   const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-${[1, 2, 3].map(level => `<w:style w:type="paragraph" w:styleId="Heading${level}"><w:name w:val="heading ${level}"/><w:pPr><w:outlineLvl w:val="${level - 1}"/></w:pPr></w:style>`).join('')}
+${[1, 2, 3, 4, 5, 6].map(level => `<w:style w:type="paragraph" w:styleId="Heading${level}"><w:name w:val="heading ${level}"/><w:pPr><w:outlineLvl w:val="${level - 1}"/></w:pPr></w:style>`).join('')}
 </w:styles>`
   const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`

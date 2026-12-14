@@ -1,7 +1,7 @@
 {
   "name": "@dsh-remote/protocol",
   "description": "DSH Remote 线协议与消息契约（ds-harness-remote fork 镜像，只用于本机类型检查与门禁）",
-  "version": "1.8.3",
+  "version": "1.8.4",
   "private": true,
   "type": "module",
   "main": "lib/index.js",

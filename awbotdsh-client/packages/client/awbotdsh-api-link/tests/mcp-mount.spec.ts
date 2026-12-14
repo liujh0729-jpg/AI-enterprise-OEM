@@ -15,7 +15,7 @@ vi.mock('@deepseek-ai/dsh-mcp-server', () => ({
   Config: {},
 }))
 
-const { mountMcp } = await import('../src/mcp/mount.ts')
+const { mountMcp } = await import('../src/integrations/mcp.ts')
 
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
   name: string

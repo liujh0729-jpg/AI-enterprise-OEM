@@ -61,7 +61,7 @@ import type {
   InsightSubscription,
   TextSelection,
 } from './types.ts'
-import { strOf } from './knowledge/narrow.ts'
+import { strOf } from './shared/narrow.ts'
 
 /** media_comments 应答里本方法读取的字段：宿主回传无类型 JSON，按读取面声明。 */
 interface CommentsReply {

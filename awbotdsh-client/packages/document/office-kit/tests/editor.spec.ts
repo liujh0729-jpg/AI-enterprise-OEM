@@ -147,6 +147,7 @@ it('opens an interactive document lazily with provider font/archive settings, ca
   expect(vi.mocked(resolveKitModule).mock.calls[1]?.[0]()).toBe(import.meta.resolve('@deepseek-ai/libreoffice-kit/editor'))
   expect(kit.openDocument).toHaveBeenCalledExactlyOnceWith({
     ...request,
+    writable: false,
     options: {
       fontDirectories, fontFallbacks, maxArchiveEntries: 64, maxUncompressedBytes: 8192,
       maxFontFiles: 16, maxFontFileBytes: 4096, maxLoadedFontBytes: 8192, maxImageResolution: 192,
@@ -157,6 +158,15 @@ it('opens an interactive document lazily with provider font/archive settings, ca
   expect(await provider.openDocument({ bytes: Uint8Array.of(4), format: 'xlsx' })).toBe(second)
   expect(resolveKitModule).toHaveBeenCalledTimes(2)
   expect(kit.createConverter).not.toHaveBeenCalled()
+})
+
+it('opens an edit-capable document only for an explicit writable request and keeps every other open read-only', async () => {
+  const provider = await mount()
+  kit.openDocument.mockResolvedValue(fakeDocument())
+  await provider.openDocument({ bytes: Uint8Array.of(1), format: 'docx', writable: true })
+  await provider.openDocument({ bytes: Uint8Array.of(1), format: 'docx', writable: false })
+  await provider.openDocument({ bytes: Uint8Array.of(1), format: 'docx' })
+  expect(kit.openDocument.mock.calls.map(([options]) => options.writable)).toEqual([true, false, false])
 })
 
 it.each([

@@ -1,9 +1,8 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
-import { readFile, writeFile, mkdir } from 'node:fs/promises'
-import { dirname } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { httpFetch, readBytes, writeNewFile } from './io.js'
 
 const videoTypes: Record<string, string> = { mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', ogv: 'video/ogg', mov: 'video/quicktime' }
 const imageTypes: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', avif: 'image/avif' }
@@ -64,7 +63,16 @@ export interface MediaDescriptor extends OutputFile {
   server?: string | undefined
   kind?: string | undefined
   promptId?: string | undefined
+  /** When the URL ticket stops working; a URL can sit in history and logs, so it must not last. */
+  expiresAt?: number | undefined
 }
+
+/**
+ * How long a media URL stays readable. The ticket still travels in the query because `<img>` /
+ * `<video>` cannot attach a header, but it is not the master token: it names one output file of one
+ * session, and it dies. Task results re-sign their URLs on every publish, so fresh URLs keep coming.
+ */
+export const MEDIA_TICKET_TTL_MS = 60 * 60 * 1000
 
 export function validateFile(file: MediaDescriptor): void {
   if (!mediaMime(file) || typeof file.filename !== 'string' || /[\\/\x00-\x1f]/.test(file.filename)
@@ -84,10 +92,11 @@ export class VideoMedia {
 
   constructor(runtime: MediaRuntime) { this.runtime = runtime }
   async start(keyFile: string): Promise<this> {
-    await mkdir(dirname(keyFile), { recursive: true })
-    try { await writeFile(keyFile, randomBytes(32), { flag: 'wx', mode: 0o600 }) }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
-    this.key = await readFile(keyFile)
+    // 0600 and exclusive: an existing key is the same installation's key, a new one is minted once.
+    await writeNewFile(keyFile, randomBytes(32)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EEXIST') throw error
+    })
+    this.key = await readBytes(keyFile)
     if (this.key.length !== 32) throw new Error('ComfyUI 视频播放密钥无效')
     return this
   }
@@ -96,7 +105,8 @@ export class VideoMedia {
     const descriptor: MediaDescriptor = { kind: videoMime(file) ? 'dsh-comfyui-web.video' : 'dsh-comfyui-web.image', promptId, nodeId: file.nodeId,
       filename: String(file.filename), subfolder: file.subfolder || '', type: file.type || 'output' }
     validateFile(descriptor)
-    const data = Buffer.from(JSON.stringify({ ...descriptor, sessionId, server: this.runtime.url })).toString('base64url')
+    const data = Buffer.from(JSON.stringify({ ...descriptor, sessionId, server: this.runtime.url,
+      expiresAt: Date.now() + MEDIA_TICKET_TTL_MS })).toString('base64url');
     return { ...descriptor, url: '/dsh-comfyui/media?ticket=' + data + '.' + this.sign(data).toString('base64url') }
   }
   verify(ticket: unknown): MediaDescriptor {
@@ -107,6 +117,7 @@ export class VideoMedia {
     const file = JSON.parse(Buffer.from(data || '', 'base64url').toString()) as MediaDescriptor
     validateFile(file)
     if (!file.sessionId || file.server !== this.runtime.url) throw new Error('视频不属于当前 ComfyUI 连接')
+    if (!(typeof file.expiresAt === 'number' && file.expiresAt > Date.now())) throw new Error('视频播放链接已过期')
     return file
   }
   async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -125,7 +136,7 @@ export class VideoMedia {
     res.on('close', closed)
     const timer = setTimeout(() => controller.abort(new Error('视频读取超时')), 20000)
     try {
-      const upstream = await fetch(this.runtime.url + '/view?' + query, { method: req.method ?? 'GET',
+      const upstream = await httpFetch(this.runtime.url + '/view?' + query, { method: req.method ?? 'GET',
         headers: range ? { Range: range } : {}, signal: controller.signal })
       clearTimeout(timer)
       if (![200, 206].includes(upstream.status)) { await upstream.body?.cancel(); res.writeHead(upstream.status); res.end(); return }

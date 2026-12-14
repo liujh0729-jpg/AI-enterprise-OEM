@@ -3,7 +3,7 @@
  *
  * 只走 `ctx.llm`：插件不自建网关、不保存模型 Key。选择提供方与模型沿用客户端已配置的默认模型，
  * 没有可用模型时抛错，让面板把账号标成错误并把原因写进处理记录。
- * @module @aipdd/dsh-awbotdsh-intelligent-work/mail-generate
+ * @module @aipdd/dsh-awbotdsh-intelligent-ecosystem/mail-generate
  */
 
 import { MAIL_LIMITS } from './mail-state.ts'

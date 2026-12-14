@@ -3222,3 +3222,73 @@ it.each([es, fr, de, ru, pt])('keeps capacity examples in translated validation 
     }
   }
 })
+
+/** 火山引擎 AI MediaKit 的设置在模型页里的档案形态：路由 id → 凭据引用，没有聊天模型。 */
+const MediaProvidersConfig = Schema.object({
+  mediaProviders: Schema.dict(Schema.object({ apiKeyEnv: Schema.string() })),
+})
+
+function mediaNamespace(value: Record<string, JsonValue> = {}): SettingsNamespaceView {
+  return {
+    ns: 'awbotdsh-api-link',
+    schema: JSON.parse(JSON.stringify(MediaProvidersConfig.toJSON())) as JsonValue,
+    value: { mediaProviders: value },
+    user: { mediaProviders: value },
+    autoGenerate: true,
+    applies: 'live',
+    secrets: [],
+    revision: 0,
+  }
+}
+
+describe('火山引擎 AI MediaKit 提供商的卡片', () => {
+  it('只呈现密钥一个字段，添加时把凭据引用写进提供商档案并存入密钥', async () => {
+    const { face, set, mutate } = scriptedFace()
+    const closed = vi.fn()
+    render(<ProviderEditor provider="volcengine-mediakit" displayName="火山引擎 AI MediaKit"
+      namespace={mediaNamespace()} settingsPath={['mediaProviders', 'volcengine-mediakit']}
+      schema={settingsSchema} operations={operationsWith(face)} t={t} readOnly={false} onClose={closed} />)
+    // 媒体提供商没有聊天模型：不出现模型目录，也不出现端点/重试策略。
+    expect(screen.queryByText(en.models)).toBeNull()
+    expect(screen.queryByLabelText(en.baseUrl)).toBeNull()
+    const key = screen.getByLabelText<HTMLInputElement>(en.keyInput)
+    expect(key.required).toBe(true)
+
+    fireEvent.change(key, { target: { value: 'volc_mediakit_key' } })
+    fireEvent.click(screen.getByRole('button', { name: en.apply }))
+    await waitFor(() => { expect(closed).toHaveBeenCalledWith(true) })
+    expect(mutate.mock.calls).toEqual([[
+      'awbotdsh-api-link',
+      [{ op: 'set', path: ['mediaProviders', 'volcengine-mediakit', 'apiKeyEnv'], value: 'VOLCENGINE_MEDIAKIT_API_KEY' }],
+      0,
+    ]])
+    expect(set).toHaveBeenCalledExactlyOnceWith('VOLCENGINE_MEDIAKIT_API_KEY', 'volc_mediakit_key')
+  })
+
+  it('首次添加没有密钥时拒绝保存并说明原因，不写设置也不存凭据', () => {
+    const { face, set, mutate } = scriptedFace()
+    const closed = vi.fn()
+    render(<ProviderEditor provider="volcengine-mediakit" displayName="火山引擎 AI MediaKit"
+      namespace={mediaNamespace()} settingsPath={['mediaProviders', 'volcengine-mediakit']}
+      schema={settingsSchema} operations={operationsWith(face)} t={t} readOnly={false} onClose={closed} />)
+    fireEvent.click(screen.getByRole('button', { name: en.apply }))
+    expect(screen.getByText(en.keyRequired)).toBeTruthy()
+    expect(mutate).not.toHaveBeenCalled()
+    expect(set).not.toHaveBeenCalled()
+    expect(closed).not.toHaveBeenCalled()
+  })
+
+  it('已添加的提供商以引用名展示，编辑时不必重新输入密钥', async () => {
+    const { face, set, mutate } = scriptedFace()
+    const closed = vi.fn()
+    render(<ProviderEditor provider="volcengine-mediakit" displayName="火山引擎 AI MediaKit"
+      namespace={mediaNamespace({ 'volcengine-mediakit': { apiKeyEnv: 'VOLCENGINE_MEDIAKIT_API_KEY' } })}
+      settingsPath={['mediaProviders', 'volcengine-mediakit']}
+      schema={settingsSchema} operations={operationsWith(face)} t={t} readOnly={false} onClose={closed} />)
+    expect(authHelpText()).toContain('VOLCENGINE_MEDIAKIT_API_KEY')
+    fireEvent.click(screen.getByRole('button', { name: en.apply }))
+    await waitFor(() => { expect(closed).toHaveBeenCalledWith(true) })
+    expect(mutate).not.toHaveBeenCalled()
+    expect(set).not.toHaveBeenCalled()
+  })
+})

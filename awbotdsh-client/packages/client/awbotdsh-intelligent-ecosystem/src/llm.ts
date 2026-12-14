@@ -52,9 +52,9 @@ export interface LlmRunnerOptions {
   labelProviderSource?: boolean
 }
 
-/** 平台同步的供应商 id：awbotdsh-platform（授权默认模型）与 awbotdsh-platform-<渠道>。 */
+/** 平台同步的供应商 id：aipdd（AIPDD 渠道与工作台授权共用）、awbotdsh-platform（非 AIPDD 授权）与 awbotdsh-platform-<渠道>。 */
 export function isPlatformProviderId(id: string): boolean {
-  return id === 'awbotdsh-platform' || id.startsWith('awbotdsh-platform-')
+  return id === 'aipdd' || id === 'awbotdsh-platform' || id.startsWith('awbotdsh-platform-')
 }
 
 function message(role: 'system' | 'user' | 'assistant', text: string, picked?: TextSelection): RequestMessage {

@@ -5,8 +5,8 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { apply } from '../src/media/index.js'
-import { strOf } from '../src/narrow.js'
+import { apply } from '../src/multimodal/index.js'
+import { strOf } from '../src/core/json.js'
 
 /** Lossless JSON value, so tool results stay readable without `any`. */
 type Json = string | number | boolean | null | Json[] | JsonObject

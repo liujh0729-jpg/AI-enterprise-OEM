@@ -8,7 +8,7 @@ import type { ShardStore } from './shard-store.ts'
 import type { RegistryCache } from './registry.ts'
 import type { LocalShard, QueryRequest, QueryResult, QueryRow } from './types.ts'
 import { deltasDir } from './settings.ts'
-import { compactedPath } from '../p2p/delta-compact.ts'
+import { compactedPath } from '../p2p/public.ts'
 
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/
 
@@ -227,7 +227,7 @@ export class QueryEngine {
     maxScan: number,
   ): void {
     // 压实基线最先应用：它是已应用 Delta 的最终状态
-    const compacted = compactedPath(dataset)
+    const compacted = compactedPath(dataset, deltasDir)
     if (existsSync(compacted)) this.applyDeltaFile(compacted, base, order, filters, maxScan)
     const rows = this.state.all<{ seq: number; path: string }>(
       'SELECT seq, path FROM deltas_seen WHERE dataset = ? AND status = ? AND path != ? ORDER BY seq ASC',

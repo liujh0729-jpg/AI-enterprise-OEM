@@ -1,3 +1,4 @@
+import { modelFieldHint } from '../fields.js'
 import type { ToolExecutor } from '../fields.js'
 import type { ToolRun } from '../run.js'
 import { oneOf, text, uploads } from './shared.js'
@@ -63,7 +64,7 @@ export const imageRestoreExecutor: ToolExecutor = {
       hint: { zh: '留空沿用模型默认；放大比例受所选模型能力限制。', en: 'Leave empty for the model default; the scale is bounded by the chosen model.' },
       options: ['1024x1024', '1536x1024', '1024x1536', '2048x2048', 'auto'].map(value => ({ value, label: { zh: value, en: value } })),
     },
-    { key: 'model', type: 'model', modelKind: 'image', label: { zh: '图像模型', en: 'Image model' }, hint: { zh: '建议选择擅长修复 / 超分的图生图模型；留空自动选择。', en: 'Prefer a restore/upscale image-to-image model; leave empty to auto-select.' } },
+    { key: 'model', type: 'model', modelKind: 'image', label: { zh: '图像模型', en: 'Image model' }, hint: modelFieldHint({ zh: '建议选择擅长修复 / 超分的图生图模型', en: 'Prefer a restore/upscale image-to-image model' }) },
     {
       key: 'prompt',
       type: 'textarea',

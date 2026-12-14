@@ -3,26 +3,21 @@ import { readFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
-import { QUERY_LIMITS } from '../bigdata/constants.ts'
-import { deltasDir } from '../bigdata/settings.ts'
-import { P2PError, failureMessage } from '../bigdata/errors.ts'
-import type { LicenseGate } from '../bigdata/license.ts'
-import type { QueryEngine } from '../bigdata/engine.ts'
-import type { BigdataSettings } from '../bigdata/settings.ts'
-import type { BigdataState } from '../bigdata/state-db.ts'
-import type { ShardStore } from '../bigdata/shard-store.ts'
-import type { QueryRequest } from '../bigdata/types.ts'
+import { P2PError, failureMessage } from './errors.ts'
+import { QUERY_LIMITS, deltaFileName, shardIdOf } from './protocol.ts'
+import type { QueryRequest } from './protocol.ts'
+import type { P2PDirs, P2PLicenseGate, P2PPeerSettings, P2PQueryEngine, P2PShardStore, P2PSqlState } from './ports.ts'
 import { verifyToken } from './token.ts'
 import type { Watermarker } from './watermark.ts'
 import type { DhtServer } from './dht-server.ts'
 
-export interface PeerServerDeps {
-  state: BigdataState
-  store: ShardStore
-  license: LicenseGate
-  engine: QueryEngine
+export interface PeerServerDeps extends P2PDirs {
+  state: P2PSqlState
+  store: P2PShardStore
+  license: P2PLicenseGate
+  engine: P2PQueryEngine
   watermark: Watermarker
-  settings: () => BigdataSettings
+  settings: () => P2PPeerSettings
   originPubkey: () => string
   dht?: DhtServer
   onServed?: (queries: number, bytes: number) => void
@@ -178,12 +173,15 @@ export class PeerServer {
     // 请求方身份以请求头令牌为准；本机只核对自己是否在履行做种运营义务
     const state = this.deps.license.evaluate(verdict)
     if (!state.network_allowed) return null
-    if (!verdict.claims.scope.includes(scope)) return null
+    // 没有信任列表兜底：空 scope（含全是未知 scope 被解析阶段滤空的令牌）与缺目标 scope 一律拒绝
+    const scopes = verdict.claims.scope
+    if (!scopes.length) return null
+    if (!scopes.includes(scope)) return null
     return { peerId }
   }
 
   private shardOf(dataset: string, dimKey: string, dimHash: string, revision: number) {
-    const shardId = `${dataset}/${dimKey}/${dimHash}/r${revision}`
+    const shardId = shardIdOf(dataset, dimKey, dimHash, revision)
     const shard = this.deps.store.get(shardId)
     if (!shard || shard.status !== 'active' || !shard.declared) throw new P2PError('P2P_SHARD_NOT_HELD', `未声明持有 ${shardId}`)
     return shard
@@ -227,7 +225,7 @@ export class PeerServer {
     const row = this.deps.state.get<{ path: string; sha256: string }>(
       'SELECT path, sha256 FROM deltas_seen WHERE dataset = ? AND seq = ? AND status = ?', dataset, seq, 'held',
     )
-    const path = row?.path || join(deltasDir(), dataset, `d${seq}.sqlite`)
+    const path = row?.path || join(this.deps.deltasDir(), dataset, deltaFileName(seq))
     if (!row || !existsSync(path)) {
       sendError(res, 404, 'P2P_DELTA_MISSING', `未持有 ${dataset} 的增量 d${seq}`)
       return
@@ -309,4 +307,3 @@ export class PeerServer {
     res.end()
   }
 }
-

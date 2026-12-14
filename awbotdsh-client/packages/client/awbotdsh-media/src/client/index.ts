@@ -10,21 +10,19 @@ import { createElement, useCallback, useEffect, useRef, useState } from 'react'
 import * as ComfyUI from './comfyui/client.js'
 import { DirectoryRow, pickDirectory, readWorkspaceDir, writeWorkspaceDir, type DirectoryRowInjected } from './directory-row.js'
 import { en, NS, zh } from './locales.js'
+import { localeMessage, PANEL_MESSAGES, parsePanelMessage, themeMessage } from './protocol.js'
 import { ToolboxPage } from './toolbox/ToolboxPage.js'
+import { ImageEditor } from './editor/ImageEditor.js'
+import toolboxStyles from './toolbox/toolbox.module.css'
 import styles from './index.module.css'
 
 export const inject = ['slots', 'locale', 'uiWorkspace']
 
 const SLOT_ID = 'awbotdsh-media'
-const LOCALE_MESSAGE = 'awbotdsh-media:locale'
-const THEME_MESSAGE = 'awbotdsh:theme'
-const READY_MESSAGE = 'awbotdsh-media:ready'
-const OPEN_TOOLS_MESSAGE = 'awbotdsh-media:open-tools'
-const OPEN_COMFYUI_MESSAGE = 'awbotdsh-media:open-comfyui'
 
 interface PanelInjected {
   // Arrow-typed members so components can destructure and forward them without losing `this`.
-  connectFrame: (frame: HTMLIFrameElement, openTools: (projectId: string, category: 'video' | 'image') => void, openComfyUI: () => void) => () => void
+  connectFrame: (frame: HTMLIFrameElement, openTools: (projectId: string, category: 'video' | 'image') => void, openComfyUI: () => void, openImageEditor: () => void) => () => void
   getLocale: () => string
 }
 
@@ -40,24 +38,18 @@ function randomId(): string {
 function connectFrame(
   ctx: Context,
   frame: HTMLIFrameElement,
-  openTools: (projectId: string, category: 'video' | 'image') => void,
-  openComfyUI: () => void,
+  openTools: (projectId: string, category: 'video' | 'image') => void = () => undefined,
+  openComfyUI: () => void = () => undefined,
+  openImageEditor: () => void = () => undefined,
 ): () => void {
   const sendLocale = (): void => {
-    frame.contentWindow?.postMessage({
-      type: LOCALE_MESSAGE,
-      locale: ctx.locale.getLocale().active,
-    }, window.location.origin)
+    frame.contentWindow?.postMessage(localeMessage(ctx.locale.getLocale().active), window.location.origin)
   }
   const hostTheme = (): 'light' | 'dark' => (
     typeof document !== 'undefined' && document.body.hasAttribute('data-ds-dark-theme') ? 'dark' : 'light'
   )
   const sendTheme = (): void => {
-    frame.contentWindow?.postMessage({
-      type: THEME_MESSAGE,
-      appearance: hostTheme(),
-      source: 'client',
-    }, window.location.origin)
+    frame.contentWindow?.postMessage(themeMessage(hostTheme()), window.location.origin)
   }
   const themeObserver = typeof MutationObserver === 'undefined' || typeof document === 'undefined'
     ? null
@@ -65,13 +57,18 @@ function connectFrame(
   themeObserver?.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme'] })
   const receive = (event: MessageEvent<unknown>): void => {
     if (event.source !== frame.contentWindow || event.origin !== window.location.origin) return
-    if (typeof event.data !== 'object' || event.data === null) return
-    if ('type' in event.data && event.data.type === READY_MESSAGE) { sendLocale(); sendTheme() }
-    if ('type' in event.data && event.data.type === OPEN_TOOLS_MESSAGE && 'projectId' in event.data && typeof event.data.projectId === 'string') {
-      const category = 'category' in event.data && event.data.category === 'image' ? 'image' : 'video'
-      openTools(event.data.projectId, category)
+    const message = parsePanelMessage(event.data)
+    if (message === null) return
+    if (message.type === PANEL_MESSAGES.ready) {
+      sendLocale()
+      sendTheme()
+    } else if (message.type === PANEL_MESSAGES.openTools) {
+      openTools(message.projectId, message.category)
+    } else if (message.type === PANEL_MESSAGES.openComfyUI) {
+      openComfyUI()
+    } else {
+      openImageEditor()
     }
-    if ('type' in event.data && event.data.type === OPEN_COMFYUI_MESSAGE) openComfyUI()
   }
   window.addEventListener('message', receive)
   frame.addEventListener('load', sendLocale)
@@ -87,18 +84,19 @@ function connectFrame(
   }
 }
 
-function Frame({ src, title, connect, openTools, openComfyUI }: {
+function Frame({ src, title, connect, openTools, openComfyUI, openImageEditor }: {
   src: string
   title: string
   connect: PanelInjected['connectFrame']
   openTools: (projectId: string, category: 'video' | 'image') => void
   openComfyUI: () => void
+  openImageEditor: () => void
 }) {
   const frame = useRef<HTMLIFrameElement>(null)
   useEffect(() => {
     const element = frame.current
-    return element ? connect(element, openTools, openComfyUI) : undefined
-  }, [connect, openTools, openComfyUI])
+    return element ? connect(element, openTools, openComfyUI, openImageEditor) : undefined
+  }, [connect, openTools, openComfyUI, openImageEditor])
   return createElement('iframe', {
     ref: frame,
     src,
@@ -109,13 +107,13 @@ function Frame({ src, title, connect, openTools, openComfyUI }: {
 
 function Settings({ t, connectFrame }: PanelProps) {
   const noop = useCallback(() => undefined, [])
-  const noComfy = useCallback(() => undefined, [])
   return createElement('div', { className: styles.settings },
-    createElement(Frame, { src: '/drama/settings', title: t('settings.title'), connect: connectFrame, openTools: noop, openComfyUI: noComfy }))
+    createElement(Frame, { src: '/drama/settings', title: t('settings.title'), connect: connectFrame, openTools: noop, openComfyUI: noop, openImageEditor: noop }))
 }
 
 function Workbench({ t, connectFrame, getLocale }: PanelProps) {
-  const [mode, setMode] = useState<'workbench' | 'tools' | 'comfyui'>('workbench')
+  const [mode, setMode] = useState<'workbench' | 'tools' | 'comfyui' | 'image-editor'>('workbench')
+  const [editorOpened, setEditorOpened] = useState(false)
   const [toolsProjectId, setToolsProjectId] = useState('')
   const [toolsCategory, setToolsCategory] = useState<'video' | 'image'>('video')
   const [comfySessionId] = useState(() => {
@@ -136,11 +134,19 @@ function Workbench({ t, connectFrame, getLocale }: PanelProps) {
     setMode('tools')
   }, [])
   const openComfyUI = useCallback(() =>{  setMode('comfyui') }, [])
+  const openImageEditor = useCallback(() => {
+    setEditorOpened(true)
+    setMode('image-editor')
+  }, [])
   const back = useCallback(() =>{  setMode('workbench') }, [])
   return createElement('div', { className: styles.workbench },
     createElement('div', { className: styles.frameHost, style: { display: mode === 'workbench' ? 'flex' : 'none' } },
-      createElement(Frame, { src: '/drama', title: t('workbench.title'), connect: connectFrame, openTools, openComfyUI }),
+      createElement(Frame, { src: '/drama', title: t('workbench.title'), connect: connectFrame, openTools, openComfyUI, openImageEditor }),
     ),
+    editorOpened
+      ? createElement('div', { className: styles.editorMode, style: { display: mode === 'image-editor' ? 'flex' : 'none' } },
+        createElement(ImageEditor, { locale: getLocale(), onBack: back }))
+      : null,
     mode === 'tools'
       ? createElement(ToolboxPage, {
         t,
@@ -152,9 +158,15 @@ function Workbench({ t, connectFrame, getLocale }: PanelProps) {
       : null,
     mode === 'comfyui'
       ? createElement('div', { className: styles.comfyuiMode },
-        createElement('div', { className: styles.comfyuiBar },
-          createElement('button', { type: 'button', className: styles.comfyuiBack, onClick: back }, '← ' + t('workbench.back')),
-          createElement('strong', null, 'ComfyUI')),
+        // 与「音视频工具 / 图像创作」共用同一套头部（toolbox 共享类 + 设计 token）。
+        createElement('header', { className: toolboxStyles.header },
+          createElement('button', {
+            type: 'button',
+            className: toolboxStyles.ghost,
+            'aria-label': t('workbench.back'),
+            onClick: back,
+          }, '← ' + t('workbench.back')),
+          createElement('strong', { className: toolboxStyles.title }, t('comfyui.title'))),
         createElement('div', { className: styles.comfyuiBody },
           createElement(ComfyUI.ComfyUIPanel, { sessionId: comfySessionId })))
       : null,
@@ -184,7 +196,7 @@ export function apply(ctx: Context): void {
   ComfyUI.installLocale(ctx)
   ctx.plugin({ name: 'drama-comfyui', inject: ComfyUI.inject, apply: ComfyUI.apply })
   const panelInject = (): PanelInjected => ({
-    connectFrame: (frame, openTools, openComfy) => connectFrame(ctx, frame, openTools, openComfy),
+    connectFrame: (frame, openTools, openComfy, openImageEditor) => connectFrame(ctx, frame, openTools, openComfy, openImageEditor),
     getLocale: () => ctx.locale.getLocale().active,
   })
 

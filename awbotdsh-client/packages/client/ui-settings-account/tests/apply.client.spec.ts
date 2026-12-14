@@ -79,6 +79,16 @@ withoutAccountAccess('opens no account stream and registers no account surface w
   expect(c.ctx.get('accountSignIn')).toBeUndefined()
 }, 60_000)
 
+it('registers the account section and its device-binding slot while DeepSeek is signed out', async ({ start }) => {
+  const c = await start()
+  c.mock.streams.push('account/watch', { type: 'snapshot', state: view })
+  await vi.waitFor(() => { expect(operations(c).hooks.account.getSnapshot().view).toEqual(view) })
+  // 账号页只渲染 settings.account.top（设备绑定卡片），分区随 account/watch 访问权注册：
+  // 未登录 DeepSeek 时设置里仍然有「账号与余额」入口，卡片可以注册进该槽位。
+  expect(c.ctx.slots.spec('settings.account.top')).toEqual({ kind: 'single', scope: 'root' })
+  expect(c.ctx.slots.entries('settings.section').filter(entry => entry.options.id === 'account')).toHaveLength(1)
+}, 60_000)
+
 it('lets other plugins open sign-in from a click and withdraws the entry on unload', async ({ start, mock }) => {
   const open = vi.spyOn(window, 'open').mockReturnValue(null)
   const c = await start()

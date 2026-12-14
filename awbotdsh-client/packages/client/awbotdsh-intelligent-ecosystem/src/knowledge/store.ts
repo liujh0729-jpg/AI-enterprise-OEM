@@ -4,6 +4,7 @@ import { relations } from './relations.js'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { MarkdownRepo } from './markdown-repo.js'
 import { createEngine } from './engine-factory.js'
 import type { IndexEngine } from './index-engine.js'
@@ -12,15 +13,7 @@ import { record, text } from './narrow.js'
 export const hash=(s:string)=>createHash('sha256').update(s).digest('hex')
 export const now=()=>new Date().toISOString()
 export async function atomic(file:string,data:string|Uint8Array) {
-  await fs.mkdir(path.dirname(file),{ recursive:true });const tmp=file+'.'+randomUUID()+'.tmp'
-  try{
-    await fs.writeFile(tmp,data)
-    for(let attempt=0;;attempt++)try{await fs.rename(tmp,file);break}catch(error){
-      // Windows readers and antivirus can briefly deny replacement. Never unlink the old file.
-      if(!['EPERM','EACCES','EBUSY'].includes(text(record(error).code))||attempt>=6)throw error
-      await new Promise(resolve=>setTimeout(resolve,25*2**attempt))
-    }
-  }finally{await fs.rm(tmp,{ force:true }).catch(()=>{})}
+  await writeFileAtomic(file, data, { mode: 0o600, dirMode: 0o700 })
 }
 export async function json<T>(file:string,fallback:T):Promise<T>{try{const parsed:unknown=JSON.parse(await fs.readFile(file,'utf8'));return parsed as T}catch(error){if(text(record(error).code)==='ENOENT')return fallback;throw new Error(`无法读取 ${path.basename(file)}：${text(record(error).message)}`)}}
 export class Store {

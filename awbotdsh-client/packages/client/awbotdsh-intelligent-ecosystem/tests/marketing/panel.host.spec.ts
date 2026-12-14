@@ -441,7 +441,7 @@ describe('marketing panel', () => {
   it('renders the overview and switches into the GEO workspace', async () => {
     // 面板是浏览器脚本，测试按浏览器方式装载同一份源码；vitest 的模块 URL 不是 file 协议，因此按工作目录定位。
     // 营销面板已随智慧工作插件分发：资源在 awbotdsh-insight/panel/ 下，文件名带 marketing- 前缀。
-    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-work/panel')]
+    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
       .find(candidate => existsSync(join(candidate, 'marketing-app.js')))
     if (!panelDir) throw new Error('panel directory not found for the panel suite')
     const locales = await readFile(join(panelDir, 'marketing-locales.js'), 'utf8')

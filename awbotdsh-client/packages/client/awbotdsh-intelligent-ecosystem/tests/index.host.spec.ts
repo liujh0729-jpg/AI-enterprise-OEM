@@ -68,6 +68,27 @@ describe('plugin entry', () => {
     await ctx.fiber.dispose()
   })
 
+  it('provides capability services for internal domains and external plugins', async () => {
+    const { ctx } = makeCtx()
+    await apply(ctx)
+    expect(ctx.get('awbotdshDocuments')).toBeDefined()
+    expect(ctx.get('awbotdshDiagrams')).toBeDefined()
+    expect(ctx.get('awbotdshRunner')).toBeDefined()
+    expect(ctx.get('awbotdshContent')).toBeDefined()
+    expect(ctx.get('awbotdshMail')).toBeDefined()
+    expect(ctx.get('awbotdshAppCenter')).toBeDefined()
+    expect(ctx.get('awbotdshIdentity')).toBeDefined()
+    const knowledge = ctx.get('awbotdshKnowledge') as { context?: unknown, projects?: unknown, personas?: unknown } | undefined
+    expect(typeof knowledge?.context).toBe('function')
+    expect(typeof knowledge?.projects).toBe('function')
+    expect(typeof knowledge?.personas).toBe('function')
+    const info = ctx.get('awbotdshEcosystemInfo') as EcosystemInfo
+    expect(info.capabilities).toEqual(expect.arrayContaining([
+      'documents.word', 'diagrams.prototype', 'runner.execute', 'mail.send', 'appcenter.catalog',
+    ]))
+    await ctx.fiber.dispose()
+  })
+
   it('keeps local insight tools registered when bigdata cannot start', async () => {
     // 让 $DSH_HOME/awbotdsh-ecosystem/bigdata 成为文件，状态库目录无法创建；热点/趋势链路不受影响
     await mkdir(join(home, 'awbotdsh-ecosystem'), { recursive: true })

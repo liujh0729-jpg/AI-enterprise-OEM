@@ -7,7 +7,7 @@
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { pickMetric } from './media-collect.ts'
-import { list, record } from './knowledge/narrow.ts'
+import { list, record } from './shared/narrow.ts'
 
 const DEMAND_WORDS = [
   '求链接', '求推荐', '求同款', '怎么买', '哪里买', '在哪买', '多少钱', '价格', '链接', '同款',

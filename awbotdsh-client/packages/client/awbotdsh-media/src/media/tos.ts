@@ -1,6 +1,6 @@
 import { createHash, createHmac } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
-import { extname } from 'node:path'
+import { readFile, realpath, stat } from 'node:fs/promises'
+import { extname, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { credentialRef, type CredentialRef } from '@deepseek-ai/dsh-credentials'
 import type { DramaSettings } from '../types.js'
@@ -249,15 +249,41 @@ export interface TosUploadResult {
   region: string
 }
 
+/**
+ * 读取前把上传源限制在给定根目录内：两侧都取 realpath，符号链接指向外部即视为越界。
+ * @param rootDir - 允许读取的根目录（项目目录）。
+ * @param filePath - 待上传的源文件。
+ */
+async function confinedFile(rootDir: string, filePath: string): Promise<string> {
+  const root = await realpath(rootDir).catch(() => '')
+  const target = await realpath(filePath).catch(() => '')
+  if (!root || !target || (target !== root && !target.startsWith(root + sep))) {
+    throw new Error('上传源文件越界：只允许项目工作区内的文件')
+  }
+  const info = await stat(target).catch(() => null)
+  if (!info?.isFile()) throw new Error('上传源文件不存在或不是普通文件')
+  return target
+}
+
+export interface TosUploadInput {
+  filePath: string
+  projectId: string
+  relative: string
+  key?: string
+  /** 允许读取的根目录；给出时源文件的 realpath 必须落在其中。 */
+  rootDir?: string
+}
+
 export async function uploadTosFile(
   ctx: Context,
   settings: DramaSettings,
-  input: { filePath: string; projectId: string; relative: string; key?: string },
+  input: TosUploadInput,
 ): Promise<TosUploadResult> {
   const config = await loadTosConfig(ctx, settings)
   if (!config) throw new Error('TOS 未配置或未启用：请到「应用设置 → 创作 → 火山 TOS」填写桶名与 AK/SK')
   const key = input.key || buildTosKey(config, input.projectId, input.relative)
-  const body = await readFile(input.filePath)
+  const source = input.rootDir === undefined ? input.filePath : await confinedFile(input.rootDir, input.filePath)
+  const body = await readFile(source)
   await signedRequest(config, 'PUT', key, body)
   const url = presignGet(config, key)
   const publicUrl = config.publicBaseUrl ? `${config.publicBaseUrl}/${encodeKey(key)}` : ''

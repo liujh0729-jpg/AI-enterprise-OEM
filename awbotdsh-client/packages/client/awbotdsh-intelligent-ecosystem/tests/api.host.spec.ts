@@ -24,8 +24,8 @@ function fakeRuntime (members: { status?: () => unknown, open?: () => Promise<un
 }
 
 describe('对外契约：版本', () => {
-  it('版本从 1 开始，改动后由使用方按版本判定', () => {
-    expect(ECOSYSTEM_API_VERSION).toBe(1)
+  it('版本递增，改动后由使用方按版本判定', () => {
+    expect(ECOSYSTEM_API_VERSION).toBe(2)
   })
 
   it('信息服务的字段与契约常量一致', () => {
@@ -40,12 +40,16 @@ describe('对外契约：版本', () => {
 })
 
 describe('对外契约：面板 id', () => {
-  it('world 与 appCenter 的 id 与客户端注册字符串一致', async () => {
+  it('world 仍是独立主面板，appCenter 只是世界栏目、不再注册宿主面板', async () => {
     expect(ECOSYSTEM_PANEL_IDS.world).toBe('awbotdsh-intelligent-ecosystem-world')
     expect(ECOSYSTEM_PANEL_IDS.appCenter).toBe('awbotdsh-intelligent-ecosystem-appcenter')
     const client = await source('src/client/index.ts')
     expect(client).toContain(`'${ECOSYSTEM_PANEL_IDS.world}'`)
-    expect(client).toContain(`'${ECOSYSTEM_PANEL_IDS.appCenter}'`)
+    // 应用中心不再注册 main / sidebar.panellist：宿主入口里不出现这个字符串。
+    expect(client).not.toContain(ECOSYSTEM_PANEL_IDS.appCenter)
+    // 字符串只剩世界壳的栏目容器 id，供左侧导航切到「应用中心」。
+    const worldShell = await source('src/client/world/world-shell.tsx')
+    expect(worldShell).toContain(`id: '${ECOSYSTEM_PANEL_IDS.appCenter}'`)
   })
 })
 
@@ -60,6 +64,35 @@ describe('对外契约：能力清单', () => {
       'world.social',
       'world.open',
       'room.tickets',
+      'apps.registry',
+      'apps.rooms',
+      'apps.tickets',
+      'identity.node',
+      'identity.records',
+      'identity.tickets',
+      'identity.reciprocity',
+      'identity.ledger',
+      'content.assets',
+      'content.download',
+      'content.share',
+      'knowledge.context',
+      'knowledge.projects',
+      'knowledge.personas',
+      'documents.word',
+      'documents.ppt',
+      'documents.excel',
+      'diagrams.mindmap',
+      'diagrams.flowchart',
+      'diagrams.prototype',
+      'runner.projects',
+      'runner.execute',
+      'runner.workspace',
+      'mail.accounts',
+      'mail.compose',
+      'mail.send',
+      'mail.sync',
+      'mail.read',
+      'appcenter.catalog',
     ])
   })
 
@@ -69,13 +102,20 @@ describe('对外契约：能力清单', () => {
 
   it('服务名与宿主 provide 的字符串一致', async () => {
     const entry = await source('src/index.ts')
-    for (const name of [ECOSYSTEM_SERVICE_NAMES.world, ECOSYSTEM_SERVICE_NAMES.info]) {
+    for (const name of [ECOSYSTEM_SERVICE_NAMES.world, ECOSYSTEM_SERVICE_NAMES.info, ECOSYSTEM_SERVICE_NAMES.apps]) {
       expect(entry).toMatch(new RegExp(`provide\\(\\s*'${name}'`))
     }
     const ticketsRoute = await source('src/apps/tickets-route.ts')
     // room.tickets 的实际落点：房间票据签发路由。
     expect(ticketsRoute).toContain('/api/awbotdsh/ecosystem/rooms/ticket')
-    expect(ticketsRoute).toContain("issue('room'")
+    expect(ticketsRoute).toContain('issueRoomTicket')
+    // apps.* 的实际落点：运行域路由与服务面装配。
+    const appsRoutes = await source('src/apps/routes.ts')
+    expect(appsRoutes).toContain('/api/awbotdsh/ecosystem/apps')
+    expect(appsRoutes).toContain('/api/awbotdsh/ecosystem/rooms')
+    const runtime = await source('src/apps/runtime.ts')
+    expect(runtime).toContain('createAppsService')
+    expect(entry).toContain('registerAppsRoutes(ctx, appsRuntime')
   })
 })
 

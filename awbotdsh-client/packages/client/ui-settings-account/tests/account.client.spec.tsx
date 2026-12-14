@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, act, within } from '@testing-library/react'
-import { useMemo, useSyncExternalStore } from 'react'
+import { useMemo, useSyncExternalStore, type ReactNode } from 'react'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { AccountDetails, AccountView } from '@deepseek-ai/dsh-deepseek-account/types'
@@ -105,6 +105,21 @@ async function accountMenu(operations: AccountSectionInjected, snapshot: () => A
     useTheme={selector => selector(themeOf('light'))}
     openOnboarding={() => {}} openSettings={() => {}} t={key => en[key as AccountKey]} />
 }
+
+it.each([en, zh])('renders an actionable empty state instead of a blank page when the platform slot has no contributor', (copy) => {
+  const operations = operationsOf({ status: 'signed-out', attempt: null })
+  const globals = { useDocumentPortal: () => Portal, renderSlot: () => null } as Partial<GlobalStandardProps> as GlobalStandardProps
+  // The outlet hands the owner's fallback back when the slot has no entry; mirror that here.
+  const renderSlot = (_key: string, _owner: object, opts?: { fallback?: ReactNode }) => opts?.fallback ?? null
+  render(<AccountSection {...globals} {...operations}
+    useAccount={selector => selector(operations.hooks.account.getSnapshot())}
+    useTheme={selector => selector(themeOf('light'))}
+    close={() => {}} renderSlot={renderSlot} t={key => copy[key as AccountKey]} />)
+  const section = screen.getByRole('region', { name: copy.nav })
+  expect(section.textContent).toContain(copy.nav)
+  expect(section.textContent).toContain(copy.emptyTitle)
+  expect(section.textContent).toContain(copy.emptyDescription)
+})
 
 it.each([en, zh])('renders only the platform slot in the account section, without DeepSeek cards', async (copy) => {
   mount({ status: 'credential-stored', attempt: null }, copy)

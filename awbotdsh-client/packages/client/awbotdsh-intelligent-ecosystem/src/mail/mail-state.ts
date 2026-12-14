@@ -3,7 +3,7 @@
  *
  * 这里只存可以明文落盘的东西。收信口令与发信口令由装配层的凭据通道按账号
  * 单独保存，本模块只记录“该账号是否已配置口令”。所有写入走临时文件加改名，避免半截 JSON。
- * @module @aipdd/dsh-awbotdsh-intelligent-work/mail-state
+ * @module @aipdd/dsh-awbotdsh-intelligent-ecosystem/mail-state
  */
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
@@ -33,7 +33,69 @@ export interface MailAccount {
   hasOutgoingSecret: boolean
   lastErrorCode: string | null
   lastErrorText: string | null
+  /** 回信与写信时自动附加的签名；空串即不附加。 */
+  signature: string
+  lastSyncAt: string | null
+  /** 最近一次同步看到的未读封数；POP3 恒为 0。 */
+  unreadCount: number
+  /** 自动回复开关：关闭时只生成草稿（默认）。 */
+  autoSend: boolean
+  /** 自动回复每日上限；0 视为上限关闭。 */
+  autoSendDailyLimit: number
+  /** 当日已自动发送计数与日期（YYYY-MM-DD）。 */
+  autoSentDay: string
+  autoSentCount: number
   createdAt: string
+}
+
+/** 轻索引的一行：只存邮件头，正文与附件不入库。 */
+export interface MailIndexEntry {
+  accountId: string
+  key: string
+  subject: string
+  fromAddress: string
+  fromName: string
+  receivedAt: string
+  unread: boolean
+  hasAttachments: boolean
+  folder: string
+}
+
+/** 收信规则：条件同时满足才命中；动作从「跳过」到「自动已读」。 */
+export interface MailRule {
+  id: string
+  accountId: string
+  name: string
+  matchSender: string
+  matchSubject: string
+  matchHasAttachment: boolean
+  action: 'skip' | 'summary' | 'draft' | 'auto_read'
+  enabled: boolean
+}
+
+/** 快捷回复模板；占位符在套用时替换。 */
+export interface MailTemplate {
+  id: string
+  accountId: string
+  name: string
+  subject: string
+  body: string
+}
+
+/** 自动回复台账：同一发件人的冷却窗口按真实回复时间计算。 */
+export interface MailAutoReply {
+  accountId: string
+  address: string
+  at: string
+}
+
+/** 通讯录：往来地址自动收录，可按次数与最近时间排序。 */
+export interface MailContact {
+  address: string
+  name: string
+  accountId: string
+  count: number
+  lastSeenAt: string
 }
 
 /** 单个账号的自动处理设置。 */
@@ -67,13 +129,16 @@ export interface MailRecord {
   receivedAt: string
 }
 
-/** 待用户确认后才能发出的回信草稿。 */
+/** 待用户确认后才能发出的回信草稿；`sendAt` 非空表示定时发送。 */
 export interface MailDraft {
   id: string
   accountId: string
   subject: string
   body: string
   toAddress: string
+  cc: string
+  bcc: string
+  sendAt: string | null
   status: 'DRAFT' | 'SENT'
   createdAt: string
 }
@@ -87,7 +152,7 @@ export interface MailPage {
   hasMore: boolean
 }
 
-/** 落盘的完整状态。 */
+/** 落盘的完整状态。旧文件缺的集合按空处理，版本号保持 1 以便向前兼容。 */
 export interface MailState {
   version: 1
   accounts: MailAccount[]
@@ -95,6 +160,11 @@ export interface MailState {
   bindings: MailBinding[]
   records: MailRecord[]
   drafts: MailDraft[]
+  index: MailIndexEntry[]
+  rules: MailRule[]
+  templates: MailTemplate[]
+  contacts: MailContact[]
+  autoReplied: MailAutoReply[]
 }
 
 /** 账号数量、记录保留量与文本长度上限，防止本地状态无限增长。 */
@@ -105,6 +175,13 @@ export const MAIL_LIMITS = {
   summaryChars: 1000,
   subjectChars: 300,
   draftBodyChars: 8000,
+  signatureChars: 2000,
+  indexPerAccount: 2000,
+  rulesPerAccount: 50,
+  templates: 50,
+  contacts: 500,
+  autoReplyLog: 500,
+  autoSendDailyLimit: 50,
   intervalMinutes: { min: 5, max: 1440 },
 } as const
 
@@ -138,6 +215,9 @@ export interface MailAccountInput {
   readonly smtpHost?: unknown
   readonly smtpPort?: unknown
   readonly enabled?: unknown
+  readonly signature?: unknown
+  readonly autoSend?: unknown
+  readonly autoSendDailyLimit?: unknown
 }
 
 /** 校验并归一化一条账号记录；无效输入抛错，让面板显示可操作的原因。 */
@@ -168,8 +248,23 @@ export function normalizeAccount(input: MailAccountInput, existing?: MailAccount
     hasOutgoingSecret: existing?.hasOutgoingSecret ?? false,
     lastErrorCode: existing?.lastErrorCode ?? null,
     lastErrorText: existing?.lastErrorText ?? null,
+    signature: text(input.signature === undefined ? existing?.signature : input.signature, MAIL_LIMITS.signatureChars),
+    lastSyncAt: existing?.lastSyncAt ?? null,
+    unreadCount: existing?.unreadCount ?? 0,
+    autoSend: typeof input.autoSend === 'boolean' ? input.autoSend : existing?.autoSend ?? false,
+    autoSendDailyLimit: dailyLimit(input.autoSendDailyLimit, existing?.autoSendDailyLimit ?? 10),
+    autoSentDay: existing?.autoSentDay ?? '',
+    autoSentCount: existing?.autoSentCount ?? 0,
     createdAt: existing?.createdAt ?? new Date().toISOString(),
   }
+}
+
+/** 自动回复每日上限：0 表示关闭，其余取 1..50。 */
+function dailyLimit(value: unknown, fallback: number): number {
+  const parsed = Number(value)
+  if (!Number.isFinite(parsed)) return fallback
+  const rounded = Math.round(parsed)
+  return rounded <= 0 ? 0 : Math.min(rounded, MAIL_LIMITS.autoSendDailyLimit)
 }
 
 /** 归一化自动处理设置；缺省沿用面板默认（只处理未读、生成草稿、每 15 分钟）。 */
@@ -208,6 +303,13 @@ function accountRow(value: unknown): MailAccount | undefined {
     hasOutgoingSecret: row.hasOutgoingSecret === true,
     lastErrorCode: text(row.lastErrorCode, 64) || null,
     lastErrorText: text(row.lastErrorText, 400) || null,
+    signature: text(row.signature, MAIL_LIMITS.signatureChars),
+    lastSyncAt: text(row.lastSyncAt, 40) || null,
+    unreadCount: Math.max(0, Math.floor(Number(row.unreadCount) || 0)),
+    autoSend: row.autoSend === true,
+    autoSendDailyLimit: dailyLimit(row.autoSendDailyLimit, 10),
+    autoSentDay: text(row.autoSentDay, 10),
+    autoSentCount: Math.max(0, Math.floor(Number(row.autoSentCount) || 0)),
     createdAt: text(row.createdAt, 40) || new Date().toISOString(),
   }
 }
@@ -243,8 +345,103 @@ function draftRow(value: unknown): MailDraft | undefined {
     subject: text(row.subject, MAIL_LIMITS.subjectChars),
     body: text(row.body, MAIL_LIMITS.draftBodyChars),
     toAddress: text(row.toAddress, 320),
+    cc: text(row.cc, 320),
+    bcc: text(row.bcc, 320),
+    sendAt: text(row.sendAt, 40) || null,
     status: row.status === 'SENT' ? 'SENT' : 'DRAFT',
     createdAt: text(row.createdAt, 40),
+  }
+}
+
+const RULE_ACTIONS = ['skip', 'summary', 'draft', 'auto_read'] as const
+
+/** 规则输入归一化；条件全空视为无效，动作不在白名单按草稿处理。 */
+export function normalizeRule(input: Record<string, unknown>, existing?: MailRule): MailRule {
+  const rule: MailRule = {
+    id: text(input.id, 64) || existing?.id || randomUUID(),
+    accountId: text(input.accountId, 64) || existing?.accountId || '',
+    name: text(input.name, MAIL_LIMITS.nameChars) || existing?.name || '规则',
+    matchSender: text(input.matchSender, 120).toLowerCase() || existing?.matchSender || '',
+    matchSubject: text(input.matchSubject, 120).toLowerCase() || existing?.matchSubject || '',
+    matchHasAttachment: typeof input.matchHasAttachment === 'boolean' ? input.matchHasAttachment : existing?.matchHasAttachment ?? false,
+    action: oneOf<'skip' | 'summary' | 'draft' | 'auto_read'>(input.action, RULE_ACTIONS, existing?.action ?? 'draft'),
+    enabled: typeof input.enabled === 'boolean' ? input.enabled : existing?.enabled ?? true,
+  }
+  if (rule.accountId === '') throw new Error('规则缺少所属账号')
+  if (rule.matchSender === '' && rule.matchSubject === '' && !rule.matchHasAttachment) throw new Error('规则至少要有一个匹配条件')
+  return rule
+}
+
+/** 模板输入归一化；名称必填。 */
+export function normalizeTemplate(input: Record<string, unknown>, existing?: MailTemplate): MailTemplate {
+  const template: MailTemplate = {
+    id: text(input.id, 64) || existing?.id || randomUUID(),
+    accountId: text(input.accountId, 64) || existing?.accountId || '',
+    name: text(input.name, MAIL_LIMITS.nameChars) || existing?.name || '',
+    subject: text(input.subject, MAIL_LIMITS.subjectChars),
+    body: text(input.body, MAIL_LIMITS.draftBodyChars),
+  }
+  if (template.name === '') throw new Error('模板名称不能为空')
+  return template
+}
+
+function indexRow(value: unknown): MailIndexEntry | undefined {
+  if (value === null || typeof value !== 'object') return undefined
+  const row = value as Record<string, unknown>
+  const accountId = text(row.accountId, 64)
+  const key = text(row.key, 300)
+  if (!accountId || !key) return undefined
+  return {
+    accountId,
+    key,
+    subject: text(row.subject, MAIL_LIMITS.subjectChars),
+    fromAddress: text(row.fromAddress, 320).toLowerCase(),
+    fromName: text(row.fromName, MAIL_LIMITS.nameChars),
+    receivedAt: text(row.receivedAt, 40),
+    unread: row.unread === true,
+    hasAttachments: row.hasAttachments === true,
+    folder: text(row.folder, 80) || 'INBOX',
+  }
+}
+
+function ruleRow(value: unknown): MailRule | undefined {
+  if (value === null || typeof value !== 'object') return undefined
+  try {
+    return normalizeRule(value as Record<string, unknown>)
+  } catch {
+    return undefined
+  }
+}
+
+function templateRow(value: unknown): MailTemplate | undefined {
+  if (value === null || typeof value !== 'object') return undefined
+  try {
+    return normalizeTemplate(value as Record<string, unknown>)
+  } catch {
+    return undefined
+  }
+}
+
+function autoReplyRow(value: unknown): MailAutoReply | undefined {
+  if (value === null || typeof value !== 'object') return undefined
+  const row = value as Record<string, unknown>
+  const accountId = text(row.accountId, 64)
+  const address = text(row.address, 320).toLowerCase()
+  const at = text(row.at, 40)
+  return accountId && address && at ? { accountId, address, at } : undefined
+}
+
+function contactRow(value: unknown): MailContact | undefined {
+  if (value === null || typeof value !== 'object') return undefined
+  const row = value as Record<string, unknown>
+  const address = text(row.address, 320).toLowerCase()
+  if (!address) return undefined
+  return {
+    address,
+    name: text(row.name, MAIL_LIMITS.nameChars),
+    accountId: text(row.accountId, 64),
+    count: Math.max(1, Math.floor(Number(row.count) || 1)),
+    lastSeenAt: text(row.lastSeenAt, 40) || new Date().toISOString(),
   }
 }
 
@@ -277,7 +474,30 @@ export function parseMailState(raw: unknown): MailState {
     const draft = draftRow(row)
     return draft === undefined || !known.has(draft.accountId) ? [] : [draft]
   })
-  return { version: 1, accounts, automations, bindings, records, drafts }
+  const index = rows(state.index).flatMap((row) => {
+    const entry = indexRow(row)
+    return entry === undefined || !known.has(entry.accountId) ? [] : [entry]
+  })
+  const rules = rows(state.rules).flatMap((row) => {
+    const rule = ruleRow(row)
+    return rule === undefined || !known.has(rule.accountId) ? [] : [rule]
+  })
+  const templates = rows(state.templates).flatMap((row) => {
+    const template = templateRow(row)
+    return template === undefined ? [] : [template]
+  }).slice(0, MAIL_LIMITS.templates)
+  const contacts = rows(state.contacts).flatMap((row) => {
+    const contact = contactRow(row)
+    return contact === undefined ? [] : [contact]
+  }).slice(0, MAIL_LIMITS.contacts)
+  const autoReplied = rows(state.autoReplied).flatMap((row) => {
+    const reply = autoReplyRow(row)
+    return reply === undefined || !known.has(reply.accountId) ? [] : [reply]
+  }).slice(-MAIL_LIMITS.autoReplyLog)
+  return {
+    version: 1, accounts, automations, bindings, records, drafts,
+    index, rules, templates, contacts, autoReplied,
+  }
 }
 
 /** 状态文件与凭据口令的所有者。 */
@@ -370,6 +590,9 @@ export class MailStore {
       bindings: this.mailState.bindings.filter(binding => binding.id !== id),
       records: this.mailState.records.filter(record => record.accountId !== id),
       drafts: this.mailState.drafts.filter(draft => draft.accountId !== id),
+      index: this.mailState.index.filter(entry => entry.accountId !== id),
+      rules: this.mailState.rules.filter(rule => rule.accountId !== id),
+      autoReplied: this.mailState.autoReplied.filter(reply => reply.accountId !== id),
     })
   }
 
@@ -432,20 +655,24 @@ export class MailStore {
     return this.mailState.drafts.find(draft => draft.id === id)
   }
 
-  addDraft(input: Omit<MailDraft, 'id' | 'status' | 'createdAt'>): MailDraft {
+  addDraft(input: Omit<MailDraft, 'id' | 'status' | 'createdAt' | 'cc' | 'bcc' | 'sendAt'>
+    & Partial<Pick<MailDraft, 'cc' | 'bcc' | 'sendAt'>>): MailDraft {
     const draft = draftRow({ ...input, status: 'DRAFT', createdAt: new Date().toISOString() })
     if (draft === undefined) throw new Error('无效的草稿')
     this.set({ ...this.mailState, drafts: [...this.mailState.drafts, draft] })
     return draft
   }
 
-  updateDraft(id: string, patch: { subject?: unknown; body?: unknown }): MailDraft {
+  updateDraft(id: string, patch: { subject?: unknown; body?: unknown; cc?: unknown; bcc?: unknown; sendAt?: unknown }): MailDraft {
     const current = this.draft(id)
     if (current === undefined) throw new Error('草稿不存在')
     const next: MailDraft = {
       ...current,
       subject: patch.subject === undefined ? current.subject : text(patch.subject, MAIL_LIMITS.subjectChars),
       body: patch.body === undefined ? current.body : text(patch.body, MAIL_LIMITS.draftBodyChars),
+      cc: patch.cc === undefined ? current.cc : text(patch.cc, 320),
+      bcc: patch.bcc === undefined ? current.bcc : text(patch.bcc, 320),
+      sendAt: patch.sendAt === undefined ? current.sendAt : (text(patch.sendAt, 40) || null),
     }
     this.set({ ...this.mailState, drafts: this.mailState.drafts.map(row => row.id === id ? next : row) })
     return next
@@ -470,6 +697,177 @@ export class MailStore {
       ? { ...account, ...secret, status: failure === null ? 'active' as const : 'error' as const, lastErrorCode: failure?.code ?? null, lastErrorText: failure === null ? null : text(failure.message, 400) }
       : account)
     this.set({ ...this.mailState, accounts })
+  }
+
+  /** 局部更新账号元数据（签名、未读数、自动回复计数等），不动连接参数。 */
+  patchAccount(id: string, patch: Partial<Pick<MailAccount,
+    'signature' | 'lastSyncAt' | 'unreadCount' | 'autoSend' | 'autoSendDailyLimit'
+    | 'autoSentDay' | 'autoSentCount' | 'status' | 'lastErrorCode' | 'lastErrorText'>>): void {
+    const accounts = this.mailState.accounts.map(account => account.id === id ? { ...account, ...patch } : account)
+    this.set({ ...this.mailState, accounts })
+  }
+
+  /** 轻索引读取：跨账号或单账号，按时间倒序，可按主题/发件人模糊过滤。 */
+  indexEntries(accountId: string | null, limit: number, offset = 0, query = ''): MailIndexEntry[] {
+    const needle = query.trim().toLowerCase()
+    const rows = this.mailState.index
+      .filter(entry => accountId === null || entry.accountId === accountId)
+      .filter(entry => needle === '' || entry.subject.toLowerCase().includes(needle)
+        || entry.fromAddress.includes(needle) || entry.fromName.toLowerCase().includes(needle))
+      .sort((left, right) => Date.parse(right.receivedAt) - Date.parse(left.receivedAt))
+    return rows.slice(Math.max(0, offset), Math.max(0, offset) + Math.max(1, limit))
+  }
+
+  /** 合并同步得到的邮件头：按 accountId+key 覆盖，每账号只留最近若干条。 */
+  mergeIndex(accountId: string, entries: Omit<MailIndexEntry, 'accountId'>[]): void {
+    if (entries.length === 0) return
+    const incoming = new Map(entries.map(entry => [entry.key, { ...entry, accountId }]))
+    const kept = this.mailState.index.filter(entry => entry.accountId !== accountId || !incoming.has(entry.key))
+    const merged = [...kept, ...incoming.values()]
+      .sort((left, right) => Date.parse(right.receivedAt) - Date.parse(left.receivedAt))
+    const counts = new Map<string, number>()
+    const trimmed = merged.filter((entry) => {
+      const seen = (counts.get(entry.accountId) ?? 0) + 1
+      counts.set(entry.accountId, seen)
+      return seen <= MAIL_LIMITS.indexPerAccount
+    })
+    this.set({ ...this.mailState, index: trimmed })
+  }
+
+  /** 邮件移出收件箱后，从轻索引移除对应行。 */
+  dropIndexEntry(accountId: string, key: string): void {
+    const index = this.mailState.index.filter(entry => !(entry.accountId === accountId && entry.key === key))
+    if (index.length !== this.mailState.index.length) this.set({ ...this.mailState, index })
+  }
+
+  clearIndex(accountId?: string): number {
+    const before = this.mailState.index.length
+    const index = accountId === undefined
+      ? []
+      : this.mailState.index.filter(entry => entry.accountId !== accountId)
+    this.set({ ...this.mailState, index })
+    return before - index.length
+  }
+
+  rules(accountId: string): MailRule[] {
+    return this.mailState.rules.filter(rule => rule.accountId === accountId)
+  }
+
+  saveRule(input: Record<string, unknown>): MailRule {
+    const id = text(input.id, 64)
+    const existing = id === '' ? undefined : this.mailState.rules.find(rule => rule.id === id)
+    const rule = normalizeRule(input, existing)
+    const sameAccount = this.mailState.rules.filter(row => row.accountId === rule.accountId && row.id !== rule.id)
+    if (sameAccount.length >= MAIL_LIMITS.rulesPerAccount) throw new Error(`每个账号最多 ${MAIL_LIMITS.rulesPerAccount} 条规则`)
+    const rules = existing === undefined
+      ? [...this.mailState.rules, rule]
+      : this.mailState.rules.map(row => row.id === rule.id ? rule : row)
+    this.set({ ...this.mailState, rules })
+    return rule
+  }
+
+  removeRule(id: string): boolean {
+    const rules = this.mailState.rules.filter(rule => rule.id !== id)
+    if (rules.length === this.mailState.rules.length) return false
+    this.set({ ...this.mailState, rules })
+    return true
+  }
+
+  templates(accountId: string | null): MailTemplate[] {
+    return this.mailState.templates.filter(template => accountId === null || template.accountId === '' || template.accountId === accountId)
+  }
+
+  saveTemplate(input: Record<string, unknown>): MailTemplate {
+    const id = text(input.id, 64)
+    const existing = id === '' ? undefined : this.mailState.templates.find(template => template.id === id)
+    const template = normalizeTemplate(input, existing)
+    if (existing === undefined && this.mailState.templates.length >= MAIL_LIMITS.templates) {
+      throw new Error(`最多保存 ${MAIL_LIMITS.templates} 个模板`)
+    }
+    const templates = existing === undefined
+      ? [...this.mailState.templates, template]
+      : this.mailState.templates.map(row => row.id === template.id ? template : row)
+    this.set({ ...this.mailState, templates })
+    return template
+  }
+
+  removeTemplate(id: string): boolean {
+    const templates = this.mailState.templates.filter(template => template.id !== id)
+    if (templates.length === this.mailState.templates.length) return false
+    this.set({ ...this.mailState, templates })
+    return true
+  }
+
+  contacts(): MailContact[] {
+    return [...this.mailState.contacts].sort((left, right) =>
+      right.count - left.count || Date.parse(right.lastSeenAt) - Date.parse(left.lastSeenAt))
+  }
+
+  /** 收到来信时自动收录发件人：按地址累加次数并刷新最近时间。 */
+  touchContacts(accountId: string, people: Array<{ address: string; name: string }>, seenAt: string): void {
+    if (people.length === 0) return
+    const byAddress = new Map(this.mailState.contacts.map(contact => [contact.address, contact]))
+    for (const person of people) {
+      const address = person.address.trim().toLowerCase()
+      if (!address) continue
+      const current = byAddress.get(address)
+      byAddress.set(address, {
+        address,
+        name: person.name || current?.name || '',
+        accountId: current?.accountId || accountId,
+        count: (current?.count ?? 0) + 1,
+        lastSeenAt: seenAt,
+      })
+    }
+    const contacts = [...byAddress.values()]
+      .sort((left, right) => Date.parse(right.lastSeenAt) - Date.parse(left.lastSeenAt))
+      .slice(0, MAIL_LIMITS.contacts)
+    this.set({ ...this.mailState, contacts })
+  }
+
+  removeContact(address: string): boolean {
+    const target = address.trim().toLowerCase()
+    const contacts = this.mailState.contacts.filter(contact => contact.address !== target)
+    if (contacts.length === this.mailState.contacts.length) return false
+    this.set({ ...this.mailState, contacts })
+    return true
+  }
+
+  /** 到点的定时草稿。 */
+  dueDrafts(now: number): MailDraft[] {
+    return this.mailState.drafts.filter(draft =>
+      draft.status === 'DRAFT' && draft.sendAt !== null && Date.parse(draft.sendAt) <= now)
+  }
+
+  /** 同一发件人是否已在冷却窗口内被自动回复过。 */
+  repliedRecently(accountId: string, address: string, now: number, windowMs: number): boolean {
+    const target = address.trim().toLowerCase()
+    return this.mailState.autoReplied.some(reply =>
+      reply.accountId === accountId && reply.address === target && now - Date.parse(reply.at) < windowMs)
+  }
+
+  /** 记一次自动回复，供冷却判断；只保留最近的若干条。 */
+  recordAutoReply(accountId: string, address: string, at: string): void {
+    const entry = autoReplyRow({ accountId, address, at })
+    if (entry === undefined) return
+    const autoReplied = [...this.mailState.autoReplied, entry].slice(-MAIL_LIMITS.autoReplyLog)
+    this.set({ ...this.mailState, autoReplied })
+  }
+
+  /** 记一次自动发送；跨天自动清零，供每日上限判断。 */
+  markAutoSent(id: string, dayKey: string): number {
+    const account = this.mailState.accounts.find(row => row.id === id)
+    if (account === undefined) return 0
+    const count = (account.autoSentDay === dayKey ? account.autoSentCount : 0) + 1
+    this.patchAccount(id, { autoSentDay: dayKey, autoSentCount: count })
+    return count
+  }
+
+  /** 自动回复的当日剩余额度；上限为 0 表示关闭。 */
+  autoSendQuotaLeft(account: MailAccount, dayKey: string): number {
+    if (!account.autoSend || account.autoSendDailyLimit <= 0) return 0
+    const used = account.autoSentDay === dayKey ? account.autoSentCount : 0
+    return Math.max(0, account.autoSendDailyLimit - used)
   }
 
   /** 到期该收信的账号：启用、有收信服务器、且距上次处理超过自己的间隔。 */

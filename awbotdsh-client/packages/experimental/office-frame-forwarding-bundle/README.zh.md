@@ -1,5 +1,5 @@
 ---
-description: "面向 Desktop 的实验性原生 Office 只读预览。"
+description: "面向 Desktop 的实验性原生 Office 预览与可选编辑。"
 kind: "package-bundle"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-bundle"
 
 ## 概述
 
-“Office 只读预览”预装且默认关闭。在插件页面启用或关闭会像其他可选 bundle 一样即时生效。其插件仅在 Host 运行于 Desktop 内时渲染，因为原生帧传输由 Desktop 持有；在 Web 中沿用现有的 PDF 与表格预览。
+“Office 原生预览”预装且默认关闭。在插件页面启用或关闭会像其他可选 bundle 一样即时生效。其插件仅在 Host 运行于 Desktop 内时渲染，因为原生帧传输由 Desktop 持有；在 Web 中沿用现有的 PDF 与表格预览。文档默认只读，点击“编辑文档”后可键入、粘贴、撤销 / 重做并保存；保存按源文件版本校验，外部修改会被拒绝。
 
 ## 目录
 

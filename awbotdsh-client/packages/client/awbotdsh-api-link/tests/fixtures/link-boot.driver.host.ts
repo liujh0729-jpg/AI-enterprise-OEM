@@ -104,7 +104,7 @@ try {
   }
   if (withAipdd) {
     report.aipddKeyOnFirstSync = (await credentials.resolve('AIPDD_API_KEY'))?.value ?? ''
-    // 用户随后在 AIPDD 记录里改成自己的 Key：后续同步不得覆盖。
+    // 用户随后在 AIPDD Key 里改成自己的 Key：后续同步不得覆盖。
     await credentials.set('AIPDD_API_KEY', 'sk-user-kept')
     const third = await model.sync(true)
     report.aipddKeyAfterUserEdit = (await credentials.resolve('AIPDD_API_KEY'))?.value ?? ''
@@ -114,6 +114,10 @@ try {
     const aipdd = recordOf(providers.aipdd)
     report.aipddDisplayName = typeof aipdd.displayName === 'string' ? aipdd.displayName : ''
     report.aipddApiKeyEnv = typeof aipdd.apiKeyEnv === 'string' ? aipdd.apiKeyEnv : ''
+    report.aipddModels = Array.isArray(aipdd.models)
+      ? aipdd.models.map(model => String(recordOf(model).id))
+      : []
+    report.hasWorkbenchRow = Object.hasOwn(providers, 'awbotdsh-platform')
     report.hasPlatformAipddRow = Object.hasOwn(providers, 'awbotdsh-platform-aipdd')
   }
   await writeFile('link-boot.json', `${JSON.stringify(report, null, 2)}\n`, 'utf8')

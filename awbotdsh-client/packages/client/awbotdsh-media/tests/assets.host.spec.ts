@@ -1,9 +1,9 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createProject } from '../src/store.ts'
-import { createAssetToken, localAssetUrl, verifyAssetToken } from '../src/assets/link.ts'
+import { createAssetToken, localAssetReachable, localAssetUrl, verifyAssetToken, LOCAL_PUBLIC_URL_REQUIRED } from '../src/assets/link.ts'
 import { createFolder, deleteFolder, listLibrary, syncMainline, upsertEntry } from '../src/assets/library.ts'
 import { mediaParamsOf } from '../src/service.ts'
 
@@ -34,13 +34,32 @@ async function project() {
 }
 
 describe('本地资产库', () => {
-  it('同步主线素材并按相对路径幂等', async () => {
+  it('素材台账不登记生成产物，只保留用户素材', async () => {
     const state = await project()
     const first = await syncMainline(workspace, state)
-    expect(first.entries.map(entry => entry.kind)).toEqual(expect.arrayContaining(['portraits', 'scenes', 'frames']))
+    // 人物/场景/首帧等主线产物由 ArtifactStore 管理，不再进入素材台账。
+    expect(first.entries).toEqual([])
+    await upsertEntry(workspace, state.id, { name: 'ref.png', relative: 'references/ref.png', kind: 'references' })
     const second = await syncMainline(workspace, state)
-    expect(second.entries).toHaveLength(first.entries.length)
-    expect(new Set(second.entries.map(entry => entry.relative)).size).toBe(second.entries.length)
+    expect(second.entries.map(entry => entry.kind)).toEqual(['references'])
+  })
+
+  it('旧台账里的生成产物行读取时丢弃并回写', async () => {
+    await mkdir(join(workspace, 'p1', 'assets'), { recursive: true })
+    await writeFile(join(workspace, 'p1', 'assets', 'library.json'), JSON.stringify({
+      entries: [
+        { id: 'a1', name: '上传', relative: 'assets/uploads/a.png', kind: 'uploads', folderId: null, createdAt: '2026-01-01T00:00:00.000Z' },
+        { id: 'a2', name: '首帧', relative: 'ep001/frames/1.png', kind: 'frames', folderId: null, createdAt: '2026-01-01T00:00:00.000Z' },
+        { id: 'a3', name: '立绘', relative: 'characters/aqing.png', kind: 'portraits', folderId: null, createdAt: '2026-01-01T00:00:00.000Z' },
+      ],
+      folders: [],
+    }))
+    const library = await listLibrary(workspace, 'p1')
+    expect(library.entries.map(entry => entry.relative)).toEqual(['assets/uploads/a.png'])
+    const raw = JSON.parse(await readFile(join(workspace, 'p1', 'assets', 'library.json'), 'utf8')) as { entries: unknown[] }
+    expect(raw.entries).toHaveLength(1)
+    // 生成产物种类不能写进素材台账。
+    await expect(upsertEntry(workspace, 'p1', { name: 'x', relative: 'ep001/frames/2.png', kind: 'frames' as never })).rejects.toThrow(/ArtifactStore/)
   })
 
   it('新建与删除文件夹，素材保留但不归属文件夹', async () => {
@@ -53,12 +72,15 @@ describe('本地资产库', () => {
     expect(library.entries[0]?.folderId).toBeNull()
   })
 
-  it('本地外链令牌可校验、篡改失败，并带公开基址', async () => {
+  it('本地外链令牌可校验、篡改失败；无公开地址时拒绝给出相对地址', async () => {
     const link = await createAssetToken('p1', 'references/a.png')
     expect((await verifyAssetToken(link.token)).relative).toBe('references/a.png')
     await expect(verifyAssetToken(`${link.token}x`)).rejects.toThrow()
     expect(localAssetUrl('http://[::1]:3080', link.token)).toMatch(/^http:\/\/\[::1\]:3080\/drama-asset\//)
-    expect(localAssetUrl('', link.token)).toMatch(/^\/drama-asset\//)
+    // 相对地址外部模型不可达：宁可报错，也不返回看似可用的 `/drama-asset/...`
+    expect(() => localAssetUrl('', link.token)).toThrow(LOCAL_PUBLIC_URL_REQUIRED)
+    expect(localAssetReachable('')).toBe(false)
+    expect(localAssetReachable('https://example.com')).toBe(true)
   })
 
   it('参考图 URL 进入生成参数白名单，非法值被丢弃', () => {

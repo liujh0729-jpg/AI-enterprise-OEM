@@ -1,12 +1,11 @@
-import { readFile, writeFile, mkdir, stat, readdir, open } from 'node:fs/promises';
 import { dirname, join, resolve, isAbsolute, basename, extname } from 'node:path';
 import { homedir } from 'node:os';
-import { spawn, execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import {
+  directoryExists, execProcess, fileExists, openForAppend, readDirectory, readTextFileOrNull, spawnProcess
+} from './io.js';
 
-const execFileAsync = promisify(execFile);
-const isFile = path => stat(path).then(value => value.isFile(), () => false);
-const isDirectory = path => stat(path).then(value => value.isDirectory(), () => false);
+const isFile = path => fileExists(path);
+const isDirectory = path => directoryExists(path);
 const launchExtensions = new Set(['.exe', '.bat', '.cmd', '.ps1', '.lnk']);
 const isLaunchFile = path => launchExtensions.has(extname(path).toLowerCase());
 const launcherHint = /comfy|aki|绘世|启动|launcher|^(run|start)([_. -]|$)/i;
@@ -31,7 +30,7 @@ export async function inspectInstallation(input, { automatic = false } = {}) {
   for (const root of folders) {
     let app = 'ComfyUI';
     try {
-      const value = (await readFile(join(root, '.app_path'), 'utf8')).trim();
+      const value = (await readTextFileOrNull(join(root, '.app_path')) ?? '').trim();
       if (value && !isAbsolute(value) && !value.split(/[\\/]/).includes('..')) app = value;
     } catch {}
     const comfy = await isFile(join(root, 'main.py')) && await isDirectory(join(root, 'comfy')) ? root
@@ -59,7 +58,7 @@ export async function inspectInstallation(input, { automatic = false } = {}) {
   if (!file) {
     const scanRoots = new Set([folder, ...installations.map(item => item.root)]);
     for (const root of scanRoots) {
-      const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
+      const entries = await readDirectory(root);
       for (const entry of entries.slice(0, 200)) {
         // A generic "launcher.exe" in the Start Menu may launch an unrelated app.
         // Automatic suggestions need ComfyUI context; explicit selection never does.
@@ -89,7 +88,7 @@ export async function detectInstallations(config = {}, options = {}) {
       for (const suffix of ['', 'AI', 'ComfyUI', 'ComfyUI_windows_portable', 'tools']) {
         const parent = join(base, suffix);
         roots.add(parent);
-        const entries = await readdir(parent, { withFileTypes: true }).catch(() => []);
+        const entries = await readDirectory(parent);
         for (const entry of entries.slice(0, 200)) {
           if (entry.isDirectory() && /comfy|aki/i.test(entry.name)) roots.add(join(parent, entry.name));
         }
@@ -122,7 +121,7 @@ $dialog.DereferenceLinks = $false
 $dialog.CheckFileExists = $true`}
 try { if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Write(${kind === 'folder' ? '$dialog.SelectedPath' : '$dialog.FileName'}) } }
 finally { $dialog.Dispose(); $owner.Dispose() }`;
-  const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-STA', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
+  const { stdout } = await execProcess('powershell.exe', ['-NoProfile', '-STA', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
     { windowsHide: true, timeout: 180000, signal, maxBuffer: 16384, encoding: 'utf8' });
   return stdout.trim() || null;
 }
@@ -161,14 +160,14 @@ export class ComfyLauncher {
   constructor(runtime, options = {}) {
     this.runtime = runtime;
     this.platform = options.platform || process.platform;
-    this.spawn = options.spawn || spawn;
+    this.spawn = options.spawn || spawnProcess;
     this.picker = options.picker || pickWindowsPath;
     this.detectOptions = options.detectOptions;
     this.prepare = options.prepare || (async () => {});
     this.now = options.now || Date.now;
     this.probe = options.probe || (async (url = this.runtime.url) => {
       try {
-        const response = await fetch(url + '/system_stats', { signal: AbortSignal.timeout(4000) });
+        const response = await this.runtime.send(url + '/system_stats', { signal: AbortSignal.timeout(4000) });
         const body = await response.json();
         return response.ok && !!body.system;
       } catch { return false; }
@@ -182,7 +181,7 @@ export class ComfyLauncher {
     this.selected = config.launcher ? { ...config.launcher, kind: normalizeKind(config.launcher.kind) } : null;
     return this;
   }
-  async readConfig() { return JSON.parse(await readFile(this.runtime.configFile, 'utf8').catch(() => '{}')); }
+  async readConfig() { return await this.runtime.settings.read(); }
   async status() {
     // Share concurrent probes from multiple panels and keep media API reads inexpensive.
     if (!this.healthSample || this.healthSample.url !== this.runtime.url
@@ -213,10 +212,9 @@ export class ComfyLauncher {
     if (!['launcher', 'comfyui'].includes(kind)) throw new Error('请选择启动方式');
     const selected = (await inspectInstallation(path)).find(item => item.kind === kind && (kind !== 'launcher' || item.path.toLowerCase() === resolve(path).toLowerCase()));
     if (!selected) throw new Error('所选启动入口不可用，请重新检测或选择路径');
-    const config = await this.readConfig();
-    await mkdir(dirname(this.runtime.configFile), { recursive: true });
-    // Store a validated path and mode, never caller-supplied commands or shell arguments.
-    await writeFile(this.runtime.configFile, JSON.stringify({ ...config, launcher: { path: selected.path, kind } }, null, 2) + '\n', { mode: 0o600 });
+    // Store a validated path and mode, never caller-supplied commands or shell arguments. The
+    // settings adapter owns the read-modify-write, so a concurrent connect/installer update survives.
+    await this.runtime.settings.update(current => ({ ...current, launcher: { path: selected.path, kind } }));
     this.selected = { path: selected.path, kind };
     return this.status();
   }
@@ -244,7 +242,7 @@ export class ComfyLauncher {
     if (!target) throw new Error('保存的启动路径已失效，请重新选择');
     if (target.comfyRoot) await this.prepare(target);
     const logPath = join(dirname(this.runtime.configFile), 'launch.log');
-    const log = await open(logPath, 'a', 0o600);
+    const log = await openForAppend(logPath);
     await log.write('\n[' + new Date().toISOString() + '] ' + target.kind + ': ' + target.path + '\n');
     try {
       const { command, args, options = {} } = launchCommand(target, address);

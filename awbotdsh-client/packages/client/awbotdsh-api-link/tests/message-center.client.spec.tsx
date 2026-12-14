@@ -10,11 +10,11 @@ import { createElement } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apply, inject } from '../src/client/index.ts'
-import { MessageCenterBell } from '../src/client/message-center.tsx'
-import { LinkAccountRow } from '../src/client/account-row.tsx'
+import { MessageCenterBell } from '../src/client/inbox/message-center.tsx'
+import { LinkAccountRow } from '../src/client/account/account-row.tsx'
 import { en, zh } from '../src/client/locales.ts'
-import type { LinkBrandSnapshot } from '../src/client/brand.tsx'
-import type { MessageCenterSnapshot } from '../src/message-center-types.ts'
+import type { LinkBrandSnapshot } from '../src/client/account/brand.tsx'
+import type { MessageCenterSnapshot } from '../src/inbox/types.ts'
 
 afterEach(() => {
   cleanup()
@@ -36,7 +36,10 @@ const SNAPSHOT: MessageCenterSnapshot = {
 }
 
 // 测试只覆盖中文文案；字典键完整，断言到组件要求的命名空间翻译签名。
-const t = ((key: keyof typeof zh): string => zh[key]) as TranslateNS<'awbotdshApiLink'>
+// 按 `{name}` 占位替换参数，与运行时的插值口径一致。
+const t = ((key: keyof typeof zh, params?: Record<string, unknown>): string =>
+  zh[key].replace(/\{(\w+)\}/g, (_match, name: string) => name in (params ?? {}) ? String(params?.[name]) : `{${name}}`)
+) as TranslateNS<'awbotdshApiLink'>
 
 function mountBell(snapshot: MessageCenterSnapshot, refresh = vi.fn()): void {
   const source = { getSnapshot: () => snapshot, subscribe: () => () => {} }

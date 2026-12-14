@@ -26,7 +26,7 @@ import { ProtocolClient } from '../src/p2p/protocol-client.ts'
 import { PeerServer } from '../src/p2p/server.ts'
 import { Watermarker } from '../src/p2p/watermark.ts'
 import { RegistryCache } from '../src/bigdata/registry.ts'
-import { defaultBigdataSettings, type BigdataSettings } from '../src/bigdata/settings.ts'
+import { defaultBigdataSettings, deltasDir, type BigdataSettings } from '../src/bigdata/settings.ts'
 import { ShardStore } from '../src/bigdata/shard-store.ts'
 import { BigdataState } from '../src/bigdata/state-db.ts'
 import { SyncLoop } from '../src/bigdata/sync.ts'
@@ -284,7 +284,7 @@ describe.skipIf(!available)('live master alignment', () => {
     await registry.load()
     engine = new QueryEngine(state, store, registry)
     downloader = new Downloader({
-      state, store, client, settings: () => settings, token: () => state.licenseValue('token'),
+      state, store, client, deltasDir, settings: () => settings, token: () => state.licenseValue('token'),
       resolveShard: id => resolveShard(registry, id),
       deltaSources: () => [master.base],
     })
@@ -295,7 +295,7 @@ describe.skipIf(!available)('live master alignment', () => {
     ingest = new IngestQueue({ state, client, license, contributeBack: () => true })
     // 做种监听是在线义务的一部分：不上报、不下载时也必须在线
     peerServer = new PeerServer({
-      state, store, license, engine, settings: () => settings, originPubkey: () => publisher.publicKeyBase64,
+      state, store, license, engine, deltasDir, settings: () => settings, originPubkey: () => publisher.publicKeyBase64,
       watermark: new Watermarker(join(base, 'watermark.sqlite'), identity.peerId),
     })
     await peerServer.start()

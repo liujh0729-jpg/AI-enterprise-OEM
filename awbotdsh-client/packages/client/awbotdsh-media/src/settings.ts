@@ -1,7 +1,7 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import type { ArtifactSyncTargets, DramaSettings } from './types.js'
+import { SETTINGS_SCHEMA_VERSION, VIDEO_RESOLUTIONS, type ArtifactSyncTargets, type DramaSettings, type VideoResolution } from './types.js'
 
 export function dshHome(): string {
   return process.env.DSH_HOME || join(homedir(), '.dsh')
@@ -15,13 +15,46 @@ export function settingsFile(): string {
   return join(pluginRoot(), 'settings.json')
 }
 
+/**
+ * 校验 settings.json 的 `schemaVersion` 并返回设置正文。
+ *
+ * 没有版本字段的旧文件按版本 0（裸对象）读取，由 `normalizeSettings` 逐项补默认值完成迁移；
+ * 高于当前版本直接拒绝——旧插件用默认值覆盖新版本写下的设置是数据丢失而不是降级。
+ * @param raw - 解析后的 settings.json。
+ */
+function settingsBodyOf(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('settings.json 顶层必须是 JSON 对象')
+  const doc = raw as Record<string, unknown>
+  const version = doc.schemaVersion
+  if (version === undefined) return doc
+  if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1) {
+    throw new Error(
+      `settings.json 的 schemaVersion 非法（${String(version)}），当前最高支持 ${String(SETTINGS_SCHEMA_VERSION)}；`
+      + '请修复该字段，或删除文件恢复默认设置',
+    )
+  }
+  if (version > SETTINGS_SCHEMA_VERSION) {
+    throw new Error(
+      `settings.json 的 schemaVersion 为 ${String(version)}，高于当前插件支持的 ${String(SETTINGS_SCHEMA_VERSION)}；`
+      + '请升级创作插件后再修改设置，避免旧版本覆盖新配置',
+    )
+  }
+  return doc
+}
+
 export function defaultSettings(): DramaSettings {
   return {
     appearance: 'follow',
     workspaceDir: join(pluginRoot(), 'projects'),
     vectcutDir: '',
     textSelection: null,
+    visionSelection: null,
+    musicModel: '',
+    embeddingModel: '',
+    embeddingDimension: 0,
+    enhanceModel: '',
     aspectRatio: '9:16',
+    videoResolution: '720p',
     targetEpisodes: 12,
     targetBeats: 18,
     embedUrl: '',
@@ -67,6 +100,12 @@ function cleanRatio(value: unknown): string {
   return ['9:16', '16:9', '1:1', '4:3', '3:4', '4:5', '21:9'].includes(text) ? text : '9:16'
 }
 
+/** 视频分辨率只认两档；缺省或非法时沿用已有配置（默认 720p），不把空值带进生成。 */
+function cleanVideoResolution(value: unknown, fallback: VideoResolution): VideoResolution {
+  const text = typeof value === 'string' ? value.trim() : ''
+  return (VIDEO_RESOLUTIONS as readonly string[]).includes(text) ? text as VideoResolution : fallback
+}
+
 
 export function normalizeSettings(raw: unknown, base: DramaSettings = defaultSettings()): DramaSettings {
   const input = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
@@ -75,14 +114,26 @@ export function normalizeSettings(raw: unknown, base: DramaSettings = defaultSet
     : null
   const provider = cleanText(selection?.provider, 200)
   const model = cleanText(selection?.model, 200)
+  const vision = input.visionSelection && typeof input.visionSelection === 'object'
+    ? input.visionSelection as Record<string, unknown>
+    : null
+  const visionProvider = cleanText(vision?.provider, 200)
+  const visionModel = cleanText(vision?.model, 200)
   const workspace = (typeof input.workspaceDir === 'string' && input.workspaceDir ? input.workspaceDir : base.workspaceDir).trim()
   const drafts = (typeof input.vectcutDir === 'string' ? input.vectcutDir : base.vectcutDir).trim()
+  const dimension = Number(input.embeddingDimension)
   return {
     appearance: input.appearance === 'light' || input.appearance === 'dark' || input.appearance === 'follow' ? input.appearance : base.appearance,
     workspaceDir: workspace || base.workspaceDir,
     vectcutDir: drafts,
     textSelection: provider && model ? { provider, model } : null,
+    visionSelection: visionModel ? { provider: visionProvider, model: visionModel } : null,
+    musicModel: cleanText(input.musicModel ?? base.musicModel, 200),
+    embeddingModel: cleanText(input.embeddingModel ?? base.embeddingModel, 200),
+    embeddingDimension: Number.isFinite(dimension) && dimension > 0 ? Math.min(8192, Math.round(dimension)) : base.embeddingDimension,
+    enhanceModel: cleanText(input.enhanceModel ?? base.enhanceModel, 200),
     aspectRatio: cleanRatio(input.aspectRatio ?? base.aspectRatio),
+    videoResolution: cleanVideoResolution(input.videoResolution, base.videoResolution),
     targetEpisodes: cleanCount(input.targetEpisodes, 1, 200, base.targetEpisodes),
     targetBeats: cleanCount(input.targetBeats, 4, 80, base.targetBeats),
     embedUrl: cleanText(input.embedUrl ?? base.embedUrl, 500),
@@ -119,18 +170,34 @@ export function cleanArtifactSync(value: unknown, fallback: ArtifactSyncTargets)
   return { project: pick('project'), local: pick('local'), cloud: pick('cloud') }
 }
 
+/**
+ * 读取设置并做增量迁移。
+ *
+ * 文件缺失或 JSON 损坏时按默认值启动（插件初始化不能因此失败）；但版本非法/高于当前版本
+ * 会明确报错，避免随后一次保存把不认识的设置洗掉。
+ */
 export async function loadSettings(): Promise<DramaSettings> {
+  let raw: unknown
   try {
-    const raw: unknown = JSON.parse(await readFile(settingsFile(), 'utf8'))
-    return normalizeSettings(raw)
+    raw = JSON.parse(await readFile(settingsFile(), 'utf8'))
   } catch {
     return defaultSettings()
   }
+  return normalizeSettings(settingsBodyOf(raw))
 }
 
+/** 原子写入设置（临时文件 + 替换），并显式写入 `schemaVersion`。 */
 export async function saveSettings(next: DramaSettings): Promise<DramaSettings> {
   const clean = normalizeSettings(next)
-  await mkdir(dirname(settingsFile()), { recursive: true })
-  await writeFile(settingsFile(), JSON.stringify(clean, null, 2) + '\n', { mode: 0o600 })
+  const file = settingsFile()
+  await mkdir(dirname(file), { recursive: true })
+  const temp = `${file}.tmp-${process.pid}-${Date.now()}`
+  await writeFile(temp, JSON.stringify({ schemaVersion: SETTINGS_SCHEMA_VERSION, ...clean }, null, 2) + '\n', { mode: 0o600 })
+  try {
+    await rename(temp, file)
+  } catch {
+    await rm(file, { force: true })
+    await rename(temp, file)
+  }
   return clean
 }

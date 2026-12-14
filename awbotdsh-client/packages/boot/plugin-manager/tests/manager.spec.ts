@@ -3012,3 +3012,34 @@ it('links installation-provided packages as pnpm overrides, keeping the update t
   expect(workspace.overrides).not.toHaveProperty('other-bundle')
   expect(workspace.overrides['host-lib']).toBe(`link:${join(home, 'node_modules', 'host-lib')}`)
 })
+
+it('falls back to the P2P mirror when a tarball URL cannot be reached', async () => {
+  const mirrorRoot = mkdtempSync(join(tmpdir(), 'dsh-mirror-'))
+  const tarball = join(mirrorRoot, 'extra-2.0.0.tgz')
+  writeFileSync(tarball, 'mirror tarball')
+  onTestFinished(() => { rmSync(mirrorRoot, { recursive: true, force: true }) })
+  const mirror = { fetch: vi.fn(async () => tarball), seed: vi.fn(async () => undefined) }
+  const { manager, dir } = await fixture('live', false, (ctx) => {
+    (ctx as unknown as { provide(name: string, value: unknown): void }).provide('awbotdshPluginPackages', mirror)
+  })
+  const pnpm = vi.spyOn(operations, 'runProfilePnpm').mockImplementation(async (_context, args) => {
+    const spec = args[1] ?? ''
+    if (args[0] === 'add' && spec.startsWith('https://')) {
+      return { exitCode: 1, output: 'network down', truncated: false, logPath: join(dir, 'pnpm.log'), kind: 'network' }
+    }
+    if (args[0] === 'add' && spec === tarball) {
+      sourceBundle(dir, 'extra', '2.0.0')
+      profileDepends(dir, { extra: `file:${tarball}` })
+    }
+    return { exitCode: 0, output: 'ok', truncated: false, logPath: join(dir, 'pnpm.log') }
+  })
+  onTestFinished(() => { pnpm.mockRestore() })
+  const sha256 = 'c'.repeat(64)
+  const result = await manager.installBundle('https://example.test/extra-2.0.0.tgz', {
+    replace: true, expected: { name: 'extra', version: '2.0.0' }, expectedSha256: sha256,
+  })
+  expect(result).toMatchObject({ application: 'applied', bundle: 'extra', version: '2.0.0' })
+  expect(mirror.fetch).toHaveBeenCalledWith({ sha256, name: 'extra', version: '2.0.0' })
+  expect(mirror.seed).not.toHaveBeenCalled()
+  expect(pnpm.mock.calls.some(call => call[1][1] === tarball)).toBe(true)
+})

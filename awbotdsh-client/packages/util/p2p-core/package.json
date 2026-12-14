@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-p2p-core",
   "description": "Host-side P2P piece manifest, scheduler, capability token and reciprocity ledger shared by AWBotDSH plugins",
-  "version": "1.8.3",
+  "version": "1.8.4",
   "private": true,
   "type": "module",
   "main": "lib/index.js",

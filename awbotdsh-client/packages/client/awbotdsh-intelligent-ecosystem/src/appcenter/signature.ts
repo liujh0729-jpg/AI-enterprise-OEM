@@ -6,7 +6,7 @@
  * @module @aipdd/dsh-awbotdsh-intelligent-ecosystem/appcenter/signature
  */
 import { createPublicKey, verify } from 'node:crypto'
-import { canonicalJson } from '../p2p/crypto.ts'
+import { canonicalJson } from '../p2p/public.ts'
 import type { AppCenterIndex } from './manifest.ts'
 
 export interface SignatureVerdict {

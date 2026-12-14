@@ -43,11 +43,12 @@ import { checkGitConnection, checkGithubConnection, type GithubConnectionFailure
 import { chooseGitTransport, sshGitSpec } from './git-transport.ts'
 import { newerVersions, VERSION_FIELDS, VERSION_LIST_FIELDS, versionFacts } from './versions.ts'
 import { describeUpdateSource, readUpdateSources, resolvePluginUpdate, type PluginUpdateSource } from './update-sources.ts'
+import { isHttpTarballSpec, isMirroredPlugin, shouldUseP2PFallback } from './p2p-fallback.ts'
 import type {
   BundleDetail, BundleInfo, BundleRowInfo, ChangeResult, InspectOptions, InstallBundleOptions, ListVersionsOptions, ManagementError,
   PackageResult, PluginChange, PluginEntryId, PluginInfo, PluginInstallCancellation, PluginInstallProgress, PluginInstallRequestId,
-  PluginRegistries, PluginSpecInspection, PluginUpdateEntry, PluginUpdateResult, PluginUpdateStep, PluginVersion, PluginVersionList, Registry,
-  RegistryAttempt, UpdateBundleOptions,
+  PluginRegistries, PluginSpecInspection, PluginUpdateEntry, PluginUpdateResult, PluginUpdateStep, PluginVersion,
+  PluginVersionList, Registry, RegistryAttempt, UpdateBundleOptions,
   PluginOperation, PluginOperationId,
 } from './types.ts'
 export type * from './types.ts'
@@ -183,6 +184,18 @@ interface UpdatePlan {
   spec: string
   registry: Registry | undefined
   saveExact: boolean
+  /** Content digest published with the source entry, used for a P2P fallback. */
+  sha256?: string
+}
+
+/**
+ * Optional product service that mirrors plugin tarballs through its P2P asset network.
+ * The index still supplies versions and digests; this service only fetches the same bytes
+ * when the declared URL is unreachable, and seeds successful downloads back into the network.
+ */
+interface PluginPackageMirror {
+  fetch(input: { sha256: string; name: string; version: string }): Promise<string>
+  seed(input: { url: string; sha256?: string; name: string; version: string }): Promise<void>
 }
 
 /**
@@ -863,6 +876,7 @@ export class PluginManager extends TypertRemoteService {
     const installTarget = async (replace = false): Promise<ChangeResult> => {
       const result = await settled('install', spec, this.installBundle(spec, {
         saveExact, enabled, expected: { name, version },
+        ...planned.sha256 === undefined ? {} : { expectedSha256: planned.sha256 },
         ...registry === undefined ? {} : { registry }, ...requestId === undefined ? {} : { requestId },
         ...replace ? { replace: true } : {},
       }))
@@ -1026,7 +1040,10 @@ export class PluginManager extends TypertRemoteService {
     if (!semver.eq(update.version, version)) {
       return { code: 'invalid-spec', diagnostic: `${target.bundle.name} sources offer ${update.version}, not ${version}` }
     }
-    return { spec: update.spec, registry: undefined, saveExact: false }
+    return {
+      spec: update.spec, registry: undefined, saveExact: false,
+      ...update.sha256 === undefined ? {} : { sha256: update.sha256 },
+    }
   }
 
   /**
@@ -1061,7 +1078,23 @@ export class PluginManager extends TypertRemoteService {
       this.sourceUpdates.set(bundle.name, { at: Date.now(), entry })
       if (entry !== undefined) entries.push(entry)
     }))
-    return entries.sort((left, right) => left.name.localeCompare(right.name))
+    const sorted = entries.sort((left, right) => left.name.localeCompare(right.name))
+    // Offer every available update to the optional P2P plugin channel; the service caches and
+    // throttles repeated page checks, and does nothing when P2P is off.
+    const mirror = this.pluginPackageMirror()
+    if (mirror !== undefined) {
+      for (const entry of sorted) {
+        if (!isMirroredPlugin(entry.name) || !isHttpTarballSpec(entry.spec)) continue
+        void mirror.seed({
+          url: entry.spec,
+          ...entry.sha256 === undefined ? {} : { sha256: entry.sha256 },
+          name: entry.name, version: entry.available,
+        }).catch((error: unknown) => {
+          this.ownerContext.logger.warn(`Could not seed ${entry.spec} into the P2P plugin channel`, error)
+        })
+      }
+    }
+    return sorted
   }
 
   /**
@@ -1260,7 +1293,28 @@ export class PluginManager extends TypertRemoteService {
         /* v8 ignore next -- the plan is never empty, so a run always settled */
         if (run === undefined) throw new Error('no registry was asked')
         // A terminated run reports no usable exit status, so neither its files nor its bundle are trusted.
-        const succeeded = run.exitCode === 0 && run.timedOut !== true
+        let succeeded = run.exitCode === 0 && run.timedOut !== true
+        let mirrored = false
+        const expected = options?.expected
+        const expectedSha256 = options?.expectedSha256
+        // GitHub remains the first source. A tarball URL that cannot be reached may be fetched from
+        // the optional P2P asset network, which is keyed by the index's sha256.
+        if (!succeeded && expected !== undefined && expectedSha256 !== undefined && shouldUseP2PFallback({
+          name: expected.name, spec, expectedSha256,
+          ...run.kind === undefined ? {} : { kind: run.kind },
+          ...run.timedOut === true ? { timedOut: true } : {},
+        })) {
+          await this.restoreFiles(files)
+          const mirror = await this.installFromMirror(
+            spec, expected, expectedSha256, control.abort.signal, requestId, options?.saveExact === true,
+          )
+          if (mirror !== undefined) {
+            run = mirror
+            result.packageResult = mirror
+            succeeded = mirror.exitCode === 0 && mirror.timedOut !== true
+            mirrored = succeeded
+          }
+        }
         if (succeeded) delete result.failedAt
         if (!succeeded) {
           // pnpm-workspace.yaml is not restored, so the names it left undecided, or reported as blocked, are offered for approval.
@@ -1269,6 +1323,21 @@ export class PluginManager extends TypertRemoteService {
             this.ownerContext.logger.warn('Could not read pending build approvals after pnpm failed', error)
           }
           throw new Error(run.output)
+        }
+        // A successful GitHub download is offered back to the P2P network so other clients can
+        // install the same tarball when GitHub is unreachable. This is best-effort and never
+        // delays or fails the installation.
+        if (!mirrored && isHttpTarballSpec(spec) && expected !== undefined && isMirroredPlugin(expected.name)) {
+          const mirror = this.pluginPackageMirror()
+          if (mirror !== undefined) {
+            void mirror.seed({
+              url: spec,
+              ...expectedSha256 === undefined ? {} : { sha256: expectedSha256 },
+              name: expected.name, version: expected.version,
+            }).catch((error: unknown) => {
+              this.ownerContext.logger.warn(`Could not seed ${spec} into the P2P plugin channel`, error)
+            })
+          }
         }
         const after = readProfileManifest('dsh', this.profile.dir).dependencies ?? {}
         const installed = Object.keys(after).filter(name => before[name] !== after[name])
@@ -1409,6 +1478,38 @@ export class PluginManager extends TypertRemoteService {
     const overrides = [...new Set(patches.flatMap(item =>
       item.insert === undefined && typeof item.id === 'string' && !declared.has(item.id) ? [item.id] : []))]
     return { rows, overrides }
+  }
+
+  /** The optional product service that mirrors plugin tarballs over its P2P asset network. */
+  private pluginPackageMirror(): PluginPackageMirror | undefined {
+    return (this.ownerContext as unknown as { get(name: string): unknown }).get('awbotdshPluginPackages') as PluginPackageMirror | undefined
+  }
+
+  /**
+   * Fetch a tarball from the P2P plugin channel and install it from the local file.
+   * @returns the run's result, or undefined when the service, network, or install attempt is unavailable.
+   */
+  private async installFromMirror(
+    spec: string, expected: { name: string; version: string }, sha256: string,
+    signal: AbortSignal, requestId: PluginInstallRequestId | undefined, saveExact: boolean,
+  ): Promise<PackageResult | undefined> {
+    const mirror = this.pluginPackageMirror()
+    if (mirror === undefined) return undefined
+    if (!isMirroredPlugin(expected.name)) return undefined
+    let path: string
+    try {
+      path = await mirror.fetch({ sha256, name: expected.name, version: expected.version })
+    } catch (error) {
+      this.ownerContext.logger.warn(`P2P fallback for ${spec} is unavailable`, error)
+      return undefined
+    }
+    if (requestId !== undefined) this.ownerContext.emit('plugin-manager/install-state', { requestId, phase: 'installing' })
+    try {
+      return await this.runPnpm(['add', path, ...saveExact ? ['--save-exact'] : []], signal, requestId, expected)
+    } catch (error) {
+      this.ownerContext.logger.warn(`P2P fallback install from ${path} failed`, error)
+      return undefined
+    }
   }
 
   /** Run one pnpm command in the profile, streaming its output as install-log chunks; `expected` is the package an `add` must install. */

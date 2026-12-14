@@ -7,6 +7,9 @@ import { RoutingTable, bucketIndex, type RoutingNode } from './routing.ts'
 const ALPHA = 3
 const LOOKUP_ROUNDS = 8
 const DEFAULT_TTL_MS = 10 * 60_000
+/** 网络写入配额：全表与单发布者上限；超出后拒绝新记录，已有记录仍可读。 */
+const MAX_STORED_RECORDS = 10_000
+const MAX_RECORDS_PER_PUBLISHER = 500
 
 /** DHT 线上的最小 RPC 契约：所有节点（插件、母机、Bootstrap 种子）都实现这几个入口。 */
 export interface DhtWire {
@@ -183,6 +186,10 @@ export class DhtNode {
 
   handleStore(from: NodeInfo, record: SignedRecord): Promise<{ stored: boolean }> {
     this.learnPeer(from)
+    // 网络写入配额：单发布者与全表都要有上限，避免匿名节点把内存表撑爆。
+    if (this.records.size() >= MAX_STORED_RECORDS || this.records.countPublisher(record.publisher) >= MAX_RECORDS_PER_PUBLISHER) {
+      return Promise.resolve({ stored: false })
+    }
     // 公钥随记录携带：只能验记录自身完整性，且 publisher 必须是公钥的哈希
     const publicKey = record.publicKey ?? ''
     if (!publicKey || peerIdOf(Buffer.from(publicKey, 'base64')) !== record.publisher) return Promise.resolve({ stored: false })

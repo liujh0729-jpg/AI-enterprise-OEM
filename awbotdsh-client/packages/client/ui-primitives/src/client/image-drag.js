@@ -14,7 +14,7 @@ export function useImageDrag(actions, src, name, original, resourceAddress) {
     const source = useMemo(() => original === undefined
         ? { kind: 'url', url: src, name, mediaType: '', resourceAddress }
         : { kind: 'blob', blob: original, name, mediaType: original.type, resourceAddress }, [src, name, original, resourceAddress]);
-    const state = useRef();
+    const state = useRef(undefined);
     const dragged = useRef(false);
     const release = useCallback(() => {
         const previous = state.current;

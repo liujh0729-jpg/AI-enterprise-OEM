@@ -69,7 +69,7 @@ production 发布使用产品版本本身，不传 `--build-version`。其上传
 
 ## 配置与本地构建
 
-macOS 和 Windows 未签名安装包使用与本地 Web 构建相同的本地化 **DSH 本地构建** 标签及版本/commit 徽标。签名安装包保留官方品牌，包括 test 部署和跳过公证的 macOS 构建。原生应用及安装器名称不变。
+无论签名、未签名还是 `--profile local` 本地构建，安装包在窗口标题和侧栏品牌上都保持 AWBotDSH 产品名。未签名或本地构建只在品牌旁附加本地化的「本地构建」标签和版本/commit 徽标作为副标识，不会替换产品名。签名安装包保留官方品牌，包括 test 部署和跳过公证的 macOS 构建。原生应用及安装器名称不变。
 
 每个可分发性客户端都要求通过绝对路径 `AWBOTDSH_PACKAGE_KERNEL_DIR` 提供仓库外的指纹 Chromium 内核，二进制不进入 Git。输入校验、暂存、`afterPack` 与 `afterSign` 必须共同遵守[内核契约](../resources/kernels/README.md)；`--prepare-only` 不生成客户端，是唯一不要求内核的打包模式。
 

@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { apply } from '../src/media/index.js'
-import { strOf } from '../src/narrow.js'
+import { apply } from '../src/multimodal/index.js'
+import { strOf } from '../src/core/json.js'
 
 /** 工具回执里的 JSON 对象成员。 */
 interface JsonRecord { [key: string]: unknown }

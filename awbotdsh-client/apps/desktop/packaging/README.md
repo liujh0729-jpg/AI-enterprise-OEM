@@ -69,7 +69,7 @@ The installer embeds `DSH_DESKTOP_UPDATE_CHANNEL` (`nightly` by default, or `sta
 
 ## Configuration and local builds
 
-Unsigned macOS and Windows packages use the same localized **DSH Local Build** label and version/commit badge as local Web builds. Signed packages keep official branding, including test deployments and macOS builds that skip notarization. Native application and installer names are unchanged.
+Every package keeps the AWBotDSH product name in the window title and the sidebar brand, whether it is signed, unsigned, or a local `--profile local` build. An unsigned or local build adds the localized local-build label beside the brand and the version/commit badge as secondary identity; it never replaces the product name. Signed packages keep official branding, including test deployments and macOS builds that skip notarization. Native application and installer names are unchanged.
 
 Every distributable client requires an externally supplied fingerprint Chromium runtime through the absolute `AWBOTDSH_PACKAGE_KERNEL_DIR` path. Kernel binaries remain outside Git. Input validation, staging, `afterPack`, and `afterSign` must each preserve the [kernel contract](../resources/kernels/README.md); `--prepare-only` is the only packaging mode that does not generate a client and therefore does not require the kernel.
 

@@ -1,5 +1,8 @@
-import { BIGDATA_DEFAULTS, ORIGIN_PATHS, PROTOCOL_VERSION, deltaPath, piecePath } from '../bigdata/constants.ts'
-import { P2PError, toP2PError } from '../bigdata/errors.ts'
+import { canonicalJson, decodeRawPublicKey, verifyEd25519 } from './crypto.ts'
+import { endpointAllowed } from './endpoint.ts'
+import { P2PError, toP2PError } from './errors.ts'
+import { P2P_LIMITS } from './limits.ts'
+import { ORIGIN_PATHS, PROTOCOL_VERSION, deltaPath, piecePath } from './protocol.ts'
 import type {
   Envelope,
   IngestEvent,
@@ -19,8 +22,7 @@ import type {
   RegistryFilterField,
   RegistrySnapshot,
   P2PColumnKind,
-} from '../bigdata/types.ts'
-import { canonicalJson, decodeRawPublicKey, verifyEd25519 } from './crypto.ts'
+} from './protocol.ts'
 
 export interface ProtocolOptions {
   baseUrl: () => string
@@ -287,7 +289,7 @@ export class ProtocolClient {
   }
 
   private async json<T>(method: 'GET' | 'POST', path: string, options: { body?: unknown; withAuth?: boolean; keySource?: 'license' | 'platform'; timeoutMs?: number } = {}): Promise<T> {
-    const timeout = options.timeoutMs ?? this.options.timeoutMs ?? BIGDATA_DEFAULTS.originTimeoutMs
+    const timeout = options.timeoutMs ?? this.options.timeoutMs ?? P2P_LIMITS.originTimeoutMs
     const init: RequestInit = {
       method,
       headers: { ...this.headers(options.withAuth === true, options.keySource), ...(options.body === undefined ? {} : { 'content-type': 'application/json' }) },
@@ -404,27 +406,32 @@ export class ProtocolClient {
     shard: { dataset: string; dim_key: string; dim_hash: string; revision: number },
     index: number,
   ): Promise<{ body: Buffer; sha256: string }> {
+    if (!endpointAllowed(endpoint)) throw new P2PError('P2P_PEER_UNREACHABLE', `分片源地址不被允许：${endpoint}`)
     const base = endpoint.replace(/\/+$/, '')
-    const timeout = this.options.timeoutMs ?? BIGDATA_DEFAULTS.originTimeoutMs
+    const timeout = this.options.timeoutMs ?? P2P_LIMITS.originTimeoutMs
     let response: Response
     try {
       response = await this.fetchImpl(`${base}${piecePath(shard.dataset, shard.dim_key, shard.dim_hash, shard.revision, index)}`, {
         method: 'GET',
         headers: this.headers(true),
+        redirect: 'error',
         signal: AbortSignal.timeout(timeout),
       })
     } catch (error) {
       throw new P2PError('P2P_UPSTREAM_UNAVAILABLE', error instanceof Error ? error.message : String(error), { retryable: true })
     }
     if (!response.ok) throw await errorFromResponse(response, `piece ${index} HTTP ${response.status}`)
+    const declared = Number(response.headers.get('content-length') ?? 0)
+    if (declared > P2P_LIMITS.pieceBytesMax) throw new P2PError('P2P_QUOTA_EXCEEDED', `piece ${index} 声明 ${declared} 字节`)
     const body = Buffer.from(await response.arrayBuffer())
+    if (body.length > P2P_LIMITS.pieceBytesMax) throw new P2PError('P2P_QUOTA_EXCEEDED', `piece ${index} 返回 ${body.length} 字节`)
     return { body, sha256: (response.headers.get('x-piece-sha256') ?? '').toLowerCase() }
   }
 
   /** Delta 二进制：从指定节点按数据集+序号取，摘要由清单核对（调用方负责）。 */
   async deltaFrom(endpoint: string, dataset: string, seq: number): Promise<{ body: Buffer; sha256: string }> {
     const base = endpoint.replace(/\/+$/, '')
-    const timeout = this.options.timeoutMs ?? BIGDATA_DEFAULTS.originTimeoutMs
+    const timeout = this.options.timeoutMs ?? P2P_LIMITS.originTimeoutMs
     let response: Response
     try {
       response = await this.fetchImpl(`${base}${deltaPath(dataset, seq)}`, {
@@ -456,7 +463,7 @@ export class ProtocolClient {
       page_size: Math.min(200, Math.max(1, request.limit)),
       limit: request.limit,
     }
-    const timeout = this.options.timeoutMs ?? BIGDATA_DEFAULTS.originTimeoutMs
+    const timeout = this.options.timeoutMs ?? P2P_LIMITS.originTimeoutMs
     let response: Response
     try {
       response = await this.fetchImpl(this.url(path), {

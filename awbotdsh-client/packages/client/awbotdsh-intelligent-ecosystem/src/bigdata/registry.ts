@@ -1,10 +1,10 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { BIGDATA_DEFAULTS } from './constants.ts'
-import { normalizeManifest, normalizeRegistry } from '../p2p/protocol-client.ts'
-import { canonicalJson, verifyEd25519 } from '../p2p/crypto.ts'
-import { recordKeyOf, type SignedRecord } from '../p2p/record-store.ts'
-import type { DhtNode } from '../p2p/dht.ts'
+import { normalizeManifest, normalizeRegistry } from '../p2p/public.ts'
+import { canonicalJson, verifyEd25519 } from '../p2p/public.ts'
+import { recordKeyOf, type SignedRecord } from '../p2p/public.ts'
+import type { DhtNode } from '../p2p/public.ts'
 import type { ManifestSnapshot, RegistryDataset, RegistrySnapshot } from './types.ts'
 
 interface ManifestCache {
@@ -72,9 +72,10 @@ function ageOk(fetchedAt: string, ttlMs: number, now = Date.now()): boolean {
 export class RegistryCache {
   private registry: RegistrySnapshot = EMPTY_REGISTRY
   private manifests = new Map<string, ManifestSnapshot>()
-  /** 首次信任自动固定的发布者公钥；配置里的公钥优先，二者合并参与验签。 */
-  private readonly pinned = new Set<string>()
+  /** 未配置信任公钥时收到的候选发布者公钥：只登记、上报确认，绝不自动参与验签（fail-closed）。 */
   private readonly pendingPins = new Set<string>()
+  /** 已上报过的候选公钥：同一公钥每个进程只上报一次，避免反复打扰宿主。 */
+  private readonly reportedPins = new Set<string>()
 
   constructor(
     private readonly dht: DhtNode,
@@ -86,7 +87,7 @@ export class RegistryCache {
     private readonly originBase: () => string = () => '',
     /** 随机源：母机兜底按概率触发，测试可固定为必定命中。 */
     private readonly random: () => number = Math.random,
-    /** 首次收到签名目录时自动固定发布者公钥（TOFU），由宿主持久化。 */
+    /** 待确认的发布者公钥上报（供宿主/界面确认后写进配置）；上报本身不构成信任。 */
     private readonly onPin?: (keys: string[]) => Promise<void> | void,
   ) {}
 
@@ -146,7 +147,8 @@ export class RegistryCache {
   private publishers(): string[] {
     const value: unknown = this.pubkeys()
     const list = Array.isArray(value) ? value : typeof value === 'string' ? [value] : []
-    return [...new Set([...list, ...this.pinned].filter((item): item is string => typeof item === 'string' && !!item))]
+    // 唯一信任来源是用户配置（含宿主写入的已确认公钥）；pending 候选不并入
+    return [...new Set(list.filter((item): item is string => typeof item === 'string' && !!item))]
   }
 
   private verifyWith(publicKey: string, message: string, signature: string): boolean {
@@ -159,12 +161,11 @@ export class RegistryCache {
     return this.publishers().some(publicKey => this.verifyWith(publicKey, message, signature))
   }
 
-  /** 把首次信任的发布者公钥交给宿主持久化，供后续清单/目录验签。 */
-  private async commitPins(): Promise<void> {
-    if (!this.pendingPins.size) return
-    const keys = [...this.pendingPins]
-    this.pendingPins.clear()
-    for (const key of keys) this.pinned.add(key)
+  /** 把待确认的发布者公钥上报宿主（界面确认/持久化）；不改变本进程的信任集合。 */
+  private async reportPending(): Promise<void> {
+    const keys = [...this.pendingPins].filter(key => !this.reportedPins.has(key))
+    if (!keys.length) return
+    for (const key of keys) this.reportedPins.add(key)
     await this.onPin?.(keys)
   }
 
@@ -184,12 +185,15 @@ export class RegistryCache {
         }
         const canonical = canonicalJson(body)
         if (!this.signedByPublisher(canonical, signed)) {
-          // 未显式配置信任公钥时按首次信任（TOFU）固定目录自带的发布者公钥；
-          // 配置过公钥则只认配置，避免被未知发布者顶替。
+          // 未显式配置信任公钥时只登记待确认（pending）发布者公钥，交给宿主/界面确认；
+          // 目录本次不采信（fail-closed）：只有公钥进了配置，后续同步才可能通过验签，
+          // 避免首个发布者劫持数据集。配置过公钥则只认配置，未知发布者的目录同样丢弃。
           const configured = Array.isArray(this.pubkeys()) ? this.pubkeys() as string[] : [this.pubkeys() as string]
           const embedded = typeof record.payload.publisher_key_id === 'string' ? record.payload.publisher_key_id.trim() : ''
           if (configured.filter(Boolean).length > 0 || !embedded || !this.verifyWith(embedded, canonical, signed)) continue
-          this.pendingPins.add(embedded)
+          // 待确认清单有上限：避免未知发布者刷记录把内存撑大
+          if (this.pendingPins.size < 8 || this.pendingPins.has(embedded)) this.pendingPins.add(embedded)
+          continue
         }
       } else if (!this.publishers().includes(record.publicKey ?? '')) {
         // 旧格式无正文签名：只接受由信任节点本身存储的记录（信任委托）
@@ -231,7 +235,7 @@ export class RegistryCache {
     const records = await this.dht.fetchAll(recordKeyOf('registry', 'all'))
     const at = new Date(this.clock()).toISOString()
     let snapshots = this.verifiedRegistries(records, at)
-    await this.commitPins()
+    await this.reportPending()
     if (!snapshots.length && this.random() < BIGDATA_DEFAULTS.originSyncProbability) snapshots = await this.originRegistries(at)
     if (!snapshots.length) {
       // DHT 暂无可信目录记录：保留既有缓存，仅刷新时间戳，等待下一次同步

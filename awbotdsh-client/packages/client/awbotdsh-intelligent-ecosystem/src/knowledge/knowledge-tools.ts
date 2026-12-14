@@ -55,7 +55,7 @@ export function knowledgeTools(service: KnowledgeService, online?: OnlineKb) {
         const page = await new SearchService(service.store).search(query, { mode: strOf(args.mode) || 'hybrid', limit: 12 }) as SearchPage
         const items: Record<string, unknown>[] = page.items.map(item => view(detail === 'l2' ? service.store.read(item.id) : item, detail))
         let onlineMeta: Record<string, unknown> | undefined
-        const onlineState = record(online?.status())
+        const onlineState = record(await online?.status())
         if (online && onlineState.enabled && onlineState.syncedAt) {
           try {
             const data = record(await online.search(query, 5))

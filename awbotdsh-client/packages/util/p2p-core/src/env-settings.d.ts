@@ -28,9 +28,9 @@ export interface P2PEnvSettings {
 export declare const P2P_ENV_DEFAULTS: {
     readonly controlUrl: "http://127.0.0.1:47654";
     readonly protocol: "2";
-    readonly bootstrap: ["https://api.aiworkin.com"];
+    readonly bootstrap: [];
     readonly peerPort: 47654;
-    readonly peerBind: "0.0.0.0";
+    readonly peerBind: "127.0.0.1";
     readonly advertiseEndpoint: "";
     readonly diskBytes: number;
     readonly contributeBack: false;

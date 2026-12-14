@@ -78,3 +78,12 @@ export function BotGlyph({ size = 16 }: GlyphProps) {
 export function ProfileGlyph({ size = 16 }: GlyphProps) {
   return <IconUserOutlineMedium size={size} />
 }
+
+export function AppGlyph({ size = 16 }: GlyphProps) {
+  return <Glyph size={size}>
+    <rect x="3.5" y="3.5" width="7" height="7" rx="1.6" />
+    <rect x="13.5" y="3.5" width="7" height="7" rx="1.6" />
+    <rect x="3.5" y="13.5" width="7" height="7" rx="1.6" />
+    <rect x="13.5" y="13.5" width="7" height="7" rx="1.6" />
+  </Glyph>
+}

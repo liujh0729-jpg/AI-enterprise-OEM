@@ -12,12 +12,15 @@
   var SAVE_DEBOUNCE_MS = 400
   var mounted = null
   var saveTimer = null
+  var pendingSave = null
   var assetCache = null
   var assetOpen = false
   var assetFolder = 'all'
   var assetQuery = ''
   var assetPicked = null
   var assetNodeId = ''
+  var assetLoadError = ''
+  var assetUploadError = ''
 
   var NODE_FIELDS = {
     image: [
@@ -29,6 +32,10 @@
       },
       { key: 'size', type: 'text', label: 'canvas.fieldSize', placeholder: 'canvas.fieldSizeHint' }
     ],
+    audio: [
+      { key: 'ttsModel', type: 'model', modelKind: 'audio', label: 'settings.ttsModel' },
+      { key: 'voice', type: 'text', label: 'settings.ttsVoice', note: 'canvas.voiceNote' }
+    ],
     video: [
       { key: 'prompt', type: 'textarea', label: 'canvas.fieldPrompt', hint: 'canvas.fieldPromptHint' },
       { key: 'videoModel', type: 'model', modelKind: 'video', label: 'canvas.fieldVideoModel' },
@@ -38,7 +45,8 @@
       },
       {
         key: 'superResolution', type: 'choice', label: 'canvas.fieldSuperResolution',
-        options: [{ value: '', text: 'canvas.superResolutionOff' }, { value: 'on', text: 'canvas.superResolutionOn' }]
+        options: [{ value: '', text: 'canvas.superResolutionOff' }, { value: 'on', text: 'canvas.superResolutionOn' }],
+        note: 'canvas.superResolutionNote'
       },
       {
         key: 'ratio', type: 'choice', label: 'canvas.fieldRatio',
@@ -48,16 +56,21 @@
     ]
   }
 
-  var TARGETS = {
-    image: [
-      { kind: 'portraits', label: 'canvas.portraits' },
-      { kind: 'scenes', label: 'canvas.scenes' },
-      { kind: 'frames', label: 'canvas.frames' }
-    ],
-    video: [{ kind: 'videos', label: 'canvas.generateVideos' }]
+  // 生成动作的默认文案：节点生成声明只给 kind，特殊节点可在 generate.labels 覆盖。
+  var KIND_LABELS = {
+    portraits: 'canvas.portraits',
+    scenes: 'canvas.scenes',
+    frames: 'canvas.frames',
+    videos: 'canvas.generateVideos',
+    audio: 'canvas.generateAudio'
   }
 
-  function fieldsOf(nodeId) { return NODE_FIELDS[nodeId] || [] }
+  /** 扩展节点优先用自己的字段；内置字段表仍是回退。 */
+  function fieldsOf(nodeId) {
+    var ext = DP.NODE_FIELDS_EXT && DP.NODE_FIELDS_EXT[nodeId]
+    if (Array.isArray(ext) && ext.length > 0) return ext
+    return NODE_FIELDS[nodeId] || []
+  }
 
   function selectedDef() {
     var defs = DP.NODE_DEFS || []
@@ -78,13 +91,34 @@
     }).filter(Boolean)
   }
 
+  /**
+   * 画布节点配置的唯一落盘入口：所有调用方只改本地 state，
+   * 由这里合并成一次去抖的全量 /configs 写入。
+   * @returns {Promise} 本批写入的结果；只关心提示的节点可以接上 then / catch。
+   */
   function persistConfigs() {
-    var configs = DP.state.configs || {}
     if (saveTimer !== null) clearTimeout(saveTimer)
+    if (!pendingSave) {
+      pendingSave = {}
+      pendingSave.promise = new Promise(function (resolve, reject) {
+        pendingSave.resolve = resolve
+        pendingSave.reject = reject
+      })
+      // 不关心保存结果的调用方不该产生未处理的 rejection。
+      pendingSave.promise.catch(function () {})
+    }
+    var batch = pendingSave
     saveTimer = setTimeout(function () {
       saveTimer = null
-      DP.api('/configs', { projectId: DP.state.currentId, configs: configs }).catch(function () {})
+      pendingSave = null
+      var projectId = DP.state.currentId
+      if (!projectId) {
+        batch.resolve(null)
+        return
+      }
+      DP.api('/configs', { projectId: projectId, configs: DP.state.configs || {} }).then(batch.resolve, batch.reject)
     }, SAVE_DEBOUNCE_MS)
+    return batch.promise
   }
 
   function positionOf(nodeId) {
@@ -105,6 +139,36 @@
     return node
   }
 
+  /** 没有画布脚本时的模型选项回退：占位 + 目录 + 目录外的历史值，规则与画布一致。 */
+  function appendFallbackOptions(select, kind, current) {
+    var ids = DP.mediaModelIds ? DP.mediaModelIds(kind) : []
+    var seen = {}
+    var placeholder = el('option')
+    placeholder.value = ''
+    placeholder.textContent = DP.t('canvas.modelFollowSettings')
+    select.appendChild(placeholder)
+    ids.forEach(function (id) {
+      if (!id || seen[id]) return
+      seen[id] = true
+      var option = el('option')
+      option.value = id
+      option.textContent = id
+      select.appendChild(option)
+    })
+    if (current && !seen[current]) {
+      var legacy = el('option')
+      legacy.value = current
+      legacy.textContent = current
+      select.appendChild(legacy)
+    }
+  }
+
+  /** 空值字段的可见默认：视频分辨率跟随创作设置（默认 720p），界面不出现“未设置”的档位。 */
+  function fallbackOf(field) {
+    if (field.type === 'choice' && field.key === 'resolution' && DP.videoResolutionDefault) return DP.videoResolutionDefault()
+    return ''
+  }
+
   function fieldNode(field, value) {
     var wrap = el('div', 'dp-field dp-field-' + field.key)
     var name = el('div', 'dp-field-label')
@@ -113,7 +177,7 @@
 
     if (field.type === 'choice') {
       var group = el('div', 'dp-field-choices')
-      var currentValue = value === undefined || value === null ? '' : String(value)
+      var currentValue = value === undefined || value === null || value === '' ? fallbackOf(field) : String(value)
       ;(field.options || []).forEach(function (option) {
         var parts = optionParts(option)
         var chip = el('button', 'dp-choice' + (parts.value === currentValue ? ' is-on' : ''))
@@ -125,6 +189,12 @@
         group.appendChild(chip)
       })
       wrap.appendChild(group)
+      if (field.note) {
+        var choiceNote = el('span', 'dp-field-source')
+        choiceNote.textContent = DP.t(field.note)
+        choiceNote.title = choiceNote.textContent
+        wrap.appendChild(choiceNote)
+      }
       return wrap
     }
 
@@ -133,29 +203,24 @@
       select.dataset.key = field.key
       select.setAttribute('aria-label', DP.t(field.label))
       var current = value === undefined || value === null ? '' : String(value)
-      var ids = DP.mediaModelIds ? DP.mediaModelIds(field.modelKind) : []
-      var seen = {}
-      var placeholder = el('option')
-      placeholder.value = ''
-      placeholder.textContent = DP.t('canvas.modelFollowSettings')
-      select.appendChild(placeholder)
-      ids.forEach(function (id) {
-        if (seen[id]) return
-        seen[id] = true
-        var option = el('option')
-        option.value = id
-        option.textContent = id
-        select.appendChild(option)
-      })
-      // Keep a saved value the catalog no longer lists so it is not silently dropped.
-      if (current && !seen[current]) {
-        var legacy = el('option')
-        legacy.value = current
-        legacy.textContent = current
-        select.appendChild(legacy)
+      // 选项规则只有一份（canvas.js 的 DP.modelOptionsHtml）；配置层单测只装配
+      // locales/core/config，没有画布脚本时按同一套规则就地补一份。
+      if (DP.modelOptionsHtml) {
+        select.innerHTML = DP.modelOptionsHtml(field.modelKind, current)
+      } else {
+        appendFallbackOptions(select, field.modelKind, current)
       }
       select.value = current
-      wrap.appendChild(select)
+      var modelRow = el('div', 'dp-field-inline')
+      modelRow.appendChild(select)
+      var sourceText = DP.modelInheritText ? DP.modelInheritText(field.modelKind, current) : ''
+      if (sourceText) {
+        var source = el('span', 'dp-field-source')
+        source.textContent = sourceText
+        source.title = sourceText
+        modelRow.appendChild(source)
+      }
+      wrap.appendChild(modelRow)
       return wrap
     }
 
@@ -180,21 +245,46 @@
     input.dataset.key = field.key
     input.setAttribute('aria-label', DP.t(field.label))
     wrap.appendChild(input)
+    if (field.note) {
+      var note = el('span', 'dp-field-source')
+      var settings = (DP.state.data && DP.state.data.settings) || {}
+      note.textContent = DP.t(field.note, { voice: settings.ttsVoice || '' })
+      note.title = note.textContent
+      wrap.appendChild(note)
+    }
     return wrap
   }
 
-  function targetOf(nodeId) {
-    var key = 'mediaTarget:' + nodeId
-    return DP.state[key] || (TARGETS[nodeId] && TARGETS[nodeId][0] ? TARGETS[nodeId][0].kind : 'frames')
+  function generateOf(def) {
+    var generate = def && def.generate
+    if (!generate || typeof generate !== 'object') return null
+    var kinds = Array.isArray(generate.kinds) ? generate.kinds.filter(function (kind) {
+      return typeof kind === 'string' && kind
+    }) : []
+    if (!kinds.length) return null
+    var fallback = kinds.indexOf(generate.default) >= 0 ? generate.default : kinds[0]
+    return { kinds: kinds, fallback: fallback, labels: generate.labels || {} }
+  }
+
+  function targetLabel(generate, kind) {
+    var key = generate.labels[kind] || KIND_LABELS[kind] || ''
+    return key ? DP.t(key) : kind
+  }
+
+  function targetOf(def) {
+    var generate = generateOf(def)
+    if (!generate) return ''
+    var saved = DP.state['mediaTarget:' + def.id]
+    return generate.kinds.indexOf(saved) >= 0 ? saved : generate.fallback
   }
 
   function targetRow(def) {
-    var targets = TARGETS[def.id]
-    if (!targets || targets.length < 2) return ''
-    var active = targetOf(def.id)
-    return '<div class="dp-targets">' + targets.map(function (target) {
-      return '<button type="button" class="dp-target' + (target.kind === active ? ' is-on' : '') +
-        '" data-target="' + target.kind + '">' + DP.t(target.label) + '</button>'
+    var generate = generateOf(def)
+    if (!generate || generate.kinds.length < 2) return ''
+    var active = targetOf(def)
+    return '<div class="dp-targets">' + generate.kinds.map(function (kind) {
+      return '<button type="button" class="dp-target' + (kind === active ? ' is-on' : '') +
+        '" data-target="' + kind + '">' + targetLabel(generate, kind) + '</button>'
     }).join('') + '</div>'
   }
 
@@ -264,12 +354,15 @@
     var targets = el('div', 'dp-ops-targets')
     targets.innerHTML = targetRow(def)
     foot.appendChild(targets)
-    var generate = el('button', 'dp-generate')
-    generate.type = 'button'
-    generate.dataset.act = 'media'
-    generate.dataset.kind = targetOf(def.id)
-    generate.textContent = DP.t('canvas.generate')
-    foot.appendChild(generate)
+    // 只有声明了 generate 的节点才有生成按钮：扩展节点用自己的节点内动作。
+    if (generateOf(def)) {
+      var generate = el('button', 'dp-generate')
+      generate.type = 'button'
+      generate.dataset.act = 'media'
+      generate.dataset.kind = targetOf(def)
+      generate.textContent = DP.t('canvas.generate')
+      foot.appendChild(generate)
+    }
     layer.appendChild(foot)
   }
 
@@ -324,13 +417,30 @@
     layer.innerHTML = ''
   }
 
-  function store(nodeId, key, value) {
-    if (!nodeId || !key) return
+  /** 画布节点配置的唯一写入口：内联控件与配置层都走这里，避免旧快照互相覆盖。 */
+  DP.storeNodeConfig = function (nodeId, key, value) {
+    if (!nodeId || !key) return null
     var configs = DP.state.configs || (DP.state.configs = {})
     var bag = configs[nodeId] || (configs[nodeId] = {})
     var fields = bag[nodeId] || (bag[nodeId] = {})
     fields[key] = value
-    persistConfigs()
+    return persistConfigs()
+  }
+
+  /** 批量恢复节点配置（粘贴）：本地 state 合并后仍走同一个去抖写入口。 */
+  DP.storeNodeConfigs = function (entries) {
+    if (Array.isArray(entries)) {
+      var configs = DP.state.configs || (DP.state.configs = {})
+      entries.forEach(function (entry) {
+        if (!entry || !entry.id) return
+        configs[entry.id] = entry.config ? JSON.parse(JSON.stringify(entry.config)) : {}
+      })
+    }
+    return persistConfigs()
+  }
+
+  function store(nodeId, key, value) {
+    DP.storeNodeConfig(nodeId, key, value)
   }
 
   function removeReference(nodeId, index) {
@@ -367,7 +477,8 @@
         relative: row.relative,
         folderId: row.folderId || null,
         id: row.id || '',
-        externalUrl: row.externalUrl || ''
+        externalUrl: row.externalUrl || '',
+        createdAt: row.createdAt || ''
       })
     }
     ;(media.portraits || []).forEach(function (row) { push('portraits', row, row.name) })
@@ -384,21 +495,34 @@
         relative: row.relative,
         folderId: row.folderId || null,
         id: row.id || '',
-        externalUrl: row.externalUrl || ''
+        externalUrl: row.externalUrl || '',
+        createdAt: row.createdAt || ''
       })
     })
     return rows
   }
 
+  /** 有 createdAt 的行按时间从新到旧，其余保持原有剧集顺序：不额外请求接口。 */
+  function sortRows(rows) {
+    var timed = []
+    var pending = []
+    rows.forEach(function (row) {
+      if (row.createdAt) timed.push(row)
+      else pending.push(row)
+    })
+    timed.sort(function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)) })
+    return timed.concat(pending)
+  }
+
   function assetGroups(data) {
-    var rows = unifiedRows(data)
+    var rows = sortRows(unifiedRows(data))
     var labels = {
       all: 'canvas.assetAll', portraits: 'canvas.assetPeople', scenes: 'canvas.assetScenes',
       frames: 'canvas.assetFrames', videos: 'canvas.assetVideos', audios: 'canvas.assetAudios',
       finals: 'canvas.assetFinals', uploads: 'canvas.assetUploads', references: 'canvas.assetReferences'
     }
     return Object.keys(labels).map(function (key) {
-      return { key: key, label: labels[key], rows: key === 'all' ? rows : rows.filter(function (row) { return row.group === key }) }
+      return { key: key, label: labels[key], rows: key === 'all' ? rows : sortRows(rows.filter(function (row) { return row.group === key })) }
     })
   }
 
@@ -432,6 +556,43 @@
       '<span class="dp-asset-folder-count">' + count + '</span></button>'
   }
 
+  /** 空态与读取失败都给下一步：重试或到设置里检查目录，而不是只剩一句提示。 */
+  function emptySpaceHtml() {
+    if (assetLoadError) {
+      return '<div class="dp-asset-empty"><div>' + DP.esc(DP.t('canvas.assetLoadFailed', { error: DP.runtimeText(assetLoadError) })) + '</div>' +
+        '<div class="dp-asset-empty-actions">' +
+        '<button type="button" class="dp-asset-refresh" data-asset-retry="1">' + DP.esc(DP.t('canvas.assetRetry')) + '</button>' +
+        '<button type="button" class="dp-asset-refresh" data-asset-settings="1">' + DP.esc(DP.t('canvas.assetOpenSettings')) + '</button></div></div>'
+    }
+    return '<div class="dp-asset-empty"><div>' + DP.esc(DP.t('canvas.assetEmpty')) + '</div>' +
+      '<div class="dp-asset-empty-hint">' + DP.esc(DP.t('canvas.assetEmptyHint')) + '</div>' +
+      '<div class="dp-asset-empty-actions">' +
+      '<button type="button" class="dp-asset-upload">' + DP.esc(DP.t('canvas.assetUpload')) + '</button>' +
+      '<button type="button" class="dp-asset-refresh" data-asset-settings="1">' + DP.esc(DP.t('canvas.assetOpenSettings')) + '</button></div></div>'
+  }
+
+  /** 媒体网关未接入时提示生成产物需要先配置，并给出直达设置的入口。 */
+  function renderAssetNotice(dialog) {
+    var notice = dialog.querySelector('.dp-asset-notice')
+    if (!notice) return
+    var media = DP.mediaStatus ? DP.mediaStatus() : { available: true }
+    notice.hidden = Boolean(media.available)
+    if (media.available) {
+      notice.innerHTML = ''
+      return
+    }
+    notice.innerHTML = '<span>' + DP.esc(DP.t('canvas.assetNoMedia')) + '</span>' +
+      '<button type="button" class="dp-asset-refresh" data-asset-settings="1">' + DP.esc(DP.t('canvas.assetOpenSettings')) + '</button>'
+    notice.title = DP.runtimeText(media.detail || '')
+  }
+
+  function renderAssetAlert(dialog) {
+    var alert = dialog.querySelector('.dp-asset-alert')
+    if (!alert) return
+    alert.hidden = !assetUploadError
+    alert.textContent = assetUploadError || ''
+  }
+
   function renderAssetModal() {
     var mask = document.getElementById('drama-asset-modal')
     if (!mask) return
@@ -460,8 +621,10 @@
     var count = dialog.querySelector('.dp-asset-count')
     count.textContent = DP.t('canvas.assetItemCount', { count: items.length })
     var grid = dialog.querySelector('.dp-asset-grid')
+    renderAssetAlert(dialog)
+    renderAssetNotice(dialog)
     if (items.length === 0) {
-      grid.innerHTML = '<div class="dp-asset-empty">' + DP.t('canvas.assetEmpty') + '</div>'
+      grid.innerHTML = emptySpaceHtml()
     } else {
       grid.innerHTML = items.map(function (item) {
         return '<button type="button" class="dp-asset-card' + (assetPicked === item.relative ? ' is-on' : '') + '" data-asset="' + DP.esc(item.relative) + '">' +
@@ -477,16 +640,37 @@
 
   function reloadAssets() {
     assetCache = null
+    assetLoadError = ''
+    assetUploadError = ''
     var mask = document.getElementById('drama-asset-modal')
     var grid = mask && mask.querySelector('.dp-asset-grid')
+    var alert = mask && mask.querySelector('.dp-asset-alert')
+    if (alert) {
+      alert.hidden = true
+      alert.textContent = ''
+    }
     if (grid) grid.innerHTML = '<div class="dp-asset-empty">' + DP.t('canvas.loading') + '</div>'
     return DP.api('/assets?id=' + encodeURIComponent(DP.state.currentId)).then(function (data) {
       assetCache = data
       renderAssetModal()
     }).catch(function (error) {
       assetCache = { media: {}, library: { entries: [], folders: [] } }
-      if (grid) grid.innerHTML = '<div class="dp-asset-empty">' + DP.esc(error.message) + '</div>'
+      assetLoadError = error.message
+      renderAssetModal()
     })
+  }
+
+  /** 资产库里的「打开设置」：按设置页导航语义离开项目，落到媒体目录分区。 */
+  function openSettingsFromAssets() {
+    closeAssetModal()
+    DP.state.view = 'settings'
+    DP.state.settingsSection = 'directory'
+    DP.state.currentId = ''
+    DP.state.detail = null
+    DP.state.selectedNode = ''
+    DP.state.addPanel = false
+    DP.state.message = null
+    DP.render()
   }
 
   function closeAssetModal() {
@@ -494,6 +678,8 @@
     if (mask) mask.parentNode.removeChild(mask)
     assetOpen = false
     assetPicked = null
+    assetLoadError = ''
+    assetUploadError = ''
     if (DP.renderConfig) DP.renderConfig()
   }
 
@@ -505,6 +691,8 @@
     assetFolder = 'all'
     assetQuery = ''
     assetPicked = null
+    assetLoadError = ''
+    assetUploadError = ''
     var mask = el('div', 'dp-asset-mask')
     mask.id = 'drama-asset-modal'
     mask.innerHTML = '<div class="dp-asset-dialog" role="dialog" aria-modal="true" aria-label="' + DP.esc(DP.t('canvas.assetLibrary')) + '">' +
@@ -523,6 +711,8 @@
       '<aside class="dp-asset-aside"></aside>' +
       '<section class="dp-asset-section"><div class="dp-asset-scope-row"><div><h3 class="dp-asset-scope"></h3>' +
       '<p class="dp-asset-count"></p></div></div>' +
+      '<div class="dp-asset-alert" hidden></div>' +
+      '<div class="dp-asset-notice" hidden></div>' +
       '<div class="dp-asset-grid"></div>' +
       '<div class="dp-asset-foot"><button type="button" class="dp-asset-insert" disabled>' + DP.t('canvas.assetInsert') + '</button>' +
       '<button type="button" class="dp-asset-reference" disabled>' + DP.t('canvas.assetUseReference') + '</button></div>' +
@@ -593,23 +783,23 @@
     var list = Array.prototype.slice.call(files || [])
     if (!list.length) return
     var folder = currentFolderId()
+    assetUploadError = ''
+    var failures = []
     var chain = Promise.resolve()
     list.forEach(function (file) {
       chain = chain.then(function () {
-        return fetch('/api/drama/asset-upload?projectId=' + encodeURIComponent(DP.state.currentId) + (folder ? '&folder=' + encodeURIComponent(folder) : ''), {
-          method: 'POST',
-          headers: { 'x-file-name': encodeURIComponent(file.name) },
-          body: file
-        }).then(function (response) {
-          return response.json().catch(function () { return {} }).then(function (data) {
-            if (!response.ok || data.error) throw new Error(data.error || ('HTTP ' + response.status))
-            return data
-          })
+        var query = 'projectId=' + encodeURIComponent(DP.state.currentId) +
+          (folder ? '&folder=' + encodeURIComponent(folder) : '')
+        return DP.upload('/asset-upload', file, { query: query }).catch(function (error) {
+          // 单个文件失败不拖垮整批：收齐原因，成功后仍刷新列表展示已上传的部分。
+          failures.push(file.name + DP.t('canvas.assetFailSeparator') + error.message)
         })
       })
     })
-    chain.then(function () { return reloadAssets() }).catch(function (error) {
-      DP.setMessage('error', error.message)
+    chain.then(function () { return reloadAssets() }).then(function () {
+      if (!failures.length) return
+      assetUploadError = DP.t('canvas.assetUploadFailed', { error: failures.join(DP.t('canvas.assetFailSeparator')) })
+      renderAssetModal()
     })
   }
 
@@ -656,15 +846,8 @@
       var file = target.files && target.files[0]
       target.value = ''
       if (!file) return
-      fetch('/api/drama/reference-upload?projectId=' + encodeURIComponent(DP.state.currentId), {
-        method: 'POST',
-        headers: { 'x-file-name': encodeURIComponent(file.name) },
-        body: file
-      }).then(function (response) {
-        return response.json().catch(function () { return {} }).then(function (data) {
-          if (!response.ok || data.error) throw new Error(data.error || ('HTTP ' + response.status))
-          addReference(DP.state.selectedNode, data.url, (data.entry && data.entry.name) || file.name)
-        })
+      DP.upload('/reference-upload', file, { query: 'projectId=' + encodeURIComponent(DP.state.currentId) }).then(function (data) {
+        addReference(DP.state.selectedNode, data.url, (data.entry && data.entry.name) || file.name)
       }).catch(function (error) {
         DP.setMessage('error', error.message)
       })
@@ -716,8 +899,8 @@
         Array.prototype.forEach.call(targetChip.parentNode.children, function (row) {
           row.classList.toggle('is-on', row === targetChip)
         })
-        var generate = layer.querySelector('.dp-generate')
-        if (generate) generate.dataset.kind = targetChip.dataset.target
+        var generateButton = layer.querySelector('.dp-generate')
+        if (generateButton) generateButton.dataset.kind = targetChip.dataset.target
         return
       }
       var chip = target.closest('.dp-choice')
@@ -734,17 +917,10 @@
     if (!modal) return
     if (target === modal) { closeAssetModal(); return }
     if (target.closest('.dp-asset-close')) { closeAssetModal(); return }
+    if (target.closest('[data-asset-retry]')) { reloadAssets(); return }
+    if (target.closest('[data-asset-settings]')) { openSettingsFromAssets(); return }
     if (target.closest('.dp-asset-refresh')) {
-      assetCache = null
-      var grid = modal.querySelector('.dp-asset-grid')
-      if (grid) grid.innerHTML = '<div class="dp-asset-empty">' + DP.t('canvas.loading') + '</div>'
-      DP.api('/assets?id=' + encodeURIComponent(DP.state.currentId)).then(function (data) {
-        assetCache = data
-        renderAssetModal()
-      }).catch(function (error) {
-        assetCache = { media: {} }
-        if (grid) grid.innerHTML = '<div class="dp-asset-empty">' + DP.esc(error.message) + '</div>'
-      })
+      reloadAssets()
       return
     }
     var folder = target.closest('[data-folder]')

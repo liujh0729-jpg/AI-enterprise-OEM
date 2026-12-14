@@ -60,7 +60,7 @@ async function render(){if(!hasState)return;const current=++serial;const recallD
   if(graphElement){mainGraph=new GraphView(graphElement,graphState,loadGraph,openGraphNode,()=>{void expandGraph()})
     await mainGraph.mount()}
 }
-async function refresh(renderPage=true){state=await api<KbState>('state');hasState=true;onlineState=await fetch('/api/kb-online/status').then(async (r)=>{const body:unknown=await r.json();return toOnlineState(body)}).catch(()=>null);if(renderPage)await render()}
+async function refresh(renderPage=true){state=await api<KbState>('state');hasState=true;onlineState=await fetch('/api/kb-online/status',{ headers:{ 'x-kb-token':token } }).then(async (r)=>{const body:unknown=await r.json();return toOnlineState(body)}).catch(()=>null);if(renderPage)await render()}
 async function loadSession(){session=undefined;if(!sessionId)return;session=await api<SessionDetail>('session?id='+encodeURIComponent(sessionId));const found=sessions.find(s=>s.id===sessionId);if(found)found.title=session.title}
 function openModal(html:string,wide=false){modalGraph?.destroy();modalGraph=undefined;dialog.className=wide?'wide':'';dialog.innerHTML=html;if(!dialog.open)dialog.showModal()}
 function modalHead(title:string){return `<div class="modal-head"><h2>${title}</h2><button class="icon-btn" data-action="close" aria-label="关闭">${icon('close')}</button></div>`}

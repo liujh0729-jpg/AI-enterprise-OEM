@@ -31,7 +31,7 @@ export const COMMUNITY_MAX_RUNTIME: RuntimeLevel = 'G1'
 
 const RUNTIME_RANK: Record<RuntimeLevel, number> = { G0: 0, G1: 1, G2: 2, G3: 3 }
 
-const APP_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/
+export const APP_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/
 const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
 const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/
 

@@ -7,7 +7,9 @@
     "allowJs": true,
     "types": []
   },
-  "include": ["src/client", "src/css-modules.d.ts"],
+  // Contract is the shared, framework-free model layer (ARCHITECTURE.md §5):
+  // the browser SDK mirrors its DTOs directly instead of redeclaring them.
+  "include": ["src/client", "src/css-modules.d.ts", "src/contract"],
   "references": [
     { "path": "../../../vendor/cordis" },
     { "path": "../locale/tsconfig.client.json" },

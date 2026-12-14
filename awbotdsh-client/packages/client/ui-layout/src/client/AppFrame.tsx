@@ -296,11 +296,12 @@ export function AppFrame({
     <MainPanel usePanelInfo={usePanelInfo} renderSlot={renderSlot} />
   ), [usePanelInfo, renderSlot])
   const overlays = useMemo(() => renderSlot('shell.overlay', {}), [renderSlot])
-  // The leading seat serves drawers and fully hidden macOS sidebars.
-  // Windows native captions keep their controls in the caption row instead.
-  // AppFrame.module.css reserves clearance for the seat's rendered controls.
+  // The leading seat carries the collapsed-sidebar controls at the top-left of
+  // the content area: drawers, fully hidden macOS sidebars, and the Windows
+  // caption's zero-width collapse all use it. Expanded sidebars keep their
+  // toggle in the column. AppFrame.module.css reserves clearance for the seat.
   const leading = useMemo(() => renderSlot('shell.leading', {}), [renderSlot])
-  const leadingMounted = drawer || darwin && sidebarCollapsed
+  const leadingMounted = sidebarOccupied && (drawer || sidebarCollapsed && (darwin || windowsTitlebar))
 
   return (
     <div

@@ -2,7 +2,7 @@
   'use strict';
   if (window.__DSH_COMFYUI_BRIDGE_ACTIVE__) return;
   window.__DSH_COMFYUI_BRIDGE_ACTIVE__ = true;
-  const bridgeProtocol = 6;
+  const bridgeProtocol = 8;
   // The host knows its own version; a literal here drifts the moment the package is
   // re-versioned locally, and `doctor` would then blame the page for a bookkeeping gap. The
   // served path substitutes the single occurrence below; the extension path reads it from
@@ -13,7 +13,13 @@
   const versionLiteral = '__DSH_BRIDGE_VERSION__';
   const bridgeVersion = bootstrap.bridgeVersion
     || (versionLiteral === '__DSH_BRIDGE_' + 'VERSION__' ? null : versionLiteral);
-  let token = bootstrap.token || __DSH_BRIDGE_TOKEN__;
+  // No secret is baked into this file: the credential is minted per pane by the host and arrives
+  // through bootstrap, bound to clientId + sessionId. A served copy of this script grants nothing.
+  let token = bootstrap.bridgeToken || '';
+  // The command stream is an EventSource, so it cannot carry the grant as a header. The handshake
+  // also returns a one-time ticket; only that (single-use, pane-bound, minutes-short) may appear in
+  // the stream URL, and each reconnect bootstraps for a fresh one.
+  let ticket = bootstrap.bridgeTicket || '';
   const bridgeBase = bootstrap.bridgeBase || location.origin;
   const query = new URLSearchParams(location.search);
   const embedded = !!(query.get('dsh_client') && query.get('dsh_session') && window.parent !== window);
@@ -40,6 +46,11 @@
   };
   const clientId = embedded ? query.get('dsh_client') : randomUUID();
   const sessionId = embedded ? query.get('dsh_session') : 'comfyui-external';
+  // The handshake names this pane, so the host can bind the credential it hands back to exactly
+  // this clientId + session. A page with no pane identity (a standalone ComfyUI tab) is refused
+  // by the host instead of being served the control-plane token.
+  const bootstrapUrl = () => bridgeBase + '/__dsh_comfyui/bootstrap?'
+    + new URLSearchParams({ clientId, sessionId });
   let parentOrigin;
   if (embedded) { try { parentOrigin = new URL(document.referrer).origin; } catch { return; } }
   let allowAI = embedded; let visible = true; let busy = false;
@@ -101,8 +112,8 @@
   const send = async (path, data) => {
     const r = await fetch(bridgeBase + '/__dsh_comfyui/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Dsh-Comfy-Token': token }, body: JSON.stringify({ clientId, sessionId, ...diagnostics(), ...data }) });
     if (r.status === 403) {
-      const next = await (await fetch(bridgeBase + '/__dsh_comfyui/bootstrap')).json();
-      token = next.token; revision = 0; initialized = false;
+      const next = await (await fetch(bootstrapUrl())).json();
+      token = next.bridgeToken || ''; ticket = next.bridgeTicket || ''; revision = 0; initialized = false;
       throw new Error('正在重新连接 ComfyUI 桥接');
     }
     if (!r.ok) throw new Error(await r.text()); return r.json();
@@ -2088,8 +2099,16 @@
         const api = apiOf();
         if (!api?.queuePrompt) throw new Error('当前 ComfyUI 前端没有 queuePrompt 接口');
         const prompt = await app.graphToPrompt();
+        // The submission's identity: the canvas it runs and the values it queues. The host uses it
+        // to refuse an accidental repeat (same prompt_id back, nothing queued) and records it as the
+        // provenance of whatever files this run produces. digestOnly is the read-only probe.
+        const workflowHash = graphHash(app);
+        const inputHash = hashText(fingerprint(prompt?.output || {}));
+        const digest = workflowHash + '-' + inputHash;
+        const workflowPath = activeWorkflowOf(app)?.path ?? null;
+        if (command.args?.digestOnly === true) return { submitted: false, digest, workflowHash, inputHash, workflowPath };
         const result = await api.queuePrompt(0, prompt);
-        return { submitted: true, ...result };
+        return { submitted: true, ...result, digest, workflowHash, inputHash, workflowPath };
       }
       default: throw new Error('未知面板操作：' + command.action);
     }
@@ -2278,11 +2297,12 @@
     if (typeof EventSource !== 'function') return;
     clearTimeout(reconnectTimer); commandStream?.close();
     try {
-      const response = await fetch(bridgeBase + '/__dsh_comfyui/bootstrap');
+      const response = await fetch(bootstrapUrl());
       const data = await response.json();
       if (!response.ok || data.bridgeProtocol !== bridgeProtocol) throw new Error('同步代码已更新，请刷新 ComfyUI 页面');
-      if (token !== data.token) { token = data.token; initialized = false; revision = 0; }
-      const stream = commandStream = new EventSource(bridgeBase + '/__dsh_comfyui/commands?' + new URLSearchParams({ token, clientId, sessionId, bridgeProtocol }));
+      if (token !== data.bridgeToken) { token = data.bridgeToken || ''; initialized = false; revision = 0; }
+      // The stream URL carries the one-time ticket; the pane grant stays in the POST header above.
+      const stream = commandStream = new EventSource(bridgeBase + '/__dsh_comfyui/commands?' + new URLSearchParams({ ticket: data.bridgeTicket, clientId, sessionId, bridgeProtocol }));
       stream.onopen = () => { forceSync = true; send('state', {}).catch(() => {}); };
       stream.onmessage = event => { try { commandQueue.push(...JSON.parse(event.data).commands || []); handleCommands(); } catch {} };
       stream.onerror = () => { stream.close(); reconnectTimer = setTimeout(connectCommands, 2000); };

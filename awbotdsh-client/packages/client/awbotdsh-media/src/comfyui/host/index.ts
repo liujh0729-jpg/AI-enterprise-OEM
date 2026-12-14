@@ -1,1 +1,1 @@
-export { name, inject, apply } from './host.js';
+export { name, inject, applyHost } from './host.js';

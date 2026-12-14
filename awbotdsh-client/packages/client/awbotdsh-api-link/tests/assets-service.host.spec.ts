@@ -8,9 +8,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
-import { assetTypeOf, LocalAssetService, normalizeRoot, rootLabel } from '../src/platform/assets-local.ts'
-import { AssetsService } from '../src/platform/assets-service.ts'
-import type { DigitalAssetsConfig, P2PAssetOps, PlatformAssetOps } from '../src/platform/assets-service.ts'
+import { assetTypeOf, LocalAssetService, normalizeRoot, rootLabel } from '../src/assets/local.ts'
+import { AssetsService } from '../src/assets/service.ts'
+import type { DigitalAssetsConfig, P2PAssetOps, PlatformAssetOps } from '../src/assets/service.ts'
 
 const dirs: string[] = []
 afterEach(() => {

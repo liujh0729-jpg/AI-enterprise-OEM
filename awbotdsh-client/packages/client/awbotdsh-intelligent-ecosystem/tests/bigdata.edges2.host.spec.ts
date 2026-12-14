@@ -212,22 +212,75 @@ describe('misc file coverage helpers', () => {
   })
 })
 
-describe('自动信任（TOFU）', () => {
-  it('未配置发布者公钥时按目录自带公钥首次信任并持久化', async () => {
-    const publisher = makeIdentity()
-    const body = { registry_version: 3, datasets: { kol: { label: 'kol' } }, removed: [] }
+describe('信任硬化（fail-closed）', () => {
+  /** 一份由 publisher 自签的数据集目录记录（母机发布口径：publisher_signature + publisher_key_id）。 */
+  function seedSignedRegistry(dht: ReturnType<typeof makeDht>, publisher: ReturnType<typeof makeIdentity>, version = 3): void {
+    const body = { registry_version: version, datasets: { kol: { label: 'kol' } }, removed: [] }
     const signature = publisher.sign(canonicalJson(body))
+    seedRecord(dht, 'registry', 'all', version, { ...body, publisher_signature: signature, publisher_key_id: publisher.publicKeyBase64 })
+  }
+
+  it('未配置公钥时只登记待确认公钥，目录既不可用也不落盘', async () => {
+    const publisher = makeIdentity()
     const dht = makeDht()
-    seedRecord(dht, 'registry', 'all', 3, { ...body, publisher_signature: signature, publisher_key_id: publisher.publicKeyBase64 })
-    const pinned: string[] = []
+    seedSignedRegistry(dht, publisher)
+    const pending: string[] = []
     const cache = new RegistryCache(
       dht, () => '',
       { registry: join(home, 'r.json'), manifests: join(home, 'm.json') },
       () => Date.now(), () => '', Math.random,
-      keys => { pinned.push(...keys) },
+      keys => { pending.push(...keys) },
+    )
+    const snapshot = await cache.refresh(true)
+    // 首发布者不自动信任：目录本次不可用
+    expect(snapshot.datasets).toEqual([])
+    expect(cache.dataset('kol')).toBeNull()
+    // 待确认公钥仍然上报，供界面确认后再写入配置
+    expect(pending).toEqual([publisher.publicKeyBase64])
+    // 没有可信目录就不写目录缓存
+    await expect(readFile(join(home, 'r.json'), 'utf8')).rejects.toThrow()
+    // 同一进程内再次同步也不会因为「上报过」而自动采信
+    expect((await cache.refresh(true)).datasets).toEqual([])
+    expect(pending).toEqual([publisher.publicKeyBase64])
+  })
+
+  it('配置了正确公钥后同一份目录可以加载并缓存', async () => {
+    const publisher = makeIdentity()
+    const dht = makeDht()
+    seedSignedRegistry(dht, publisher)
+    const cache = new RegistryCache(
+      dht, () => publisher.publicKeyBase64,
+      { registry: join(home, 'r.json'), manifests: join(home, 'm.json') },
     )
     const snapshot = await cache.refresh(true)
     expect(snapshot.datasets.map(dataset => dataset.dataset)).toEqual(['kol'])
-    expect(pinned).toEqual([publisher.publicKeyBase64])
+    expect(await readFile(join(home, 'r.json'), 'utf8')).toContain('kol')
+  })
+
+  it('配置了别的公钥或签名与自报公钥不符时仍然拒绝', async () => {
+    const publisher = makeIdentity()
+    const dht = makeDht()
+    seedSignedRegistry(dht, publisher)
+    const other = new RegistryCache(dht, () => makeIdentity().publicKeyBase64, { registry: join(home, 'r1.json'), manifests: join(home, 'm1.json') })
+    expect((await other.refresh(true)).datasets).toEqual([])
+
+    // 自报公钥是某个真实的发布者，但正文签名来自另一个私钥：既不能验签，也不该登记待确认
+    const impostor = makeIdentity()
+    const body = { registry_version: 4, datasets: { kol: { label: 'kol' } }, removed: [] }
+    const forged = makeDht()
+    seedRecord(forged, 'registry', 'all', 4, {
+      ...body,
+      publisher_signature: impostor.sign(canonicalJson(body)),
+      publisher_key_id: publisher.publicKeyBase64,
+    })
+    const pending: string[] = []
+    const forgedCache = new RegistryCache(
+      forged, () => '',
+      { registry: join(home, 'r2.json'), manifests: join(home, 'm2.json') },
+      () => Date.now(), () => '', Math.random,
+      keys => { pending.push(...keys) },
+    )
+    expect((await forgedCache.refresh(true)).datasets).toEqual([])
+    expect(pending).toEqual([])
   })
 })

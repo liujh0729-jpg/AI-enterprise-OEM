@@ -1,10 +1,12 @@
 import { join } from 'node:path'
+import { readJsonFile, writeJsonFile } from '../shared/json-store.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { credentialRef, resolveCredentialRef } from '@deepseek-ai/dsh-credentials'
 import {
   BIGDATA_DEFAULTS,
   OBLIGATION,
   ORIGIN_KEY_REF,
+  ORIGIN_TOKEN_REF,
   PEER_KEY_REF,
   QUERY_LIMITS,
 } from './constants.ts'
@@ -12,22 +14,23 @@ import { QueryEngine } from './engine.ts'
 import { P2PError, isP2PError } from './errors.ts'
 import { IngestQueue } from './ingest.ts'
 import { LicenseGate } from './license.ts'
-import { Downloader } from '../p2p/downloader.ts'
-import { ipv6GateError, type Ipv6GateLike } from '../p2p/ipv6-gate.ts'
-import { ProtocolClient } from '../p2p/protocol-client.ts'
-import { PeerServer } from '../p2p/server.ts'
-import { Watermarker } from '../p2p/watermark.ts'
-import { DhtNode } from '../p2p/dht.ts'
-import { DhtServer } from '../p2p/dht-server.ts'
-import { httpDhtRpc } from '../p2p/dht-rpc.ts'
-import { NodeIdentity } from '../p2p/identity.ts'
-import { LanDiscovery } from '../p2p/lan-discovery.ts'
+import { Downloader } from '../p2p/public.ts'
+import { ipv6GateError, type Ipv6GateLike } from '../p2p/public.ts'
+import { ProtocolClient } from '../p2p/public.ts'
+import { PeerServer } from '../p2p/public.ts'
+import { Watermarker } from '../p2p/public.ts'
+import { DhtNode } from '../p2p/public.ts'
+import { DhtServer } from '../p2p/public.ts'
+import { httpDhtRpc } from '../p2p/public.ts'
+import { NodeIdentity } from '../p2p/public.ts'
+import { LanDiscovery } from '../p2p/public.ts'
 import { LAN_ANNOUNCE_MS, LAN_ANNOUNCE_TTL_MS, LAN_DISCOVERY_PORT } from './constants.ts'
-import { verifyToken } from '../p2p/token.ts'
+import { verifyToken } from '../p2p/public.ts'
 import { RegistryCache } from './registry.ts'
 import {
   bigdataRoot,
   bigdataSettingsFile,
+  deltasDir,
   loadBigdataSettings,
   manifestCacheFile,
   registryCacheFile,
@@ -98,6 +101,24 @@ export class BigDataService {
     const keyHolder = { value: '' }
     const identity = await NodeIdentity.loadOrCreate(join(bigdataRoot(), 'node-identity.pem'))
 
+    // Origin 成员令牌只放宿主凭据服务；旧版本可能已把它写进 license 表，启动时迁移并清空。
+    const storedToken = await resolveCredentialRef(ctx, credentialRef(ORIGIN_TOKEN_REF)).catch(() => undefined)
+    const legacyToken = state.licenseValue('token').trim()
+    const originToken = (storedToken ?? '').trim() || legacyToken
+    if (!storedToken && legacyToken) {
+      // 凭据写入失败时保留旧行：下次启动还能重试，不能先把唯一副本清掉。
+      try {
+        await ctx.credentials.set(credentialRef(ORIGIN_TOKEN_REF), legacyToken)
+        state.setLicense('token', '')
+      } catch { /* 保留 legacy token，内存仍可用 */ }
+    } else if (legacyToken) {
+      state.setLicense('token', '')
+    }
+    const license = new LicenseGate(state, store, () => settingsRef.value, Date.now, {
+      write: async token => { await ctx.credentials.set(credentialRef(ORIGIN_TOKEN_REF), token) },
+    })
+    license.hydrateToken(originToken)
+
     const selfEndpoint = ''
     // 无引导节点也能重返网络：用上次见过的可连节点做种子（自动发现，无需用户填写）。
     const remembered = state.all<{ endpoint: string }>(
@@ -116,18 +137,20 @@ export class BigDataService {
 
     const client = new ProtocolClient({
       baseUrl: () => settingsRef.value.originBase,
-      token: () => state.licenseValue('token'),
+      token: () => license.tokenValue(),
       platformKey: () => keyHolder.value,
       originPubkey: () => settingsRef.value.originPubkey,
       sign: message => identity.sign(message),
       nodePublicKey: () => identity.publicKeyBase64,
     })
-    const license = new LicenseGate(state, store, () => settingsRef.value)
     const pinPublisher = async (keys: string[]): Promise<void> => {
-      const merged = [...new Set([...trustedPublishers(settingsRef.value), ...keys])]
-      if (merged.length === trustedPublishers(settingsRef.value).length) return
-      const next = await saveBigdataSettings({ originPubkeys: merged }, ctx)
-      settingsRef.value = next
+      // 未配置信任公钥时只记录候选，不自动并入 originPubkeys；等用户在界面确认后再信任。
+      const file = join(bigdataRoot(), 'pending-pins.json')
+      const raw = await readJsonFile(file)
+      const current = Array.isArray(raw) ? raw.filter((item): item is string => typeof item === 'string') : []
+      const merged = [...new Set([...current, ...keys])].slice(-50)
+      await writeJsonFile(file, merged)
+      ctx.logger.warn(`发现未信任的目录公钥：${keys.join(', ')}；已记录到 ${file}，请在设置中确认后再写入 originPubkeys`)
     }
     const registry = new RegistryCache(
       dht, () => trustedPublishers(settingsRef.value),
@@ -144,8 +167,9 @@ export class BigDataService {
       state,
       store,
       client,
+      deltasDir: () => deltasDir(),
       settings: () => settingsRef.value,
-      token: () => state.licenseValue('token'),
+      token: () => license.tokenValue(),
       resolveShard: shardId => resolveShard(registry, shardId),
       onReceived: (bytes) =>{  state.bumpStats({ recv_bytes: bytes }) },
       deltaSources: () => syncRef?.deltaSources() ?? (settingsRef.value.originBase ? [settingsRef.value.originBase] : []),
@@ -172,6 +196,7 @@ export class BigDataService {
       license,
       engine,
       watermark,
+      deltasDir: () => deltasDir(),
       settings: () => settingsRef.value,
       originPubkey: () => settingsRef.value.originPubkey,
       dht: dhtServer,
@@ -261,12 +286,25 @@ export class BigDataService {
   start(): void {
     if (this.timer) return
     this.startedAt = Date.now()
-    void this.refreshIpv6Gate()
-    if (this.settingsValue.enabled) void this.applyNetworkState()
+    // 启动期副作用没有调用方接住拒绝：UDP 端口/局域网绑定或凭据探测失败都要降级成日志，
+    // 否则一次失败就是宿主进程的未处理拒绝（桌面端表现为 host exited with 1）。
+    void this.refreshIpv6Gate().catch((error: unknown) => {
+      this.warnBackground('大数据 IPv6 检测失败，按未就绪继续', error)
+    })
+    if (this.settingsValue.enabled) {
+      void this.applyNetworkState().catch((error: unknown) => {
+        this.warnBackground('大数据网络状态切换失败，已按离线继续', error)
+      })
+    }
     this.timer = setInterval(() => { void this.tick() }, 60_000)
     this.timer.unref()
     const first = setTimeout(() => { void this.tick() }, 7000)
     first.unref()
+  }
+
+  /** 后台路径没有调用方接住拒绝：统一记录告警，绝不把拒绝漏给宿主进程。 */
+  private warnBackground(message: string, error: unknown): void {
+    this.ctx.logger.warn(`${message}：${error instanceof Error ? error.message : String(error)}`)
   }
 
   private async tick(): Promise<void> {
@@ -300,7 +338,11 @@ export class BigDataService {
     const need = used - this.settingsValue.diskBytes
     const plan = this.store.pickEvictions(need)
     for (const shard of plan.candidates) {
-      void this.store.drop(shard.shard_id)
+      // 淘汰在定时同步里触发：文件被占用（Windows EBUSY）或状态库已关闭都会让删除失败，
+      // 这里没有调用方接住，必须自己记录，不能让一次删除失败退出宿主进程。
+      void this.store.drop(shard.shard_id).catch((error: unknown) => {
+        this.warnBackground(`大数据淘汰分片 ${shard.shard_id} 失败`, error)
+      })
     }
     if (plan.available < need) {
       for (const shard of plan.declared) {
@@ -361,7 +403,10 @@ export class BigDataService {
     if (this.timer) clearInterval(this.timer)
     this.timer = undefined
     this.stopLan()
-    void this.server.stop()
+    // 拆除期同样没有调用方接住拒绝：端口关闭失败只记录，不能让卸载阶段的异常冒出进程。
+    void this.server.stop().catch((error: unknown) => {
+      this.warnBackground('大数据做种端口关闭失败', error)
+    })
     this.watermark.close()
     this.store.close()
     this.state.close()

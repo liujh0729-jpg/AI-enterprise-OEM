@@ -12,7 +12,7 @@ export const MARKETING_SKILL_CONTENT = String.raw`# AWBotDSH 营销工具（Agen
 - 达人建联走 AIworkin 建联资源接口，使用本机 AIPDD API Key（与供需服务共用）；Google 潜客走 SerpAPI，需要本机配置 SerpAPI Key。两者缺失时返回可行动提示，不用其它搜索通道伪造结果。
 - 内容分发、触达均为**半自动**：插件生成文案并给出发布/联系入口，实际发布或发送由用户在自己的账号里确认；不要声称已经自动发布。
 - 媒体接口（可选，按次计费）：客户端启用「接口能力」插件并配对平台后，可用小红书/抖音/微信公众号的真实数据——GEO 的 platform_voice 看品牌平台声量，达人建联的 kol_prospect 搜索账号（verify=true 再拉近期作品，每账号再计一次），分发记录的 refresh 按发布链接刷新阅读/点赞/评论。每次成功查询计一次，空结果同样计费；调用前说明费用，不要连续翻页，也不要声称覆盖未接入的平台。
-- 所有数据保存在 $DSH_HOME/awbotdsh-marketing；AIworkin 与 SerpAPI 的请求只携带用户自己的凭据。
+- 所有数据保存在 $DSH_HOME/awbotdsh-ecosystem/marketing；AIworkin 与 SerpAPI 的请求只携带用户自己的凭据。
 
 ## 工具
 

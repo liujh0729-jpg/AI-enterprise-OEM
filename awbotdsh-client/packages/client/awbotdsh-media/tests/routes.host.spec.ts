@@ -1,8 +1,10 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
 import { Context } from '@deepseek-ai/cordis'
+import type { JobId, JobSpec, JobView } from '@deepseek-ai/dsh-jobs'
 import { describe, expect, it, vi } from 'vitest'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
+import { JobProjects, submitJob, type JobStarter } from '../src/jobs-adapters.ts'
 import { registerRoutes } from '../src/routes.ts'
 import { DramaService } from '../src/service.ts'
 
@@ -83,6 +85,36 @@ describe('drama media route', () => {
     })
   })
 
+  it('forwards compose resolution and engine to the service', async () => {
+    const ctx = new Context()
+    const routes: DramaRoute[] = []
+    const startMedia = vi.fn((_id: string, _kind: string, _options?: Record<string, unknown>): Record<string, unknown> => ({
+      id: 'job_test', projectId: 'project', type: 'compose', status: 'running',
+      createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+      progress: { done: 0, total: 1, label: '准备中' }, log: [],
+    }))
+    ctx.provide('webServer', {
+      register(route: DramaRoute) {
+        routes.push(route)
+        return () => {}
+      },
+    } as never)
+    const service = Object.create(DramaService.prototype) as DramaService
+    service.startMedia = startMedia
+    registerRoutes(ctx, service)
+    const media = routes.find(route => route.path === '/api/drama')
+    if (media === undefined) throw new Error('media route is missing')
+    const mediaReply = reply()
+    await media.handler(request('POST', '/api/drama/media', {
+      projectId: 'project',
+      kind: 'compose',
+      resolution: '720p',
+      engine: 'volc',
+    }), mediaReply.res, peer())
+    expect(mediaReply.status()).toBe(200)
+    expect(startMedia).toHaveBeenCalledWith('project', 'compose', { resolution: '720p', engine: 'volc' })
+  })
+
   it('forwards node params untouched so the service can whitelist them', async () => {
     const ctx = new Context()
     const routes: DramaRoute[] = []
@@ -142,6 +174,42 @@ describe('drama media route', () => {
     }
     expect(startPlan).not.toHaveBeenCalled()
     expect(startRun).not.toHaveBeenCalled()
+  })
+
+  it('forwards project style updates and automation cancel ids', async () => {
+    const ctx = new Context()
+    const routes: DramaRoute[] = []
+    ctx.provide('webServer', {
+      register(route: DramaRoute) {
+        routes.push(route)
+        return () => {}
+      },
+    } as never)
+    const saveStyleOf = vi.fn(async () => ({ project: {}, style: {} }))
+    const cancelVectcutAutomation = vi.fn(async () => ({ automation: {}, cancel: 'requested' }))
+    const service = Object.create(DramaService.prototype) as DramaService
+    service.saveStyleOf = saveStyleOf
+    service.cancelVectcutAutomation = cancelVectcutAutomation
+    registerRoutes(ctx, service)
+    const api = routes.find(route => route.path === '/api/drama')
+    if (api === undefined) throw new Error('API route is missing')
+
+    const styleBody = {
+      projectId: 'project',
+      aspectRatio: '16:9',
+      targetEpisodes: 24,
+      targetBeats: 30,
+      genre: '悬疑',
+    }
+    const styleReply = reply()
+    await api.handler(request('POST', '/api/drama/style', styleBody), styleReply.res, peer())
+    expect(styleReply.status()).toBe(200)
+    expect(saveStyleOf).toHaveBeenCalledWith('project', styleBody)
+
+    const cancelReply = reply()
+    await api.handler(request('POST', '/api/drama/vectcut/automation/cancel', { id: 'vcauto-abc123' }), cancelReply.res, peer())
+    expect(cancelReply.status()).toBe(200)
+    expect(cancelVectcutAutomation).toHaveBeenCalledWith('vcauto-abc123')
   })
 
   it('requires an owner peer for the panel, API, and media without embedding credentials', async () => {
@@ -221,5 +289,72 @@ describe('drama media route', () => {
     }), reset.res, peer())
     expect(reset.status()).toBe(200)
     expect(savePromptPreset).toHaveBeenCalledWith('project', 'story.style', undefined, true)
+  })
+})
+
+/** 注册表替身：start 同步跑 spec，list/get 返回投影，标签只由 spec 决定。 */
+function jobRegistry(): JobStarter & { views: JobView[] } {
+  const views: JobView[] = []
+  const viewOf = (id: JobId): JobView => {
+    const found = views.find(view => view.id === id)
+    if (found === undefined) throw new Error(`unknown job ${String(id)}`)
+    return found
+  }
+  return {
+    views,
+    start(spec: JobSpec): JobId {
+      const id = `drama-${views.length + 1}` as JobId
+      views.push({ id, kind: 'drama', label: spec.label, status: 'running', startedAt: 1, output: { total: 0, earliest: 0 } })
+      spec.run({ id, append: () => undefined, updateProgress: () => undefined })
+      return id
+    },
+    list: () => views.map(view => ({ ...view })),
+    get: (id: JobId) => ({ ...viewOf(id) }),
+    kill: () => 'already-finished' as const,
+    attachController: () => () => {},
+  }
+}
+
+function stubService(jobs: JobStarter, projects: JobProjects): DramaService {
+  const service = Object.create(DramaService.prototype) as DramaService
+  Object.assign(service, { jobs, projectsCache: projects })
+  return service
+}
+
+describe('drama job status', () => {
+  it('groups jobs by the explicit registration, not by the label', () => {
+    const jobs = jobRegistry()
+    const projects = new JobProjects()
+    submitJob(jobs, { label: '小说解析', projectId: 'prj-a', projects, work: async () => null })
+    // 标签里带方括号等特殊字符也不影响归属：登记表说了算。
+    submitJob(jobs, { label: '第[2]集 人物定妆照', projectId: 'prj-a', projects, work: async () => null })
+    submitJob(jobs, { label: '配音', projectId: 'prj-b', projects, work: async () => null })
+    const service = stubService(jobs, projects)
+
+    const forA = service.status('prj-a') as { jobs: Array<Record<string, unknown>> }
+    expect(forA.jobs.map(job => job.id)).toEqual(['drama-1', 'drama-2'])
+    expect(forA.jobs.map(job => job.projectId)).toEqual(['prj-a', 'prj-a'])
+    expect(forA.jobs.map(job => job.label)).toEqual(['[prj-a] 小说解析', '[prj-a] 第[2]集 人物定妆照'])
+
+    const single = service.status(undefined, 'drama-2') as { job: Record<string, unknown> }
+    expect(single.job).toMatchObject({ id: 'drama-2', projectId: 'prj-a', projectIdKnown: true })
+
+    const all = service.status() as { jobs: Array<Record<string, unknown>> }
+    expect(all.jobs.map(job => job.projectId)).toEqual(['prj-a', 'prj-a', 'prj-b'])
+  })
+
+  it('keeps unregistered jobs listed while marking their project unknown', () => {
+    const jobs = jobRegistry()
+    const projects = new JobProjects()
+    // 旧任务/重启后的任务：没有登记，标签里的 `[prj-a]` 不参与反解。
+    submitJob(jobs, { label: '[prj-a] 旧任务', work: async () => null })
+    const service = stubService(jobs, projects)
+
+    const all = service.status() as { jobs: Array<Record<string, unknown>> }
+    expect(all.jobs).toHaveLength(1)
+    expect(all.jobs[0]).toMatchObject({ id: 'drama-1', projectId: '', projectIdKnown: false })
+
+    const forA = service.status('prj-a') as { jobs: unknown[] }
+    expect(forA.jobs).toEqual([])
   })
 })

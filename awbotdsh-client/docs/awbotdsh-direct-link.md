@@ -1,6 +1,6 @@
 # 手机 AWBot 与主机直连协议说明
 
-本文说明手机 AWBot 与桌面主机之间的「直连」：不经过平台，手机直接连到主机自带的 HTTP 监听上完成配对，再用加密帧收发消息与 WebRTC 信令。事实以代码为准：主机实现见 `packages/client/awbotdsh-api-link/src/platform/direct-link.ts`，手机端见 `awbot-app/packages/awbot_link/lib/src/direct.dart`（载荷解析）与 `awbot-app/app/lib/awbot/direct_link.dart`（客户端）。
+本文说明手机 AWBot 与桌面主机之间的「直连」：不经过平台，手机直接连到主机自带的 HTTP 监听上完成配对，再用加密帧收发消息与 WebRTC 信令。事实以代码为准：主机实现见 `packages/client/awbotdsh-api-link/src/mobile/direct-link.ts`，手机端见 `awbot-app/packages/awbot_link/lib/src/direct.dart`（载荷解析）与 `awbot-app/app/lib/awbot/direct_link.dart`（客户端）。
 
 ## 1. 用户怎么用
 
@@ -66,7 +66,7 @@ DataChannel 打开后（`statusRtc` 的 `ready`）消息优先走它；通道未
 
 ### 2.7 只读浏览（手机看电脑）
 
-手机可以只读查看电脑的工作区、最近会话与会话文本记录（`docs/双工作区-指令路由方案.md` §3.2）。三条直连路由与三个中继 RPC 读的是同一份数据（`src/platform/workspace-browser.ts`），都不写会话日志、不建会话、不推进设备台账，也不接受任意路径或任意文件。
+手机可以只读查看电脑的工作区、最近会话与会话文本记录（`docs/双工作区-指令路由方案.md` §3.2）。三条直连路由与三个中继 RPC 读的是同一份数据（`src/mobile/workspace-browser.ts`），都不写会话日志、不建会话、不推进设备台账，也不接受任意路径或任意文件。
 
 - 工作区：`POST /direct/workspaces {token}` 返回 `{ok, frame:{workspaces:[{id,title,path}]}}`，列表顺序跟工作区登记表。
 - 会话：`POST /direct/sessions {token, frame:{workspaceId?, limit?}}` 返回 `{ok, frame:{sessions:[{id,title,createdAt}]}}`，最近在前，默认 20 条、上限 50；只保留 `header.cwd` 与目标工作区目录完全一致的会话，排除 subagent 与 side 会话。`createdAt` 是 Unix epoch 毫秒（与 `SessionHeader.createdAt` 同口径）。标题取会话日志里的标题事件，取不到时用目录名，再取不到用「未命名会话」。

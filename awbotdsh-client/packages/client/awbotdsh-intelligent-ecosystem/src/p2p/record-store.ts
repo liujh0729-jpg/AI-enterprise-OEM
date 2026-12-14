@@ -198,6 +198,20 @@ export function assertRecord(record: SignedRecord): void {
 export class RecordStore {
   private readonly records = new Map<string, SignedRecord>()
 
+  /** 当前有效记录数（先清理过期记录）。 */
+  size (): number {
+    this.get('')
+    return this.records.size
+  }
+
+  /** 单个发布者的有效记录数（先清理过期记录）。 */
+  countPublisher (publisher: string): number {
+    this.get('')
+    let count = 0
+    for (const record of this.records.values()) if (record.publisher === publisher) count += 1
+    return count
+  }
+
   /** 不指定发布者时返回版本最高的一份；多母机下同一键可有多份。 */
   get(recordKey: string, publisher = ''): SignedRecord | null {
     const now = Date.now()

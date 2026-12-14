@@ -19,8 +19,8 @@ export async function probeVolc(ctx: Context): Promise<MediaStatus> {
       available: ok,
       backend: '火山 AI MediaKit',
       detail: ok
-        ? `已绑定 VOLCENGINE_MEDIAKIT_API_KEY，可用于成片画质增强（${api.VOLC_MEDIAKIT_DEFAULT_BASE_URL}）。`
-        : '未绑定 VOLCENGINE_MEDIAKIT_API_KEY / VOLCENGINE_API_KEY：到「设置 → 创作 → 火山 MediaKit」填写后即可增强成片。',
+        ? `已绑定 MediaKit 凭据，可用于成片画质增强（${api.VOLC_MEDIAKIT_DEFAULT_BASE_URL}）。`
+        : '未绑定 MediaKit 凭据：到「设置 → 模型 → 第三方模型提供商」添加「火山引擎 AI MediaKit」并填写 API Key 后即可增强成片（旧环境变量 VOLCENGINE_MEDIAKIT_API_KEY / VOLCENGINE_API_KEY 仍有效）。',
     }
   } catch (error) {
     return { available: false, backend: '火山 AI MediaKit', detail: error instanceof Error ? error.message : String(error) }
@@ -34,6 +34,8 @@ export interface EnhanceRequest {
   resolution?: string
   scene?: string
   toolVersion?: string
+  /** 用户选择的超清模型；空表示标准增强。 */
+  model?: string
   waitMs?: number
 }
 
@@ -48,13 +50,14 @@ function asText(value: unknown): string {
 export async function enhanceVideoFile(ctx: Context, request: EnhanceRequest): Promise<string> {
   const api = requireMediaGateway(ctx).volc
   const prepared = await api.uploadVolcVideo(ctx, request.inputPath, request.signal)
+  const generative = request.model === 'enhance-video-generative'
   const body: Record<string, unknown> = {
     video_url: prepared.videoUrl,
-    tool_version: request.toolVersion || 'standard',
     scene: request.scene || 'short_series',
   }
+  if (!generative) body.tool_version = request.toolVersion || 'standard'
   if (request.resolution) body.resolution = request.resolution
-  const submitted = await api.volcJson(ctx, api.VOLC_ENDPOINTS.enhanceVideo, {
+  const submitted = await api.volcJson(ctx, generative ? api.VOLC_ENDPOINTS.enhanceVideoGenerative : api.VOLC_ENDPOINTS.enhanceVideo, {
     json: body,
     signal: request.signal,
     timeoutMs: 120_000,

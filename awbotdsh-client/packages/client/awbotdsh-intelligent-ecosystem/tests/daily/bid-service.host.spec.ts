@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -134,5 +134,12 @@ describe('bid service', () => {
       requirements: '',
       sections: [{ title: 'A', level: 1, weight: 1 }],
     })
+  })
+
+  it('refuses to clear the database when the file is unreadable', async () => {
+    const blocked = join(dir, 'blocked')
+    await mkdir(blocked)
+    const broken = new BidService({ llm, knowledge: () => '', skill: async () => '' }, blocked)
+    await expect(broken.init()).rejects.toThrow()
   })
 })

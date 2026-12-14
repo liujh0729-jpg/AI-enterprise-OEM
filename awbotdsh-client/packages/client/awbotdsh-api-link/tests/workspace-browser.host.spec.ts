@@ -3,7 +3,7 @@
  * 覆盖登记表映射、登记表为空时按会话目录合成、编号为空的行丢弃、服务缺失时回空表。
  */
 import { describe, expect, it } from 'vitest'
-import { WorkspaceBrowser } from '../src/platform/workspace-browser.ts'
+import { WorkspaceBrowser } from '../src/mobile/workspace-browser.ts'
 
 interface WorkspaceRow {
   id: string

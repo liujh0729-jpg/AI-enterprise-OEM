@@ -11,12 +11,68 @@ export interface JobAgent {
 /** The narrow agent record `resume` reads from an `agent/created` payload. */
 export type ResumableAgent = Agent & JobAgent
 
+/** One output file a completed generation produced, as the artifact store records it. */
+export interface ArtifactOutput {
+  filename: string
+  subfolder: string
+  type: string
+  nodeId: string | number | null
+  kind: 'image' | 'video'
+}
+
+/**
+ * What one submission was made from. This is the provenance a result carries: the workflow it ran,
+ * the hash of the inputs it ran with, and the dsh job that followed it. It is persisted beside the
+ * generation record so a resumed conversation can still answer "where did this file come from?".
+ */
+export interface RunProvenance {
+  promptId: string
+  sessionId: string
+  jobId: string | null
+  workflowPath: string | null
+  workflowHash: string | null
+  inputHash: string | null
+  /** workflowHash + inputHash; the idempotency key of one submission. */
+  digest: string | null
+  createdAt: number
+  status: string
+  outputs?: ArtifactOutput[]
+}
+
+/** The one-line page facts a run reports: what was about to be queued, and the submission's key. */
+export interface RunDigestFacts {
+  digest: string | null
+  workflowHash: string | null
+  inputHash: string | null
+  workflowPath: string | null
+  submitted: boolean
+}
+
+/** The optional install policy: a host allow-list and an expected archive digest. */
+export interface InstallPolicy {
+  /** When present, only these URL hosts may be downloaded from. */
+  allowedHosts?: string[]
+  /** Expected sha256 (hex) of the archive; a mismatch fails the install. */
+  sha256?: string
+}
+
+/** The persisted ComfyUI settings document (~/.dsh/comfyui/config.json). */
+export interface ComfySettings {
+  url?: string
+  mcpEnabled?: boolean
+  launcher?: { path: string; kind: string }
+  customNodesDir?: string
+  frontendExtensionsDir?: string
+  installer?: InstallPolicy
+}
+
 /** One generation record as tracked by GenerationMonitor. */
 export interface GenerationRecord {
   promptId: string
   sessionId: string
   status: string
   created: number
+  provenance?: RunProvenance
   result?: { status?: string; [key: string]: unknown }
   notificationAttached?: boolean
   notificationDelivered?: boolean

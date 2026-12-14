@@ -402,6 +402,7 @@
 .taskHead {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
   margin-bottom: 6px;
 }
@@ -441,10 +442,6 @@
 .taskMeta {
   color: var(--dsw-alias-label-tertiary);
   font-size: 11px;
-}
-
-.taskHead .ghost {
-  margin-left: auto;
 }
 
 .progress {
@@ -529,4 +526,306 @@
 .link {
   color: var(--dsw-alias-brand-primary);
   word-break: break-all;
+}
+
+/* ---- 检索与筛选 ---- */
+
+.searchRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 2px 6px;
+}
+
+.search {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  border-radius: var(--dsw-radius-sm);
+  padding: 6px 9px;
+  font: inherit;
+}
+
+.searchClear {
+  flex: none;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  border-radius: var(--dsw-radius-sm);
+  width: 26px;
+  height: 26px;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 2px 8px;
+}
+
+.chip {
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  border-radius: 999px;
+  padding: 3px 10px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+
+.chip:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.chipActive {
+  border-color: var(--dsw-alias-brand-primary);
+  color: var(--dsw-alias-brand-primary);
+  font-weight: 600;
+}
+
+.groupLabel {
+  margin: 8px 2px 4px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+/* ---- 工具卡片 ---- */
+
+.toolCard {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  border-radius: var(--dsw-radius-sm);
+  padding: 8px 10px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+}
+
+.toolCard:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.toolCardActive {
+  background: var(--dsw-alias-interactive-bg-active);
+  border-color: var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-primary);
+}
+
+.toolName {
+  font-weight: 500;
+}
+
+.toolDesc {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.toolTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.toolTag {
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-size: 10px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.toolTagWarn {
+  border-color: var(--dsw-alias-state-warn-secondary);
+  background: var(--dsw-alias-state-warn-secondary);
+  color: var(--dsw-alias-state-warn-label);
+}
+
+/* ---- 空态与骨架 ---- */
+
+.emptyResult {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 10px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+
+.emptyResult p {
+  margin: 0;
+}
+
+.emptyHint {
+  color: var(--dsw-alias-label-tertiary);
+  line-height: 1.5;
+}
+
+.skeletonList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 2px;
+}
+
+.skeleton,
+.skeletonWide {
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-3);
+  animation: toolboxPulse 1.2s ease-in-out infinite;
+}
+
+.skeleton {
+  height: 52px;
+}
+
+.skeletonWide {
+  height: 120px;
+}
+
+@keyframes toolboxPulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+/* ---- 卡片标签与模型提示 ---- */
+
+.cardTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 10px;
+}
+
+.tagWarn {
+  border-color: var(--dsw-alias-state-warn-secondary);
+  background: var(--dsw-alias-state-warn-secondary);
+  color: var(--dsw-alias-state-warn-label);
+}
+
+.modelHint {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+/* ---- 任务操作 ---- */
+
+.taskActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.taskTool {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+
+.feedback {
+  margin-top: 6px;
+  color: var(--dsw-alias-state-success-primary);
+  font-size: 11px;
+}
+
+.taskError {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.taskErrorText {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.taskError .ghost {
+  flex: none;
+}
+
+/* ---- 键盘焦点 ---- */
+
+.root button:focus-visible,
+.root input:focus-visible,
+.root select:focus-visible,
+.root textarea:focus-visible,
+.root a:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 1px;
+}
+
+/* ---- 窄屏单列 ---- */
+
+@media (max-width: 760px) {
+  .header {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .project {
+    margin-left: 0;
+    width: 100%;
+  }
+
+  .project select {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .body {
+    flex-direction: column;
+  }
+
+  .nav {
+    width: auto;
+    max-height: 45vh;
+    border-right: 0;
+    border-bottom: 1px solid var(--dsw-alias-border-l2);
+  }
+
+  .main {
+    padding: 12px 12px 24px;
+  }
+
+  .taskHead {
+    flex-wrap: wrap;
+  }
+
+  .taskActions {
+    margin-left: 0;
+    width: 100%;
+  }
+
+  .file a {
+    max-width: 160px;
+  }
 }

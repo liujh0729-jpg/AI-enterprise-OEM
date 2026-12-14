@@ -6,8 +6,8 @@
  * @module @aipdd/dsh-awbotdsh-intelligent-ecosystem/meeting/service
  */
 import { createHash, randomBytes } from 'node:crypto'
-import { isPeerId, peerIdOf, type NodeIdentity } from '../p2p/identity.ts'
-import { verifyEd25519 } from '../p2p/crypto.ts'
+import { isPeerId, peerIdOf, type NodeIdentity } from '../p2p/public.ts'
+import { verifyEd25519 } from '../p2p/public.ts'
 
 /** 会议类型：创建时必选，决定人数上限与可用媒体。 */
 export type MeetingType = 'video' | 'screen' | 'voice'

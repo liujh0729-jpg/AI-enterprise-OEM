@@ -7,7 +7,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DirectLink } from '../src/platform/direct-link.ts'
+import { DirectLink } from '../src/mobile/direct-link.ts'
 import {
   PHONE_COMMAND_CANCEL_RPC,
   PHONE_COMMAND_PROGRESS_TOPIC,
@@ -25,7 +25,7 @@ import {
   PHONE_WORKSPACE_LIST_RPC,
   PhoneMessageBridge,
   type RemoteExtensionControl,
-} from '../src/platform/link-bridge.ts'
+} from '../src/mobile/bridge.ts'
 
 let homes: string[] = []
 let home = ''

@@ -1,107 +1,47 @@
-import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import {
+  cancelTool,
+  fetchModelCatalog,
+  fetchProjectOptions,
+  fetchToolCatalog,
+  mediaUrlOf,
+  submitTool,
+  trackToolTasks,
+  uploadToolFile,
+  type CatalogNav,
+  type ToolCatalog,
+  type ToolField,
+  type ToolModelCatalog,
+  type ToolModelOption,
+  type ToolTask,
+  type ToolTaskTracking,
+  type UploadedFile,
+  type ProjectOption,
+} from '../api/index.js'
+import { isRecord } from '../http.js'
 import type { DramaKey } from '../locales.js'
+import {
+  FOLLOW_MODEL_VALUE,
+  TOOL_CATEGORIES,
+  copyText,
+  filterTools,
+  normalizeText,
+  pushRecentTool,
+  readRecentTools,
+  splitModelChoice,
+  taskFailureText,
+  toolAvailability,
+  toolFacts,
+  writeRecentTools,
+  type RecentStorage,
+  type ToolAvailability,
+  type ToolCategory,
+  type ToolSearchItem,
+} from './catalog.js'
 import styles from './toolbox.module.css'
 
 /** Hidden workspace the host creates on first use; keep in sync with src/toolbox/spec.ts. */
-const TOOLS_WORKSPACE_ID = '__tools__'
-
-interface LocalizedText {
-  zh: string
-  en: string
-}
-
-interface ToolField {
-  key: string
-  type: 'text' | 'textarea' | 'number' | 'select' | 'switch' | 'model' | 'upload' | 'box'
-  label: LocalizedText
-  hint?: LocalizedText
-  placeholder?: LocalizedText
-  options?: Array<{ value: string; label: LocalizedText }>
-  accept?: 'image' | 'video' | 'audio' | 'video-or-image'
-  required?: boolean
-  multiple?: boolean
-  maxFiles?: number
-  modelKind?: 'text' | 'image' | 'video' | 'audio' | 'music' | 'vision' | 'asr'
-  min?: number
-  max?: number
-  step?: number
-  defaultValue?: unknown
-  when?: { key: string; equals?: unknown; in?: readonly unknown[] }
-  section?: LocalizedText
-}
-
-interface CatalogTool {
-  kind: string
-  titleKey: string
-  descKey: string
-  group?: string
-  category?: 'image'
-  available: boolean
-  fields: ToolField[]
-}
-
-interface CatalogGroup {
-  id: string
-  titleKey: string
-  descKey: string
-  typeLabelKey: string
-  defaultKind: string
-}
-
-type CatalogNav =
-  | { type: 'tool'; kind: string; titleKey: string }
-  | { type: 'group'; id: string; titleKey: string; members: string[] }
-
-interface Catalog {
-  tools: CatalogTool[]
-  groups: Record<string, CatalogGroup>
-  nav: CatalogNav[]
-}
-
-interface ModelOption {
-  id: string
-  name: string
-}
-
-interface ModelCatalog {
-  text: ModelOption[]
-  image: ModelOption[]
-  video: ModelOption[]
-  audio: ModelOption[]
-  music: ModelOption[]
-  asr: ModelOption[]
-  vision: ModelOption[]
-  defaultText: { provider: string; model: string } | null
-  defaults?: Partial<Record<'text' | 'image' | 'video' | 'audio' | 'music' | 'asr' | 'vision', string>>
-  error?: string
-}
-
-interface ToolTask {
-  id: string
-  projectId: string
-  kind: string
-  taskType: string
-  status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
-  createdAt: string
-  updatedAt: string
-  input: Record<string, unknown>
-  progress: { done: number; total: number; label: string }
-  result?: unknown
-  error?: string
-  log: string[]
-}
-
-interface ProjectRow {
-  id: string
-  title: string
-}
-
-interface UploadedFile {
-  relative: string
-  url: string
-  name: string
-  bytes: number
-}
+import { TOOLS_WORKSPACE_ID } from './workspace.js'
 
 /** Props the native toolbox page receives from the plugin workbench. */
 export interface ToolboxPageProps {
@@ -112,10 +52,6 @@ export interface ToolboxPageProps {
   onBack: () => void
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
-
 /** JSON 字段可能是任意值；只把字符串与数字当作文本，其余一律视为空，避免 `[object Object]`。 */
 function asText(value: unknown): string {
   if (typeof value === 'string') return value
@@ -123,54 +59,17 @@ function asText(value: unknown): string {
   return ''
 }
 
-async function readJson<T>(response: Response): Promise<T> {
-  const text = await response.text()
-  if (!response.ok) {
-    let detail = text.trim().slice(0, 400)
-    try {
-      const parsed: unknown = JSON.parse(text)
-      if (isRecord(parsed) && typeof parsed.error === 'string') detail = parsed.error
-    } catch {
-      // 保留原始文本
-    }
-    throw new Error(detail || `HTTP ${response.status}`)
-  }
-  if (!text.trim()) return {} as T
-  return JSON.parse(text) as T
-}
-
-async function getJson<T>(path: string): Promise<T> {
-  return readJson<T>(await fetch(path, { credentials: 'same-origin' }))
-}
-
-async function postJson<T>(path: string, body: unknown): Promise<T> {
-  return readJson<T>(await fetch(path, {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  }))
-}
-
-function localized(value: LocalizedText | undefined, locale: string): string {
+function localized(value: { readonly zh: string; readonly en: string } | undefined, locale: string): string {
   if (value === undefined) return ''
   return locale.toLowerCase().startsWith('zh') ? value.zh : value.en
 }
+
 
 function acceptAttr(accept: ToolField['accept']): string {
   if (accept === 'image') return 'image/*'
   if (accept === 'video') return 'video/*'
   if (accept === 'audio') return 'audio/*'
   if (accept === 'video-or-image') return 'video/*,image/*'
-  return ''
-}
-
-function mediaUrl(projectId: string, item: unknown): string {
-  if (!isRecord(item)) return ''
-  if (typeof item.url === 'string' && item.url) return item.url
-  if (typeof item.relative === 'string' && item.relative) {
-    return `/drama-media/${encodeURIComponent(projectId)}/${item.relative.split('\\').join('/')}`
-  }
   return ''
 }
 
@@ -188,6 +87,74 @@ function collectMedia(value: unknown, output: string[], seen: Set<unknown>): voi
     return
   }
   for (const item of Object.values(value as Record<string, unknown>)) collectMedia(item, output, seen)
+}
+
+/** Web Storage for the recent list; an unavailable or blocked storage must not break the page. */
+function browserStorage(): RecentStorage | null {
+  try {
+    return typeof window === 'undefined' ? null : window.localStorage
+  } catch {
+    return null
+  }
+}
+
+/** Options of one picker kind, or an empty list while the catalog is loading. */
+function fieldOptions(catalog: ToolModelCatalog | null, kind: ToolField['modelKind']): readonly ToolModelOption[] {
+  if (catalog === null || kind === undefined) return []
+  return catalog[kind]
+}
+
+/** Localized description of what a tool takes as input. */
+function inputTag(fields: readonly ToolField[], t: (key: DramaKey) => string): string {
+  const upload = fields.find(field => field.type === 'upload')
+  if (upload === undefined) return t('toolbox.input.text')
+  if (upload.accept === 'image') return t('toolbox.input.image')
+  if (upload.accept === 'video') return t('toolbox.input.video')
+  if (upload.accept === 'audio') return t('toolbox.input.audio')
+  if (upload.accept === 'video-or-image') return t('toolbox.input.video-or-image')
+  return t('toolbox.input.file')
+}
+
+/** Small tags on a tool card: input kind plus local environment requirements. */
+function itemTags(item: ToolSearchItem, t: (key: DramaKey) => string): string[] {
+  const tags = [item.input]
+  for (const environment of item.environments) tags.push(t(`toolbox.env.${environment}`))
+  return tags
+}
+
+function availabilityLabel(value: ToolAvailability, t: (key: DramaKey) => string): string {
+  if (value === 'missing-executor') return t('toolbox.availability.missing-executor')
+  return t('toolbox.availability.missing-model')
+}
+
+/** One tool in the browsing list: name, one-line use, tags and status before the user opens it. */
+function ToolCard({ title, desc, tags, status, active, pick, onSelect, t }: {
+  title: string
+  desc: string
+  tags: readonly string[]
+  status: ToolAvailability
+  active: boolean
+  /** Key handed back to the stable `onSelect` callback: a tool kind or a menu entry id. */
+  pick: string
+  onSelect: (pick: string) => void
+  t: (key: DramaKey) => string
+}): ReactElement {
+  return (
+    <button
+      type="button"
+      className={`${styles.toolCard} ${active ? styles.toolCardActive : ''}`}
+      aria-pressed={active}
+      title={desc}
+      onClick={() => { onSelect(pick) }}
+    >
+      <span className={styles.toolName}>{title}</span>
+      <span className={styles.toolDesc}>{desc}</span>
+      <span className={styles.toolTags}>
+        {tags.map(tag => <span key={tag} className={styles.toolTag}>{tag}</span>)}
+        {status !== 'ready' && <span className={`${styles.toolTag} ${styles.toolTagWarn}`}>{availabilityLabel(status, t)}</span>}
+      </span>
+    </button>
+  )
 }
 
 function TaskStatusLabel({ status, t }: { status: ToolTask['status']; t: (key: DramaKey) => string }): ReactElement {
@@ -227,7 +194,7 @@ function ResultView({ task, t, projectId }: { task: ToolTask; t: (key: DramaKey)
       {media.length > 0 && (
         <div className={styles.mediaGrid}>
           {media.map((src) => {
-            const url = src.startsWith('/') || /^https?:/i.test(src) ? src : mediaUrl(projectId, { relative: src })
+            const url = src.startsWith('/') || /^https?:/i.test(src) ? src : mediaUrlOf(projectId, { relative: src })
             if (/\.(mp4|webm|mov)(\?|$)/i.test(url)) return <video key={url} className={styles.media} src={url} controls />
             if (/\.(png|jpe?g|webp|gif)(\?|$)/i.test(url)) return <img key={url} className={styles.media} src={url} alt="" />
             if (/\.(mp3|wav|m4a)(\?|$)/i.test(url)) return <audio key={url} className={styles.media} src={url} controls />
@@ -245,9 +212,9 @@ function ResultView({ task, t, projectId }: { task: ToolTask; t: (key: DramaKey)
  * the plugin host, submits tasks, uploads media and follows task progress.
  */
 export function ToolboxPage({ t, locale, initialProjectId, category = 'video', onBack }: ToolboxPageProps): ReactElement {
-  const [catalog, setCatalog] = useState<Catalog | null>(null)
-  const [models, setModels] = useState<ModelCatalog | null>(null)
-  const [projects, setProjects] = useState<ProjectRow[]>([])
+  const [catalog, setCatalog] = useState<ToolCatalog | null>(null)
+  const [models, setModels] = useState<ToolModelCatalog | null>(null)
+  const [projects, setProjects] = useState<ProjectOption[]>([])
   const [projectId, setProjectId] = useState(initialProjectId)
   const [tasks, setTasks] = useState<ToolTask[]>([])
   const [activeKind, setActiveKind] = useState(category === 'image' ? 'image-generate' : 'oral-script')
@@ -257,22 +224,23 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
+  const [query, setQuery] = useState('')
+  const [categoryFilter, setCategoryFilter] = useState<ToolCategory | 'all'>('all')
+  const [recent, setRecent] = useState<string[]>(() => readRecentTools(browserStorage()))
+  const [taskScope, setTaskScope] = useState<'current' | 'all'>('current')
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
+  const [feedback, setFeedback] = useState<{ id: string; message: string } | null>(null)
 
   const load = useCallback(async () => {
     setError('')
     try {
-      const [catalogData, modelsData, state] = await Promise.all([
-        getJson<Catalog>('/api/drama/tools/catalog'),
-        getJson<ModelCatalog>('/api/drama/tools/models'),
-        getJson<Record<string, unknown>>('/api/drama'),
+      const [catalogData, modelsData, list] = await Promise.all([
+        fetchToolCatalog(),
+        fetchModelCatalog(),
+        fetchProjectOptions(),
       ])
       setCatalog(catalogData)
       setModels(modelsData)
-      const rows = Array.isArray(state.projects) ? state.projects : []
-      const list = rows.flatMap((row) => {
-        if (!isRecord(row) || typeof row.id !== 'string') return []
-        return [{ id: row.id, title: typeof row.title === 'string' ? row.title : row.id }]
-      })
       setProjects(list)
       setProjectId(current => current || initialProjectId || list[0]?.id || TOOLS_WORKSPACE_ID)
     } catch (failure) {
@@ -286,27 +254,31 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
     setActiveKind(category === 'image' ? 'image-generate' : 'oral-script')
   }, [category])
 
+  // 任务跟踪：进行中的任务优先订阅任务事件（SSE），不可用时自动降级到原有的
+  // 列表轮询；失败静默（不打断表单编辑），切换项目或卸载时停止并中止在途请求。
+  const trackingRef = useRef<ToolTaskTracking | null>(null)
   useEffect(() => {
     if (!projectId) {
       setTasks([])
       return
     }
-    let alive = true
-    const tick = async (): Promise<void> => {
-      try {
-        const data = await getJson<{ tasks: ToolTask[] }>(`/api/drama/tools/tasks?projectId=${encodeURIComponent(projectId)}`)
-        if (alive) setTasks(Array.isArray(data.tasks) ? data.tasks : [])
-      } catch {
-        // 轮询失败不打断表单编辑
-      }
-    }
-    void tick()
-    const timer = setInterval(tick, 2000)
+    const tracking = trackToolTasks(projectId, {
+      onTasks: (next) => { setTasks([...next]) },
+      onError: () => undefined,
+    })
+    trackingRef.current = tracking
     return () => {
-      alive = false
-      clearInterval(timer)
+      if (trackingRef.current === tracking) trackingRef.current = null
+      tracking.stop()
     }
   }, [projectId])
+
+  // 复制/重开的一次性反馈只显示一小段时间，卸载时清掉定时器。
+  useEffect(() => {
+    if (feedback === null) return
+    const timer = setTimeout(() => { setFeedback(null) }, 1600)
+    return () => { clearTimeout(timer) }
+  }, [feedback])
 
   const tools = useMemo(() => (catalog?.tools ?? []).filter(tool =>
     category === 'image' ? tool.category === 'image' : tool.category !== 'image'), [catalog, category])
@@ -318,11 +290,42 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
   const groupMembers = active?.group
     ? tools.filter(tool => tool.group === active.group)
     : []
+
+  /** 列表里每个工具的展示信息：分类、环境标签、可用状态与搜索文本。 */
+  const searchItems = useMemo<ToolSearchItem[]>(() => tools.map((tool) => {
+    const facts = toolFacts(tool.kind)
+    const modelField = tool.fields.find(field => field.type === 'model' && field.required !== false)
+    const modelCount = models === null || modelField?.modelKind === undefined
+      ? null
+      : fieldOptions(models, modelField.modelKind).length
+    return {
+      kind: tool.kind,
+      title: t(tool.titleKey as DramaKey),
+      desc: t(tool.descKey as DramaKey),
+      keywords: t(`toolbox.kw.${tool.kind}` as DramaKey),
+      categories: facts.categories,
+      environments: facts.environments,
+      input: inputTag(tool.fields, t),
+      availability: toolAvailability({ available: tool.available, needsModel: modelField !== undefined, modelCount }),
+    }
+  }), [tools, models, t])
+  const itemsByKind = useMemo(() => new Map(searchItems.map(item => [item.kind, item])), [searchItems])
+
+  const filtering = normalizeText(query) !== '' || categoryFilter !== 'all'
+  const results = useMemo(
+    () => filterTools(searchItems, { query, category: categoryFilter, recent }),
+    [searchItems, query, categoryFilter, recent],
+  )
+  const recentKinds = recent.filter(kind => itemsByKind.has(kind)).slice(0, 4)
+
   const effective = useCallback((field: ToolField): unknown => {
     const current = values[activeKind] ?? {}
-    if (Object.hasOwn(current, field.key)) return current[field.key]
-    if (field.type === 'model') return modelDefault(field)
-    return field.defaultValue
+    const stored = Object.hasOwn(current, field.key) ? current[field.key] : undefined
+    if (field.type === 'model') {
+      if (stored === undefined || stored === '' || stored === FOLLOW_MODEL_VALUE) return modelDefault(field)
+      return stored
+    }
+    return stored === undefined ? field.defaultValue : stored
   }, [values, activeKind, models])
 
   const stageField = active?.fields.find(field => field.key === 'stage' && field.type === 'select')
@@ -365,16 +368,49 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
     })
   }, [active, effective])
 
-  const pickNav = (entry: CatalogNav): void => {
+  /** Remember a kind so the next visit lists it under 最近使用. */
+  const rememberTool = useCallback((kind: string) => {
+    setRecent((current) => {
+      const next = pushRecentTool(current, kind)
+      writeRecentTools(browserStorage(), next)
+      return next
+    })
+  }, [])
+
+  const selectKind = useCallback((kind: string) => {
+    setActiveKind(kind)
+    rememberTool(kind)
+  }, [rememberTool])
+
+  const pickNav = useCallback((entry: CatalogNav) => {
     const kind = entry.type === 'tool' ? entry.kind : (lastMemberByGroup[entry.id] ?? catalog?.groups[entry.id]?.defaultKind ?? entry.members[0])
-    if (kind !== undefined) setActiveKind(kind)
-  }
+    if (kind !== undefined) selectKind(kind)
+  }, [lastMemberByGroup, catalog, selectKind])
+
+  /** One stable handler for every card: a menu entry id resolves to its tool, anything else is a kind. */
+  const navByKey = useMemo(
+    () => new Map(nav.map(entry => [entry.type === 'tool' ? entry.kind : entry.id, entry] as const)),
+    [nav],
+  )
+  const pickKey = useCallback((pick: string) => {
+    const entry = navByKey.get(pick)
+    if (entry === undefined) selectKind(pick)
+    else pickNav(entry)
+  }, [navByKey, pickNav, selectKind])
 
   const pickMember = (kind: string): void => {
     if (active?.group) setLastMemberByGroup(current => ({ ...current, [active.group as string]: kind }))
-    setActiveKind(kind)
+    selectKind(kind)
   }
 
+  const flash = (id: string, message: string): void => {
+    setFeedback({ id, message })
+  }
+
+  const copy = async (id: string, text: string): Promise<void> => {
+    const copied = await copyText(text)
+    flash(id, copied ? t('toolbox.copied') : t('toolbox.copyFailed'))
+  }
   const upload = async (field: ToolField, files: FileList | null): Promise<void> => {
     if (files === null || files.length === 0 || !projectId) return
     setUploading(current => ({ ...current, [field.key]: true }))
@@ -382,16 +418,7 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
     try {
       const uploaded: UploadedFile[] = []
       for (const file of Array.from(files).slice(0, field.maxFiles ?? (field.multiple ? 60 : 1))) {
-        const response = await fetch(`/api/drama/tools/upload?projectId=${encodeURIComponent(projectId)}`, {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: {
-            'content-type': 'application/octet-stream',
-            'x-file-name': encodeURIComponent(file.name),
-          },
-          body: file,
-        })
-        uploaded.push(await readJson<UploadedFile>(response))
+        uploaded.push(await uploadToolFile(projectId, file, file.name))
       }
       const previous = field.multiple && Array.isArray(effective(field)) ? effective(field) as UploadedFile[] : []
       setField(field.key, [...previous, ...uploaded])
@@ -410,6 +437,11 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
   const reset = (): void => {
     setValues(current => ({ ...current, [activeKind]: {} }))
   }
+
+  /** 提交/取消后立即同步一次任务列表；跟踪器仍是列表的唯一写入者。 */
+  const refreshTasks = useCallback((): void => {
+    trackingRef.current?.refresh()
+  }, [])
 
   const submit = async (): Promise<void> => {
     if (active === undefined) return
@@ -435,9 +467,9 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
         if (Array.isArray(value) && value.length === 0) continue
         input[field.key] = value
       }
-      await postJson<{ task: ToolTask }>('/api/drama/tools/submit', { projectId, kind: active.kind, input })
-      const data = await getJson<{ tasks: ToolTask[] }>(`/api/drama/tools/tasks?projectId=${encodeURIComponent(projectId)}`)
-      setTasks(Array.isArray(data.tasks) ? data.tasks : [])
+      await submitTool(projectId, active.kind, input)
+      rememberTool(active.kind)
+      refreshTasks()
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure))
     } finally {
@@ -447,39 +479,56 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
 
   const cancel = async (id: string): Promise<void> => {
     try {
-      await postJson<{ task: ToolTask }>('/api/drama/tools/cancel', { id })
-      const data = await getJson<{ tasks: ToolTask[] }>(`/api/drama/tools/tasks?projectId=${encodeURIComponent(projectId)}`)
-      setTasks(Array.isArray(data.tasks) ? data.tasks : [])
+      await cancelTool(id)
+      refreshTasks()
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure))
     }
   }
 
-  function optionsFor (kind: ToolField['modelKind']): ModelOption[] {
-    if (models === null || kind === undefined) return []
-    if (kind === 'text') return models.text
-    return models[kind]
+  /** 重开：把历史任务的参数载入表单并切回对应工具，项目也跟随任务，避免素材路径错位。 */
+  const reuseTask = (task: ToolTask): void => {
+    if (!itemsByKind.has(task.kind)) return
+    setActiveKind(task.kind)
+    setValues(current => ({ ...current, [task.kind]: { ...task.input } }))
+    if (task.projectId) setProjectId(task.projectId)
+    rememberTool(task.kind)
+    flash(task.id, t('toolbox.reused'))
   }
 
-  /** The configured default is shown as the opening selection, not applied silently. */
+  const toggleResult = (id: string): void => {
+    setCollapsed(current => ({ ...current, [id]: current[id] !== true }))
+  }
+
+  function optionsFor (kind: ToolField['modelKind']): readonly ToolModelOption[] {
+    return fieldOptions(models, kind)
+  }
+
+  /**
+   * 设置里的默认模型作为打开时的选择展示，不静默套用；
+   * 没有配置（或配置的模型已下线）时返回空，让提交显式报“模型必填”，
+   * 而不是替用户取目录首项。
+   */
   function modelDefault (field: ToolField): string {
     if (field.modelKind === undefined || models === null) return ''
     const configured = models.defaults?.[field.modelKind]
     const options = optionsFor(field.modelKind)
-    if (configured && (options.some(option => option.id === configured) || options.length === 0)) return configured
-    return options[0]?.id ?? ''
+    if (configured && (options.length === 0 || options.some(option => option.id === configured))) return configured
+    return ''
   }
 
-  const visibleTasks = tasks.filter(task => task.kind === activeKind)
+  const visibleTasks = taskScope === 'current' ? tasks.filter(task => task.kind === activeKind) : tasks
+  const activeItem = active === undefined ? undefined : itemsByKind.get(active.kind)
+  const activeAvailability = activeItem?.availability ?? 'ready'
 
   return (
     <div className={styles.root}>
       <header className={styles.header}>
-        <button type="button" className={styles.ghost} onClick={onBack}>← {t('toolbox.back')}</button>
+        <button type="button" className={styles.ghost} aria-label={t('toolbox.back')} onClick={onBack}>← {t('toolbox.back')}</button>
         <strong className={styles.title}>{t(category === 'image' ? 'toolbox.imageTitle' : 'toolbox.videoTitle')}</strong>
         <label className={styles.project}>
           <span>{t('toolbox.project')}</span>
-          <select value={projectId} onChange={(event) =>{  setProjectId(event.target.value) }}>
+          <select value={projectId} aria-label={t('toolbox.project')} onChange={(event) =>{  setProjectId(event.target.value) }}>
             <option value="">{t('toolbox.selectProject')}</option>
             {projectId === TOOLS_WORKSPACE_ID || projects.length === 0
               ? <option value={TOOLS_WORKSPACE_ID}>{t('toolbox.toolsWorkspace')}</option>
@@ -487,34 +536,128 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
             {projects.map(project => <option key={project.id} value={project.id}>{project.title} · {project.id}</option>)}
           </select>
         </label>
-        <button type="button" className={styles.ghost} onClick={() =>{  setRefreshKey(value => value + 1) }}>{t('toolbox.refresh')}</button>
+        <button type="button" className={styles.ghost} aria-label={t('toolbox.refresh')} onClick={() =>{  setRefreshKey(value => value + 1); refreshTasks() }}>{t('toolbox.refresh')}</button>
       </header>
 
-      {error && <div className={styles.error}>{error}</div>}
+      {error && <div className={styles.error} role="alert">{error}</div>}
       {models?.error && <div className={styles.warn}>{models.error}</div>}
 
       <div className={styles.body}>
-        <nav className={styles.nav}>
-          {nav.map((entry) => {
-            const kind = entry.type === 'tool' ? entry.kind : lastMemberByGroup[entry.id] ?? catalog?.groups[entry.id]?.defaultKind
-            const isActive = entry.type === 'tool' ? activeKind === entry.kind : active?.group === entry.id
-            return (
+        <nav className={styles.nav} aria-label={t('toolbox.tools')}>
+          <div className={styles.searchRow}>
+            <input
+              type="search"
+              className={styles.search}
+              value={query}
+              placeholder={t('toolbox.searchPlaceholder')}
+              aria-label={t('toolbox.searchPlaceholder')}
+              onChange={(event) =>{  setQuery(event.target.value) }}
+            />
+            {query !== '' && (
+              <button type="button" className={styles.searchClear} aria-label={t('toolbox.searchClear')} onClick={() =>{  setQuery('') }}>×</button>
+            )}
+          </div>
+          <div className={styles.chips} role="group" aria-label={t('toolbox.category')}>
+            <button type="button" className={`${styles.chip} ${categoryFilter === 'all' ? styles.chipActive : ''}`} aria-pressed={categoryFilter === 'all'} onClick={() =>{  setCategoryFilter('all') }}>{t('toolbox.category.all')}</button>
+            {TOOL_CATEGORIES.map(entry => (
               <button
-                key={entry.type === 'tool' ? entry.kind : entry.id}
+                key={entry.id}
                 type="button"
-                className={`${styles.navItem} ${isActive ? styles.navActive : ''}`}
-                onClick={() =>{  pickNav(entry) }}
-                title={t(entry.titleKey as DramaKey)}
+                className={`${styles.chip} ${categoryFilter === entry.id ? styles.chipActive : ''}`}
+                aria-pressed={categoryFilter === entry.id}
+                onClick={() =>{  setCategoryFilter(entry.id) }}
               >
-                {t(entry.titleKey as DramaKey)}
-                {entry.type === 'group' && <span className={styles.navSub}>{kind ? t(tools.find(tool => tool.kind === kind)?.titleKey as DramaKey) : ''}</span>}
+                {t(entry.labelKey as DramaKey)}
               </button>
-            )
-          })}
+            ))}
+          </div>
+
+          {catalog === null && (
+            <div className={styles.skeletonList} role="status" aria-busy="true" aria-label={t('toolbox.loading')}>
+              {[0, 1, 2, 3, 4].map(index => <div key={index} className={styles.skeleton} />)}
+            </div>
+          )}
+
+          {catalog !== null && filtering && (results.length === 0 ? (
+            <div className={styles.emptyResult} role="status">
+              <p>{t('toolbox.noMatch')}{query.trim() !== '' ? `「${query.trim()}」` : ''}</p>
+              <p className={styles.emptyHint}>{t('toolbox.noMatchHint')}</p>
+              <button type="button" className={styles.chip} onClick={() => { setQuery(''); setCategoryFilter('all') }}>{t('toolbox.clearFilters')}</button>
+            </div>
+          ) : results.map(item => (
+            <ToolCard
+              key={item.kind}
+              title={item.title}
+              desc={item.desc}
+              tags={itemTags(item, t)}
+              status={item.availability}
+              active={item.kind === activeKind}
+              pick={item.kind}
+              onSelect={pickKey}
+              t={t}
+            />
+          )))}
+
+          {catalog !== null && !filtering && (
+            <>
+              {recentKinds.length > 0 && (
+                <>
+                  <div className={styles.groupLabel}>{t('toolbox.recent')}</div>
+                  {recentKinds.map((kind) => {
+                    const item = itemsByKind.get(kind)
+                    if (item === undefined) return null
+                    return (
+                      <ToolCard
+                        key={`recent-${kind}`}
+                        title={item.title}
+                        desc={item.desc}
+                        tags={itemTags(item, t)}
+                        status={item.availability}
+                        active={kind === activeKind}
+                        pick={kind}
+                        onSelect={pickKey}
+                        t={t}
+                      />
+                    )
+                  })}
+                </>
+              )}
+              <div className={styles.groupLabel}>{t('toolbox.allTools')}</div>
+              {nav.map((entry) => {
+                const key = entry.type === 'tool' ? entry.kind : entry.id
+                const memberKind = entry.type === 'tool'
+                  ? entry.kind
+                  : (lastMemberByGroup[entry.id] ?? catalog.groups[entry.id]?.defaultKind ?? entry.members[0])
+                const item = memberKind === undefined ? undefined : itemsByKind.get(memberKind)
+                const group = entry.type === 'group' ? catalog.groups[entry.id] : undefined
+                const isActive = entry.type === 'tool' ? activeKind === entry.kind : active?.group === entry.id
+                return (
+                  <ToolCard
+                    key={key}
+                    title={t(entry.titleKey as DramaKey)}
+                    desc={entry.type === 'group'
+                      ? (group === undefined ? '' : t(group.descKey as DramaKey))
+                      : (item?.desc ?? '')}
+                    tags={item === undefined ? [] : itemTags(item, t)}
+                    status={item?.availability ?? 'ready'}
+                    active={isActive}
+                    pick={key}
+                    onSelect={pickKey}
+                    t={t}
+                  />
+                )
+              })}
+            </>
+          )}
         </nav>
 
         <main className={styles.main}>
           {!projectId && <div className={styles.empty}>{t('toolbox.noProject')}</div>}
+          {active === undefined && catalog === null && (
+            <section className={styles.card} aria-busy="true" aria-label={t('toolbox.loading')}>
+              <div className={styles.skeletonWide} />
+            </section>
+          )}
           {active && (
             <section className={styles.card}>
               <div className={styles.cardHead}>
@@ -522,7 +665,18 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
                   <h2>{t(active.titleKey as DramaKey)}</h2>
                   <p>{t(active.descKey as DramaKey)}</p>
                 </div>
-                {!active.available && <span className={styles.badge}>{t('toolbox.unavailable')}</span>}
+                {activeAvailability !== 'ready' && <span className={styles.badge}>{availabilityLabel(activeAvailability, t)}</span>}
+              </div>
+              <div className={styles.cardTags}>
+                <span className={styles.tag}>{inputTag(active.fields, t)}</span>
+                {toolFacts(active.kind).environments.map(environment => (
+                  <span key={environment} className={styles.tag}>{t(`toolbox.env.${environment}`)}</span>
+                ))}
+                {activeAvailability !== 'ready' && (
+                  <span className={`${styles.tag} ${styles.tagWarn}`}>
+                    {activeAvailability === 'missing-executor' ? t('toolbox.unavailable') : t('toolbox.noModels')}
+                  </span>
+                )}
               </div>
 
               {stageOptions.length > 0 && (
@@ -560,6 +714,7 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
                       key={member.kind}
                       type="button"
                       className={`${styles.member} ${member.kind === active.kind ? styles.memberActive : ''}`}
+                      aria-pressed={member.kind === active.kind}
                       onClick={() =>{  pickMember(member.kind) }}
                     >
                       {t(member.titleKey as DramaKey)}
@@ -596,17 +751,28 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
                   } else if (field.type === 'number') {
                     control = <input id={`toolbox-${field.key}`} type="number" min={field.min} max={field.max} step={field.step} value={typeof value === 'number' ? value : ''} onChange={(event) =>{  setField(field.key, event.target.value === '' ? undefined : Number(event.target.value)) }} />
                   } else if (field.type === 'model') {
-                    const defaultValue = modelDefault(field)
                     const options = optionsFor(field.modelKind)
-                    const merged = defaultValue && !options.some(option => option.id === defaultValue)
-                      ? [{ id: defaultValue, name: defaultValue }, ...options]
+                    const fallback = modelDefault(field)
+                    const stored = typeof value === 'string' && value !== '' ? value : ''
+                    const selected = stored === '' ? FOLLOW_MODEL_VALUE : stored
+                    const resolved = selected === FOLLOW_MODEL_VALUE ? fallback : selected
+                    const merged = resolved !== '' && !options.some(option => option.id === resolved)
+                      ? [{ id: resolved, name: resolved }, ...options]
                       : options
-                    const selected = typeof value === 'string' && value !== '' ? value : defaultValue
+                    const chosen = options.find(option => option.id === resolved) ?? { id: resolved, name: resolved }
+                    const { channel } = splitModelChoice(chosen)
+                    const source = selected === FOLLOW_MODEL_VALUE ? t('toolbox.modelFromSettings') : t('toolbox.modelSelected')
+                    const hint = options.length === 0
+                      ? t('toolbox.noModels')
+                      : `${source} · ${t('toolbox.modelChannel')}: ${channel || t('toolbox.modelChannelUnknown')}`
                     control = (
-                      <select id={`toolbox-${field.key}`} value={selected} onChange={(event) =>{  setField(field.key, event.target.value) }}>
-                        <option value="" disabled>{t('toolbox.modelRequired')}</option>
-                        {merged.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
-                      </select>
+                      <>
+                        <select id={`toolbox-${field.key}`} value={selected} onChange={(event) =>{  setField(field.key, event.target.value) }}>
+                          <option value={FOLLOW_MODEL_VALUE}>{t('toolbox.modelFollow')}</option>
+                          {merged.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
+                        </select>
+                        <span className={styles.modelHint}>{hint}</span>
+                      </>
                     )
                   } else if (field.type === 'upload') {
                     const files = Array.isArray(value) ? value as UploadedFile[] : []
@@ -614,13 +780,13 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
                       <div className={styles.upload}>
                         <label className={styles.uploadButton}>
                           {uploading[field.key] ? t('toolbox.uploading') : t('toolbox.chooseFile')}
-                          <input type="file" accept={acceptAttr(field.accept)} multiple={field.multiple} onChange={(event) => { void upload(field, event.target.files); event.target.value = '' }} />
+                          <input type="file" accept={acceptAttr(field.accept)} multiple={field.multiple} aria-label={localized(field.label, locale)} onChange={(event) => { void upload(field, event.target.files); event.target.value = '' }} />
                         </label>
                         <div className={styles.files}>
                           {files.map((file, fileIndex) => (
                             <span key={`${file.relative}-${fileIndex}`} className={styles.file}>
                               <a href={file.url} target="_blank" rel="noreferrer">{file.name || file.relative}</a>
-                              <button type="button" onClick={() =>{  removeUpload(field, fileIndex) }}>{t('toolbox.remove')}</button>
+                              <button type="button" aria-label={`${t('toolbox.remove')} ${file.name || file.relative}`} onClick={() =>{  removeUpload(field, fileIndex) }}>{t('toolbox.remove')}</button>
                             </span>
                           ))}
                         </div>
@@ -651,23 +817,79 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
           )}
 
           <section className={styles.card}>
-            <div className={styles.cardHead}><h2>{t('toolbox.tasks')}</h2></div>
+            <div className={styles.cardHead}>
+              <h2>{t('toolbox.tasks')}</h2>
+              <div className={styles.chips} role="group" aria-label={t('toolbox.taskScope')}>
+                <button
+                  type="button"
+                  className={`${styles.chip} ${taskScope === 'current' ? styles.chipActive : ''}`}
+                  aria-pressed={taskScope === 'current'}
+                  onClick={() =>{  setTaskScope('current') }}
+                >
+                  {t('toolbox.taskScope.current')}
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.chip} ${taskScope === 'all' ? styles.chipActive : ''}`}
+                  aria-pressed={taskScope === 'all'}
+                  onClick={() =>{  setTaskScope('all') }}
+                >
+                  {t('toolbox.taskScope.all')} ({tasks.length})
+                </button>
+              </div>
+            </div>
             {visibleTasks.length === 0 && <div className={styles.empty}>{t('toolbox.noTasks')}</div>}
             {visibleTasks.map((task) => {
               const total = Math.max(1, task.progress.total)
               const percent = Math.min(100, Math.round(task.progress.done * 100 / total))
+              const title = itemsByKind.get(task.kind)?.title ?? task.kind
+              const reason = taskFailureText(task)
+              const open = collapsed[task.id] !== true
+              const running = task.status === 'running' || task.status === 'queued'
               return (
                 <article key={task.id} className={styles.task}>
                   <div className={styles.taskHead}>
                     <TaskStatusLabel status={task.status} t={t} />
+                    {taskScope === 'all' && <span className={styles.taskTool}>{title}</span>}
                     <span className={styles.taskMeta}>{new Date(task.createdAt).toLocaleString()} · {task.progress.label}</span>
-                    {(task.status === 'running' || task.status === 'queued') && (
-                      <button type="button" className={styles.ghost} onClick={() => { void cancel(task.id) }}>{t('toolbox.cancel')}</button>
-                    )}
+                    <div className={styles.taskActions}>
+                      <button
+                        type="button"
+                        className={styles.ghost}
+                        disabled={!itemsByKind.has(task.kind)}
+                        aria-label={`${t('toolbox.reuse')}：${title}`}
+                        onClick={() =>{  reuseTask(task) }}
+                      >
+                        {t('toolbox.reuse')}
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.ghost}
+                        aria-label={`${t('toolbox.copyParams')}：${title}`}
+                        onClick={() => { void copy(task.id, JSON.stringify(task.input, null, 2)) }}
+                      >
+                        {t('toolbox.copyParams')}
+                      </button>
+                      {running && (
+                        <button type="button" className={styles.ghost} aria-label={`${t('toolbox.cancel')}：${title}`} onClick={() => { void cancel(task.id) }}>{t('toolbox.cancel')}</button>
+                      )}
+                      {task.result !== undefined && (
+                        <button type="button" className={styles.ghost} aria-expanded={open} onClick={() =>{  toggleResult(task.id) }}>
+                          {open ? t('toolbox.hideResult') : t('toolbox.viewResult')}
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div className={styles.progress}><span style={{ width: `${percent}%` }} /></div>
-                  {task.error && <div className={styles.taskError}>{task.error}</div>}
-                  <ResultView task={task} t={t} projectId={projectId} />
+                  {feedback !== null && feedback.id === task.id && <div className={styles.feedback} role="status">{feedback.message}</div>}
+                  {reason !== '' && (
+                    <div className={styles.taskError}>
+                      <span className={styles.taskErrorText}>{reason}</span>
+                      <button type="button" className={styles.ghost} aria-label={`${t('toolbox.copyError')}：${title}`} onClick={() => { void copy(`${task.id}-error`, reason) }}>{t('toolbox.copyError')}</button>
+                    </div>
+                  )}
+                  {feedback !== null && feedback.id === `${task.id}-error` && <div className={styles.feedback} role="status">{feedback.message}</div>}
+                  {open && <ResultView task={task} t={t} projectId={projectId} />}
                 </article>
               )
             })}
@@ -677,3 +899,7 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
     </div>
   )
 }
+
+
+
+

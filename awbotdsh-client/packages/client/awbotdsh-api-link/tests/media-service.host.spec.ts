@@ -1,6 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
-import { apply, inject } from '../src/media/index.js'
+import { apply, inject } from '../src/multimodal/index.js'
 
 describe('AIPDD media service', () => {
   it('publishes the gateway clients for the plugin lifetime', async () => {

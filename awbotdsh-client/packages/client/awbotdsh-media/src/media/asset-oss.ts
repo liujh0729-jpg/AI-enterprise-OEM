@@ -4,7 +4,7 @@ import { extname } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { credentialRef, type CredentialRef } from '@deepseek-ai/dsh-credentials'
 import type { DramaSettings } from '../types.js'
-import { buildTosKey, loadTosConfig, uploadTosFile } from './tos.js'
+import { buildTosKey, loadTosConfig, presignGet, uploadTosFile } from './tos.js'
 
 const ALIYUN_AK = credentialRef('ALIYUN_OSS_ACCESS_KEY_ID')
 const ALIYUN_SK = credentialRef('ALIYUN_OSS_ACCESS_KEY_SECRET')
@@ -15,10 +15,15 @@ const TENCENT_TOKEN = credentialRef('TENCENT_COS_SESSION_TOKEN')
 
 export type AssetChannel = 'local' | 'aliyun' | 'tencent' | 'tos'
 
+/** 资产外链预签名 URL 的默认有效期（秒）：24 小时，与旧版行为一致。 */
+export const ASSET_URL_TTL_SECONDS = 86400
+
 export interface ExternalUploadResult {
   url: string
   key: string
   channel: AssetChannel
+  /** 本次预签名 URL 的有效期策略（秒），随 key/通道一起记入台账，读取时据此重签。 */
+  ttl: number
 }
 
 async function credential(ctx: Context, ref: CredentialRef, env: string): Promise<string> {
@@ -243,13 +248,18 @@ export async function assetChannelStatus(ctx: Context, settings: DramaSettings):
   const tencent = await loadTencent(ctx, settings)
   const tos = await loadTosConfig(ctx, settings)
   const channel = settings.assetChannel
-  const ready = channel === 'local' ? true : channel === 'aliyun' ? Boolean(aliyun) : channel === 'tencent' ? Boolean(tencent) : Boolean(tos)
+  const localBaseUrl = (settings.assetPublicBaseUrl || '').trim()
+  const ready = channel === 'local'
+    ? Boolean(localBaseUrl)
+    : channel === 'aliyun' ? Boolean(aliyun) : channel === 'tencent' ? Boolean(tencent) : Boolean(tos)
   return {
     channel,
     ready,
     publicBaseUrl: settings.assetPublicBaseUrl,
     detail: channel === 'local'
-      ? (settings.assetPublicBaseUrl ? '本地直连已配置' : '本地直连缺少公开地址：请填写本机可被外部访问的 IPv6/域名地址')
+      ? (localBaseUrl
+          ? '本地直连已配置'
+          : '本地直连缺少公开地址：本机相对地址无法被外部模型访问，请填写本机可被外部访问的 IPv6/域名地址，或改用对象存储通道')
       : ready ? `${channel} 已配置` : `${channel} 配置不完整：请填写桶与访问密钥`,
     aliyun: {
       region: settings.aliyunOssRegion,
@@ -286,14 +296,24 @@ export async function uploadAssetExternal(
     if (!config) throw new Error('阿里云 OSS 未配置：请到「设置 → 创作 → 资产外链」填写桶与密钥')
     const key = aliyunKey(config, input.projectId, input.relative)
     await aliyunUpload(config, key, body)
-    return { url: aliyunPresign(config, key), key, channel: 'aliyun' }
+    return {
+      url: aliyunPresign(config, key, ASSET_URL_TTL_SECONDS),
+      key,
+      channel: 'aliyun',
+      ttl: ASSET_URL_TTL_SECONDS,
+    }
   }
   if (settings.assetChannel === 'tencent') {
     const config = await loadTencent(ctx, settings)
     if (!config) throw new Error('腾讯云 COS 未配置：请到「设置 → 创作 → 资产外链」填写桶与密钥')
     const key = tencentKey(config, input.projectId, input.relative)
     await tencentUpload(config, key, body)
-    return { url: tencentPresign(config, key), key, channel: 'tencent' }
+    return {
+      url: tencentPresign(config, key, ASSET_URL_TTL_SECONDS),
+      key,
+      channel: 'tencent',
+      ttl: ASSET_URL_TTL_SECONDS,
+    }
   }
   if (settings.assetChannel === 'tos') {
     const config = await loadTosConfig(ctx, settings)
@@ -305,7 +325,45 @@ export async function uploadAssetExternal(
       relative: input.relative,
       key,
     })
-    return { url: result.url, key, channel: 'tos' }
+    return { url: result.url, key, channel: 'tos', ttl: ASSET_URL_TTL_SECONDS }
   }
   throw new Error('当前资产外链通道为本地直连，不需要上传对象存储')
+}
+
+/**
+ * 按台账里的稳定事实（通道 + 对象 key + 过期策略）重新签名外链。
+ * 一个签名器实例内只加载一次各通道配置，供一次列表/批量解析复用。
+ * 通道未配置或配置被删除时返回 null，由调用方决定降级方式。
+ */
+export type AssetUrlSigner = (channel: string, key: string, ttl?: number) => Promise<string | null>
+
+export async function createAssetUrlSigner(ctx: Context, settings: DramaSettings): Promise<AssetUrlSigner> {
+  const aliyun = lazy(() => loadAliyun(ctx, settings))
+  const tencent = lazy(() => loadTencent(ctx, settings))
+  const tos = lazy(() => loadTosConfig(ctx, settings))
+  return async (channel, key, ttl = ASSET_URL_TTL_SECONDS) => {
+    if (!key) return null
+    if (channel === 'aliyun') {
+      const config = await aliyun()
+      return config ? aliyunPresign(config, key, ttl) : null
+    }
+    if (channel === 'tencent') {
+      const config = await tencent()
+      return config ? tencentPresign(config, key, ttl) : null
+    }
+    if (channel === 'tos') {
+      const config = await tos()
+      return config ? presignGet(config, key, ttl) : null
+    }
+    return null
+  }
+}
+
+/** 单次加载的惰性值，避免批量签名时重复解析同一通道凭据。 */
+function lazy<T>(load: () => Promise<T>): () => Promise<T> {
+  let started: Promise<T> | null = null
+  return () => {
+    started ??= load()
+    return started
+  }
 }

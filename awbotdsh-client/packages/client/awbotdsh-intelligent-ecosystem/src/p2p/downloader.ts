@@ -1,21 +1,19 @@
 import { existsSync } from 'node:fs'
 import { mkdir, open, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { BIGDATA_DEFAULTS, deltaPath } from '../bigdata/constants.ts'
-import type { BigdataSettings } from '../bigdata/settings.ts'
-import { deltasDir } from '../bigdata/settings.ts'
-import type { BigdataState } from '../bigdata/state-db.ts'
-import type { ShardStore } from '../bigdata/shard-store.ts'
-import type { DownloadTask, ManifestDelta, ManifestShard } from '../bigdata/types.ts'
 import { merkleRoot, sha256File, sha256Hex } from './crypto.ts'
 import { endpointAllowed } from './endpoint.ts'
+import { P2P_LIMITS } from './limits.ts'
+import { deltaFileName, deltaPath } from './protocol.ts'
+import type { DownloadTask, ManifestDelta, ManifestShard } from './protocol.ts'
+import type { P2PDirs, P2PPeerSettings, P2PShardStore, P2PSqlState } from './ports.ts'
 import type { ProtocolClient } from './protocol-client.ts'
 
-export interface DownloaderDeps {
-  state: BigdataState
-  store: ShardStore
+export interface DownloaderDeps extends P2PDirs {
+  state: P2PSqlState
+  store: P2PShardStore
   client: ProtocolClient
-  settings: () => BigdataSettings
+  settings: () => P2PPeerSettings
   token: () => string
   /** 从当前已验签清单解析分片定义；解析不到视为清单已换版，放弃本次下载。 */
   resolveShard: (shardId: string) => ManifestShard | null
@@ -43,8 +41,8 @@ function now(): string {
 
 /** 指数退避：30s → 60s → … → 10min 封顶。 */
 function backoffMs(attempt: number): number {
-  const base = BIGDATA_DEFAULTS.deltaRetryBaseMs * 2 ** Math.max(0, attempt - 1)
-  return Math.min(BIGDATA_DEFAULTS.deltaRetryMaxMs, base)
+  const base = P2P_LIMITS.deltaRetryBaseMs * 2 ** Math.max(0, attempt - 1)
+  return Math.min(P2P_LIMITS.deltaRetryMaxMs, base)
 }
 
 /** SQLite 队列行是无类型磁盘边界：标量转文本，对象等无字符串语义的值按空串处理，避免 [object Object]。 */
@@ -123,7 +121,7 @@ export class Downloader {
   /** 今日接收量是否已达上限：达限则停止下载（硬拒绝，不静默降级）。 */
   receiveQuotaExhausted(): boolean {
     const used = this.deps.state.todayStats().recv_bytes
-    return used >= BIGDATA_DEFAULTS.dailyReceiveBytes
+    return used >= P2P_LIMITS.dailyReceiveBytes
   }
 
   async runOnce(limit = 3): Promise<DownloadSummary> {
@@ -166,7 +164,7 @@ export class Downloader {
     await this.ensureTemp(temp, shard.bytes, task.piece_bitmap.length ? bitmap : null, shard.piece_size)
 
     const failures: number[] = []
-    const concurrency = Math.max(1, Math.min(BIGDATA_DEFAULTS.pieceConcurrencyLimit, this.deps.settings().pieceConcurrency))
+    const concurrency = Math.max(1, Math.min(P2P_LIMITS.pieceConcurrencyLimit, this.deps.settings().pieceConcurrency))
     let cursor = 0
     const worker = async (): Promise<void> => {
       while (cursor < missing.length) {
@@ -267,6 +265,7 @@ export class Downloader {
       )
     }
     for (const peer of peers) {
+      if (!endpointAllowed(peer.endpoint)) continue
       sources.push({
         label: `peer:${peer.endpoint}`,
         fetch: index => this.deps.client.pieceFrom(peer.endpoint, shard, index),
@@ -300,7 +299,7 @@ export class Downloader {
    */
   async downloadDelta(dataset: string, delta: ManifestDelta): Promise<boolean> {
     if (this.receiveQuotaExhausted()) return this.deltaFailed(dataset, delta, 'P2P_QUOTA_EXCEEDED: 今日接收量已达上限')
-    const path = join(deltasDir(), dataset, `d${delta.seq}.sqlite`)
+    const path = join(this.deps.deltasDir(), dataset, deltaFileName(delta.seq))
     const endpoints = this.deltaEndpoints()
     if (!endpoints.length) return this.deltaFailed(dataset, delta, '暂无可用节点提供 delta（peer/母机均未配置）')
     const errors: string[] = []
@@ -370,7 +369,7 @@ export class Downloader {
 
   private isBadSource(shardId: string, label: string): boolean {
     const row = this.deps.state.get<{ fails: number }>('SELECT fails FROM bad_sources WHERE shard_id = ? AND source = ?', shardId, label)
-    return (row?.fails ?? 0) >= BIGDATA_DEFAULTS.pieceRetries
+    return (row?.fails ?? 0) >= P2P_LIMITS.pieceRetries
   }
 
   private recordBad(shardId: string, label: string): void {

@@ -89,6 +89,7 @@ class _RemotePairingPageState extends ConsumerState<RemotePairingPage> {
   /// 扫到 AWBotDSH 的组合码时先完成平台配对；其余码仍走原来的电脑配对。
   Future<void> _onScanned(String text) async {
     if (!mounted) return;
+    var pairingText = text;
     try {
       await ref.read(awbotProvider.notifier).pairFromScan(text);
       if (!mounted) return;
@@ -98,11 +99,18 @@ class _RemotePairingPageState extends ConsumerState<RemotePairingPage> {
     } on FormatException {
       // 不是 AWBot 的码：交给 DSH Remote 的配对流程。
     } on Object catch (error) {
-      if (!mounted) return;
-      showBriefNotice(context, '$error');
-      return;
+      // 直连配对失败（不在同一网络、被防火墙拦截或码已作废）：同一个码里
+      // 若带中继配对文本，改走中继配对——8 位确认码仍由人在电脑上输入。
+      // 没有中继文本才把直连的失败原因报给用户。
+      final relayText = embeddedRelayText(text);
+      if (relayText == null) {
+        if (!mounted) return;
+        showBriefNotice(context, '$error');
+        return;
+      }
+      pairingText = relayText;
     }
-    await ref.read(remotePairingProvider.notifier).scanned(text);
+    await ref.read(remotePairingProvider.notifier).scanned(pairingText);
   }
 
   /// Paired: refresh the account (this phone is signed in now) and connect.

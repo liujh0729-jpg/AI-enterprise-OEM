@@ -1,5 +1,6 @@
 import { credentialRef, resolveCredentialRef } from '@deepseek-ai/dsh-credentials'
 import type { Context } from '@deepseek-ai/cordis'
+import { OutboundHttpError, fetchJson } from '../net.ts'
 
 /** 与供需插件共用同一把 AIPDD Key：达人建联资源由 AIworkin 平台按用户身份返回。 */
 export const AIPDD_KEY_REF = 'AIPDD_API_KEY'
@@ -96,7 +97,7 @@ export interface ConnectionLocation {
 export interface ConnectionsClientOptions {
   baseUrl?: () => string
   resolveKey?: () => Promise<string>
-  fetchImpl?: typeof fetch
+  fetchImpl?: typeof fetch | undefined
   timeoutMs?: number
 }
 
@@ -204,10 +205,11 @@ function invalidResponse (): ConnectionsError {
 }
 
 export class ConnectionsClient {
-  private readonly fetchImpl: typeof fetch
+  /** 注入的 fetch；不传时交给统一出站出口在调用时取全局 fetch。 */
+  private readonly fetchImpl: typeof fetch | undefined
 
   constructor (private readonly options: ConnectionsClientOptions = {}) {
-    this.fetchImpl = options.fetchImpl ?? fetch
+    this.fetchImpl = options.fetchImpl
   }
 
   static fromContext (ctx: Context, options: ConnectionsClientOptions = {}): ConnectionsClient {
@@ -231,38 +233,48 @@ export class ConnectionsClient {
 
   private async request (path: string): Promise<unknown> {
     const key = await this.key()
-    let response: Response
+    let payload: unknown
     try {
-      response = await this.fetchImpl(`${this.baseUrl()}${path}`, {
+      payload = await fetchJson(`${this.baseUrl()}${path}`, {
         headers: { accept: 'application/json', authorization: `Bearer ${key}` },
-        signal: AbortSignal.timeout(this.options.timeoutMs ?? 20_000),
+        timeoutMs: this.options.timeoutMs ?? 20_000,
+        fetchImpl: this.fetchImpl,
       })
     } catch (error) {
-      throw new ConnectionsError('AIWORKIN_UNREACHABLE', `AIworkin 平台不可达：${error instanceof Error ? error.message : String(error)}`, '检查网络与 AIWORKIN_BASE_URL 后重试。')
+      throw this.mapOutbound(error)
     }
-    let payload: unknown = null
-    try {
-      payload = await response.json()
-    } catch {
-      // 网关错误页不是 JSON：按上游失败处理，不泄露正文
-    }
-    if (!response.ok) {
-      const message = typeof (payload as { message?: unknown }).message === 'string'
-        ? (payload as { message: string }).message
-        : `HTTP ${response.status}`
-      const guidance = response.status === 401 || response.status === 403
-        ? '请到「应用基础设置 → API 聚合设置」重新填写并验证 AIPDD API Key；Key 需与平台账号一致且未过期。'
-        : 'AIworkin 平台返回错误：请稍后重试。'
-      if (response.status === 401 || response.status === 403) {
-        throw new ConnectionsError(`AIWORKIN_${response.status}`, `AIworkin 拒绝访问（HTTP ${response.status}）：AIPDD API Key 无效、已过期或未开通达人建联权限。`, guidance)
-      }
-      throw new ConnectionsError(`AIWORKIN_${response.status}`, message, guidance)
-    }
+    if (!payload || typeof payload !== 'object') throw invalidResponse()
     const envelope = payload as { code?: unknown; message?: unknown; data?: unknown }
     if (typeof envelope.code === 'number' && envelope.code !== 0) {
       throw new ConnectionsError(`AIWORKIN_${envelope.code}`, typeof envelope.message === 'string' ? envelope.message : 'AIworkin 平台返回业务错误', '检查筛选条件与账号权限后重试。')
     }
     return 'data' in envelope ? envelope.data : payload
+  }
+
+  /** 统一出口的错误 → 原有 AIWORKIN_* 错误码：地址策略、状态码与不可达各自归类。 */
+  private mapOutbound (error: unknown): ConnectionsError {
+    if (error instanceof OutboundHttpError) {
+      if (error.kind === 'url') {
+        return new ConnectionsError('AIWORKIN_BASE_URL_INVALID', `AIworkin 地址被拒绝：${error.message}`, '检查 AIWORKIN_BASE_URL：出站请求只允许公开可访问的 https 地址。')
+      }
+      if (error.kind === 'status') {
+        const status = error.detail.status ?? 0
+        const body = error.detail.payload
+        const message = body && typeof body === 'object' && typeof (body as { message?: unknown }).message === 'string'
+          ? (body as { message: string }).message
+          : `HTTP ${status}`
+        const guidance = status === 401 || status === 403
+          ? '请到「应用基础设置 → API 聚合设置」重新填写并验证 AIPDD API Key；Key 需与平台账号一致且未过期。'
+          : 'AIworkin 平台返回错误：请稍后重试。'
+        if (status === 401 || status === 403) {
+          return new ConnectionsError(`AIWORKIN_${status}`, `AIworkin 拒绝访问（HTTP ${status}）：AIPDD API Key 无效、已过期或未开通达人建联权限。`, guidance)
+        }
+        return new ConnectionsError(`AIWORKIN_${status}`, message, guidance)
+      }
+      if (error.kind === 'payload') return invalidResponse()
+      return new ConnectionsError('AIWORKIN_UNREACHABLE', `AIworkin 平台不可达：${error.message}`, '检查网络与 AIWORKIN_BASE_URL 后重试。')
+    }
+    return new ConnectionsError('AIWORKIN_UNREACHABLE', `AIworkin 平台不可达：${error instanceof Error ? error.message : String(error)}`, '检查网络与 AIWORKIN_BASE_URL 后重试。')
   }
 
   async resources (query: Record<string, unknown>): Promise<ConnectionPage> {

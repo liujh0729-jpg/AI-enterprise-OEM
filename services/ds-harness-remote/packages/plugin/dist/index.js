@@ -110789,9 +110789,59 @@ async function installOrConfigureBackend(backendId2, options = {}) {
   throw new Error(`Installation of ${spec.name} completed but executable could not be verified.`);
 }
 
+// packages/plugin/src/host-rpc.ts
+var HOST_EXTENSION_NAME_PATTERN = /^awbot\.[a-z0-9.]+$/;
+function assertHostExtensionName(name2, kind) {
+  if (HOST_EXTENSION_NAME_PATTERN.test(name2)) return;
+  throw new RpcError("FEATURE_NOT_SUPPORTED", `The Host extension ${kind} "${name2}" must match awbot.<name>.`);
+}
+var HostRpcRegistry = class {
+  handlers = /* @__PURE__ */ new Map();
+  /**
+   * Register one extension method. A later registration under the same name
+   * replaces the earlier handler; the earlier disposer then leaves the newer one in place.
+   * @param name - method name; must match `awbot.<name>`.
+   * @param handler - receives the wire params and returns the response result.
+   * @returns a disposer that removes this handler.
+   * @throws {RpcError} `FEATURE_NOT_SUPPORTED` when the name is outside `awbot.*`.
+   */
+  register(name2, handler) {
+    assertHostExtensionName(name2, "RPC method");
+    this.handlers.set(name2, handler);
+    return () => {
+      if (this.handlers.get(name2) === handler) this.handlers.delete(name2);
+    };
+  }
+  /**
+   * Read the handler for a method name.
+   * @param name - method name from the wire request.
+   * @returns the registered handler, or undefined when nothing is registered.
+   */
+  handler(name2) {
+    return this.handlers.get(name2);
+  }
+  /** Registered method names, for diagnostics. */
+  names() {
+    return [...this.handlers.keys()];
+  }
+};
+function emitHostEventTo(target3, topic, payload, logger2) {
+  assertHostExtensionName(topic, "event topic");
+  const clients = target3.clientCount();
+  if (clients === 0) return 0;
+  const message = createMessage("event", { event: topic, data: payload });
+  void target3.send(message).catch((error62) => {
+    logger2?.warn("host event delivery failed", {
+      topic,
+      reason: error62 instanceof Error ? error62.message : String(error62)
+    });
+  });
+  return clients;
+}
+
 // packages/plugin/src/control-runtime.ts
 var PluginControlRuntime = class {
-  constructor(config2, identityDirectory, settings, client, host, switchServer, updates, useDefaultStorage = false, logStore) {
+  constructor(config2, identityDirectory, settings, client, host, switchServer, updates, useDefaultStorage = false, logStore, hostRpc) {
     this.config = config2;
     this.identityDirectory = identityDirectory;
     this.settings = settings;
@@ -110801,11 +110851,14 @@ var PluginControlRuntime = class {
     this.updates = updates;
     this.useDefaultStorage = useDefaultStorage;
     this.logStore = logStore;
+    this.hostRpc = hostRpc ?? new HostRpcRegistry();
   }
   logoutFlight;
   serverSwitchFlight;
   startupFailure;
   storageAvailable = true;
+  /** `awbot.*` 扩展注册表，与每个 Host 运行时共用同一个实例；见构造参数。 */
+  hostRpc;
   setStartupFailure(error62, options) {
     this.startupFailure = error62;
     if (options?.storageAvailable !== void 0) {
@@ -110821,6 +110874,24 @@ var PluginControlRuntime = class {
   setIdentityDirectory(directory) {
     this.identityDirectory = directory;
     this.storageAvailable = true;
+  }
+  /**
+   * 注册一个 `awbot.*` 主机 RPC 方法：手机经 Remote 连接调用，与远程会话同一条安全通道。
+   * @param name - 方法名，必须匹配 `awbot.<name>`；其他命名空间抛 FEATURE_NOT_SUPPORTED。
+   * @param handler - 收到线上参数，返回 `rpc.response` 的 result。
+   * @returns 解除注册的函数；插件停用后调用即可让方法消失。
+   */
+  registerHostRpc(name2, handler) {
+    return this.hostRpc.register(name2, handler);
+  }
+  /**
+   * 广播一条 `awbot.*` 事件给已连接的客户端。
+   * @param topic - 事件主题，必须匹配 `awbot.<name>`。
+   * @param payload - 事件负载，作为 protocol event 的 `data` 下发。
+   * @returns 触达的客户端数；没有 Host 运行时（本机只作 Client）时为 0。
+   */
+  emitHostEvent(topic, payload) {
+    return this.host?.emitHostEvent?.(topic, payload) ?? 0;
   }
   register(connection, webServer) {
     const statusStream = new ControlStatusStream(() => this.streamStatus());
@@ -110838,7 +110909,7 @@ var PluginControlRuntime = class {
    */
   async streamStatus() {
     const result = await this.handle("status", {}, new AbortController().signal);
-    if (!result.ok) throw new ClientModeError("STATUS_UNAVAILABLE", result.error.message);
+    if (!result.ok) throw new ClientModeError("STATUS_UNAVAILABLE", result.error?.message ?? "STATUS_UNAVAILABLE");
     return result.value;
   }
   async handle(endpoint, payload, signal) {
@@ -111068,6 +111139,25 @@ var PluginControlRuntime = class {
   /** 设备绑定面板切换服务器：复用排他切换，保留各 origin 的既有身份与凭据。 */
   async activateServer(serverUrl) {
     return this.setServer({ serverUrl });
+  }
+  /**
+   * Host-side Remote QR pairing, sharing one dispatch with the loopback
+   * `host.pairing.*` endpoints. Other local pairing channels (the phone direct
+   * link) reuse it so one scan also establishes the Remote pairing.
+   * @param action - `start` opens a session and yields the text a phone scans,
+   * `status` reads it, `confirm` submits the phone's verification code, `cancel` drops it.
+   * @param input - `sessionId` / `verificationCode`; any other field is rejected by the endpoint.
+   * @returns the pairing view (the `HostPairingView` fields; `created` carries `qrPayload`).
+   * @throws {ClientModeError} when the endpoint fails, carrying its error code and message.
+   */
+  async hostPairing(action, input4) {
+    const result = await this.handle(`host.pairing.${action}`, input4, new AbortController().signal);
+    if (result.ok) return isRecord26(result.value) ? result.value : {};
+    const remoteCode = result.error?.details?.remoteCode;
+    throw new ClientModeError(
+      typeof remoteCode === "string" ? remoteCode : "PAIRING_UNAVAILABLE",
+      result.error?.message ?? "Host device pairing failed."
+    );
   }
   async setServer(payload) {
     if (this.serverSwitchFlight !== void 0) {
@@ -115610,7 +115700,7 @@ var HOST_CAPABILITIES = [
   "agent.acp.transfer.v1"
 ];
 var RpcRouter = class {
-  constructor(maxPending = 128, logger2, _reserved, harnessRemote, capabilities = () => HOST_CAPABILITIES, codex, acp, loopback, workspaceTypes, pluginRoute, workspaceUpload, compaction, lanUpload, transportUpgrade, sessionTransfer, dshWeb, lanWeb, sameLinkIpv6Endpoints, workspaceGit, attention) {
+  constructor(maxPending = 128, logger2, _reserved, harnessRemote, capabilities = () => HOST_CAPABILITIES, codex, acp, loopback, workspaceTypes, pluginRoute, workspaceUpload, compaction, lanUpload, transportUpgrade, sessionTransfer, dshWeb, lanWeb, sameLinkIpv6Endpoints, workspaceGit, attention, hostRpc) {
     this.maxPending = maxPending;
     this.logger = logger2;
     this.harnessRemote = harnessRemote;
@@ -115630,6 +115720,7 @@ var RpcRouter = class {
     this.sameLinkIpv6Endpoints = sameLinkIpv6Endpoints;
     this.workspaceGit = workspaceGit;
     this.attention = attention;
+    this.hostRpc = hostRpc;
   }
   active = 0;
   async closePeerStreams() {
@@ -115654,7 +115745,10 @@ var RpcRouter = class {
     }
     const parsedPayload = wireRequestSchema.safeParse(message.payload);
     if (!parsedPayload.success) return createRpcError(message.id, "INVALID_MESSAGE", "The RPC request payload is invalid.");
-    if (!apiMethods.has(parsedPayload.data.method)) {
+    const { method } = parsedPayload.data;
+    const builtin = apiMethods.has(method);
+    const extension2 = builtin ? void 0 : this.hostRpc?.handler(method);
+    if (!builtin && extension2 === void 0) {
       return createRpcError(message.id, "METHOD_NOT_FOUND", "The requested method does not exist.");
     }
     const request2 = message;
@@ -115664,7 +115758,7 @@ var RpcRouter = class {
     this.active += 1;
     const startedAt = performance.now();
     try {
-      const result = await this.invoke(request2.payload.method, request2.payload.params);
+      const result = extension2 === void 0 ? await this.invoke(request2.payload.method, request2.payload.params) : await extension2(request2.payload.params);
       const subMethod = !request2.payload.method.startsWith("session.transfer.") && typeof request2.payload.params?.method === "string" ? String(request2.payload.params.method) : void 0;
       const endpoint = safeLogEndpoint(request2.payload.method, request2.payload.params);
       this.logger?.info("host rpc ok", {
@@ -115675,7 +115769,7 @@ var RpcRouter = class {
       });
       return createRpcResponse(request2.id, result);
     } catch (error62) {
-      const response = errorResponse2(request2.id, error62);
+      const response = extension2 === void 0 ? errorResponse2(request2.id, error62) : extensionErrorResponse(request2.id, error62);
       const failedEndpoint = safeLogEndpoint(request2.payload.method, request2.payload.params);
       const reason = workspaceFileFailureReason(error62);
       this.logger?.warn("host rpc failed", {
@@ -115937,6 +116031,16 @@ function errorResponse2(requestId2, error62) {
     requestId2,
     code,
     code === "INVALID_MESSAGE" ? "The RPC parameters are invalid." : "The Host could not complete the request."
+  );
+}
+var EXTENSION_FAILURE_MESSAGE_MAX = 200;
+function extensionErrorResponse(requestId2, error62) {
+  if (error62 instanceof RpcError) return createRpcError(requestId2, error62.code, error62.message, error62.details, error62.retryable);
+  const message = error62 instanceof Error ? error62.message.trim() : String(error62).trim();
+  return createRpcError(
+    requestId2,
+    safeErrorCode(error62),
+    message === "" ? "The Host could not complete the request." : message.slice(0, EXTENSION_FAILURE_MESSAGE_MAX)
   );
 }
 
@@ -120137,7 +120241,7 @@ var CodexWorkspaceBridge = class extends WorkspaceBridge {
 // packages/plugin/src/service.ts
 var CODEX_STARTUP_GRACE_MS = 1500;
 var HostPluginRuntime = class {
-  constructor(config2, identities, logger2, localGateway, _reserved, terminalSpawner, pluginRoutes, schedule, transferServices, resolveDshWeb, codexStartupGraceMs = CODEX_STARTUP_GRACE_MS, attachmentHostPath) {
+  constructor(config2, identities, logger2, localGateway, _reserved, terminalSpawner, pluginRoutes, schedule, transferServices, resolveDshWeb, codexStartupGraceMs = CODEX_STARTUP_GRACE_MS, attachmentHostPath, hostRpc) {
     this.config = config2;
     this.identities = identities;
     this.logger = logger2;
@@ -120146,6 +120250,7 @@ var HostPluginRuntime = class {
     this.pluginRoutes = pluginRoutes;
     this.schedule = schedule;
     this.codexStartupGraceMs = codexStartupGraceMs;
+    this.hostRpc = hostRpc ?? new HostRpcRegistry();
     this.terminalEnabled = config2.terminal.enabled;
     this.loopbackPorts = [...config2.loopback.ports];
     this.sessionListCache = localGateway?.supportsCarrier === true ? new HostSessionListCache(localGateway) : void 0;
@@ -120318,7 +120423,8 @@ var HostPluginRuntime = class {
         this.attention.createPeerRoute(
           context.connectionId,
           (event2) => send(createEvent("attention.follow.event", event2))
-        )
+        ),
+        this.hostRpc
       );
     }, this.logger);
     if (config2.serverUrl !== void 0) {
@@ -120348,6 +120454,11 @@ var HostPluginRuntime = class {
    * not on a connection: disconnecting a client must not abort a compaction.
    */
   compactionOperations;
+  /**
+   * `awbot.*` RPC methods shared with the connection routers. Owned by the
+   * plugin runtime, so a registration survives client reconnects.
+   */
+  hostRpc;
   localCodexPeer;
   localCodexPublish = async () => void 0;
   localAcpPeer;
@@ -120418,6 +120529,29 @@ var HostPluginRuntime = class {
   }
   attentionTracker() {
     return this.attention;
+  }
+  /**
+   * Register one `awbot.*` RPC method on every client connection of this Host.
+   * @param name - method name; must match `awbot.<name>`.
+   * @param handler - receives the wire params and returns the response result.
+   * @returns a disposer that removes the method.
+   * @throws {RpcError} `FEATURE_NOT_SUPPORTED` when the name is outside `awbot.*`.
+   */
+  registerHostRpc(name2, handler) {
+    return this.hostRpc.register(name2, handler);
+  }
+  /**
+   * Broadcast one `awbot.*` event to every connected client.
+   * @param topic - event topic; must match `awbot.<name>`.
+   * @param payload - delivered as the protocol event's `data`.
+   * @returns the number of clients the event was queued for; 0 when none are connected.
+   * @throws {RpcError} `FEATURE_NOT_SUPPORTED` when the topic is outside `awbot.*`.
+   */
+  emitHostEvent(topic, payload) {
+    return emitHostEventTo({
+      clientCount: () => this.connections.connectionCount(),
+      send: (message) => this.connections.send(message)
+    }, topic, payload, this.logger);
   }
   currentIdentity() {
     if (this.identity === void 0) throw new Error("remote runtime has not started");
@@ -121440,10 +121574,6 @@ async function assertRemoteEventSource(gateway) {
 
 // packages/plugin/src/owner-peer.ts
 import { randomUUID as randomUUID23 } from "node:crypto";
-function ownerPeerConstructor(connectionExports) {
-  const candidate = typeof connectionExports.Peer === "function" ? connectionExports.Peer : connectionExports.OperatorPeer;
-  return typeof candidate === "function" ? candidate : void 0;
-}
 function createOwnerPeerFactory(ctx, constructor, connection) {
   return (options) => {
     const interactions = options?.interactions ?? "answer";
@@ -122062,6 +122192,7 @@ async function activate(ctx, readConfig, entryId, requireRemoteEvents = false) {
     }
   );
   let localTypertGateway;
+  const hostRpc = new HostRpcRegistry();
   let runtime;
   let clientRuntime;
   let hostServiceProvided = false;
@@ -122073,14 +122204,9 @@ async function activate(ctx, readConfig, entryId, requireRemoteEvents = false) {
   let controlRuntime;
   try {
     const nativeTypertGateway = ctx.get("typertGateway");
-    let connectionExports = {};
-    try {
-      connectionExports = await import("@deepseek-ai/dsh-client-connection");
-    } catch {
-    }
     const createOwnerPeer = createOwnerPeerFactory(
       ctx,
-      ownerPeerConstructor(connectionExports),
+      void 0,
       () => safeGetService2(ctx, "connection")
     );
     const hostConnectionPeer = createOwnerPeer();
@@ -122134,7 +122260,8 @@ async function activate(ctx, readConfig, entryId, requireRemoteEvents = false) {
         (ref) => {
           const attachments = safeGetService2(ctx, "attachments") ?? safeGetService2(rootContext(ctx), "attachments");
           return attachments?.fileHostPath?.(ref);
-        }
+        },
+        hostRpc
       );
       let nextClientRuntime;
       if (nextConfig.serverUrl !== void 0 && connection !== void 0) {
@@ -122221,7 +122348,8 @@ async function activate(ctx, readConfig, entryId, requireRemoteEvents = false) {
       replaceServer,
       pluginUpgrade,
       true,
-      logStore
+      logStore,
+      hostRpc
     );
     if (initialStorageError !== void 0) {
       controlRuntime?.setStartupFailure(initialStorageError, { storageAvailable: false });

@@ -1,6 +1,6 @@
 import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
 /** Anchor-preserving tooltips; an optional body portal escapes clipping containers and stacking contexts that cap the bubble's z-index. */
-import { cloneElement, createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
+import { cloneElement, createContext, useCallback, useContext, useEffect, useId, useRef, useState, version } from 'react';
 import { createPortal } from 'react-dom';
 import { ShortcutKeys } from "./ShortcutKeys.js";
 import { placeTooltip } from "./tooltip-placement.js";
@@ -14,6 +14,15 @@ import { pointerModality } from "./input-modality.js";
  * withdraws the enclosing tooltip while its bubble is shown.
  */
 export const TooltipSuppression = createContext(null);
+/** React 19 keeps an element's ref in props and warns when code reads `element.ref`, where React 18 keeps it. */
+const REF_IN_PROPS = Number.parseInt(version, 10) >= 19;
+/** Read the ref the anchor element was created with. */
+function anchorRef(anchor) {
+    /* v8 ignore next -- React 18 arm; the unit suite runs against the single installed React major. */
+    if (!REF_IN_PROPS)
+        return anchor.ref;
+    return anchor.props.ref;
+}
 function clipped(anchor) {
     return [anchor, ...anchor.querySelectorAll('*')]
         .some(el => el instanceof HTMLElement && el.scrollWidth > el.clientWidth);
@@ -54,9 +63,8 @@ export function Tooltip({ label, shortcutKeys, side = 'right', align = 'center',
     const id = useId();
     const [pinned, setPinned] = useState(false);
     const anchor = useRef(null);
-    // React 18 keeps the element's ref outside props; forward it so wrapping an
-    // anchor in Tooltip never silently severs the owner's ref.
-    const childRef = children.ref;
+    // Forward the anchor's own ref so wrapping it in Tooltip never silently severs the owner's ref.
+    const childRef = anchorRef(children);
     const mergedRef = useCallback((el) => {
         anchor.current = el;
         if (typeof childRef === 'function')

@@ -5,7 +5,7 @@
   // 日常工作是左侧独立菜单，工作台即落地页；多维表格是它下面的一张卡片，不单独占菜单。
   var IS_DAILY = window.location.pathname === '/intelligent-work/daily'
   // 这些工具 id 由 daily-views.js 接管。
-  var DAILY_TOOLS = ['daily', 'tender', 'bid', 'ppt', 'tables', 'meeting']
+  var DAILY_TOOLS = ['daily', 'tender', 'bid', 'meeting', 'ppt', 'tables', 'code', 'mindmap', 'prototype']
   // 资产分析五个工具由 asset-views.js 接管（无状态确定性计算，不落库）。
   var ASSET_TOOLS = ['asset-research', 'portfolio', 'credit', 'credit-model', 'rwa']
   var app = document.getElementById('app') as HTMLElement
@@ -159,6 +159,45 @@
 
   function badge (text: any, tone?: any) { return h('span', { class: 'badge ' + (tone || 'gray') }, text) }
 
+  /** 表单字段：label 用 for 绑定控件 id，避免点标签无反应。 */
+  function fieldLabel (label: any, id: string, required?: boolean) {
+    return h('label', { for: id }, label, required ? ' *' : null)
+  }
+
+  function labeledField (label: any, id: string, control: any, opts?: any) {
+    var options = opts || {}
+    return h('div', { class: 'field' + (options.full ? ' full' : '') },
+      fieldLabel(label, id, options.required),
+      control,
+      options.hint ? h('div', { class: 'hint' }, options.hint) : null)
+  }
+
+  /** 统一空态：标题 + 说明 + 操作，页面级与结果级共用一套结构。 */
+  function emptyState (title: any, opts?: any) {
+    var options = opts || {}
+    return h('div', { class: 'empty-state' },
+      title ? h('h3', null, title) : null,
+      options.desc ? h('p', { class: 'muted' }, options.desc) : null,
+      (options.actions && options.actions.length) ? h('div', { class: 'actions' }, options.actions) : null)
+  }
+
+  /** 提示条：支持关闭与重试，错误态带 alert 语义。 */
+  function noticeBox (message: any, opts?: any) {
+    var options = opts || {}
+    var retry = options.onRetry
+    var close = options.onClose
+    return h('div', {
+      class: 'notice ' + (options.kind || '') + ((retry || close) ? ' has-actions' : ''),
+      role: options.kind === 'error' ? 'alert' : 'status'
+    },
+    h('div', { class: 'notice-text' }, message),
+    (retry || close)
+      ? h('div', { class: 'notice-actions' },
+        retry ? h('button', { class: 'btn small', onclick: retry }, options.retryLabel || t('common.retry')) : null,
+        close ? h('button', { class: 'btn small ghost', 'aria-label': t('common.close'), onclick: close }, '×') : null)
+      : null)
+  }
+
   function apiError (data: any, status: any): Error {
     var error: any = new Error((data && data.error) || ('HTTP ' + status))
     if (data && data.code) error.code = data.code
@@ -204,10 +243,36 @@
     toast(t('common.error') + ': ' + (error instanceof Error ? error.message : String(error)), 'error')
   }
 
+  var FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+
+  /** Tab 焦点循环：模态框打开时焦点不落到背后的页面上。 */
+  function trapFocus (event: any, container: HTMLElement) {
+    if (event.key !== 'Tab') return
+    var nodes: HTMLElement[] = Array.prototype.slice.call(container.querySelectorAll(FOCUSABLE))
+    if (!nodes.length) return
+    var first = nodes[0]
+    var last = nodes[nodes.length - 1]
+    var active = document.activeElement
+    if (event.shiftKey && (active === first || nodes.indexOf(active as HTMLElement) < 0)) {
+      event.preventDefault()
+      last.focus()
+      return
+    }
+    if (!event.shiftKey && active === last) {
+      event.preventDefault()
+      first.focus()
+    }
+  }
+
   function showModal (title: any, body: any, actions?: any, wide?: any) {
     var root = document.getElementById('modal-root') as HTMLElement
+    var previous = document.activeElement as HTMLElement | null
+    var titleId = 'modal-title-' + Date.now()
     clear(root)
-    var close = function () { clear(root) }
+    var close = function () {
+      clear(root)
+      if (previous && typeof previous.focus === 'function') previous.focus()
+    }
     var actionNodes = (actions || []).map(function (action) {
       return h('button', {
         class: 'btn ' + (action.kind || ''),
@@ -218,15 +283,27 @@
         }
       }, action.label)
     })
-    var modal = h('div', { class: 'modal' + (wide ? ' wide' : '') },
-      h('h3', null, title),
+    var modal = h('div', {
+      class: 'modal' + (wide ? ' wide' : ''),
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-labelledby': titleId,
+      tabindex: '-1'
+    },
+      h('h3', { id: titleId }, title),
       body,
       h('div', { class: 'modal-actions' }, actionNodes.length ? actionNodes : h('button', { class: 'btn', onclick: close }, t('common.close'))))
     var backdrop = h('div', {
       class: 'modal-backdrop',
-      onclick: function (event) { if (event.target === event.currentTarget) close() }
+      onclick: function (event) { if (event.target === event.currentTarget) close() },
+      onkeydown: function (event) {
+        if (event.key === 'Escape') { event.preventDefault(); close(); return }
+        trapFocus(event, modal)
+      }
     }, modal)
     root.appendChild(backdrop)
+    var focusable = modal.querySelector(FOCUSABLE) as HTMLElement | null
+    ;(focusable || modal).focus()
     return { close: close }
   }
 
@@ -262,7 +339,8 @@
   }
 
   function modeLabel (mode) {
-    return mode === 'auto' ? (S.locale === 'en' ? 'Scheduled' : '定时') : mode === 'import' ? (S.locale === 'en' ? 'Import' : '导入') : (S.locale === 'en' ? 'Manual' : '手动')
+    var key = mode === 'auto' ? 'mode.auto' : mode === 'import' ? 'mode.import' : 'mode.manual'
+    return t(key)
   }
 
   function statusBadge (status) {
@@ -274,8 +352,31 @@
     return badge(status || t('common.none'), tone)
   }
 
+  /** 热点阶段：数据仍是契约里的中文阶段名，展示与配色按阶段键走，便于中英切换。 */
+  var STAGE_KEYS: Record<string, string> = { '萌芽': 'stage.emerging', '上升': 'stage.rising', '峰值': 'stage.peak', '衰退': 'stage.declining' }
+  var STAGE_TONES: Record<string, string> = { emerging: 'sky', rising: 'green', peak: 'orange', declining: 'red' }
+
+  function stageKey (stage) { return STAGE_KEYS[stage] || '' }
+
+  function stageLabel (stage) {
+    var key = stageKey(stage)
+    return key ? t(key) : stage
+  }
+
   function stageTone (stage) {
-    return stage === '萌芽' ? 'sky' : stage === '上升' ? 'green' : stage === '峰值' ? 'orange' : stage === '衰退' ? 'red' : 'gray'
+    var key = stageKey(stage)
+    return (key && STAGE_TONES[key]) || 'gray'
+  }
+
+  /** 情报平台：值是后端约定的中文平台名，展示文案走 i18n。 */
+  var INTEL_PLATFORM_KEYS: Record<string, string> = { '抖音': 'platform.douyin', '小红书': 'platform.xiaohongshu', '快手': 'platform.kuaishou', 'TikTok': 'platform.tiktok' }
+
+  function platformLabelFor (value) { return INTEL_PLATFORM_KEYS[value] ? t(INTEL_PLATFORM_KEYS[value]) : value }
+
+  function intelPlatformOptions (current) {
+    return Object.keys(INTEL_PLATFORM_KEYS).map(function (value) {
+      return intelOption(value, platformLabelFor(value), current)
+    })
   }
 
   function barList (rows: any, labelOf: any, valueOf: any, maxValue?: any, formatValue?: any) {
@@ -314,11 +415,11 @@
       h('h2', null, title),
       h('p', null, desc),
       h('div', { class: 'meta' }, (pills || []).map(function (pill) { return h('span', { class: 'pill' }, pill) })),
-      actions ? h('div', { class: 'toolbar', style: 'margin:16px 0 0' }, actions) : null)
+      actions ? h('div', { class: 'toolbar mt-16' }, actions) : null)
   }
 
   function header () {
-    // 插件名=智慧生态（设置页），分析板=智慧分析（功能集群），两者不混用。
+    // 智慧工作是应用级聚合，智慧分析只是其中一个分区：设置页标题固定为「智慧工作设置」，不与分区名混用。
     var heading = IS_DAILY ? t('nav.daily') : S.tool === 'settings' ? t('settings.title') : t('title')
     var subheading = IS_DAILY ? t('daily.desc') : t('subtitle')
     var back = null
@@ -410,12 +511,12 @@
     render()
   }
 
-  /* ------------------------------------------------------ 智慧分析设置 */
+  /* ------------------------------------------------------ 智慧工作设置 */
 
-  /** 左侧目录＝智慧分析下属的卡片（按首页同款分组），右侧＝该卡片自己的设置。 */
+  /** 左侧目录＝智慧工作下属的卡片（按首页同款分组），右侧＝该卡片自己的设置。 */
   function insightSettingsPage () {
     if (S.loading || !S.state) {
-      return h('div', { class: 'page' }, h('div', { class: 'panel' }, S.error || t('common.loading')))
+      return h('div', { class: 'page' }, h('div', { class: 'panel' }, S.error ? panelError() : t('common.loading')))
     }
     var settings = S.state.settings || {}
     var meta = S.state.meta || {}
@@ -454,15 +555,14 @@
     return h('div', { class: 'panel' },
       h('h3', null, t('settings.appearance')),
       h('div', { class: 'form-grid' },
-        h('div', { class: 'field' },
-          h('label', null, t('settings.appearance')),
+        labeledField(t('settings.appearance'), 'set-appearance',
           h('select', { id: 'set-appearance', onchange: function (event) {
             S.appearance = event.target.value
             applyTheme()
           } }, ['follow', 'light', 'dark'].map(function (value) {
             return h('option', { value: value, selected: (settings.appearance || 'follow') === value }, t('appearance.' + value))
           })),
-          h('div', { class: 'muted' }, t('settings.appearanceHint')))))
+          { hint: t('settings.appearanceHint') })))
   }
 
   function modelPanel (settings, catalog) {
@@ -472,10 +572,10 @@
     var models = selected ? selected.models : []
     return h('div', { class: 'panel' },
       h('h3', null, t('settings.model')),
-      h('div', { class: 'notice' }, t('settings.modelHint')),
-      providers.length ? null : h('div', { class: 'notice warn' }, t('settings.noModels')),
+      noticeBox(t('settings.modelHint')),
+      providers.length ? null : noticeBox(t('settings.noModels'), { kind: 'warn' }),
       h('div', { class: 'form-grid' },
-        h('div', { class: 'field' }, h('label', null, t('settings.provider')),
+        labeledField(t('settings.provider'), 'set-provider',
           h('select', { id: 'set-provider', onchange: function (event) {
             var provider = providers.filter(function (item) { return item.id === event.target.value })[0]
             var modelSelect: any = document.getElementById('set-model')
@@ -488,7 +588,7 @@
           } }, h('option', { value: '' }, t('common.none')), providers.map(function (provider) {
             return h('option', { value: provider.id, selected: provider.id === selection.provider }, provider.name)
           }))),
-        h('div', { class: 'field' }, h('label', null, t('settings.modelName')),
+        labeledField(t('settings.modelName'), 'set-model',
           h('select', { id: 'set-model' }, h('option', { value: '' }, t('common.none')), models.map(function (model) {
             return h('option', { value: model.id, selected: model.id === selection.model }, model.name)
           }))),
@@ -500,14 +600,15 @@
     return h('div', { class: 'panel' },
       h('h3', null, t('settings.collection')),
       h('div', { class: 'form-grid' },
-        h('div', { class: 'field' }, h('label', null, t('settings.collectionEnabled')),
+        labeledField(t('settings.collectionEnabled'), 'set-collection',
           h('div', { class: 'check' }, h('input', { id: 'set-collection', type: 'checkbox', checked: settings.collectionEnabled !== false }))),
-        h('div', { class: 'field' }, h('label', null, t('settings.autoCollect')),
+        labeledField(t('settings.autoCollect'), 'set-auto',
           h('div', { class: 'check' }, h('input', { id: 'set-auto', type: 'checkbox', checked: settings.autoCollectEnabled !== false }))),
-        h('div', { class: 'field' }, h('label', null, t('settings.maxItems')),
+        labeledField(t('settings.maxItems'), 'set-max',
           h('input', { id: 'set-max', type: 'number', min: '1', max: String((meta.limits && meta.limits.maxItemsPerRunLimit) || 50), value: String(settings.maxItemsPerRun || 10) })),
-        h('div', { class: 'field full' }, h('label', null, t('settings.mediaApi')),
-          h('div', { class: 'check' }, h('input', { id: 'set-media', type: 'checkbox', checked: settings.mediaApiEnabled === true }))),
+        labeledField(t('settings.mediaApi'), 'set-media',
+          h('div', { class: 'check' }, h('input', { id: 'set-media', type: 'checkbox', checked: settings.mediaApiEnabled === true })),
+          { full: true }),
         h('div', { class: 'notice full' }, t('settings.mediaApiHint')),
         h('div', { class: 'form-actions' }, h('button', { class: 'btn primary', onclick: saveSettings }, t('common.save')))))
   }
@@ -567,19 +668,22 @@
   /* ------------------------------------------------------ 日常工作设置 */
 
   var DAILY_SETTING_SECTIONS = function () {
-    return [
-      { id: 'tender', title: t('daily.tabSearch') },
-      { id: 'bid', title: t('daily.tabBid') },
+    var sections = [
+      { id: 'bid-suite', title: t('daily.bidSuiteTitle') },
       { id: 'ppt', title: t('daily.pptTitle') },
       { id: 'tables', title: t('daily.tableTitle') },
+      { id: 'code', title: t('daily.codeTitle') },
       { id: 'mail', title: t('daily.mailCardTitle') }
     ]
+    // 会议脚本未加载时不出现会议分区，避免目录里点开空白页。
+    if ((window as any).AwbotdshInsightMeetingViews) sections.push({ id: 'meeting', title: t('meeting.title') })
+    return sections
   }
 
   /** 日常工作设置：左侧是日常工具，右侧是该工具自己的设置。 */
   function dailySettingsPage () {
     var sections = DAILY_SETTING_SECTIONS()
-    if (!sections.some(function (item) { return item.id === S.dailySection })) S.dailySection = 'tender'
+    if (!sections.some(function (item) { return item.id === S.dailySection })) S.dailySection = 'bid-suite'
     var nav = h('aside', { class: 'settings-nav' },
       h('div', { class: 'settings-nav-title' }, t('settings.catalog')),
       sections.map(function (item) {
@@ -599,7 +703,7 @@
   }
 
   function dailySectionPage () {
-    if (S.dailySection === 'tender') {
+    if (S.dailySection === 'bid-suite') {
       void loadDailySources()
       return h('div', { class: 'panel' },
         h('h3', null, t('daily.sourcesTitle')),
@@ -607,9 +711,10 @@
         h('div', { id: 'daily-settings-sources' }, t('common.loading')))
     }
     var titles: any = {
-      bid: t('daily.tabBid'),
       ppt: t('daily.pptTitle'),
       tables: t('daily.tableTitle'),
+      meeting: t('meeting.title'),
+      code: t('daily.codeTitle'),
       mail: t('daily.mailCardTitle')
     }
     return h('div', { class: 'panel' },
@@ -633,16 +738,18 @@
       }
       var picked = enabled.slice()
       sources.forEach(function (source) {
+        var checkId = 'daily-src-' + String(source.key).replace(/[^a-zA-Z0-9_-]/g, '_')
         var check = h('input', {
           type: 'checkbox',
+          id: checkId,
           checked: picked.indexOf(source.key) >= 0,
           onchange: function (event) {
             if (event.target.checked) { if (picked.indexOf(source.key) < 0) picked.push(source.key) }
             else picked = picked.filter(function (key) { return key !== source.key })
           }
         })
-        container.appendChild(h('div', { class: 'row', style: 'justify-content:space-between;padding:6px 0' },
-          h('label', { class: 'row', style: 'gap:8px;align-items:center' },
+        container.appendChild(h('div', { class: 'row-between' },
+          h('label', { class: 'check-row', for: checkId },
             check,
             h('span', null, source.name + (source.builtin ? '' : ' · ' + t('daily.custom'))),
             source.note ? h('span', { class: 'muted' }, source.note) : null),
@@ -650,14 +757,15 @@
             ? h('button', {
               class: 'btn small danger',
               onclick: function () {
+                if (!window.confirm(t('daily.removeSourceConfirm', { name: source.name }))) return
                 api('tender/source/remove', { key: source.key }).then(loadDailySources).catch(reportError)
               }
             }, t('common.delete'))
             : null))
       })
-      var nameInput = h('input', { type: 'text', placeholder: t('daily.customName'), id: 'daily-source-name' })
-      var urlInput = h('input', { type: 'text', placeholder: 'https://', id: 'daily-source-url' })
-      container.appendChild(h('div', { class: 'toolbar', style: 'margin-top:12px' },
+      var nameInput = h('input', { type: 'text', placeholder: t('daily.customName'), id: 'daily-source-name', 'aria-label': t('daily.customName') })
+      var urlInput = h('input', { type: 'text', placeholder: 'https://', id: 'daily-source-url', 'aria-label': t('daily.sourceUrl') })
+      container.appendChild(h('div', { class: 'toolbar mt-12' },
         nameInput,
         urlInput,
         h('button', {
@@ -689,7 +797,7 @@
     if (value === null || value === undefined) return t('common.none')
     var num = Number(value)
     if (!Number.isFinite(num)) return t('common.none')
-    if (num >= 10000) return (num / 10000).toFixed(1) + (S.locale === 'en' ? 'w' : '万')
+    if (num >= 10000) return (num / 10000).toFixed(1) + t('common.wan')
     return num.toLocaleString()
   }
 
@@ -818,9 +926,11 @@
     if (S.intel.loading) return h('div', { class: 'panel' }, t('common.loading'))
     if (S.intel.error) {
       return h('div', { class: 'panel' },
-        h('div', { class: 'notice error' }, S.intel.error),
-        h('div', { class: 'toolbar' },
-          h('button', { class: 'btn', onclick: function () { void ensureIntelTab(S.tab.intel) } }, t('common.retry'))))
+        noticeBox(S.intel.error, {
+          kind: 'error',
+          onRetry: function () { void ensureIntelTab(S.tab.intel) },
+          onClose: function () { S.intel.error = ''; render() }
+        }))
     }
     var status = S.intelStatus || {}
     if (!status.contents) return intelEmpty()
@@ -836,32 +946,43 @@
   function intelFeedToolbar () {
     return h('div', { class: 'panel' },
       h('div', { class: 'toolbar' },
-        h('input', { type: 'search', value: S.intel.q, placeholder: t('intel.searchPlaceholder'), onchange: function (event) { S.intel.q = event.target.value } }),
-        h('input', { type: 'search', value: S.intel.tag, placeholder: t('intel.tagPlaceholder'), onchange: function (event) { S.intel.tag = event.target.value } }),
-        h('select', { onchange: function (event) { S.intel.sort = event.target.value } },
+        h('input', {
+          type: 'search',
+          id: 'intel-q',
+          value: S.intel.q,
+          placeholder: t('intel.searchPlaceholder'),
+          'aria-label': t('intel.searchPlaceholder'),
+          onchange: function (event) { S.intel.q = event.target.value }
+        }),
+        h('input', {
+          type: 'search',
+          id: 'intel-tag',
+          value: S.intel.tag,
+          placeholder: t('intel.tagPlaceholder'),
+          'aria-label': t('intel.tagPlaceholder'),
+          onchange: function (event) { S.intel.tag = event.target.value }
+        }),
+        h('select', { id: 'intel-sort', 'aria-label': t('intel.sortLabel'), onchange: function (event) { S.intel.sort = event.target.value } },
           intelOption('smart', t('intel.sortSmart'), S.intel.sort),
           intelOption('heat', t('intel.sortHeat'), S.intel.sort),
           intelOption('published', t('intel.sortPublished'), S.intel.sort),
           intelOption('recent', t('intel.sortRecent'), S.intel.sort)),
-        h('select', { onchange: function (event) { S.intel.platform = event.target.value } },
+        h('select', { id: 'intel-platform', 'aria-label': t('intel.platformLabel'), onchange: function (event) { S.intel.platform = event.target.value } },
           intelOption('', t('intel.allPlatforms'), S.intel.platform),
-          intelOption('抖音', '抖音', S.intel.platform),
-          intelOption('小红书', '小红书', S.intel.platform),
-          intelOption('快手', '快手', S.intel.platform),
-          intelOption('TikTok', 'TikTok', S.intel.platform)),
-        h('select', { onchange: function (event) { S.intel.days = event.target.value } },
+          intelPlatformOptions(S.intel.platform)),
+        h('select', { id: 'intel-days', 'aria-label': t('intel.daysLabel'), onchange: function (event) { S.intel.days = event.target.value } },
           intelOption('', t('intel.anyTime'), S.intel.days),
           intelOption('1', t('intel.day1'), S.intel.days),
           intelOption('7', t('intel.day7'), S.intel.days),
           intelOption('30', t('intel.day30'), S.intel.days)),
-        h('select', { onchange: function (event) { S.intel.minLikes = event.target.value } },
+        h('select', { id: 'intel-likes', 'aria-label': t('intel.likesLabel'), onchange: function (event) { S.intel.minLikes = event.target.value } },
           intelOption('', t('intel.anyLikes'), S.intel.minLikes),
           intelOption('1000', t('intel.likes1k'), S.intel.minLikes),
           intelOption('10000', t('intel.likes10k'), S.intel.minLikes),
           intelOption('100000', t('intel.likes100k'), S.intel.minLikes)),
-        h('label', { class: 'row' },
-          h('input', { type: 'checkbox', checked: S.intel.favoritesOnly, onchange: function (event) { S.intel.favoritesOnly = event.target.checked } }),
-          ' ' + t('intel.favoritesOnly')),
+        h('label', { class: 'check-row', for: 'intel-favorites' },
+          h('input', { id: 'intel-favorites', type: 'checkbox', checked: S.intel.favoritesOnly, onchange: function (event) { S.intel.favoritesOnly = event.target.checked } }),
+          h('span', null, t('intel.favoritesOnly'))),
         h('button', { class: 'btn primary', onclick: function () { S.intel.feed = null; void loadIntelFeed() } }, t('intel.query'))),
       h('div', { class: 'muted' }, t('intel.feedHint')),
       h('div', { class: 'tabs' }, (function () {
@@ -884,7 +1005,7 @@
   function intelContentColumns () {
     return [
       { title: t('intel.colTitle'), render: function (row) { return h('a', { href: safeHref(row.url), target: '_blank', rel: 'noreferrer' }, row.title || t('common.none')) } },
-      { title: t('intel.colIndustry'), render: function (row) { return (row.tags || []).slice(0, 2).join('、') || (row.keywords || []).slice(0, 2).join('、') } },
+      { title: t('intel.colIndustry'), render: function (row) { return (row.tags || []).slice(0, 2).join(t('common.listSep')) || (row.keywords || []).slice(0, 2).join(t('common.listSep')) } },
       { title: t('intel.colPlatform'), key: 'platform' },
       { title: t('intel.colAuthor'), key: 'author' },
       { title: t('intel.colInteraction'), render: intelInteraction },
@@ -947,7 +1068,7 @@
     var columns = [
       { title: t('intel.creator'), render: function (row) { return row.sampleUrl ? h('a', { href: safeHref(row.sampleUrl), target: '_blank', rel: 'noreferrer' }, row.author || t('common.none')) : (row.author || t('common.none')) } },
       { title: t('intel.colPlatform'), key: 'platform' },
-      { title: t('intel.colIndustry'), render: function (row) { return (row.tags || []).join('、') } },
+      { title: t('intel.colIndustry'), render: function (row) { return (row.tags || []).join(t('common.listSep')) } },
       { title: t('intel.contentCount'), render: function (row) { return intelNum(row.contentCount) } },
       { title: t('intel.highCount'), render: function (row) { return intelNum(row.highCount) } },
       { title: t('intel.maxLikes'), render: function (row) { return intelNum(row.maxLikes) } },
@@ -963,20 +1084,24 @@
     return h('div', null,
       h('div', { class: 'panel' },
         h('div', { class: 'toolbar' },
-          h('input', { type: 'search', value: S.intel.q, placeholder: t('intel.creatorSearch'), onchange: function (event) { S.intel.q = event.target.value } }),
-          h('select', { onchange: function (event) { S.intel.platform = event.target.value } },
+          h('input', {
+            type: 'search',
+            id: 'intel-creator-q',
+            value: S.intel.q,
+            placeholder: t('intel.creatorSearch'),
+            'aria-label': t('intel.creatorSearch'),
+            onchange: function (event) { S.intel.q = event.target.value }
+          }),
+          h('select', { id: 'intel-creator-platform', 'aria-label': t('intel.platformLabel'), onchange: function (event) { S.intel.platform = event.target.value } },
             intelOption('', t('intel.allPlatforms'), S.intel.platform),
-            intelOption('抖音', '抖音', S.intel.platform),
-            intelOption('小红书', '小红书', S.intel.platform),
-            intelOption('快手', '快手', S.intel.platform),
-            intelOption('TikTok', 'TikTok', S.intel.platform)),
-          h('select', { onchange: function (event) { S.intel.creatorSort = event.target.value } },
+            intelPlatformOptions(S.intel.platform)),
+          h('select', { id: 'intel-creator-sort', 'aria-label': t('intel.sortLabel'), onchange: function (event) { S.intel.creatorSort = event.target.value } },
             intelOption('quality', t('intel.sortQuality'), S.intel.creatorSort),
             intelOption('recent', t('intel.sortRecentCreator'), S.intel.creatorSort),
             intelOption('interaction', t('intel.sortInteraction'), S.intel.creatorSort)),
-          h('label', { class: 'row' },
-            h('input', { type: 'checkbox', checked: S.intel.favoritesOnly, onchange: function (event) { S.intel.favoritesOnly = event.target.checked } }),
-            ' ' + t('intel.favoritesOnly')),
+          h('label', { class: 'check-row', for: 'intel-creator-favorites' },
+            h('input', { id: 'intel-creator-favorites', type: 'checkbox', checked: S.intel.favoritesOnly, onchange: function (event) { S.intel.favoritesOnly = event.target.checked } }),
+            h('span', null, t('intel.favoritesOnly'))),
           h('button', { class: 'btn primary', onclick: function () { S.intel.creators = null; S.intel.creatorPage = 1; void loadIntelCreators() } }, t('intel.query'))),
         h('div', { class: 'muted' }, t('intel.creatorHint'))),
       result ? h('div', { class: 'muted' }, t('intel.totalLine', { total: result.total || 0 })) : null,
@@ -1079,11 +1204,11 @@
     return h('div', { class: 'card-groups' }, groups.filter(function (group) { return group.cards && group.cards.length }).map(function (group) {
       var collapsed = !!GROUP_COLLAPSED[group.key]
       return h('section', { class: 'card-group' },
-        h('button', { class: 'group-head', onclick: function () { toggleGroup(group.key) } },
+        h('button', { class: 'group-head', 'aria-expanded': collapsed ? 'false' : 'true', onclick: function () { toggleGroup(group.key) } },
           h('span', { class: 'group-caret' }, collapsed ? '▸' : '▾'),
           h('span', { class: 'group-title' }, group.title),
           h('span', { class: 'group-count' }, String(group.cards.length)),
-          h('span', { class: 'muted', style: 'margin-left:2px' }, group.desc)),
+          h('span', { class: 'muted' }, group.desc)),
         collapsed ? null : h('div', { class: 'feature-grid' }, group.cards.map(function (tool) {
           return h('article', { class: 'feature-card', key: tool.id },
             h('div', { class: 'tagline' }, tool.tag),
@@ -1121,12 +1246,22 @@
   function homePage () {
     if (S.loading) return h('div', { class: 'page' }, h('div', { class: 'panel' }, t('common.loading')))
     return h('div', { class: 'page' },
-      hero(t('title'), t('subtitle'), [], null),
-      S.error ? h('div', { class: 'notice error' }, S.error) : null,
+      hero(t('home.heroTitle'), t('home.heroDesc'), [], null),
+      S.error ? panelError() : null,
       renderCardGroups(insightToolGroups()))
   }
 
+  /** 页面级错误：可重试、可关闭，避免一次失败把整页卡住。 */
+  function panelError () {
+    return noticeBox(S.error, {
+      kind: 'error',
+      onRetry: function () { S.error = ''; void loadState(false) },
+      onClose: function () { S.error = ''; render() }
+    })
+  }
+
   function render () {
+    document.documentElement.lang = S.locale === 'en' ? 'en' : 'zh-CN'
     document.title = IS_DAILY ? t('nav.daily') : t('title')
     clear(app)
     app.appendChild(header())
@@ -1140,13 +1275,19 @@
 
   function page () {
     if (S.loading) return h('div', { class: 'page' }, h('div', { class: 'panel' }, t('common.loading')))
-    if (!S.state) return h('div', { class: 'page' }, h('div', { class: 'panel' }, S.error || t('common.error')))
+    if (!S.state) {
+      return h('div', { class: 'page' }, h('div', { class: 'panel' },
+        S.error ? panelError() : h('div', null,
+          h('div', { class: 'notice error' }, t('common.error')),
+          h('div', { class: 'toolbar' }, h('button', { class: 'btn', onclick: function () { void loadState(false) } }, t('common.retry'))))))
+    }
     var content: any[] = []
-    if (S.error) content.push(h('div', { class: 'notice error' }, S.error))
+    if (S.error) content.push(panelError())
     var tabs = (TABS as Record<string, string[][]>)[S.scope]
     content.push(h('div', { class: 'tabs' }, tabs.map(function (tab) {
       return h('button', {
         class: 'tab ' + (S.tab[S.scope] === tab[0] ? 'active' : ''),
+        'aria-current': S.tab[S.scope] === tab[0] ? 'true' : undefined,
         onclick: function () { openTab(tab[0]) }
       }, t(tab[1]))
     })))
@@ -1244,11 +1385,10 @@
     var hotspots = analysis.hotspots || []
     if (!analysis.contents) {
       return h('div', { class: 'panel' },
-        h('div', { class: 'empty-state' },
-          h('h3', null, t('board.emptyHotspot')),
-          h('div', { class: 'toolbar', style: 'justify-content:center;margin-top:16px' },
-            h('button', { class: 'btn primary', onclick: function () { openSourceForm(null) } }, t('sources.add')),
-            h('button', { class: 'btn', onclick: openImport }, t('items.import')))))
+        emptyState(t('board.emptyHotspot'), { actions: [
+          h('button', { class: 'btn primary', onclick: function () { openSourceForm(null) } }, t('sources.add')),
+          h('button', { class: 'btn', onclick: openImport }, t('items.import'))
+        ] }))
     }
     var stages = (analysis.stageDistribution || []).filter(function (row) { return row.count > 0 })
     var platforms = analysis.platformDistribution || []
@@ -1260,18 +1400,18 @@
         statCard(t('board.activeSources'), S.state.counts.activeSources)),
       h('div', { class: 'panel' },
         h('h3', null, t('board.stageDist')),
-        barList(stages, function (row) { return row.stage }, function (row) { return row.count })),
+        barList(stages, function (row) { return stageLabel(row.stage) }, function (row) { return row.count })),
       h('div', { class: 'panel' },
         h('h3', null, t('board.platformDist')),
         barList(platforms, function (row) { return row.platform }, function (row) { return row.count })),
       h('div', { class: 'panel' },
         h('h3', null, t('board.topHotspots')),
         table([
-          { title: t('modal.stage'), render: function (row) { return badge(row.stage, stageTone(row.stage)) } },
+          { title: t('modal.stage'), render: function (row) { return badge(stageLabel(row.stage), stageTone(row.stage)) } },
           { title: t('sources.name'), render: function (row) { return h('span', { class: 'cell-strong' }, row.name) } },
           { title: t('modal.score'), key: 'hotScore' },
           { title: t('modal.growth'), render: function (row) { return Math.round(row.growthRate * 100) + '%' } },
-          { title: t('modal.platforms'), render: function (row) { return row.platforms.map(platformLabel).join('、') } },
+          { title: t('modal.platforms'), render: function (row) { return row.platforms.map(platformLabel).join(t('common.listSep')) } },
           { title: t('board.contents'), key: 'contentCount' },
           { title: t('common.actions'), render: function (row) { return h('button', { class: 'btn small', onclick: function () { openHotspot(row.name) } }, t('report.open')) } }
         ], hotspots.slice(0, 8), t('common.none'))))
@@ -1283,11 +1423,10 @@
     var bands = (analysis.priceBands || []).filter(function (row) { return row.count > 0 })
     if (!analysis.products) {
       return h('div', { class: 'panel' },
-        h('div', { class: 'empty-state' },
-          h('h3', null, t('board.emptyTrend')),
-          h('div', { class: 'toolbar', style: 'justify-content:center;margin-top:16px' },
-            h('button', { class: 'btn primary', onclick: function () { openSourceForm(null) } }, t('sources.add')),
-            h('button', { class: 'btn', onclick: openImport }, t('items.import')))))
+        emptyState(t('board.emptyTrend'), { actions: [
+          h('button', { class: 'btn primary', onclick: function () { openSourceForm(null) } }, t('sources.add')),
+          h('button', { class: 'btn', onclick: openImport }, t('items.import'))
+        ] }))
     }
     return h('div', null,
       h('div', { class: 'stat-grid' },
@@ -1339,7 +1478,7 @@
       { title: t('commercial.price'), render: function (row) { return row.price === null ? t('common.none') : row.price } },
       { title: t('commercial.sales'), render: function (row) { return row.sales === null ? t('common.none') : row.sales } },
       { title: t('commercial.reviews'), render: function (row) { return row.reviews === null ? t('common.none') : row.reviews } },
-      { title: t('elements.tag'), render: function (row) { return row.elementTags.join('、') } }
+      { title: t('elements.tag'), render: function (row) { return row.elementTags.join(t('common.listSep')) } }
     ], products, t('common.none'))
   }
 
@@ -1349,12 +1488,12 @@
       h('h3', null, t('tab.list')),
       table([
         { title: t('sources.name'), render: function (row) { return h('span', { class: 'cell-strong' }, row.name) } },
-        { title: t('modal.stage'), render: function (row) { return badge(row.stage, stageTone(row.stage)) } },
+        { title: t('modal.stage'), render: function (row) { return badge(stageLabel(row.stage), stageTone(row.stage)) } },
         { title: t('modal.score'), key: 'hotScore' },
         { title: t('modal.growth'), render: function (row) { return Math.round(row.growthRate * 100) + '%' } },
-        { title: t('modal.platforms'), render: function (row) { return row.platforms.map(platformLabel).join('、') } },
+        { title: t('modal.platforms'), render: function (row) { return row.platforms.map(platformLabel).join(t('common.listSep')) } },
         { title: t('board.contents'), key: 'contentCount' },
-        { title: t('modal.keywords'), render: function (row) { return row.keywords.join('、') } },
+        { title: t('modal.keywords'), render: function (row) { return row.keywords.join(t('common.listSep')) } },
         { title: t('common.actions'), render: function (row) { return h('button', { class: 'btn small', onclick: function () { openHotspot(row.name) } }, t('report.open')) } }
       ], hotspots, t('board.emptyHotspot')))
   }
@@ -1364,9 +1503,9 @@
       var body = h('div', null,
         h('div', { class: 'stat-grid' },
           statCard(t('modal.score'), hotspot.hotScore),
-          statCard(t('modal.stage'), hotspot.stage),
+          statCard(t('modal.stage'), stageLabel(hotspot.stage)),
           statCard(t('modal.growth'), Math.round(hotspot.growthRate * 100) + '%'),
-          statCard(t('modal.platforms'), hotspot.platforms.map(platformLabel).join('、'))),
+          statCard(t('modal.platforms'), hotspot.platforms.map(platformLabel).join(t('common.listSep')))),
         h('div', { class: 'panel' },
           h('h3', null, t('modal.keywords')),
           h('div', null, hotspot.keywords.map(function (keyword) { return h('span', { class: 'pill', style: 'margin:0 6px 6px 0;display:inline-block' }, keyword) }))),
@@ -1388,7 +1527,7 @@
     return h('div', { class: 'panel' },
       h('h3', null, t('tab.elements')),
       barList(elements.slice(0, 20), function (row) { return row.tag }, function (row) { return row.count }),
-      h('div', { style: 'height:14px' }),
+      h('div', { class: 'mt-14' }),
       table([
         { title: t('elements.tag'), render: function (row) { return h('span', { class: 'cell-strong' }, row.tag) } },
         { title: t('elements.count'), key: 'count' },
@@ -1401,7 +1540,7 @@
     return h('div', { class: 'panel' },
       h('h3', null, t('tab.colors')),
       colorGrid(colors),
-      h('div', { style: 'height:14px' }),
+      h('div', { class: 'mt-14' }),
       table([
         { title: t('colors.hex'), render: function (row) { return h('span', { class: 'cell-strong' }, row.hex) } },
         { title: t('elements.count'), key: 'count' },
@@ -1432,7 +1571,7 @@
     var pad = 52
     var maxX = Math.max.apply(null, points.map(function (point) { return point.interaction }).concat([1]))
     var maxY = Math.max.apply(null, points.map(function (point) { return point.commercial }).concat([1]))
-    var svg = svgEl('svg', { class: 'quad-svg', viewBox: '0 0 ' + width + ' ' + height, role: 'img' })
+    var svg = svgEl('svg', { class: 'quad-svg', viewBox: '0 0 ' + width + ' ' + height, role: 'img', 'aria-label': t('tab.quadrant') })
     svg.appendChild(svgEl('line', { x1: pad, y1: height - pad, x2: width - pad, y2: height - pad, stroke: '#2a3f3a', 'stroke-width': 1 }))
     svg.appendChild(svgEl('line', { x1: pad, y1: height - pad, x2: pad, y2: pad, stroke: '#2a3f3a', 'stroke-width': 1 }))
     svg.appendChild(svgEl('line', { x1: width / 2, y1: pad, x2: width / 2, y2: height - pad, stroke: '#1a2724', 'stroke-dasharray': '4 5' }))
@@ -1443,7 +1582,7 @@
       var x = pad + (point.interaction / maxX) * (width - pad * 2)
       var y = height - pad - (point.commercial / maxY) * (height - pad * 2)
       var circle = svgEl('circle', { cx: x, cy: y, r: 5, class: 'quad-point' })
-      circle.appendChild(svgEl('title', {}, point.concept + ' · 内容 ' + point.interaction + ' / 商业 ' + point.commercial))
+      circle.appendChild(svgEl('title', {}, t('quadrant.pointLabel', { concept: point.concept, interaction: point.interaction, commercial: point.commercial })))
       svg.appendChild(circle)
       svg.appendChild(svgEl('text', { x: x + 7, y: y + 3, class: 'quad-text' }, point.concept.slice(0, 10)))
     })
@@ -1471,7 +1610,7 @@
     var lastRuns = latestRunBySource()
     return h('div', { class: 'panel' },
       h('div', { class: 'toolbar' },
-        h('h3', { style: 'margin:0' }, t('sources.title')),
+        h('h3', null, t('sources.title')),
         h('span', { class: 'spacer' }),
         h('button', { class: 'btn primary', onclick: function () { openSourceForm(null) } }, t('sources.add'))),
       table([
@@ -1590,28 +1729,28 @@
       var platforms = platformOptions(draft.kind)
       var pageObjects = S.state.meta.pageObjects || []
       append(container, [
-        h('div', { class: 'field' }, h('label', null, t('sources.name')), h('input', { id: 'src-name', value: draft.name, placeholder: t('sources.name') })),
-        h('div', { class: 'field' }, h('label', null, t('sources.kind')), h('select', { id: 'src-kind', onchange: function (event) {
+        labeledField(t('sources.name'), 'src-name', h('input', { id: 'src-name', value: draft.name, placeholder: t('sources.name') })),
+        labeledField(t('sources.kind'), 'src-kind', h('select', { id: 'src-kind', onchange: function (event) {
           draft.kind = event.target.value
           draft.purpose = defaultPurpose(draft.kind, S.scope)
           draft.platform = defaultPlatform(draft.kind)
           draft.pageObject = defaultPageObject(draft.kind)
           build()
         } }, options((S.state.kinds || []).map(function (item) { return item.key }), draft.kind, kindLabel))),
-        h('div', { class: 'field' }, h('label', null, t('sources.purpose')), h('select', { id: 'src-purpose' },
+        labeledField(t('sources.purpose'), 'src-purpose', h('select', { id: 'src-purpose' },
           options(purposeList, draft.purpose, function (item) { return item.label }, function (item) { return item.key }))),
-        h('div', { class: 'field' }, h('label', null, t('sources.platform')), h('select', { id: 'src-platform' },
+        labeledField(t('sources.platform'), 'src-platform', h('select', { id: 'src-platform' },
           options(platforms, draft.platform, function (item) { return item.label }, function (item) { return item.key }))),
-        h('div', { class: 'field' }, h('label', null, t('sources.keyword')), h('input', { id: 'src-keyword', value: draft.keyword, placeholder: '护肤' })),
-        h('div', { class: 'field' }, h('label', null, t('sources.urlTemplate')), h('input', { id: 'src-urlTemplate', value: draft.urlTemplate, placeholder: 'https://example.com/search?q={keyword}' })),
-        h('div', { class: 'field' }, h('label', null, t('sources.siteUrl')), h('input', { id: 'src-siteUrl', value: draft.siteUrl, placeholder: 'https://example.com/list' })),
-        h('div', { class: 'field' }, h('label', null, t('sources.pageObject')), h('select', { id: 'src-pageObject' },
+        labeledField(t('sources.keyword'), 'src-keyword', h('input', { id: 'src-keyword', value: draft.keyword, placeholder: t('sources.keywordPlaceholder') })),
+        labeledField(t('sources.urlTemplate'), 'src-urlTemplate', h('input', { id: 'src-urlTemplate', value: draft.urlTemplate, placeholder: 'https://example.com/search?q={keyword}' })),
+        labeledField(t('sources.siteUrl'), 'src-siteUrl', h('input', { id: 'src-siteUrl', value: draft.siteUrl, placeholder: 'https://example.com/list' })),
+        labeledField(t('sources.pageObject'), 'src-pageObject', h('select', { id: 'src-pageObject' },
           options(pageObjects, draft.pageObject, pageObjectLabel))),
-        h('div', { class: 'field' }, h('label', null, t('sources.status')), h('select', { id: 'src-status' },
+        labeledField(t('sources.status'), 'src-status', h('select', { id: 'src-status' },
           options(['active', 'paused'], draft.status, function (key) { return key === 'active' ? t('common.enabled') : t('common.paused') }))),
-        h('div', { class: 'field' }, h('label', null, t('sources.loginRequired')),
+        labeledField(t('sources.loginRequired'), 'src-loginRequired',
           h('div', { class: 'check' }, h('input', { id: 'src-loginRequired', type: 'checkbox', checked: draft.loginRequired }))),
-        h('div', { class: 'field full' }, h('label', null, t('sources.note')), h('textarea', { id: 'src-note' }, draft.note)),
+        labeledField(t('sources.note'), 'src-note', h('textarea', { id: 'src-note' }, draft.note), { full: true }),
         h('div', { class: 'field full' }, h('div', { class: 'hint' }, t('sources.empty')))
       ])
     }
@@ -1652,13 +1791,13 @@
     ;(S.state.sources || []).forEach(function (source) { (sourceNames as any)[source.id] = source.name })
     return h('div', { class: 'panel' },
       h('div', { class: 'toolbar' },
-        h('h3', { style: 'margin:0' }, t('subscriptions.title')),
+        h('h3', null, t('subscriptions.title')),
         h('span', { class: 'spacer' }),
         h('button', { class: 'btn primary', onclick: function () { openSubscriptionForm(null) } }, t('subscriptions.add'))),
       table([
         { title: t('subscriptions.name'), render: function (row) { return h('div', null, h('div', { class: 'cell-strong' }, row.name), statusBadge(row.status)) } },
         { title: t('subscriptions.purpose'), render: function (row) { return purposeLabel(row.purpose) } },
-        { title: t('subscriptions.sources'), render: function (row) { return row.sourceIds.map(function (id) { return (sourceNames as any)[id] || ('#' + id) }).join('、') } },
+        { title: t('subscriptions.sources'), render: function (row) { return row.sourceIds.map(function (id) { return (sourceNames as any)[id] || ('#' + id) }).join(t('common.listSep')) } },
         { title: t('subscriptions.frequency'), render: function (row) { var list = S.state.meta.frequencies || []; var found = list.filter(function (item) { return item.key === row.frequency })[0]; return found ? found.label : row.frequency } },
         { title: t('subscriptions.lastRun'), render: function (row) { return formatTime(row.lastRunAt) } },
         { title: t('subscriptions.nextRun'), render: function (row) { return nextRunLabel(row) } },
@@ -1722,26 +1861,28 @@
       ? existing.sourceIds.slice()
       : sources.filter(function (source) { return source.purpose === initialPurpose || source.kind === 'customSite' }).map(function (source) { return source.id })
     var body = h('div', { class: 'form-grid' },
-      h('div', { class: 'field' }, h('label', null, t('subscriptions.name')),
+      labeledField(t('subscriptions.name'), 'sub-name',
         h('input', { id: 'sub-name', value: existing ? existing.name : '', placeholder: t('subscriptions.name') })),
-      h('div', { class: 'field' }, h('label', null, t('subscriptions.purpose')),
+      labeledField(t('subscriptions.purpose'), 'sub-purpose',
         h('select', { id: 'sub-purpose' }, options(purposeList, existing ? existing.purpose : purposeList[0] && purposeList[0].key, function (item) { return item.label }, function (item) { return item.key }))),
-      h('div', { class: 'field' }, h('label', null, t('subscriptions.frequency')),
+      labeledField(t('subscriptions.frequency'), 'sub-frequency',
         h('select', { id: 'sub-frequency' }, options((S.state.meta.frequencies || []).map(function (item) { return item.key }), existing ? existing.frequency : 'manual', function (key) {
           var found = (S.state.meta.frequencies || []).filter(function (item) { return item.key === key })[0]
           return found ? found.label : key
         }))),
-      h('div', { class: 'field' }, h('label', null, t('sources.status')),
+      labeledField(t('sources.status'), 'sub-status',
         h('select', { id: 'sub-status' }, options(['active', 'paused'], existing ? existing.status : 'active', function (key) { return key === 'active' ? t('common.enabled') : t('common.paused') }))),
-      h('div', { class: 'field full' }, h('label', null, t('subscriptions.sources')),
-        sources.length ? h('div', { class: 'check-list' }, sources.map(function (source) {
+      labeledField(t('subscriptions.sources'), 'sub-sources',
+        sources.length ? h('div', { class: 'check-list', id: 'sub-sources', role: 'group', 'aria-label': t('subscriptions.sources') }, sources.map(function (source) {
           var checked = selected.indexOf(source.id) >= 0
-          return h('label', null,
-            h('input', { type: 'checkbox', value: String(source.id), checked: checked, onchange: function (event) {
+          var boxId = 'sub-src-' + source.id
+          return h('label', { class: 'check-row', for: boxId },
+            h('input', { id: boxId, type: 'checkbox', value: String(source.id), checked: checked, onchange: function (event) {
               if (event.target.checked) { if (selected.indexOf(source.id) < 0) selected.push(source.id) } else { selected = selected.filter(function (id) { return id !== source.id }) }
             } }),
-            source.name + ' · ' + kindLabel(source.kind) + ' · ' + purposeLabel(source.purpose))
-        })) : h('div', { class: 'notice warn' }, t('sources.empty'))))
+            h('span', null, source.name + ' · ' + kindLabel(source.kind) + ' · ' + purposeLabel(source.purpose)))
+        })) : noticeBox(t('sources.empty'), { kind: 'warn' }),
+        { full: true }))
     var actions = [
       { label: t('common.cancel') },
       { label: t('common.save'), kind: 'primary', onClick: function (close) {
@@ -1790,12 +1931,14 @@
         id: 'items-search',
         value: S.itemQuery,
         placeholder: t('items.searchPlaceholder'),
-        style: 'min-width:260px;flex:1;border:1px solid var(--in-border);background:var(--in-field);border-radius:10px;padding:7px 10px',
+        'aria-label': t('items.searchPlaceholder'),
+        class: 'input-field grow-input',
         onkeydown: function (event) { if (event.key === 'Enter') applyItemFilters() }
       }),
       h('select', {
         id: 'items-source',
-        style: 'border:1px solid var(--in-border);background:var(--in-field);border-radius:10px;padding:7px 10px',
+        'aria-label': t('items.source'),
+        class: 'input-field',
         onchange: function (event) { S.itemSource = event.target.value; loadItems(false) }
       }, h('option', { value: '' }, t('common.all')), sources.map(function (source) {
         return h('option', { value: String(source.id), selected: String(S.itemSource) === String(source.id) }, source.name)
@@ -1812,7 +1955,7 @@
           { title: t('items.platform'), render: function (row) { return platformLabel(row.platform) } },
           { title: t('items.author'), key: 'author' },
           { title: t('items.metrics'), render: function (row) { return row.likes + ' / ' + row.comments + ' / ' + row.shares + ' / ' + row.views } },
-          { title: t('modal.keywords'), render: function (row) { return row.keywords.join('、') } },
+          { title: t('modal.keywords'), render: function (row) { return row.keywords.join(t('common.listSep')) } },
           { title: t('items.time'), render: function (row) { return h('div', null, h('div', null, formatTime(row.publishedAt)), h('div', { class: 'muted' }, formatTime(row.collectedAt))) } },
           { title: t('items.source'), key: 'sourceName' }
         ]
@@ -1821,8 +1964,8 @@
           { title: t('items.author'), key: 'shop' },
           { title: t('commercial.price'), render: function (row) { return row.price === null ? t('common.none') : row.price } },
           { title: t('commercial.sales') + ' / ' + t('commercial.reviews'), render: function (row) { return (row.sales === null ? t('common.none') : row.sales) + ' / ' + (row.reviews === null ? t('common.none') : row.reviews) } },
-          { title: t('elements.tag'), render: function (row) { return row.elementTags.join('、') } },
-          { title: t('colors.hex'), render: function (row) { return row.colors.join('、') } },
+          { title: t('elements.tag'), render: function (row) { return row.elementTags.join(t('common.listSep')) } },
+          { title: t('colors.hex'), render: function (row) { return row.colors.join(t('common.listSep')) } },
           { title: t('items.time'), render: function (row) { return h('div', null, h('div', null, formatTime(row.listedAt)), h('div', { class: 'muted' }, formatTime(row.collectedAt))) } },
           { title: t('items.source'), key: 'sourceName' }
         ]
@@ -1847,16 +1990,18 @@
       return S.scope === 'hotspot' ? item.key === 'hotspot' : item.key !== 'hotspot'
     })
     var body = h('div', { class: 'form-grid' },
-      h('div', { class: 'field full' }, h('label', null, t('import.content')),
-        h('textarea', { id: 'imp-content', placeholder: t('import.placeholder'), style: 'min-height:220px' })),
-      h('div', { class: 'field' }, h('label', null, t('import.format')),
+      labeledField(t('import.content'), 'imp-content',
+        h('textarea', { id: 'imp-content', placeholder: t('import.placeholder'), style: 'min-height:220px' }),
+        { full: true }),
+      labeledField(t('import.format'), 'imp-format',
         h('select', { id: 'imp-format' }, options(['auto', 'csv', 'json'], 'auto'))),
-      h('div', { class: 'field' }, h('label', null, t('import.source')),
+      labeledField(t('import.source'), 'imp-source',
         h('select', { id: 'imp-source' }, h('option', { value: '0' }, t('items.import')), sources.map(function (source) {
           return h('option', { value: String(source.id) }, source.name + ' · ' + purposeLabel(source.purpose))
         }))),
-      h('div', { class: 'field full' }, h('label', null, t('sources.purpose')),
-        h('select', { id: 'imp-purpose' }, options(purposeList, purposeList[0] && purposeList[0].key, function (item) { return item.label }, function (item) { return item.key }))))
+      labeledField(t('sources.purpose'), 'imp-purpose',
+        h('select', { id: 'imp-purpose' }, options(purposeList, purposeList[0] && purposeList[0].key, function (item) { return item.label }, function (item) { return item.key })),
+        { full: true }))
     var actions = [
       { label: t('common.cancel') },
       { label: t('items.import'), kind: 'primary', onClick: function (close) {
@@ -1885,13 +2030,14 @@
       return S.scope === 'hotspot' ? item.key === 'hotspot' : item.key !== 'hotspot'
     })
     var body = h('div', { class: 'form-grid' },
-      h('div', { class: 'field full' }, h('label', null, t('items.url')),
-        h('input', { id: 'imp-url', placeholder: t('import.urlPlaceholder') })),
-      h('div', { class: 'field' }, h('label', null, t('import.source')),
+      labeledField(t('items.url'), 'imp-url',
+        h('input', { id: 'imp-url', placeholder: t('import.urlPlaceholder') }),
+        { full: true }),
+      labeledField(t('import.source'), 'imp-url-source',
         h('select', { id: 'imp-url-source' }, h('option', { value: '0' }, t('items.import')), sources.map(function (source) {
           return h('option', { value: String(source.id) }, source.name + ' · ' + purposeLabel(source.purpose))
         }))),
-      h('div', { class: 'field' }, h('label', null, t('sources.purpose')),
+      labeledField(t('sources.purpose'), 'imp-url-purpose',
         h('select', { id: 'imp-url-purpose' }, options(purposeList, purposeList[0] && purposeList[0].key, function (item) { return item.label }, function (item) { return item.key }))),
       h('div', { class: 'field full' }, h('div', { class: 'hint' }, t('import.urlHint'))))
     var actions = [
@@ -1935,15 +2081,15 @@
     var dayOptions = S.scope === 'hotspot' ? [1, 7, 30] : [7, 30, 90]
     return h('div', { class: 'panel' },
       h('div', { class: 'toolbar' },
-        h('h3', { style: 'margin:0' }, t('tab.report')),
+        h('h3', null, t('tab.report')),
         h('span', { class: 'spacer' }),
-        h('select', { id: 'report-days', style: 'border:1px solid var(--in-border);background:var(--in-field);border-radius:10px;padding:7px 10px' },
-          dayOptions.map(function (days) { return h('option', { value: String(days), selected: days === S.days[S.scope] }, t('report.days') + ' · ' + days + (S.locale === 'en' ? 'd' : '天')) })),
+        h('select', { id: 'report-days', class: 'input-field', 'aria-label': t('report.period') },
+          dayOptions.map(function (days) { return h('option', { value: String(days), selected: days === S.days[S.scope] }, t('report.days') + ' · ' + days + t('common.dayUnit')) })),
         h('button', { class: 'btn primary', disabled: S.busy, onclick: generateReport }, t('report.generate'))),
       h('div', { class: 'notice' }, t('report.empty')),
       table([
         { title: t('report.title'), render: function (row) { return h('span', { class: 'cell-strong' }, row.title) } },
-        { title: t('report.period'), render: function (row) { return row.periodDays + (S.locale === 'en' ? 'd' : '天') } },
+        { title: t('report.period'), render: function (row) { return row.periodDays + t('common.dayUnit') } },
         { title: t('report.model'), render: function (row) { return row.model === 'rules' ? badge(t('common.rules'), 'orange') : badge(t('common.host'), 'green') } },
         { title: t('report.createdAt'), render: function (row) { return formatTime(row.createdAt) } },
         { title: t('common.actions'), render: function (row) { return h('button', { class: 'btn small', onclick: function () { openReport(row.id) } }, t('report.open')) } }
@@ -2026,9 +2172,8 @@
       h('div', { class: 'panel' },
         h('h3', null, t('prospect.mineTitle')),
         h('div', { class: 'form-grid' },
-          h('div', { class: 'field' },
-            h('label', null, t('prospect.dataset')),
-            h('select', { onchange: function (event) {
+          labeledField(t('prospect.dataset'), 'p-dataset',
+            h('select', { id: 'p-dataset', onchange: function (event) {
               S.prospect.dataset = event.target.value
               S.prospect.filters = {}
               S.prospect.results = null
@@ -2036,20 +2181,20 @@
             } }, datasets.map(function (item) {
               return h('option', { value: item.dataset, selected: item.dataset === S.prospect.dataset }, item.label + ' (' + item.dataset + ')')
             }))),
-          h('div', { class: 'field' },
-            h('label', null, t('prospect.limit')),
-            h('input', { type: 'number', min: 1, max: 2000, value: String(S.prospect.limit), onchange: function (event) {
+          labeledField(t('prospect.limit'), 'p-limit',
+            h('input', { id: 'p-limit', type: 'number', min: 1, max: 2000, value: String(S.prospect.limit), onchange: function (event) {
               S.prospect.limit = Math.max(1, Math.min(2000, Number(event.target.value) || 100))
             } })),
-          h('div', { class: 'field full' },
-            h('label', null, t('prospect.scene')),
-            h('input', { type: 'text', value: S.prospect.scene, placeholder: t('prospect.scenePlaceholder'), onchange: function (event) { S.prospect.scene = event.target.value.trim() } }))),
+          labeledField(t('prospect.scene'), 'p-scene',
+            h('input', { id: 'p-scene', type: 'text', value: S.prospect.scene, placeholder: t('prospect.scenePlaceholder'), onchange: function (event) { S.prospect.scene = event.target.value.trim() } }),
+            { full: true })),
         (dataset.filter_fields || []).length ? h('div', null,
           h('h4', { class: 'section-title' }, t('prospect.filters')),
           h('div', { class: 'form-grid' }, dataset.filter_fields.map(function (field) {
-            return h('div', { class: 'field' },
-              h('label', null, field.label || field.key),
+            var inputId = 'p-filter-' + String(field.key).replace(/[^a-zA-Z0-9_-]/g, '_')
+            return labeledField(field.label || field.key, inputId,
               h('input', {
+                id: inputId,
                 type: field.value_type === 'number' ? 'number' : 'text',
                 value: S.prospect.filters[field.key] === undefined ? '' : String(S.prospect.filters[field.key]),
                 onchange: function (event) {
@@ -2059,14 +2204,18 @@
                 }
               }))
           }))) : null,
-        h('div', { class: 'toolbar', style: 'margin-top:12px' },
+        h('div', { class: 'toolbar mt-12' },
           h('button', { class: 'btn primary', disabled: S.prospect.mining, onclick: function () { void mineProspects() } }, S.prospect.mining ? t('prospect.mining') : t('prospect.mine')),
           h('button', { class: 'btn ghost', onclick: function () {
             S.prospect.filters = {}
             S.prospect.results = null
             render()
           } }, t('prospect.clearFilters')))),
-      S.prospect.error ? h('div', { class: 'notice error' }, S.prospect.error) : null,
+      S.prospect.error ? noticeBox(S.prospect.error, {
+        kind: 'error',
+        onRetry: function () { void mineProspects() },
+        onClose: function () { S.prospect.error = ''; render() }
+      }) : null,
       S.prospect.results ? prospectMineResults() : null)
   }
 
@@ -2075,9 +2224,14 @@
     var rows = result.rows || []
     return h('div', { class: 'panel' },
       h('div', { class: 'toolbar' },
-        h('h3', { style: 'margin:0' }, t('prospect.results', { total: result.total || rows.length })),
+        h('h3', null, t('prospect.results', { total: result.total || rows.length })),
         h('div', { class: 'spacer' }),
-        rows.length ? h('button', { class: 'btn primary', disabled: S.prospect.saving, onclick: function () { void saveProspectRows(rows) } }, t('prospect.saveAll')) : null),
+        rows.length ? h('button', {
+          class: 'btn primary',
+          disabled: S.prospect.saving,
+          'aria-busy': S.prospect.saving ? 'true' : undefined,
+          onclick: function () { void saveProspectRows(rows) }
+        }, S.prospect.saving ? t('common.working') : t('prospect.saveAll')) : null),
       h('p', { class: 'muted' }, t('prospect.servedBy', { by: result.served_by || 'local' })),
       rows.length ? table([
         {
@@ -2085,14 +2239,14 @@
           class: 'cell-wrap',
           render: function (row) {
             return h('div', null,
-              h('div', { class: 'cell-strong' }, row.name),
-              h('div', { class: 'muted' }, row.company || row.industry || '—'))
+              h('div', { class: 'cell-strong' }, row.name || t('common.none')),
+              h('div', { class: 'muted' }, row.company || row.industry || t('common.none')))
           }
         },
-        { title: t('prospect.platform'), render: function (row) { return row.platform || '—' } },
-        { title: t('prospect.region'), render: function (row) { return [row.country, row.city].filter(Boolean).join(' · ') || '—' } },
-        { title: t('prospect.email'), render: function (row) { return row.email || '—' } },
-        { title: t('prospect.phone'), render: function (row) { return row.phone || '—' } },
+        { title: t('prospect.platform'), render: function (row) { return row.platform || t('common.none') } },
+        { title: t('prospect.region'), render: function (row) { return [row.country, row.city].filter(Boolean).join(' · ') || t('common.none') } },
+        { title: t('prospect.email'), render: function (row) { return row.email || t('common.none') } },
+        { title: t('prospect.phone'), render: function (row) { return row.phone || t('common.none') } },
         {
           title: t('common.actions'),
           render: function (row) {
@@ -2141,13 +2295,20 @@
     }
   }
 
+  /** 枚举值文案：动态后缀缺失或值为空时退回原始值 / 可读占位，避免渲染出裸键。 */
+  function enumLabel (prefix, value, fallback?) {
+    var key = prefix + value
+    var label = value ? t(key) : ''
+    return label && label !== key ? label : (fallback || value || t('common.none'))
+  }
+
   function prospectLevelBadge (level) {
-    return badge(t('prospect.level.' + level), level === 'HOT' ? 'green' : level === 'WARM' ? 'orange' : 'gray')
+    return badge(enumLabel('prospect.level.', level), level === 'HOT' ? 'green' : level === 'WARM' ? 'orange' : 'gray')
   }
 
   function prospectStatusBadge (status) {
-    var tone = status === 'QUALIFIED' ? 'green' : status === 'REPLIED' ? 'sky' : status === 'CONTACTED' ? 'orange' : status === 'IGNORED' ? 'gray' : 'gray'
-    return badge(t('prospect.status.' + status), tone)
+    var tone = status === 'QUALIFIED' ? 'green' : status === 'REPLIED' ? 'sky' : status === 'CONTACTED' ? 'orange' : 'gray'
+    return badge(enumLabel('prospect.status.', status), tone)
   }
 
   function prospectPoolTab () {
@@ -2163,7 +2324,7 @@
         statCard(t('prospect.qualifiedCount'), stats.qualified || 0)),
       h('div', { class: 'panel' },
         h('div', { class: 'toolbar' },
-          h('h3', { style: 'margin:0' }, t('prospect.tabPool')),
+          h('h3', null, t('prospect.tabPool')),
           h('div', { class: 'spacer' }),
           h('button', { class: 'btn', onclick: function () { void loadState(true) } }, t('common.refresh')),
           prospects.length ? h('button', { class: 'btn', onclick: function () { exportProspects(prospects) } }, t('prospect.export')) : null),
@@ -2177,7 +2338,7 @@
                 h('div', { class: 'muted' }, row.company || row.datasetLabel || row.dataset))
             }
           },
-          { title: t('prospect.contact'), render: function (row) { return row.email || row.phone || '—' } },
+          { title: t('prospect.contact'), render: function (row) { return row.email || row.phone || t('common.none') } },
           { title: t('prospect.score'), render: function (row) { return h('div', null, h('strong', null, String(row.score || 0) + ' '), prospectLevelBadge(row.level)) } },
           { title: t('prospect.status'), render: function (row) { return prospectStatusBadge(row.status) } },
           {
@@ -2219,19 +2380,18 @@
       row.notes ? h('div', { class: 'notice' }, h('strong', null, t('prospect.notes')), h('div', null, row.notes)) : null,
       row.scoreReason ? h('div', { class: 'notice' }, h('strong', null, t('prospect.scoreReason')), h('div', null, row.scoreReason), row.opening ? h('div', { style: 'margin-top:6px' }, h('strong', null, t('prospect.opening')), ' ', row.opening) : null, row.risk ? h('div', { class: 'muted', style: 'margin-top:6px' }, h('strong', null, t('prospect.risk')), ' ', row.risk) : null) : null,
       h('div', { class: 'form-grid' },
-        h('div', { class: 'field' },
-          h('label', null, t('prospect.status')),
+        labeledField(t('prospect.status'), 'p-status',
           h('select', { id: 'p-status' }, statuses.map(function (item) {
-            return h('option', { value: item.value, selected: item.value === row.status }, item.label)
+            return h('option', { value: item.value, selected: item.value === row.status }, enumLabel('prospect.status.', item.value, item.label))
           }))),
-        h('div', { class: 'field full' },
-          h('label', null, t('prospect.outreachChannel')),
+        labeledField(t('prospect.outreachChannel'), 'p-channel',
           h('select', { id: 'p-channel' }, channels.map(function (item) {
             return h('option', { value: item.value }, item.label)
-          }))),
-        h('div', { class: 'field full' },
-          h('label', null, t('prospect.outreachGoal')),
-          h('input', { id: 'p-goal', type: 'text', placeholder: t('prospect.outreachGoalPlaceholder') }))),
+          })),
+          { full: true }),
+        labeledField(t('prospect.outreachGoal'), 'p-goal',
+          h('input', { id: 'p-goal', type: 'text', placeholder: t('prospect.outreachGoalPlaceholder') }),
+          { full: true })),
       row.outreachText ? h('div', { class: 'notice' }, h('strong', null, t('prospect.outreachText')), h('div', null, row.outreachText)) : null)
     showModal(row.name, body, [
       { label: t('prospect.scoreNow'), onClick: function (close) { close(); void scoreProspect(row.id) } },
@@ -2252,8 +2412,9 @@
     ], true)
   }
 
+  /** 只读信息行：没有可编辑控件，用定义列表式排版而不是 label。 */
   function kvField (label, value) {
-    return h('div', { class: 'field' }, h('label', null, label), h('div', { class: 'muted' }, value || '—'))
+    return h('div', { class: 'kv-row' }, h('div', { class: 'kv-key' }, label), h('div', { class: 'kv-cell' }, value || t('common.none')))
   }
 
   async function scoreProspect (id) {
@@ -2405,6 +2566,10 @@
     if (data.type === 'awbotdsh:theme' && (data.appearance === 'light' || data.appearance === 'dark')) {
       S.hostTheme = data.appearance
       applyTheme()
+      return
+    }
+    if (data.type === 'awbotdsh-intelligent-work:open-office-result') {
+      toast(t(data.ok === true ? 'daily.nativeOpened' : 'daily.nativeFailed'), data.ok === true ? 'ok' : 'error')
     }
   })
 

@@ -1,5 +1,6 @@
 import { credentialRef, resolveCredentialRef } from '@deepseek-ai/dsh-credentials'
 import type { Context } from '@deepseek-ai/cordis'
+import { OutboundHttpError, fetchJson } from '../net.ts'
 
 /** AppSecret 只存宿主凭据服务；AppID 与作者等非敏感配置走插件设置。 */
 export const WECHAT_MP_SECRET_REF = 'WECHAT_MP_APPSECRET'
@@ -70,7 +71,7 @@ export function normalizeWechatArticle (raw: unknown): WechatArticleDraft {
 
 interface WechatClientOptions {
   baseUrl?: string
-  fetchImpl?: typeof fetch
+  fetchImpl?: typeof fetch | undefined
   timeoutMs?: number
 }
 
@@ -84,40 +85,62 @@ interface WechatEnvelope {
 }
 
 export class WechatMpClient {
-  private readonly fetchImpl: typeof fetch
+  /** 注入的 fetch；不传时交给统一出站出口在调用时取全局 fetch。 */
+  private readonly fetchImpl: typeof fetch | undefined
   private readonly baseUrl: string
   private readonly timeoutMs: number
 
   constructor (options: WechatClientOptions = {}) {
-    this.fetchImpl = options.fetchImpl ?? fetch
+    this.fetchImpl = options.fetchImpl
     this.baseUrl = (options.baseUrl ?? WECHAT_MP_BASE).replace(/\/+$/, '')
     this.timeoutMs = options.timeoutMs ?? 30_000
   }
 
   private async request<T extends WechatEnvelope> (path: string, body: unknown, action: string): Promise<T> {
-    let response: Response
+    let raw: unknown
     try {
-      response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+      raw = await fetchJson(`${this.baseUrl}${path}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(this.timeoutMs),
+        timeoutMs: this.timeoutMs,
+        fetchImpl: this.fetchImpl,
       })
     } catch (error) {
-      throw new WechatMpError('WECHAT_UNREACHABLE', `微信公众平台不可达：${error instanceof Error ? error.message : String(error)}`, '检查网络后重试。')
+      throw this.mapOutbound(error, action)
     }
-    let payload: T
-    try {
-      payload = await response.json() as T
-    } catch {
-      throw new WechatMpError('WECHAT_INVALID_RESPONSE', `微信公众平台返回非 JSON（HTTP ${response.status}）`, '稍后重试；若持续失败请检查公众号接口权限与 IP 白名单。')
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new WechatMpError('WECHAT_INVALID_RESPONSE', '微信公众平台返回数据异常', '稍后重试；若持续失败请检查公众号接口权限与 IP 白名单。')
     }
-    if (!response.ok || (typeof payload.errcode === 'number' && payload.errcode !== 0)) {
-      const code = payload.errcode ?? response.status
-      const message = text(payload.errmsg) || `HTTP ${response.status}`
+    const payload = raw as T
+    if (typeof payload.errcode === 'number' && payload.errcode !== 0) {
+      const code = payload.errcode
+      const message = text(payload.errmsg) || `HTTP ${code}`
       throw new WechatMpError(`WECHAT_${code}`, `${action}失败：${message}`, wechatGuidance(code))
     }
     return payload
+  }
+
+  /** 统一出口的错误 → 原有 WECHAT_* 错误码：errcode 优先，其次 HTTP 状态，网络类按不可达处理。 */
+  private mapOutbound (error: unknown, action: string): WechatMpError {
+    if (error instanceof OutboundHttpError) {
+      if (error.kind === 'status') {
+        const status = error.detail.status ?? 0
+        const body = error.detail.payload
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          return new WechatMpError('WECHAT_INVALID_RESPONSE', `微信公众平台返回非 JSON（HTTP ${status}）`, '稍后重试；若持续失败请检查公众号接口权限与 IP 白名单。')
+        }
+        const envelope = body as WechatEnvelope
+        const code = typeof envelope.errcode === 'number' ? envelope.errcode : status
+        const message = text(envelope.errmsg) || `HTTP ${status}`
+        return new WechatMpError(`WECHAT_${code}`, `${action}失败：${message}`, wechatGuidance(code))
+      }
+      if (error.kind === 'payload') {
+        return new WechatMpError('WECHAT_INVALID_RESPONSE', `微信公众平台返回非 JSON（HTTP ${error.detail.status ?? 0}）`, '稍后重试；若持续失败请检查公众号接口权限与 IP 白名单。')
+      }
+      return new WechatMpError('WECHAT_UNREACHABLE', `微信公众平台不可达：${error.message}`, '检查网络后重试。')
+    }
+    return new WechatMpError('WECHAT_UNREACHABLE', `微信公众平台不可达：${error instanceof Error ? error.message : String(error)}`, '检查网络后重试。')
   }
 
   async accessToken (appId: string, secret: string): Promise<string> {

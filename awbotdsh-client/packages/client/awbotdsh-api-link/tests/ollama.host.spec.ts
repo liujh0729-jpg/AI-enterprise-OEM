@@ -10,7 +10,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { scanEnvironment } from '../src/platform/env-scanner.ts'
+import { scanEnvironment } from '../src/environment/scanner.ts'
 import {
   normalizeOllamaModels,
   ollamaProviderProfile,
@@ -19,8 +19,8 @@ import {
   scanOllama,
   writeOllamaManifest,
   OLLAMA_PROVIDER_ID,
-} from '../src/platform/ollama.ts'
-import type { CommandResult } from '../src/platform/env-probe.ts'
+} from '../src/models/ollama.ts'
+import type { CommandResult } from '../src/environment/probe.ts'
 
 let root = ''
 

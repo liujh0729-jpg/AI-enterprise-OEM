@@ -1,3 +1,4 @@
+import { modelFieldHint } from '../fields.js'
 import type { ToolExecutor } from '../fields.js'
 import type { ToolRun } from '../run.js'
 import { oneOf, text, uploads } from './shared.js'
@@ -87,7 +88,7 @@ export const imageWatermarkExecutor: ToolExecutor = {
       label: { zh: '限定区域（可选）', en: 'Region (optional)' },
       hint: { zh: '归一化 x,y,width,height（0–1）；填写后只处理该区域，例如 0.7,0.85,0.25,0.12。', en: 'Normalized x,y,width,height in 0–1; only this region is processed, e.g. 0.7,0.85,0.25,0.12.' },
     },
-    { key: 'model', type: 'model', modelKind: 'image', label: { zh: '图像模型', en: 'Image model' }, hint: { zh: '建议选择支持图生图的模型；留空自动选择。', en: 'Prefer an image-to-image model; leave empty to auto-select.' } },
+    { key: 'model', type: 'model', modelKind: 'image', label: { zh: '图像模型', en: 'Image model' }, hint: modelFieldHint({ zh: '建议选择支持图生图的模型', en: 'Prefer an image-to-image model' }) },
     {
       key: 'prompt',
       type: 'textarea',

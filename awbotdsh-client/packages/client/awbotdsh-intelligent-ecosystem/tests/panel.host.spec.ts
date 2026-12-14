@@ -43,7 +43,7 @@ afterEach(() => {
 describe('insight panel', () => {
   it('starts from tool cards and returns from a tool', async () => {
     vi.spyOn(window, 'setInterval').mockReturnValue(0 as never)
-    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-work/panel')]
+    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
       .find(candidate => existsSync(join(candidate, 'app.ts')))
     if (!panelDir) throw new Error('panel directory not found for the panel suite')
     const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
@@ -54,7 +54,7 @@ describe('insight panel', () => {
     runScript(app)
     await flush()
 
-    expect(document.body.textContent).toContain('智慧分析')
+    expect(document.body.textContent).toContain('智慧工作')
     expect(toolTitles()).toEqual(['热点分析', '趋势分析', '电商情报', 'AI-FDE 实施分析', '企业咨询诊断', '潜客数据挖掘', '资产研究分析', '组合与策略分析', '信贷组合分析', '信用建模与结构化融资', '链上资产（RWA）'])
     // 首页卡片按分区标题分组：内容洞察 / 企业智能 / 资产与金融；大数据卡已迁到应用基础设置的 P2P 设置。
     expect([...document.querySelectorAll<HTMLElement>('.card-group .group-title')].map(node => node.textContent)).toEqual(['内容洞察', '企业智能', '资产与金融'])
@@ -75,7 +75,7 @@ describe('insight panel', () => {
 
   it('opens Ecommerce Intel and renders the local feed', async () => {
     vi.spyOn(window, 'setInterval').mockReturnValue(0 as never)
-    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-work/panel')]
+    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
       .find(candidate => existsSync(join(candidate, 'app.ts')))
     if (!panelDir) throw new Error('panel directory not found for the panel suite')
     const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
@@ -133,7 +133,7 @@ describe('insight panel', () => {
 
   it('opens prospect mining and explains the shared-data requirement', async () => {
     vi.spyOn(window, 'setInterval').mockReturnValue(0 as never)
-    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-work/panel')]
+    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
       .find(candidate => existsSync(join(candidate, 'app.ts')))
     if (!panelDir) throw new Error('panel directory not found for the panel suite')
     const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
@@ -154,7 +154,7 @@ describe('insight panel', () => {
 
   it('renders the AI-FDE and consulting forms from the state catalog', async () => {
     vi.spyOn(window, 'setInterval').mockReturnValue(0 as never)
-    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-work/panel')]
+    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
       .find(candidate => existsSync(join(candidate, 'app.ts')))
     if (!panelDir) throw new Error('panel directory not found for the panel suite')
     const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
@@ -205,9 +205,9 @@ describe('insight panel', () => {
     expect(document.body.textContent).toContain('还没有咨询诊断')
   })
 
-  it('lands on the daily workbench with tender, bid, deck, table and mailbox cards', async () => {
+  it('lands on the daily workbench with AI bidding, AI PPT, AI Word, AI Excel, table, coding and mailbox cards', async () => {
     vi.spyOn(window, 'setInterval').mockReturnValue(0 as never)
-    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-work/panel')]
+    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
       .find(candidate => existsSync(join(candidate, 'app.ts')))
     if (!panelDir) throw new Error('panel directory not found for the panel suite')
     const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
@@ -222,7 +222,7 @@ describe('insight panel', () => {
     await flush()
 
     expect(document.body.textContent).toContain('日常工作')
-    expect(toolTitles()).toEqual(['查询招标信息', '做标书', '写 PPT', '多维表格', 'AI 邮箱'])
+    expect(toolTitles()).toEqual(['AI 招投标', 'AI PPT', 'AI Word', 'AI Excel', '多维表格', '编程', '原型', '思维导图与流程图', 'AI 邮箱'])
     // 工作台即本页根节点，不给「返回工具」按钮。
     expect([...document.querySelectorAll('button')].some(node => node.textContent === '← 返回工具')).toBe(false)
     // 日常工作自带加载节奏，顶部不提供刷新按钮。
@@ -234,27 +234,41 @@ describe('insight panel', () => {
     settingsButton.click()
     await flush()
     expect([...document.querySelectorAll<HTMLElement>('.settings-nav-item')].map(node => node.textContent))
-      .toEqual(['查询招标信息', '做标书', '写 PPT', '多维表格', 'AI 邮箱'])
+      .toEqual(['AI 招投标', 'AI PPT', '多维表格', '编程', 'AI 邮箱'])
     expect(document.body.textContent).toContain('招投标数据源（可多选）')
-    const bidNav = [...document.querySelectorAll<HTMLElement>('.settings-nav-item')].find(node => node.textContent === '做标书')
-    if (!bidNav) throw new Error('daily settings nav missing bid section')
+    const bidNav = [...document.querySelectorAll<HTMLElement>('.settings-nav-item')].find(node => node.textContent === 'AI 招投标')
+    if (!bidNav) throw new Error('daily settings nav missing AI bidding section')
     bidNav.click()
     await flush()
-    expect(document.body.textContent).toContain('该功能无需设置')
+    expect(document.body.textContent).toContain('招投标数据源（可多选）')
     const settingsBack = [...document.querySelectorAll('button')].find(node => node.textContent === '← 返回工具')
     if (!settingsBack) throw new Error('daily settings back button missing')
     settingsBack.click()
     await flush()
-    expect(toolTitles()).toEqual(['查询招标信息', '做标书', '写 PPT', '多维表格', 'AI 邮箱'])
+    expect(toolTitles()).toEqual(['AI 招投标', 'AI PPT', 'AI Word', 'AI Excel', '多维表格', '编程', '原型', '思维导图与流程图', 'AI 邮箱'])
 
-    openTool('做标书')
+    openTool('AI 招投标')
+    await flush()
+    const bidTab = [...document.querySelectorAll('button')].find(node => node.textContent === '做标书')
+    if (!bidTab) throw new Error('AI bidding bid tab missing')
+    bidTab.click()
     await flush()
     expect(document.body.textContent).toContain('新建标书项目')
 
     openToolBackToWorkbench()
-    openTool('写 PPT')
+    openTool('AI PPT')
     await flush()
     expect(document.body.textContent).toContain('素材')
+
+    openToolBackToWorkbench()
+    openTool('AI Word')
+    await flush()
+    expect(document.body.textContent).toContain('新建 Word 文档')
+
+    openToolBackToWorkbench()
+    openTool('AI Excel')
+    await flush()
+    expect(document.body.textContent).toContain('导入 .xlsx')
 
     openToolBackToWorkbench()
     openTool('AI 邮箱')
@@ -264,9 +278,68 @@ describe('insight panel', () => {
     window.history.pushState({}, '', '/intelligent-work')
   })
 
+  it('keeps AI PPT slides collapsed until expanded and shows localized states', async () => {
+    vi.spyOn(window, 'setInterval').mockReturnValue(0 as never)
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { callback(0); return 0 })
+    window.scrollTo = vi.fn()
+    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
+      .find(candidate => existsSync(join(candidate, 'app.ts')))
+    if (!panelDir) throw new Error('panel directory not found for the panel suite')
+    const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
+    const daily = await readFile(join(panelDir, 'daily-views.ts'), 'utf8')
+    const app = await readFile(join(panelDir, 'app.ts'), 'utf8')
+    const project = {
+      id: 1,
+      title: '季度汇报',
+      styleId: 'dark-tech',
+      audience: '管理层',
+      pageTarget: 2,
+      outlineConfirmed: true,
+      slides: [
+        { id: 's1', kind: 'cover', title: '季度汇报', intent: '开场', prompt: '', skills: [], knowledge: [], status: 'done', error: '', content: { kind: 'cover', title: '季度汇报', subtitle: '2026 Q4', bullets: [] } },
+        { id: 's2', kind: 'content', title: '核心结论', intent: '三件事', prompt: '', skills: [], knowledge: [], status: 'pending', error: '', content: null },
+      ],
+    }
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : ''
+      if (url.includes('daily/state')) return json({ sources: [], enabledSources: [], account: { connected: false } })
+      if (url.includes('daily/ppt/projects')) return json([{ id: 1, title: '季度汇报', styleName: '深色科技', doneCount: 1, slideCount: 2, outlineConfirmed: true, updatedAt: '2026-12-13T08:00:00.000Z' }])
+      if (url.includes('daily/ppt/styles')) return json([{ id: 'dark-tech', name: '深色科技', desc: '深色画布', colors: { primary: '#00C2FF', secondary: '#7A5CFF', background: '#0B0D12', text: '#E8ECF4', accent: '#00E5A0' }, fonts: { heading: 'Segoe UI', body: 'Segoe UI' } }])
+      if (url.includes('daily/ppt/project')) return json(project)
+      return json({})
+    }))
+    window.history.pushState({}, '', '/intelligent-work/daily')
+    runScript(locales)
+    runScript(daily)
+    runScript(app)
+    await flush()
+    openTool('AI PPT')
+    await flush()
+    const link = [...document.querySelectorAll<HTMLElement>('a.link')].find(node => node.textContent === '季度汇报')
+    if (!link) throw new Error('PPT project link missing')
+    link.click()
+    await flush()
+    expect(document.body.textContent).toContain('深色科技')
+    expect(document.body.textContent).toContain('已完成')
+    expect(document.body.textContent).toContain('待生成')
+    expect(document.body.textContent).not.toContain('编辑本页')
+    const expand = [...document.querySelectorAll('button')].find(node => node.textContent === '展开')
+    if (!expand) throw new Error('slide expand button missing')
+    expand.click()
+    await flush()
+    expect(document.body.textContent).toContain('编辑本页')
+    expect(document.body.textContent).toContain('2026 Q4')
+    const collapse = [...document.querySelectorAll('button')].find(node => node.textContent === '收起')
+    if (!collapse) throw new Error('slide collapse button missing')
+    collapse.click()
+    await flush()
+    expect(document.body.textContent).not.toContain('编辑本页')
+    window.history.pushState({}, '', '/intelligent-work')
+  })
+
   it('opens an asset tool, computes, and renders the deterministic result', async () => {
     vi.spyOn(window, 'setInterval').mockReturnValue(0 as never)
-    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-work/panel')]
+    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
       .find(candidate => existsSync(join(candidate, 'app.ts')))
     if (!panelDir) throw new Error('panel directory not found for the panel suite')
     const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
@@ -313,9 +386,119 @@ describe('insight panel', () => {
     expect(JSON.parse(window.localStorage.getItem('insight.asset.records') || '[]').length).toBe(1)
   })
 
+  it('offers a confirmed network download on the asset page and renders the result', async () => {
+    vi.spyOn(window, 'setInterval').mockReturnValue(0 as never)
+    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
+      .find(candidate => existsSync(join(candidate, 'app.ts')))
+    if (!panelDir) throw new Error('panel directory not found for the panel suite')
+    const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
+    const assetViews = await readFile(join(panelDir, 'asset-views.ts'), 'utf8')
+    const app = await readFile(join(panelDir, 'app.ts'), 'utf8')
+    const calls: Array<{ url: string; body: any }> = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : ''
+      if (url.includes('/api/intelligent-work/assets')) {
+        calls.push({ url, body: init && typeof init.body === 'string' ? JSON.parse(init.body) : null })
+        return json({ path: '/home/plugin/downloads/a.pdf', sha256: 'a'.repeat(64), bytes: 42, pieces: 3, endpoint: 'http://peer-a' })
+      }
+      return json({})
+    }))
+    runScript(locales)
+    runScript(assetViews)
+    runScript(app)
+    await flush()
+
+    openTool('资产研究分析')
+    await flush()
+
+    // 入口与说明：只写本机插件下载目录 + 逐片/整包校验 + 需要 P2P。
+    expect(document.body.textContent).toContain('从网络下载')
+    expect(document.body.textContent).toContain('只写本机插件下载目录')
+    expect(document.body.textContent).toContain('校验 SHA-256')
+    expect(document.body.textContent).toContain('P2P')
+
+    // 缺 SHA：本地阻止，不发请求。
+    const download = [...document.querySelectorAll('button')].find(node => node.textContent === '下载')
+    if (!download) throw new Error('network download button missing')
+    download.click()
+    await flush()
+    expect(document.body.textContent).toContain('必须是 64 位十六进制')
+    expect(calls.length).toBe(0)
+
+    // 填好摘要后先二次确认；确认前不请求。
+    const sha = document.getElementById('n-sha') as HTMLInputElement | null
+    if (!sha) throw new Error('sha input missing')
+    sha.value = 'a'.repeat(64)
+    const version = document.getElementById('n-version') as HTMLInputElement | null
+    if (!version) throw new Error('version input missing')
+    version.value = '2'
+    const again = [...document.querySelectorAll('button')].find(node => node.textContent === '下载')
+    if (!again) throw new Error('network download button missing after validation')
+    again.click()
+    await flush()
+    expect(document.body.textContent).toContain('确认从网络下载')
+    expect(calls.length).toBe(0)
+
+    const confirm = [...document.querySelectorAll<HTMLElement>('#modal-root button')].find(node => node.textContent === '确认下载')
+    if (!confirm) throw new Error('confirm download button missing')
+    confirm.click()
+    await flush()
+
+    // 动作名走请求体的 action；成功后显示落盘路径、字节数与分片数。
+    expect(calls.length).toBe(1)
+    expect(calls[0]!.body).toEqual({ action: 'networkDownload', fileSha256: 'a'.repeat(64), version: 2 })
+    expect(document.body.textContent).toContain('下载结果')
+    expect(document.body.textContent).toContain('/home/plugin/downloads/a.pdf')
+    expect(document.body.textContent).toContain('42 字节')
+    const piecesRow = [...document.querySelectorAll<HTMLElement>('.asset-network .kv-row')]
+      .find(node => node.querySelector('.kv-key')?.textContent === '分片数')
+    expect(piecesRow?.querySelector('.kv-cell')?.textContent).toBe('3')
+    expect(document.body.textContent).toContain('http://peer-a')
+  })
+
+  it('renders an actionable error when the network download fails', async () => {
+    vi.spyOn(window, 'setInterval').mockReturnValue(0 as never)
+    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
+      .find(candidate => existsSync(join(candidate, 'app.ts')))
+    if (!panelDir) throw new Error('panel directory not found for the panel suite')
+    const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
+    const assetViews = await readFile(join(panelDir, 'asset-views.ts'), 'utf8')
+    const app = await readFile(join(panelDir, 'app.ts'), 'utf8')
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : ''
+      if (url.includes('/api/intelligent-work/assets')) {
+        return { ok: false, status: 400, json: async () => ({ error: '网络资产下载需要 P2P 公共服务（awbotdshP2P）：请先在设置里启用共享大数据网络' }) }
+      }
+      return json({})
+    }))
+    runScript(locales)
+    runScript(assetViews)
+    runScript(app)
+    await flush()
+
+    openTool('资产研究分析')
+    await flush()
+    const sha = document.getElementById('n-sha') as HTMLInputElement | null
+    if (!sha) throw new Error('sha input missing')
+    sha.value = 'b'.repeat(64)
+    const download = [...document.querySelectorAll('button')].find(node => node.textContent === '下载')
+    if (!download) throw new Error('network download button missing')
+    download.click()
+    await flush()
+    const confirm = [...document.querySelectorAll<HTMLElement>('#modal-root button')].find(node => node.textContent === '确认下载')
+    if (!confirm) throw new Error('confirm download button missing')
+    confirm.click()
+    await flush()
+
+    expect(document.body.textContent).toContain('P2P 公共服务')
+    // 可行动的下一步：提示先启用 P2P 共享大数据网络。
+    expect(document.body.textContent).toContain('P2P 共享网络未就绪')
+    expect(document.body.textContent).not.toContain('下载结果')
+  })
+
   it('opens the insight settings from the top-right button', async () => {
     vi.spyOn(window, 'setInterval').mockReturnValue(0 as never)
-    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-work/panel')]
+    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
       .find(candidate => existsSync(join(candidate, 'app.ts')))
     if (!panelDir) throw new Error('panel directory not found for the panel suite')
     const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
@@ -351,6 +534,175 @@ describe('insight panel', () => {
     await flush()
     expect(document.querySelector('.settings-nav-item.active')?.textContent).toBe('热点分析')
     expect(document.body.textContent).toContain('单次最多抽取条数')
+  })
+
+  it('opens the coding card and installs a toolchain by its installable id', async () => {
+    vi.spyOn(window, 'setInterval').mockReturnValue(0 as never)
+    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
+      .find(candidate => existsSync(join(candidate, 'app.ts')))
+    if (!panelDir) throw new Error('panel directory not found for the panel suite')
+    const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
+    const daily = await readFile(join(panelDir, 'daily-views.ts'), 'utf8')
+    const app = await readFile(join(panelDir, 'app.ts'), 'utf8')
+    const calls: Array<{ url: string; body: Record<string, unknown> | null }> = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : ''
+      calls.push({ url, body: typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : null })
+      if (url.includes('/daily/code/state')) {
+        return json({
+          projects: [],
+          runs: [],
+          env: [{ id: 'code-git', status: 'missing', required: false, detail: { zh: 'Git', en: 'Git' }, installable: 'git' }],
+          capabilities: { shell: true, env: true },
+        })
+      }
+      if (url.includes('/daily/code/toolchain/install')) return json({ ok: true, env: [] })
+      if (url.includes('/daily/state')) return json({ sources: [], enabledSources: [], account: { connected: false }, counts: {} })
+      if (url.includes('/daily/account')) return json({ connected: false })
+      return json({})
+    }))
+    vi.stubGlobal('confirm', vi.fn(() => true))
+    window.history.pushState({}, '', '/intelligent-work/daily')
+    runScript(locales)
+    runScript(daily)
+    runScript(app)
+    await flush()
+
+    openTool('编程')
+    await flush()
+    expect(document.body.textContent).toContain('编程工作台')
+    expect(document.body.textContent).toContain('Git')
+    const install = [...document.querySelectorAll('button')].find(node => node.textContent === '安装')
+    if (!install) throw new Error('coding toolchain install button missing')
+    install.click()
+    await flush()
+    const installCall = calls.find(call => call.url.includes('/daily/code/toolchain/install'))
+    expect(installCall?.body).toMatchObject({ id: 'git', confirm: true })
+
+    window.history.pushState({}, '', '/intelligent-work')
+  })
+
+  it('creates a coding project from a template in the coding card', async () => {
+    vi.spyOn(window, 'setInterval').mockReturnValue(0 as never)
+    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
+      .find(candidate => existsSync(join(candidate, 'app.ts')))
+    if (!panelDir) throw new Error('panel directory not found for the panel suite')
+    const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
+    const daily = await readFile(join(panelDir, 'daily-views.ts'), 'utf8')
+    const app = await readFile(join(panelDir, 'app.ts'), 'utf8')
+    const calls: Array<{ url: string; body: Record<string, unknown> | null }> = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : ''
+      calls.push({ url, body: typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : null })
+      if (url.includes('/daily/code/state')) return json({ projects: [], runs: [], env: [], capabilities: { shell: true, env: true } })
+      if (url.includes('/daily/code/templates')) return json([{ id: 'web-static', name: '纯静态网页', description: '静态页', kind: 'web' }])
+      if (url.includes('/daily/code/project/create')) return json({ template: 'web-static', project: { id: 1, name: 'demo', path: 'D:/tmp/demo', kind: 'web', packageManager: '', scripts: {} } })
+      if (url.includes('/daily/state')) return json({ sources: [], enabledSources: [], account: { connected: false }, counts: {} })
+      if (url.includes('/daily/account')) return json({ connected: false })
+      return json({})
+    }))
+    window.history.pushState({}, '', '/intelligent-work/daily')
+    runScript(locales)
+    runScript(daily)
+    runScript(app)
+    await flush()
+
+    openTool('编程')
+    await flush()
+    expect(document.body.textContent).toContain('新建工程')
+    const pathInput = [...document.querySelectorAll<HTMLInputElement>('input')].find(node => node.placeholder === '新工程目录绝对路径')
+    if (!pathInput) throw new Error('new project path input missing')
+    pathInput.value = 'D:/tmp/demo'
+    pathInput.dispatchEvent(new Event('change'))
+    const create = [...document.querySelectorAll('button')].find(node => node.textContent === '创建并绑定')
+    if (!create) throw new Error('create project button missing')
+    create.click()
+    await flush()
+    const createCall = calls.find(call => call.url.includes('/daily/code/project/create'))
+    expect(createCall?.body).toMatchObject({ template: 'web-static', path: 'D:/tmp/demo' })
+
+    window.history.pushState({}, '', '/intelligent-work')
+  })
+
+  it('confirms custom commands and carries the run timeout gate', async () => {
+    vi.spyOn(window, 'setInterval').mockReturnValue(0 as never)
+    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
+      .find(candidate => existsSync(join(candidate, 'app.ts')))
+    if (!panelDir) throw new Error('panel directory not found for the panel suite')
+    const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
+    const daily = await readFile(join(panelDir, 'daily-views.ts'), 'utf8')
+    const app = await readFile(join(panelDir, 'app.ts'), 'utf8')
+    const project = { id: 1, name: 'demo', path: 'D:/tmp/demo', kind: 'web', packageManager: 'npm', scripts: { build: 'npm run build' }, customCommands: [] }
+    const calls: Array<{ url: string; body: Record<string, unknown> | null }> = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : ''
+      calls.push({ url, body: typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : null })
+      if (url.includes('/daily/code/state')) return json({ projects: [project], runs: [], env: [], capabilities: { shell: true, env: true } })
+      if (url.includes('/daily/code/scripts')) return json([{ name: 'build', command: 'npm run build' }])
+      if (url.includes('/daily/code/run/start')) return json({ id: 7 })
+      if (url.includes('/daily/state')) return json({ sources: [], enabledSources: [], account: { connected: false }, counts: {} })
+      if (url.includes('/daily/account')) return json({ connected: false })
+      return json({})
+    }))
+    const confirm = vi.fn(() => true)
+    vi.stubGlobal('confirm', confirm)
+    window.history.pushState({}, '', '/intelligent-work/daily')
+    runScript(locales)
+    runScript(daily)
+    runScript(app)
+    await flush()
+
+    openTool('编程')
+    await flush()
+    const select = [...document.querySelectorAll('button')].find(node => node.textContent === '查看')
+    if (!select) throw new Error('project select button missing')
+    select.click()
+    await flush()
+
+    // 自定义命令旁的「单次最长运行」默认 120 分钟，边界为 1..480。
+    expect(document.body.textContent).toContain('单次最长运行')
+    const timeout = document.getElementById('code-timeout') as HTMLInputElement | null
+    if (!timeout) throw new Error('code timeout input missing')
+    expect(timeout.value).toBe('120')
+    expect(timeout.min).toBe('1')
+    expect(timeout.max).toBe('480')
+
+    const command = document.getElementById('code-command') as HTMLInputElement | null
+    if (!command) throw new Error('custom command input missing')
+    command.value = 'npm run lint'
+    command.dispatchEvent(new Event('change'))
+
+    // 非法超时值只提示并阻止，不发起运行请求，也不弹二次确认。
+    timeout.value = '999'
+    timeout.dispatchEvent(new Event('change'))
+    const runCustom = [...document.querySelectorAll('button')].find(node => node.textContent === '运行命令')
+    if (!runCustom) throw new Error('custom run button missing')
+    runCustom.click()
+    await flush()
+    expect(calls.some(call => call.url.includes('/daily/code/run/start'))).toBe(false)
+    expect(document.getElementById('toast-root')?.textContent).toContain('1-480')
+    expect(confirm).not.toHaveBeenCalled()
+
+    // 合法超时值：先二次确认，再带 confirm 与 timeoutMinutes 启动。
+    timeout.value = '120'
+    timeout.dispatchEvent(new Event('change'))
+    runCustom.click()
+    await flush()
+    expect(confirm).toHaveBeenCalledTimes(1)
+    const customCall = calls.filter(call => call.url.includes('/daily/code/run/start')).pop()
+    expect(customCall?.body).toMatchObject({ projectId: 1, kind: 'custom', command: 'npm run lint', confirm: true, timeoutMinutes: 120 })
+
+    // 模板预设命令直接启动：不带 confirm，也不带 timeoutMinutes。
+    const build = [...document.querySelectorAll('button')].find(node => node.textContent === '构建')
+    if (!build) throw new Error('build run button missing')
+    build.click()
+    await flush()
+    const buildCall = calls.filter(call => call.url.includes('/daily/code/run/start')).pop()
+    expect(buildCall?.body).toMatchObject({ projectId: 1, kind: 'build', command: 'npm run build' })
+    expect(buildCall?.body && 'confirm' in buildCall.body).toBe(false)
+    expect(buildCall?.body && 'timeoutMinutes' in buildCall.body).toBe(false)
+
+    window.history.pushState({}, '', '/intelligent-work')
   })
 })
 

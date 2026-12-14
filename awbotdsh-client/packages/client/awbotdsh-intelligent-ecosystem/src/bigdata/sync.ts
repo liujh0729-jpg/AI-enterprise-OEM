@@ -3,13 +3,14 @@ import { failureMessage } from './errors.ts'
 import type { LicenseGate } from './license.ts'
 import type { RegistryCache } from './registry.ts'
 import type { BigdataSettings } from './settings.ts'
+import { deltasDir } from './settings.ts'
 import type { BigdataState } from './state-db.ts'
 import type { ShardStore } from './shard-store.ts'
-import type { Downloader } from '../p2p/downloader.ts'
-import type { ProtocolClient } from '../p2p/protocol-client.ts'
-import type { DhtNode } from '../p2p/dht.ts'
-import { endpointAllowed } from '../p2p/endpoint.ts'
-import { compactDeltas } from '../p2p/delta-compact.ts'
+import type { Downloader } from '../p2p/public.ts'
+import type { ProtocolClient } from '../p2p/public.ts'
+import type { DhtNode } from '../p2p/public.ts'
+import { endpointAllowed } from '../p2p/public.ts'
+import { compactDeltas } from '../p2p/public.ts'
 import { manifestRecord, registryRecord } from './dht-publish.ts'
 import type { ManifestDelta, ManifestSnapshot, ManifestShard, PeerHeartbeatRequest } from './types.ts'
 
@@ -337,7 +338,7 @@ export class SyncLoop {
    */
   private async compact(): Promise<void> {
     const datasets = this.deps.state.all<{ dataset: string }>('SELECT DISTINCT dataset FROM dataset_watermark WHERE applied_seq > 0')
-    for (const row of datasets) await compactDeltas(this.deps.state, row.dataset, BIGDATA_DEFAULTS.deltaBatch)
+    for (const row of datasets) await compactDeltas(this.deps.state, row.dataset, { deltasDir, keepAfter: BIGDATA_DEFAULTS.deltaBatch })
   }
 
   /** Delta 的 peer 之外的来源：owner 母机地址优先，其次显式回退地址（originBase）。 */

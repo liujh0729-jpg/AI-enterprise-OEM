@@ -1,3 +1,4 @@
+import { modelFieldHint } from '../fields.js'
 import type { ToolExecutor } from '../fields.js'
 import type { ToolRun } from '../run.js'
 import { oneOf, text, uploads } from './shared.js'
@@ -15,6 +16,8 @@ async function runImageSmartErase(input: Record<string, unknown>, run: ToolRun):
   const custom = text(input.prompt)
   const prompt = [IMAGE_PROMPTS[scope], custom].filter(Boolean).join('；')
   const model = text(input.model)
+  const [maskFile] = uploads(input.mask)
+  const mask = maskFile ? { name: maskFile.name, bytes: await run.read(maskFile.relative) } : undefined
   const outputs = []
   for (const [index, image] of images.entries()) {
     run.progress(index, images.length, `清理第 ${index + 1}/${images.length} 张`)
@@ -23,6 +26,7 @@ async function runImageSmartErase(input: Record<string, unknown>, run: ToolRun):
       prompt,
       ...(model ? { model } : {}),
       images: [{ name: image.name, bytes }],
+      ...(mask ? { mask } : {}),
     })
     outputs.push(...files)
   }
@@ -53,7 +57,16 @@ export const imageSmartEraseExecutor: ToolExecutor = {
       label: { zh: '图片', en: 'Images' },
       hint: { zh: '支持批量；每张图片单独走一次图生图。', en: 'Batch supported; each image runs one image-edit call.' },
     },
-    { key: 'model', type: 'model', modelKind: 'image', label: { zh: '图像模型', en: 'Image model' }, hint: { zh: '建议选择支持图生图的模型；留空自动选择。', en: 'Prefer an image-to-image model; leave empty to auto-select.' } },
+    {
+      key: 'mask',
+      type: 'upload',
+      accept: 'image',
+      multiple: false,
+      maxFiles: 1,
+      label: { zh: '蒙版', en: 'Mask' },
+      hint: { zh: '可选：白色区域会被修改，黑色区域保留', en: 'Optional: white areas are edited, black areas are kept' },
+    },
+    { key: 'model', type: 'model', modelKind: 'image', label: { zh: '图像模型', en: 'Image model' }, hint: modelFieldHint({ zh: '建议选择支持图生图的模型', en: 'Prefer an image-to-image model' }) },
     {
       key: 'prompt',
       type: 'textarea',

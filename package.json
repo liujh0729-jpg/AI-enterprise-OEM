@@ -17,7 +17,7 @@
     "db:gen:pg": "node scripts/gen-prisma-schema.mjs",
     "dev:web": "pnpm --filter aiworkin-enterprise-web dev",
     "dev:api": "pnpm --filter aiworkin-enterprise-api dev",
-    "build": "pnpm --filter @enterprise/contracts build && pnpm --filter aiworkin-enterprise-api build && pnpm --filter aiworkin-enterprise-web build",
+    "build": "pnpm --filter @enterprise/finance-core build && pnpm --filter @enterprise/contracts build && pnpm --filter aiworkin-enterprise-api build && pnpm --filter aiworkin-enterprise-web build",
     "lint": "pnpm --recursive lint",
     "typecheck": "pnpm --recursive typecheck",
     "test:attachments": "node --test scripts/verify-attachment-upload.mjs",

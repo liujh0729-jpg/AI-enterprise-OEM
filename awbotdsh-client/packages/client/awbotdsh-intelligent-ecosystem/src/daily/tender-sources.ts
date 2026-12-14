@@ -1,6 +1,6 @@
 /**
  * 招标信息数据源目录：内置常用公开渠道，用户可另加自定义站点。
- * 自定义源存 <DSH_HOME>/awbotdsh-intelligent-work/tender-sources.json；内置源只读。
+ * 自定义源存 <DSH_HOME>/awbotdsh-ecosystem/tender-sources.json；内置源只读。
  */
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'

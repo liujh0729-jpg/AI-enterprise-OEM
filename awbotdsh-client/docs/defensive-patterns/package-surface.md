@@ -120,6 +120,7 @@ Dependency declarations and version consistency are guaranteed mechanically by t
 
 - Entry point: [verify-package-dependencies.ts](../../scripts/verify-package-dependencies.ts), run as `pnpm run verify-package-dependencies`, by `scripts/run-gates.ts` as the `package-dependencies` gate, and directly by `.github/workflows/release.yml`.
 - Policy owner: [package-dependency-policy.ts](../../scripts/package-dependency-policy.ts) exports `PACKAGE_DEPENDENCY_POLICY`; the declaration sections, version forms, and exemptions are defined there, with package-level context in [packages/README.md](../../packages/README.md).
+- `outsideFaceHostExportUses` records reviewed Host exports whose only consumer sits outside the published dependency face. Each entry stays classified, and the scan re-reads the named import from that consumer on every run: a disappeared consumer, duplicate entry, unclassified export, or consumer that is already covered fails review instead of exempting the export.
 - Boundary: this page lists no packages, field rules, or thresholds; it points at the owning file instead.
 - Find the wiring: `grep -rn "verify-package-dependencies" package.json .github/workflows scripts/run-gates.ts`.
 - Exception: a change to the scan or to the policy requires the domain owner's confirmation and the reason recorded on the change.

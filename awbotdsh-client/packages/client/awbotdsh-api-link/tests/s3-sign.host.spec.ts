@@ -9,8 +9,8 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   deleteObject, endpointFor, listObjects, normalizePrefix, objectKey, publicUrl, putObject, S3_MULTIPART_THRESHOLD, S3Error, testConnection,
-} from '../src/platform/s3-sign.ts'
-import type { S3Config } from '../src/platform/s3-sign.ts'
+} from '../src/assets/signing.ts'
+import type { S3Config } from '../src/assets/signing.ts'
 
 const config: S3Config = {
   provider: 'aliyun',

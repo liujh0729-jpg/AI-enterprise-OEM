@@ -1,5 +1,8 @@
 /* oxlint-disable typescript/no-confusing-void-expression -- 路由处理器以 return 提前结束；send 写响应并返回 void */
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { createHash } from 'node:crypto'
+import { open, lstat, readFile, realpath, mkdir, writeFile } from 'node:fs/promises'
+import { basename, join, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { createPanelHost, readJsonBody } from '@aipdd/dsh-awbotdsh-host-kit'
 import type {} from '@deepseek-ai/dsh-host-webserver'
@@ -16,6 +19,7 @@ import type { DailyService } from './daily/service.ts'
 import type { IntelService } from './intel/service.ts'
 import type { ProspectService } from './prospect/service.ts'
 import { mailAction, type MailWiring } from './mail/mail-wiring.ts'
+import { pluginRoot } from './settings.ts'
 import { MeetingService } from './meeting/service.ts'
 import { meetingAction, meetingErrorBody, registerMeetingGuestRoutes } from './meeting/routes.ts'
 
@@ -25,7 +29,7 @@ type Peer = Parameters<Handler>[2]
 
 const host = createPanelHost({
   packageRoot: new URL('../', import.meta.url),
-  staticFiles: ['panel.css', 'dist/locales.js', 'dist/analysis-views.js', 'dist/daily-views.js', 'dist/meeting-views.js', 'dist/asset-views.js', 'dist/app.js', 'icon.svg'],
+  staticFiles: ['panel.css', 'dist/locales.js', 'dist/analysis-views.js', 'dist/daily-views.js', 'dist/prototype-views.js', 'dist/meeting-views.js', 'dist/asset-views.js', 'dist/app.js', 'icon.svg'],
   csp: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'self'",
 })
 const { staticFiles: STATIC_FILES } = host
@@ -34,8 +38,52 @@ const send = (res: ServerResponse, status: number, body: unknown): void => host.
 const sendFile = (res: ServerResponse, status: number, type: string, body: string | Buffer, disposition?: string): void =>
   host.sendFile(res, status, type, body, disposition)
 
-function readBody (req: IncomingMessage): Promise<Record<string, unknown>> {
-  return readJsonBody(req, MAX_BODY)
+function readBody (req: IncomingMessage, limit = MAX_BODY): Promise<Record<string, unknown>> {
+  return readJsonBody(req, limit)
+}
+
+function readRawBody (req: IncomingMessage, limit: number): Promise<Uint8Array> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = []
+    let total = 0
+    let settled = false
+    const fail = (error: Error): void => {
+      if (settled) return
+      settled = true
+      reject(error)
+      req.destroy()
+    }
+    req.on('data', (chunk: Buffer) => {
+      if (settled) return
+      total += chunk.length
+      if (total > limit) {
+        fail(new Error(`请求体超过 ${limit} 字节上限`))
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => {
+      if (settled) return
+      settled = true
+      resolve(new Uint8Array(Buffer.concat(chunks)))
+    })
+    req.on('error', (error: Error) => fail(error))
+  })
+}
+
+interface WorkspaceFilesLike {
+  scopeOf(sessionId: string, signal?: AbortSignal): Promise<{ workspaceRoot?: string } | undefined>
+  list?(scope: unknown, path: string, signal: AbortSignal): Promise<{
+    path: string
+    entries: Array<{ name: string; type: 'file' | 'directory' | 'other'; size?: number }>
+    truncated: boolean
+  }>
+  read?(scope: unknown, path: string, range: { offset?: number; limit?: number }, signal: AbortSignal): Promise<{
+    text: string
+    lines: number
+    eof: boolean
+    bytes?: number
+  }>
 }
 
 function scopeParam (value: string | null): InsightScope {
@@ -50,6 +98,38 @@ function num (value: string | null): number {
 function numeric (value: unknown): number {
   const parsed = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : 0
   return Number.isFinite(parsed) ? parsed : 0
+}
+
+/** 图片/缩略图类资源的 CSP：不放行任何脚本，也不允许加载本插件之外的资源。 */
+const RESOURCE_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:"
+/** 预览页最多登记这么多段内联脚本哈希；多出来的脚本一律不放行。 */
+const PREVIEW_SCRIPT_LIMIT = 8
+
+/**
+ * 预览页的 CSP：默认全禁，只放行内联样式与本插件/数据 URI 图片；
+ * 脚本按内容哈希逐个登记，因此只有渲染器自己生成的那几段脚本能执行，注入的脚本无法通过。
+ * @param html - 即将返回的原型预览页。
+ * @returns 该响应专用的 content-security-policy 值。
+ */
+function previewCsp (html: string): string {
+  const hashes: string[] = []
+  for (const match of html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gu)) {
+    const source = match[1] ?? ''
+    if (!source || hashes.length >= PREVIEW_SCRIPT_LIMIT) continue
+    hashes.push(`'sha256-${createHash('sha256').update(source, 'utf8').digest('base64')}'`)
+  }
+  return `${RESOURCE_CSP}${hashes.length ? `; script-src ${hashes.join(' ')}` : ''}`
+}
+
+/** 图片/缩略图类资源：固定禁脚本与外部资源，避免 SVG 作为同源文档执行。 */
+function sendResource (res: ServerResponse, type: string, body: string | Buffer): void {
+  res.writeHead(200, {
+    'content-type': type,
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+    'content-security-policy': RESOURCE_CSP,
+  })
+  res.end(body)
 }
 
 export function registerRoutes (
@@ -100,7 +180,7 @@ export function registerRoutes (
       kind: 'prefix',
       path: '/api/intelligent-work/daily/download',
       auth: 'required',
-      handler: (req, res, peer) => {
+      handler: async (req, res, peer) => {
         if (!guard(res, peer)) return
         if (req.method !== 'GET') {
           send(res, 405, { error: '不支持的方法' })
@@ -109,9 +189,22 @@ export function registerRoutes (
         const url = new URL(req.url ?? '/', 'http://local')
         const what = url.searchParams.get('what') ?? ''
         const id = num(url.searchParams.get('id'))
+        const idText = url.searchParams.get('id') ?? ''
         try {
           if (what === 'bid') {
             const exported = daily.bid.export(id, url.searchParams.get('format') ?? 'markdown')
+            const bytes = typeof exported.body === 'string' ? Buffer.from(exported.body, 'utf8') : Buffer.from(exported.body)
+            return sendFile(res, 200, exported.type, bytes, `attachment; filename*=UTF-8''${encodeURIComponent(exported.filename)}`)
+          }
+          if (what === 'word') {
+            const exported = daily.word.export(id, url.searchParams.get('format') ?? 'word')
+            const bytes = typeof exported.body === 'string' ? Buffer.from(exported.body, 'utf8') : Buffer.from(exported.body)
+            return sendFile(res, 200, exported.type, bytes, `attachment; filename*=UTF-8''${encodeURIComponent(exported.filename)}`)
+          }
+          if (what === 'excel') {
+            const exported = url.searchParams.get('format') === 'csv'
+              ? daily.excel.exportCsv(id, url.searchParams.get('sheet') ?? undefined)
+              : daily.excel.exportXlsx(id)
             const bytes = typeof exported.body === 'string' ? Buffer.from(exported.body, 'utf8') : Buffer.from(exported.body)
             return sendFile(res, 200, exported.type, bytes, `attachment; filename*=UTF-8''${encodeURIComponent(exported.filename)}`)
           }
@@ -124,9 +217,238 @@ export function registerRoutes (
             const bytes = typeof exported.body === 'string' ? Buffer.from(exported.body, 'utf8') : Buffer.from(exported.body)
             return sendFile(res, 200, exported.type, bytes, `attachment; filename*=UTF-8''${encodeURIComponent(exported.filename)}`)
           }
+          if (what === 'flowchart') {
+            const format = (url.searchParams.get('format') ?? 'svg') as never
+            const exported = await daily.flowchart.export(idText, format, {
+              ...(url.searchParams.get('scale') ? { scale: num(url.searchParams.get('scale')) } : {}),
+              ...(url.searchParams.get('background') ? { background: url.searchParams.get('background') as never } : {}),
+            })
+            const bytes = typeof exported.body === 'string' ? Buffer.from(exported.body, 'utf8') : Buffer.from(exported.body)
+            return sendFile(res, 200, exported.type, bytes, `attachment; filename*=UTF-8''${encodeURIComponent(exported.filename)}`)
+          }
+          if (what === 'mindmap') {
+            const format = (url.searchParams.get('format') ?? 'md') as never
+            const exported = await daily.mindmap.export(idText, format, {
+              ...(url.searchParams.get('sheet') ? { sheetId: url.searchParams.get('sheet') as string } : {}),
+              ...(url.searchParams.get('scale') ? { scale: num(url.searchParams.get('scale')) } : {}),
+              ...(url.searchParams.get('background') ? { background: url.searchParams.get('background') as never } : {}),
+              ...(url.searchParams.get('pageSize') ? { pageSize: url.searchParams.get('pageSize') as never } : {}),
+              ...(url.searchParams.get('orientation') ? { orientation: url.searchParams.get('orientation') as never } : {}),
+            })
+            const bytes = typeof exported.body === 'string' ? Buffer.from(exported.body, 'utf8') : Buffer.from(exported.body)
+            return sendFile(res, 200, exported.type, bytes, `attachment; filename*=UTF-8''${encodeURIComponent(exported.filename)}`)
+          }
+          if (what === 'prototype') {
+            const format = (url.searchParams.get('format') ?? 'html') as never
+            const exported = await daily.prototype.export(idText, format, {
+              ...(url.searchParams.get('page') ? { pageId: url.searchParams.get('page') as string } : {}),
+              ...(url.searchParams.get('scale') ? { scale: num(url.searchParams.get('scale')) } : {}),
+              ...(url.searchParams.get('background') === 'theme' ? { background: 'theme' as const } : url.searchParams.get('background') === 'white' ? { background: 'white' as const } : {}),
+              ...(url.searchParams.get('pageSize') ? { pageSize: url.searchParams.get('pageSize') as never } : {}),
+              ...(url.searchParams.get('orientation') ? { orientation: url.searchParams.get('orientation') as never } : {}),
+            })
+            const bytes = typeof exported.body === 'string' ? Buffer.from(exported.body, 'utf8') : Buffer.from(exported.body)
+            return sendFile(res, 200, exported.type, bytes, `attachment; filename*=UTF-8''${encodeURIComponent(exported.filename)}`)
+          }
           send(res, 404, { error: '资源不存在' })
         } catch (error) {
           send(res, 400, { error: error instanceof Error ? error.message : String(error) })
+        }
+      },
+    }
+    : null
+
+  const mindmapAsset: WebRoute | null = daily
+    ? {
+      kind: 'prefix',
+      path: '/api/intelligent-work/daily/mindmap/asset',
+      auth: 'required',
+      handler: async (req, res, peer) => {
+        if (!guard(res, peer)) return
+        if (req.method !== 'GET') {
+          send(res, 405, { error: '不支持的方法' })
+          return
+        }
+        const url = new URL(req.url ?? '/', 'http://local')
+        const id = url.searchParams.get('id') ?? ''
+        const name = decodeURIComponent(url.pathname.slice('/api/intelligent-work/daily/mindmap/asset/'.length))
+        try {
+          const file = await daily.mindmap.assetFile(id, name)
+          const bytes = await readFile(file.path)
+          sendResource(res, file.type, bytes)
+        } catch (error) {
+          send(res, 404, { error: error instanceof Error ? error.message : String(error) })
+        }
+      },
+    }
+    : null
+
+  // 原型预览与资源：iframe 同源加载；只返回本插件生成/保存的 HTML 与图片。
+  const prototypePreview: WebRoute | null = daily
+    ? {
+      kind: 'exact',
+      path: '/api/intelligent-work/daily/prototype/preview',
+      auth: 'required',
+      handler: async (req, res, peer) => {
+        if (!guard(res, peer)) return
+        if (req.method !== 'GET') {
+          send(res, 405, { error: '不支持的方法' })
+          return
+        }
+        const url = new URL(req.url ?? '/', 'http://local')
+        try {
+          const html = await daily.prototype.previewHtml(
+            url.searchParams.get('id') ?? '',
+            url.searchParams.get('page') ?? undefined,
+          )
+          // 预览页在 iframe 里同源加载：CSP 单独写，避免沿用面板的宽松策略。
+          res.writeHead(200, {
+            'content-type': 'text/html; charset=utf-8',
+            'cache-control': 'no-store',
+            'x-content-type-options': 'nosniff',
+            'referrer-policy': 'no-referrer',
+            'content-security-policy': previewCsp(html),
+          })
+          res.end(Buffer.from(html, 'utf8'))
+        } catch (error) {
+          send(res, 404, { error: error instanceof Error ? error.message : String(error) })
+        }
+      },
+    }
+    : null
+
+  const prototypeThumbnail: WebRoute | null = daily
+    ? {
+      kind: 'exact',
+      path: '/api/intelligent-work/daily/prototype/thumbnail',
+      auth: 'required',
+      handler: async (req, res, peer) => {
+        if (!guard(res, peer)) return
+        if (req.method !== 'GET') {
+          send(res, 405, { error: '不支持的方法' })
+          return
+        }
+        const url = new URL(req.url ?? '/', 'http://local')
+        try {
+          const svg = await daily.prototype.thumbnailSvg(url.searchParams.get('id') ?? '')
+          // SVG 直接打开时也是可执行文档：明确禁止脚本与外部资源。
+          res.writeHead(200, {
+            'content-type': 'image/svg+xml; charset=utf-8',
+            'cache-control': 'no-store',
+            'x-content-type-options': 'nosniff',
+            'content-security-policy': RESOURCE_CSP,
+          })
+          res.end(Buffer.from(svg, 'utf8'))
+        } catch (error) {
+          send(res, 404, { error: error instanceof Error ? error.message : String(error) })
+        }
+      },
+    }
+    : null
+
+  const prototypeAsset: WebRoute | null = daily
+    ? {
+      kind: 'prefix',
+      path: '/api/intelligent-work/daily/prototype/asset',
+      auth: 'required',
+      handler: async (req, res, peer) => {
+        if (!guard(res, peer)) return
+        if (req.method !== 'GET') {
+          send(res, 405, { error: '不支持的方法' })
+          return
+        }
+        const url = new URL(req.url ?? '/', 'http://local')
+        const id = url.searchParams.get('id') ?? ''
+        const name = decodeURIComponent(url.pathname.slice('/api/intelligent-work/daily/prototype/asset/'.length))
+        try {
+          const file = await daily.prototype.assetFile(id, name)
+          res.writeHead(200, {
+            'content-type': file.type,
+            'cache-control': 'no-store',
+            'x-content-type-options': 'nosniff',
+            'content-security-policy': RESOURCE_CSP,
+          })
+          res.end(await readFile(file.path))
+        } catch (error) {
+          send(res, 404, { error: error instanceof Error ? error.message : String(error) })
+        }
+      },
+    }
+    : null
+
+  // 编程截图预览：只允许读取插件自己的 code-artifacts 目录，避免任意文件读取。
+  const codeArtifact: WebRoute | null = daily
+    ? {
+      kind: 'prefix',
+      path: '/api/intelligent-work/daily/code-artifact',
+      auth: 'required',
+      handler: (req, res, peer) => {
+        if (!guard(res, peer)) return
+        if (req.method !== 'GET') {
+          send(res, 405, { error: '不支持的方法' })
+          return
+        }
+        const url = new URL(req.url ?? '/', 'http://local')
+        const raw = url.searchParams.get('path') ?? ''
+        void (async () => {
+          try {
+            const root = await realpath(join(pluginRoot(), 'code-artifacts'))
+            const target = await realpath(raw)
+            const inside = target === root || target.startsWith(root.endsWith(sep) ? root : root + sep)
+            if (!inside) throw new Error('只能读取编程产物目录里的文件')
+            const extension = (target.split('.').pop() || '').toLowerCase()
+            const type = extension === 'png'
+              ? 'image/png'
+              : extension === 'jpg' || extension === 'jpeg'
+                ? 'image/jpeg'
+                : extension === 'webp'
+                  ? 'image/webp'
+                  : ''
+            if (!type) throw new Error('只支持预览图片产物')
+            // realpath 只证明路径落在目录内：同卷硬链接会指向目录外的同一 inode，
+            // 因此再核一次 lstat 与打开句柄的 dev/ino，并要求目标不是链接文件。
+            const handle = await open(target, 'r')
+            let bytes: Buffer
+            try {
+              const opened = await handle.stat()
+              const linked = await lstat(target)
+              if (!opened.isFile() || opened.dev !== linked.dev || opened.ino !== linked.ino) {
+                throw new Error('编程产物文件在校验期间发生变化')
+              }
+              if (linked.nlink > 1) throw new Error('只能读取未建立硬链接的文件')
+              bytes = await handle.readFile()
+            } finally {
+              await handle.close()
+            }
+            sendFile(res, 200, type, bytes, `inline; filename*=UTF-8''${encodeURIComponent(target.split(/[\\/]/).pop() || 'image')}`)
+          } catch (error) {
+            send(res, 400, { error: error instanceof Error ? error.message : String(error) })
+          }
+        })()
+      },
+    }
+    : null
+
+  const flowchartAsset: WebRoute | null = daily
+    ? {
+      kind: 'prefix',
+      path: '/api/intelligent-work/daily/flowchart/asset',
+      auth: 'required',
+      handler: async (req, res, peer) => {
+        if (!guard(res, peer)) return
+        if (req.method !== 'GET') {
+          send(res, 405, { error: '不支持的方法' })
+          return
+        }
+        const url = new URL(req.url ?? '/', 'http://local')
+        const id = url.searchParams.get('id') ?? ''
+        const name = decodeURIComponent(url.pathname.slice('/api/intelligent-work/daily/flowchart/asset/'.length))
+        try {
+          const file = await daily.flowchart.assetFile(id, name)
+          const bytes = await readFile(file.path)
+          sendResource(res, file.type, bytes)
+        } catch (error) {
+          send(res, 404, { error: error instanceof Error ? error.message : String(error) })
         }
       },
     }
@@ -219,7 +541,51 @@ export function registerRoutes (
           reply(405, { error: '不支持的方法' })
           return
         }
-        const body = await readBody(req)
+        if (daily && action === 'daily/excel/import-upload') {
+          const bytes = await readRawBody(req, 20 * 1024 * 1024)
+          return reply(200, await daily.excel.importXlsx({
+            bytes,
+            filename: url.searchParams.get('filename') ?? '',
+            title: url.searchParams.get('title') ?? '',
+          }))
+        }
+        const body = await readBody(req, action === 'daily/mindmap/import' || action === 'daily/prototype/import' || action === 'daily/prototype/replace' ? 70 * 1024 * 1024 : MAX_BODY)
+        if (daily && (action === 'daily/workspace/list' || action === 'daily/workspace/read')) {
+          const sessionId = typeof body.sessionId === 'string' ? body.sessionId : ''
+          const workspace = ctx.get('workspaceFiles') as WorkspaceFilesLike | undefined
+          const scope = sessionId && workspace ? await workspace.scopeOf(sessionId) : undefined
+          if (!scope || !workspace) return reply(400, { error: '会话工作区不可用' })
+          const target = typeof body.path === 'string' ? body.path : ''
+          if (action === 'daily/workspace/list') {
+            if (!workspace.list) return reply(400, { error: '会话工作区不支持目录读取' })
+            const listing = await workspace.list(scope, target, AbortSignal.timeout(8000))
+            return reply(200, { path: listing.path, entries: listing.entries, truncated: listing.truncated })
+          }
+          if (!workspace.read) return reply(400, { error: '会话工作区不支持文件读取' })
+          const offset = Math.max(1, Math.floor(Number(body.offset) || 1))
+          const limit = Math.min(400, Math.max(1, Math.floor(Number(body.limit) || 400)))
+          const page = await workspace.read(scope, target, { offset, limit }, AbortSignal.timeout(8000))
+          return reply(200, { path: target, text: page.text, lines: page.lines, eof: page.eof, bytes: page.bytes })
+        }
+        if (daily && action === 'daily/export-to-workspace') {
+          const sessionId = typeof body.sessionId === 'string' ? body.sessionId : ''
+          const workspace = ctx.get('workspaceFiles') as WorkspaceFilesLike | undefined
+          const scope = sessionId && workspace ? await workspace.scopeOf(sessionId) : undefined
+          if (!scope || !scope.workspaceRoot) return reply(400, { error: '会话工作区不可用' })
+          const what = body.what === 'word' ? 'word' : body.what === 'excel' ? 'excel' : 'ppt'
+          const id = numeric(body.id)
+          const exported = what === 'word'
+            ? daily.word.export(id, 'word')
+            : what === 'excel'
+              ? daily.excel.exportXlsx(id)
+              : daily.ppt.export(id, 'pptx')
+          const bytes = typeof exported.body === 'string' ? Buffer.from(exported.body, 'utf8') : Buffer.from(exported.body)
+          const directory = join(scope.workspaceRoot, 'ai-docs')
+          await mkdir(directory, { recursive: true })
+          const name = `${what}-${id}-${basename(exported.filename).replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')}`
+          await writeFile(join(directory, name), bytes, { mode: 0o600 })
+          return reply(200, { path: `ai-docs/${name}`, name, bytes: bytes.length })
+        }
         if (meeting && action.startsWith('meeting/')) {
           try {
             return reply(200, await meetingAction(meeting, 'POST', action.slice('meeting/'.length), body))
@@ -297,6 +663,12 @@ export function registerRoutes (
     { kind: 'exact', path: '/intelligent-work/daily', auth: 'required', handler: panel },
     ...statics,
     ...download ? [download] : [],
+    ...mindmapAsset ? [mindmapAsset] : [],
+    ...flowchartAsset ? [flowchartAsset] : [],
+    ...prototypePreview ? [prototypePreview] : [],
+    ...prototypeThumbnail ? [prototypeThumbnail] : [],
+    ...prototypeAsset ? [prototypeAsset] : [],
+    ...codeArtifact ? [codeArtifact] : [],
     api,
   ]
   for (const route of routes) ctx.effect(() => ctx.webServer.register(route))

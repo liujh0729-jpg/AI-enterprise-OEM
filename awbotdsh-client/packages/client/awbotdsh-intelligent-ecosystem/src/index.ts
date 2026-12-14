@@ -35,19 +35,32 @@ import { createHostReciprocity } from './core/reciprocity/host.ts'
 import { registerReciprocityRoutes } from './core/reciprocity/routes.ts'
 import { createHostTicketService } from './core/tickets-host.ts'
 import { registerRoomTicketRoutes } from './apps/tickets-route.ts'
+import { createAppsRuntime, createAppsService } from './apps/runtime.ts'
+import { registerAppsRoutes } from './apps/routes.ts'
 import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { dshHome } from './settings.ts'
 import { ecosystemRoot } from './appcenter/config.ts'
 import { createWorldSession } from './world/session.ts'
 import { registerWorldRoutes } from './world/routes.ts'
-import { ECOSYSTEM_API_VERSION, ECOSYSTEM_CAPABILITIES, ECOSYSTEM_PANEL_IDS } from './api.ts'
+import { ECOSYSTEM_API_VERSION, ECOSYSTEM_PANEL_IDS } from './api.ts'
 import type { EcosystemInfo } from './api.ts'
+import { provideCapabilities } from './capabilities/registry.ts'
+import { AppCenterStore } from './appcenter/store.ts'
+import { marketDir } from './appcenter/config.ts'
 import { createTaskBridge, type TaskHost } from './core/tasks/bridge.ts'
 import { TaskBridgeFileStore } from './core/tasks/store.ts'
 import { DailyService } from './daily/service.ts'
+import { createLiveOfficeAdapter } from './daily/office-adapter.ts'
 import { dailyTools } from './daily/tools.ts'
+import { codeTools } from './daily/code/tools.ts'
+import type { CodeEnvProvider, CodeExecutor } from './daily/code/service.ts'
+import { flowchartTools } from './daily/flowchart/tools.ts'
+import { mindmapTools } from './daily/mindmap/tools.ts'
+import { prototypeTools } from './daily/prototype/tools.ts'
 import { apply as applyKnowledge } from './knowledge/index.ts'
+import { useLinkServiceScope as useKnowledgeLinkServiceScope } from './knowledge/public.ts'
+import { useLinkServiceScope as useSharedLinkServiceScope } from './shared/device-binding.ts'
 import { InsightService } from './service.ts'
 import { migrateLegacyDataDir } from './settings.ts'
 import { INSIGHT_SKILL_CONTENT, INSIGHT_SKILL_DESCRIPTION, INSIGHT_SKILL_NAME, INSIGHT_SKILL_WHEN_TO_USE } from './skill.ts'
@@ -55,6 +68,63 @@ import { insightTools } from './tools.ts'
 
 export const name = 'awbotdsh-intelligent-ecosystem'
 export const inject = ['webServer', 'credentials', 'llm', 'web', 'agentDefaultModel', 'tools', 'skills']
+
+interface ShellLike {
+  resolve(request: { command: string; workdir?: string; timeoutMs?: number; onExpiry?: 'none' | 'kill'; env?: Record<string, string> }): unknown
+  execute(spec: unknown): Promise<ShellExecutionLike>
+}
+
+interface ShellExecutionLike {
+  readOutput(): { delta?: string }
+  result(): Promise<{ exitCode: number | null }>
+  kill(): boolean
+}
+
+/** 把宿主 shell 执行器包成编程卡片用的长进程执行器；输出按增量回传，停止由卡片控制。 */
+function createShellExecutor (ctx: Context): CodeExecutor | undefined {
+  const shell = ctx.get('shell') as ShellLike | undefined
+  if (!shell) return undefined
+  return {
+    async start (input) {
+      const spec = shell.resolve({
+        command: input.command,
+        workdir: input.cwd,
+        timeoutMs: 24 * 60 * 60 * 1000,
+        onExpiry: 'none',
+        ...(input.env ? { env: input.env } : {}),
+      })
+      const execution = await shell.execute(spec)
+      let closed = false
+      const timer = setInterval(() => {
+        if (closed) return
+        try {
+          const read = execution.readOutput()
+          if (read.delta) input.onData(read.delta)
+        } catch {
+          // 进程已退出时读取可能失败；终态由 result() 统一处理。
+        }
+      }, 300)
+      if (typeof timer.unref === 'function') timer.unref()
+      const done = execution.result().then((result) => {
+        closed = true
+        clearInterval(timer)
+        try {
+          const read = execution.readOutput()
+          if (read.delta) input.onData(read.delta)
+        } catch {
+          // 同上。
+        }
+        return { exitCode: result.exitCode }
+      }, (error: unknown) => {
+        closed = true
+        clearInterval(timer)
+        input.onData(`\n[执行失败] ${error instanceof Error ? error.message : String(error)}\n`)
+        return { exitCode: null }
+      })
+      return { kill: () => execution.kill(), done }
+    },
+  }
+}
 
 /** 智慧分析宿主端：本机数据、独立面板、网页采集与本机定时任务；大数据分片为可选叠加层。 */
 export async function apply(ctx: Context): Promise<void> {
@@ -73,6 +143,10 @@ export async function apply(ctx: Context): Promise<void> {
       ctx.logger.warn(`生态数据迁移失败：${error instanceof Error ? error.message : String(error)}`)
     }
   }
+  // 设备绑定：优先读 awbotdsh-api-link 的 awbotdshLink 服务，服务缺失时才回落到 link.json。
+  // 知识库与日常工作各有一份同源副本，两份都要登记同一个宿主作用域。
+  ctx.effect(() => useKnowledgeLinkServiceScope(ctx), 'awbotdsh-intelligent-ecosystem: 设备绑定服务（知识库）')
+  ctx.effect(() => useSharedLinkServiceScope(ctx), 'awbotdsh-intelligent-ecosystem: 设备绑定服务（日常工作）')
   const service = await InsightService.create(ctx)
   ctx.effect(() => () => { service.dispose() })
   const intel = IntelService.create(service.storeHandle)
@@ -140,7 +214,11 @@ export async function apply(ctx: Context): Promise<void> {
   // 知识库：原 awbotdsh-knowledge 已并入本插件；保留 awbotdshKnowledge 服务与 knowledge_* 工具契约。
   const knowledge = await applyKnowledge(ctx)
 
-  // 日常工作：招标查询、标书生成与本地 / 云端多维表格；平台账号统一取设备绑定（awbotdsh-link）。
+  // 日常工作：招标 / 标书 / Word / PPT / Excel / 多维表格 / 图示 / 原型 / 本机工程。
+  // 编程卡片的终端与环境探测是可选宿主能力，缺省时卡片只读并给出可行动提示。
+  const codeExecutor = createShellExecutor(ctx)
+  const codeEnv = ctx.get('awbotdshEnv') as CodeEnvProvider | undefined
+  const office = createLiveOfficeAdapter(() => ctx.get('officeKit'))
   const daily = await DailyService.create({
     llm: createLlmRunner(ctx, () => service.getSettings()),
     web: ctx.web,
@@ -153,8 +231,26 @@ export async function apply(ctx: Context): Promise<void> {
         return found ? { content: found.content } : undefined
       },
     },
+    code: {
+      ...(codeExecutor ? { executor: codeExecutor } : {}),
+      ...(codeEnv ? { env: codeEnv } : {}),
+    },
+    office,
   })
+  ctx.effect(() => () => { daily.dispose() }, 'awbotdsh-intelligent-ecosystem: 编程卡片进程回收')
   for (const definition of dailyTools(daily, ctx)) {
+    ctx.effect(() => ctx.tools.register(definition))
+  }
+  for (const definition of mindmapTools(daily.mindmap)) {
+    ctx.effect(() => ctx.tools.register(definition))
+  }
+  for (const definition of flowchartTools(daily.flowchart)) {
+    ctx.effect(() => ctx.tools.register(definition))
+  }
+  for (const definition of prototypeTools(daily.prototype)) {
+    ctx.effect(() => ctx.tools.register(definition))
+  }
+  for (const definition of codeTools(daily.code)) {
     ctx.effect(() => ctx.tools.register(definition))
   }
 
@@ -192,12 +288,6 @@ export async function apply(ctx: Context): Promise<void> {
   // 世界域服务：下游插件（如秘境奇遇）按契约取用，不 import 生态内部实现。
   ctx.effect(() => ctx.provide('awbotdshWorld', world))
   // 能力发现：契约版本、实际可用能力与面板 id，供下游做兼容判定。
-  const ecosystemInfo: EcosystemInfo = {
-    version: ECOSYSTEM_API_VERSION,
-    capabilities: ECOSYSTEM_CAPABILITIES,
-    panelIds: ECOSYSTEM_PANEL_IDS,
-  }
-  ctx.effect(() => ctx.provide('awbotdshEcosystemInfo', ecosystemInfo))
   // 任务桥：把世界待处理项同步到宿主任务管理；宿主没有 Schedule 时自动降级。
   const tasks = createTaskBridge({
     runtime: {
@@ -254,6 +344,34 @@ export async function apply(ctx: Context): Promise<void> {
   const tickets = await createHostTicketService()
   ctx.effect(() => ctx.provide('awbotdshTickets', tickets))
   registerRoomTicketRoutes(ctx, join(ecosystemRoot(), 'market', 'audit.jsonl'))
+  // 应用运行域：注册表、房主房间与传输挂接点在同一实例里；路由与稳定服务面共用它。
+  // 关闭时随插件下线关闭全部传输并结束房间，不把连接与座位留给下一代插件。
+  const appsRuntime = createAppsRuntime({ tickets })
+  ctx.effect(() => () => { appsRuntime.dispose() }, 'awbotdsh-intelligent-ecosystem: 应用运行域')
+  registerAppsRoutes(ctx, appsRuntime, join(ecosystemRoot(), 'market', 'audit.jsonl'))
+  // 稳定服务面：只读注册表/房间快照 + 房间票据签发，不暴露注册表、房间管理器与票据服务的可变对象。
+  ctx.effect(() => ctx.provide('awbotdshApps', createAppsService(appsRuntime)))
+
+  // 能力内核：内部域与外部插件共用同一套稳定服务；实现复用已有域服务与宿主能力。
+  const appCenterStore = new AppCenterStore(marketDir())
+  await appCenterStore.init()
+  const capabilityAssembly = provideCapabilities(ctx, {
+    daily,
+    knowledge,
+    mail,
+    assets,
+    p2p,
+    tickets,
+    reciprocity,
+    ledger,
+    appCenter: appCenterStore,
+  })
+  const ecosystemInfo: EcosystemInfo = {
+    version: ECOSYSTEM_API_VERSION,
+    capabilities: capabilityAssembly.capabilities,
+    panelIds: ECOSYSTEM_PANEL_IDS,
+  }
+  ctx.effect(() => ctx.provide('awbotdshEcosystemInfo', ecosystemInfo))
 
   // 营销工具（原 awbotdsh-marketing 插件已并入）：GEO、技能库与长文创作、SEO、分发、AI 获客、企微 SCRM、达人建联、Google 潜客、出海导航。
   await applyMarketing(ctx)

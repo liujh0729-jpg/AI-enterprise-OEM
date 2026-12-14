@@ -11,7 +11,7 @@ export function FenceCodeBlock({ lang, code, streaming, labels, diff }) {
     // The replaced hast pipeline appended one synthetic newline that
     // CodeBlock's display trim removes; feeding the bare value would make
     // that trim eat a REAL trailing blank line inside the fence instead.
-    , {
+    , { 
         // The replaced hast pipeline appended one synthetic newline that
         // CodeBlock's display trim removes; feeding the bare value would make
         // that trim eat a REAL trailing blank line inside the fence instead.

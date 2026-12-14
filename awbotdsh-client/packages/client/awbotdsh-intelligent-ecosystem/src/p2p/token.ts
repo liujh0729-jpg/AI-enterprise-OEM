@@ -1,7 +1,7 @@
 import { decodeRawPublicKey, verifyEd25519 } from './crypto.ts'
 import { peerIdOf } from './identity.ts'
-import { OBLIGATION, TOKEN_SCOPES } from '../bigdata/constants.ts'
-import type { LicenseClaims, TokenScope, TokenState, TokenVerdict } from '../bigdata/types.ts'
+import { TOKEN_RENEW_SECONDS, TOKEN_SCOPES } from './protocol.ts'
+import type { LicenseClaims, TokenScope, TokenState, TokenVerdict } from './protocol.ts'
 
 /** JWT 风格三段式；只接受 base64url，避免与 Origin 签发端格式漂移。 */
 function base64UrlDecode(value: string): Buffer | null {
@@ -101,7 +101,7 @@ export function hasScope(state: TokenState, scope: TokenScope): boolean {
 
 /** 临期（<24h）时心跳应带回新 token。 */
 export function needsRenewal(state: TokenState): boolean {
-  return state.verdict !== 'valid' || state.seconds_left < OBLIGATION.tokenRenewSeconds
+  return state.verdict !== 'valid' || state.seconds_left < TOKEN_RENEW_SECONDS
 }
 
 /** 令牌不可用时的错误码：过期与吊销必须区分，便于面板给出不同指引。 */

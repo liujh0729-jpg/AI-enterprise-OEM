@@ -120,6 +120,7 @@ python3 -c "import json,glob,collections; c=collections.Counter(); [c.update(jso
 
 - 入口：[verify-package-dependencies.ts](../../scripts/verify-package-dependencies.ts)，以 `pnpm run verify-package-dependencies` 运行，被 `scripts/run-gates.ts` 作为 `package-dependencies` 门禁调用，`.github/workflows/release.yml` 也直接运行它。
 - 策略正家：[package-dependency-policy.ts](../../scripts/package-dependency-policy.ts) 导出 `PACKAGE_DEPENDENCY_POLICY`；声明面、版本形态与豁免都在该文件定义，包级背景见 [packages/README.zh.md](../../packages/README.zh.md)。
+- `outsideFaceHostExportUses` 登记“唯一消费方在发布依赖面之外”的已评审 Host 导出。条目本身仍须分类，扫描每次都会回到该消费方重读具名导入：消费方消失、条目重复、导出未分类或消费方已属于发布面都会失败，而不是豁免该导出。
 - 边界：本页不列包清单、字段规则或阈值，只指向正家文件。
 - 查接线：`grep -rn "verify-package-dependencies" package.json .github/workflows scripts/run-gates.ts`。
 - 例外：修改扫描或策略须经对应领域专家确认，并在改动上记录理由。

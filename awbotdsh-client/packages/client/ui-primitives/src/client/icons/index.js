@@ -147,6 +147,10 @@ export const IconThinkOutlineMedium = productIcon('think-outline', 'medium');
 export const IconAgentPresetOutlineRegular = productIcon('agent-preset-outline', 'regular');
 /** Medium IconAgentPresetOutline artwork with a 1.3px stroke. */
 export const IconAgentPresetOutlineMedium = productIcon('agent-preset-outline', 'medium');
+/** Regular one-pixel IconHubOutline artwork: a central node wired to three satellite nodes. */
+export const IconHubOutlineRegular = productIcon('hub-outline', 'regular');
+/** Medium IconHubOutline artwork with a 1.3px stroke. */
+export const IconHubOutlineMedium = productIcon('hub-outline', 'medium');
 /** Regular one-pixel IconBrowseOutline artwork. */
 export const IconBrowseOutlineRegular = productIcon('browse-outline', 'regular');
 /** Medium IconBrowseOutline artwork with a 1.3px stroke. */
@@ -223,6 +227,10 @@ export const IconPlayOutlineMedium = productIcon('play-outline', 'medium');
 export const IconPauseOutlineRegular = productIcon('pause-outline', 'regular');
 /** Medium IconPauseOutline artwork with a 1.3px stroke. */
 export const IconPauseOutlineMedium = productIcon('pause-outline', 'medium');
+/** Regular one-pixel IconSpeakerOutline artwork. */
+export const IconSpeakerOutlineRegular = productIcon('speaker-outline', 'regular');
+/** Medium IconSpeakerOutline artwork with a 1.3px stroke. */
+export const IconSpeakerOutlineMedium = productIcon('speaker-outline', 'medium');
 /** Regular one-pixel IconFullscreenOutline artwork. */
 export const IconFullscreenOutlineRegular = productIcon('fullscreen-outline', 'regular');
 /** Medium IconFullscreenOutline artwork with a 1.3px stroke. */
@@ -407,6 +415,10 @@ export const IconChevronsUpDownOutlineMedium = productIcon('chevrons-up-down-out
 export const IconDragHandleOutlineRegular = productIcon('drag-handle-outline', 'regular');
 /** Medium IconDragHandleOutline artwork with a 1.3px stroke. */
 export const IconDragHandleOutlineMedium = productIcon('drag-handle-outline', 'medium');
+/** Regular IconDragDotsFill artwork: six filled dots, the same in both weights. */
+export const IconDragDotsFillRegular = productIcon('drag-dots-fill', 'regular');
+/** Medium IconDragDotsFill artwork: six filled dots, the same in both weights. */
+export const IconDragDotsFillMedium = productIcon('drag-dots-fill', 'medium');
 /** Regular one-pixel IconArchiveOffOutline artwork. */
 export const IconArchiveOffOutlineRegular = productIcon('archive-off-outline', 'regular');
 /** Medium IconArchiveOffOutline artwork with a 1.3px stroke. */
@@ -432,8 +444,36 @@ function appsAddIcon(weight) {
 export const IconAppsAddOutlineRegular = appsAddIcon('regular');
 /** Three entry tiles and an add mark with 1.3px strokes. */
 export const IconAppsAddOutlineMedium = appsAddIcon('medium');
+/** Desktop pointer arrowhead with one-pixel strokes, for pointer actions. */
+export const IconCursorOutlineRegular = productIcon('cursor-outline', 'regular');
+/** Desktop pointer arrowhead with 1.3px strokes, for pointer actions. */
+export const IconCursorOutlineMedium = productIcon('cursor-outline', 'medium');
+/** Keyboard with a key row and a space bar in one-pixel strokes, for typed input. */
+export const IconKeyboardOutlineRegular = productIcon('keyboard-outline', 'regular');
+/** Keyboard with a key row and a space bar in 1.3px strokes, for typed input. */
+export const IconKeyboardOutlineMedium = productIcon('keyboard-outline', 'medium');
+/** Viewfinder corners around a lens with one-pixel strokes, for screen captures. */
+export const IconScreenshotOutlineRegular = productIcon('screenshot-outline', 'regular');
+/** Viewfinder corners around a lens with 1.3px strokes, for screen captures. */
+export const IconScreenshotOutlineMedium = productIcon('screenshot-outline', 'medium');
+/** Application window with a title bar in one-pixel strokes. */
+export const IconWindowOutlineRegular = productIcon('window-outline', 'regular');
+/** Application window with a title bar in 1.3px strokes. */
+export const IconWindowOutlineMedium = productIcon('window-outline', 'medium');
 /** Regular floppy-disk save action. */
 export const IconSaveOutlineRegular = productIcon('save-outline', 'regular');
 /** Medium floppy-disk save action. */
 export const IconSaveOutlineMedium = productIcon('save-outline', 'medium');
+/** Regular one-pixel IconWifiOutline artwork. */
+export const IconWifiOutlineRegular = productIcon('wifi-outline', 'regular');
+/** Medium IconWifiOutline artwork with a 1.3px stroke. */
+export const IconWifiOutlineMedium = productIcon('wifi-outline', 'medium');
+/** Regular one-pixel IconWifiOffOutline artwork: Wi-Fi arcs crossed by a slash. */
+export const IconWifiOffOutlineRegular = productIcon('wifi-off-outline', 'regular');
+/** Medium IconWifiOffOutline artwork with a 1.3px stroke. */
+export const IconWifiOffOutlineMedium = productIcon('wifi-off-outline', 'medium');
+/** Regular remote connection phone artwork; both weights preserve its filled contours. */
+export const IconRemoteConnectionOutlineRegular = productIcon('remote-connection-outline', 'regular');
+/** Medium remote connection phone artwork; both weights preserve its filled contours. */
+export const IconRemoteConnectionOutlineMedium = productIcon('remote-connection-outline', 'medium');
 //# sourceMappingURL=index.js.map

@@ -207,7 +207,7 @@ const STAT_COLUMNS = [
 ] as const
 
 /**
- * 大数据状态库：`$DSH_HOME/awbotdsh-intelligent-work/bigdata/state.db`。
+ * 大数据状态库：`$DSH_HOME/awbotdsh-ecosystem/bigdata/state.db`。
  * 只承载库存、水位、队列、台账与统计；业务明细在不可变分片文件里，不进这个库。
  */
 export class BigdataState {

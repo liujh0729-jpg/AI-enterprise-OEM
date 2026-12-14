@@ -1,0 +1,281 @@
+/**
+ * 编程卡片的 Agent 工具面：绑定工程、环境体检、运行/停止、日志与预览。
+ * 工具链安装复用 awbotdsh_env_install；这里只读环境监测并在运行时给出缺失提示。
+ */
+import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
+import type { JsonValue } from '@deepseek-ai/dsh-util-values'
+import type { CodeService } from './service.ts'
+import type { CodeRunKind } from './types.ts'
+
+const output = {
+  schema: { type: 'json' as const },
+  render: (_args: unknown, value: unknown) => [{ type: 'text' as const, text: JSON.stringify(value).replace(/[<>&]/g, character => ({ '<': '\\u003c', '>': '\\u003e', '&': '\\u0026' })[character] ?? character) }],
+}
+
+function jsonValue (value: unknown): JsonValue {
+  return JSON.parse(JSON.stringify(value)) as JsonValue
+}
+
+function num (value: unknown): number {
+  const parsed = Math.floor(Number(value) || 0)
+  return parsed > 0 ? parsed : 0
+}
+
+function text (value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+const RUN_KINDS: CodeRunKind[] = ['install', 'dev', 'build', 'test', 'custom']
+
+export function codeTools (service: CodeService): ToolDefinition[] {
+  return [
+    defineTool({
+      name: 'daily_code_project',
+      description: 'List, bind, create, clone or rename a local coding project for the daily-work coding card. 中文：列出已绑定工程（action=list）、列出新建模板（action=templates）、绑定本机目录（action=open）、按模板新建（action=create）、从 Git 克隆（action=clone），或重命名（action=rename，id+name）。',
+      parameters: {
+        action: { type: 'string' as const, enum: ['list', 'templates', 'open', 'create', 'clone', 'rename'], required: true, description: '要执行的动作。' },
+        id: { type: 'number' as const, description: 'rename 时的工程 id。' },
+        path: { type: 'string' as const, description: 'open/create/clone 时的本机目录绝对路径。' },
+        name: { type: 'string' as const, description: '可选显示名、工程名或新名称。' },
+        template: { type: 'string' as const, description: 'create 时的模板 id（来自 action=templates）。' },
+        url: { type: 'string' as const, description: 'clone 时的 Git 仓库地址（http(s)、git@ 或 ssh）。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => {
+        if (args.action === 'templates') return jsonValue(service.templates())
+        if (args.action === 'create') {
+          const name = text(args.name)
+          return jsonValue(await service.createProject({
+            template: text(args.template),
+            path: text(args.path),
+            ...(name ? { name } : {}),
+          }))
+        }
+        if (args.action === 'clone') {
+          const name = text(args.name)
+          return jsonValue(await service.cloneProject({
+            url: text(args.url),
+            path: text(args.path),
+            ...(name ? { name } : {}),
+          }))
+        }
+        if (args.action === 'rename') {
+          return jsonValue(await service.renameProject(num(args.id), text(args.name)))
+        }
+        if (args.action === 'open') {
+          const name = text(args.name)
+          return jsonValue(await service.openProject({ path: text(args.path), ...(name ? { name } : {}) }))
+        }
+        return jsonValue(service.listProjects())
+      },
+    }),
+    defineTool({
+      name: 'daily_code_doctor',
+      description: 'Inspect coding readiness: bound projects, detected scripts, shell capability and the programming toolchain reported by the environment monitor (Git, JDK, Android SDK/emulator, WeChat DevTools, Flutter, Node, Python). 中文：检查编程准备情况：已绑定工程、识别出的命令、终端能力，以及环境监测里的编程工具链（Git、JDK、Android SDK/模拟器、微信开发者工具、Flutter、Node、Python）。',
+      parameters: {
+        projectId: { type: 'number' as const, description: '可选：只检查这个工程。' },
+        refresh: { type: 'boolean' as const, description: 'true 时强制重新扫描环境。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => jsonValue({
+        capabilities: service.capabilities(),
+        ...(num(args.projectId) ? { project: service.getProject(num(args.projectId)) } : {}),
+        env: await service.envItems(args.refresh === true),
+      }),
+    }),
+    defineTool({
+      name: 'daily_code_scripts',
+      description: 'List runnable scripts for a bound project: every package.json script as its package-manager command, or the detected presets when there is no package.json. 中文：列出工程可运行脚本：有 package.json 时返回全部 scripts 对应的包管理器命令，否则返回识别出的预设。',
+      parameters: {
+        projectId: { type: 'number' as const, required: true, description: '工程 id。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => jsonValue(await service.scripts(num(args.projectId))),
+    }),
+    defineTool({
+      name: 'daily_code_open',
+      description: 'Open a bound project folder in the OS file manager, or reveal one artifact under the project/code-artifacts directory. 中文：在系统文件管理器里打开工程目录，或定位工程目录/code-artifacts 里的一个产物。',
+      parameters: {
+        action: { type: 'string' as const, enum: ['folder', 'artifact'], required: true, description: 'folder 打开工程目录；artifact 定位一个产物。' },
+        projectId: { type: 'number' as const, required: true, description: '工程 id。' },
+        path: { type: 'string' as const, description: 'artifact 时的文件绝对路径。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => jsonValue(
+        args.action === 'artifact'
+          ? await service.revealArtifact(num(args.projectId), text(args.path))
+          : await service.openFolder(num(args.projectId)),
+      ),
+    }),
+    defineTool({
+      name: 'daily_code_git',
+      description: 'Read a bound project Git state (branch, latest commit, porcelain changes), read diff --stat, or initialize a repository. 中文：读取工程的 Git 状态（分支、最新提交、改动列表）、读取 diff 统计，或在工程里执行 git init；不提交、不推送。',
+      parameters: {
+        action: { type: 'string' as const, enum: ['status', 'diff', 'init'], required: true, description: 'status 读取状态；diff 读取改动统计；init 初始化仓库。' },
+        projectId: { type: 'number' as const, required: true, description: '工程 id。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => {
+        if (args.action === 'init') return jsonValue(await service.gitInit(num(args.projectId)))
+        if (args.action === 'diff') return jsonValue(await service.gitDiff(num(args.projectId)))
+        return jsonValue(await service.gitState(num(args.projectId)))
+      },
+    }),
+    defineTool({
+      name: 'daily_code_run',
+      description: 'Run install/dev/build/test/custom for a bound project through the host shell. Known package.json scripts and template presets start right away; any other command is a custom command and needs confirm=true, otherwise the call returns the command and cwd it would have run and starts nothing. Every run stops after timeoutMinutes (1-480, default 120) and is marked timeout. 中文：在绑定的工程里执行安装、开发、构建、测试或自定义命令；package.json 里的已知 scripts 与模板预设命令直接启动，其它命令属于自定义命令，必须带 confirm=true，否则只返回将执行的命令与 cwd、不启动进程；单次运行最长 timeoutMinutes 分钟（1-480，默认 120），到时强制结束并把 run 标记为 timeout。输出写入本机日志，不阻塞对话；返回 runId 后可用 daily_code_log 看日志、daily_code_preview 取端口。',
+      parameters: {
+        projectId: { type: 'number' as const, required: true, description: '工程 id。' },
+        kind: { type: 'string' as const, enum: RUN_KINDS, required: true, description: '运行类型。' },
+        command: { type: 'string' as const, description: '自定义命令；省略时使用工程识别出的预设。' },
+        confirm: {
+          type: 'boolean' as const,
+          description: '自定义命令的二次确认。English: required confirmation for a command that is not a known package.json script or template preset; pass true only after the user agreed to run exactly that command in that project. 中文：非 package.json 已知 scripts、非模板预设的命令必须带 true；先向用户确认要执行的命令与工程目录，再带 true 重试。已知 scripts 命令无需填写。',
+        },
+        timeoutMinutes: {
+          type: 'number' as const,
+          description: '最长运行分钟数，1-480，默认 120。English: maximum run length in minutes (1-480, default 120); the process is killed and the run is marked timeout when it is reached. 中文：单次运行最长分钟数（1-480，默认 120），到时强制结束并把 run 标记为 timeout。',
+        },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => {
+        const kind = RUN_KINDS.includes(args.kind as CodeRunKind) ? args.kind as CodeRunKind : 'custom'
+        const command = text(args.command)
+        return jsonValue(await service.startRun({
+          projectId: num(args.projectId),
+          kind,
+          ...(command ? { command } : {}),
+          ...(args.confirm === true ? { confirm: true } : {}),
+          ...(num(args.timeoutMinutes) ? { timeoutMinutes: num(args.timeoutMinutes) } : {}),
+        }))
+      },
+    }),
+    defineTool({
+      name: 'daily_code_stop',
+      description: 'Stop one running coding job started by the daily-work coding card. 中文：停止编程卡片启动的一次运行（通常是开发服务器）。',
+      parameters: {
+        runId: { type: 'number' as const, required: true, description: '运行 id。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => jsonValue(await service.stopRun(num(args.runId))),
+    }),
+    defineTool({
+      name: 'daily_code_log',
+      description: 'Read the tail of one coding run log. 中文：读取一次运行的日志尾部；完整日志在本机 code-logs 目录。',
+      parameters: {
+        runId: { type: 'number' as const, required: true, description: '运行 id。' },
+        tail: { type: 'number' as const, description: '最多返回多少行，默认 80，最大 500。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => jsonValue(await service.runLog(num(args.runId), num(args.tail) || 80)),
+    }),
+    defineTool({
+      name: 'daily_code_preview',
+      description: 'Return the local preview URL when a run has exposed a port, or take a headless Chrome screenshot of that page. 中文：运行输出里识别到本机端口后返回预览地址；screenshot=true 时用本机 Chrome/Chromium 无头截图并返回图片路径。',
+      parameters: {
+        runId: { type: 'number' as const, required: true, description: '运行 id。' },
+        screenshot: { type: 'boolean' as const, description: 'true 时截取网页截图；需要环境监测里检测到 Chrome/Chromium。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => jsonValue(
+        args.screenshot === true
+          ? await service.webScreenshot(num(args.runId))
+          : service.preview(num(args.runId)),
+      ),
+    }),
+    defineTool({
+      name: 'daily_code_artifacts',
+      description: 'List build artifacts found under dist/build/out/target/release/coverage for a bound project, with sizes and kinds. 中文：列出工程构建目录里的可交付产物（apk/aab/zip/exe/图片等），带大小与更新时间。',
+      parameters: {
+        projectId: { type: 'number' as const, required: true, description: '工程 id。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => jsonValue(await service.artifacts(num(args.projectId))),
+    }),
+    defineTool({
+      name: 'daily_code_package',
+      description: 'Package the detected build directories of a bound project into a local tar.gz and return its absolute path. 中文：把工程里检测到的构建目录打成 tar.gz（本机 code-artifacts 目录），返回绝对路径；打包前先跑一次构建。',
+      parameters: {
+        projectId: { type: 'number' as const, required: true, description: '工程 id。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => jsonValue(await service.packageArtifacts(num(args.projectId))),
+    }),
+    defineTool({
+      name: 'daily_code_wechat',
+      description: 'Open a WeChat mini-program project in DevTools or read its simulator screenshot and console errors. 中文：在微信开发者工具里打开绑定的小程序工程（action=open），或读取模拟器截图、页面路径与控制台错误（action=look）。look 前必须先 open。',
+      parameters: {
+        action: { type: 'string' as const, enum: ['open', 'look'], required: true, description: 'open 打开工程；look 截图并读错误。' },
+        projectId: { type: 'number' as const, required: true, description: '工程 id。' },
+        page: { type: 'string' as const, description: 'look 时可指定重新进入的页面路径，如 /pages/index/index。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => {
+        if (args.action === 'look') {
+          const page = text(args.page)
+          return jsonValue(await service.wechatLook(num(args.projectId), page || undefined))
+        }
+        return jsonValue(await service.wechatOpen(num(args.projectId)))
+      },
+    }),
+    defineTool({
+      name: 'daily_code_android',
+      description: 'Read or operate the Android emulator: screenshot, visible text/clickable centers, crash log, install/launch an APK, tap a center coordinate, type ASCII text, or send back/home/enter/delete. 中文：读取或操作安卓模拟器：截图、界面文字与可点坐标、闪退日志，安装并启动 APK，按中心坐标点按，输入 ASCII 文字，或发送返回/主页/回车/删除键。',
+      parameters: {
+        action: { type: 'string' as const, enum: ['look', 'open', 'tap', 'tapText', 'type', 'key', 'scroll', 'logs'], required: true, description: '要执行的动作。' },
+        projectId: { type: 'number' as const, required: true, description: '工程 id。' },
+        serial: { type: 'string' as const, description: 'look 时可指定 adb 设备序列号，如 emulator-5554。' },
+        apkPath: { type: 'string' as const, description: 'open 时可指定 APK 绝对路径；省略时用工程产物里最新的 APK。' },
+        x: { type: 'number' as const, description: 'tap 时的横坐标（来自 look 返回的中心点）。' },
+        y: { type: 'number' as const, description: 'tap 时的纵坐标。' },
+        text: { type: 'string' as const, description: 'type 时要输入的文字；tapText 时要点击的界面文字。' },
+        key: { type: 'string' as const, enum: ['back', 'home', 'enter', 'delete'], description: 'key 时要发送的按键。' },
+        direction: { type: 'string' as const, enum: ['up', 'down'], description: 'scroll 时的滑动方向。' },
+        lines: { type: 'number' as const, description: 'logs 时返回最近多少行，默认 200，最大 500。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => {
+        if (args.action === 'open') {
+          const apkPath = text(args.apkPath)
+          return jsonValue(await service.androidOpen(num(args.projectId), apkPath || undefined))
+        }
+        if (args.action === 'tap') {
+          return jsonValue(await service.androidTap(num(args.projectId), Number(args.x), Number(args.y)))
+        }
+        if (args.action === 'type') {
+          return jsonValue(await service.androidType(num(args.projectId), text(args.text)))
+        }
+        if (args.action === 'key') {
+          const key = ['back', 'home', 'enter', 'delete'].includes(text(args.key))
+            ? text(args.key) as 'back' | 'home' | 'enter' | 'delete'
+            : 'back'
+          return jsonValue(await service.androidKey(num(args.projectId), key))
+        }
+        if (args.action === 'logs') {
+          return jsonValue(await service.androidLogs(num(args.projectId), num(args.lines) || 200))
+        }
+        if (args.action === 'tapText') {
+          return jsonValue(await service.androidTapText(num(args.projectId), text(args.text)))
+        }
+        if (args.action === 'scroll') {
+          return jsonValue(await service.androidScroll(num(args.projectId), text(args.direction) === 'down' ? 'down' : 'up'))
+        }
+        const serial = text(args.serial)
+        return jsonValue(await service.androidLook(num(args.projectId), serial || undefined))
+      },
+    }),
+  ]
+}

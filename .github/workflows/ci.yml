@@ -43,6 +43,9 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # 共享包按包名从 dist 导入：finance-core（ABS 瀑布等财务纯函数，backend 转发使用）
+      # 与 contracts 同一步构建，先于 backend 的类型检查与测试。
+      - run: pnpm --filter @enterprise/finance-core build
       - run: pnpm --filter @enterprise/contracts build
       # 架构边界 + 插件能力声明一致性（原语/错误码/协议版本/站点矩阵/版本号 ↔ 契约与 manifest 零差异）。
       - run: pnpm check:architecture

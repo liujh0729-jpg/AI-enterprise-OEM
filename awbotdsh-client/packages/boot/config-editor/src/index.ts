@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { Context, FiberState, Service } from '@deepseek-ai/cordis'
+import { Context, Service, type FiberState } from '@deepseek-ai/cordis'
 import { parseEntryYaml, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import type { Entry, EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
 import type {} from '@deepseek-ai/dsh-hmr'
@@ -16,6 +16,9 @@ declare module '@deepseek-ai/cordis' {
     configEditor: ConfigEditor
   }
 }
+
+/** Numeric ACTIVE state: const enums have no runtime object under single-file transpilers. */
+const FIBER_ACTIVE = 2 as FiberState.ACTIVE
 
 function flatten(rows: EntryOptions[]): EntryOptions[] {
   return rows.flatMap(row => [row, ...row.group && Array.isArray(row.config) ? flatten(row.config as EntryOptions[]) : []])
@@ -187,7 +190,7 @@ export class ConfigEditor extends Service {
       const inherited = this.inherited(entry, loadProfileDirectory('dsh', profile.dir, profile.installAnchor))
       const next = change(current, inherited)
       const fiber = entry.fiber
-      if (fiber?.state === FiberState.ACTIVE) fiber.resolveConfig(next)
+      if (fiber?.state === FIBER_ACTIVE) fiber.resolveConfig(next)
       else if (requireActive) throw new Error('Configuration plugin is no longer active')
       await this.commit(beforePatches, new Map([[id, next]]), (document, items) => {
         const index = items.items.findLastIndex((item, index) => isMap(item)

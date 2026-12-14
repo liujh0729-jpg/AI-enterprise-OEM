@@ -2,7 +2,7 @@ import { mkdir, rm } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { sha256Hex } from './crypto.ts'
-import type { QueryRow } from '../bigdata/types.ts'
+import type { QueryRow } from './protocol.ts'
 
 /**
  * 结果层水印：每次对外应答都在本机 overlay 台账登记「谁、查了什么、命中哪些行」，

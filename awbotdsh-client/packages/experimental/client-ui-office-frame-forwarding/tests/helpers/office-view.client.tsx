@@ -36,7 +36,7 @@ export function officeViewFixture(kind: 'text' | 'spreadsheet' | 'presentation' 
   let channelNumber = 1, rx = brandString<FrameRxId>('rx')
   const nativeView = () => ({ rx, frameTimeoutMs: 1000 })
   const opened: OfficeOpenedDocument = { documentId: brandString<OfficeOpenedDocument['documentId']>('doc'),
-    format: kind === 'text' ? 'docx' : kind === 'spreadsheet' ? 'xlsx' : 'pptx', version: 'v1',
+    format: kind === 'text' ? 'docx' : kind === 'spreadsheet' ? 'xlsx' : 'pptx', version: 'v1', writable: false,
     nativeView: nativeView(),
     rendering: { operationTimeoutMs: 30000, overscanViewports: 0.5, reanchorHysteresis: 0.25, zoomSettleMs: 120, creditRetryLimit: 3,
       maxPagePreviewBytes: 1048576 },

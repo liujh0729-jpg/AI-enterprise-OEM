@@ -20,6 +20,10 @@ function open(): MailStore {
 }
 
 const base = { name: '工作邮箱', email: 'Me@Corp.test', imapHost: 'imap.corp.test', smtpHost: 'smtp.corp.test' }
+const EMPTY_STATE = {
+  version: 1, accounts: [], automations: [], bindings: [], records: [], drafts: [],
+  index: [], rules: [], templates: [], contacts: [], autoReplied: [],
+}
 
 describe('normalizeAccount', () => {
   it('defaults protocol, encryption and ports when only hosts are given', () => {
@@ -89,7 +93,7 @@ describe('normalizeAutomation', () => {
 describe('parseMailState', () => {
   it('starts from an empty state for anything unreadable', () => {
     for (const raw of [null, undefined, 'nope', 7, [], { accounts: 'x', records: 3 }]) {
-      expect(parseMailState(raw)).toEqual({ version: 1, accounts: [], automations: [], bindings: [], records: [], drafts: [] })
+      expect(parseMailState(raw)).toEqual(EMPTY_STATE)
     }
   })
 
@@ -151,6 +155,10 @@ describe('MailStore persistence', () => {
         status: 'done' as const, summary: null, errorCode: null, receivedAt: `2026-12-0${1 + (index % 4)}T00:00:00.000Z`,
       })),
       drafts: [],
+      index: [],
+      rules: [],
+      templates: [],
+      contacts: [],
     }
     mkdirSync(join(root, 'mailbox'), { recursive: true })
     writeFileSync(join(root, 'mailbox', 'state.json'), JSON.stringify(seeded))
@@ -190,7 +198,7 @@ describe('MailStore operations', () => {
     store.addRecord(record('a1', 'k1', new Date().toISOString()))
     store.addDraft({ accountId: 'a1', subject: 's', body: 'b', toAddress: 't@y.test' })
     store.removeAccount('a1')
-    expect(store.state).toEqual({ version: 1, accounts: [], automations: [], bindings: [], records: [], drafts: [] })
+    expect(store.state).toEqual(EMPTY_STATE)
   })
 
   it('answers a default automation for an account that never saved one', () => {
@@ -316,7 +324,7 @@ describe('defaults taken from the row being replaced', () => {
 
   it('drops rows that are not objects at all', () => {
     expect(parseMailState({ accounts: [7], automations: ['x'], bindings: ['b', 3], records: ['r'], drafts: ['d'] }))
-      .toEqual({ version: 1, accounts: [], automations: [], bindings: [], records: [], drafts: [] })
+      .toEqual(EMPTY_STATE)
   })
 
   it('updates one row while the others stay in place', () => {
@@ -345,5 +353,90 @@ describe('defaults taken from the row being replaced', () => {
     store.saveAccount({ id: 'ghost', email: 'g@corp.test', imapHost: 'imap.test' })
     expect(store.state.accounts.map(row => row.id)).toEqual(['ghost'])
     expect(store.saveAccount({ email: 'anon@corp.test', imapHost: 'imap.test' }).id).toHaveLength(36)
+  })
+})
+
+describe('light index, rules, templates and contacts', () => {
+  const entry = (key: string, overrides: Record<string, unknown> = {}) => ({
+    key, subject: `主题 ${key}`, fromAddress: 'peer@corp.test', fromName: '对方',
+    receivedAt: '2026-12-05T08:00:00.000Z', unread: true, hasAttachments: false, folder: 'INBOX', ...overrides,
+  })
+
+  it('merges headers, keeps the newest per account and searches them', () => {
+    const store = open()
+    store.saveAccount({ ...base, id: 'a1' })
+    store.mergeIndex('a1', [entry('k1'), entry('k2', { subject: '发票 3 月', unread: false })])
+    store.mergeIndex('a1', [entry('k1', { subject: '已更新' })])
+    expect(store.state.index).toHaveLength(2)
+    expect(store.indexEntries('a1', 10, 0, '发票')).toHaveLength(1)
+    expect(store.indexEntries('a1', 10, 0, '已更新')[0]).toMatchObject({ key: 'k1' })
+    expect(store.clearIndex('a1')).toBe(2)
+    expect(store.state.index).toHaveLength(0)
+  })
+
+  it('caps the index per account', () => {
+    const store = open()
+    store.saveAccount({ ...base, id: 'a1' })
+    store.mergeIndex('a1', Array.from({ length: MAIL_LIMITS.indexPerAccount + 5 }, (_unused, index) =>
+      entry(`k${index}`, { receivedAt: new Date(Date.UTC(2026, 0, 1) + index * 1000).toISOString() })))
+    expect(store.indexEntries('a1', MAIL_LIMITS.indexPerAccount + 10)).toHaveLength(MAIL_LIMITS.indexPerAccount)
+    // 最新的保留：k0 已被挤出。
+    expect(store.indexEntries('a1', MAIL_LIMITS.indexPerAccount).some(row => row.key === 'k0')).toBe(false)
+  })
+
+  it('normalizes rules, refuses empty conditions and removes them', () => {
+    const store = open()
+    store.saveAccount({ ...base, id: 'a1' })
+    const rule = store.saveRule({ accountId: 'a1', name: '广告', matchSender: 'SPAM.test', action: 'skip' })
+    expect(rule).toMatchObject({ matchSender: 'spam.test', action: 'skip', enabled: true })
+    expect(() => store.saveRule({ accountId: 'a1', name: '空', action: 'draft' })).toThrow('至少要有一个匹配条件')
+    expect(store.rules('a1')).toHaveLength(1)
+    expect(store.removeRule(rule.id)).toBe(true)
+    expect(store.removeRule(rule.id)).toBe(false)
+  })
+
+  it('keeps templates and refuses a nameless one', () => {
+    const store = open()
+    expect(() => store.saveTemplate({ accountId: '', subject: 's', body: 'b' })).toThrow('模板名称不能为空')
+    const template = store.saveTemplate({ accountId: 'a1', name: '报价', subject: '报价单', body: '{{日期}}' })
+    expect(store.templates('a1')).toHaveLength(1)
+    expect(store.removeTemplate(template.id)).toBe(true)
+  })
+
+  it('collects contacts and counts repeat senders', () => {
+    const store = open()
+    store.saveAccount({ ...base, id: 'a1' })
+    store.touchContacts('a1', [{ address: 'Peer@Corp.test', name: '对方' }], '2026-12-05T00:00:00.000Z')
+    store.touchContacts('a1', [{ address: 'peer@corp.test', name: '' }], '2026-12-06T00:00:00.000Z')
+    expect(store.contacts()).toEqual([{
+      address: 'peer@corp.test', name: '对方', accountId: 'a1', count: 2, lastSeenAt: '2026-12-06T00:00:00.000Z',
+    }])
+    expect(store.removeContact('peer@corp.test')).toBe(true)
+    expect(store.contacts()).toHaveLength(0)
+  })
+
+  it('reports scheduled drafts only when due and tracks the daily quota', () => {
+    const store = open()
+    const account = store.saveAccount({ ...base, id: 'a1' })
+    store.addDraft({ accountId: 'a1', subject: '晚点', body: 'b', toAddress: 'p@t.test', sendAt: '2026-12-05T08:00:00.000Z' })
+    store.addDraft({ accountId: 'a1', subject: '更晚', body: 'b', toAddress: 'p@t.test', sendAt: '2030-01-01T00:00:00.000Z' })
+    expect(store.dueDrafts(Date.parse('2026-12-06T00:00:00.000Z'))).toHaveLength(1)
+    store.patchAccount('a1', { autoSend: true, autoSendDailyLimit: 2 })
+    const enabled = store.account('a1') ?? account
+    expect(store.autoSendQuotaLeft(enabled, '2026-12-06')).toBe(2)
+    store.markAutoSent('a1', '2026-12-06')
+    expect(store.autoSendQuotaLeft(store.account('a1') ?? enabled, '2026-12-06')).toBe(1)
+    expect(store.autoSendQuotaLeft(store.account('a1') ?? enabled, '2026-12-07')).toBe(2)
+  })
+})
+
+describe('auto reply ledger', () => {
+  it('remembers the last reply per sender and forgets it after the window', () => {
+    const store = open()
+    store.saveAccount({ ...base, id: 'a1' })
+    expect(store.repliedRecently('a1', 'Peer@Corp.test', Date.now(), 86400000)).toBe(false)
+    store.recordAutoReply('a1', 'peer@corp.test', new Date().toISOString())
+    expect(store.repliedRecently('a1', 'peer@corp.test', Date.now(), 86400000)).toBe(true)
+    expect(store.repliedRecently('a1', 'peer@corp.test', Date.now() + 2 * 86400000, 86400000)).toBe(false)
   })
 })

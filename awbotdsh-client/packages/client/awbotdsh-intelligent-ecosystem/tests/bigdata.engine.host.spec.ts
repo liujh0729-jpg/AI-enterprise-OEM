@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { QueryEngine } from '../src/bigdata/engine.ts'
 import { compactDeltas } from '../src/p2p/delta-compact.ts'
+import { deltasDir } from '../src/bigdata/settings.ts'
 import { IngestQueue } from '../src/bigdata/ingest.ts'
 import { P2PError } from '../src/bigdata/errors.ts'
 import { RegistryCache } from '../src/bigdata/registry.ts'
@@ -246,7 +247,7 @@ describe('bigdata query engine', () => {
     expect(before.data.find(row => row.id === '1')?.name).toBe('v2')
     expect(before.data.map(row => row.id)).not.toContain('2')
 
-    const result = await compactDeltas(state, 'enterprise', 1)
+    const result = await compactDeltas(state, 'enterprise', { deltasDir, keepAfter: 1 })
     expect(result.compacted).toBe(2)
     const after = await engine.query({ dataset: 'enterprise', filters: { city: '广州' }, limit: 10, scene: 't' })
     expect(after.data.find(row => row.id === '1')?.name).toBe('v2')

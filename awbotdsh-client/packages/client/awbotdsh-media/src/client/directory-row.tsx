@@ -8,6 +8,8 @@ import { createElement as h, type ChangeEvent, type CSSProperties, useEffect, us
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { getJson, isRecord, postJson } from './http.js'
+import { API_PATHS } from './api/paths.js'
 import { NS } from './locales.js'
 
 /** 目录行注入面：读写本插件的目录，并可打开系统目录选择器。 */
@@ -33,36 +35,20 @@ const BUTTON: CSSProperties = { fontSize: 12, padding: '6px 10px', borderRadius:
 
 /** 读取当前项目目录。 */
 export function readWorkspaceDir(): Promise<{ directory: string }> {
-  return call('state').then((data) => {
-    const directory = data !== null && typeof data === 'object' && 'workspaceDir' in data && typeof data.workspaceDir === 'string' ? data.workspaceDir : ''
+  return getJson<unknown>(API_PATHS.state, { failOnBodyError: true }).then((data) => {
+    const directory = isRecord(data) && typeof data.workspaceDir === 'string' ? data.workspaceDir : ''
     return { directory }
   })
 }
 
 /** 保存新的项目目录；空串由宿主恢复默认。 */
 export async function writeWorkspaceDir(path: string): Promise<void> {
-  await call('settings', { workspaceDir: path })
+  await postJson(API_PATHS.settings, { workspaceDir: path }, { failOnBodyError: true })
 }
 
 /** 打开系统目录选择器。 */
 export async function pickDirectory(ctx: Context): Promise<string | null> {
   return ctx.uiWorkspace.pickDirectory()
-}
-
-async function call(action: string, payload: Record<string, unknown> = {}): Promise<unknown> {
-  const response = await fetch('/api/drama/' + action, {
-    method: action === 'state' ? 'GET' : 'POST',
-    headers: { 'content-type': 'application/json' },
-    ...(action === 'state' ? {} : { body: JSON.stringify(payload) }),
-  })
-  const data: unknown = await response.json().catch(() => null)
-  if (!response.ok || (data !== null && typeof data === 'object' && 'error' in data && data.error)) throw new Error(errorText(data))
-  return data
-}
-
-function errorText(data: unknown): string {
-  if (data !== null && typeof data === 'object' && 'error' in data && typeof data.error === 'string' && data.error) return data.error
-  return '请求失败'
 }
 
 /**

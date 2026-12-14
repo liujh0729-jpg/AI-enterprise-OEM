@@ -369,7 +369,7 @@ function renderTableRow(row, cellTag, align, key, context) {
     for (let index = 0; index < length; index++) {
         const cell = row.children[index];
         const alignValue = align?.[index];
-        cells.push(createElement(cellTag,
+        cells.push(createElement(cellTag, 
         // hast-util-to-jsx-runtime's default tableCellAlignToStyle turned the
         // deprecated align attribute into an inline style; keep that DOM.
         { key: index, style: alignValue == null ? undefined : { textAlign: alignValue } }, ...(cell === undefined ? [] : renderChildren(cell.children, context))));

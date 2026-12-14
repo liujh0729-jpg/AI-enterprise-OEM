@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { UploadRuntime } from './contracts.js'
+import { httpFetch } from './io.js'
 
 /** One attached reference image as the session log records it. */
 interface AttachmentLike {
@@ -82,7 +83,7 @@ export async function uploadImage(runtime: UploadRuntime, args: UploadImageArgs,
   const extension = ({ 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' } as Record<string, string>)[mime]
   const filename = 'dsh-' + randomUUID() + '.' + extension
   const { boundary, body } = multipartBody({ filename, mime, bytes, fields: { type: 'input', overwrite: 'false' } })
-  const response = await fetch(runtime.url + '/upload/image', { method: 'POST',
+  const response = await httpFetch(runtime.url + '/upload/image', { method: 'POST',
     headers: { 'content-type': 'multipart/form-data; boundary=' + boundary, 'content-length': String(body.length) },
     body: new Uint8Array(body), signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000) })
   // A non-2xx body carries the reason (a path outside the input dir, an unsupported extension), and

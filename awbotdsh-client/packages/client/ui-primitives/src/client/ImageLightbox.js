@@ -2,6 +2,7 @@ import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
 import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { IconCloseOutlineRegular } from "./icons/index.js";
+import { menuPopupSelector } from "./useModalLayer.js";
 import css from './ImageLightbox.module.css';
 /**
  * Document-level original-image preview opened by clicking a thumbnail.
@@ -25,7 +26,7 @@ export function ImageLightbox({ src, alt, labels, onClose, contextMenuProps }) {
         closeRef.current?.focus();
         const onKeyDown = (event) => {
             // A portaled image menu owns Escape and Tab until it returns focus.
-            if (event.defaultPrevented || document.activeElement?.closest('[role="menu"]'))
+            if (event.defaultPrevented || document.activeElement?.closest(menuPopupSelector))
                 return;
             if (event.key === 'Escape') {
                 event.stopPropagation();

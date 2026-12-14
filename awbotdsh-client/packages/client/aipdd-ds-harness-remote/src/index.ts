@@ -42,7 +42,6 @@ import { LocalPluginUpgrade, type PluginManagerUpdate } from './plugin-self-upda
 import { assertRemoteEventSource } from './tui-event-source.js'
 import {
   createOwnerPeerFactory,
-  ownerPeerConstructor,
   type OwnerPeerLike,
   type OwnerPeerServiceLike,
 } from './owner-peer.js'
@@ -333,18 +332,16 @@ async function activate(
     const nativeTypertGateway = ctx.get('typertGateway') as TypertGatewayLike
     // Only the authenticated ConnectionController callback creates per-connection
     // owner peers. Never share a browser Peer or accept a principal from the tunnel.
-    let connectionExports: Record<string, unknown> = {}
-    try {
-      connectionExports = await import('@deepseek-ai/dsh-client-connection') as Record<string, unknown>
-    } catch {
-      // The peer is optional; the Connection Host service below provides Peer.
-    }
-    // Harness 0.2.2 dereferences `peer.signal` for forwarded Remote events. Prefer
-    // the official Peer export, then the Connection Host service (resolved lazily),
-    // and finally an isolated stand-in owner Peer when neither is available.
+    //
+    // Harness 0.2.2 dereferences `peer.signal` for forwarded Remote events. The
+    // Connection Host service mints the official owner Peer (`createPeer`), and an
+    // isolated stand-in covers compositions without one. The optional
+    // `@deepseek-ai/dsh-client-connection` peer is never imported here: its `Peer` is
+    // already reachable through that service, and a dynamic import would also publish
+    // an unbounded `*` runtime edge in the package dependency policy.
     const createOwnerPeer = createOwnerPeerFactory(
       ctx,
-      ownerPeerConstructor(connectionExports),
+      undefined,
       () => safeGetService(ctx, 'connection') as OwnerPeerServiceLike | undefined,
     )
     const hostConnectionPeer = createOwnerPeer()

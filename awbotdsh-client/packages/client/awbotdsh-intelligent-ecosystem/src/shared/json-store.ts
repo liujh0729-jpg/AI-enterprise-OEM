@@ -1,10 +1,9 @@
 /**
- * 本插件共享的原子 JSON 读写：设置与台账的统一落盘方式。
- * 临时文件加改名，读者永远看不到半截 JSON；权限仅当前用户可读写。
- * @module @aipdd/dsh-awbotdsh-intelligent-work/shared/json-store
+ * 本插件共享的原子 JSON 读写：复用宿主 `dsh-atomic-write`，不再各自实现临时文件与改名。
+ * @module @aipdd/dsh-awbotdsh-intelligent-ecosystem/shared/json-store
  */
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 
 /** 读取并解析一个 JSON 文件；缺失或损坏时返回 null，由调用方决定默认值。 */
 export async function readJsonFile(file: string): Promise<unknown | null> {
@@ -15,18 +14,12 @@ export async function readJsonFile(file: string): Promise<unknown | null> {
   }
 }
 
-/**
- * 原子写入：`serialize` 的产物先落临时文件，再改名替换目标。
- * 目标存在但不可 rename 覆盖（Windows 占用）时删除后重试一次。
- */
+/** 只有“文件不存在”或“内容不是 JSON”可以按空库初始化；权限、占用等读失败必须上抛。 */
+export function isMissingOrInvalidJson (error: unknown): boolean {
+  return (error as NodeJS.ErrnoException).code === 'ENOENT' || error instanceof SyntaxError
+}
+
+/** 原子写入：宿主轮子负责临时文件、Windows 占用重试与权限收窄。 */
 export async function writeJsonFile(file: string, value: unknown): Promise<void> {
-  await mkdir(dirname(file), { recursive: true })
-  const temp = `${file}.tmp-${process.pid}-${Date.now()}`
-  await writeFile(temp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 })
-  try {
-    await rename(temp, file)
-  } catch {
-    await rm(file, { force: true })
-    await rename(temp, file)
-  }
+  await writeFileAtomic(file, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 })
 }

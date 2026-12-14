@@ -1,3 +1,4 @@
+import { modelFieldHint } from '../fields.js'
 import type { ToolExecutor } from '../fields.js'
 import type { ToolRun } from '../run.js'
 import { text } from './shared.js'
@@ -28,7 +29,7 @@ export const imageGenerateExecutor: ToolExecutor = {
       label: { zh: '提示词', en: 'Prompt' },
       placeholder: { zh: '主体、场景、光线、构图与画风', en: 'Subject, scene, lighting, composition and style' },
     },
-    { key: 'model', type: 'model', modelKind: 'image', label: { zh: '图像模型', en: 'Image model' }, hint: { zh: '留空自动选择。', en: 'Leave empty to auto-select.' } },
+    { key: 'model', type: 'model', modelKind: 'image', label: { zh: '图像模型', en: 'Image model' }, hint: modelFieldHint() },
     {
       key: 'size',
       type: 'select',

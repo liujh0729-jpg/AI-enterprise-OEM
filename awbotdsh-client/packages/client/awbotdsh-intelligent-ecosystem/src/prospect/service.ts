@@ -1,4 +1,4 @@
-import type { BigDataService } from '../bigdata/service.ts'
+import type { BigDataService } from '../bigdata/public.ts'
 import type { LlmRunner } from '../llm.ts'
 import type { InsightStore } from '../store.ts'
 import type { InsightProspect, ProspectStatus } from '../types.ts'

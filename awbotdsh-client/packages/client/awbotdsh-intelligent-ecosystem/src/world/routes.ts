@@ -12,7 +12,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { WorldError, type WorldSessionLike } from './session.ts'
-import { handleSupplyAction } from '../supply/routes.ts'
+import { handleSupplyAction } from '../supply/public.ts'
 
 /** 既有客户端使用的世界 API 路径。 */
 const API_PATH = '/api/awbotdsh/small-world'

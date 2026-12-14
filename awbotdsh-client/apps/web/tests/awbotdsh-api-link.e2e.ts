@@ -1,6 +1,8 @@
 import { fileURLToPath } from 'node:url'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { launchWebScaffold, type WebScaffold } from './scaffold.ts'
+import { chromium } from 'playwright'
+import { afterAll, beforeAll, describe, expect, it, onTestFailed, onTestFinished } from 'vitest'
+import { launchWebScaffold, watchConsole, type WebScaffold } from './scaffold.ts'
+import { saveFailureShot, ZH_BROWSER_LOCALE } from './support.ts'
 
 describe('web e2e: AWBotDSH api-link plugin', () => {
   let scaffold: WebScaffold
@@ -56,8 +58,9 @@ describe('web e2e: AWBotDSH api-link plugin', () => {
   it('writes media API settings into the merged entry namespace', async () => {
     const statusRes = await scaffold.hostFetch('/api/platform/media-api/status')
     expect(statusRes.status).toBe(200)
-    const status = await statusRes.json() as { billing?: string; enabled?: boolean }
-    expect(['points', 'awcoin']).toContain(status.billing)
+    // status 报的是通道偏好 preference（旧名 billing 已随接口能力改名），设置写入仍用 billing 键。
+    const status = await statusRes.json() as { preference?: string; enabled?: boolean }
+    expect(['auto', 'points', 'awcoin']).toContain(status.preference)
 
     const saveRes = await scaffold.hostFetch('/api/platform/media-api/settings', {
       method: 'POST',
@@ -105,4 +108,30 @@ describe('web e2e: AWBotDSH api-link plugin', () => {
     const cleared = await clearRes.json() as { mediakit?: { configured?: boolean } }
     expect(cleared.mediakit?.configured).toBe(false)
   }, 60_000)
+
+  // 回归：设置里的「设备绑定」入口不依赖 DeepSeek 登录。
+  // 账号页只承载 settings.account.top 的设备绑定卡片，分区随 account/watch 访问权注册，
+  // 因此未登录 DeepSeek 的新装也能从设置进入并看到绑定状态。
+  it('shows the device-binding card in Settings → Account before any DeepSeek sign-in, without page errors', async () => {
+    const browser = await chromium.launch()
+    onTestFinished(() => browser.close())
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: ZH_BROWSER_LOCALE })
+    // 首次引导已看过的回访状态：它只是遮住设置入口，与本用例的可见性断言无关。
+    await page.addInitScript(() => { localStorage.setItem('awbotdsh.welcome.seen.v1', '1') })
+    const consoleTripwire = watchConsole(page)
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-api-link-device-binding'))
+    await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+    // 左下角是 api-link 的平台账户行（priority -1 覆盖内核账号菜单）。
+    await page.getByRole('button', { name: '平台账户', exact: true }).click()
+    await page.getByRole('menuitem', { name: '设置', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '设置', exact: true })
+    await dialog.getByRole('button', { name: '账号与余额', exact: true }).click()
+    const section = dialog.getByRole('region', { name: '账号与余额', exact: true })
+    await section.waitFor()
+    // 卡片标题可见，并给出明确状态（未配对时「尚未绑定」，已配对时「当前：…」）。
+    await expect.poll(() => section.innerText(), { timeout: 30_000 }).toContain('设备绑定')
+    await expect.poll(() => section.innerText(), { timeout: 30_000 }).toMatch(/尚未绑定|当前：/)
+    expect(await section.innerText()).not.toContain('已登录 DeepSeek')
+    expect(consoleTripwire.pageErrors).toEqual([])
+  }, 120_000)
 })

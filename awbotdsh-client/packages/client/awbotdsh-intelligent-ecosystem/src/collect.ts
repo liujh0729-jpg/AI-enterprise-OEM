@@ -506,3 +506,5 @@ export async function collectFromSearch(
     return base
   }
 }
+
+export { fetchUrlIssue, assertFetchableUrl } from './shared/url-policy.ts'

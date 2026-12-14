@@ -6,9 +6,10 @@
  * 注入回调，把一次时序问题缓存成了持久错误。这里真实装载插件后同步两次，
  * 断言拿到平台渠道且没有错误。
  *
- * 线上症状 2：平台下发的 AIPDD 渠道与用户自己填的 AIPDD 路由各占一条记录。
- * 同步把 AIPDD 渠道并入唯一的 `AIPDD` 路由，Key 与 API 聚合设置共用
- * `AIPDD_API_KEY`，并按先来先填：已有 Key 绝不被平台值覆盖。
+ * 线上症状 2：平台下发的 AIPDD 渠道与工作台授权各占一条供应商记录。
+ * 现在工作台授权就是 AIPDD：授权只把 Key 与模型并进唯一的 `aipdd` 行，
+ * 不再保留单独的 `awbotdsh-platform` 行；Key 与 API 聚合设置共用
+ * `AIPDD_API_KEY`，按先来先填，已有 Key 绝不被平台值覆盖。
  */
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
@@ -28,6 +29,8 @@ interface Report {
   thirdProviderKeys?: string[]
   aipddDisplayName?: string
   aipddApiKeyEnv?: string
+  aipddModels?: string[]
+  hasWorkbenchRow?: boolean
   hasPlatformAipddRow?: boolean
 }
 
@@ -59,15 +62,17 @@ it('syncs platform model channels without caching a not-ready error', async () =
   expect(report.statusError).toBe('')
 }, LOADER_SMOKE_TEST_TIMEOUT_MS)
 
-it('merges the platform AIPDD channel into the single AIPDD record and keeps the first key', async () => {
+it('merges the workbench grant into the single AIPDD record and keeps the first key', async () => {
   const report = await syncReport({ env: { LINK_BOOT_AIPDD: '1' } })
   expect(report.firstProviderKeys).toEqual(['aipdd', 'doubao'])
   expect(report.firstError).toBe('')
   expect(report.aipddKeyOnFirstSync).toBe('sk-channel-aipdd')
   expect(report.aipddKeyAfterUserEdit).toBe('sk-user-kept')
   expect(report.thirdProviderKeys).toEqual(['aipdd', 'doubao'])
-  expect(report.aipddDisplayName).toBe('AIPDD')
+  expect(report.aipddDisplayName).toBe('AIPDD（AIworkin）')
   expect(report.aipddApiKeyEnv).toBe('AIPDD_API_KEY')
+  expect(report.aipddModels).toContain('aipdd-chat')
+  expect(report.hasWorkbenchRow).toBe(false)
   expect(report.hasPlatformAipddRow).toBe(false)
 }, LOADER_SMOKE_TEST_TIMEOUT_MS)
 

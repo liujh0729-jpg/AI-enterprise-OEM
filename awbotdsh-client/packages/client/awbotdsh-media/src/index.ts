@@ -8,8 +8,8 @@ import { DramaService } from './service.js'
 import { DRAMA_SKILL_CONTENT, DRAMA_SKILL_DESCRIPTION, DRAMA_SKILL_NAME, DRAMA_SKILL_WHEN } from './skill.js'
 import { toolboxTools } from './toolbox/agent-tools.js'
 import { dramaTools } from './tools.js'
-import { VECTCUT_SKILL_CONTENT, VECTCUT_SKILL_DESCRIPTION, VECTCUT_SKILL_NAME } from './vectcut-skill.js'
-import { vectcutTools } from './vectcut-tools.js'
+import { VECTCUT_SKILL_CONTENT, VECTCUT_SKILL_DESCRIPTION, VECTCUT_SKILL_NAME } from './tools/vectcut/skill.js'
+import { vectcutTools } from './tools/vectcut/tools.js'
 
 export const name = 'awbotdsh-media'
 // `jobs` is optional: without the harness job registry the media pipeline still
@@ -26,7 +26,7 @@ export async function apply(ctx: Context): Promise<void> {
   if (jobs !== undefined) ctx.effect(() => jobs.attachController('awbotdsh-media'))
   for (const definition of dramaTools(service)) ctx.effect(() => ctx.tools.register(definition))
   for (const definition of toolboxTools(service)) ctx.effect(() => ctx.tools.register(definition))
-  for (const definition of vectcutTools()) ctx.effect(() => ctx.tools.register(definition))
+  for (const definition of vectcutTools(service.vectcutToolBridge())) ctx.effect(() => ctx.tools.register(definition))
   registerRoutes(ctx, service)
   try {
     await applyComfyUI(ctx, fileURLToPath(new URL('../assets/comfyui/', import.meta.url)))

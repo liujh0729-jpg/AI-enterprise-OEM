@@ -1,0 +1,3 @@
+- insert:
+    - id: awbotdsh-secret-realm
+      name: '@aipdd/dsh-awbotdsh-secret-realm'

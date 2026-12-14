@@ -7,7 +7,7 @@
  * - `optional`：有母机时获得目录与官方通道，没有时纯 DHT 照常工作；
  * - `none`：从不读取母机目录，也不设发布者白名单。
  * 端口、Bootstrap、磁盘配额等环境配置只读 `ctx.p2pEnv`（由 awbotdsh-api-link 持有）。
- * @module @aipdd/dsh-awbotdsh-intelligent-work/p2p/service
+ * @module @aipdd/dsh-awbotdsh-intelligent-ecosystem/p2p/service
  */
 import type { DhtNode } from './dht.ts'
 import type { NodeIdentity } from './identity.ts'

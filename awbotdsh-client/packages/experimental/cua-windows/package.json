@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-cua-windows",
   "description": "Windows C# computer use through shared application and window objects",
-  "version": "1.8.3",
+  "version": "1.8.4",
   "publishConfig": {
     "access": "public"
   },

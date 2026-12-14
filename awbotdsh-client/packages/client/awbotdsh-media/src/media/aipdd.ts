@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { MediaStatus } from '../types.js'
-import { pickHostModel } from '../toolbox/models.js'
+import { missingModelError, pickHostModel } from '../toolbox/models.js'
 import { optionalMediaGateway, requireMediaGateway } from './gateway.js'
 
 export async function probeAipdd(ctx: Context): Promise<MediaStatus> {
@@ -37,12 +37,6 @@ export async function probeAipdd(ctx: Context): Promise<MediaStatus> {
   }
 }
 
-const MODEL_KIND_LABEL: Record<'image' | 'video' | 'audio', string> = {
-  image: '图片',
-  video: '视频',
-  audio: '语音',
-}
-
 /**
  * Resolve the model a media stage runs with: the explicit choice first, then
  * the model configured under Settings → Models. Nothing is looked up remotely.
@@ -52,11 +46,11 @@ const MODEL_KIND_LABEL: Record<'image' | 'video' | 'audio', string> = {
  * @param _signal - unused lookup signal, kept for caller symmetry.
  * @returns the resolved model id.
  */
-export async function resolveMediaModel(ctx: Context, kind: 'image' | 'video' | 'audio', explicit: string, _signal: AbortSignal): Promise<string> {
+export function resolveMediaModel(ctx: Context, kind: 'image' | 'video' | 'audio', explicit: string, _signal: AbortSignal): string {
   if (explicit && explicit.trim()) return explicit.trim()
-  const picked = await pickHostModel(ctx, kind)
+  const picked = pickHostModel(ctx, kind)
   if (picked) return picked
-  throw new Error(`还没有可用的${MODEL_KIND_LABEL[kind]}模型：请到「设置 → 模型」添加并选择一个${MODEL_KIND_LABEL[kind]}模型后重试`)
+  throw new Error(missingModelError(kind))
 }
 
 function mimeOf(path: string): string {

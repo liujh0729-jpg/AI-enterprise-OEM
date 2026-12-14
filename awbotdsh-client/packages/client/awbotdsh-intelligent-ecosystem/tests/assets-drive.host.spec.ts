@@ -7,8 +7,8 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { DriveStore } from '../src/assets/drive.js'
-import { FileStore } from '../src/assets/files.js'
+import { DriveStore } from '../src/assets/drive.mjs'
+import { FileStore } from '../src/assets/files.mjs'
 
 const roots: string[] = []
 afterEach(async () => {

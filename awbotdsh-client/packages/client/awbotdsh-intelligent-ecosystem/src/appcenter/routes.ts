@@ -4,7 +4,9 @@ import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import type { ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { readFile, rm, mkdir, writeFile } from 'node:fs/promises'
-import { AppCenterError } from './manifest.ts'
+import { createHash } from 'node:crypto'
+import { fetchUrlIssue } from '../shared/url-policy.ts'
+import { AppCenterError, APP_ID_PATTERN } from './manifest.ts'
 import type { AppCenterEntry } from './manifest.ts'
 import { loadSources, saveSources, sourceOfInput, indexCacheDir, marketDir, appsDir, type StoredSource } from './config.ts'
 import { GitHubAppCenterSource, type SourceSpec } from './source.ts'
@@ -133,6 +135,49 @@ async function refreshSources(target?: StoredSource): Promise<{ ok: number; fail
   return { ok, failed }
 }
 
+let sharedStoreReady: Promise<AppCenterStore> | undefined
+
+/** 安装台账单例：所有请求共享同一实例，避免并发 upsert/remove 丢更新。 */
+function storeOf (): Promise<AppCenterStore> {
+  if (!sharedStoreReady) {
+    const created = new AppCenterStore(marketDir())
+    sharedStoreReady = created.init().then(() => created)
+  }
+  return sharedStoreReady
+}
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
+
+/** 安装包下载：https + 公网地址 + 手动逐跳白名单，响应体有硬上限。 */
+async function downloadPackage (url: string, maxBytes: number): Promise<Uint8Array> {
+  let current = url
+  for (let hop = 0; hop <= 5; hop += 1) {
+    const parsed = new URL(current)
+    if (parsed.protocol !== 'https:') throw new AppCenterError('package.http-blocked', `安装包只允许 https：${current}`)
+    const issue = fetchUrlIssue(current)
+    if (issue) throw new AppCenterError('package.host-blocked', `安装包地址不可用：${issue}`)
+    const response = await fetch(current, {
+      headers: { accept: 'application/octet-stream' },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(60_000),
+    })
+    if (REDIRECT_STATUSES.has(response.status)) {
+      const location = response.headers.get('location')
+      await response.body?.cancel().catch(() => undefined)
+      if (!location) throw new AppCenterError('package.redirect-invalid', '重定向缺少 location')
+      current = new URL(location, current).toString()
+      continue
+    }
+    if (!response.ok) throw new AppCenterError('package.http-error', `下载失败：HTTP ${response.status}`)
+    const declared = Number(response.headers.get('content-length') ?? '0')
+    if (Number.isFinite(declared) && declared > maxBytes) throw new AppCenterError('package.too-large', '安装包超过大小上限')
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    if (bytes.byteLength > maxBytes) throw new AppCenterError('package.too-large', '安装包超过大小上限')
+    return bytes
+  }
+  throw new AppCenterError('package.redirect-too-many', '安装包重定向次数过多')
+}
+
 async function fetchEntry(appId: string): Promise<{ entry: AppCenterEntry; source: string; bytes: Uint8Array }> {
   const { apps } = await readCachedApps()
   const found = apps.find(item => item.app.appId === appId)
@@ -143,22 +188,17 @@ async function fetchEntry(appId: string): Promise<{ entry: AppCenterEntry; sourc
   const cacheFile = join(marketDir(), 'packages', `${entry.sha256}.zip`)
   try {
     const cached = await readFile(cacheFile)
-    if (cached.byteLength > 0 && cached.byteLength <= maxBytes) {
+    if (cached.byteLength > 0 && cached.byteLength <= maxBytes
+      && createHash('sha256').update(cached).digest('hex') === entry.sha256) {
       return { entry, source: found.source, bytes: new Uint8Array(cached) }
     }
   } catch {
     // 缓存缺失时回退到网络下载。
   }
-  const response = await fetch(entry.download, {
-    headers: { accept: 'application/octet-stream' },
-    redirect: 'follow',
-    signal: AbortSignal.timeout(60_000),
-  })
-  if (!response.ok) throw new AppCenterError('package.http-error', `下载失败：HTTP ${response.status}`)
-  const declared = Number(response.headers.get('content-length') ?? '0')
-  if (Number.isFinite(declared) && declared > maxBytes) throw new AppCenterError('package.too-large', '安装包超过大小上限')
-  const bytes = new Uint8Array(await response.arrayBuffer())
-  if (bytes.byteLength > maxBytes) throw new AppCenterError('package.too-large', '安装包超过大小上限')
+  const bytes = await downloadPackage(entry.download, maxBytes)
+  if (entry.sha256 && createHash('sha256').update(bytes).digest('hex') !== entry.sha256) {
+    throw new AppCenterError('package.hash-mismatch', '安装包摘要与索引不一致')
+  }
   const packages = join(marketDir(), 'packages')
   await prunePackageCache(packages, bytes.byteLength)
   await mkdir(packages, { recursive: true }).catch(() => undefined)
@@ -192,7 +232,7 @@ async function installG2(ctx: Context, entry: AppCenterEntry, source: string): P
   if (outcome.application === 'failed') {
     throw new AppCenterError('g2.install-failed', `插件安装失败：${outcome.error === undefined ? 'unknown' : JSON.stringify(outcome.error)}`)
   }
-  const store = new AppCenterStore(marketDir())
+  const store = await storeOf()
   await store.init()
   const installed = {
     appId: entry.appId,
@@ -218,7 +258,7 @@ async function removeG2(ctx: Context, record: { appId: string; packageName?: str
   if (outcome.application === 'failed') {
     throw new AppCenterError('g2.remove-failed', `插件卸载失败：${outcome.error === undefined ? 'unknown' : JSON.stringify(outcome.error)}`)
   }
-  const store = new AppCenterStore(marketDir())
+  const store = await storeOf()
   await store.init()
   await store.remove(record.appId)
   await appendAudit(join(marketDir(), 'audit.jsonl'), { action: 'g2-remove', appId: record.appId, packageName: record.packageName })
@@ -231,7 +271,7 @@ async function install(ctx: Context, appId: string): Promise<Record<string, unkn
   if (!found) throw new AppCenterError('install.not-found', `目录里没有应用 ${appId}`)
   if (found.app.runtime === 'G2') return await installG2(ctx, found.app, found.source)
   const { entry, source, bytes } = await fetchEntry(appId)
-  const store = new AppCenterStore(marketDir())
+  const store = await storeOf()
   const result = await installFromBytes({ entry, bytes, appsDir: appsDir(), sourceRepo: source, store, auditFile: join(marketDir(), 'audit.jsonl') })
   return { installed: result.installed, targetDir: result.targetDir, files: result.plan.files }
 }
@@ -250,7 +290,7 @@ export function registerAppCenterRoutes(ctx: Context): void {
         if (req.method === 'GET') {
           const sources = await loadSources()
           const { apps, sourceErrors } = await readCachedApps()
-          const store = new AppCenterStore(marketDir())
+          const store = await storeOf()
           await store.init()
           send(res, 200, {
             sources,
@@ -336,7 +376,11 @@ export function registerAppCenterRoutes(ctx: Context): void {
             send(res, 400, { error: '缺少应用标识' })
             return
           }
-          const store = new AppCenterStore(marketDir())
+          if (!APP_ID_PATTERN.test(appId)) {
+            send(res, 400, { error: '应用标识不合法' })
+            return
+          }
+          const store = await storeOf()
           await store.init()
           const record = store.get(appId)
           if (record?.runtime === 'G2' && record.packageName) {

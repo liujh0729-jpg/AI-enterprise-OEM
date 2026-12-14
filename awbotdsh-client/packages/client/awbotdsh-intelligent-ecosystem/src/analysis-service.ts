@@ -6,7 +6,7 @@ import {
   fdeIndustryOf,
   normalizeFdeProfile,
   normalizeFdeResult,
-} from './fde/framework.ts'
+} from './fde/public.ts'
 import {
   buildFrameworkMessages,
   buildSynthesisMessages,
@@ -15,7 +15,7 @@ import {
   normalizeFrameworkResult,
   normalizeSynthesis,
   type FrameworkResult,
-} from './consulting/framework.ts'
+} from './consulting/public.ts'
 import { CONSULTING_FRAMEWORKS } from './contracts.generated.ts'
 
 /** AI-FDE 与咨询都是长文结构化产出：给足 token；超时由调用方 signal 控制。 */

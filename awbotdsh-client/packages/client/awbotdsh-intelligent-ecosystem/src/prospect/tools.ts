@@ -1,6 +1,6 @@
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
-import { isP2PError } from '../bigdata/errors.ts'
+import { isP2PError } from '../bigdata/public.ts'
 import type { ProspectService } from './service.ts'
 
 function json (value: unknown): string {

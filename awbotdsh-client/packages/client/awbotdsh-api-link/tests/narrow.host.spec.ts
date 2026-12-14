@@ -1,6 +1,6 @@
 /** 失败回执文本：消息、cause 链与截断堆栈，整体不超过平台存储上限。 */
 import { describe, expect, it } from 'vitest'
-import { failureDetail, FAILURE_DETAIL_MAX } from '../src/narrow.ts'
+import { failureDetail, FAILURE_DETAIL_MAX } from '../src/core/json.ts'
 
 describe('failureDetail', () => {
   it('keeps the message and the innermost frames', () => {

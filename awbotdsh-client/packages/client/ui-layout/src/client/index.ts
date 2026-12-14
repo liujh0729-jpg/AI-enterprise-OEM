@@ -106,17 +106,17 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
      */
     'shell.overlay': { kind: 'list'; scope: 'root' }
     /**
-     * Window-chrome seat at the frame's top-left, over every main panel.
-     * Mounted for narrow drawers and collapsed macOS desktop sidebars. macOS
-     * traffic lights sit before it outside native fullscreen; browser controls
-     * start at the frame edge.
+     * Content-area leading seat at the centre column's top-left, over every
+     * main panel. Mounted while the sidebar is collapsed on desktop (Windows
+     * caption and macOS hidden column) and for narrow drawers. The controls sit
+     * below the platform chrome, not in the window's top-left corner.
      * OCCUPIED by ui-sidebar's reopen/New Session controls.
      *
      * While the seat is mounted the frame publishes
-     * `--dsh-frame-leading-clearance` (the inline inset the seat's band
-     * occupies, measured from the frame's left edge); a main panel whose
-     * content reaches the top-left corner pads by it so nothing lands under
-     * the lights or the controls.
+     * `--dsh-frame-leading-clearance` (the inline inset the controls occupy,
+     * measured from the centre column's leading edge); a main panel whose
+     * content reaches that corner pads by it so nothing lands under the
+     * controls.
      */
     'shell.leading': { kind: 'single'; scope: 'root' }
   }

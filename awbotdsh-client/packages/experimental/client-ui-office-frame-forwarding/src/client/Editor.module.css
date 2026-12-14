@@ -38,6 +38,7 @@ button.toolButton:disabled { opacity: .35; }
 .columnHeaders button { height: 100%; border-right: 0.5px solid var(--dsw-alias-border-l3); }
 .rowHeaders button { width: 100%; border-bottom: 0.5px solid var(--dsw-alias-border-l3); }
 .viewControls { bottom: 28px; max-width: calc(100% - 28px); }
+.editControls { position: absolute; z-index: 3; inset-inline-end: 28px; top: 12px; display: flex; align-items: center; gap: 4px; padding: 4px 6px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-lg); color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1); box-shadow: 0 8px 24px light-dark(#0000001a, #00000060); }
 .playbackControls { position: absolute; z-index: 2; inset-inline-start: 50%; bottom: 28px; display: flex; align-items: center; gap: 4px; padding: 4px 6px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-lg); color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1); box-shadow: 0 8px 24px light-dark(#0000001a, #00000060); transform: translateX(-50%); }
 .playbackControls[data-visible='false'] { opacity: 0; pointer-events: none; }
 .columnHeaders button, .rowHeaders button { background: transparent; color: inherit; }

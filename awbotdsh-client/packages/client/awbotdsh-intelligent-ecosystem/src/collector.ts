@@ -134,10 +134,21 @@ export class InsightCollector {
 
   start(): void {
     if (this.timer) return
-    this.timer = setInterval(() => { void this.tick() }, 60_000)
+    this.timer = setInterval(() => { this.tickInBackground() }, 60_000)
     this.timer.unref()
-    const first = setTimeout(() => { void this.tick() }, 5000)
+    const first = setTimeout(() => { this.tickInBackground() }, 5000)
     first.unref()
+  }
+
+  /**
+   * 定时入口：`tick` 会落盘，数据库被占用、目录只读或磁盘写满都会让它抛错。
+   * 定时器回调没有调用方可以接住这个拒绝，泄漏出去就是宿主进程的未处理拒绝；
+   * 这里只记录并跳过本轮，显式调用 `tick()` 的路径仍按原样拿到错误。
+   */
+  private tickInBackground(): void {
+    void this.tick().catch((error: unknown) => {
+      this.deps.logger?.warn(`智慧分析定时采集异常，本轮跳过：${error instanceof Error ? error.message : String(error)}`)
+    })
   }
 
   dispose(): void {

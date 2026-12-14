@@ -5,7 +5,7 @@
  * `Invalid login: 535 ...`、`Connection not available`、`ECONNREFUSED` 等），
  * 界面不直接展示原文：这里按失败类别归类，并按服务商给出「开启 IMAP/SMTP、
  * 使用授权码」的具体步骤，让用户知道下一步该改什么。
- * @module @aipdd/dsh-awbotdsh-intelligent-work/mail-errors
+ * @module @aipdd/dsh-awbotdsh-intelligent-ecosystem/mail-errors
  */
 
 import type { MailAccount } from './mail-state.ts'

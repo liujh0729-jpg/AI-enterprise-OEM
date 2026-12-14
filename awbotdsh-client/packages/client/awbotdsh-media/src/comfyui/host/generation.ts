@@ -1,15 +1,26 @@
 import { randomUUID } from 'node:crypto';
 import { outputImages, outputVideos } from './media.js';
+import type { OutputFile } from './media.js';
 import { stopPolicy } from './manual-stop.js';
 import { imageDetails } from './gallery.js';
-import type { GenerationRecord } from './contracts.js';
+import type { ArtifactOutput, GenerationRecord, RunProvenance } from './contracts.js';
+import type { ArtifactStore, ComfyGateway, ComfySocketLike } from './ports.js';
 import type { SavedTaskRecord, TaskStore } from './state.js';
+
+/**
+ * How long one submission's digest answers a repeat. Long enough to cover the retry loop a timed-out
+ * tool call invites (read queue, think, run again), short enough that a deliberately regenerated
+ * image is not refused forever.
+ */
+export const RUN_REPLAY_TTL_MS = 30 * 60 * 1000;
 
 /** The runtime facts the monitor reads: the ComfyUI origin plus the change fan-out. */
 interface MonitorRuntime {
   url: string
   request(path: string, init?: RequestInit, signal?: AbortSignal): Promise<any>
   tasksChanged?: () => void
+  artifacts?: ArtifactStore
+  gateway?: ComfyGateway
 }
 
 /** One ComfyUI websocket message; only the fields this module reads are named. */
@@ -18,14 +29,8 @@ interface ComfySocketMessage {
   data?: { prompt_id?: string; value?: number; max?: number; node?: string | number | null; [key: string]: unknown }
 }
 
-/** The websocket surface the monitor uses, satisfied by the browser and Node implementations. */
-interface SocketLike {
-  readyState: number
-  close(): void
-  addEventListener(type: 'open', listener: () => void): void
-  addEventListener(type: 'message', listener: (event: { data: unknown }) => void): void
-  addEventListener(type: 'error' | 'close', listener: () => void): void
-}
+/** The websocket surface the monitor uses, satisfied by the gateway's socket door. */
+type SocketLike = ComfySocketLike
 
 type SocketConstructor = new (url: URL) => SocketLike
 
@@ -40,11 +45,23 @@ interface HistoryRecord {
 // missing history is not evidence of cancellation, nor an unfinished notification.
 export const trackingEnded = (result: Record<string, unknown> | undefined): boolean => !!(result?.finished || result?.trackingEnded || result?.status === 'not_found');
 
+const asFiles = (value: unknown): OutputFile[] => Array.isArray(value) ? value as OutputFile[] : [];
+
+/** The files a result names, flattened into the provenance entries the artifact store keeps. */
+function artifactOutputs(record: GenerationRecord): ArtifactOutput[] {
+  const result = record.result; if (!result) return [];
+  const output = (file: OutputFile, kind: 'image' | 'video'): ArtifactOutput => ({
+    filename: String(file.filename ?? ''), subfolder: String(file.subfolder ?? ''), type: String(file.type ?? 'output'),
+    nodeId: (file.nodeId as string | number | undefined) ?? null, kind });
+  return [...asFiles(result.images).map(file => output(file, 'image')), ...asFiles(result.videos).map(file => output(file, 'video'))]
+    .filter(file => file.filename.length > 0);
+}
+
 // ComfyUI broadcasts a queue status AFTER committing a prompt's history.
 // Listen with our own client id so we never replace the frontend preview socket.
 export class GenerationMonitor {
   runtime: MonitorRuntime
-  WebSocketImpl: SocketConstructor
+  createSocket: (url: URL) => SocketLike
   clientId: string
   records: Map<string, GenerationRecord>
   stopped: boolean
@@ -58,8 +75,15 @@ export class GenerationMonitor {
   opening?: Promise<void> | null
   reconnectTimer?: (NodeJS.Timeout | number) | null
   checkWork?: Promise<void>
-  constructor(runtime: MonitorRuntime, { WebSocketImpl = globalThis.WebSocket as unknown as SocketConstructor } = {}) {
-    this.runtime = runtime; this.WebSocketImpl = WebSocketImpl;
+  /** One slot per workflow+input digest currently being submitted, so two identical runs queue once. */
+  private runGates: Map<string, { gate: Promise<void>; release: () => void }> = new Map()
+  constructor(runtime: MonitorRuntime, { WebSocketImpl }: { WebSocketImpl?: SocketConstructor } = {}) {
+    this.runtime = runtime;
+    // The realtime door comes from the gateway; a test may hand in its own constructor.
+    this.createSocket = WebSocketImpl ? (url: URL) => new WebSocketImpl(url) : (url: URL) => {
+      if (!runtime.gateway) throw new Error('ComfyUI 网关未提供 WebSocket，无法接收完成通知');
+      return runtime.gateway.socket(url);
+    };
     this.clientId = 'dsh-comfy-monitor-' + randomUUID(); this.records = new Map();
     this.stopped = false; this.dirty = false; this.checking = false; this.reconnectDelay = 1000;
   }
@@ -74,7 +98,7 @@ export class GenerationMonitor {
     this.store = store;
     this.restoring = true;
     for (const saved of store.records.filter((task: SavedTaskRecord) => task.server === this.runtime.url)) {
-      const record = this.track(saved.promptId, saved.sessionId);
+      const record = this.track(saved.promptId, saved.sessionId, saved.provenance);
       Object.assign(record, { created: saved.created, status: saved.status,
         notificationDelivered: saved.notificationDelivered, notificationDisabled: saved.notificationDisabled,
         stopMessageId: saved.stopMessageId, stopReleased: saved.stopReleased,
@@ -93,7 +117,7 @@ export class GenerationMonitor {
       const url = new URL('/ws', this.runtime.url);
       url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'; url.searchParams.set('clientId', this.clientId);
       this.opening = new Promise<void>((resolve, reject) => {
-        const socket = this.socket = new this.WebSocketImpl(url);
+        const socket = this.socket = this.createSocket(url);
         const timer = setTimeout(() => { reject(new Error('ComfyUI 实时通知连接超时，尚未提交生成任务')); socket.close(); }, 5000);
         socket.addEventListener('open', () => {
           clearTimeout(timer); this.lastError = null; this.reconnectDelay = 1000;
@@ -132,19 +156,61 @@ export class GenerationMonitor {
     this.reconnectTimer = timer;
     this.reconnectDelay = Math.min(10000, this.reconnectDelay * 2);
   }
-  track(promptId: string, sessionId: string): GenerationRecord {
+  track(promptId: string, sessionId: string, provenance?: RunProvenance): GenerationRecord {
     if (typeof promptId !== 'string' || !promptId || !sessionId) throw new Error('ComfyUI 没有返回有效的 prompt_id');
     const existing = this.records.get(promptId);
     if (existing) {
       if (existing.sessionId !== sessionId) throw new Error('生成任务不属于当前对话');
+      // A resumed run of the same prompt may know more than the first caller did (the job id, the
+      // digest), but it never rewrites another conversation's record.
+      if (provenance && !existing.provenance) { existing.provenance = provenance; this.changed(); }
       return existing;
     }
     let resolve!: (value: unknown) => void;
     const record: GenerationRecord = { promptId, sessionId, status: 'queued', created: Date.now(), done: new Promise(r => { resolve = r; }), resolve: null };
+    if (provenance) record.provenance = provenance;
     record.resolve = resolve; this.records.set(promptId, record);
     for (const [id, old] of this.records) if (this.records.size > 200 && old.result) this.records.delete(id);
     // Covers a cached, very fast completion that happened before /prompt replied.
     this.changed(); if (!this.restoring) this.schedule(); return record;
+  }
+  /**
+   * The record one repeat of the same workflow+inputs may reuse. Terminal failures are not reused —
+   * a retry after a failure is exactly what the caller means to do — and neither is anything older
+   * than the replay window.
+   */
+  findReplay(sessionId: string, digest: string | null): GenerationRecord | undefined {
+    if (!digest) return undefined;
+    const now = Date.now(), refused = new Set(['failed', 'interrupted', 'cancelled', 'not_found', 'monitor_stopped']);
+    for (const record of this.records.values()) {
+      const provenance = record.provenance;
+      if (!provenance || provenance.sessionId !== sessionId || provenance.digest !== digest) continue;
+      if (now - record.created > RUN_REPLAY_TTL_MS || refused.has(record.status)) continue;
+      return record;
+    }
+    return undefined;
+  }
+  /**
+   * Claim the submission slot for one digest: the first caller gets `release` and submits, a
+   * concurrent identical caller gets `waiting` and re-reads the ledger once the first one settles.
+   */
+  joinRun(key: string): { waiting: Promise<void> } | { release: () => void } {
+    const existing = this.runGates.get(key);
+    if (existing) return { waiting: existing.gate };
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const entry = { gate, release: () => { if (this.runGates.get(key) === entry) this.runGates.delete(key); release(); } };
+    this.runGates.set(key, entry);
+    return { release: entry.release };
+  }
+  /** Record which dsh job is waiting for this generation (the job exists only after admission). */
+  attachJob(record: GenerationRecord, jobId: string): void {
+    if (!record.provenance) return;
+    record.provenance = { ...record.provenance, jobId };
+    this.changed();
+    void this.runtime.artifacts?.record(record.provenance).catch((error: Error) => {
+      this.lastError = '产物溯源保存失败：' + error.message;
+    });
   }
   owned(promptId: string, sessionId: string): GenerationRecord {
     const record = this.records.get(promptId);
@@ -169,7 +235,22 @@ export class GenerationMonitor {
     record.result = { prompt_id: record.promptId, ...result,
       ...(result.status === 'not_found' ? { trackingEnded: true } : {}), ...stopPolicy(result.status) }; record.status = String(result.status);
     record.resolve?.(record.result);
+    this.recordProvenance(record);
     this.changed();
+  }
+  /** Persist the provenance of a finished task together with the files it produced. */
+  private recordProvenance(record: GenerationRecord): void {
+    const provenance = record.provenance;
+    if (!provenance && !this.runtime.artifacts) return;
+    const outputs = artifactOutputs(record);
+    const next: RunProvenance | undefined = provenance
+      ? { ...provenance, status: record.status, ...(outputs.length ? { outputs } : {}) }
+      : undefined;
+    if (next) record.provenance = next;
+    if (!next) return;
+    void this.runtime.artifacts?.record(next).catch((error: Error) => {
+      this.lastError = '产物溯源保存失败：' + error.message;
+    });
   }
   fromHistory(record: GenerationRecord, history: HistoryRecord): void {
     if (record.result) return;
@@ -229,6 +310,8 @@ export class GenerationMonitor {
   async stop(): Promise<void> {
     await this.flush();
     this.stopped = true; clearTimeout(this.reconnectTimer ?? undefined); this.socket?.close();
+    // A caller waiting on an in-flight identical run must not outlive the plugin.
+    for (const entry of [...this.runGates.values()]) entry.release();
     for (const record of this.active) this.settle(record, { status: 'monitor_stopped', finished: false,
       message: '插件通知已停止，ComfyUI 生成没有因此取消。请检查 history，勿重复提交。' });
     await this.checkWork;

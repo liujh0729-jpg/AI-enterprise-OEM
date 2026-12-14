@@ -131,10 +131,10 @@ describe('receiveImap', () => {
     })
     expect(mails).toEqual([{
       key: 'uid:INBOX:9', uid: '9', subject: '无标识', fromAddress: 'b@x.test', fromName: '',
-      text: '', receivedAt: '2026-12-05T00:00:00.000Z', unread: true,
+      text: '', receivedAt: '2026-12-05T00:00:00.000Z', unread: true, hasAttachments: false, autoMail: false,
     }])
     expect(flags).toEqual([{ uids: [9], op: '+', list: ['\\Seen'] }])
-    expect(searchSpy).toHaveBeenCalledWith(['ALL'], { uid: true })
+    expect(searchSpy).toHaveBeenCalledWith({ all: true }, { uid: true })
   })
 
   it('drops an already seen message when only unread mail is wanted', async () => {

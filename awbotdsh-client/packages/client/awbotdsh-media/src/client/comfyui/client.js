@@ -1,5 +1,7 @@
 import React from 'react';
 import { ImageLightbox } from '@deepseek-ai/dsh-client-ui-primitives';
+// ComfyUI 控制面唯一出口：路径、一次性 ticket、SSE 与媒体读取都在 ./api.js 收口。
+import { comfyApi, comfyFrameOrigin, comfyFrameUrl, isComfyMediaUrl, openComfyTaskStream, readComfyMedia, requestComfyTicket } from './api.js';
 const h = React.createElement;
 const { useState, useEffect, useRef, useSyncExternalStore } = React;
   const ID = 'dsh-comfyui-web';
@@ -190,6 +192,7 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
   "ComfyUI 当前工作流尚未就绪，请稍后再试": "The ComfyUI workflow is not ready. Try again shortly.",
   "ComfyUI 未能载入工作流": "ComfyUI could not load the workflow",
   "一键安装 ComfyUI": "Install ComfyUI in one click",
+  "安装 ComfyUI": "Install ComfyUI",
   "安装目录": "Install folder",
   "压缩包直链（.zip 或 .7z）": "Archive direct link (.zip or .7z)",
   "到官方发布页复制便携包直链，或改用你信任的镜像地址。": "Copy the portable archive link from the official releases page, or paste a mirror you trust.",
@@ -256,22 +259,21 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
   const EMPTY_TASKS = [];
   function taskSource(sessionId) {
     if (!taskSources.has(sessionId)) {
-      const listeners = new Set(); let tasks = EMPTY_TASKS, stream, timer, cancelled = false, epoch = 0;
+      const listeners = new Set(); let tasks = EMPTY_TASKS, stream = null;
       const publish = value => { tasks = value; for (const listener of listeners) listener(); };
-      const connect = async (lease = epoch) => {
-        try {
-          const settings = await api();
-          if (cancelled || lease !== epoch) return;
-          stream = new EventSource('/dsh-comfyui/events?' + new URLSearchParams({ sessionId, token: settings.token }));
-          stream.onmessage = event => { try { publish(JSON.parse(event.data).tasks || []); } catch {} };
-          const active = stream;
-          stream.onerror = () => { active.close(); if (!cancelled && lease === epoch) timer = setTimeout(() => connect(lease), 3000); };
-        } catch { if (!cancelled && lease === epoch) timer = setTimeout(() => connect(lease), 3000); }
-      };
       taskSources.set(sessionId, { getSnapshot: () => tasks, subscribe(listener) {
         listeners.add(listener);
-        if (listeners.size === 1) { cancelled = false; epoch++; connect(); }
-        return () => { listeners.delete(listener); if (!listeners.size) { cancelled = true; epoch++; stream?.close(); clearTimeout(timer); } };
+        if (listeners.size === 1) stream = openComfyTaskStream({
+          sessionId,
+          // 事件流没有请求头：先按最新设置换一次性 ticket（主 token 只在 POST 头里出现，
+          // 宿主同时下发同会话 HttpOnly cookie），再用它开流。
+          loadTicket: async signal => {
+            const settings = await comfyApi(null, null, signal);
+            return (await requestComfyTicket(sessionId, settings.token, signal)).ticket;
+          },
+          onTasks: publish,
+        });
+        return () => { listeners.delete(listener); if (!listeners.size) { stream?.close(); stream = null; } };
       } });
     }
     return taskSources.get(sessionId);
@@ -363,6 +365,7 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
     .dsh-comfy-note { padding:8px 12px; font-size:12px; background:#d28b3514; border-bottom:1px solid #d28b3540; overflow-wrap:anywhere; }
     .dsh-comfy-empty { padding:24px; line-height:1.7; font-size:13px; }
     .dsh-comfy-launch { padding:16px; display:flex; flex-direction:column; gap:12px; border-bottom:1px solid #80808040; font-size:13px; overflow:auto; flex-shrink:0; max-height:65%; }
+    .dsh-comfy-install { display:flex; flex-direction:column; gap:10px; }
     .dsh-comfy-launch p { margin:0; line-height:1.6; overflow-wrap:anywhere; }
     .dsh-comfy-launch-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
     .dsh-comfy-launch label { display:flex; flex-direction:column; gap:6px; min-width:0; }
@@ -546,7 +549,7 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
       try {
         const value = JSON.parse(part.text);
         if (value.kind === 'dsh-comfyui-web.video' && typeof value.filename === 'string'
-          && typeof value.url === 'string' && /^\/dsh-comfyui\/media\?ticket=[A-Za-z0-9_.-]+$/.test(value.url)) return [value];
+          && typeof value.url === 'string' && isComfyMediaUrl(value.url)) return [value];
       } catch {}
     }
     return [];
@@ -609,13 +612,6 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
         diagnostics(task.result?.error?.message || task.result?.message))),
       h(MessageImages, { images, loadImage, align: 'start' }));
   }
-  async function api(body, token, signal) {
-    const response = await fetch('/dsh-comfyui/api', body ? { method: 'POST', signal,
-      headers: { 'Content-Type': 'application/json', 'X-Dsh-Comfy-Token': token }, body: JSON.stringify(body) } : { signal, cache: 'no-store' });
-    const result = await response.json();
-    if (!response.ok || result.error) throw new Error(result.error || '连接失败');
-    return result;
-  }
   const editLabels = { manual: '手动还原点', update_nodes: '修改节点参数前', edit_graph: '编辑节点或连线前',
     load_workflow: '替换工作流前', bind_image: '绑定图片前', restore_edit: '回退前' };
   const shortTime = time => Number.isFinite(time) ? new Date(time).toLocaleString(readLocale().active) : '';
@@ -649,7 +645,7 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
     const restoreButton = useRef(null);
     const heading = useRef(null);
     const available = ready && connection.mcp?.enabled !== false;
-    const command = (action, args, signal) => api({ op: 'command', sessionId, clientId, action, args }, connection.token, signal);
+    const command = (action, args, signal) => comfyApi({ op: 'command', sessionId, clientId, action, args }, connection.token, signal);
 
     async function refresh(signal) {
       const result = await command('list_edits', { includeChanges: true }, signal);
@@ -781,7 +777,7 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
     const completed = JSON.stringify(tasks.filter(task => task.status === 'completed').map(task => task.promptId));
     const itemKey = item => item.promptId + ':' + item.id;
     const selected = data?.images.find(item => itemKey(item) === selection) ?? data?.images[0];
-    const requests = (op, args, signal) => api({ op, sessionId, ...args }, connection.token, signal);
+    const requests = (op, args, signal) => comfyApi({ op, sessionId, ...args }, connection.token, signal);
     useEffect(() => {
       const controller = new AbortController();
       async function refresh() {
@@ -819,7 +815,7 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
         actionButton('上一页', { disabled: page === 0, onClick: () => go(page - 1) }),
         actionButton('下一页', { disabled: !data || (page + 1) * pageSize >= data.total, onClick: () => go(page + 1) })) : null);
   }
-  function LauncherControls({ connection, onChange, askAgent, sessionId }) {
+  function LauncherControls({ connection, onChange }) {
     const status = connection.launcher || {};
     const [path, setPath] = useState(status.selected?.path || '');
     const [choice, setChoice] = useState('');
@@ -841,9 +837,9 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
       try {
         let result;
         if (op === 'launcherStart') {
-          await api({ op: 'launcherSelect', path: selected.path, kind: selected.kind }, connection.token, request.signal);
+          await comfyApi({ op: 'launcherSelect', path: selected.path, kind: selected.kind }, connection.token, request.signal);
         }
-        result = await api({ op, ...extra }, connection.token, request.signal);
+        result = await comfyApi({ op, ...extra }, connection.token, request.signal);
         if (request.signal.aborted) return;
         onChange(result);
         if (!result.cancelled && ['launcherPick', 'launcherInspect'].includes(op) && result.targets?.length) {
@@ -878,8 +874,7 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
           : h('p', null, t('未找到安装目录，可选择文件夹或填写路径。')),
         selected?.kind === 'comfyui' ? h('p', null, t('需要沿用原来的启动设置？请选择平时使用的启动器或脚本。')) : null,
         h('div', { className: 'dsh-comfy-launch-actions' }, h('button', { type: 'button', disabled: busy || !selected || status.connected || launching,
-          onClick: () => action('launcherStart') }, busy ? t('正在处理…') : t('启动'))),
-        h(InstallControls, { connection, askAgent, sessionId })),
+          onClick: () => action('launcherStart') }, busy ? t('正在处理…') : t('启动')))),
       error || status.error ? h('p', { role: 'alert' }, userMessage(error || status.error)) : null,
       error || status.error || ['failed', 'stopped'].includes(status.phase) ? diagnostics(error || status.error, status.logPath) : null);
   }
@@ -897,7 +892,7 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
       const request = controller.current = new AbortController();
       setBusy(true); setError('');
       try {
-        const result = await api({ op, ...extra }, connection.token, request.signal);
+        const result = await comfyApi({ op, ...extra }, connection.token, request.signal);
         if (request.signal.aborted) return;
         if (op === 'installerPick' && result.path) setDir(result.path);
         if (op === 'installerStart') setNotice(t('安装已开始，可在下方查看进度。'));
@@ -913,8 +908,8 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
       navigator.clipboard?.writeText(instruction)
         .then(() => setNotice(t('安装指令已复制，请粘贴到对话中发送。')), () => setNotice(t('无法访问剪贴板，请手动复制上方目录与链接后告诉 AI。')));
     };
-    return h('details', { className: 'dsh-comfy-install' },
-      h('summary', null, t('一键安装 ComfyUI')),
+    return h('div', { className: 'dsh-comfy-install', 'aria-label': t('一键安装 ComfyUI') },
+      h('strong', null, t('一键安装 ComfyUI')),
       inst.phase === 'done' ? h('p', { role: 'status' }, t('安装完成，已自动选中安装目录，点击「启动」即可。')) : null,
       inst.phase !== 'done' ? h(React.Fragment, null,
         h('label', null, t('安装目录'),
@@ -945,39 +940,12 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
     const unavailable = () => new Error('当前对话无法接收图片附件。');
     if (!binding || !conversation?.createDrafts || !conversation.input?.for
       || conversation.blocks?.storeFor(sessionId).getSnapshot()) throw unavailable();
-    const url = new URL(item.url, window.location.origin);
-    if (url.origin !== window.location.origin || url.pathname !== '/dsh-comfyui/media') throw new Error('无法读取图片，文件可能已移动或删除。');
-    const response = await fetch(url, { signal, cache: 'no-store', redirect: 'error' });
-    const mediaType = response.headers.get('content-type')?.split(';')[0];
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new Error('无法读取图片，文件可能已移动或删除。');
-    }
-    if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(mediaType)) {
-      await response.body?.cancel();
-      throw new Error('DSH 无法引用这种图片格式，可以下载原图。');
-    }
-    const limit = 20 * 1024 * 1024;
-    const reader = response.body?.getReader();
-    if (!reader) throw new Error('无法读取图片，文件可能已移动或删除。');
-    const parts = [];
-    let size = 0;
-    try {
-      if (Number(response.headers.get('content-length')) > limit) throw new Error('图片超过 20 MB，无法加入草稿。');
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        size += value.byteLength;
-        if (size > limit) throw new Error('图片超过 20 MB，无法加入草稿。');
-        parts.push(value);
-      }
-    } catch (error) { await reader.cancel().catch(() => {}); throw error; }
-    finally { reader.releaseLock(); }
+    const media = await readComfyMedia(item.url, { signal });
     signal.throwIfAborted();
-    if (!size || ctx.sessions.binding(sessionId) !== binding || conversation.blocks?.storeFor(sessionId).getSnapshot()) throw unavailable();
+    if (!media.size || ctx.sessions.binding(sessionId) !== binding || conversation.blocks?.storeFor(sessionId).getSnapshot()) throw unavailable();
     const input = conversation.input.for(binding.ctx);
     if (!input?.addAttachments) throw unavailable();
-    const files = [new File(parts, item.filename, { type: mediaType })];
+    const files = [new File(media.parts, item.filename, { type: media.mediaType })];
     const drafts = conversation.createDrafts(sessionId, files, binding.session.getSnapshot().subagent === null);
     let accepted = false;
     try {
@@ -999,6 +967,8 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
     const [error, setError] = useState('');
     const [settings, setSettings] = useState(false);
     const [launchSettings, setLaunchSettings] = useState(false);
+    // 安装入口独立于「本机启动」面板：ComfyUI 已在运行时也要能再次找到安装区。
+    const [installSettings, setInstallSettings] = useState(false);
     const [drawer, setDrawer] = useState(null);
     const loadedFrameUrl = useRef(null);
     const [epoch, setEpoch] = useState(0);
@@ -1011,24 +981,30 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
       catch { return 0.85; }
     });
     const mcpEnabled = connection?.mcp?.enabled !== false;
+    const installerPhase = connection?.installer?.phase;
+    const installing = ['downloading', 'extracting', 'verifying'].includes(installerPhase);
     const state = useRef({ allowAI: mcpEnabled, visible: tab.visible });
     state.current = { allowAI: mcpEnabled, visible: tab.visible };
     const sendState = () => {
       if (!connection || !frame.current?.contentWindow) return;
-      frame.current.contentWindow.postMessage({ source: 'dsh-comfyui-parent', clientId: clientId.current, ...state.current }, new URL(connection.url).origin);
+      frame.current.contentWindow.postMessage({ source: 'dsh-comfyui-parent', clientId: clientId.current, ...state.current }, comfyFrameOrigin(connection.url));
     };
     useEffect(() => {
       const controller = new AbortController();
-      api(null, null, controller.signal).then(data => { setConnection(data); setUrl(data.url); }).catch(e => { if (!controller.signal.aborted) setError(e.message); });
-      const refresh = setInterval(() => api(null, null, controller.signal).then(data => {
+      comfyApi(null, null, controller.signal).then(data => { setConnection(data); setUrl(data.url); }).catch(e => { if (!controller.signal.aborted) setError(e.message); });
+      const refresh = setInterval(() => comfyApi(null, null, controller.signal).then(data => {
         setConnection(previous => previous && previous.url === data.url && previous.frameOrigin === data.frameOrigin && previous.token === data.token && previous.mcp?.enabled === data.mcp?.enabled && JSON.stringify(previous.launcher) === JSON.stringify(data.launcher) && JSON.stringify(previous.installer) === JSON.stringify(data.installer) ? previous : data);
       }).catch(() => {}), 3000);
       return () => { controller.abort(); clearInterval(refresh); };
     }, []);
     useEffect(() => {
+      // 下载/解压/校验期间自动展开安装区，进度与「取消安装」不会被折叠藏起来。
+      if (installing) setInstallSettings(true);
+    }, [installing]);
+    useEffect(() => {
       if (!connection) return;
       const receive = event => {
-        if (event.origin !== new URL(connection.url).origin || event.source !== frame.current?.contentWindow || event.data?.source !== 'dsh-comfyui' || event.data.clientId !== clientId.current) return;
+        if (event.origin !== comfyFrameOrigin(connection.url) || event.source !== frame.current?.contentWindow || event.data?.source !== 'dsh-comfyui' || event.data.clientId !== clientId.current) return;
         setBridgeSeen(true);
         setReady(event.data.ready === true);
         if (event.data.warning) setError(event.data.warning); else if (event.data.ready) setError(''); else if (event.data.error) setError(event.data.error);
@@ -1052,21 +1028,21 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
     async function connect(event) {
       event.preventDefault(); setSaving(true); setError('');
       try {
-        const data = await api({ op: 'connect', url }, connection.token);
+        const data = await comfyApi({ op: 'connect', url }, connection.token);
         setConnection({ ...data, token: connection.token }); setReady(false); setEpoch(value => value + 1);
-        await api({ op: 'check' }, connection.token);
+        await comfyApi({ op: 'check' }, connection.token);
       } catch(e) { setError(e.message); } finally { setSaving(false); }
     }
     async function toggleMcp(enabled) {
       setSwitching(true); setError('');
-      try { setConnection(await api({ op: 'setMcpEnabled', enabled }, connection.token)); }
+      try { setConnection(await comfyApi({ op: 'setMcpEnabled', enabled }, connection.token)); }
       catch(e) { setError(e.message); } finally { setSwitching(false); }
     }
     async function copyConfig() {
       try { await navigator.clipboard.writeText(JSON.stringify(connection.mcp.clientConfig, null, 2)); setCopied(true); }
       catch { setError('复制失败，请选中下方配置手动复制。'); }
     }
-    const src = connection ? connection.url + '/?dsh_client=' + encodeURIComponent(clientId.current) + '&dsh_session=' + encodeURIComponent(sessionId) + '&dsh_bridge=' + encodeURIComponent(connection.frameOrigin) : null;
+    const src = connection ? comfyFrameUrl(connection.url, { clientId: clientId.current, sessionId, bridgeOrigin: connection.frameOrigin }) : null;
     if (connection?.launcher?.connected) loadedFrameUrl.current = connection.url;
     const bridgeMissing = connection && connection.launcher?.connected !== false && mcpEnabled && !bridgeSeen && bridgeWaitExpired;
     const installation = connection?.extensionInstallation;
@@ -1086,10 +1062,14 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
           h('span', null, t('图片对话中模糊')), h('span', { className: 'dsh-comfy-privacy-track', 'aria-hidden': true }),
           h('span', { className: 'dsh-comfy-privacy-state', 'aria-hidden': true }, imagePrivacy ? t('开') : t('关'))),
         h('button', { type: 'button', onClick: () => { setReady(false); setEpoch(v => v + 1); }, title: t('刷新 ComfyUI 页面') }, t('刷新')),
+        h('button', { type: 'button', onClick: () => setInstallSettings(v => !v), 'aria-expanded': installSettings,
+          'aria-controls': 'comfy-install-' + clientId.current }, t('安装 ComfyUI')),
         h('button', { type: 'button', onClick: () => setLaunchSettings(v => !v), 'aria-expanded': launchSettings || connection?.launcher?.connected === false }, t('启动设置')),
         h('button', { type: 'button', onClick: () => { setSettings(v => !v); setCopied(false); }, 'aria-expanded': settings }, t('连接设置'))),
+      installSettings && connection ? h('div', { className: 'dsh-comfy-launch', id: 'comfy-install-' + clientId.current },
+        h(InstallControls, { connection, askAgent, sessionId })) : null,
       connection?.launcher && (launchSettings || !connection.launcher.connected) ? h(LauncherControls, { connection,
-        onChange: launcher => setConnection(previous => ({ ...previous, launcher })), askAgent, sessionId }) : null,
+        onChange: launcher => setConnection(previous => ({ ...previous, launcher })) }) : null,
       settings ? h('div', { className: 'dsh-comfy-settings', 'aria-label': t('连接设置') },
         h('div', { className: 'dsh-comfy-settings-head' }, h('strong', null, t('连接与 AI 操作')),
           h('label', { className: 'dsh-comfy-switch' }, h('input', { type: 'checkbox', role: 'switch', checked: mcpEnabled, disabled: !connection || switching,

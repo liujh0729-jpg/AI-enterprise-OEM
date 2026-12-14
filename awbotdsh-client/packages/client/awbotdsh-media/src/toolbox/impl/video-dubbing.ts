@@ -110,7 +110,7 @@ async function runVideoDubbing(input: Record<string, unknown>, run: ToolRun): Pr
 async function eraseSubtitles(run: ToolRun, video: { relative: string }): Promise<{ relative: string }> {
   const media = optionalMediaGateway(run.ctx)
   if (media === undefined) {
-    throw new Error('清除字幕需要 AIPDD 多模态插件与火山 MediaKit：请安装 AIPDD 插件，并到「应用设置 → 创作 → 火山 MediaKit」填写 MediaKit Key；不需要清字幕时取消勾选即可')
+    throw new Error('清除字幕需要 AIPDD 多模态插件与火山 MediaKit：请安装 AIPDD 插件，并到「设置 → 模型 → 第三方模型提供商」添加「火山引擎 AI MediaKit」填写 API Key；不需要清字幕时取消勾选即可')
   }
   const prepared = await media.volc.uploadVolcMedia(run.ctx, run.absolute(video.relative), run.signal)
   const submitted = await media.volc.volcJson(run.ctx, '/tools/erase-video-subtitle', {

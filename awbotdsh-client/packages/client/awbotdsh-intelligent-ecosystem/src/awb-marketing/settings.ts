@@ -1,5 +1,6 @@
+import { cpSync, existsSync, mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { GEO_PLATFORMS } from './constants.ts'
 import { asText } from './geo.ts'
 import type { MarketingSettings, TextSelection, WechatMpConfig } from './types.ts'
@@ -10,9 +11,32 @@ export function dshHome(): string {
   return process.env.DSH_HOME || join(homedir(), '.dsh')
 }
 
-/** 本插件的数据根目录。 */
+const ECOSYSTEM_ROOT = 'awbotdsh-ecosystem'
+const LEGACY_ROOT = 'awbotdsh-marketing'
+let migrated = false
+
+/** 旧营销插件目录一次性并入生态根；新目录已存在时不覆盖，复制失败则继续使用旧目录。 */
+function migrateLegacyRoot (): void {
+  if (migrated) return
+  migrated = true
+  const target = join(dshHome(), ECOSYSTEM_ROOT, 'marketing')
+  const legacy = join(dshHome(), LEGACY_ROOT)
+  if (!existsSync(legacy) || existsSync(target)) return
+  try {
+    mkdirSync(dirname(target), { recursive: true })
+    cpSync(legacy, target, { recursive: true })
+  } catch {
+    // 迁移失败时保留旧目录，插件继续可用；下一次启动还会重试。
+    migrated = false
+  }
+}
+
+/** 本插件的数据根目录：统一在 $DSH_HOME/awbotdsh-ecosystem/marketing。 */
 export function pluginRoot(): string {
-  return join(dshHome(), 'awbotdsh-marketing')
+  migrateLegacyRoot()
+  const target = join(dshHome(), ECOSYSTEM_ROOT, 'marketing')
+  const legacy = join(dshHome(), LEGACY_ROOT)
+  return existsSync(target) || !existsSync(legacy) ? target : legacy
 }
 
 export function settingsFile(): string {

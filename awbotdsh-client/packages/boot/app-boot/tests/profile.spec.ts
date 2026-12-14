@@ -10,12 +10,13 @@ import {
 import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   composeEntries,
   createRuntimeResolution,
   DEFAULT_PROFILE_BUNDLES,
+  DEFAULT_PROFILE_PLUGINS,
   getDshRuntimeVersion,
   initProfile,
   loadProfile,
@@ -546,6 +547,16 @@ describe('loadProfile', () => {
     expect(loadProfileDirectory('t', dir, anchor, { userLayer: false }).layers).toEqual([])
     writeFileSync(join(dir, 'package.json'), '{')
     expect(() => loadProfileDirectory('t', dir, anchor)).toThrow()
+  })
+})
+
+describe('default profile plugin anchors', () => {
+  // JSON.parse 返回 any，是真正的无类型边界：按本测试实际读取的字段就地收窄，避免 any 逃逸到断言。
+  const apiLinkDir = fileURLToPath(new URL('../../../client/awbotdsh-api-link/', import.meta.url))
+  const apiLink = JSON.parse(readFileSync(join(apiLinkDir, 'package.json'), 'utf8')) as { version: string }
+
+  it('pins api-link to the version its own manifest publishes', () => {
+    expect(DEFAULT_PROFILE_PLUGINS['@aipdd/dsh-awbotdsh-api-link']).toBe(apiLink.version)
   })
 })
 

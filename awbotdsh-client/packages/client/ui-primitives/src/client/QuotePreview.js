@@ -1,6 +1,4 @@
 import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-runtime";
-/** Shared compact presentation for draft and sent text quotes. */
-import { useLayoutEffect, useRef, useState } from 'react';
 import { IconCloseOutlineRegular } from "./icons/index.js";
 import { HoverCard } from "./HoverCard.js";
 import css from './QuotePreview.module.css';
@@ -9,29 +7,12 @@ function QuoteMarkIcon({ className }) {
 }
 /**
  * Render one width-capped quote preview shared by editable drafts and sent messages.
- * Clipped excerpts open a content-sized, scrollable popover that fits within the viewport.
+ * CSS ellipsizes the single inline line; hovering opens a content-sized, scrollable popover that fits within the viewport.
+ * The popover opens whether or not the line is clipped, so mounting a quote reads no layout.
  * @param props - selected text, optional summary, and optional localized removal action.
- * @returns a non-navigating quote preview with a full-text popover only while clipped, or a summary popover.
+ * @returns a non-navigating quote preview with a full-text or summary popover.
  */
 export function QuotePreview({ text, summary, removal }) {
-    const sourceRef = useRef(null);
-    const [truncated, setTruncated] = useState(false);
-    useLayoutEffect(() => {
-        const source = sourceRef.current;
-        /* v8 ignore next -- the ref is attached before layout effects run. */
-        if (source === null)
-            return;
-        const measure = () => {
-            const clipped = source.scrollWidth > source.clientWidth;
-            setTruncated(clipped);
-        };
-        measure();
-        if (typeof ResizeObserver === 'undefined')
-            return;
-        const observer = new ResizeObserver(measure);
-        observer.observe(source);
-        return () => { observer.disconnect(); };
-    }, [text]);
     const remove = (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -39,8 +20,8 @@ export function QuotePreview({ text, summary, removal }) {
     };
     const preview = (_jsxs("span", { className: css.quote, "data-quote-preview": "", "data-removable": removal === undefined ? undefined : '', children: [removal === undefined
                 ? (_jsx("span", { className: css.marker, "aria-hidden": true, children: _jsx(QuoteMarkIcon, { className: css.quoteMark }) }))
-                : (_jsxs("button", { type: "button", className: css.remove, "aria-label": removal.label, onPointerDown: (event) => { event.preventDefault(); event.stopPropagation(); }, onKeyDown: (event) => { event.stopPropagation(); }, onClick: remove, children: [_jsx(QuoteMarkIcon, { className: css.quoteMark }), _jsx(IconCloseOutlineRegular, { size: 12, className: css.closeMark })] })), _jsx("span", { ref: sourceRef, className: css.source, "data-quote-preview-text": "", children: summary === undefined ? text : (_jsxs(_Fragment, { children: [_jsx("span", { "aria-hidden": "true", children: summary.label }), _jsx("span", { className: css.visuallyHidden, children: summary.detail === undefined ? summary.title : `${summary.title} ${summary.detail}` }), ' ', _jsx("span", { className: css.inlineBody, children: summary.body })] })) })] }));
-    return (_jsx(HoverCard, { inline: true, grouped: true, fitContent: true, openDelayMs: 0, disabled: summary === undefined && !truncated, anchor: preview, content: summary === undefined
+                : (_jsxs("button", { type: "button", className: css.remove, "aria-label": removal.label, onPointerDown: (event) => { event.preventDefault(); event.stopPropagation(); }, onKeyDown: (event) => { event.stopPropagation(); }, onClick: remove, children: [_jsx(QuoteMarkIcon, { className: css.quoteMark }), _jsx(IconCloseOutlineRegular, { size: 12, className: css.closeMark })] })), _jsx("span", { className: css.source, "data-quote-preview-text": "", children: summary === undefined ? text : (_jsxs(_Fragment, { children: [_jsx("span", { "aria-hidden": "true", children: summary.label }), _jsx("span", { className: css.visuallyHidden, children: summary.detail === undefined ? summary.title : `${summary.title} ${summary.detail}` }), ' ', _jsx("span", { className: css.inlineBody, children: summary.body })] })) })] }));
+    return (_jsx(HoverCard, { inline: true, grouped: true, fitContent: true, openDelayMs: 0, anchor: preview, content: summary === undefined
             ? _jsx("span", { className: css.popoverText, "data-quote-popover": "", "aria-hidden": "true", children: text })
             : (_jsxs("span", { className: css.summary, "data-quote-popover": "", "aria-hidden": "true", children: [_jsx("span", { className: css.summaryTitle, children: summary.title }), summary.detail !== undefined && _jsx("span", { className: css.summaryDetail, children: summary.detail }), _jsx("span", { className: css.summaryBody, children: summary.body })] })) }));
 }

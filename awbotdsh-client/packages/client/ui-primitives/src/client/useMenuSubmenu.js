@@ -2,6 +2,7 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { submenuNeedsPage } from "./menu-submenu-position.js";
 import { usePointerGrace } from "./pointer-grace.js";
+import { menuPopupSelector } from "./useModalLayer.js";
 /** Whether a pointer event can request hover interactions.
  * @param event - current pointer, including mixed-input touch events.
  * @returns true for non-touch input with an available hover device.
@@ -14,7 +15,7 @@ export function menuHoverAllowed(event) {
  * @returns child rendering data and narrow interaction operations.
  */
 export function useMenuSubmenu(options) {
-    const { open, items, footer, listRef, refocusAnchor } = options;
+    const { open, items, footer, listRef, searchRowsRef, refocusAnchor } = options;
     const [expanded, setExpanded] = useState(null);
     const panelRef = useRef(null);
     // A DOM target suppresses its focus-open handler until focus restoration completes.
@@ -22,7 +23,7 @@ export function useMenuSubmenu(options) {
     const entry = [...items, ...(footer ?? [])].find((item) => !('type' in item) && item.id === expanded?.id && item.disabled !== true
         && item.submenu !== undefined && item.submenu.length > 0);
     const trigger = expanded?.trigger ?? null;
-    const anchorId = useId().replaceAll(':', '');
+    const anchorId = useId().replace(/[^\w-]/g, '');
     const parentAnchor = `--dsh-submenu-parent-${anchorId}`;
     // Null until the active child has been measured against the layout viewport.
     const [needsPage, setNeedsPage] = useState(null);
@@ -141,13 +142,14 @@ export function useMenuSubmenu(options) {
         const row = event.target.closest('button[role="menuitem"]');
         if (row === null || row.getAttribute('aria-haspopup') === 'menu')
             return;
-        if (row.closest('[role="menu"]') === event.currentTarget)
+        const rootRows = searchRowsRef.current ?? listRef.current;
+        if (rootRows !== null && row.closest(menuPopupSelector) === rootRows)
             collapse();
     };
     return {
         entry, panelRef, parentAnchor, measured, page, hidden,
         contains,
-        activeList: (focused) => page || contains(focused) ? panelRef.current : listRef.current,
+        activeList: (focused) => page || contains(focused) ? panelRef.current : searchRowsRef.current ?? listRef.current,
         returnToParent: () => {
             if (entry === undefined || hidden)
                 return false;

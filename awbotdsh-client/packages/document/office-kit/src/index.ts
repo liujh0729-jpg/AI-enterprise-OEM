@@ -34,11 +34,18 @@ export * from './identity.ts'
 export * from './types.ts'
 export type { RuntimeInfo } from '@deepseek-ai/libreoffice-kit'
 export type {
-  EditorDocument, EditorEvent, EditorInfo, EditorViewport, OpenDocumentOptions, PresentationControl,
+  EditorCommand, EditorDocument, EditorEvent, EditorInfo, EditorInput, EditorSnapshot, EditorViewport, OpenDocumentOptions,
+  PresentationControl,
 } from '@deepseek-ai/libreoffice-kit/editor'
 
 /** Caller-owned options for opening an interactive native document through the provider's Kit installation. */
 export interface OfficeEditorRequest extends Omit<OpenDocumentOptions, 'options'> {
+  /**
+   * Only `true` opens an editable document whose input, content commands, and snapshots are permitted; omission or
+   * `false` keeps the read-only preview. The provider passes the resolved flag to Kit and never widens it, so a caller
+   * that omits it can never receive an editable document.
+   */
+  readonly writable?: boolean
   /** Per-document limit overrides applied on top of this provider's configured Kit options; engine resolution belongs to the provider. */
   readonly options?: Omit<ConverterOptions, 'resolveEnginePackage'>
 }
@@ -372,9 +379,11 @@ export class OfficeKit extends TypertRemoteService {
   /**
    * Open an interactive native Office document through the provider's Kit installation without using the conversion
    * queue or cache. The caller owns the returned document and must call `close()` when finished.
-   * @param request - Document bytes, format, rendering backend, cancellation signal, progress callback, and optional
-   * per-document limit overrides applied on top of this provider's configured Kit font and archive settings.
-   * @returns Caller-owned interactive editor document.
+   * @param request - Document bytes, format, rendering backend, cancellation signal, progress callback, explicit
+   * editing permission, and optional per-document limit overrides applied on top of this provider's configured Kit
+   * font and archive settings. Only `request.writable === true` opens an editable document; every other request stays
+   * read-only, which is what previews rely on.
+   * @returns Caller-owned interactive editor document; `document.writable` reports the permission Kit granted.
    * @throws {OfficeKitError} `unavailable` when the provider is disposed or Kit cannot be loaded; cancellation
    * rejects with its signal reason; engine opening failures propagate from Kit.
    */
@@ -390,6 +399,7 @@ export class OfficeKit extends TypertRemoteService {
     checkActive()
     return openDocument({
       ...request,
+      writable: request.writable === true,
       options: { ...this.options, ...request.options, resolveEnginePackage },
     })
   }

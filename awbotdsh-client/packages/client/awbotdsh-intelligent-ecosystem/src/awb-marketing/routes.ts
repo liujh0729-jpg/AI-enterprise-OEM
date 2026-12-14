@@ -166,6 +166,7 @@ export function registerRoutes (ctx: Context, service: MarketingService): void {
           return
         }
         const body = await readBody(req)
+        if (typeof body.model === 'string' && body.model.trim()) await service.assertPlatformModel(body.model)
         if (action === 'settings') return reply(200, await service.updateSettings(body))
         if (action === 'serp/key') return reply(200, await service.updateSerpKey(body))
         if (action === 'connections/add') {

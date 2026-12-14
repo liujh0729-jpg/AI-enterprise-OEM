@@ -1,0 +1,259 @@
+import { randomUUID } from 'node:crypto'
+import { cp, mkdir, readFile, readdir, rename as renamePath, rm, stat, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { isAbsolute, join, resolve } from 'node:path'
+import { installSavedDraft } from './install.js'
+import { rootDir } from './paths.js'
+import { inside, numberOr, object, safeDraftName, type InstalledDraft, type JsonObject, type VectCutProfile } from './types.js'
+
+export interface DraftSummary {
+  readonly id: string
+  readonly name: string
+  readonly dir: string
+  readonly profile: VectCutProfile
+  readonly width: number
+  readonly height: number
+  readonly durationUs: number
+  readonly trackCount: number
+  readonly materialCount: number
+  readonly cover: string
+  readonly createdAt: string
+  readonly updatedAt: string
+  readonly hasProject: boolean
+}
+
+export interface DraftActionInput {
+  readonly action: 'rename' | 'duplicate' | 'delete' | 'install' | 'import' | 'reveal'
+  readonly id?: string
+  readonly name?: string
+  readonly sourceDir?: string
+  readonly editor?: 'auto' | 'jianying' | 'capcut'
+  readonly overwrite?: boolean
+}
+
+export interface DraftActionResult {
+  readonly ok: true
+  readonly action: DraftActionInput['action']
+  readonly draft?: DraftSummary
+  readonly installed?: InstalledDraft
+}
+
+const COVER_NAMES = ['draft_cover.jpg', 'draft_cover.png', 'cover.jpg', 'cover.png'] as const
+const CONTENT_NAMES = ['draft_content.json', 'draft_info.json'] as const
+
+export function draftsRoot(): string {
+  return join(rootDir(), 'drafts')
+}
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function safeId(id: string): string {
+  const value = (id || '').trim()
+  if (value === '' || value === '.' || value === '..' || /[\\/:*?"<>|\u0000-\u001f]/.test(value)) throw new Error('草稿标识无效')
+  return value
+}
+
+function draftDirOf(id: string): string {
+  const root = draftsRoot()
+  const dir = join(root, safeId(id))
+  if (!inside(root, dir)) throw new Error('草稿路径越界')
+  return dir
+}
+
+async function readJson(path: string): Promise<JsonObject | null> {
+  try {
+    return object(JSON.parse(await readFile(path, 'utf8')))
+  } catch {
+    return null
+  }
+}
+
+async function contentOf(dir: string): Promise<{ file: string; content: JsonObject } | null> {
+  for (const name of CONTENT_NAMES) {
+    const content = await readJson(join(dir, name))
+    if (content !== null) return { file: name, content }
+  }
+  return null
+}
+
+function profileOf(file: string, content: JsonObject): VectCutProfile {
+  if (file === 'draft_content.json') return 'jianying_pro_10'
+  const platform = object(content.platform)
+  return platform.app_source === 'cc' ? 'capcut_legacy' : 'jianying_legacy'
+}
+
+async function summaryOf(dir: string, dirName: string): Promise<DraftSummary | null> {
+  const loaded = await contentOf(dir)
+  if (loaded === null) return null
+  const { file, content } = loaded
+  const meta = await readJson(join(dir, 'draft_meta_info.json')) ?? {}
+  const canvas = object(content.canvas_config)
+  const info = await stat(dir)
+  const tracks = Array.isArray(content.tracks) ? content.tracks : []
+  const materials = object(content.materials)
+  const materialCount = Object.values(materials).reduce<number>((sum, value) => sum + (Array.isArray(value) ? value.length : 0), 0)
+  const coverName = COVER_NAMES.find(name => existsSync(join(dir, name))) ?? ''
+  const name = text(meta.draft_name) || text(content.name) || dirName
+  const created = numberOr(content.create_time, 0)
+  return {
+    id: dirName,
+    name,
+    dir,
+    profile: profileOf(file, content),
+    width: numberOr(canvas.width, 1080),
+    height: numberOr(canvas.height, 1920),
+    durationUs: Math.max(0, numberOr(content.duration, 0)),
+    trackCount: tracks.length,
+    materialCount,
+    cover: coverName !== '' ? join(dir, coverName) : '',
+    createdAt: new Date(created > 0 ? created / 1000 : info.birthtimeMs).toISOString(),
+    updatedAt: info.mtime.toISOString(),
+    hasProject: existsSync(join(dir, 'project.json')),
+  }
+}
+
+export async function listDrafts(): Promise<DraftSummary[]> {
+  const root = draftsRoot()
+  await mkdir(root, { recursive: true })
+  const entries = await readdir(root, { withFileTypes: true }).catch(() => [])
+  const drafts: DraftSummary[] = []
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name.startsWith('.')) continue
+    const summary = await summaryOf(join(root, entry.name), entry.name).catch(() => null)
+    if (summary !== null) drafts.push(summary)
+  }
+  return drafts.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+}
+
+export async function inspectDraft(id: string): Promise<DraftSummary> {
+  const dir = draftDirOf(id)
+  const summary = await summaryOf(dir, safeId(id))
+  if (summary === null) throw new Error('草稿不存在或缺少剪映草稿内容文件')
+  return summary
+}
+
+export function draftCoverFile(id: string): string {
+  const dir = draftDirOf(id)
+  for (const name of COVER_NAMES) {
+    const file = join(dir, name)
+    if (existsSync(file)) return file
+  }
+  throw new Error('草稿没有封面')
+}
+
+async function rewriteDraftIdentity(dir: string, name: string, newId: boolean): Promise<void> {
+  const metaPath = join(dir, 'draft_meta_info.json')
+  const meta = await readJson(metaPath) ?? {}
+  await writeFile(metaPath, JSON.stringify({
+    ...meta,
+    draft_name: name,
+    draft_fold_path: dir,
+    draft_root_path: draftsRoot(),
+    ...(newId ? { draft_id: randomUUID() } : {}),
+  }, null, 2), 'utf8')
+  const loaded = await contentOf(dir)
+  if (loaded === null) return
+  const next = {
+    ...loaded.content,
+    name,
+    ...(newId ? { id: randomUUID() } : {}),
+  }
+  const contentPath = join(dir, loaded.file)
+  await writeFile(contentPath, JSON.stringify(next), 'utf8')
+  for (const mirror of [`${loaded.file}.bak`, 'template-2.tmp']) {
+    const mirrorPath = join(dir, mirror)
+    if (existsSync(mirrorPath)) await writeFile(mirrorPath, JSON.stringify(next), 'utf8')
+  }
+}
+
+export async function renameDraft(id: string, name: string): Promise<DraftSummary> {
+  const dir = draftDirOf(id)
+  const summary = await summaryOf(dir, safeId(id))
+  if (summary === null) throw new Error('草稿不存在')
+  const nextName = safeDraftName(name, summary.name)
+  const target = join(draftsRoot(), nextName)
+  if (resolve(target) !== resolve(dir)) {
+    if (existsSync(target)) throw new Error(`草稿 ${nextName} 已存在`)
+    await renamePath(dir, target)
+  }
+  await rewriteDraftIdentity(target, nextName, false)
+  return inspectDraft(nextName)
+}
+
+export async function duplicateDraft(id: string, name?: string): Promise<DraftSummary> {
+  const dir = draftDirOf(id)
+  const summary = await summaryOf(dir, safeId(id))
+  if (summary === null) throw new Error('草稿不存在')
+  const baseName = safeDraftName(name, `${summary.name} 副本`)
+  let nextName = baseName
+  let index = 2
+  while (existsSync(join(draftsRoot(), nextName))) {
+    nextName = `${baseName} ${index}`
+    index += 1
+  }
+  const target = join(draftsRoot(), nextName)
+  await cp(dir, target, { recursive: true })
+  await rewriteDraftIdentity(target, nextName, true)
+  return inspectDraft(nextName)
+}
+
+export async function deleteDraft(id: string): Promise<{ ok: true; id: string }> {
+  const dir = draftDirOf(id)
+  if (!existsSync(dir)) throw new Error('草稿不存在')
+  await rm(dir, { recursive: true, force: true })
+  return { ok: true, id }
+}
+
+export async function installLibraryDraft(id: string, options: { editor?: 'auto' | 'jianying' | 'capcut' | undefined; overwrite?: boolean | undefined } = {}): Promise<InstalledDraft> {
+  const summary = await inspectDraft(id)
+  return installSavedDraft(summary.dir, {
+    editor: options.editor ?? 'auto',
+    overwrite: options.overwrite === true,
+    profile: summary.profile,
+  })
+}
+
+export async function importDraft(sourceDir: string, name?: string): Promise<DraftSummary> {
+  const source = (sourceDir || '').trim()
+  if (source === '' || !isAbsolute(source)) throw new Error('导入源必须是非空的绝对路径')
+  const info = await stat(source).catch(() => null)
+  if (info === null || !info.isDirectory()) throw new Error('导入源目录不存在')
+  const loaded = await contentOf(source)
+  if (loaded === null) throw new Error('导入源不是剪映/CapCut 草稿目录：缺少 draft_content.json 或 draft_info.json')
+  const fallback = source.split(/[\\/]/).filter(Boolean).pop() || '导入草稿'
+  const nextName = safeDraftName(name, fallback)
+  const target = join(draftsRoot(), nextName)
+  if (existsSync(target)) throw new Error(`草稿 ${nextName} 已存在`)
+  if (resolve(source) === resolve(draftsRoot()) || inside(source, target)) throw new Error('导入源不能是草稿库本身或其上级目录')
+  await mkdir(draftsRoot(), { recursive: true })
+  await cp(source, target, { recursive: true })
+  await rewriteDraftIdentity(target, nextName, false)
+  return inspectDraft(nextName)
+}
+
+export async function runDraftAction(input: DraftActionInput): Promise<DraftActionResult> {
+  switch (input.action) {
+    case 'rename':
+      return { ok: true, action: 'rename', draft: await renameDraft(input.id ?? '', input.name ?? '') }
+    case 'duplicate':
+      return { ok: true, action: 'duplicate', draft: await duplicateDraft(input.id ?? '', input.name) }
+    case 'delete': {
+      await deleteDraft(input.id ?? '')
+      return { ok: true, action: 'delete' }
+    }
+    case 'install':
+      return {
+        ok: true,
+        action: 'install',
+        installed: await installLibraryDraft(input.id ?? '', { editor: input.editor, overwrite: input.overwrite }),
+      }
+    case 'import':
+      return { ok: true, action: 'import', draft: await importDraft(input.sourceDir ?? '', input.name) }
+    case 'reveal':
+      return { ok: true, action: 'reveal', draft: await inspectDraft(input.id ?? '') }
+    default:
+      throw new Error('不支持的草稿操作')
+  }
+}

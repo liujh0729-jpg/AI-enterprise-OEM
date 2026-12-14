@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -123,5 +124,56 @@ describe('ComfyUI 一键安装器', () => {
     await installer.settled();
     expect(installer.getStatus().phase).toBe('done');
     expect(spawn.calls[0]!.args[0]).toBe('x');
+  });
+});
+
+describe('ComfyUI 安装策略（可选，不改变默认流程）', () => {
+  it('配置了主机白名单时，白名单外的地址在下载前被拒绝', async () => {
+    const work = await tempDir();
+    const spawn = fakeSpawn();
+    const installer = new ComfyInstaller(work, { platform: 'win32', spawn: spawn.fn,
+      fetch: fakeFetch([Buffer.from('a')]), policy: { allowedHosts: ['mirror.example'] } });
+    await expect(installer.start({ dir: join(work, 't'), url: 'https://evil.example/portable.zip' }))
+      .rejects.toThrow('允许的主机');
+    expect(spawn.calls).toHaveLength(0);
+    // A host on the list (or under it) still works, so the policy narrows without breaking the flow.
+    const started = await installer.start({ dir: join(work, 't'), url: 'https://cdn.mirror.example/portable.zip' });
+    expect(started.phase).toBe('downloading');
+    await installer.settled();
+  });
+
+  it('没有配置策略时，任意 http/https 直链照旧可用', async () => {
+    const work = await tempDir();
+    const spawn = fakeSpawn(async dest => {
+      await mkdir(join(dest, 'ComfyUI', 'comfy'), { recursive: true });
+      await writeFile(join(dest, 'ComfyUI', 'main.py'), 'x');
+    });
+    const installer = new ComfyInstaller(work, { platform: 'win32', spawn: spawn.fn, fetch: fakeFetch([Buffer.from('a')]) });
+    await installer.start({ dir: join(work, 't0'), url: 'https://any-host.example/portable.zip' });
+    await installer.settled();
+    expect(installer.getStatus().phase).toBe('done');
+    expect(installer.getStatus().sha256).toBeUndefined();
+  });
+
+  it('哈希不一致时失败且不解压；一致时记录摘要', async () => {
+    const work = await tempDir();
+    const chunks = [Buffer.from('ab'), Buffer.from('cd')];
+    const digest = createHash('sha256').update(Buffer.concat(chunks)).digest('hex');
+    const spawnBad = fakeSpawn();
+    const wrong = new ComfyInstaller(work, { platform: 'win32', spawn: spawnBad.fn,
+      fetch: fakeFetch(chunks), policy: { sha256: '0'.repeat(64) } });
+    await wrong.start({ dir: join(work, 'bad'), url: 'https://mirror.example/portable.zip' });
+    await wrong.settled();
+    expect(wrong.getStatus().phase).toBe('failed');
+    expect(wrong.getStatus().error).toContain('校验失败');
+    expect(spawnBad.calls).toHaveLength(0);
+
+    const good = new ComfyInstaller(work, { platform: 'win32', spawn: fakeSpawn().fn,
+      fetch: fakeFetch(chunks), policy: { sha256: digest } });
+    await good.start({ dir: join(work, 'good'), url: 'https://mirror.example/portable.zip' });
+    await good.settled();
+    const status = good.getStatus();
+    expect(status.phase).toBe('failed');
+    expect(status.sha256).toBe(digest);
   });
 });

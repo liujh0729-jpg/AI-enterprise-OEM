@@ -1,4 +1,5 @@
 import { parseJsonReply } from '../../llm.js'
+import { modelFieldHint } from '../fields.js'
 import type { ToolExecutor } from '../fields.js'
 import type { ToolRun } from '../run.js'
 import { count, flag, oneOf, text, uploads } from './shared.js'
@@ -903,7 +904,7 @@ export const narrationSmartEditExecutor: ToolExecutor = {
       type: 'model',
       modelKind: 'asr',
       label: { zh: '音频 / 识别模型', en: 'Audio / ASR model' },
-      hint: { zh: '用于口播转写；留空自动选择。', en: 'Transcribes the narration; empty auto-selects.' },
+      hint: modelFieldHint({ zh: '用于口播转写', en: 'Transcribes the narration' }),
       section: { zh: '模型与要求', en: 'Models' },
     },
     {
@@ -919,7 +920,7 @@ export const narrationSmartEditExecutor: ToolExecutor = {
       type: 'model',
       modelKind: 'image',
       label: { zh: '图像模型', en: 'Image model' },
-      hint: { zh: '用于生成 B-roll 画面；留空自动选择。', en: 'Generates B-roll stills; empty auto-selects.' },
+      hint: modelFieldHint({ zh: '用于生成 B-roll 画面', en: 'Generates B-roll stills' }),
       section: { zh: '模型与要求', en: 'Models' },
     },
     {

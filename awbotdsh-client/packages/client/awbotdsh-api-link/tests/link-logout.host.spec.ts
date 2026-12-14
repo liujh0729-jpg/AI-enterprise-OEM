@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Context } from '@deepseek-ai/cordis'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { apply, inject, name } from '../src/platform/index.ts'
+import { apply, inject, name } from '../src/compose.ts'
 
 type Transport = (input: unknown, init?: { method?: string; headers?: Headers }) => Promise<Response>
 interface RouteResult { status: number; body: Record<string, unknown> }

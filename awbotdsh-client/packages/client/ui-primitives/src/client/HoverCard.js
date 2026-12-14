@@ -43,7 +43,7 @@ const ANCHORED = {};
  */
 export function HoverCard({ anchor, content, openDelayMs = 500, disabled = false, grouped = false, copyText, copyLabel, copiedLabel, variant = 'compact', widthAnchorRef, inline = false, fitContent = false, }) {
     const compact = variant !== 'preview' && !inline;
-    const anchorName = `--dsh-hover-card-${useId().replaceAll(':', '')}`;
+    const anchorName = `--dsh-hover-card-${useId().replace(/[^\w-]/g, '')}`;
     const rootRef = useRef(null);
     const cardRef = useRef(null);
     const portalRef = useRef(null);

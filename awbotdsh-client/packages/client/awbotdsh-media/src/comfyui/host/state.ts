@@ -1,7 +1,5 @@
-import { readFile, writeFile, rename, mkdir } from 'node:fs/promises'
-import { dirname } from 'node:path'
-import { randomUUID } from 'node:crypto'
-import type { GenerationRecord } from './contracts.js'
+import type { GenerationRecord, RunProvenance } from './contracts.js'
+import { readTextFileOrNull, writeTextFileAtomic } from './io.js'
 
 /** One persisted generation record, as written by GenerationMonitor's `changed()`. */
 export interface SavedTaskRecord {
@@ -17,6 +15,7 @@ export interface SavedTaskRecord {
   stopReleased?: boolean | undefined
   galleryHidden?: string[] | undefined
   galleryDetails?: Record<string, unknown> | undefined
+  provenance?: RunProvenance | undefined
 }
 
 interface SavedTaskFile { version?: number; tasks?: SavedTaskRecord[] }
@@ -28,10 +27,11 @@ export class TaskStore {
 
   constructor(file: string) { this.file = file; this.records = []; this.writes = Promise.resolve() }
   async start(): Promise<this> {
-    try {
-      const data = JSON.parse(await readFile(this.file, 'utf8')) as SavedTaskFile
+    const text = await readTextFileOrNull(this.file)
+    if (text !== null) {
+      const data = JSON.parse(text) as SavedTaskFile
       this.records = Array.isArray(data.tasks) ? data.tasks : []
-    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+    }
     return this
   }
   save(server: string, records: readonly GenerationRecord[]): Promise<void> {
@@ -40,14 +40,11 @@ export class TaskStore {
       created: record.created, result: record.result, notificationDelivered: record.notificationDelivered,
       notificationDisabled: record.notificationDisabled, stopMessageId: record.stopMessageId, stopReleased: record.stopReleased,
       galleryHidden: record.galleryHidden, galleryDetails: record.galleryDetails,
+      ...(record.provenance ? { provenance: record.provenance } : {}),
     }))].slice(-500)
     this.records = tasks
     const text = JSON.stringify({ version: 1, tasks })
-    const next = this.writes.catch(() => {}).then(async () => {
-      await mkdir(dirname(this.file), { recursive: true })
-      const temp = this.file + '.' + randomUUID() + '.tmp'
-      await writeFile(temp, text, { mode: 0o600 }); await rename(temp, this.file)
-    })
+    const next = this.writes.catch(() => {}).then(() => writeTextFileAtomic(this.file, text))
     this.writes = next
     return next
   }

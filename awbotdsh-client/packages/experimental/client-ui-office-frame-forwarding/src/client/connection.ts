@@ -4,11 +4,14 @@ import type {} from '@deepseek-ai/dsh-client-ui-office-frame-forwarding/remote'
 import type { FrameForwardingClient } from '@deepseek-ai/dsh-frame-forwarding/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {
-  OfficeDocumentGeometry, OfficeDocumentEvent, OfficeDocumentInfo, OfficeFrameReply, OfficeDocumentId, OfficeDocumentStatus,
+  OfficeDocumentGeometry, OfficeDocumentEvent, OfficeDocumentInfo, OfficeDocumentInput, OfficeDocumentRevision,
+  OfficeFrameReply,
+  OfficeDocumentId, OfficeDocumentStatus,
   OfficeHeaderQuery, OfficeLoadingStage,
   OfficeOpenedDocument, OfficeOpenRequest, OfficePagePreviewReply, OfficePagePreviewRequest, OfficePaintRequest,
-  OfficePresentationControl, OfficeQueryResult, OfficeReconnectResult, OfficeReconnectTrigger, OfficeSelectionCommand,
-  OfficeSelectionFormat, OfficeSelectionInput, OfficeSelectionText, OfficeViewport, OfficeRetentionFrame,
+  OfficePresentationControl, OfficeQueryResult, OfficeReconnectResult, OfficeReconnectTrigger, OfficeSaveResult,
+  OfficeSelectionCommand,
+  OfficeSelectionFormat, OfficeSelectionText, OfficeViewport, OfficeRetentionFrame,
 } from '../types.ts'
 import { FrameForwardingOfficeSession, OfficeFrameTimeoutError, type OfficePlaybackControl } from './frame-forwarding.ts'
 
@@ -39,9 +42,13 @@ export interface OfficeDocumentActions {
   playback(
     session: FrameForwardingOfficeSession, control: OfficePlaybackControl, signal?: AbortSignal,
   ): Promise<OfficeDocumentStatus | undefined>
-  input(value: OfficeSelectionInput): Promise<OfficeDocumentStatus>
+  input(value: OfficeDocumentInput): Promise<OfficeDocumentStatus>
   command(value: OfficeSelectionCommand): Promise<OfficeDocumentStatus>
   selection(mime: OfficeSelectionFormat): Promise<OfficeSelectionText>
+  /** Current engine revision, editing permission, and whether unsaved edits exist. */
+  revision(): Promise<OfficeDocumentRevision>
+  /** Write the current document back to the file it read; rejects on a read-only document or a changed file. */
+  save(): Promise<OfficeSaveResult>
 }
 
 function geometry(info: OfficeDocumentInfo | undefined): OfficeDocumentInfo {
@@ -178,9 +185,11 @@ export class OfficeConnection {
    */
   async open(fields: OfficeOpenFields, progress?: (stage: OfficeLoadingStage) => void): Promise<OfficeOpenedDocument> {
     this.throwIfFailed()
-    const { sessionId, address, owner, revision, path } = fields
+    const { sessionId, address, owner, revision, path, writable } = fields
     const opened = await this.bounded(async (signal) => {
-      for await (const item of this.remote.open(sessionId, { address, owner, revision, path }, signal)) {
+      for await (const item of this.remote.open(sessionId, {
+        address, owner, revision, path, ...(writable === true ? { writable: true } : {}),
+      }, signal)) {
         if (item.kind === 'opened') return item.document
         try { progress?.(item.stage) } catch (error) { console.error(error) }
       }
@@ -265,9 +274,11 @@ export class OfficeConnection {
         const id = identify()
         return schedule(() => this.onSession(id, session, () => this.remote.presentation(id, control), signal))
       },
-      input: (value: OfficeSelectionInput) => run(id => this.remote.input(id, value)),
+      input: (value: OfficeDocumentInput) => run(id => this.remote.input(id, value)),
       command: (value: OfficeSelectionCommand) => run(id => this.remote.command(id, value)),
       selection: (mime: OfficeSelectionFormat) => run(id => this.remote.selection(id, mime)),
+      revision: () => run(id => this.remote.revision(id)),
+      save: () => run(id => this.remote.save(id)),
     }
   }
 

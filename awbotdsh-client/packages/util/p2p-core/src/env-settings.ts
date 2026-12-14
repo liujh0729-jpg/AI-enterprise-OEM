@@ -48,7 +48,7 @@ export const P2P_ENV_DEFAULTS = {
   protocol: '2',
   bootstrap: [],
   peerPort: 47654,
-  peerBind: '0.0.0.0',
+  peerBind: '127.0.0.1',
   advertiseEndpoint: '',
   diskBytes: 2 * 1024 * 1024 * 1024,
   contributeBack: false,

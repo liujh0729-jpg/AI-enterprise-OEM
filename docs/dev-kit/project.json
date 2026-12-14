@@ -34,6 +34,7 @@
     "devkitPack": "pnpm pack:dev-kit"
   },
   "generated": [
+    "packages/finance-core/dist/**",
     "packages/contracts/dist/**",
     "docs/api/openapi.json",
     "docs/dev-kit/api/*",

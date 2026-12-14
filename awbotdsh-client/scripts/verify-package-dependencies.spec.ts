@@ -17,6 +17,7 @@ import {
   formatManagedRuntimeDependencies,
   formatPeerRequiredRuntimeDependencies,
   readHostBuildEntries,
+  readOutsideFaceHostExportUses,
   readPackageDependencyFacts,
   readPackageDependencyState,
   readWorkspacePackageManifests,
@@ -243,7 +244,7 @@ describe('package dependency scope', () => {
     expect(PACKAGE_DEPENDENCY_POLICY.safeHostDependencyExports['@deepseek-ai/dsh-session/types']).toBeUndefined()
     expect(PACKAGE_DEPENDENCY_POLICY.safeHostDependencyExports['@deepseek-ai/dsh-typert-protocol']).toBeUndefined()
     expect(PACKAGE_DEPENDENCY_POLICY.peerRequiredHostExports['@deepseek-ai/dsh-scope']).toEqual([
-      'carrierKeyOf', 'createScope', 'scopeOf', 'scopeParentOf', 'scopeTarget',
+      'carrierKeyOf', 'createScope', 'scopeChainOf', 'scopeOf', 'scopeParentOf', 'scopeTarget',
     ])
     expect(PACKAGE_DEPENDENCY_POLICY.peerRequiredHostExports['@deepseek-ai/dsh-typert-protocol']).toBeUndefined()
     expect(PACKAGE_DEPENDENCY_POLICY.peerRequiredHostExports['@deepseek-ai/dsh-experimental-translator'])
@@ -254,9 +255,21 @@ describe('package dependency scope', () => {
       .toEqual(['generatedWorktreeName', 'CREATED_RECORD', 'createdWorktreeSchema'])
     expect(PACKAGE_DEPENDENCY_POLICY.peerRequiredHostExports['@deepseek-ai/dsh-fs']).toEqual(['FsError'])
     expect(PACKAGE_DEPENDENCY_POLICY.peerRequiredHostExports['@deepseek-ai/dsh-session'])
-      .toEqual(['SESSION_FORMAT_VERSION', 'Session', 'appendPluginRecord', 'pluginRecordOf'])
+      .toEqual(['SESSION_FORMAT_VERSION'])
     expect(PACKAGE_DEPENDENCY_POLICY.peerRequiredHostExports['@deepseek-ai/dsh-session-title']).toEqual(['normalizeSessionTitle'])
     expect(PACKAGE_DEPENDENCY_POLICY.peerRequiredHostExports['@deepseek-ai/dsh-timeout']).toEqual(['deadline', 'timeoutOf'])
+    expect(PACKAGE_DEPENDENCY_POLICY.outsideFaceHostExportUses).toEqual([
+      {
+        package: '@deepseek-ai/dsh-agent-preset-registry',
+        specifier: '@deepseek-ai/dsh-scope',
+        exportName: 'scopeParentOf',
+      },
+      {
+        package: '@deepseek-ai/dsh-session-store',
+        specifier: '@deepseek-ai/dsh-llm',
+        exportName: 'callConfigEquals',
+      },
+    ])
   })
 
   it('discovers the Client directory, dsh.client declarations, and configured Host packages', () => {
@@ -351,6 +364,86 @@ describe('package dependency scope', () => {
         peerRequiredHostExports: {},
       },
     )).toContain(`safeHostDependencyExports redundantly classifies duplicate-install-safe package ${provider.name}/api`)
+  })
+
+  it('keeps a confirmed out-of-face use classified without exempting the export', () => {
+    const { provider, workspaceNames, consumerFacts } = hostRuntimeFixture()
+
+    expect(collectHostDependencyExportPolicyViolations(
+      [consumerFacts],
+      workspaceNames,
+      {
+        safeHostDependencyExports: { [`${provider.name}/api`]: ['safeValue', 'staleValue'] },
+        peerRequiredHostExports: {},
+      },
+      new Set([`${provider.name}/api\u0000staleValue`]),
+    )).toEqual([])
+    expect(collectHostDependencyExportPolicyViolations(
+      [consumerFacts],
+      workspaceNames,
+      {
+        safeHostDependencyExports: { [`${provider.name}/api`]: ['safeValue', 'staleValue'] },
+        peerRequiredHostExports: {},
+      },
+    )).toContain(`safeHostDependencyExports lists unused ${provider.name}/api export staleValue`)
+  })
+})
+
+describe('out-of-face Host export uses', () => {
+  const outsideFaceWorkspace = (): string => writeWorkspace({
+    'packages/core/provider/package.json': { name: '@f/provider' },
+    'packages/core/provider/src/index.ts': 'export function safeValue(): number { return 1 }\n',
+    'packages/core/consumer/package.json': { name: '@f/consumer', dependencies: { '@f/provider': 'workspace:*' } },
+    'packages/core/consumer/src/index.ts':
+      "import { safeValue } from '@f/provider'\nexport const value = safeValue\n",
+    'packages/core/quiet/package.json': { name: '@f/quiet' },
+    'packages/core/quiet/src/index.ts': 'export const quiet = 1\n',
+  })
+
+  it('confirms the named import in the consuming package and leaves other entries unused', async () => {
+    const root = outsideFaceWorkspace()
+    const names = readWorkspacePackageManifests(root).all
+    const reviewed = policy({
+      safeHostDependencyExports: { '@f/provider': ['safeValue', 'spareValue'] },
+      outsideFaceHostExportUses: [{ package: '@f/consumer', specifier: '@f/provider', exportName: 'safeValue' }],
+    })
+
+    const outsideFace = await readOutsideFaceHostExportUses(root, names, new Set(), reviewed)
+
+    expect(outsideFace.violations).toEqual([])
+    expect([...outsideFace.confirmed]).toEqual(['@f/provider\u0000safeValue'])
+    expect(collectHostDependencyExportPolicyViolations(
+      [],
+      new Set(names.map(item => item.name)),
+      reviewed,
+      outsideFace.confirmed,
+    )).toEqual(['safeHostDependencyExports lists unused @f/provider export spareValue'])
+  })
+
+  it('rejects covered consumers, stale consumers, unclassified exports, and unknown packages', async () => {
+    const root = outsideFaceWorkspace()
+    const names = readWorkspacePackageManifests(root).all
+    const reviewed = policy({
+      safeHostDependencyExports: { '@f/provider': ['safeValue'] },
+      outsideFaceHostExportUses: [
+        { package: '@f/consumer', specifier: '@f/provider', exportName: 'safeValue' },
+        { package: '@f/quiet', specifier: '@f/provider', exportName: 'safeValue' },
+        { package: '@f/quiet', specifier: '@f/provider', exportName: 'safeValue' },
+        { package: '@f/consumer', specifier: '@f/provider', exportName: 'unreviewed' },
+        { package: '@f/missing', specifier: '@f/provider', exportName: 'safeValue' },
+      ],
+    })
+
+    const outsideFace = await readOutsideFaceHostExportUses(root, names, new Set(['@f/consumer']), reviewed)
+
+    expect(outsideFace.confirmed.size).toBe(0)
+    expect(outsideFace.violations).toEqual([
+      'outsideFaceHostExportUses @f/quiet @f/provider export safeValue more than once',
+      'outsideFaceHostExportUses @f/consumer @f/provider export safeValue names a package the published dependency face already counts',
+      'outsideFaceHostExportUses @f/quiet @f/provider export safeValue has no Host runtime import in @f/quiet',
+      'outsideFaceHostExportUses @f/consumer @f/provider export unreviewed is not classified as safe or peer-required',
+      'outsideFaceHostExportUses @f/missing @f/provider export safeValue names unknown workspace package @f/missing',
+    ])
   })
 })
 

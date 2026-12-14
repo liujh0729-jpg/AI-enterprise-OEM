@@ -133,7 +133,8 @@ export function defaultBigdataSettings(): BigdataSettings {
     lanDiscovery: true,
     lanDiscoveryPort: 0,
     peerPort: BIGDATA_DEFAULTS.peerPort,
-    peerBind: '0.0.0.0',
+    // 默认只监听回环：对外提供服务必须由用户显式改成 0.0.0.0 或具体网卡地址
+    peerBind: '127.0.0.1',
     advertiseEndpoint: '',
     diskBytes: BIGDATA_DEFAULTS.diskBytes,
     pieceConcurrency: BIGDATA_DEFAULTS.pieceConcurrency,
@@ -229,7 +230,8 @@ export function normalizeBigdataSettings(
       // 双栈：任意合法 IPv4/IPv6 字面量（0.0.0.0、::、127.0.0.1、::1 或本机具体地址）都可绑定
       const candidate = typeof value === 'string' ? value.trim().replace(/^\[|\]$/g, '') : ''
       const family = isIP(candidate)
-      return family === 4 || family === 6 ? candidate : '0.0.0.0'
+      // 非法或缺失时回落到回环，而不是对外开放地址：监听面默认不许暴露
+      return family === 4 || family === 6 ? candidate : '127.0.0.1'
     }),
     advertiseEndpoint: pick('advertiseEndpoint', (value) => {
       const candidate = typeof value === 'string' ? value.trim() : ''

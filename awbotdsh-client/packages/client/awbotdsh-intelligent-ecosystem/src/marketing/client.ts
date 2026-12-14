@@ -1,8 +1,7 @@
 import { credentialRef, resolveCredentialRef } from '@deepseek-ai/dsh-credentials'
 import type { Context } from '@deepseek-ai/cordis'
-import { ORIGIN_KEY_REF } from '../bigdata/constants.ts'
-import { loadBigdataSettings } from '../bigdata/settings.ts'
-import { strOf } from '../knowledge/narrow.ts'
+import { ORIGIN_KEY_REF, loadBigdataSettings } from '../bigdata/public.ts'
+import { strOf } from '../shared/narrow.ts'
 
 /** 平台业务数据通道的错误：Key 缺失、租户权限或上游失败都要给出可行动指引。 */
 export class PlatformDataError extends Error {

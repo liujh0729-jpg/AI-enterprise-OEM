@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { InsightCollector, subscriptionDue } from '../src/collector.ts'
 import type { LlmRunner } from '../src/llm.ts'
 import { InsightStore } from '../src/store.ts'
@@ -159,6 +159,60 @@ describe('insight collector', () => {
     const result = await running
     expect(aborted).toBe(true)
     expect(result.runs[0]?.status).toBe('FAILED')
+  })
+
+  it('定时采集写库失败时只记录告警，不把拒绝变成宿主未处理拒绝', async () => {
+    vi.useFakeTimers()
+    const warnings: string[] = []
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown): void => { unhandled.push(reason) }
+    try {
+      const locked = {
+        snapshot: () => { throw new Error('database is locked') },
+        mutate: async () => { throw new Error('database is locked') },
+      }
+      const service = new InsightCollector({
+        web: {
+          fetch: async () => ({ statusCode: 200, truncated: false, body: { kind: 'text', content: '' } }),
+          search: async () => ({ sources: [] }),
+        },
+        llm: llmStub(),
+        store: locked as unknown as InsightStore,
+        readSettings: () => settings,
+        logger: { info: () => {}, warn: (message) => { warnings.push(message) } },
+      })
+      process.on('unhandledRejection', onUnhandled)
+      service.start()
+      // 启动后 5 秒的首次 tick 会撞上写库失败
+      await vi.advanceTimersByTimeAsync(5000)
+      await vi.advanceTimersByTimeAsync(0)
+      process.off('unhandledRejection', onUnhandled)
+      expect(unhandled).toHaveLength(0)
+      expect(warnings.join('\n')).toContain('智慧分析定时采集异常')
+      expect(warnings.join('\n')).toContain('database is locked')
+      service.dispose()
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+      vi.useRealTimers()
+    }
+  })
+
+  it('显式调用 tick 仍把写库失败抛给调用方，不吞掉需要用户看到的错误', async () => {
+    const locked = {
+      snapshot: () => { throw new Error('database is locked') },
+      mutate: async () => { throw new Error('database is locked') },
+    }
+    const service = new InsightCollector({
+      web: {
+        fetch: async () => ({ statusCode: 200, truncated: false, body: { kind: 'text', content: '' } }),
+        search: async () => ({ sources: [] }),
+      },
+      llm: llmStub(),
+      store: locked as unknown as InsightStore,
+      readSettings: () => settings,
+    })
+    await expect(service.tick(NOW)).rejects.toThrow('database is locked')
+    service.dispose()
   })
 
   it('computes subscription due windows without running manual or paused plans', () => {

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
+import type { JobId } from '@deepseek-ai/dsh-jobs'
 import { submitJob, type JobStarter } from '../jobs-adapters.js'
 import type { ToolKind } from './spec.js'
 
@@ -43,6 +44,16 @@ interface PendingStart {
   controller: AbortController
 }
 
+/** Where one execution reports progress/log and the second abort source it must honor. */
+interface ExecuteChannel {
+  signal: AbortSignal
+  progress(done: number, total: number, label: string): void
+  log(line: string): void
+}
+
+/** Extra caller argument `JobStarter.kill` authorizes an owned job with. */
+type JobCaller = Parameters<JobStarter['kill']>[1]
+
 /** 中止状态在 await 期间随时会变，每次都要重新读取，不能沿用之前的收窄结果。 */
 function aborted(controller: AbortController): boolean {
   return controller.signal.aborted
@@ -51,12 +62,19 @@ function aborted(controller: AbortController): boolean {
 /**
  * Persist and run native toolbox submissions with a bounded queue.
  * Each task owns its abort controller; cancelling settles the caller promise.
+ *
+ * A task has exactly one executor: when the host job registry is loaded its job
+ * owns the work (visibility, progress, log and cancellation in the task center),
+ * otherwise the local queue runs the work. The queue is only a concurrency gate;
+ * the task record only observes the outcome.
  */
 export class ToolTaskManager {
   private readonly tasks = new Map<string, ToolTask>()
   private readonly controllers = new Map<string, AbortController>()
   private readonly active = new Map<string, Promise<void>>()
   private readonly queue: PendingStart[] = []
+  /** Session id each task's host job was opened for, used to authorize its kill. */
+  private readonly owners = new Map<string, JobCaller>()
   private disposed = false
   private persistChain: Promise<void> = Promise.resolve()
   private lastPersist = 0
@@ -123,24 +141,9 @@ export class ToolTaskManager {
     this.tasks.set(task.id, task)
     const controller = new AbortController()
     this.controllers.set(task.id, controller)
-    // 同一份任务记录进基座任务中心：人可在任务管理器里看到并取消，AI 完成后能收到通知。
-    const legacy = submitJob(this.jobs, {
-      projectId,
-      label: kind,
-      ...(owner === undefined ? {} : { owner }),
-      work: async (controls) => {
-        return work(task, {
-          signal: AbortSignal.any([controller.signal, controls.signal]),
-          progress: (done, total, label) => {
-            controls.progress(done, total, label)
-          },
-          log: (line) => {
-            controls.log(line)
-          },
-        })
-      },
-    })
-    task.harnessJobId = String(legacy.id)
+    this.owners.set(task.id, owner as JobCaller)
+    // 执行只有一条路径：有宿主任务中心时由 job 持有 work，否则由本地队列执行。
+    // 队列在这里只做并发闸门与持久化，不再自己调用 work。
     this.queue.push({ task, work, controller })
     this.pump()
     void this.persist(true)
@@ -161,6 +164,8 @@ export class ToolTaskManager {
       void this.persist(true)
       return task
     }
+    // 宿主任务中心是取消的唯一真相：先让 job 进入 stopping，本地信号作为兜底。
+    this.killHarnessJob(task.id, '用户取消')
     this.controllers.get(task.id)?.abort(new Error('用户取消'))
     return task
   }
@@ -183,10 +188,27 @@ export class ToolTaskManager {
     for (const entry of this.queue.splice(0)) {
       entry.task.status = 'cancelled'
       entry.task.error = '插件卸载'
+      entry.task.updatedAt = new Date().toISOString()
     }
-    for (const controller of this.controllers.values()) controller.abort(new Error('插件卸载'))
+    for (const [taskId, controller] of this.controllers) {
+      this.killHarnessJob(taskId, '插件卸载')
+      controller.abort(new Error('插件卸载'))
+    }
     await Promise.all([...this.active.values()])
     await this.persistChain.catch(() => undefined)
+    this.owners.clear()
+  }
+
+  /** Stop the host job standing for one task, when there is one. */
+  private killHarnessJob(taskId: string, reason: string): void {
+    const jobs = this.jobs
+    const jobId = this.tasks.get(taskId)?.harnessJobId
+    if (jobs === null || jobId === undefined) return
+    try {
+      jobs.kill(jobId as JobId, this.owners.get(taskId), reason)
+    } catch {
+      // 任务已被收起或不属于当前会话；本地 abort 信号仍是兜底取消通道。
+    }
   }
 
   private pump(): void {
@@ -201,38 +223,118 @@ export class ToolTaskManager {
     }
   }
 
-  private async run(entry: PendingStart): Promise<void> {
+  /** One task, one executor: the host job when the registry is loaded, the local queue otherwise. */
+  private run(entry: PendingStart): Promise<void> {
+    const jobs = this.jobs
+    return jobs === null ? this.runLocally(entry) : this.runThroughJobs(entry, jobs)
+  }
+
+  /** 降级路径：宿主未加载任务中心，本地队列是唯一执行器。 */
+  private async runLocally(entry: PendingStart): Promise<void> {
     const { task, work, controller } = entry
     if (aborted(controller)) return
+    try {
+      await this.execute(task, work, controller, {
+        signal: controller.signal,
+        progress: () => undefined,
+        log: () => undefined,
+      })
+    } catch {
+      // 结果与错误已经写进任务记录。
+    }
+  }
+
+  /**
+   * 宿主任务中心持有 work：job 可见、可取消，进度与日志经 job 控件转发；
+   * 本地队列只等 job 的 work 结束以释放并发名额，绝不重复执行。
+   */
+  private runThroughJobs(entry: PendingStart, jobs: JobStarter): Promise<void> {
+    const { task, work, controller } = entry
+    let finish!: () => void
+    const settled = new Promise<void>((resolve) => { finish = resolve })
+    let began = false
+    const owner = this.owners.get(task.id)
+    try {
+      const legacy = submitJob(jobs, {
+        projectId: task.projectId,
+        label: task.kind,
+        ...(owner === undefined ? {} : { owner }),
+        work: async (controls) => {
+          began = true
+          try {
+            return await this.execute(task, work, controller, controls)
+          } finally {
+            finish()
+          }
+        },
+      })
+      task.harnessJobId = String(legacy.id)
+      void this.persist(true)
+    } catch (error) {
+      if (began) {
+        this.logger?.warn?.(`工具任务 ${task.id} 提交时宿主动作异常，执行已开始：${String(error)}`)
+      } else {
+        finish()
+        this.failSubmission(task, error)
+      }
+    }
+    return settled
+  }
+
+  /** A job the registry refused never ran the work; record the refusal on the task instead of an orphan. */
+  private failSubmission(task: ToolTask, error: unknown): void {
+    task.status = 'failed'
+    task.error = error instanceof Error ? error.message : String(error)
+    task.updatedAt = new Date().toISOString()
+    this.controllers.delete(task.id)
+    this.logger?.warn?.(`工具任务提交失败（${task.kind}）：${task.error}`)
+    void this.persist(true)
+  }
+
+  /**
+   * The single execution of one task's work: owns the task-record bookkeeping
+   * and forwards progress/log to its one execution channel. Cancellation
+   * arrives from the local controller, the host job's signal, or both.
+   */
+  private async execute(
+    task: ToolTask,
+    work: ToolTaskWork,
+    controller: AbortController,
+    channel: ExecuteChannel,
+  ): Promise<unknown> {
+    const cancelled = (): boolean => aborted(controller) || channel.signal.aborted
     task.status = 'running'
     task.updatedAt = new Date().toISOString()
     task.progress = { done: 0, total: 1, label: '准备中' }
     void this.persist(true)
     const controls: ToolTaskControls = {
-      signal: controller.signal,
+      signal: AbortSignal.any([controller.signal, channel.signal]),
       progress: (done, total, label) => {
         task.progress = { done, total: Math.max(1, total), label }
         task.updatedAt = new Date().toISOString()
+        channel.progress(done, total, label)
         void this.persist()
       },
       log: (line) => {
         task.log = [...task.log.slice(-RETENTION_LOG), line.slice(0, 2000)]
         task.updatedAt = new Date().toISOString()
+        channel.log(line)
       },
     }
     try {
-      const result = aborted(controller) ? undefined : await work(task, controls)
-      if (aborted(controller)) {
+      const result = cancelled() ? undefined : await work(task, controls)
+      if (cancelled()) {
         task.status = 'cancelled'
         task.error = '任务已取消'
-      } else {
-        task.status = 'done'
-        task.result = result
-        task.progress = { done: 1, total: 1, label: '完成' }
-        delete task.error
+        return undefined
       }
+      task.status = 'done'
+      task.result = result
+      task.progress = { done: 1, total: 1, label: '完成' }
+      delete task.error
+      return result
     } catch (error) {
-      if (aborted(controller)) {
+      if (cancelled()) {
         task.status = 'cancelled'
         task.error = '任务已取消'
       } else {
@@ -240,6 +342,7 @@ export class ToolTaskManager {
         task.error = error instanceof Error ? error.message : String(error)
         this.logger?.warn?.(`工具任务失败（${task.kind}）：${task.error}`)
       }
+      throw error
     } finally {
       this.controllers.delete(task.id)
       task.updatedAt = new Date().toISOString()

@@ -1,6 +1,6 @@
 /**
  * 本地知识检索的对外读取面：其它插件通过宿主服务 `awbotdshKnowledge` 取用，不直接读知识库文件。
- * @module @aipdd/dsh-awbotdsh-intelligent-work/knowledge/kb-lookup
+ * @module @aipdd/dsh-awbotdsh-intelligent-ecosystem/knowledge/kb-lookup
  */
 
 /** 检索需要的条目字段；`archived` 的条目不参与命中。 */

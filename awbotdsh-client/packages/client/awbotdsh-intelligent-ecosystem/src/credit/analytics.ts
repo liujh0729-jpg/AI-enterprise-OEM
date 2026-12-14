@@ -3,7 +3,7 @@
  * 纯函数：缺字段如实反映为 Unknown / warning，不编造风险输入。
  */
 
-export { bootstrapConcentration, concentrationIndices } from '../portfolio/concentration.ts'
+export { bootstrapConcentration, concentrationIndices } from '../portfolio/public.ts'
 
 export type LoanRecord = {
   loanId?: string | number | null

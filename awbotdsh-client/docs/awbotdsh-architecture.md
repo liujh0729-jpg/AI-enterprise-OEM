@@ -58,9 +58,8 @@ docs/                文档（架构、子系统、开发规则）
 
 ```json
 "dsh": {
-  "id": "awbotdsh-intelligent-work",
-  "name": "智慧工作",
-  "version": "0.3.2",
+  "id": "awbotdsh-intelligent-ecosystem",
+  "name": "智慧生态",
   "client": {
     "platform": "web",
     "inject": ["@deepseek-ai/dsh-client-ui-slots", "..."]
@@ -102,23 +101,41 @@ Web 客户端的界面由 `@deepseek-ai/dsh-client-ui-slots` 的槽位系统组�
 - **awbotdsh-api-link**：底层插件。承载 API 连接、模型网关、P2P 环境配置、平台资产与消息中心等共享能力，很多插件依赖它的配置与服务。
 - **awbotdsh-browser**：浏览器与 RPA。
 - **awbotdsh-media**（原 awbotdsh-drama）：音视频创作（含 AIPDD-VectCut 本地剪辑草稿，原独立插件已并入）。
-- **awbotdsh-intelligent-work**：智慧工作（含知识库、知识中心、共享大数据、数字资产与 AI 邮箱；原 awbotdsh-knowledge、awbotdsh-marketing 已并入）。本插件的 `src/p2p/` 同时是插件内公共 P2P 服务（`awbotdshP2P`）：大数据分片按声明可用母机（Origin），数字资产记录自签、无母机。
+- **awbotdsh-intelligent-ecosystem**（`@aipdd/dsh-awbotdsh-intelligent-ecosystem`）：智慧生态。原 `awbotdsh-intelligent-work`（智慧工作）与 `awbotdsh-small-world`（小世界）合并为一个侧栏入口，旧插件 id 只作为迁移来源；数据根为 `$DSH_HOME/awbotdsh-ecosystem`。插件内按域组织：世界（社交、私域直播、供需）、应用中心、智慧分析、日常工作（含编程卡片）、营销工具、AI 邮箱、知识库与数字资产；域之间经服务或签名记录协作，不互相 import 运行时实现。`src/p2p/` 仍是插件内公共 P2P 服务（`awbotdshP2P`）：大数据分片按声明可用母机（Origin），数字资产记录自签、无母机。
 - **awbotdsh-market**：AIPDD 技能与插件市场。
-- **awbotdsh-small-world**：小世界（社交、直播、供需服务）。供需服务是其中一个页签，宿主服务、Agent 工具与技能都在同一个插件里。AI 邮箱与数字云盘已移至智慧工作。
 - **aipdd-ds-harness-remote**：平台远程接入。
 
 ### 5.1 awbotdsh-api-link 是底层插件
 
 `awbotdsh-api-link` 相当于底层的宿主能力插件，很多插件基于它里的配置运行。它对外提供的服务包括：
 
-- `awbotdshEnv`：环境检测（运行时、依赖、IPv6、端口）。
+- `awbotdshEnv`：环境检测（运行时、依赖、编程工具链、IPv6、端口）与按项安装；编程卡片的工具链状态只读这里。
+- `awbotdshLink`：当前平台配对档案的只读绑定视图，供本机插件读取设备绑定与平台账号来源，不各自解析 `link.json`。
 - `awbotdshPlatformModel`：平台“模型设置”渠道的同步。
-- `awbotdshPlatformAssets`：平台数字资产上传。
+- `awbotdshPlatformAssets`：平台数字资产上传；数字资产面板的本地根目录、云端来源与 P2P 网络读写由 api-link 的数字资产服务承载（`src/assets/service.ts`）。
 - `awbotdshMediaApi` / `aipddMedia`：AIPDD 多模态媒体接口。
 - `p2pEnv`：环境级 P2P 配置（地址、端口、DHT 种子、磁盘配额）。
 - `configForms`：跨插件读取与写入设置命名空间。
 
-其它插件通过 `inject` 声明或 `ctx.get('<服务名>')` 取用，而不是各自重复实现或私存配置。卸载 api-link 会影响依赖它的插件，这是接受的设计。
+其它插件通过 `inject` 声明或 `ctx.get('<服务名>')` 取用，而不是各自重复实现或私存配置。卸载 api-link 会影响依赖它的插件，这是接受的设计。平台账号、成员令牌、配对密钥与 API Key 只进宿主凭据服务（`ctx.credentials`），插件配置与状态库不保存密钥明文。
+
+源码按域分目录（`src/account/`、`src/models/`、`src/environment/`、`src/keys/`、`src/assets/`、`src/media-api/`、`src/multimodal/`、`src/network/`、`src/inbox/`、`src/tasks/`、`src/mobile/`、`src/integrations/`、`src/core/`），装配入口是 `src/compose.ts`，宿主 Web 路由在 `src/routes/`，客户端界面在 `src/client/`。
+
+### 5.2 日常工作 · 编程卡片
+
+编程卡片是「日常工作」工作台里的一张卡：绑定本机工程、把命令交给宿主 shell 执行、在本机预览。它只消费宿主已有的服务，不自己实现执行器或工具链安装。
+
+- **工程绑定与模板**：绑定本机绝对路径，按 `package.json`、锁文件与构建文件识别 Web / 微信小程序 / 安卓 / Flutter / Node / Python，并给出可执行预设；也可用内置模板（纯静态网页、Node HTTP、Python CLI、微信小程序）新建工程，或浅克隆 Git 仓库后绑定。识别不到时保留 `unknown`，由用户手填命令，不猜命令。实现见 `src/daily/code/detect.ts` 与 `src/daily/code/templates.ts`。
+- **宿主 shell 执行**：安装、开发、构建、测试与自定义命令都交给宿主 `shell` 服务在工程目录后台执行，卡片只维护运行记录、日志与停止。宿主没有挂载 `shell` 时（如 Web 外壳）卡片只读。接线见 `src/index.ts`，运行与日志见 `src/daily/code/service.ts`。
+- **二次确认与超时**：`package.json` 里的已知 scripts 与识别/模板预设直接启动；其它命令必须带 `confirm: true`，否则只返回将执行的命令与 cwd、不启动进程，已知命令后面出现 shell 组合、重定向或命令替换时同样按自定义命令处理。单次运行默认最长 120 分钟，可在 1–480 分钟内指定，到时强制结束并标记 `timeout`；这不改变宿主 shell 的全局上限。
+- **Git**：只读当前分支、最新提交与改动列表，可按需 `git init`；不暂存、提交、推送或切换分支。实现见 `src/daily/code/git.ts`。
+- **预览与截图**：从运行输出识别本机端口用于预览，不做可达性承诺。Web 用环境监测报告的本机 Chrome/Chromium 无头截图；微信小程序经官方 CLI 打开开发者工具后按自动化端口读取指定页面截图、页面路径与控制台错误；安卓经 adb 安装 APK 并读取截图、界面文字、可点坐标、闪退与运行日志。实现见 `src/daily/code/wechat.ts` 与 `src/daily/code/android.ts`。
+- **产物打包**：构建后扫描常见产物目录，把工程内顶层产物目录打成 `tar.gz`，落在 `$DSH_HOME/awbotdsh-ecosystem/code-artifacts/`；预览截图与无头浏览器配置也在同一目录。
+- **环境监测按需安装**：工具链状态只读 `awbotdshEnv`（Node、Python、Git、微信开发者工具、Android JDK/SDK/模拟器、Flutter、Chromium 渲染内核），缺项经 `awbotdshEnv.install` 按项安装后回读；未挂载环境监测时卡片只读并说明缺哪项能力。
+
+支持范围是 Web、微信小程序与 Android 的本机运行与预览，不做云端试跑或发布，交付物留在本机。卡片对外的路由与 Agent 工具分别在 `src/daily/routes.ts` 与 `src/daily/code/tools.ts`，具体动作与参数以那里的注册代码为准。
+
+与 `awbotdsh-api-link` 的关系：环境监测与工具链安装来自 `awbotdshEnv`；平台配对档案经 `awbotdshLink` 只读取得，设备绑定与平台账号不另存一份；数字资产面板的读写由 api-link 的数字资产服务承载，本插件保留旧云盘台账与分享链接的迁移。编程卡片自身只存本机路径与命令，不保存任何凭据。
 
 ## 6. 设置分层
 
@@ -127,7 +144,7 @@ Web 客户端的界面由 `@deepseek-ai/dsh-client-ui-slots` 的槽位系统组�
 | 层级 | 含义 | 位置 |
 |---|---|---|
 | L1 通用设置 | 整个客户端的基础偏好（账户、语言、外观、模型、插件管理、Agent 预设） | 主设置页导航 |
-| L2 环境设置 | 运行环境与本机能力（依赖、端口、本地模型、P2P、凭据、IPv6） | 「环境监测」页；P2P 网络见「应用设置 → P2P 设置」 |
+| L2 环境设置 | 运行环境与本机能力（依赖、编程工具链、端口、本地模型、P2P、凭据、IPv6） | 「环境监测」页；P2P 网络见「应用设置 → P2P 设置」 |
 | L3 分类通用设置 | 某分类下多个工具共用（如营销工具的外观、解析模型、平台绑定） | 该应用卡片内 |
 | L4 功能设置 | 只有一个功能才用到的配置或业务操作 | 该功能工作台 |
 
@@ -135,7 +152,7 @@ Web 客户端的界面由 `@deepseek-ai/dsh-client-ui-slots` 的槽位系统组�
 
 ## 7. 数据与凭据
 
-- 插件数据默认在 `$DSH_HOME/<插件目录>`（`DSH_HOME` 缺省为 `~/.dsh`）。
+- 插件数据默认在 `$DSH_HOME/<插件目录>`（`DSH_HOME` 缺省为 `~/.dsh`）。智慧生态的数据根是 `$DSH_HOME/awbotdsh-ecosystem`；首次启动把 `$DSH_HOME/awbotdsh-intelligent-work` 与 `$DSH_HOME/awbotdsh-insight` 合并进来，源目录保持原样、不覆盖已有文件（`src/settings.ts`）。
 - 密钥只存宿主凭据服务（`ctx.credentials`），界面只回显掩码；唯一例外是已配对的手机经 Noise 加密连接调用 `awbot.settings.get` 时，AIPDD Key 明文下发给这台手机并只存手机安全存储。
 - 环境级 P2P 配置在 `$DSH_HOME/awbotdsh-p2p/settings.json`，由 `@deepseek-ai/dsh-p2p-core` 读写，供智慧分析的大数据与数字资产等共用。
 
@@ -162,3 +179,4 @@ Web 客户端的界面由 `@deepseek-ai/dsh-client-ui-slots` 的槽位系统组�
 - 自研代码只整合、不删除。
 - 插件界面可以优先于内核界面的方式是槽位遮蔽（更低 priority），而不是改内核。
 - 密钥进凭据服务，配置进 `$DSH_HOME`，插件彼此通过服务协作，不直接 import 对方的运行时实现。
+- 本机执行只经宿主能力：编程卡片用宿主 `shell` 跑命令、读 `awbotdshEnv` 装工具链，自定义命令先二次确认，卡片不自己安装工具链也不做云端试跑或发布。

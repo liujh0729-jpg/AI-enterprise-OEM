@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import ts from 'typescript'
@@ -57,7 +58,9 @@ afterEach(() => {
 
 describe('会议面板', () => {
   it('日常工作出现会议卡片，进入后必须先选类型', async () => {
-    const panelDir = resolve(process.cwd(), 'panel')
+    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
+      .find(candidate => existsSync(join(candidate, 'app.ts')))
+    if (!panelDir) throw new Error('panel directory not found for the meeting panel suite')
     const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
     const meeting = await readFile(join(panelDir, 'meeting-views.ts'), 'utf8')
     const daily = await readFile(join(panelDir, 'daily-views.ts'), 'utf8')
@@ -98,7 +101,9 @@ describe('会议面板', () => {
   })
 
   it('受邀者粘贴整段邀请信息后自动拆分字段', async () => {
-    const panelDir = resolve(process.cwd(), 'panel')
+    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
+      .find(candidate => existsSync(join(candidate, 'app.ts')))
+    if (!panelDir) throw new Error('panel directory not found for the meeting panel suite')
     const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
     const meeting = await readFile(join(panelDir, 'meeting-views.ts'), 'utf8')
     const daily = await readFile(join(panelDir, 'daily-views.ts'), 'utf8')

@@ -1,0 +1,32 @@
+/**
+ * VectCut 域：AI 剪辑自动化的规划、运行、恢复、取消、预览，草稿与预设动作。
+ * 全部落在 `/api/drama/vectcut/*` 上。
+ */
+import type { ApiContext } from './http.js'
+
+export function registerVectcutRoutes(api: ApiContext): void {
+  const { send, text, service } = api
+
+  api.get('vectcut/automation', async (_req, res, url) => {
+    const id = url.searchParams.get('id') || ''
+    send(res, 200, id ? { automation: await service.vectcutAutomation(id) } : { automations: await service.vectcutAutomations() })
+  })
+  api.get('vectcut/automation/preview', async (req, res, url) => {
+    const file = await service.vectcutAutomationPreview(url.searchParams.get('id') || '')
+    await api.serveStoredFile(req, res, file, 'private, max-age=60')
+  })
+  api.get('vectcut/library', async (_req, res) => { send(res, 200, await service.vectcutLibrary()) })
+  api.get('vectcut/draft/cover', async (req, res, url) => {
+    const file = service.vectcutDraftCover(url.searchParams.get('id') || '')
+    await api.serveStoredFile(req, res, file, 'private, max-age=300')
+  })
+
+  api.postJson('vectcut/automation/plan', async (_req, res, _url, body) => { send(res, 200, await service.planVectcutAutomation(body)) })
+  api.postJson('vectcut/automation/run', async (_req, res, _url, body) => { send(res, 200, await service.startVectcutAutomation(body)) })
+  api.postJson('vectcut/automation/resume', async (_req, res, _url, body) => { send(res, 200, await service.resumeVectcutAutomation(text(body.id))) })
+  api.postJson('vectcut/automation/open-editor', async (_req, res, _url, body) => { send(res, 200, await service.openVectcutEditor(text(body.editor))) })
+  api.postJson('vectcut/automation/cancel', async (_req, res, _url, body) => { send(res, 200, await service.cancelVectcutAutomation(text(body.id))) })
+  api.postJson('vectcut/drafts', async (_req, res, _url, body) => { send(res, 200, await service.vectcutDraftAction(body)) })
+  api.postJson('vectcut/templates', async (_req, res, _url, body) => { send(res, 200, await service.vectcutTemplateAction(body)) })
+  api.postJson('vectcut/presets', async (_req, res, _url, body) => { send(res, 200, await service.vectcutPresetAction(body)) })
+}

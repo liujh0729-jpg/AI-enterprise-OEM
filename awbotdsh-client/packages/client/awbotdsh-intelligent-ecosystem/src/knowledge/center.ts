@@ -24,9 +24,9 @@ export interface P2PAdapter {
 /** 本插件 P2P 公共服务的最小面（由 src/p2p/service.ts 实现）。 */
 interface KnowledgeP2P {
   node(): { peerId: string; peers: number } | null
-  publishKnowledgePack(pack: { packId: string; title: string; description?: string; industry?: string; visibility?: 'PUBLIC' | 'ORG'; tags?: string[]; entries: Array<{ id: string; title: string; body: string; type?: string; project?: string; tags?: string[] }> }): Promise<{ packId: string; version: number; stored: number }>
-  findKnowledgePack(packId: string): Promise<{ packId: string; title: string; entries: Array<{ id: string; title: string; body: string; type?: string; project?: string; tags?: string[] }> } | null>
-  listKnowledgePacks(limit?: number): Promise<Array<{ packId: string; title: string; industry: string; visibility: string; entryCount: number; version: number; updatedAt: number }>>
+  publishKnowledgePack(pack: { packId: string; title: string; description?: string; industry?: string; visibility?: 'PUBLIC' | 'ORG'; orgIdHash?: string; tags?: string[]; entries: Array<{ id: string; title: string; body: string; type?: string; project?: string; tags?: string[] }> }): Promise<{ packId: string; version: number; stored: number }>
+  findKnowledgePack(packId: string): Promise<{ packId: string; title: string; visibility?: 'PUBLIC' | 'ORG'; orgIdHash?: string; entries: Array<{ id: string; title: string; body: string; type?: string; project?: string; tags?: string[] }> } | null>
+  listKnowledgePacks(limit?: number): Promise<Array<{ packId: string; title: string; industry: string; visibility: string; orgIdHash: string; entryCount: number; version: number; updatedAt: number }>>
 }
 
 /** 组织哈希的规范口径：平台与 P2P 服务登记成员、密钥时必须用同一算法。 */
@@ -55,7 +55,7 @@ export class LocalP2PAdapter implements P2PAdapter {
   async catalog(): Promise<unknown> {
     if (!this.p2p) return { packs: [], count: 0 }
     const packs = await this.p2p.listKnowledgePacks()
-    return { packs: packs.map(pack => ({ pack_id: pack.packId, title: pack.title, industry: pack.industry, visibility: pack.visibility, entry_count: pack.entryCount, revision: pack.version, updated_at: pack.updatedAt })), count: packs.length }
+    return { packs: packs.map(pack => ({ pack_id: pack.packId, title: pack.title, industry: pack.industry, visibility: pack.visibility, org_id_hash: pack.orgIdHash || '', entry_count: pack.entryCount, revision: pack.version, updated_at: pack.updatedAt })), count: packs.length }
   }
 
   async publish(pack: Record<string, unknown>): Promise<unknown> {
@@ -77,6 +77,7 @@ export class LocalP2PAdapter implements P2PAdapter {
       description: strOf(pack.description),
       industry: strOf(pack.industry),
       visibility: pack.visibility === 'ORG' ? 'ORG' : 'PUBLIC',
+      orgIdHash: strOf(pack.org_id_hash),
       tags: list(pack.tags).map(strOf),
       entries,
     })
@@ -87,7 +88,13 @@ export class LocalP2PAdapter implements P2PAdapter {
     if (!this.p2p) throw new Error('P2P 尚未启动：请稍后重试')
     const pack = await this.p2p.findKnowledgePack(packId)
     if (!pack) throw new Error(`知识包 ${packId} 不存在、已过期或尚未同步到本机`)
-    return { pack_id: packId, revision: 1, entries: pack.entries.map(entry => ({ ...entry, industry: '' })) }
+    return {
+      pack_id: packId,
+      revision: 1,
+      visibility: pack.visibility,
+      org_id_hash: pack.orgIdHash || '',
+      entries: pack.entries.map(entry => ({ ...entry, industry: '' })),
+    }
   }
 }
 
@@ -484,8 +491,29 @@ export class KnowledgeCenter {
     })
   }
 
+  /** 本机组织哈希；没有企业/服务商身份时为空。 */
+  private async myOrgHash(): Promise<string> {
+    try {
+      const me = record(await this.online.me())
+      const orgUserId = strOf(me.userId)
+      if (!orgUserId) return ''
+      const orgType = list(me.identities).map(strOf).includes('SERVICE_PROVIDER') ? 'PROVIDER' : 'ENTERPRISE'
+      return orgIdHashOf(orgType, orgUserId)
+    } catch {
+      return ''
+    }
+  }
+
   async industryCatalog() {
-    return this.p2p.catalog()
+    const data = record(await this.p2p.catalog())
+    const mine = await this.myOrgHash()
+    // ORG 知识包只对同一组织成员可见；本机没有组织身份时一律不展示（失败即关闭）。
+    const packs = records(data.packs).filter(pack => {
+      if (strOf(pack.visibility) !== 'ORG') return true
+      const org = strOf(pack.org_id_hash)
+      return Boolean(org && mine && org === mine)
+    })
+    return { ...data, packs, count: packs.length }
   }
 
   async downloadIndustry(input: { packId: string; project?: string }) {
@@ -500,6 +528,12 @@ export class KnowledgeCenter {
       throw error
     }
     const payload = record(data)
+    // 组织可见性在本机再判一次：目录过滤不是权限边界，按 ID 直接取包也必须拒绝跨组织。
+    if (strOf(payload.visibility) === 'ORG') {
+      const mine = await this.myOrgHash()
+      const org = strOf(payload.org_id_hash)
+      if (!org || !mine || org !== mine) throw new Error('该知识包仅对同一组织成员可见')
+    }
     const packEntries = records(payload.entries).length ? records(payload.entries) : records(record(payload.pack).entries)
     if (!packEntries.length) throw new Error('知识包没有可导入的条目')
     const inputs: ExternalKnowledgeInput[] = packEntries.map(entry => ({

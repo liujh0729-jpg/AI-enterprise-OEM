@@ -206,7 +206,14 @@ const generatedRemoteAliases = {
     '@deepseek-ai/dsh-deepseek-chat-import/remote': fileURLToPath(new URL('./packages/experimental/deepseek-chat-import/tests/generated-remote-stub.ts', import.meta.url)),
   },
 }
-const testingAliases = { ...claudeCodeTestingAliases, ...generatedRemoteAliases }
+// These subpath exports resolve to browser bundles that expect the module
+// loader; component specs import their runtime values directly, so point them
+// at source like the other client packages' path facade does.
+const clientSourceAliases = {
+  '@deepseek-ai/dsh-client-ui-slots/client': fileURLToPath(new URL('./packages/client/ui-slots/src/client/index.ts', import.meta.url)),
+  '@deepseek-ai/dsh-client-ui-primitives/client': fileURLToPath(new URL('./packages/client/ui-primitives/src/client/index.ts', import.meta.url)),
+}
+const testingAliases = { ...claudeCodeTestingAliases, ...generatedRemoteAliases, ...clientSourceAliases }
 
 export default defineConfig({
   plugins: [pathsPlugin(), standardDecoratorPlugin()],

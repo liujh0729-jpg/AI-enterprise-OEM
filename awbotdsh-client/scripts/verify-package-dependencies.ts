@@ -16,6 +16,7 @@ import { writeModuleGraph } from './gen-module-graph.ts'
 import {
   hasClientDeclaration,
   PACKAGE_DEPENDENCY_POLICY,
+  type OutsideFaceHostExportUse,
   type PackageDependencyPolicy,
 } from './package-dependency-policy.ts'
 import type {
@@ -362,9 +363,11 @@ function generatedHostSources(root: string, packages: readonly WorkspacePackageM
  * package-asset subpaths publish no Host code.
  */
 function hostSourceEntries(root: string, pkg: WorkspacePackageManifest): string[] {
-  const entry = resolve(root, pkg.dir, 'src/index.ts')
+  const typedEntry = resolve(root, pkg.dir, 'src/index.ts')
+  // Hand-written package roots ship `src/index.js` and no typed entry (packages/client/AGENTS.md#hand-written-package-roots).
+  const entry = existsSync(typedEntry) ? typedEntry : resolve(root, pkg.dir, 'src/index.js')
   if (!existsSync(entry)) {
-    throw new Error(`${pkg.manifestPath}: Host runtime entry ${normalizePath(relative(root, entry))} does not exist`)
+    throw new Error(`${pkg.manifestPath}: Host runtime entry ${normalizePath(relative(root, typedEntry))} does not exist`)
   }
   const entries = new Set([entry])
   const exports = pkg.manifest.exports
@@ -464,11 +467,15 @@ export async function readHostBuildEntries(root: string, pkg: WorkspacePackageMa
   return [...entries].sort()
 }
 
+/**
+ * Read authored and generated Host runtime uses for one package.
+ * @param generatedHostSource - Host module already emitted in memory; `null` reads authored sources only.
+ */
 function readHostRuntimeUses(
   root: string,
   pkg: WorkspacePackageManifest,
   hostBuildEntries: readonly string[],
-  generatedHostSource?: string,
+  generatedHostSource?: string | null,
 ): {
   packageUses: Map<string, string[]>
   exportUses: HostRuntimeExportUse[]
@@ -498,7 +505,9 @@ function readHostRuntimeUses(
     }
   }
   for (const entry of [...hostSourceEntries(root, pkg), ...hostBuildEntries]) visit(entry)
-  const generated = generatedHostSource ?? generatedHostSources(root, [pkg]).get(pkg.name)
+  const generated = generatedHostSource === null
+    ? undefined
+    : generatedHostSource ?? generatedHostSources(root, [pkg]).get(pkg.name)
   if (generated !== undefined) collect(`${normalizePath(pkg.dir)}/lib/typert.host.js`, generated)
   return {
     packageUses,
@@ -564,11 +573,21 @@ export async function readPackageDependencyFacts(
   }
 }
 
-/** Validate reviewed Host export classifications against current source facts. */
+/** Key identifying one reviewed Host export classification entry. */
+function hostExportKey(specifier: string, exportName: string): string {
+  return `${specifier}\0${exportName}`
+}
+
+/**
+ * Validate reviewed Host export classifications against current source facts.
+ * @param outsideFaceExportUses - Keys confirmed by {@link readOutsideFaceHostExportUses}; only those skip the
+ * unused check, and each one remains classified and source-confirmed.
+ */
 export function collectHostDependencyExportPolicyViolations(
   facts: readonly PackageDependencyFacts[],
   workspaceNames: ReadonlySet<string>,
   policy: Pick<PackageDependencyPolicy, 'duplicateSafePackages' | 'peerRequiredHostExports' | 'safeHostDependencyExports'>,
+  outsideFaceExportUses: ReadonlySet<string> = new Set(),
 ): string[] {
   const violations: string[] = []
   const allRuntimeUses = facts.flatMap(fact => fact.hostRuntimeExportUses)
@@ -604,7 +623,8 @@ export function collectHostDependencyExportPolicyViolations(
           violations.push(`${field} cannot classify unbounded ${specifier} export ${exportName}`)
           continue
         }
-        if (!allRuntimeUses.some(use => use.specifier === specifier && use.exportName === exportName)) {
+        if (!allRuntimeUses.some(use => use.specifier === specifier && use.exportName === exportName)
+          && !outsideFaceExportUses.has(hostExportKey(specifier, exportName))) {
           violations.push(`${field} lists unused ${specifier} export ${exportName}`)
         }
         if (field === 'safeHostDependencyExports'
@@ -632,6 +652,64 @@ export function collectHostDependencyExportPolicyViolations(
 }
 
 /**
+ * Confirm each reviewed out-of-face Host export use against the consuming package's authored Host sources.
+ *
+ * The published face counts Host imports of covered packages only, so a reviewed export whose sole consumer
+ * sits outside that face has no counted use. Each entry must name its consumer package and stay classified in
+ * one of the two Host export lists; the gate then reads that import from the consumer's sources, so a lost
+ * consumer turns into a violation instead of an exemption. Generated Typert modules are not read: these entries
+ * record authored imports, and generating one listed package per entry costs more than the whole face walk.
+ * @param root - Repository containing the consuming packages' sources and build configs.
+ * @param packages - Every workspace manifest.
+ * @param selectedNames - Packages the published dependency face covers.
+ * @param policy - Reviewed Host export classifications and out-of-face confirmations.
+ * @returns Keys confirmed for `collectHostDependencyExportPolicyViolations`, and violations for unusable entries.
+ */
+export async function readOutsideFaceHostExportUses(
+  root: string,
+  packages: readonly WorkspacePackageManifest[],
+  selectedNames: ReadonlySet<string>,
+  policy: PackageDependencyPolicy,
+): Promise<{ confirmed: ReadonlySet<string>; violations: string[] }> {
+  const confirmed = new Set<string>()
+  const violations: string[] = []
+  const entries = policy.outsideFaceHostExportUses ?? []
+  const byName = new Map(packages.map(pkg => [pkg.name, pkg]))
+  const classifications = [policy.safeHostDependencyExports, policy.peerRequiredHostExports]
+  const labelOf = (entry: OutsideFaceHostExportUse): string =>
+    `outsideFaceHostExportUses ${entry.package} ${entry.specifier} export ${entry.exportName}`
+  for (const label of duplicates(entries.map(labelOf))) {
+    violations.push(`${label} more than once`)
+  }
+  const checked = new Set<string>()
+  for (const entry of entries) {
+    const label = labelOf(entry)
+    if (checked.has(label)) continue
+    checked.add(label)
+    if (!classifications.some(classified => classified[entry.specifier]?.includes(entry.exportName) === true)) {
+      violations.push(`${label} is not classified as safe or peer-required`)
+      continue
+    }
+    if (selectedNames.has(entry.package)) {
+      violations.push(`${label} names a package the published dependency face already counts`)
+      continue
+    }
+    const consumer = byName.get(entry.package)
+    if (consumer === undefined) {
+      violations.push(`${label} names unknown workspace package ${entry.package}`)
+      continue
+    }
+    const uses = readHostRuntimeUses(root, consumer, await readHostBuildEntries(root, consumer), null)
+    if (!uses.exportUses.some(use => use.specifier === entry.specifier && use.exportName === entry.exportName)) {
+      violations.push(`${label} has no Host runtime import in ${entry.package}`)
+      continue
+    }
+    confirmed.add(hostExportKey(entry.specifier, entry.exportName))
+  }
+  return { confirmed, violations }
+}
+
+/**
  * Read every package covered by the current dependency policy.
  * @param root - Repository containing the workspace manifests, sources, and package build configs.
  * @param policy - Reviewed scope overrides and Host export classifications.
@@ -646,13 +724,15 @@ export async function readPackageDependencyState(
   const discovered = discoverPackageDependencyScope(packages.policy, policy)
   const generated = generatedHostSources(root, discovered.selected.filter(pkg => pkg.role !== 'client-only'))
   const facts = await readPackageDependencyFactsConcurrently(root, discovered.selected, workspaceNames, policy, generated)
-  const selectedNames = new Set(facts.map(fact => fact.manifest.name))
+  const selectedNames = new Set(discovered.selected.map(pkg => pkg.name))
+  const outsideFace = await readOutsideFaceHostExportUses(root, packages.all, selectedNames, policy)
   return {
     facts,
     packages: packages.policy,
     policyViolations: [
       ...discovered.violations,
-      ...collectHostDependencyExportPolicyViolations(facts, workspaceNames, policy),
+      ...outsideFace.violations,
+      ...collectHostDependencyExportPolicyViolations(facts, workspaceNames, policy, outsideFace.confirmed),
       ...(['configurationOnlyDevDependencies', 'requiredServicePeers'] as const).flatMap(field =>
         Object.keys(policy[field] ?? {})
           .filter(name => !selectedNames.has(name))

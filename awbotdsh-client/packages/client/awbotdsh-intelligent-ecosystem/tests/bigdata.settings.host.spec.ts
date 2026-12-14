@@ -89,8 +89,23 @@ describe('bigdata settings persistence', () => {
     // 双栈：合法地址保留；这里验证非法绑定值才被拒绝
     expect(saved.peerBind).toBe('10.0.0.1')
     const hostile = await saveBigdataSettings({ peerBind: 'javascript:1' })
-    expect(hostile.peerBind).toBe('0.0.0.0')
+    // 非法绑定回落到回环，而不是对外监听地址
+    expect(hostile.peerBind).toBe('127.0.0.1')
     expect(saved.advertiseEndpoint).toBe('')
     expect(saved.originPubkey).toBe('')
+  })
+
+  it('listens on loopback by default and only opens up when asked explicitly', async () => {
+    // 默认监听收紧：未配置时只绑回环，避免把 peer 面暴露到局域网
+    expect(defaultBigdataSettings().peerBind).toBe('127.0.0.1')
+    expect((await loadBigdataSettings()).peerBind).toBe('127.0.0.1')
+
+    const saved = await saveBigdataSettings({ peerBind: '0.0.0.0' })
+    expect(saved.peerBind).toBe('0.0.0.0')
+    expect((await loadBigdataSettings()).peerBind).toBe('0.0.0.0')
+    // 显式设置可以被改回回环
+    expect((await saveBigdataSettings({ peerBind: '127.0.0.1' })).peerBind).toBe('127.0.0.1')
+    // 空白值不构成显式设置：仍落在回环
+    expect((await saveBigdataSettings({ peerBind: ' ' })).peerBind).toBe('127.0.0.1')
   })
 })

@@ -1,18 +1,20 @@
 /**
  * 小世界导航壳：左侧一列栏目（聊天、频道、联系人与订阅、Bot、我的世界、供需服务、
- * 个人主页、私域直播），右侧渲染对应面板；应用中心已有独立入口，不放进这列导航。
+ * 应用中心、个人主页、私域直播），右侧渲染对应面板。
  *
  * 各面板来自小世界旧包的社交实现，取文案仍走短键（`./messages.ts` 统一加 `world.`
  * 前缀），数据统一经 `/api/awbotdsh/small-world`（`./api.ts`）。标题由导航承担，
- * 内容区不再重复栏目名。
+ * 内容区不再重复栏目名；壳顶头部只保留世界状态与开放上线相关动作。
  */
 import { createElement as h, useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
+import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { AppCenterPanel } from '../appcenter.tsx'
 import { NS } from '../locales.ts'
 import { normalizeHome, type Home } from './home.ts'
-import { worldRequest } from './api.ts'
+import { worldRequest, type WorldStatus } from './api.ts'
 import { worldTranslate, type WorldMessageKey, type WorldTranslate } from './messages.ts'
-import { BotGlyph, ChannelGlyph, ChatGlyph, ContactsGlyph, LiveGlyph, ProfileGlyph, SupplyGlyph, WorldGlyph } from './nav-icons.tsx'
+import { AppGlyph, BotGlyph, ChannelGlyph, ChatGlyph, ContactsGlyph, LiveGlyph, ProfileGlyph, SupplyGlyph, WorldGlyph } from './nav-icons.tsx'
 import type { ThemeState } from './themes.ts'
 import { themeStyle, useDarkMode } from './themes.ts'
 import { BotPanel, ChannelHome, ChatPanel, FollowingPanel, ProfilePanel } from './social.tsx'
@@ -21,7 +23,7 @@ import { WorldView } from './world-view.tsx'
 import { LivePanel } from './live.tsx'
 import styles from './social.module.css'
 
-type Section = 'chats' | 'channels' | 'contacts' | 'bots' | 'world' | 'supply' | 'profile' | 'live'
+type Section = 'chats' | 'channels' | 'contacts' | 'bots' | 'world' | 'supply' | 'appcenter' | 'profile' | 'live'
 
 type NavItem = { key: Section; labelKey: WorldMessageKey; glyph: ReactNode }
 
@@ -34,6 +36,9 @@ export function WorldShell(props: PropsLocale<typeof NS>) {
   const [home, setHome] = useState<Home | null>(null)
   const [homeLoading, setHomeLoading] = useState(false)
   const [homeError, setHomeError] = useState('')
+  const [status, setStatus] = useState<WorldStatus>()
+  const [statusBusy, setStatusBusy] = useState(false)
+  const [statusError, setStatusError] = useState('')
 
   // 主题只影响本面板配色；取不到时沿用宿主默认色板，不打断内容。
   useEffect(() => {
@@ -46,6 +51,24 @@ export function WorldShell(props: PropsLocale<typeof NS>) {
       }
     })()
   }, [])
+
+  const loadStatus = useCallback(async () => {
+    setStatusBusy(true)
+    setStatusError('')
+    try {
+      const data = await worldRequest()
+      setStatus(data.status)
+    } catch (cause) {
+      setStatusError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setStatusBusy(false)
+    }
+  }, [])
+
+  // 世界状态决定头部的开放上线 / 浏览入口，挂载时取一次，之后由刷新按钮重取。
+  useEffect(() => {
+    void loadStatus()
+  }, [loadStatus])
 
   const loadHome = useCallback(async () => {
     setHomeLoading(true)
@@ -76,6 +99,51 @@ export function WorldShell(props: PropsLocale<typeof NS>) {
     setSection('chats')
   }, [])
 
+  const openWorld = useCallback(async () => {
+    setStatusBusy(true)
+    setStatusError('')
+    try {
+      await worldRequest('open')
+      const data = await worldRequest()
+      setStatus(data.status)
+    } catch (cause) {
+      setStatusError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setStatusBusy(false)
+    }
+  }, [])
+
+  const closeWorld = useCallback(async () => {
+    setStatusBusy(true)
+    setStatusError('')
+    try {
+      await worldRequest('close')
+      const data = await worldRequest()
+      setStatus(data.status)
+    } catch (cause) {
+      setStatusError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setStatusBusy(false)
+    }
+  }, [])
+
+  const onOpenWorld = useCallback(() => { void openWorld() }, [openWorld])
+  const onCloseWorld = useCallback(() => { void closeWorld() }, [closeWorld])
+  const onRefreshStatus = useCallback(() => { void loadStatus() }, [loadStatus])
+
+  // 访客页只走 http: 的基础地址；协议不对时按普通错误提示，不打开新窗口。
+  const browseWorld = useCallback(() => {
+    if (!status?.open || !status.baseUrl) return
+    setStatusError('')
+    try {
+      const url = new URL(status.baseUrl)
+      if (url.protocol !== 'http:') throw new Error(`${t('browseWorld')}: ${url.protocol}`)
+      window.open(url.href, '_blank', 'noopener,noreferrer')
+    } catch (cause) {
+      setStatusError(cause instanceof Error ? cause.message : String(cause))
+    }
+  }, [status, t])
+
   const style = useMemo(() => themeStyle(appearance?.theme, dark), [appearance, dark])
 
   const navigation: NavItem[] = [
@@ -85,6 +153,7 @@ export function WorldShell(props: PropsLocale<typeof NS>) {
     { key: 'bots', labelKey: 'bots', glyph: h(BotGlyph) },
     { key: 'world', labelKey: 'myWorld', glyph: h(WorldGlyph) },
     { key: 'supply', labelKey: 'supply', glyph: h(SupplyGlyph) },
+    { key: 'appcenter', labelKey: 'appcenter', glyph: h(AppGlyph) },
     { key: 'profile', labelKey: 'profile', glyph: h(ProfileGlyph) },
     { key: 'live', labelKey: 'live', glyph: h(LiveGlyph) },
   ]
@@ -98,10 +167,31 @@ export function WorldShell(props: PropsLocale<typeof NS>) {
               h(WorldView, { home, loading: homeLoading, t }),
               homeError ? h('div', { className: styles.error, role: 'alert' }, homeError) : null)
             : section === 'supply' ? h(SupplyPanel, { request: worldRequest, t })
-              : section === 'live' ? h(LivePanel, { request: worldRequest, t })
-                : h(ProfilePanel, { request: worldRequest, t })
+              : section === 'appcenter' ? h('div', { id: 'awbotdsh-intelligent-ecosystem-appcenter' }, h(AppCenterPanel, props))
+                : section === 'live' ? h(LivePanel, { request: worldRequest, t })
+                  : h(ProfilePanel, { request: worldRequest, t })
 
   return h('section', { className: styles.social, style },
+    h('header', { className: styles.worldHeader },
+      h('div', { className: styles.worldHeading },
+        h('span', { className: styles.worldMark, 'aria-hidden': 'true' }, h(WorldGlyph, { size: 20 })),
+        h('div', null,
+          h('h1', null, t('title')),
+          h('p', null, t('subtitle')))),
+      h('div', { className: styles.actions },
+        status ? h(Tag, { tone: status.open ? 'success' : 'neutral' }, status.open ? t('opened') : t('closed')) : null,
+        h(Button, { size: 'sm', disabled: statusBusy, onClick: onRefreshStatus }, t('refresh')),
+        status?.open
+          ? h(Button, { size: 'sm', variant: 'outline', disabled: statusBusy, onClick: onCloseWorld }, t('close'))
+          : h(Button, { size: 'sm', variant: 'primary', disabled: statusBusy, onClick: onOpenWorld }, t('open')),
+        h(Button, {
+          size: 'sm',
+          variant: 'outline',
+          disabled: statusBusy || !status?.open || !status.baseUrl,
+          onClick: browseWorld,
+        }, t('browseWorld')))),
+    statusError ? h('div', { className: styles.error, role: 'alert' }, statusError) : null,
+    h('p', { className: styles.worldWarning, role: 'note' }, t('warningShort')),
     h('div', { className: styles.productShell },
       h('nav', { className: styles.productNav, 'aria-label': t('socialTitle') },
         h('div', { className: styles.navGroup }, navigation.map(item => h('button', {

@@ -30,6 +30,19 @@ function atRule(prelude: string): string {
   return [...css.matchAll(new RegExp(`${prelude.replace(/[()]/g, '\\$&')} \\{([\\s\\S]*?)\\n\\}`, 'gu'))].map(([, body]) => body).join(' ')
 }
 
+/**
+ * Selectors of rules that both declare `declaration` and carry a positive fullscreen marker.
+ * `:not(...)` groups are stripped first so the other states' negative markers never count.
+ * @param declaration - Declaration fragment the rule body must contain.
+ * @returns Normalized selector lists; empty when nothing moves for fullscreen.
+ */
+function fullscreenRules(declaration: string): string[] {
+  return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter(([, selectors = '', body = '']) => body.includes(declaration)
+      && selectors.replace(/:not\([^)]*\)/gu, '').includes('[data-fullscreen]'))
+    .map(([, selectors = '']) => selectors.trim().replace(/\s+/g, ' '))
+}
+
 describe('AppFrame.module.css', () => {
   it('paints a transparent fill layer over the glass outside fullscreen and the Web sidebar fill inside it', () => {
     const material = rule(column, 'background:')
@@ -56,6 +69,18 @@ describe('AppFrame.module.css', () => {
 
   it('switches the fill immediately when reduced motion is requested', () => {
     expect(atRule('@media (prefers-reduced-motion: reduce)').replace(/\s+/g, ' ')).toContain(`${column} { transition: none; }`)
+  })
+
+  it('puts the collapsed-sidebar seat at the content area top-left', () => {
+    // The seat starts below the platform chrome and at the centre column's leading edge.
+    expect(rule('.leadingSeat')).toContain('top: calc(var(--dsh-frame-top-clearance, 0px) + 11px);')
+    expect(rule('.leadingSeat')).toContain('left: 12px;')
+    expect(fullscreenRules('.leadingSeat')).toEqual([])
+    expect(rule(":global([data-platform='darwin']) .frame[data-sidebar-collapsed]", '--dsh-frame-leading-clearance'))
+      .toBe('--dsh-frame-leading-clearance: 84px;')
+    expect(rule(":global([data-windows-titlebar]) .frame[data-sidebar-collapsed]", '--dsh-frame-leading-clearance'))
+      .toBe('--dsh-frame-leading-clearance: 84px;')
+    expect(fullscreenRules('--dsh-frame-leading-clearance')).toEqual([])
   })
 
   it('leaves the open drawer untransformed so fixed descendants escape its clip', () => {

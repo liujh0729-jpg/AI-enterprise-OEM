@@ -81,6 +81,9 @@ export function runWithCompletionJob(jobs: JobsService | null | undefined, sessi
           const data: Record<string, unknown> = { ...result.structuredContent, job_id: job.id, completionNotification: true,
             jobType: 'completion_notification', cancelGenerationTool: 'interrupt' };
           record = monitor.owned(String(data.prompt_id), sessionId); record.notificationAttached = true;
+          // Provenance gains the dsh job that is now waiting for this generation; the job id
+          // exists only after admission, which is why it is attached here and not at submit.
+          monitor.attachJob(record, String(job.id));
           job.append('prompt_id: ' + data.prompt_id + '\n生成结束后用 get_image 检查结果；不需要 sleep 或轮询。\n');
           job.updateProgress('等待 ComfyUI 生成完成');
           submitted({ ...result, structuredContent: data, content: [{ type: 'text', text: JSON.stringify(data) }] });
@@ -123,6 +126,7 @@ export function resumeCompletionJob(jobs: JobsService, record: GenerationRecord,
   const spec: JobSpec = { kind: 'comfyui', owner: record.sessionId, label: 'ComfyUI 恢复任务完成通知', run(job: JobHandle) {
     producerStarted = true;
     record.notificationAttached = true;
+    monitor.attachJob(record, String(job.id));
     job.append('恢复 prompt_id: ' + record.promptId + '；不会重复提交生成。\n');
     const done = monitor.wait(record.promptId, record.sessionId, controller.signal).then(completion => {
       if (trackingEnded(completion)) { record.notificationDelivered = true; monitor.changed(); }

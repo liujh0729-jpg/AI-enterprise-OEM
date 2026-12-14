@@ -1,4 +1,4 @@
-import { promptPresetValue } from './prompt-presets.js'
+import { promptPresetValue } from './story/prompt-presets.js'
 import type { Beat, CharacterCard, IngestBible, ProjectState, SceneCard } from './types.js'
 
 const JSON_RULE = '只输出一个合法 JSON 对象，不要 Markdown 代码块，不要解释。'

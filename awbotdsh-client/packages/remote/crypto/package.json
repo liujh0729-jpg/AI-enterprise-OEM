@@ -1,7 +1,7 @@
 {
   "name": "@dsh-remote/crypto",
   "description": "DSH Remote 配对噪声握手与密钥封装（ds-harness-remote fork 镜像）",
-  "version": "1.8.3",
+  "version": "1.8.4",
   "private": true,
   "type": "module",
   "main": "lib/index.js",

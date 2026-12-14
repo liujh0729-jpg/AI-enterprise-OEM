@@ -1,3 +1,4 @@
+import { modelFieldHint } from '../fields.js'
 import type { ToolExecutor } from '../fields.js'
 import type { ToolRun } from '../run.js'
 import { parseJsonReply } from '../../llm.js'
@@ -136,8 +137,8 @@ export const videoCloneExecutor: ToolExecutor = {
       label: { zh: '参考图（可选）', en: 'Reference images (optional)' },
       hint: { zh: '给视觉模型补充人物/产品外观参考。', en: 'Extra identity or product references for the vision model.' },
     },
-    { key: 'vision_model', type: 'model', modelKind: 'vision', label: { zh: '视觉模型', en: 'Vision model' }, hint: { zh: '用于拆解镜头；留空自动选择。', en: 'Plans the shots; empty auto-selects.' } },
-    { key: 'model', type: 'model', modelKind: 'video', label: { zh: '视频模型', en: 'Video model' }, hint: { zh: '逐镜生成视频；留空自动选择。', en: 'Generates each shot; empty auto-selects.' } },
+    { key: 'vision_model', type: 'model', modelKind: 'vision', label: { zh: '视觉模型', en: 'Vision model' }, hint: modelFieldHint({ zh: '用于拆解镜头', en: 'Plans the shots' }) },
+    { key: 'model', type: 'model', modelKind: 'video', label: { zh: '视频模型', en: 'Video model' }, hint: modelFieldHint({ zh: '逐镜生成视频', en: 'Generates each shot' }) },
     { key: 'aspect', type: 'select', defaultValue: '9:16', label: { zh: '画幅', en: 'Aspect ratio' }, options: ['9:16', '16:9', '1:1', '4:3', '3:4'].map(value => ({ value, label: { zh: value, en: value } })) },
     { key: 'max_frames', type: 'number', defaultValue: 16, min: 4, max: 40, label: { zh: '最多关键帧', en: 'Max key frames' } },
     { key: 'prompt', type: 'textarea', label: { zh: '补充要求', en: 'Extra instructions' }, placeholder: { zh: '可选：如「保持原片节奏」「人物不变」', en: 'Optional: keep the pacing, keep the person' } },

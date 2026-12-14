@@ -64,6 +64,78 @@ const SAFE_HOST_DEPENDENCY_EXPORTS = {
   ],
   // The shipped profile templates are plain data; a consumer reads their bundle names only.
   '@deepseek-ai/dsh-official-bundles': ['PROFILE_TEMPLATES'],
+  // Human-reviewed: panel/body helpers and credential helpers are pure or operate on caller-owned values.
+  '@aipdd/dsh-awbotdsh-host-kit': ['createPanelHost', 'readJsonBody'],
+  '@deepseek-ai/dsh-credentials': ['credentialKey', 'credentialRef', 'resolveCredentialRef'],
+  '@deepseek-ai/dsh-host-webserver': ['isLoopbackHost', 'normalizeBindAddress'],
+  '@deepseek-ai/dsh-launch-environment': ['launchEnvironmentOf', 'launchedThroughSsh'],
+  // Seed builders, log offsets and model-selection installers keep state on the caller's scope.
+  '@deepseek-ai/dsh-session': ['SessionLogOffset', 'buildForkSeed'],
+  '@deepseek-ai/dsh-agent': ['installModelSelection'],
+  // A stable tool name constant and a pure error formatter.
+  '@deepseek-ai/dsh-tools': ['RUN_CODE_NAME'],
+  '@deepseek-ai/dsh-error': ['errorMessage'],
+  // Caller-owned/stateless helpers: validateManifest reports problems for a caller-owned manifest and keeps no state.
+  // Requires the policy's human-review disclosure in the PR description.
+  '@deepseek-ai/dsh-p2p-core': [
+    'FilePieceSink', 'PieceScheduler', 'buildFileManifest', 'fetchPieceSource', 'httpPieceSource',
+    'loadP2PEnvSettings', 'saveP2PEnvSettings', 'validateManifest',
+  ],
+  // Wire schemas, limits and pure helpers over caller-owned values.
+  '@dsh-remote/protocol': [
+    'ACP_SESSION_TOOLS_CAPABILITY', 'ACP_TOOL_CALL_ENDPOINTS',
+    'ACP_TOOL_STREAM_ENDPOINTS', 'AGENT_ACP_TRANSFER_CHUNK_BYTES', 'ATTENTION_INBOX_CAPABILITY',
+    'ATTENTION_SIGNAL_CAPABILITY', 'BINARY_UPLOAD_CAPABILITY', 'BINARY_UPLOAD_CHUNK_BYTES',
+    'CODEX_APP_TRANSFER_CHUNK_BYTES', 'DEFAULT_HEARTBEAT_INTERVAL_MS', 'DEFAULT_PREVIOUS_LEG_DRAIN_MS',
+    'DSH_WEB_CAPABILITY', 'DSH_WEB_LAN_CAPABILITY', 'DSH_WEB_LAN_IPV6_CAPABILITY',
+    'HARNESS_API_TRANSFER_CHUNK_BYTES', 'LAN_UPLOAD_CAPABILITY', 'LAN_UPLOAD_TICKET_MS',
+    'LOOPBACK_CHUNK_BYTES', 'LOOPBACK_MAX_BODY_BYTES', 'LOOPBACK_MAX_CONNECTIONS', 'LOOPBACK_MAX_WS_BYTES',
+    'MAX_ACTIVE_TRANSFERS_PER_DIRECTION', 'MAX_AGENT_ACP_TRANSFER_BYTES', 'MAX_ALPHA_STREAMS_PER_CONNECTION',
+    'MAX_ATTENTION_COUNT', 'MAX_ATTENTION_ITEMS', 'MAX_ATTENTION_SUMMARY_CHARS', 'MAX_ATTENTION_TITLE_CHARS',
+    'MAX_CODEX_APP_TRANSFER_BYTES', 'MAX_HARNESS_API_TRANSFER_BYTES', 'MAX_REMOTE_CAPABILITY_ENTRIES',
+    'MAX_SECURE_MESSAGE_BYTES', 'MEMBER_RELAY_UPLOAD_CAPABILITY', 'PROTOCOL_VERSION',
+    'RELAY_RESUME_CAPABILITY', 'REMOTE_COMPACTION_CAPABILITY', 'REMOTE_SESSION_EVENTS_CAPABILITY',
+    'SecureMessageCodec', 'SequencedCiphertextReorderBuffer', 'TRANSFER_IDLE_MS', 'TRANSPORT_UPGRADE_CAPABILITY',
+    'WEBRTC_RESUME_CAPABILITY', 'WORKSPACE_GIT_CAPABILITY', 'WORKSPACE_GIT_DEFAULT_CONTEXT_LINES',
+    'WORKSPACE_GIT_MAX_CONCURRENT', 'WORKSPACE_GIT_MAX_DIFF_BYTES', 'WORKSPACE_GIT_MAX_DIFF_LINES',
+    'WORKSPACE_GIT_MAX_FILES', 'WORKSPACE_GIT_MAX_STATUS_STDOUT_BYTES', 'WORKSPACE_GIT_METHODS',
+    'WORKSPACE_GIT_TIMEOUT_MS', 'acceptNegotiatedCapabilities', 'attentionAckUnreadRequestSchema',
+    'attentionDigestSchema', 'attentionFollowRequestSchema', 'attentionItemSchema',
+    'attentionResolveTokenRequestSchema', 'attentionRpcMethods', 'base64ToBytes', 'bytesToBase64',
+    'classifyControlClose', 'compareAttentionItems', 'createControlFrame', 'createEvent',
+    'createLanUploadPrologue', 'createMessage', 'createRelayDataFrame', 'createRpcError',
+    'createRpcResponse', 'decodeControlFrame', 'decodeMessage', 'decodeRelayDataFrame',
+    'deviceTokenPairSchema', 'dshWebGrantSchema', 'dshWebLanOpenSchema', 'dshWebLanSessionSchema',
+    'encodeControlFrame', 'encodeMessage', 'encodeRelayDataFrame', 'isDshWebLanAddress',
+    'isLanUploadAddress', 'isSafeWorkspaceGitRelativePath', 'lanUploadRequestSchema',
+    'loopbackRequestSchema', 'normalizeSdpMLineIndex', 'parseRemoteWorkspaceTypes', 'parseRtcIceServer',
+    'sameLinkIpv6PairSchema', 'sessionTransferMethods', 'transportTierRank', 'transportUpgradeAbortSchema',
+    'transportUpgradeActivateSchema', 'transportUpgradeDrainSchema', 'transportUpgradeIceSchema',
+    'transportUpgradeOfferSchema', 'unwrapUpgradedTransportFrame', 'wireFromTransportTier',
+    'workspaceGitDiffParamsSchema', 'workspaceGitStatusParamsSchema', 'workspaceUploadMaxBytes',
+    'wrapUpgradedTransportFrame',
+  ],
+  // Noise handshakes and base64url helpers are caller-owned values.
+  '@dsh-remote/crypto': ['NoiseIkSession', 'createNoisePrologue', 'fromBase64Url', 'generateKeyPair', 'toBase64Url'],
+  // Transport classes and summaries operate on caller-owned channels/candidates.
+  '@dsh-remote/webrtc': [
+    'AdaptiveTransport', 'ControlLease', 'DEFAULT_ADAPTIVE_CAPABILITIES', 'DirectPreferredRace',
+    'RtcDataChannelTransport', 'SerialSend', 'isTailscaleInterface', 'stunOnlyIceServers',
+    'summarizeAddress', 'summarizeIceCandidate', 'waitForRelayCapacity',
+  ],
+  // Desktop file-manager helpers and remote client classes are caller-owned.
+  '@deepseek-ai/dsh-native-command': [
+    'canOpenNativePath', 'nativeFileApplications', 'nativeFileManager',
+    'openNativeFileApplication', 'openNativeAssociatedPath', 'revealNativePath',
+  ],
+  '@dsh-remote/client-core': [
+    'AgentAcpClient', 'CodexRemoteClient', 'RemoteClientCore', 'canReplayOversizedResponse',
+    'deriveCodexCwdWorkspaces', 'projectCodexModel', 'projectCodexThread', 'remoteWorkspaceTypeAvailable',
+  ],
+  // Unregistered tool definitions and registry-backed file helpers stay caller-owned.
+  '@deepseek-ai/dsh-mcp-client': ['createMcpToolDefinition'],
+  '@deepseek-ai/dsh-fs-env': ['EnvironmentFiles'],
+  '@deepseek-ai/dsh-mcp-manager/server': ['Config'],
   // Messages and assembled blocks are plain data. Each caller owns its assembler.
   '@deepseek-ai/dsh-llm': ['BlockAssembler', 'callConfigEquals', 'createUserMessage'],
   '@deepseek-ai/dsh-session-format': ['sessionFormatLogFilename'],
@@ -80,7 +152,6 @@ const PEER_REQUIRED_HOST_EXPORTS = {
   '@deepseek-ai/dsh-ptc-runtime-node/configuration': ['resolvePersistentExecution'],
   // CUA mounts the installed provider and shares executor error classes with PTC.
   '@deepseek-ai/dsh-ptc-runtime-node': ['default'],
-  '@deepseek-ai/dsh-tool-executor-ptc/run-code': ['RunCodeConfig', 'createRunCodeTool'],
   // CUA checks UserQuestionError and preserves AttachmentError from image admission; longEdgeDimensions is pure
   // arithmetic that rides the same peer.
   '@deepseek-ai/dsh-attachment': ['admitEncodedImages', 'longEdgeDimensions'],
@@ -94,11 +165,27 @@ const PEER_REQUIRED_HOST_EXPORTS = {
   '@deepseek-ai/dsh-experimental-worktree': ['generatedWorktreeName', 'CREATED_RECORD', 'createdWorktreeSchema'],
   // The forge panel matches ctx.fs failures with `instanceof FsError`.
   '@deepseek-ai/dsh-fs': ['FsError'],
-  '@deepseek-ai/dsh-scope': ['carrierKeyOf', 'createScope', 'scopeOf', 'scopeParentOf', 'scopeTarget'],
-  // appendPluginRecord writes through the Session class's private log; pluginRecordOf is stateless.
-  // The DeepSeek chat importer validates its seed with the installed Session class before storing it.
-  '@deepseek-ai/dsh-session': ['SESSION_FORMAT_VERSION', 'Session', 'appendPluginRecord', 'pluginRecordOf'],
+  '@deepseek-ai/dsh-scope': ['carrierKeyOf', 'createScope', 'scopeChainOf', 'scopeOf', 'scopeParentOf', 'scopeTarget'],
+  // Only the format version is a value here. The Session class and the plugin-record helpers live in
+  // `@deepseek-ai/dsh-session-store`, and `Session` is a type-only export of this package.
+  '@deepseek-ai/dsh-session': ['SESSION_FORMAT_VERSION'],
   '@deepseek-ai/dsh-session-persistence': ['SessionPersistenceNotFoundError'],
+  // Session logs and plugin records are written through the provider's own class/private log.
+  '@deepseek-ai/dsh-session-store': ['appendPluginRecord', 'pluginRecordOf', 'validateSessionLog'],
+  // Error classes carry instance identity for `instanceof` checks.
+  '@deepseek-ai/dsh-session-query': ['SessionQueryError'],
+  '@deepseek-ai/dsh-im-connector': ['ImConnectorError'],
+  // Registry instances are mounted on the provider's context and compared by identity.
+  '@deepseek-ai/dsh-tool-registry-ptc': ['PtcToolRegistry'],
+  // Event emitting depends on the provider's dispatcher identity.
+  '@deepseek-ai/dsh-agent': ['emitAgentEvent'],
+  // HarnessError must be the provider's class for `instanceof` checks; the MCP server plugin is a singleton.
+  '@deepseek-ai/dsh-llm': ['HarnessError'],
+  // The MCP server and background-job controller are singleton plugins assembled from named exports.
+  '@deepseek-ai/dsh-mcp-server': ['Config', 'apply', 'inject'],
+  '@deepseek-ai/dsh-tool-jobs': ['Config', 'apply', 'inject', 'name'],
+  // Error classes need provider identity for `instanceof`.
+  '@dsh-remote/client-core': ['RemoteClientError'],
   // Imported titles follow the installed title service's normalization.
   '@deepseek-ai/dsh-session-title': ['normalizeSessionTitle'],
   // Error classes have instance identity; CUA and Liveshare throw the registry's own copy so `instanceof` against it matches.
@@ -112,6 +199,39 @@ const PEER_REQUIRED_HOST_EXPORTS = {
 /** Exact import specifier to reviewed runtime exports. */
 type HostDependencyExports = Readonly<Record<string, readonly string[]>>
 
+/** One reviewed Host export whose only runtime consumer sits outside the published dependency face. */
+export interface OutsideFaceHostExportUse {
+  /** Workspace package whose authored Host sources import the export. */
+  readonly package: string
+  /** Import specifier naming the provider package or subpath. */
+  readonly specifier: string
+  /** Runtime export name that package imports. */
+  readonly exportName: string
+}
+
+/**
+ * Reviewed Host exports consumed only by packages outside the published Client/Host face.
+ *
+ * Coverage decides which packages' Host imports the gate counts, so an export whose only consumer
+ * is unmanaged looks unused. Each entry stays classified in `safeHostDependencyExports` or
+ * `peerRequiredHostExports`; the gate re-reads the named import from that package's authored Host
+ * sources, so an entry whose consumer disappears fails review instead of exempting the export.
+ */
+const OUTSIDE_FACE_HOST_EXPORT_USES: readonly OutsideFaceHostExportUse[] = [
+  // Preset composition walks scope parents through the installed scope provider's own function.
+  {
+    package: '@deepseek-ai/dsh-agent-preset-registry',
+    specifier: '@deepseek-ai/dsh-scope',
+    exportName: 'scopeParentOf',
+  },
+  // The session store compares request call configurations with this pure helper.
+  {
+    package: '@deepseek-ai/dsh-session-store',
+    specifier: '@deepseek-ai/dsh-llm',
+    exportName: 'callConfigEquals',
+  },
+]
+
 /** Complete configurable input to package dependency classification. */
 export interface PackageDependencyPolicy {
   readonly clientFaceInclude: readonly string[]
@@ -122,6 +242,7 @@ export interface PackageDependencyPolicy {
   readonly duplicateSafePackages?: readonly string[]
   readonly safeHostDependencyExports: HostDependencyExports
   readonly peerRequiredHostExports: HostDependencyExports
+  readonly outsideFaceHostExportUses?: readonly OutsideFaceHostExportUse[]
 }
 
 /** Repository dependency policy consumed by verification and benchmarking. */
@@ -134,6 +255,7 @@ export const PACKAGE_DEPENDENCY_POLICY: PackageDependencyPolicy = {
   duplicateSafePackages: DUPLICATE_SAFE_PACKAGES,
   safeHostDependencyExports: SAFE_HOST_DEPENDENCY_EXPORTS,
   peerRequiredHostExports: PEER_REQUIRED_HOST_EXPORTS,
+  outsideFaceHostExportUses: OUTSIDE_FACE_HOST_EXPORT_USES,
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

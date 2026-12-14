@@ -1,5 +1,6 @@
 import { credentialRef, resolveCredentialRef } from '@deepseek-ai/dsh-credentials'
 import type { Context } from '@deepseek-ai/cordis'
+import { OutboundHttpError, fetchJson } from '../net.ts'
 
 /** Google 潜客搜索走 SerpAPI（https://serpapi.com/）；Key 只存宿主凭据服务。 */
 export const SERPAPI_KEY_REF = 'SERPAPI_API_KEY'
@@ -25,7 +26,7 @@ export interface SerpResult {
 
 interface SerpOptions {
   resolveKey?: () => Promise<string>
-  fetchImpl?: typeof fetch
+  fetchImpl?: typeof fetch | undefined
   endpoint?: string
   timeoutMs?: number
 }
@@ -65,10 +66,11 @@ function answerOf (payload: Record<string, unknown>): string {
 }
 
 export class SerpApiClient {
-  private readonly fetchImpl: typeof fetch
+  /** 注入的 fetch；不传时交给统一出站出口在调用时取全局 fetch。 */
+  private readonly fetchImpl: typeof fetch | undefined
 
   constructor (private readonly options: SerpOptions = {}) {
-    this.fetchImpl = options.fetchImpl ?? fetch
+    this.fetchImpl = options.fetchImpl
   }
 
   static fromContext (ctx: Context, options: SerpOptions = {}): SerpApiClient {
@@ -92,26 +94,14 @@ export class SerpApiClient {
     url.searchParams.set('num', String(Math.max(1, Math.min(20, Math.floor(maxResults || 10)))))
     url.searchParams.set('hl', 'zh-cn')
     url.searchParams.set('api_key', key)
-    let response: Response
+    let payload: unknown
     try {
-      response = await this.fetchImpl(url, { signal: AbortSignal.timeout(this.options.timeoutMs ?? 30_000) })
+      payload = await fetchJson(url.toString(), {
+        fetchImpl: this.fetchImpl,
+        timeoutMs: this.options.timeoutMs ?? 30_000,
+      })
     } catch (error) {
-      throw new SerpApiError('SERPAPI_UNREACHABLE', `SerpAPI 不可达：${error instanceof Error ? error.message : String(error)}`, '检查网络后重试。')
-    }
-    let payload: unknown = null
-    try {
-      payload = await response.json()
-    } catch {
-      // 网关错误页不是 JSON：按上游失败处理
-    }
-    if (!response.ok) {
-      const message = typeof (payload as { error?: unknown }).error === 'string'
-        ? (payload as { error: string }).error
-        : `HTTP ${response.status}`
-      const guidance = response.status === 401 || response.status === 403
-        ? 'SerpAPI Key 无效或无权限：请到「营销工具 · 设置」更新 Key。'
-        : 'SerpAPI 返回错误：请稍后重试。'
-      throw new SerpApiError(`SERPAPI_${response.status}`, message, guidance)
+      throw this.mapOutbound(error)
     }
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
       throw new SerpApiError('SERPAPI_INVALID_RESPONSE', 'SerpAPI 返回数据异常', '稍后重试；若持续失败请检查 SerpAPI 账户状态。')
@@ -122,5 +112,27 @@ export class SerpApiClient {
       throw new SerpApiError('SERPAPI_ERROR', upstreamError, '检查 SerpAPI Key 与账户额度后重试。')
     }
     return { answer: answerOf(page), sources: normalizeSources(page.organic_results) }
+  }
+
+  /** 统一出口的错误 → 原有 SERPAPI_* 错误码：状态码保留状态位，其余按不可达处理。 */
+  private mapOutbound (error: unknown): SerpApiError {
+    if (error instanceof OutboundHttpError) {
+      if (error.kind === 'status') {
+        const status = error.detail.status ?? 0
+        const body = error.detail.payload
+        const message = body && typeof body === 'object' && typeof (body as { error?: unknown }).error === 'string'
+          ? (body as { error: string }).error
+          : `HTTP ${status}`
+        const guidance = status === 401 || status === 403
+          ? 'SerpAPI Key 无效或无权限：请到「营销工具 · 设置」更新 Key。'
+          : 'SerpAPI 返回错误：请稍后重试。'
+        return new SerpApiError(`SERPAPI_${status}`, message, guidance)
+      }
+      if (error.kind === 'payload') {
+        return new SerpApiError('SERPAPI_INVALID_RESPONSE', 'SerpAPI 返回数据异常', '稍后重试；若持续失败请检查 SerpAPI 账户状态。')
+      }
+      return new SerpApiError('SERPAPI_UNREACHABLE', `SerpAPI 不可达：${error.message}`, '检查网络后重试。')
+    }
+    return new SerpApiError('SERPAPI_UNREACHABLE', `SerpAPI 不可达：${error instanceof Error ? error.message : String(error)}`, '检查网络后重试。')
   }
 }

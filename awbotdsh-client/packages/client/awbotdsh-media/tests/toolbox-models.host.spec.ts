@@ -6,7 +6,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
-import { toolboxModels } from '../src/toolbox/models.js'
+import { toolboxModels } from '../src/models/model-catalog.js'
 
 interface HostModel {
   readonly id: string

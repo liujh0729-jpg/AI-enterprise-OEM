@@ -2,7 +2,21 @@
   'use strict'
 
   var DP = window.DramaPanel = {}
-  var LOCALES = window.DramaLocales || { zh: {}, en: {} }
+  // 内部主名 Creation；DramaLocales 仅为兼容旧面板脚本保留。
+  var LOCALES = window.CreationLocales || window.DramaLocales || { zh: {}, en: {} }
+  /* ── postMessage 协议 ───────────────────────────────────────
+   * 面板运行时的唯一消息名表：core.js 与 events.js 只读 DP.PROTOCOL，不再手写
+   * 字面量。src/client/protocol.ts 的 PANEL_MESSAGES 是宿主侧的孪生声明，
+   * tests/protocol-panel.client.spec.ts 断言两份一致；改名必须同一次改动两边同步。
+   */
+  DP.PROTOCOL = {
+    ready: 'awbotdsh-media:ready',
+    openTools: 'awbotdsh-media:open-tools',
+    openComfyUI: 'awbotdsh-media:open-comfyui',
+    openImageEditor: 'awbotdsh-media:open-image-editor',
+    locale: 'awbotdsh-media:locale',
+    theme: 'awbotdsh:theme'
+  }
   var JOB_TEXT = {
     '一键生产': 'runtime.job.oneClick',
     'One-click production': 'runtime.job.oneClick',
@@ -204,6 +218,53 @@
   DP.configLayer = document.getElementById('config-layer')
   DP.locale = 'zh'
 
+  /* ── 稳定错误码 ─────────────────────────────────────────────
+   * 服务端诊断文案会改，面板不拿完整文案当唯一判据：这里把已知诊断（含中英文
+   * 措辞变体）归到稳定码，再用 HTTP 状态兜底，认不出返回 ''（文案原样显示）。
+   * 精确文案的翻译仍由上面的 RUNTIME_TEXT / RUNTIME_PATTERNS 负责，保留下文
+   * 案的细微差别（例如「任务已取消」与「用户取消」）；错误码只补充措辞变体与
+   * 只有状态码的失败，不会覆盖既有精确翻译。
+   */
+  var ERROR_CODE_TEXT = [
+    { re: /^(?:未授权|未登录|登录已过期|登录状态已失效|会话已过期)|^(?:Unauthorized|Sign-?in required|Session expired)/i, code: 'unauthorized' },
+    { re: /^(?:没有权限|无权限|没有访问权限|仅宿主所有者可访问)|^(?:Forbidden|Permission denied|Not allowed)/i, code: 'forbidden' },
+    { re: /^(?:接口不存在|资源不存在|接口未找到)|^(?:Not found|Endpoint not found)/i, code: 'notFound' },
+    { re: /^(?:操作冲突|状态冲突|版本冲突|幂等冲突)|^Conflict/i, code: 'conflict' },
+    { re: /^(?:尚未配置|未配置|没有可用的|未绑定)文本模型|^文本模型缺失|^(?:No text model configured|Text model missing)/i, code: 'modelMissing' },
+    { re: /^(?:媒体网关未接入|媒体网关尚未接入|媒体网关不可用)|^Media gateway (?:not connected|unavailable)/i, code: 'gatewayNotConnected' },
+    { re: /^(?:操作已取消|任务已取消|任务 .+ 已取消|用户取消|已取消|取消|插件卸载|进程重启，任务已中断)[。.！!]?$|^(?:Operation cancelled|Job cancelled|Cancelled by user|Plugin unloaded)[.!]?$/i, code: 'cancelled' },
+    { re: /超时|timed out|timeout/i, code: 'timeout' }
+  ]
+  var ERROR_CODE_STATUS = { 401: 'unauthorized', 403: 'forbidden', 404: 'notFound', 409: 'conflict', 408: 'timeout', 504: 'timeout' }
+  var ERROR_CODE_KEYS = {
+    unauthorized: 'runtime.error.code.unauthorized',
+    forbidden: 'runtime.error.code.forbidden',
+    notFound: 'runtime.error.code.notFound',
+    conflict: 'runtime.error.code.conflict',
+    modelMissing: 'runtime.error.code.modelMissing',
+    gatewayNotConnected: 'runtime.error.code.gatewayNotConnected',
+    cancelled: 'runtime.error.code.cancelled',
+    timeout: 'runtime.error.code.timeout'
+  }
+
+  /**
+   * 诊断文案 + HTTP 状态 → 稳定错误码。
+   * @param message - 服务端诊断文案，可为任意值。
+   * @param status - 失败的 HTTP 状态；没有传输状态时省略。
+   * @returns 已知错误码之一；认不出（未知文案且状态未归类）返回 ''。
+   */
+  DP.errorCodeOf = function (message, status) {
+    var text = message == null ? '' : String(message).trim()
+    if (text) {
+      for (var i = 0; i < ERROR_CODE_TEXT.length; i += 1) {
+        if (ERROR_CODE_TEXT[i].re.test(text)) return ERROR_CODE_TEXT[i].code
+      }
+    }
+    var numeric = Number(status)
+    if (Number.isFinite(numeric) && ERROR_CODE_STATUS[numeric]) return ERROR_CODE_STATUS[numeric]
+    return ''
+  }
+
   DP.t = function (key, params) {
     var current = LOCALES[DP.locale] || {}
     var english = LOCALES.en || {}
@@ -214,7 +275,7 @@
     })
   }
 
-  DP.runtimeText = function (value) {
+  DP.runtimeText = function (value, status) {
     if (value == null) return ''
     var text = String(value)
     var key = JOB_TEXT[text] || PROGRESS_TEXT[text] || RUNTIME_TEXT[text]
@@ -243,6 +304,9 @@
       if (pattern.suffix) return rendered + params[pattern.suffix]
       return rendered
     }
+    // 精确文案与已知格式都没命中时，改用稳定错误码取 i18n；都认不出才原样显示。
+    var code = DP.errorCodeOf(text, status)
+    if (code && ERROR_CODE_KEYS[code]) return DP.t(ERROR_CODE_KEYS[code])
     return text
   }
 
@@ -314,15 +378,26 @@
   }
 
   // 默认布局两两不重叠：节点按钮都在节点内部，重叠会让下层按钮点不到。
+  // generate 是节点自己的生成声明：配置层只在声明了 kinds 的节点上渲染生成按钮，
+  // 未声明的节点（含所有扩展节点）不出现生成动作，避免固定发 frames。
   DP.NODE_DEFS = [
     { id: 'upload', titleKey: 'node.upload', icon: 'upload', x: 60, y: 60, w: 320, h: 350, surface: 'input' },
     { id: 'style', titleKey: 'node.style', icon: 'style', x: 60, y: 460, w: 220, h: 124, surface: 'input' },
     { id: 'screenplay', titleKey: 'node.screenplay', icon: 'screenplay', x: 420, y: 60, w: 480, h: 320, surface: 'panel' },
     { id: 'script', titleKey: 'node.script', icon: 'script', x: 940, y: 60, w: 480, h: 320, surface: 'panel' },
     { id: 'storyboard', titleKey: 'node.storyboard', icon: 'storyboard', x: 1460, y: 60, w: 800, h: 600, surface: 'panel' },
-    { id: 'image', titleKey: 'node.image', icon: 'image', x: 320, y: 460, w: 580, h: 360, surface: 'input' },
-    { id: 'video', titleKey: 'node.video', icon: 'video', x: 940, y: 720, w: 580, h: 380, surface: 'input' },
-    { id: 'audio', titleKey: 'node.audio', icon: 'audio', x: 940, y: 460, w: 480, h: 210, surface: 'panel' },
+    {
+      id: 'image', titleKey: 'node.image', icon: 'image', x: 320, y: 460, w: 580, h: 360, surface: 'input',
+      generate: { kinds: ['portraits', 'scenes', 'frames'], default: 'portraits' }
+    },
+    {
+      id: 'video', titleKey: 'node.video', icon: 'video', x: 940, y: 720, w: 580, h: 380, surface: 'input',
+      generate: { kinds: ['videos'], default: 'videos' }
+    },
+    {
+      id: 'audio', titleKey: 'node.audio', icon: 'audio', x: 940, y: 460, w: 480, h: 210, surface: 'panel',
+      generate: { kinds: ['audio'], default: 'audio' }
+    },
     { id: 'compose', titleKey: 'node.compose', icon: 'compose', x: 1560, y: 720, w: 240, h: 136, surface: 'input' }
   ]
   DP.NODE_MAP = {}
@@ -334,6 +409,156 @@
     ['screenplay', 'image'], ['image', 'video'], ['storyboard', 'video'],
     ['script', 'audio'], ['video', 'compose'], ['audio', 'compose'], ['style', 'image'], ['style', 'video']
   ]
+
+  /* ── 插件化节点注册 ─────────────────────────────────────────
+   * 后续节点只需 panel/nodes/<id>.js 调一次 DP.registerNode；
+   * 内置 9 节点是顺序基准，扩展节点只追加在后面，不改动它们的行为。
+   */
+  var BUILTIN_NODE_DEFS = DP.NODE_DEFS.slice()
+  var NODE_ID_PATTERN = /^[a-z][a-z0-9-]{1,39}$/
+  var DEFAULT_NODE_ICON = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v16M16 4v16"/></svg>'
+  var nodeSeq = 0
+
+  DP.NODE_EXTENSIONS = {}
+  DP.NODE_BODIES = {}
+  DP.NODE_FIELDS_EXT = {}
+  DP.NODE_ACTIONS = {}
+  /** 扩展节点的表头状态函数：status(project) -> 'pending'|'running'|'done'|'failed'|'blocked' 或 {text,tone,title}。 */
+  DP.NODE_STATUSES = {}
+
+  function nodeWarn(message) {
+    if (window.console && typeof window.console.warn === 'function') window.console.warn('[drama] ' + message)
+  }
+
+  function numeric(value, fallback) {
+    var parsed = Number(value)
+    return isFinite(parsed) ? parsed : fallback
+  }
+
+  function mergeNodeLocales(locales) {
+    if (!locales || typeof locales !== 'object') return
+    ;['zh', 'en'].forEach(function (code) {
+      var bag = locales[code]
+      if (!bag || typeof bag !== 'object') return
+      var target = LOCALES[code] || (LOCALES[code] = {})
+      Object.keys(bag).forEach(function (key) {
+        if (typeof bag[key] === 'string') target[key] = bag[key]
+      })
+    })
+  }
+
+  function isBuiltinNode(id) {
+    return BUILTIN_NODE_DEFS.some(function (def) { return def.id === id })
+  }
+
+  /** 生成声明归一：只保留有 kinds 的声明，缺省动作必须落在 kinds 里。 */
+  function normalizeGenerate(generate) {
+    if (!generate || typeof generate !== 'object') return null
+    var kinds = Array.isArray(generate.kinds) ? generate.kinds.filter(function (kind) {
+      return typeof kind === 'string' && kind
+    }) : []
+    if (!kinds.length) return null
+    var labels = {}
+    if (generate.labels && typeof generate.labels === 'object') {
+      Object.keys(generate.labels).forEach(function (kind) {
+        if (typeof generate.labels[kind] === 'string') labels[kind] = generate.labels[kind]
+      })
+    }
+    return {
+      kinds: kinds,
+      default: kinds.indexOf(generate.default) >= 0 ? generate.default : kinds[0],
+      labels: labels
+    }
+  }
+
+  /**
+   * 合并内置与扩展节点：内置顺序固定，扩展按 def.order（缺省按注册顺序）追加。
+   * order 必须唯一：同值节点的先后依赖脚本加载顺序（按文件名字典序），并不稳定。
+   */
+  function rebuildNodeDefs() {
+    var extras = []
+    Object.keys(DP.NODE_EXTENSIONS).forEach(function (id) {
+      var entry = DP.NODE_EXTENSIONS[id]
+      if (entry && !entry.builtin) extras.push(entry)
+    })
+    extras.sort(function (left, right) {
+      return left.order === right.order ? left.seq - right.seq : left.order - right.order
+    })
+    DP.NODE_DEFS.length = 0
+    BUILTIN_NODE_DEFS.forEach(function (def) { DP.NODE_DEFS.push(def) })
+    extras.forEach(function (entry) { DP.NODE_DEFS.push(entry.def) })
+    DP.NODE_MAP = {}
+    DP.NODE_DEFS.forEach(function (def) { DP.NODE_MAP[def.id] = def })
+  }
+
+  mergeNodeLocales({
+    zh: {
+      'node.actionFailed': '节点操作失败：{error}',
+      'node.actionUnknown': '节点「{node}」没有操作「{action}」',
+      'node.actionMissing': '节点操作缺少名称'
+    },
+    en: {
+      'node.actionFailed': 'Node action failed: {error}',
+      'node.actionUnknown': 'Node "{node}" has no action "{action}"',
+      'node.actionMissing': 'Node action name is missing'
+    }
+  })
+
+  /**
+   * 注册一个画布节点。
+   * @param {object} spec - { def, body, fields, actions, locales, icon, status }
+   *   def: { id, titleKey, icon, x, y, w, h, surface, order? }；body(project, def) -> HTML；
+   *   fields: 配置层字段数组（同 NODE_FIELDS 结构）；actions: { name: fn(button, state) }，
+   *   通过 data-act="node:<id>:<name>" 分派；locales 合并进 DP.t；icon 是 SVG 字符串。
+   * @returns {boolean} 注册是否成功；非法 id 只告警，不影响内置节点。
+   */
+  DP.registerNode = function (spec) {
+    if (!spec || typeof spec !== 'object' || !spec.def || typeof spec.def !== 'object') {
+      nodeWarn('registerNode 需要 { def } 配置，已忽略')
+      return false
+    }
+    var def = spec.def
+    var id = String(def.id || '')
+    if (!NODE_ID_PATTERN.test(id)) {
+      nodeWarn('节点 id 不合法（小写字母开头，只含小写字母、数字与连字符）：' + id)
+      return false
+    }
+    var previous = DP.NODE_EXTENSIONS[id]
+    var builtin = isBuiltinNode(id)
+    if (previous || builtin) nodeWarn('节点 id 重复注册，以最后一次为准：' + id)
+    var iconKey = typeof def.icon === 'string' && def.icon ? def.icon : id
+    if (typeof spec.icon === 'string' && spec.icon.trim()) DP.ICONS[iconKey] = spec.icon.trim()
+    if (!DP.ICONS[iconKey]) DP.ICONS[iconKey] = DEFAULT_NODE_ICON
+    var seq = previous ? previous.seq : (nodeSeq += 1)
+    var normalized = {
+      id: id,
+      titleKey: typeof def.titleKey === 'string' && def.titleKey ? def.titleKey : 'node.' + id,
+      icon: iconKey,
+      x: numeric(def.x, 60),
+      y: numeric(def.y, 60),
+      w: Math.max(180, numeric(def.w, 360)),
+      h: Math.max(120, numeric(def.h, 280)),
+      surface: def.surface === 'input' ? 'input' : 'panel',
+      generate: normalizeGenerate(def.generate)
+    }
+    DP.NODE_EXTENSIONS[id] = {
+      // 覆写内置 id 时保留内置的坐标与顺序，只替换行为（body/fields/actions）。
+      def: builtin ? BUILTIN_NODE_DEFS.filter(function (item) { return item.id === id })[0] : normalized,
+      order: numeric(def.order, 1000 + seq),
+      seq: seq,
+      builtin: builtin
+    }
+    DP.NODE_BODIES[id] = typeof spec.body === 'function' ? spec.body : null
+    DP.NODE_FIELDS_EXT[id] = Array.isArray(spec.fields)
+      ? spec.fields.filter(function (field) { return field && field.key })
+      : []
+    DP.NODE_ACTIONS[id] = spec.actions && typeof spec.actions === 'object' ? spec.actions : {}
+    DP.NODE_STATUSES[id] = typeof spec.status === 'function' ? spec.status : null
+    mergeNodeLocales(spec.locales)
+    rebuildNodeDefs()
+    if (DP.state && DP.state.detail && typeof DP.render === 'function') DP.render()
+    return true
+  }
 
   DP.state = {
     view: location.pathname.indexOf('/drama/settings') === 0 ? 'settings' : 'home',
@@ -353,14 +578,59 @@
     promptLibraryError: '',
     promptLibraryLoading: false,
     configs: {},
+    // 画布合成分辨率：最近一次点击的 720p / 1080p，只做重绘后的高亮记忆。
+    composeResolution: '',
     openEpisode: 0,
     settingsSection: 'production',
+    settingsModelTab: 'image',
+    automation: {
+      tab: 'library',
+      // mode：'' 模板库 / 'create' 创建模板 / 'featured' 用精选模板 / 'custom' 用自建模板。
+      mode: '',
+      showSettings: false,
+      templateId: '',
+      customTemplateId: '',
+      templateType: 'voiceover',
+      templateName: '',
+      libraryFilter: 'all',
+      libraryCategory: '',
+      brief: '',
+      media: '',
+      aspect: '',
+      style: 'voiceover',
+      duration: '30',
+      plan: null,
+      automationId: '',
+      record: null,
+      error: '',
+      busy: false,
+      library: { drafts: [], presets: [], templates: [], customTemplates: [] },
+      libraryError: '',
+      libraryErrors: {},
+      libraryLoading: false,
+      automations: [],
+      automationsLoading: false,
+      presetApplyId: ''
+    },
     showCreate: false,
     createMode: 'simple',
     importOpen: false,
     positions: {},
     viewport: { x: 40, y: 80, z: 0.8 },
     selectedNode: '',
+    // 画布多选与布局撤销：selection 是选中集合，selectedNode 仍是配置层的主选中；
+    // canvasHistory 只记录 positions，节点配置与任务状态永不入栈。
+    selection: [],
+    boxSelect: false,
+    marquee: null,
+    shortcutHelp: false,
+    clipboard: null,
+    canvasHistory: { undo: [], redo: [] },
+    // style 节点就地编辑：styleEdit 展开表单，styleDraft 保存未提交的输入。
+    styleEdit: false,
+    styleDraft: null,
+    styleStatus: '',
+    styleError: '',
     addPanel: false,
     locked: false,
     drag: null,
@@ -368,6 +638,22 @@
     loadedFor: '',
     fittedFor: '',
     saveTimer: null,
+    // 3D / 白模面板：与画布项目解耦，选中项目后才读写白模记录。
+    pro3d: {
+      projectId: '',
+      items: null,
+      loading: false,
+      error: '',
+      loadedFor: '',
+      pending: null,
+      importPath: '',
+      importName: '',
+      importNote: '',
+      importing: false,
+      importError: '',
+      previewId: '',
+      removingId: ''
+    },
   }
 
   /** 作业标签带 `[项目 id]` 前缀，展示时去掉。 */
@@ -390,6 +676,39 @@
     return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()) + ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes())
   }
 
+  /* ── 网络出口 ───────────────────────────────────────────────
+   * panel 里只有这里出现 fetch：JSON 命令、原始字节上传、节点清单都走同一套
+   * 响应读取与错误形状，节点和配置层不再各写一份解析。
+   */
+
+  function dramaUrl(path) {
+    return '/api/drama' + path
+  }
+
+  /** 统一响应：非 2xx 或带 error 一律抛错，错误上带 status 供调用方分类。 */
+  function readJson(response) {
+    return response.text().then(function (text) {
+      var data = {}
+      if (text) {
+        try {
+          data = JSON.parse(text)
+        } catch (error) {
+          data = { error: DP.t('runtime.error.invalidJsonResponse', { status: response.status }) }
+        }
+      }
+      if (!response.ok || (data && data.error)) {
+        var failure = new Error((data && data.error) || ('HTTP ' + response.status))
+        failure.status = response.status
+        throw failure
+      }
+      return data
+    })
+  }
+
+  DP.requestJson = function (url, options) {
+    return fetch(url, options).then(readJson)
+  }
+
   DP.api = function (path, body) {
     var options = { credentials: 'same-origin', headers: { accept: 'application/json' } }
     if (body !== undefined) {
@@ -397,12 +716,324 @@
       options.headers['content-type'] = 'application/json'
       options.body = JSON.stringify(body)
     }
-    return fetch('/api/drama' + path, options).then(function (response) {
-      return response.json().catch(function () { return { error: DP.t('runtime.error.invalidJsonResponse', { status: response.status }) } }).then(function (data) {
-        if (!response.ok || (data && data.error)) throw new Error((data && data.error) || ('HTTP ' + response.status))
-        return data
+    return DP.requestJson(dramaUrl(path), options)
+  }
+
+  /** 原始字节上传：文件名走 x-file-name，其余参数进 query。 */
+  DP.upload = function (path, file, options) {
+    var settings = options || {}
+    var headers = { accept: 'application/json' }
+    var name = settings.name || (file && file.name) || ''
+    if (name) headers['x-file-name'] = encodeURIComponent(name)
+    if (settings.contentType) headers['content-type'] = settings.contentType
+    var request = { method: 'POST', credentials: 'same-origin', headers: headers, body: file }
+    if (settings.signal) request.signal = settings.signal
+    return DP.requestJson(dramaUrl(path) + (settings.query ? '?' + settings.query : ''), request)
+  }
+
+  /** JSON 命令：需要 AbortSignal 的调用方走这里，语义与 DP.api 相同。 */
+  DP.postJson = function (path, body, options) {
+    var settings = options || {}
+    var request = {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { accept: 'application/json', 'content-type': 'application/json' },
+      body: JSON.stringify(body)
+    }
+    if (settings.signal) request.signal = settings.signal
+    return DP.requestJson(dramaUrl(path), request)
+  }
+
+  /* ── 任务状态机 ─────────────────────────────────────────────
+   * 工具任务与生成作业共用一套轮询：一个任务一个定时器，终态即停。
+   * 节点只声明“怎么取、怎么记”，不再自己 setTimeout 与复制终态判断。
+   */
+  var TASK_ACTIVE = { queued: 1, running: 1 }
+  var TASK_TERMINAL = { done: 1, failed: 1, cancelled: 1 }
+  var JOB_ACTIVE = { queued: 1, running: 1, stopping: 1 }
+  DP.POLL_MS = 1500
+  DP.POLL_SLOW_MS = 3000
+
+  DP.toolTaskActive = function (task) { return Boolean(task && TASK_ACTIVE[task.status]) }
+  DP.toolTaskTerminal = function (task) { return Boolean(task && TASK_TERMINAL[task.status]) }
+  DP.jobActive = function (job) { return Boolean(job && JOB_ACTIVE[job.status]) }
+
+  /**
+   * 统一轮询状态机。
+   * @param {object} options - {
+   *   request(): Promise<payload>，一次查询；
+   *   pick(payload): object，从响应里取任务，缺省取 payload.task；
+   *   active(task): boolean，还在跑？缺省按工具任务状态；
+   *   shouldStop(): boolean，外部已失效（换任务 / 切项目）时静默停止；
+   *   onTask / onDone / onMissing / onTimeout / onError，各自的界面状态；
+   *   interval / slowInterval / delay / maxAttempts / retryOnError
+   * }
+   * @returns {{ stop(): void }} 调用方换任务时主动停掉旧循环。
+   */
+  DP.pollTask = function (options) {
+    var config = options || {}
+    var stopped = false
+    var attempts = 0
+    var timer = null
+    var interval = config.interval || DP.POLL_MS
+    var slowInterval = config.slowInterval || DP.POLL_SLOW_MS
+    var pick = config.pick || function (payload) { return payload && payload.task }
+    var active = config.active || DP.toolTaskActive
+
+    function clear() {
+      if (timer !== null) clearTimeout(timer)
+      timer = null
+    }
+    function stop() {
+      stopped = true
+      clear()
+    }
+    function stale() {
+      return stopped || Boolean(config.shouldStop && config.shouldStop())
+    }
+    function schedule(ms) {
+      if (stopped) return
+      clear()
+      timer = setTimeout(tick, ms)
+    }
+    function giveUp() {
+      stop()
+      if (config.onTimeout) config.onTimeout()
+    }
+    function tick() {
+      timer = null
+      if (stale()) { stop(); return }
+      attempts += 1
+      if (config.maxAttempts && attempts > config.maxAttempts) { giveUp(); return }
+      config.request().then(function (payload) {
+        if (stale()) { stop(); return }
+        var task = pick(payload)
+        if (!task) {
+          stop()
+          if (config.onMissing) config.onMissing()
+          return
+        }
+        if (config.onTask) config.onTask(task)
+        if (active(task)) {
+          schedule(interval)
+          return
+        }
+        stop()
+        if (config.onDone) config.onDone(task)
+      }).catch(function (error) {
+        if (stale()) { stop(); return }
+        attempts += 1
+        // 网络抖动不算终态：慢一点重试，任务本身仍在跑。
+        if (config.maxAttempts && attempts > config.maxAttempts) { giveUp(); return }
+        if (config.retryOnError === false) {
+          stop()
+          if (config.onError) config.onError(error)
+          return
+        }
+        if (config.onError) config.onError(error)
+        schedule(slowInterval)
       })
+    }
+    schedule(config.delay === undefined ? interval : config.delay)
+    return { stop: stop }
+  }
+
+  /** 提交 / 取消工具任务：kind + input 的写入口只有这一个。 */
+  DP.submitTool = function (kind, input, projectId) {
+    return DP.api('/tools/submit', { projectId: projectId, kind: kind, input: input || {} })
+  }
+
+  DP.cancelTool = function (taskId) {
+    return DP.api('/tools/cancel', { id: taskId })
+  }
+
+  /** 工具任务轮询：GET /tools/task?id=，终态交给 onDone。 */
+  DP.pollToolTask = function (taskId, handlers) {
+    var config = handlers || {}
+    return DP.pollTask({
+      request: function () { return DP.api('/tools/task?id=' + encodeURIComponent(taskId)) },
+      pick: function (payload) { return payload && payload.task },
+      active: DP.toolTaskActive,
+      interval: config.interval,
+      slowInterval: config.slowInterval,
+      delay: config.delay === undefined ? 0 : config.delay,
+      maxAttempts: config.maxAttempts,
+      retryOnError: config.retryOnError,
+      shouldStop: config.shouldStop,
+      onTask: config.onTask,
+      onDone: config.onDone,
+      onMissing: config.onMissing,
+      onTimeout: config.onTimeout,
+      onError: config.onError
     })
+  }
+
+  /* ── 作业事件流 ─────────────────────────────────────────────
+   * 生成作业优先订阅 `/api/creation/v1/jobs/{id}/events`（SSE），浏览器不支持、
+   * 打开前被拒（404）或连接彻底断开时降级到原有 `GET /status?jobId=` 轮询。
+   * 两条通道共用同一个终态闸门：终态只回调一次；事件流自身的错误不额外弹错，
+   * 交给降级轮询按既有策略处理（见 docs/ARCHITECTURE.md §4.4、§5.1）。
+   */
+  var JOB_EVENT_STATUS = { queued: 1, running: 1, succeeded: 1, failed: 1, cancelled: 1 }
+  var JOB_EVENT_TERMINAL = { succeeded: 1, failed: 1, cancelled: 1 }
+  var JOB_EVENT_NAMES = [
+    'job.queued',
+    'job.started',
+    'job.progressed',
+    'job.succeeded',
+    'job.failed',
+    'job.cancelled'
+  ]
+
+  DP.jobTerminal = function (job) { return Boolean(job && JOB_EVENT_TERMINAL[job.status]) }
+
+  DP.jobEventsUrl = function (jobId) {
+    return '/api/creation/v1/jobs/' + encodeURIComponent(jobId) + '/events'
+  }
+
+  /**
+   * 事件载荷 → 与 `/status` 任务视图一致的字段。
+   * 节点只读 status / progress / detail，这里按同一形状补齐，避免两套展示。
+   */
+  DP.jobFromEvent = function (jobId, frame) {
+    if (!frame || typeof frame !== 'object' || !JOB_EVENT_STATUS[frame.status]) return null
+    var error = frame.error && typeof frame.error.message === 'string' ? frame.error.message : ''
+    return {
+      id: jobId,
+      status: frame.status,
+      progress: typeof frame.progress === 'string' ? frame.progress : '',
+      detail: error
+    }
+  }
+
+  /**
+   * 订阅作业事件流；只在流不可用时回调一次 onFallback，让调用方启动降级轮询。
+   * `onUpdate` 会收到含终态在内的每一帧，终态去重由调用方统一负责。
+   * @param {string} jobId - 作业 id。
+   * @param {object} handlers - { onUpdate(job), onFallback(reason), shouldStop() }
+   * @returns {{ stop(): void }} 关闭连接；重复调用无副作用。
+   */
+  DP.subscribeJobEvents = function (jobId, handlers) {
+    var config = handlers || {}
+    var stopped = false
+    var fellBack = false
+    var opened = false
+    var source = null
+    var guard = null
+
+    function closeSource() {
+      var stream = source
+      source = null
+      if (stream) {
+        try { stream.close() } catch (error) { /* 连接已在断开路径上，关闭失败无需恢复 */ }
+      }
+    }
+    function stop() {
+      if (stopped) return
+      stopped = true
+      closeSource()
+      if (guard !== null && typeof clearInterval === 'function') clearInterval(guard)
+      guard = null
+    }
+    function fallback(reason) {
+      if (stopped || fellBack) return
+      fellBack = true
+      stop()
+      if (config.onFallback) config.onFallback(reason)
+    }
+    function consume(event) {
+      if (stopped) return
+      if (config.shouldStop && config.shouldStop()) { stop(); return }
+      var frame
+      try {
+        frame = JSON.parse(event && typeof event.data === 'string' ? event.data : '')
+      } catch (error) {
+        // 坏帧只丢弃，不影响后续事件与降级判断。
+        return
+      }
+      var job = DP.jobFromEvent(jobId, frame)
+      if (job === null) return
+      opened = true
+      if (config.onUpdate) config.onUpdate(job)
+    }
+
+    if (config.shouldStop && config.shouldStop()) { stop(); return { stop: stop } }
+    if (config.shouldStop && typeof setInterval === 'function') {
+      // 事件流没有轮询节拍：切项目 / 换任务时靠这个本地检查收掉旧连接（不发请求）。
+      guard = setInterval(function () {
+        if (stopped) return
+        if (config.shouldStop()) stop()
+      }, DP.POLL_MS)
+    }
+    var Stream = window.EventSource
+    if (typeof Stream !== 'function') { fallback(); return { stop: stop } }
+    try {
+      source = new Stream(DP.jobEventsUrl(jobId))
+    } catch (error) {
+      fallback(error)
+      return { stop: stop }
+    }
+    JOB_EVENT_NAMES.forEach(function (name) { source.addEventListener(name, consume) })
+    source.addEventListener('error', function () {
+      if (stopped || fellBack) return
+      // 打开前失败（404 / 被拒）或已彻底关闭才降级；其余交给 EventSource 自己重连。
+      if (!opened || source.readyState === 2) fallback()
+    })
+    return { stop: stop }
+  }
+
+  /** 生成作业：优先 SSE，终态/断连/不支持/404 降级原有 `/status` 轮询，终态只处理一次。 */
+  DP.pollJob = function (jobId, handlers) {
+    var config = handlers || {}
+    var stopped = false
+    var settled = false
+    var stream = null
+    var poller = null
+
+    function stop() {
+      if (stopped) return
+      stopped = true
+      if (stream) stream.stop()
+      if (poller) poller.stop()
+    }
+    function settle(job) {
+      if (settled || stopped) return
+      settled = true
+      stop()
+      if (config.onDone) config.onDone(job)
+    }
+    function update(job) {
+      if (stopped || settled) return
+      if (config.shouldStop && config.shouldStop()) { stop(); return }
+      if (config.onTask) config.onTask(job)
+      if (DP.jobTerminal(job)) settle(job)
+    }
+    function startFallback() {
+      if (stopped || settled) return
+      poller = DP.pollTask({
+        request: function () { return DP.api('/status?jobId=' + encodeURIComponent(jobId)) },
+        pick: function (payload) { return payload && payload.job },
+        active: DP.jobActive,
+        interval: config.interval,
+        slowInterval: config.slowInterval,
+        delay: config.delay === undefined ? 0 : config.delay,
+        maxAttempts: config.maxAttempts,
+        retryOnError: config.retryOnError,
+        shouldStop: config.shouldStop,
+        onTask: update,
+        onDone: settle,
+        onMissing: config.onMissing,
+        onTimeout: config.onTimeout,
+        onError: config.onError
+      })
+    }
+
+    stream = DP.subscribeJobEvents(jobId, {
+      shouldStop: config.shouldStop,
+      onUpdate: update,
+      onFallback: startFallback
+    })
+    return { stop: stop }
   }
 
   DP.render = function () {}
@@ -414,8 +1045,10 @@
     DP.render()
   }
 
-  DP.setMessage = function (kind, text) {
-    DP.state.message = text ? { kind: kind, text: text } : null
+  DP.setMessage = function (kind, text, status) {
+    var message = { kind: kind, text: text }
+    if (typeof status === 'number') message.status = status
+    DP.state.message = text ? message : null
     DP.render()
   }
 
@@ -485,6 +1118,48 @@ DP.loadPromptLibrary = function (projectId, force) {
   })
 }
 
+/** 白模接口错误文案：路由还没落地时给「接口未就绪」，其它错误保留后端原因。 */
+DP.whiteModelError = function (message) {
+  var text = String(message == null ? '' : message)
+  if (/HTTP 40[45]|not implemented|not found/i.test(text)) return DP.t('pro3d.errorEndpointMissing')
+  return DP.runtimeText(text)
+}
+
+/**
+ * 白模视频列表：进入 3D / 白模面板或切换项目时读取。
+ * 读取失败保留错误态供重试，不伪造空列表。
+ */
+DP.loadWhiteModels = function (force) {
+  var panel = DP.state.pro3d
+  var id = panel.projectId
+  if (!id) {
+    panel.items = null
+    panel.error = ''
+    panel.loadedFor = ''
+    return Promise.resolve(null)
+  }
+  if (panel.loading && panel.pending) return panel.pending
+  if (!force && panel.loadedFor === id && panel.items !== null) return Promise.resolve(panel.items)
+  panel.loading = true
+  panel.error = ''
+  if (panel.loadedFor !== id) panel.items = null
+  DP.render()
+  var pending = DP.api('/white-model/list?id=' + encodeURIComponent(id)).then(function (data) {
+    panel.items = data && Array.isArray(data.whiteModels) ? data.whiteModels : []
+    panel.loadedFor = id
+  }).catch(function (error) {
+    panel.items = null
+    panel.error = error && error.message ? error.message : String(error)
+    panel.loadedFor = ''
+  }).then(function () {
+    panel.loading = false
+    panel.pending = null
+    if (DP.state.view === 'pro3d') DP.render()
+  })
+  panel.pending = pending
+  return pending
+}
+
 DP.refresh = function () {
     return Promise.all([DP.api('/state'), DP.api('/models').catch(function () { return null })]).then(function (rows) {
       DP.state.data = rows[0]
@@ -514,6 +1189,16 @@ DP.refresh = function () {
           DP.state.loadedFor = DP.state.currentId
           DP.state.fittedFor = ''
           DP.state.selectedNode = ''
+          // 切换项目：撤销历史与多选都属于上一个项目的布局，必须清空。
+          if (DP.clearCanvasHistory) DP.clearCanvasHistory()
+          if (DP.clearCanvasSelection) DP.clearCanvasSelection()
+          DP.state.boxSelect = false
+          DP.state.shortcutHelp = false
+          DP.state.marquee = null
+          DP.state.styleEdit = false
+          DP.state.styleDraft = null
+          DP.state.styleStatus = ''
+          DP.state.styleError = ''
           DP.state.projectTab = 'canvas'
           DP.state.promptLibrary = null
           DP.state.promptLibraryFor = ''
@@ -534,18 +1219,12 @@ DP.refresh = function () {
   DP.watchJob = function (jobId, type) {
     if (!jobId) return
     var projectId = DP.state.currentId
-    var attempts = 0
-    function tick() {
-      if (DP.state.currentId !== projectId) return
-      attempts += 1
-      if (attempts > 900) return
-      DP.api('/status?jobId=' + encodeURIComponent(jobId)).then(function (data) {
-        var job = data && data.job
-        if (!job) return
-        if (job.status === 'running' || job.status === 'stopping') {
-          setTimeout(tick, 1200)
-          return
-        }
+    DP.pollJob(jobId, {
+      delay: 1000,
+      interval: 1200,
+      maxAttempts: 900,
+      shouldStop: function () { return DP.state.currentId !== projectId },
+      onDone: function (job) {
         if (job.status === 'failed') {
           DP.state.message = {
             kind: 'error',
@@ -554,11 +1233,77 @@ DP.refresh = function () {
           }
         }
         DP.refresh()
-      }).catch(function () {
-        setTimeout(tick, 3000)
-      })
-    }
-    setTimeout(tick, 1000)
+      }
+    })
+  }
+
+  /** 盯住 AI 剪映自动化任务：记录有变化时重绘，运行中继续轮询。 */
+  DP.watchAutomation = function (id) {
+    if (!id) return
+    var seen = ''
+    DP.pollTask({
+      delay: 600,
+      interval: 1500,
+      slowInterval: 3000,
+      request: function () { return DP.api('/vectcut/automation?id=' + encodeURIComponent(id)) },
+      pick: function (payload) { return payload && payload.automation },
+      active: function (record) { return record.status === 'running' },
+      shouldStop: function () { return DP.state.automation.automationId !== id },
+      onTask: function (record) {
+        if (DP.state.automation.automationId !== id) return
+        DP.state.automation.record = record
+        if (record.plan) DP.state.automation.plan = record.plan
+        DP.state.automation.error = record.error || ''
+        var key = (record.status || '') + '|' + (record.phase || '') + '|' + ((record.progress && record.progress.label) || '') + '|' + (record.previewPath || '')
+        if (key !== seen) {
+          seen = key
+          DP.render()
+        }
+      }
+    })
+  }
+
+  /** 创作 → AI 剪映自动化：一次拉齐精选模板、草稿库和预设库。 */
+  DP.loadVectcutLibrary = function () {
+    var auto = DP.state.automation
+    if (!auto || auto.libraryLoading) return Promise.resolve()
+    auto.libraryLoading = true
+    auto.libraryError = ''
+    DP.api('/vectcut/library').then(function (data) {
+      auto.library = {
+        drafts: (data && Array.isArray(data.drafts)) ? data.drafts : [],
+        presets: (data && Array.isArray(data.presets)) ? data.presets : [],
+        templates: (data && Array.isArray(data.templates)) ? data.templates : [],
+        customTemplates: (data && Array.isArray(data.customTemplates)) ? data.customTemplates : []
+      }
+      // 分项失败单独保留原因：一部分库坏掉时不至于整页空掉。
+      auto.libraryErrors = (data && data.errors && typeof data.errors === 'object') ? data.errors : {}
+      auto.libraryLoading = false
+      DP.render()
+    }).catch(function (error) {
+      auto.libraryLoading = false
+      auto.libraryError = error.message || String(error)
+      DP.render()
+    })
+    return Promise.resolve()
+  }
+
+  /** 预设库「从最近生成创建」的来源：只读记录列表，没有 id 时不轮询。 */
+  DP.loadVectcutAutomations = function () {
+    var auto = DP.state.automation
+    if (!auto || auto.automationsLoading) return Promise.resolve()
+    auto.automationsLoading = true
+    DP.api('/vectcut/automation').then(function (data) {
+      auto.automations = (data && Array.isArray(data.automations)) ? data.automations : []
+      auto.automationsLoading = false
+      DP.render()
+    }).catch(function (error) {
+      auto.automations = []
+      auto.automationsLoading = false
+      auto.libraryError = error.message || String(error)
+      DP.render()
+    })
+    return Promise.resolve()
   }
 
   DP.act = function (path, body, okKey, okParams) {
@@ -572,14 +1317,14 @@ DP.refresh = function () {
       if (job && job.id) DP.watchJob(job.id, job.type || jobTypeText(job))
       return DP.refresh().then(function () { return data })
     }).catch(function (error) {
-      DP.state.message = { kind: 'error', text: error.message }
+      DP.state.message = { kind: 'error', text: error.message, status: error.status }
       DP.render()
       return null
     })
   }
 
   DP.messageText = function (message) {
-    if (!message.key) return DP.runtimeText(message.text)
+    if (!message.key) return DP.runtimeText(message.text, message.status)
     var params = message.params || {}
     if (message.key === 'message.jobStarted') {
       params = { type: DP.runtimeText(params.type), id: params.id }
@@ -644,15 +1389,15 @@ DP.refresh = function () {
   window.addEventListener('message', function (event) {
     if (event.origin !== location.origin || event.source !== window.parent) return
     if (!event.data) return
-    if (event.data.type === 'awbotdsh-media:locale' && typeof event.data.locale === 'string') {
+    if (event.data.type === DP.PROTOCOL.locale && typeof event.data.locale === 'string') {
       DP.setLocale(event.data.locale)
       return
     }
-    if (event.data.type === 'awbotdsh:theme' && (event.data.appearance === 'light' || event.data.appearance === 'dark')) {
+    if (event.data.type === DP.PROTOCOL.theme && (event.data.appearance === 'light' || event.data.appearance === 'dark')) {
       DP.state.hostTheme = event.data.appearance
       DP.applyTheme()
       return
     }
   })
-  window.parent.postMessage({ type: 'awbotdsh-media:ready' }, location.origin)
+  window.parent.postMessage({ type: DP.PROTOCOL.ready }, location.origin)
 })()

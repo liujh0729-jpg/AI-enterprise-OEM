@@ -8,7 +8,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { createPetAdapter, type PetAdapter, type PetAdapterOptions } from './adapter.ts'
-import { AIWORKIN_DEFAULT_BASE_URL, resolveSupplyKey } from '../supply/key.ts'
+import { AIWORKIN_DEFAULT_BASE_URL, resolveSupplyKey } from '../supply/public.ts'
 
 /**
  * Sky 通道的默认凭据来源：平台地址与供需域同源，Key 走宿主凭据服务。

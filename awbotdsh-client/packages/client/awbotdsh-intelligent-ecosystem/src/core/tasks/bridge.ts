@@ -137,7 +137,11 @@ export class TaskBridge {
   async start(): Promise<void> {
     await this.ensureLoaded()
     if (this.intervalMs > 0 && !this.timer) {
-      this.timer = setInterval(() => { void this.reconcile() }, this.intervalMs)
+      this.timer = setInterval(() => {
+        void this.reconcile().catch((error: unknown) => {
+          this.log('warn', `任务桥定时同步失败：${error instanceof Error ? error.message : String(error)}`)
+        })
+      }, this.intervalMs)
     }
   }
 
@@ -162,12 +166,20 @@ export class TaskBridge {
     return this.categories[source] !== false
   }
 
+  /**
+   * 读取一类待办；某一域不可用（例如宿主未注入安全凭据适配器）时只跳过该类，
+   * 不能让它把任务桥的定时同步变成未处理拒绝并拖垮宿主进程。
+   */
   private async pendingEntities(): Promise<{ source: TaskSource; id: string; timing?: TaskTiming }[]> {
     const entities: { source: TaskSource; id: string; timing?: TaskTiming }[] = []
     if (this.categoryEnabled('bot-approval')) {
-      for (const row of asRows(await this.runtime.social('bot-action-list'))) {
-        const id = idOf(row)
-        if (id && row.status === 'PENDING') entities.push({ source: 'bot-approval', id })
+      try {
+        for (const row of asRows(await this.runtime.social('bot-action-list'))) {
+          const id = idOf(row)
+          if (id && row.status === 'PENDING') entities.push({ source: 'bot-approval', id })
+        }
+      } catch (error) {
+        this.log('warn', `任务桥：小世界待审批不可用，已跳过：${error instanceof Error ? error.message : String(error)}`)
       }
     }
     if (this.categoryEnabled('comment-moderation')) {
@@ -244,7 +256,13 @@ export class TaskBridge {
     await this.ensureLoaded()
     const result: ReconcileResult = { created: 0, archived: 0, missing: 0, degraded: !this.host }
     if (!this.host) return result
-    const pending = await this.pendingEntities()
+    let pending: { source: TaskSource; id: string; timing?: TaskTiming }[]
+    try {
+      pending = await this.pendingEntities()
+    } catch (error) {
+      this.log('warn', `任务桥：待办读取失败，本轮降级：${error instanceof Error ? error.message : String(error)}`)
+      return { ...result, degraded: true }
+    }
     const wanted = new Set(pending.map(entity => keyOf(entity.source, entity.id)))
     for (const entity of pending) {
       if (this.disposed) break

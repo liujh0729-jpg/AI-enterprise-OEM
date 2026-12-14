@@ -6,7 +6,7 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { buildInstallPlan, verifyPackage, type InstallPlan } from './install.ts'
-import { AppCenterError, type AppCenterEntry } from './manifest.ts'
+import { AppCenterError, APP_ID_PATTERN, type AppCenterEntry } from './manifest.ts'
 import { scanZip } from './extract.ts'
 import type { AppCenterStore, InstalledApp } from './store.ts'
 import { appendAudit } from '../core/audit.ts'
@@ -84,6 +84,7 @@ export async function installFromBytes(input: InstallApplyInput): Promise<Instal
 export async function uninstallApp(
   input: { appId: string; appsDir: string; store: AppCenterStore; auditFile?: string },
 ): Promise<{ appId: string; removed: boolean }> {
+  if (!APP_ID_PATTERN.test(input.appId)) throw new AppCenterError('invalid_app_id', '应用标识不合法')
   await rm(join(input.appsDir, input.appId), { recursive: true, force: true })
   await input.store.init()
   const removed = await input.store.remove(input.appId)

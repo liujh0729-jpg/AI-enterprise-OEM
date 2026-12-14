@@ -6,7 +6,7 @@
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MediaApiPanel } from '../src/client/media-api-panel.tsx'
+import { MediaApiPanel } from '../src/client/media-api/media-api-panel.tsx'
 import { zh } from '../src/client/locales.ts'
 
 const t = ((key: keyof typeof zh): string => zh[key]) as TranslateNS<'awbotdshApiLink'>

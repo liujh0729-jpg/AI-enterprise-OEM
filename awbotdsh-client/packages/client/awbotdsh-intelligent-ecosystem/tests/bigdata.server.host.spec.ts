@@ -9,7 +9,7 @@ import { PeerServer } from '../src/p2p/server.ts'
 import { Watermarker } from '../src/p2p/watermark.ts'
 import { ShardStore } from '../src/bigdata/shard-store.ts'
 import { BigdataState } from '../src/bigdata/state-db.ts'
-import { defaultBigdataSettings, type BigdataSettings } from '../src/bigdata/settings.ts'
+import { defaultBigdataSettings, deltasDir, type BigdataSettings } from '../src/bigdata/settings.ts'
 
 const keyPair = generateKeyPairSync('ed25519')
 const der = Buffer.from(keyPair.publicKey.export({ type: 'spki', format: 'pem' }).toString().replace(/-----[^-]+-----/g, '').replace(/\s+/g, ''), 'base64')
@@ -60,7 +60,7 @@ beforeEach(async () => {
   const engine = new QueryEngine(state, store, registry as never)
   const watermark = new Watermarker(join(home, 'wm.sqlite'), 'p2p_self')
   server = new PeerServer({
-    state, store, license, engine, watermark,
+    state, store, license, engine, watermark, deltasDir,
     settings: () => settings, originPubkey: () => PUBKEY,
   })
   await server.start()
@@ -89,6 +89,18 @@ describe('peer server edge responses', () => {
     expect((await fetch(`${base()}/p2p/nope`)).status).toBe(401)
     expect((await fetch(`${base()}/p2p/nope`, { headers: { authorization: `Bearer ${token}` } })).status).toBe(404)
     expect((await fetch(`${base()}/p2p/query`)).status).toBe(401)
+  })
+
+  it('rejects empty and unknown token scopes instead of falling back to trust', async () => {
+    // 未配置任何信任列表时：空 scope 与全是未知 scope 的令牌都不得放行
+    const emptyScope = mint({ sub: PEER_ID, scope: [], iat: 1, exp: 9_999_999_999, jti: 'j' })
+    const unknownScope = mint({ sub: PEER_ID, scope: ['admin', 'root'], iat: 1, exp: 9_999_999_999, jti: 'j' })
+    for (const token of [emptyScope, unknownScope]) {
+      const query = await fetch(`${base()}/p2p/query`, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: '{}' })
+      expect(query.status).toBe(401)
+      const piece = await fetch(`${base()}/p2p/piece/d/city/aa/r1/0`, { headers: { authorization: `Bearer ${token}` } })
+      expect(piece.status).toBe(401)
+    }
   })
 
   it('rejects oversize, non-object and invalid limit query bodies', async () => {

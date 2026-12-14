@@ -12,7 +12,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { Peer, type PeerScope } from '@deepseek-ai/dsh-client-connection'
 import { type RtcDataChannel, type RtcIceCandidateInit, type RtcPeerConnection, type RtcPeerConnectionFactory, type RtcSessionDescriptionInit, type RtcStats } from '@dsh-remote/webrtc'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DirectLink } from '../src/platform/direct-link.ts'
+import { DirectLink } from '../src/mobile/direct-link.ts'
 import {
   DirectTunnel,
   TUNNEL_MAX_BODY_BYTES,
@@ -22,7 +22,7 @@ import {
   type DirectTunnelOptions,
   type TunnelCredentialRegistry,
   type TunnelSocket,
-} from '../src/platform/direct-tunnel.ts'
+} from '../src/mobile/direct-tunnel.ts'
 
 /** 让排队的微任务与 setImmediate 跑完：帧处理都是异步链路。 */
 async function flush(): Promise<void> {

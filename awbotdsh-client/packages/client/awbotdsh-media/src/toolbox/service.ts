@@ -7,10 +7,10 @@ import { optionalMediaGateway } from '../media/gateway.js'
 import { TOOL_GROUPS, TOOL_NAV, TOOLS, TOOLS_WORKSPACE_ID, toolByKind, isToolKind } from './spec.js'
 import { EXECUTORS } from './registry.js'
 import { createToolRun } from './run.js'
-import { toolboxModels } from './models.js'
+import { toolboxModels } from '../models/model-catalog.js'
 import type { ToolTaskManager } from './tasks.js'
 import { saveUpload, importLocalFile } from './assets.js'
-import { ensureCloudAssets, syncToolArtifacts } from '../artifacts.js'
+import { ensureCloudAssets, syncToolArtifacts } from '../library/artifact-sync.js'
 
 const MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 
@@ -47,7 +47,8 @@ export class DramaToolbox {
   }
 
   models(): ReturnType<typeof toolboxModels> {
-    return toolboxModels(this.ctx)
+    // 创作设置里的分类默认先于宿主默认预选工具模型；没有设置时按目录/平台默认。
+    return toolboxModels(this.ctx, this.getSettings())
   }
 
   list(projectId?: string): ReturnType<ToolTaskManager['list']> {
@@ -88,8 +89,13 @@ export class DramaToolbox {
       })
       const result = await executor.run(payload, run)
       const sync = await syncToolArtifacts(this.ctx, { workspaceDir: workspace, projectId, settings, result })
-      if (sync.length === 0) return result
-      return { ...(result && typeof result === 'object' && !Array.isArray(result) ? result : { result }), artifactSync: sync }
+      // 本次运行实际解析出的模型随任务保留，工具结果裁剪时回填为 resolvedModel。
+      const base = result && typeof result === 'object' && !Array.isArray(result)
+        ? result as Record<string, unknown>
+        : { result }
+      const resolvedModels = [...run.resolvedModels]
+      if (sync.length === 0) return { ...base, resolvedModels }
+      return { ...base, artifactSync: sync, resolvedModels }
     })
   }
 

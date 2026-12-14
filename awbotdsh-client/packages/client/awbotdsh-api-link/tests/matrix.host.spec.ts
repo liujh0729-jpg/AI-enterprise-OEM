@@ -3,7 +3,7 @@
  * 这些字段名直接决定扣费请求能不能打对，改表必须同步改这里。
  */
 import { describe, expect, it } from 'vitest'
-import { buildRequestBody, countItems, MEDIA_ROUTES, normalizeItems, routeOf } from '../src/api/matrix.ts'
+import { buildRequestBody, countItems, MEDIA_ROUTES, normalizeItems, routeOf } from '../src/media-api/catalog.ts'
 
 const paths = MEDIA_ROUTES.map(route => `${route.platform}/${route.operation}=${route.path}`).sort()
 

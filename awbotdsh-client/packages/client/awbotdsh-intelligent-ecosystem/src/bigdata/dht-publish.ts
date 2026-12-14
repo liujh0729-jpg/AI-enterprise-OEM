@@ -1,6 +1,6 @@
 import { BIGDATA_DEFAULTS } from './constants.ts'
-import type { DhtNode } from '../p2p/dht.ts'
-import { recordKeyOf, signRecord, type SignedRecord } from '../p2p/record-store.ts'
+import type { DhtNode } from '../p2p/public.ts'
+import { recordKeyOf, signRecord, type SignedRecord } from '../p2p/public.ts'
 import type { ManifestSnapshot, RegistrySnapshot } from './types.ts'
 
 /**

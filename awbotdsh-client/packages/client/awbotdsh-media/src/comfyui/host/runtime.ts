@@ -2,11 +2,10 @@ import http from 'node:http';
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
 import https from 'node:https';
 import type { Duplex } from 'node:stream';
-import { randomUUID } from 'node:crypto';
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { dirname, join as joinPath } from 'node:path';
 import { gunzipSync, inflateSync, brotliDecompressSync } from 'node:zlib';
-import { comfyAssetPath } from '../assets.js';
+import type { ComfyAssets } from '../assets.js';
 import { createMcpHandler } from './mcp.js';
 import type { McpHandler } from './mcp.js';
 import { WorkflowSync } from './sync.js';
@@ -15,8 +14,48 @@ import { VideoMedia } from './media.js';
 import { ImageGallery } from './gallery.js';
 import { TaskStore } from './state.js';
 import { NoteStore } from './notes.js';
+import { FileArtifactStore } from './artifacts.js';
+import { FileSettings } from './settings.js';
+import { ComfyHttpGateway } from './gateway.js';
+import { ValueSecret } from './secrets.js';
+import type { ComfyCanvasGateway, ComfyGateway } from './ports.js';
+import { readTextFile, writeTextFile } from './io.js';
 
-export const BRIDGE_PROTOCOL = 6;
+// 8: event streams and bridge channels present a single-use ticket instead of a reusable token in
+// their URL. A URL query lands in browser history, proxy logs and `Referer`, which is exactly why
+// the master token must never be one: protocol 7 pages are told to refresh (old code sends `?token=`).
+export const BRIDGE_PROTOCOL = 8;
+
+/** The pane identity shape a workbench page presents: the panel's random UUID and a DSH session id. */
+const PAGE_ID = /^[A-Za-z0-9_.~-]{8,160}$/;
+/** A standalone ComfyUI page (not opened by a panel) has no DSH session and gets no credential. */
+export const EXTERNAL_SESSION = 'comfyui-external';
+/**
+ * How long a one-time ticket may live. It is consumed by its first accepted request, so the TTL only
+ * bounds an unused ticket: a reconnecting page asks for a fresh one instead of replaying an old URL.
+ */
+export const EVENT_TICKET_TTL_MS = 60 * 1000;
+/** How long the HttpOnly events cookie lives; a pane re-mints it on every reconnect anyway. */
+export const EVENTS_COOKIE_TTL_MS = 10 * 60 * 1000;
+/** Same-site, HttpOnly cookie the ticket endpoint sets: an EventSource cannot send a header. */
+export const EVENTS_COOKIE = 'dsh_comfy_events';
+/** The only query credential the event and bridge streams still accept. */
+export const EVENT_TICKET_PARAM = 'ticket';
+/**
+ * How long one pane credential lives. The bridge re-bootstraps on any 403, so an expired grant
+ * heals itself on the next poll instead of leaving the page permanently disconnected.
+ */
+export const BRIDGE_GRANT_TTL_MS = 30 * 60 * 1000;
+/** The facts a bridge credential carries; the page sees them, the signature keeps them honest. */
+export interface BridgeGrantFacts { clientId: string; sessionId: string; origin: string; expiresAt: number }
+/** Who a bridge request speaks for: the control plane (no session binding) or one pane. */
+export interface BridgeCaller { sessionId: string | null; clientId: string | null }
+/** A one-time URL ticket and the instant it stops being usable. */
+export interface EventTicket { ticket: string; expiresAt: number }
+/** One issued ticket, as the in-process store keeps it. */
+interface TicketFacts { sessionId: string; clientId?: string; expiresAt: number }
+/** The signed facts inside the events cookie: one DSH session, one installation origin. */
+interface EventsGrantFacts { sessionId: string; origin: string; expiresAt: number }
 
 /** One command waiting for its page-side answer. */
 interface QueuedCommand { id: string; action: string; args: Record<string, unknown>; expiresAt: number }
@@ -50,7 +89,7 @@ interface WriteLease { holder: string | null; takenAt: number; renewedAt: number
 interface LeaseConflictError extends Error { writeLeaseConflict?: boolean; lease?: unknown }
 
 /** Options ComfyRuntime.start() takes. */
-export interface ComfyRuntimeOptions { url?: string; port?: number }
+export interface ComfyRuntimeOptions { url?: string; port?: number; assets?: ComfyAssets; settings?: FileSettings }
 
 const liveClient = (client: ClientEntry): boolean => !!(client.stream && !client.stream.destroyed && !client.stream.writableEnded) || Date.now() - client.seen < 10000;
 
@@ -79,6 +118,15 @@ const hop = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-au
 function headersOf(headers: IncomingHttpHeaders | Record<string, string | string[] | undefined>): Record<string, string | string[] | undefined> {
   return Object.fromEntries(Object.entries(headers).filter(([k]) => !hop.has(k.toLowerCase())));
 }
+/** One cookie's decoded value; a malformed escape is treated as absent, never as a wildcard. */
+export function cookieValue(header: string | undefined, name: string): string | null {
+  for (const part of (header ?? '').split(';')) {
+    const trimmed = part.trim();
+    if (!trimmed.startsWith(name + '=')) continue;
+    try { return decodeURIComponent(trimmed.slice(name.length + 1)); } catch { return null; }
+  }
+  return null;
+}
 
 // Canvas-mutating page actions. The write lease is taken here — at the one point every caller
 // (MCP tools, the host's upload-and-bind, tests) actually dispatches to a live page — instead of
@@ -88,12 +136,27 @@ function headersOf(headers: IncomingHttpHeaders | Record<string, string | string
 const WRITE_ACTIONS = new Set(['update_nodes', 'edit_graph', 'load_workflow', 'bind_image', 'save_workflow',
   'save_as_workflow', 'switch_workflow', 'new_workflow', 'undo', 'redo', 'restore_edit', 'run']);
 
-export class ComfyRuntime {
+// `run` is one action with two meanings: a digest-only probe reads the graph and queues nothing, so
+// it must not claim the canvas write lease. The real submission still takes it below.
+const mutatesCanvas = (action: string, args: Record<string, unknown>): boolean =>
+  WRITE_ACTIONS.has(action) && !(action === 'run' && args.digestOnly === true);
+
+export class ComfyRuntime implements ComfyGateway, ComfyCanvasGateway {
   configFile: string
+  settings: FileSettings
+  gateway: ComfyGateway
+  /** The master token as a secret reference: only the connection.json writer reveals it. */
+  controlSecret: ValueSecret
+  assets: ComfyAssets | undefined
   url: string
   gallery: ImageGallery
   preferredPort: number
   token: string
+  bridgeKey: Buffer
+  /** HMAC key for the short-lived events cookie, derived like the bridge key but under its own label. */
+  eventKey: Buffer
+  /** Unused-or-not-yet-used URL tickets, keyed by the random value handed to the page. */
+  eventTickets: Map<string, TicketFacts>
   clients: Map<string, ClientEntry>
   pending: Map<string, PendingCommand>
   sockets: Set<Duplex>
@@ -114,14 +177,28 @@ export class ComfyRuntime {
   media?: VideoMedia
   taskStore?: TaskStore
   noteStore?: NoteStore
+  artifacts?: FileArtifactStore
   manualStopGuard?: import('./manual-stop.js').ManualStopGuard
   server?: http.Server
 
   constructor(configFile: string, options: ComfyRuntimeOptions = {}) {
     this.configFile = configFile; this.url = options.url || 'http://127.0.0.1:8188';
+    this.settings = options.settings ?? new FileSettings(configFile);
+    this.assets = options.assets;
+    this.gateway = new ComfyHttpGateway(() => this.url);
     this.gallery = new ImageGallery(this);
     this.preferredPort = options.port ?? 18188;
-    this.token = randomUUID(); this.clients = new Map(); this.pending = new Map(); this.sockets = new Set();
+    this.controlSecret = new ValueSecret('comfy.control-token');
+    this.token = this.controlSecret.value;
+    // Pane credentials are signed with this key instead of handing out `token`: a page that leaks,
+    // caches or is screenshotted carries a grant that dies with its pane and DSH session, while the
+    // master token never enters page code at all (S0: token handout).
+    this.bridgeKey = createHmac('sha256', this.token).update('dsh-comfyui-bridge-grant/v1').digest();
+    // Event-stream credentials: a page's EventSource cannot set a header, so it presents either the
+    // HttpOnly cookie this key signs or a one-time ticket. Neither is the master token.
+    this.eventKey = createHmac('sha256', this.token).update('dsh-comfyui-event-grant/v1').digest();
+    this.eventTickets = new Map();
+    this.clients = new Map(); this.pending = new Map(); this.sockets = new Set();
     this.sync = new WorkflowSync();
     this.generations = new GenerationMonitor(this);
     this.mcpEnabled = true;
@@ -207,16 +284,240 @@ export class ComfyRuntime {
     this.lease = { ...this.lease, holder: null, takenAt: 0, renewedAt: 0 };
     return this.leaseState();
   }
+  /** HMAC over one credential body; the key lives only in this process, inside `bridgeKey`. */
+  signBridgeGrant(data: string): Buffer {
+    return createHmac('sha256', this.bridgeKey).update(data).digest();
+  }
+  /**
+   * Mint the credential one workbench pane uses. It is bound to the pane's `clientId`, the DSH
+   * session and the ComfyUI origin it was minted against, and it expires. It is deliberately *not*
+   * the master token: a leaked page credential cannot drive MCP, the panel API or another session.
+   */
+  mintBridgeGrant(clientId: string, sessionId: string): { token: string; expiresAt: number } {
+    const facts: BridgeGrantFacts = { clientId, sessionId, origin: new URL(this.url).origin, expiresAt: Date.now() + BRIDGE_GRANT_TTL_MS };
+    const data = Buffer.from(JSON.stringify(facts)).toString('base64url');
+    return { token: data + '.' + this.signBridgeGrant(data).toString('base64url'), expiresAt: facts.expiresAt };
+  }
+  verifyBridgeGrant(value: unknown): BridgeGrantFacts | null {
+    if (typeof value !== 'string' || value.length === 0 || value.length > 4096) return null;
+    const [data, signature, extra] = value.split('.');
+    if (!data || !signature || extra) return null;
+    const expected = this.signBridgeGrant(data);
+    const actual = Buffer.from(signature, 'base64url');
+    if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return null;
+    let facts: BridgeGrantFacts;
+    try { facts = JSON.parse(Buffer.from(data, 'base64url').toString()) as BridgeGrantFacts; }
+    catch { return null; }
+    if (!facts || typeof facts.clientId !== 'string' || typeof facts.sessionId !== 'string'
+      || !PAGE_ID.test(facts.clientId) || !PAGE_ID.test(facts.sessionId)) return null;
+    // A grant minted against another ComfyUI address is not a ticket into this one.
+    if (facts.origin !== new URL(this.url).origin) return null;
+    if (!(typeof facts.expiresAt === 'number' && facts.expiresAt > Date.now())) return null;
+    return facts;
+  }
+  /** Constant-time check of the control-plane token, so a wrong-length guess costs the same. */
+  matchesControlToken(value: unknown): boolean {
+    if (typeof value !== 'string' || value.length !== this.token.length) return false;
+    return timingSafeEqual(Buffer.from(value), Buffer.from(this.token));
+  }
+  /** Drop tickets nobody used; the store is tiny, but a dev session can mint thousands. */
+  sweepEventTickets(): void {
+    const now = Date.now();
+    for (const [key, facts] of this.eventTickets) if (facts.expiresAt <= now) this.eventTickets.delete(key);
+  }
+  /**
+   * Mint a one-time URL ticket bound to one DSH session (and pane, when the caller has one). It is
+   * random rather than signed because the server, not the URL, remembers it: whoever sees the URL
+   * gets at most the request that already used it.
+   */
+  mintEventTicket(sessionId: string, clientId?: string, ttlMs = EVENT_TICKET_TTL_MS): EventTicket {
+    this.sweepEventTickets();
+    const ticket = randomBytes(32).toString('base64url');
+    const expiresAt = Date.now() + ttlMs;
+    this.eventTickets.set(ticket, { sessionId, ...(clientId ? { clientId } : {}), expiresAt });
+    return { ticket, expiresAt };
+  }
+  /**
+   * Consume a ticket. Unknown, expired, already-used, or bound to another session/pane all fail, and
+   * a rejected attempt still burns the ticket so a replay cannot win a second try.
+   */
+  consumeEventTicket(value: unknown, sessionId?: unknown, clientId?: unknown): TicketFacts | null {
+    if (typeof value !== 'string' || !value || value.length > 256) return null;
+    const facts = this.eventTickets.get(value);
+    if (!facts) return null;
+    this.eventTickets.delete(value);
+    if (facts.expiresAt <= Date.now()) return null;
+    if (sessionId !== undefined && sessionId !== facts.sessionId) return null;
+    if (clientId !== undefined && facts.clientId !== undefined && clientId !== facts.clientId) return null;
+    return facts;
+  }
+  /** Sign the facts one events cookie carries: this session, this installation, this instant. */
+  mintEventsGrant(sessionId: string): { value: string; expiresAt: number } {
+    const facts: EventsGrantFacts = { sessionId, origin: this.frameOrigin ?? '', expiresAt: Date.now() + EVENTS_COOKIE_TTL_MS };
+    const data = Buffer.from(JSON.stringify(facts)).toString('base64url');
+    return { value: data + '.' + createHmac('sha256', this.eventKey).update(data).digest('base64url'), expiresAt: facts.expiresAt };
+  }
+  verifyEventsGrant(value: unknown): EventsGrantFacts | null {
+    if (typeof value !== 'string' || !value || value.length > 2048) return null;
+    const [data, signature, extra] = value.split('.');
+    if (!data || !signature || extra) return null;
+    const expected = createHmac('sha256', this.eventKey).update(data).digest();
+    const actual = Buffer.from(signature, 'base64url');
+    if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return null;
+    let facts: EventsGrantFacts;
+    try { facts = JSON.parse(Buffer.from(data, 'base64url').toString()) as EventsGrantFacts; }
+    catch { return null; }
+    if (!facts || typeof facts.sessionId !== 'string' || !PAGE_ID.test(facts.sessionId)) return null;
+    // A cookie minted by another installation does not name a stream in this one.
+    if (facts.origin !== (this.frameOrigin ?? '')) return null;
+    if (!(typeof facts.expiresAt === 'number' && facts.expiresAt > Date.now())) return null;
+    return facts;
+  }
+  /**
+   * Set-Cookie for the events stream. HttpOnly (page code cannot read it), SameSite=Strict (no
+   * cross-site document sends it), Path-scoped to the control plane, and short-lived. No `Secure`
+   * because the DSH web UI is served over loopback http; the loopback binding is the outer boundary.
+   */
+  eventsCookie(value: string): string {
+    return EVENTS_COOKIE + '=' + encodeURIComponent(value)
+      + '; Path=/dsh-comfyui; HttpOnly; SameSite=Strict; Max-Age=' + Math.floor(EVENTS_COOKIE_TTL_MS / 1000);
+  }
+  /** Mint the ticket + cookie pair the ticket endpoint hands to one pane. */
+  mintEventStreamCredential(sessionId: string): { ticket: string; expiresAt: number; cookie: string } {
+    if (typeof sessionId !== 'string' || !PAGE_ID.test(sessionId) || sessionId === EXTERNAL_SESSION) {
+      throw new Error('事件流凭证需要当前对话身份（sessionId）。');
+    }
+    const ticket = this.mintEventTicket(sessionId);
+    return { ...ticket, cookie: this.eventsCookie(this.mintEventsGrant(sessionId).value) };
+  }
+  /**
+   * `POST /dsh-comfyui/ticket`: the same-origin panel swaps the control-plane token it sends in a
+   * header for what an EventSource can actually present — an HttpOnly SameSite cookie and a
+   * one-time ticket. The master token stays out of every URL and every response body.
+   */
+  async handleEventTicket(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (req.method !== 'POST') { json(res, 405, { error: 'Method not allowed' }); return; }
+    if (!this.matchesControlToken(req.headers['x-dsh-comfy-token'])) { json(res, 403, { error: 'Authentication failed' }); return; }
+    let body: Record<string, unknown>;
+    try { body = await readJson(req, 8 * 1024); } catch (error) { json(res, 400, { error: (error as Error).message }); return; }
+    try {
+      const issued = this.mintEventStreamCredential(body.sessionId as string);
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
+        'Set-Cookie': issued.cookie });
+      res.end(JSON.stringify({ ticket: issued.ticket, expiresAt: issued.expiresAt }));
+    } catch (error) { json(res, 400, { error: (error as Error).message }); }
+  }
+  /** The query parameters of a request, parsed without ever throwing on a malformed URL. */
+  requestQuery(req: IncomingMessage): URLSearchParams {
+    try { return new URL(req.url ?? '/', this.frameOrigin ?? 'http://127.0.0.1').searchParams; } catch { return new URLSearchParams(); }
+  }
+  /**
+   * Authorize one `/dsh-comfyui/events` stream. Header first (control-plane master token or a signed
+   * grant), then the HttpOnly cookie the ticket endpoint sets, and last a one-time `ticket` query
+   * parameter. A `token` in the query is deliberately not a credential any more: it used to be the
+   * master token sitting in history and access logs.
+   */
+  authorizeEvents(req: IncomingMessage, requestedSession?: unknown): { sessionId: string; via: 'header' | 'cookie' | 'ticket' } | null {
+    const session = typeof requestedSession === 'string' && PAGE_ID.test(requestedSession) ? requestedSession : null;
+    if (!session) return null;
+    const header = req.headers['x-dsh-comfy-token'];
+    if (typeof header === 'string' && header) {
+      if (this.matchesControlToken(header)) return { sessionId: session, via: 'header' };
+      const grant = this.verifyEventsGrant(header);
+      if (grant && grant.sessionId === session) return { sessionId: session, via: 'header' };
+    }
+    const cookie = cookieValue(req.headers.cookie, EVENTS_COOKIE);
+    if (cookie && !this.matchesControlToken(cookie)) {
+      const grant = this.verifyEventsGrant(cookie);
+      if (grant && grant.sessionId === session) return { sessionId: session, via: 'cookie' };
+    }
+    const ticket = this.requestQuery(req).get(EVENT_TICKET_PARAM);
+    const facts = ticket ? this.consumeEventTicket(ticket, session) : null;
+    if (facts) return { sessionId: session, via: 'ticket' };
+    return null;
+  }
+  /**
+   * Who may open the bridge command stream (`/__dsh_comfyui/commands`). The pane grant is bound to
+   * its clientId + session; the control plane speaks for any pane; a one-time ticket must name the
+   * same pair. The reusable credential never rides in the URL.
+   */
+  commandsCaller(req: IncomingMessage, clientId: string | null, sessionId: string | null): BridgeCaller | null {
+    if (!clientId || !sessionId) return null;
+    const header = req.headers['x-dsh-comfy-token'];
+    if (typeof header === 'string' && header) {
+      if (this.matchesControlToken(header)) return { sessionId, clientId };
+      const grant = this.verifyBridgeGrant(header);
+      if (grant && grant.clientId === clientId && grant.sessionId === sessionId) return { sessionId, clientId };
+    }
+    const cookie = cookieValue(req.headers.cookie, 'dsh_comfy_bridge');
+    if (cookie && !this.matchesControlToken(cookie)) {
+      const grant = this.verifyBridgeGrant(cookie);
+      if (grant && grant.clientId === clientId && grant.sessionId === sessionId) return { sessionId, clientId };
+    }
+    const ticket = this.requestQuery(req).get(EVENT_TICKET_PARAM);
+    const facts = ticket ? this.consumeEventTicket(ticket, sessionId, clientId) : null;
+    return facts ? { sessionId, clientId } : null;
+  }
+  /**
+   * Resolve who a bridge request speaks for. The control plane presents the master token and is
+   * bound to nothing; a pane presents its signed grant and may only act for the clientId + session
+   * it was minted for. Anything else is unauthorized — no request is ever admitted by omission.
+   */
+  bridgeCaller(token: unknown, clientId?: unknown, sessionId?: unknown): BridgeCaller | null {
+    if (this.matchesControlToken(token)) return { sessionId: null, clientId: null };
+    const grant = this.verifyBridgeGrant(token);
+    if (!grant) return null;
+    if (clientId !== undefined && clientId !== grant.clientId) return null;
+    if (sessionId !== undefined && sessionId !== grant.sessionId) return null;
+    return { sessionId: grant.sessionId, clientId: grant.clientId };
+  }
+  /**
+   * The credential a reverse-proxy (or WebSocket) request carries: header first, then the HttpOnly
+   * pane cookie, then a one-time `ticket` query parameter. A `token` in the query is no longer a
+   * credential at all — a URL ends up in history, logs and `Referer`, so only a value that dies on
+   * its first use may travel there. The master token stays header-only.
+   */
+  proxyCaller(req: IncomingMessage): BridgeCaller | null {
+    const header = req.headers['x-dsh-comfy-token'];
+    if (typeof header === 'string' && header) {
+      const caller = this.bridgeCaller(header);
+      if (caller) return caller;
+    }
+    const cookie = cookieValue(req.headers.cookie, 'dsh_comfy_bridge');
+    if (cookie && !this.matchesControlToken(cookie)) {
+      const caller = this.bridgeCaller(cookie);
+      if (caller?.sessionId) return caller;
+    }
+    const ticket = this.requestQuery(req).get(EVENT_TICKET_PARAM);
+    const facts = ticket ? this.consumeEventTicket(ticket) : null;
+    return facts ? { sessionId: facts.sessionId, clientId: facts.clientId ?? null } : null;
+  }
+  /**
+   * Strip the credential from a request we forward upstream: it authorized this hop, not ComfyUI's,
+   * so it must not reach ComfyUI's access log or a third-party node's request hook.
+   */
+  scrubProxyCredential(headers: http.OutgoingHttpHeaders, target: URL): void {
+    delete headers['x-dsh-comfy-token']; target.searchParams.delete('token'); target.searchParams.delete(EVENT_TICKET_PARAM);
+    if (typeof headers.cookie !== 'string') return;
+    const kept = headers.cookie.split(';').map(part => part.trim())
+      .filter(part => part && !part.startsWith('dsh_comfy_bridge='));
+    if (kept.length) headers.cookie = kept.join('; '); else delete headers.cookie;
+  }
   async start(): Promise<this> {
-    try { const config = JSON.parse(await readFile(this.configFile, 'utf8')); this.url = normalizeUrl(config.url || this.url); this.mcpEnabled = config.mcpEnabled !== false; }
-    catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
-    this.bridgeCode = await readFile(comfyAssetPath('bridge.js'), 'utf8');
-    this.bridgeVersion = JSON.parse(await readFile(comfyAssetPath('version.json'), 'utf8')).version;
+    const assets = this.assets;
+    if (!assets) throw new Error('ComfyUI 资源目录尚未初始化');
+    const config = await this.settings.read();
+    this.url = normalizeUrl(config.url || this.url);
+    this.mcpEnabled = config.mcpEnabled !== false;
+    this.bridgeCode = await readTextFile(assets.path('bridge.js'));
+    this.bridgeVersion = JSON.parse(await readTextFile(assets.path('version.json'))).version;
     this.media = await new VideoMedia(this).start(joinPath(dirname(this.configFile), 'media-key'));
     this.taskStore = await new TaskStore(joinPath(dirname(this.configFile), 'tasks.json')).start();
     // Usage notes are per-install, not per-conversation: what one conversation learns about a
     // pack is exactly what the next one needs, and it must survive a DSH restart.
     this.noteStore = await new NoteStore(joinPath(dirname(this.configFile), 'usage-notes.json')).start();
+    // Provenance of every submitted generation: what it ran and which job followed it.
+    this.artifacts = await new FileArtifactStore(joinPath(dirname(this.configFile), 'artifacts.json')).start();
     const server = this.server = http.createServer((req, res) => this.handle(req, res).catch((e: Error) => { if (!res.headersSent) json(res, 502, { error: e.message }); else res.destroy(e); }));
     server.on('connection', socket => { this.sockets.add(socket); socket.on('close', () => this.sockets.delete(socket)); });
     server.on('upgrade', (req, socket, head) => this.upgrade(req, socket, head));
@@ -227,13 +528,13 @@ export class ComfyRuntime {
     });
     try { await listen(this.preferredPort); } catch(e) { if ((e as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw e; await listen(0); }
     this.frameOrigin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-    await mkdir(dirname(this.configFile), { recursive: true });
-    await writeFile(joinPath(dirname(this.configFile), 'connection.json'), JSON.stringify({ endpoint: this.frameOrigin + '/mcp', token: this.token }) + '\n', { mode: 0o600 });
+    await writeTextFile(joinPath(dirname(this.configFile), 'connection.json'), JSON.stringify({ endpoint: this.frameOrigin + '/mcp', token: await this.controlSecret.reveal() }) + '\n');
     await this.generations.restore(this.taskStore);
     return this;
   }
   async stop(): Promise<void> {
     await this.generations.stop();
+    await this.artifacts?.flush();
     for (const p of this.pending.values()) p.reject(new Error('ComfyUI 插件已关闭'));
     for (const socket of this.sockets) socket.destroy();
     if (this.server?.listening) await new Promise<void>(resolve => { this.server?.close(() => resolve()); });
@@ -241,9 +542,7 @@ export class ComfyRuntime {
   async setUrl(value: string): Promise<void> {
     const next = normalizeUrl(value);
     if (new URL(next).origin === this.frameOrigin) throw new Error('不能连接插件自身的代理端口');
-    await mkdir(dirname(this.configFile), { recursive: true });
-    const previous = JSON.parse(await readFile(this.configFile, 'utf8').catch(() => '{}'));
-    await writeFile(this.configFile, JSON.stringify({ ...previous, url: next }, null, 2) + '\n', { mode: 0o600 });
+    await this.settings.update(current => ({ ...current, url: next }));
     await this.generations.stop();
     this.url = next;
     this.generations = new GenerationMonitor(this);
@@ -254,8 +553,7 @@ export class ComfyRuntime {
   }
   async setMcpEnabled(enabled: boolean): Promise<void> {
     if (typeof enabled !== 'boolean') throw new Error('MCP 开关必须是布尔值');
-    const previous = JSON.parse(await readFile(this.configFile, 'utf8').catch(() => '{}'));
-    await writeFile(this.configFile, JSON.stringify({ ...previous, url: this.url, mcpEnabled: enabled }, null, 2) + '\n', { mode: 0o600 });
+    await this.settings.update(current => ({ ...current, url: this.url, mcpEnabled: enabled }));
     this.mcpEnabled = enabled;
     if (!enabled) for (const [id, pending] of [...this.pending]) {
       if (this.clients.get(pending.clientId)?.queue.some(command => command.id === id)) pending.reject(new Error('MCP 已关闭'));
@@ -265,12 +563,12 @@ export class ComfyRuntime {
     const recent = [...this.clients.values()].filter(c => liveClient(c) || Date.now() - c.seen < 60000);
     return { url: this.url, frameOrigin: this.frameOrigin, mcpEnabled: this.mcpEnabled,
       bridgeVersion: this.bridgeVersion, bridgeProtocol: BRIDGE_PROTOCOL,
-      // The bearer token is handed out by unauthenticated GETs (this status route without an Origin,
-      // /__dsh_comfyui/bootstrap, and the served bridge.js embeds it), so any process running as
-      // this user can read it. All three ports bind 127.0.0.1 only, and the same secret already sits
-      // in ~/.dsh/comfyui/connection.json, so this is the local trust boundary rather than a remote
-      // hole — but a green report should say so instead of implying the token is confidential.
-      localTrustBoundary: 'token 对本机任意进程可读（/dsh-comfyui/api、/__dsh_comfyui/bootstrap、bridge.js 三处都无需鉴权）；端口只绑 127.0.0.1，远程不可达。能发本机请求的进程同样能读 ~/.dsh/comfyui/connection.json。',
+      // The master token now leaves the control plane only: /dsh-comfyui/api (authenticated DSH
+      // route, same-origin), the MCP Bearer handshake, and ~/.dsh/comfyui/connection.json (0600).
+      // A ComfyUI page gets a signed grant bound to its own pane + session instead, and the served
+      // bridge.js carries no secret; the proxy requires that same grant and, for writes, the
+      // session's write lease. Loopback-only binding remains the outer boundary.
+      localTrustBoundary: '主 token 只在控制面（/dsh-comfyui/api、/dsh-comfyui/ticket、MCP Bearer、0600 的 connection.json）；ComfyUI 页面只拿到绑定自身 clientId + DSH 会话、30 分钟过期的签名凭证，bootstrap 不回主 token，bridge.js 源码不含密钥；事件流与命令流只接受 10 分钟 HttpOnly 同站 cookie 或一次性 ticket（首个请求即失效），query 里的长期 token 一律拒绝；反代与 WebSocket 需同一类凭证，写方法还需该会话持有写租约。端口只绑 127.0.0.1，远程不可达。',
       extensionInstallation: this.extensionInstallation,
       writeLease: this.leaseState(),
       generationMonitor: this.generations.status(),
@@ -301,19 +599,24 @@ export class ComfyRuntime {
     const files = (value: unknown): Record<string, unknown>[] => Array.isArray(value) ? value as Record<string, unknown>[] : [];
     return [...this.generations.records.values()].filter(record => record.sessionId === sessionId).map(record => ({
       promptId: record.promptId, status: record.status, created: record.created, progress: record.progress,
-      result: record.result, media: record.result?.status === 'completed' ?
+      result: record.result, ...(record.provenance ? { provenance: record.provenance } : {}),
+      media: record.result?.status === 'completed' ?
         [...files(record.result.images), ...files(record.result.videos)].flatMap(file => {
           try { return [this.media?.describe(file, record.promptId, sessionId)]; } catch { return []; }
         }) : []
     }));
   }
-  async request(path: string, init: RequestInit = {}, signal?: AbortSignal): Promise<any> {
-    const timeout = AbortSignal.timeout(20000);
-    const res = await fetch(this.url + path, { ...init, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
-    const text = await res.text();
-    const data = text ? JSON.parse(text) : {};
-    if (!res.ok) throw new Error(`ComfyUI ${res.status}: ${JSON.stringify(data).slice(0, 1500)}`);
-    return data;
+  request(path: string, init: RequestInit = {}, signal?: AbortSignal): Promise<any> {
+    return this.gateway.request(path, init, signal);
+  }
+  fetch(path: string, init: RequestInit = {}): Promise<Response> {
+    return this.gateway.fetch(path, init);
+  }
+  send(url: string, init: RequestInit = {}): Promise<Response> {
+    return this.gateway.send(url, init);
+  }
+  socket(url: URL): import('./ports.js').ComfySocketLike {
+    return this.gateway.socket(url);
   }
   command(sessionId: string, action: string, args: Record<string, unknown> = {}, signal?: AbortSignal, clientId?: string): Promise<unknown> {
     if (!this.mcpEnabled) throw new Error('MCP 已关闭，请在面板的“连接设置”中开启。');
@@ -333,7 +636,7 @@ export class ComfyRuntime {
     // is live and has allowed AI, so the guard inside acquireLease is not a second guess. A call
     // that failed validation before ever getting here no longer reserves the graph (N2), and a
     // conversation whose panel closed cannot keep the lease alive by renewing it (N1).
-    const write = WRITE_ACTIONS.has(action) && typeof this.acquireLease === 'function';
+    const write = mutatesCanvas(action, args) && typeof this.acquireLease === 'function';
     // Read through leaseState(): a lease that already expired is free, so taking it here is a new
     // claim (with the give-back below), not a renewal of a lock nobody holds.
     const heldBefore = write ? this.leaseState().holder : null;
@@ -405,21 +708,43 @@ export class ComfyRuntime {
     if (req.headers.origin && req.headers.origin !== this.frameOrigin && !(bridgePath && req.headers.origin === originalOrigin)) { json(res, 403, { error: 'Origin mismatch' }); return; }
     if (path === '/mcp') { await this.mcpHandler(req, res); return; }
     if (path === '/__dsh_comfyui/bootstrap' && req.method === 'GET') {
-      json(res, 200, { bridgeBase: this.frameOrigin, token: this.token, originalOrigin,
-        bridgeVersion: this.bridgeVersion, bridgeProtocol: BRIDGE_PROTOCOL }); return;
+      // Only a pane the control plane opened may pair with the bridge: the panel mints `dsh_client`
+      // once per pane and passes it, with the DSH session, in the frame URL. The reply is a signed
+      // grant bound to that pair — never the master token, which used to answer any local GET.
+      const query = new URL(req.url, this.frameOrigin).searchParams;
+      const clientId = query.get('clientId') ?? query.get('dsh_client') ?? '';
+      const sessionId = query.get('sessionId') ?? query.get('dsh_session') ?? '';
+      if (!PAGE_ID.test(clientId) || !PAGE_ID.test(sessionId) || sessionId === EXTERNAL_SESSION) {
+        json(res, 401, { code: 'unauthorized',
+          error: '桥接握手需要面板页身份（clientId + DSH 会话）；bootstrap 只向已授权、同会话的控制面发放凭证。' }); return;
+      }
+      const grant = this.mintBridgeGrant(clientId, sessionId);
+      // The command stream is an EventSource, so its credential cannot be a header: the handshake
+      // also returns a one-time ticket bound to this very pane + session, and the URL carries only
+      // that. Every reconnect bootstraps again, so a consumed ticket never has to be reused.
+      const ticket = this.mintEventTicket(sessionId, clientId);
+      json(res, 200, { bridgeBase: this.frameOrigin, bridgeToken: grant.token, expiresAt: grant.expiresAt,
+        bridgeTicket: ticket.ticket, bridgeTicketExpiresAt: ticket.expiresAt,
+        clientId, sessionId, originalOrigin, bridgeVersion: this.bridgeVersion, bridgeProtocol: BRIDGE_PROTOCOL }); return;
     }
     if (path === '/__dsh_comfyui/bridge.js' && req.method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
-      // The token sits bare in the source, so it needs JSON.stringify; the version sits inside
-      // quotes already, so it is injected raw — quoting it too would hand the page a version
-      // string wrapped in literal quote characters and keep doctor's version check red forever.
-      res.end(this.bridgeCode!.replace('__DSH_BRIDGE_TOKEN__', JSON.stringify(this.token))
-        .replace('__DSH_BRIDGE_VERSION__', () => this.bridgeVersion as string)); return;
+      // Static page code with no secret in it: the credential arrives over bootstrap, so serving
+      // this asset to anyone grants nothing. The version sits inside quotes already and is injected
+      // raw — quoting it would hand the page a version string wrapped in literal quote characters
+      // and keep doctor's version check red forever.
+      res.end(this.bridgeCode!.replace('__DSH_BRIDGE_VERSION__', () => this.bridgeVersion as string)); return;
     }
     if (path === '/__dsh_comfyui/commands' && req.method === 'GET') {
-      const query = new URL(req.url, this.frameOrigin).searchParams;
+      const query = this.requestQuery(req);
       const id = query.get('clientId'), sessionId = query.get('sessionId');
-      if (query.get('token') !== this.token || !id || !sessionId || Number(query.get('bridgeProtocol')) !== BRIDGE_PROTOCOL) { json(res, 403, { error: 'Command stream authentication failed' }); return; }
+      // A pane channel: the credential must name this very pane and session, so a ticket stolen from
+      // one pane cannot subscribe to another conversation's commands. The URL only ever carries the
+      // one-time ticket (or an HttpOnly cookie), never the reusable pane grant or the master token.
+      if (!id || !sessionId || Number(query.get('bridgeProtocol')) !== BRIDGE_PROTOCOL
+        || !this.commandsCaller(req, id, sessionId)) {
+        json(res, 403, { code: 'unauthorized', error: 'Command stream authentication failed' }); return;
+      }
       let client = this.clients.get(id);
       if (client && client.sessionId !== sessionId) { json(res, 403, { error: 'Session mismatch' }); return; }
       if (!client) { client = { id, sessionId, queue: [], seen: Date.now(), ready: false, allowAI: false }; this.clients.set(id, client); }
@@ -432,9 +757,13 @@ export class ComfyRuntime {
       return;
     }
     if (path === '/__dsh_comfyui/poll' || path === '/__dsh_comfyui/result' || path === '/__dsh_comfyui/sync' || path === '/__dsh_comfyui/state') {
-      if (req.method !== 'POST' || req.headers['x-dsh-comfy-token'] !== this.token) { json(res, 403, { error: 'Bridge authentication failed' }); return; }
+      const presented = req.headers['x-dsh-comfy-token'];
+      if (req.method !== 'POST' || !this.bridgeCaller(presented)) { json(res, 403, { code: 'unauthorized', error: 'Bridge authentication failed' }); return; }
       const data = await readJson(req) as Record<string, any>;
       if (typeof data.clientId !== 'string' || typeof data.sessionId !== 'string') throw new Error('Invalid client identity');
+      // The body's identity must be the one the credential was minted for; the master token (the
+      // control plane and tests) is the only caller that may speak for an arbitrary pane.
+      if (!this.bridgeCaller(presented, data.clientId, data.sessionId)) { json(res, 403, { code: 'unauthorized', error: 'Session mismatch' }); return; }
       if (path.endsWith('/sync') || path.endsWith('/poll') || path.endsWith('/state')) {
         let client = this.clients.get(data.clientId);
         if (client && client.sessionId !== data.sessionId) throw new Error('Session mismatch');
@@ -483,8 +812,31 @@ export class ComfyRuntime {
       json(res, 200, { ok: true }); return;
     }
     if (path.startsWith('/__dsh_comfyui/')) { json(res, 404, { error: 'Not found' }); return; }
+    // S0: the proxy used to forward any local request straight into ComfyUI, so a process that never
+    // touched a panel could rewrite the canvas without the write lease the command channel enforces.
+    // It now speaks only for an authorized session: a valid pane grant (or the control-plane token)
+    // is required to read, and a canvas-mutating method additionally takes/needs that session's
+    // write lease. Nothing falls through unauthenticated.
+    const caller = this.proxyCaller(req);
+    if (!caller) {
+      json(res, 401, { code: 'unauthorized',
+        error: 'ComfyUI 反代只接受已授权会话的凭证（X-Dsh-Comfy-Token 头、dsh_comfy_bridge Cookie 或一次性 ?ticket=）；未授权请求不再转发。' }); return;
+    }
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method ?? 'GET')) {
+      if (!caller.sessionId) {
+        json(res, 403, { code: 'session_required',
+          error: '反代写操作需要面板页凭证：画布写入必须绑定一个连着面板的对话，主 token 不能代替会话身份。' }); return;
+      }
+      try { this.acquireLease(caller.sessionId); }
+      catch (error) {
+        const conflict = error as LeaseConflictError;
+        json(res, 403, { code: 'lease_conflict', error: (error as Error).message,
+          lease: conflict.lease ?? this.leaseState() }); return;
+      }
+    }
     const target = new URL(req.url, this.url); const transport = target.protocol === 'https:' ? https : http;
     const headers: http.OutgoingHttpHeaders = headersOf(req.headers); headers.host = target.host;
+    this.scrubProxyCredential(headers, target);
     if (typeof headers.origin === 'string') headers.origin = target.origin;
     const frameOrigin = this.frameOrigin;
     if (typeof headers.referer === 'string' && frameOrigin && headers.referer.startsWith(frameOrigin)) headers.referer = headers.referer.replace(frameOrigin, target.origin);
@@ -514,8 +866,16 @@ export class ComfyRuntime {
   upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
     if (!req.url?.startsWith('/') || req.url.startsWith('//')) { socket.destroy(); return; }
     if (req.headers.origin && req.headers.origin !== this.frameOrigin) { socket.destroy(); return; }
+    // The same authorization as the HTTP proxy: a WebSocket is another door into ComfyUI, and
+    // leaving it open would restore the bypass through a different verb.
+    if (!this.proxyCaller(req)) {
+      socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\n'
+        + 'Content-Length: 12\r\n\r\nunauthorized');
+      return;
+    }
     const target = new URL(req.url, this.url); const transport = target.protocol === 'https:' ? https : http;
-    const headers = { ...req.headers, host: target.host, origin: target.origin };
+    const headers: http.OutgoingHttpHeaders = { ...req.headers, host: target.host, origin: target.origin };
+    this.scrubProxyCredential(headers, target);
     const upstream = transport.request(target, { headers });
     upstream.on('upgrade', (response, peer: Duplex, upstreamHead: Buffer) => {
       this.sockets.add(peer); peer.on('close', () => this.sockets.delete(peer));

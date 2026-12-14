@@ -53,9 +53,14 @@ import { RetryPolicyEditor, retryPolicyDefaults, retryPolicyFailure } from './Re
 import styles from './ModelsSection.module.css'
 
 /** Per-adapter-family curated field sets (unknown namespaces get the hint alone). */
-type EditorLayout = 'deepseek' | 'pi-ai' | 'unknown'
+type EditorLayout = 'deepseek' | 'pi-ai' | 'media' | 'unknown'
 
-
+/**
+ * Settings namespace of the media-provider family: the api-link plugin holds
+ * media providers (Volcengine AI MediaKit) whose profile is a credential
+ * reference and no chat model, so their card edits the key alone.
+ */
+const MEDIA_PROVIDER_NS = 'awbotdsh-api-link'
 
 /** Props of {@link ProviderEditor}. */
 export interface ProviderEditorProps {
@@ -174,6 +179,7 @@ export function pathOps(
 function layoutOf(ns: string): EditorLayout {
   if (ns === 'llm-deepseek') return 'deepseek'
   if (ns === 'llm-pi-ai') return 'pi-ai'
+  if (ns === MEDIA_PROVIDER_NS) return 'media'
   return 'unknown'
 }
 
@@ -304,7 +310,10 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   // A route whose protocol cannot authenticate without a key needs a key reference or a typed key.
   const protocolNeedsKeyHere = layout === 'pi-ai' && protocolNeedsKey(probeApi)
     && stringAt(draft, 'apiKeyEnv') === undefined && stringAt(fallback, 'apiKeyEnv') === undefined
-  const protocolKeyMissing = protocolNeedsKeyHere && keyValue.length === 0
+  // A media provider owns no chat model, so its credential reference is the
+  // whole profile: adding it without a key would store nothing to resolve.
+  const mediaKeyMissing = layout === 'media' && fallback === undefined
+  const protocolKeyMissing = (protocolNeedsKeyHere || mediaKeyMissing) && keyValue.length === 0
   const credentialRequiredFailure = (props.credentialRequired === true
     && keyText.length > 0 && keyValue.length === 0) || protocolKeyMissing
     ? 'keyRequired' as const
@@ -335,7 +344,10 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
     const profileDraft = clearsDerivedRef ? schema.deletePath(draft, ['apiKeyEnv']) : draft
     // A pi-ai profile names the conventional reference only when this page is
     // about to store a key. Otherwise the provider keeps its native auth path.
-    const next = layout === 'pi-ai' && stringAt(profileDraft, 'apiKeyEnv') === undefined
+    // A media provider profile has nothing else to name, so the same write is
+    // what records that the provider was added.
+    const next = (layout === 'pi-ai' || layout === 'media')
+      && stringAt(profileDraft, 'apiKeyEnv') === undefined
       && stringAt(schema.getPath(namespace.base, settingsPath), 'apiKeyEnv') === undefined && keyValue.length > 0
       ? schema.setPath(profileDraft, ['apiKeyEnv'], keyRef)
       : profileDraft
@@ -493,6 +505,42 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   }
 
   /**
+   * The one field every family shares: the write-only API key. Media providers
+   * render it alone, so it lives apart from the per-family bodies below.
+   */
+  const credentialField = (): ReactNode => !keylessNativeAuth && (
+    <div className={styles['field']}>
+      <span className={styles['fieldLabel']}>
+        {t('keyInput')}
+        {authHelp}
+      </span>
+      <ApiKeyInput
+        t={t}
+        value={keyText}
+        {...keyRemoval === undefined && savedCredential ? {
+          saved: {
+            masked: detected[1].masked,
+            ...detected[1].writable
+              ? { clear: () => { setKeyDraft({ ref: detected[0] }); setFailure(undefined) } } : {},
+          },
+        } : {}}
+        placeholder={keyPlaceholder}
+        aria-label={t('keyInput')}
+        invalid={shownKeyFailure !== undefined && !keyRequirementQuiet}
+        aria-describedby={credentialHint === undefined ? undefined : `${props.provider}-credential-hint`}
+        required={props.credentialRequired === true || protocolNeedsKeyHere || mediaKeyMissing}
+        autoFocus={props.autoFocusCredential === true}
+        disabled={disabled || keyRemoval?.removed === true}
+        onChange={changeKey}
+      />
+      {credentialHint !== undefined && <p id={`${props.provider}-credential-hint`} className={styles[keyRemoval !== undefined || missingRefs ? 'notice' : detectedRef === undefined ? 'advancedHint' : 'savedNotice']}>{credentialHint}</p>}
+      {/* A key the protocol requires is a requirement still to meet, and a fault once a save was refused for it. */}
+      {shownKeyFailure !== undefined
+        && <p className={styles[keyRequirementQuiet ? 'advancedHint' : 'error']}>{t(shownKeyFailure)}</p>}
+    </div>
+  )
+
+  /**
    * The curated fields of one known adapter family. The family arrives
    * narrowed so the per-family branches below are total: an unknown namespace
    * renders the hint instead and never reaches this body.
@@ -525,36 +573,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
     }
     return (
       <>
-        {!keylessNativeAuth
-          && <div className={styles['field']}>
-            <span className={styles['fieldLabel']}>
-              {t('keyInput')}
-              {authHelp}
-            </span>
-            <ApiKeyInput
-              t={t}
-              value={keyText}
-              {...keyRemoval === undefined && savedCredential ? {
-                saved: {
-                  masked: detected[1].masked,
-                  ...detected[1].writable
-                    ? { clear: () => { setKeyDraft({ ref: detected[0] }); setFailure(undefined) } } : {},
-                },
-              } : {}}
-              placeholder={keyPlaceholder}
-              aria-label={t('keyInput')}
-              invalid={shownKeyFailure !== undefined && !keyRequirementQuiet}
-              aria-describedby={credentialHint === undefined ? undefined : `${props.provider}-credential-hint`}
-              required={props.credentialRequired === true || protocolNeedsKeyHere}
-              autoFocus={props.autoFocusCredential === true}
-              disabled={disabled || keyRemoval?.removed === true}
-              onChange={changeKey}
-            />
-            {credentialHint !== undefined && <p id={`${props.provider}-credential-hint`} className={styles[keyRemoval !== undefined || missingRefs ? 'notice' : detectedRef === undefined ? 'advancedHint' : 'savedNotice']}>{credentialHint}</p>}
-            {/* A key the protocol requires is a requirement still to meet, and a fault once a save was refused for it. */}
-            {shownKeyFailure !== undefined
-              && <p className={styles[keyRequirementQuiet ? 'advancedHint' : 'error']}>{t(shownKeyFailure)}</p>}
-          </div>}
+        {credentialField()}
         {props.credentialOnly !== true
           && (
             <>
@@ -690,7 +709,8 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
         )}
       {layout === 'unknown'
         ? <p className={styles['advancedHint']}>{`${t('advancedHint')} (${namespace.ns})`}</p>
-        : curatedFields(layout)}
+        // A media provider has no chat models to list: its card is the key alone.
+        : layout === 'media' ? credentialField() : curatedFields(layout)}
       <EditorFooter
         t={t}
         busy={busy}

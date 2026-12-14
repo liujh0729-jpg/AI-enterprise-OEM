@@ -1,4 +1,4 @@
-import { P2PError } from '../bigdata/errors.ts'
+import { P2PError } from './errors.ts'
 
 /**
  * Structural view of the link plugin's IPv6 gate. Features share this value through the

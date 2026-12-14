@@ -1,13 +1,13 @@
 /**
  * 演示文稿（PPT）生成：素材 → 大纲（读不到就生成）→ 用户确认 → 逐页生成 → 导出 PPTX / Markdown。
- * 项目记录存 <DSH_HOME>/awbotdsh-intelligent-work/ppt-projects.json；生成只用宿主模型与已绑定的技能 / 知识库。
+ * 项目记录存 <DSH_HOME>/awbotdsh-ecosystem/ppt-projects.json；生成只用宿主模型与已绑定的技能 / 知识库。
  * 设计参考 ppt-master 的「先规划后逐页」流程，实现为本插件原生的无依赖版本。
  */
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import type { LlmRunner } from '../llm.ts'
 import { pluginRoot } from '../settings.ts'
+import { JsonDatabase } from '../shared/json-database.ts'
 import { PPT_STYLES, pptStyleOf, type PptStyle } from './ppt-styles.ts'
 import { buildPptx, plainText, slidesToMarkdown, type SlideContent, type SlideKind } from './pptx.ts'
 
@@ -50,6 +50,26 @@ interface PptDb {
 
 const MAX_PROJECTS = 200
 const MAX_SOURCE = 400_000
+const MAX_SLIDES = 80
+
+function trimText (value: unknown, max: number): string {
+  return typeof value === 'string' ? value.trim().slice(0, max) : ''
+}
+
+function bulletList (value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.map(item => (typeof item === 'string' ? item.trim().slice(0, 500) : '')).filter(Boolean).slice(0, 20)
+    : []
+}
+
+function columnOf (value: unknown): { heading?: string; bullets?: string[] } | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const row = value as Record<string, unknown>
+  const heading = trimText(row.heading, 200)
+  const bullets = bulletList(row.bullets)
+  if (!heading && !bullets.length) return undefined
+  return { ...(heading ? { heading } : {}), ...(bullets.length ? { bullets } : {}) }
+}
 
 export const DEFAULT_SLIDE_PROMPT = [
   '你是资深演示文稿设计师。请根据本页大纲意图与演示主题，写出这一页的内容：',
@@ -71,6 +91,29 @@ function pptFile(): string {
 
 function emptyDb(): PptDb {
   return { version: 1, nextId: 1, projects: [] }
+}
+
+function normalizeDb(raw: unknown): PptDb {
+  const input = raw && typeof raw === 'object' ? raw as Partial<PptDb> : {}
+  const projects = Array.isArray(input.projects)
+    ? input.projects.map(projectOf).filter((item): item is PptProject => Boolean(item))
+    : []
+  const nextId = Math.max(Number(input.nextId) || 1, projects.reduce((max, item) => Math.max(max, item.id), 0) + 1)
+  return { version: 1, nextId, projects }
+}
+
+/** 上次中断的页面恢复成失败，用户可以重试。 */
+function recoverInterrupted(db: PptDb): boolean {
+  let recovered = false
+  for (const project of db.projects) {
+    for (const item of project.slides) {
+      if (item.status !== 'generating') continue
+      item.status = 'failed'
+      item.error = '上次生成中断，请重试'
+      recovered = true
+    }
+  }
+  return recovered
 }
 
 function slideOf(raw: unknown): PptSlide | null {
@@ -122,54 +165,23 @@ export interface PptDeps {
 }
 
 export class PptService {
-  private data: PptDb | null = null
-  private queue: Promise<unknown> = Promise.resolve()
+  private readonly db: JsonDatabase<PptDb>
 
-  constructor(private readonly deps: PptDeps, private readonly file: string = pptFile()) {}
-
-  async init(): Promise<void> {
-    try {
-      const raw: unknown = JSON.parse(await readFile(this.file, 'utf8'))
-      const input = raw && typeof raw === 'object' ? raw as Partial<PptDb> : {}
-      const projects = Array.isArray(input.projects)
-        ? input.projects.map(projectOf).filter((item): item is PptProject => Boolean(item))
-        : []
-      const nextId = Math.max(Number(input.nextId) || 1, projects.reduce((max, item) => Math.max(max, item.id), 0) + 1)
-      this.data = { version: 1, nextId, projects }
-    } catch {
-      this.data = emptyDb()
-      await this.persist(this.data)
-    }
-  }
-
-  private ensure(): PptDb {
-    if (!this.data) throw new Error('PPT 项目库尚未初始化')
-    return this.data
-  }
-
-  private mutate<T>(work: (db: PptDb) => T): Promise<T> {
-    const task = this.queue.then(async () => {
-      const draft = structuredClone(this.ensure())
-      const result = work(draft)
-      if (draft.projects.length > MAX_PROJECTS) draft.projects.splice(0, draft.projects.length - MAX_PROJECTS)
-      await this.persist(draft)
-      this.data = draft
-      return result
+  constructor(private readonly deps: PptDeps, file: string = pptFile()) {
+    this.db = new JsonDatabase<PptDb>({
+      file,
+      label: 'PPT 项目库',
+      empty: emptyDb,
+      normalize: normalizeDb,
+      cap: (db) => {
+        if (db.projects.length > MAX_PROJECTS) db.projects.splice(0, db.projects.length - MAX_PROJECTS)
+      },
+      afterLoad: recoverInterrupted,
     })
-    this.queue = task.then(() => undefined, () => undefined)
-    return task
   }
 
-  private async persist(db: PptDb): Promise<void> {
-    await mkdir(dirname(this.file), { recursive: true })
-    const temp = `${this.file}.tmp-${process.pid}-${Date.now()}`
-    await writeFile(temp, JSON.stringify(db, null, 2) + '\n', { mode: 0o600 })
-    try {
-      await rename(temp, this.file)
-    } catch {
-      await rm(this.file, { force: true })
-      await rename(temp, this.file)
-    }
+  init(): Promise<void> {
+    return this.db.init()
   }
 
   styles(): PptStyle[] {
@@ -177,7 +189,7 @@ export class PptService {
   }
 
   list(): Array<Omit<PptProject, 'sourceText' | 'slides'> & { slideCount: number; doneCount: number; styleName: string }> {
-    return this.ensure().projects
+    return this.db.get().projects
       .map(({ sourceText: _text, slides, ...rest }) => ({
         ...rest,
         styleName: pptStyleOf(rest.styleId).name,
@@ -188,7 +200,7 @@ export class PptService {
   }
 
   get(id: number): PptProject {
-    const found = this.ensure().projects.find(project => project.id === id)
+    const found = this.db.get().projects.find(project => project.id === id)
     if (!found) throw new Error(`PPT 项目 #${id} 不存在`)
     return structuredClone(found)
   }
@@ -198,7 +210,7 @@ export class PptService {
     if (!sourceText.trim()) throw new Error('请先粘贴素材（文字、Markdown 或大纲）')
     const styleId = pptStyleOf(input.styleId).id
     const pageTarget = Math.min(60, Math.max(0, Math.floor(Number(input.pageTarget) || 0)))
-    return this.mutate((db) => {
+    return this.db.mutate((db) => {
       const now = new Date().toISOString()
       const id = db.nextId++
       const project: PptProject = {
@@ -220,7 +232,7 @@ export class PptService {
   }
 
   update(id: number, patch: { title?: unknown; sourceText?: unknown; styleId?: unknown; pageTarget?: unknown }): Promise<PptProject> {
-    return this.mutate((db) => {
+    return this.db.mutate((db) => {
       const project = db.projects.find(item => item.id === id)
       if (!project) throw new Error(`PPT 项目 #${id} 不存在`)
       if (typeof patch.title === 'string' && patch.title.trim()) project.title = patch.title.trim().slice(0, 200)
@@ -233,7 +245,7 @@ export class PptService {
   }
 
   remove(id: number): Promise<{ id: number; deleted: true }> {
-    return this.mutate((db) => {
+    return this.db.mutate((db) => {
       const index = db.projects.findIndex(item => item.id === id)
       if (index < 0) throw new Error(`PPT 项目 #${id} 不存在`)
       db.projects.splice(index, 1)
@@ -266,7 +278,7 @@ export class PptService {
     const slides = (parsed.slides.length ? parsed.slides : [{ title: project.title, intent: '封面', kind: 'cover' as const }])
       .slice(0, 60)
       .map(slide => slideOf({ ...slide, id: randomUUID(), prompt: DEFAULT_SLIDE_PROMPT, status: 'pending', updatedAt: new Date().toISOString() }) as PptSlide)
-    return this.mutate((db) => {
+    return this.db.mutate((db) => {
       const target = db.projects.find(item => item.id === id)
       if (!target) throw new Error(`PPT 项目 #${id} 不存在`)
       Object.assign(target, {
@@ -283,7 +295,7 @@ export class PptService {
 
   /** 大纲编辑：增删页、改标题 / 意图 / 页型 / 提示词 / 绑定；确认后锁定。 */
   saveOutline(id: number, input: { slides?: unknown; confirm?: unknown }): Promise<PptProject> {
-    return this.mutate((db) => {
+    return this.db.mutate((db) => {
       const project = db.projects.find(item => item.id === id)
       if (!project) throw new Error(`PPT 项目 #${id} 不存在`)
       if (Array.isArray(input.slides)) {
@@ -327,9 +339,11 @@ export class PptService {
       .filter(item => item.body)
     const knowledge = slide.knowledge.length ? this.deps.knowledge(slide.knowledge.join(' '), `${slide.title} ${project.title}`, 6) : ''
     const roster = project.slides.map((item, index) => `${index + 1}. [${item.kind}] ${item.title}`).join('\n')
-    await this.mutate((db) => {
+    await this.db.mutate((db) => {
       const row = db.projects.find(item => item.id === id)?.slides.find(item => item.id === slideId)
-      if (row) { row.status = 'generating'; row.error = '' }
+      if (!row) throw new Error('页面不存在')
+      if (row.status === 'generating') throw new Error('页面正在生成，请等待完成')
+      row.status = 'generating'; row.error = ''
     })
     try {
       const reply = await this.deps.llm.complete({
@@ -361,7 +375,7 @@ export class PptService {
       const model = (() => {
         try { const picked = this.deps.llm.selection(); return `${picked.provider}/${picked.model}` } catch { return '' }
       })()
-      return await this.mutate((db) => {
+      return await this.db.mutate((db) => {
         const row = db.projects.find(item => item.id === id)
         const target = row?.slides.find(item => item.id === slideId)
         if (!row || !target) throw new Error('页面已不存在')
@@ -374,7 +388,7 @@ export class PptService {
         return structuredClone(row)
       })
     } catch (error) {
-      await this.mutate((db) => {
+      await this.db.mutate((db) => {
         const target = db.projects.find(item => item.id === id)?.slides.find(item => item.id === slideId)
         if (target) {
           target.status = 'failed'
@@ -399,6 +413,105 @@ export class PptService {
       }
     }
     return { project: this.get(id), failures }
+  }
+
+  /** 手工修改一页内容：标题、副标题、要点、左右两栏；生成中的页面拒绝修改。 */
+  updateSlideContent (id: number, slideId: string, input: unknown): Promise<PptProject> {
+    const patch = input && typeof input === 'object' && !Array.isArray(input) ? input as Record<string, unknown> : {}
+    return this.db.mutate((db) => {
+      const project = db.projects.find(item => item.id === id)
+      if (!project) throw new Error(`PPT 项目 #${id} 不存在`)
+      const slide = project.slides.find(item => item.id === slideId)
+      if (!slide) throw new Error('页面不存在')
+      if (slide.status === 'generating') throw new Error('这一页正在生成，请等待完成后再修改')
+      const previous = slide.content ?? { kind: slide.kind, title: slide.title }
+      const title = patch.title !== undefined ? trimText(patch.title, 200) : previous.title || slide.title
+      if (!title) throw new Error('页面标题不能为空')
+      const subtitle = patch.subtitle !== undefined ? trimText(patch.subtitle, 300) : previous.subtitle ?? ''
+      const bullets = patch.bullets !== undefined ? bulletList(patch.bullets) : previous.bullets ?? []
+      const left = patch.left !== undefined ? columnOf(patch.left) : previous.left
+      const right = patch.right !== undefined ? columnOf(patch.right) : previous.right
+      slide.content = {
+        kind: slide.kind,
+        title,
+        ...(subtitle ? { subtitle } : {}),
+        ...(bullets.length ? { bullets } : {}),
+        ...(left ? { left } : {}),
+        ...(right ? { right } : {}),
+      }
+      slide.title = title
+      slide.status = 'done'
+      slide.error = ''
+      slide.updatedAt = new Date().toISOString()
+      project.updatedAt = slide.updatedAt
+      return structuredClone(project)
+    })
+  }
+
+  /** 新增一页：插到 afterId 之后，缺省追加到末尾。 */
+  addSlide (id: number, afterId?: unknown): Promise<PptProject> {
+    return this.db.mutate((db) => {
+      const project = db.projects.find(item => item.id === id)
+      if (!project) throw new Error(`PPT 项目 #${id} 不存在`)
+      if (project.slides.length >= MAX_SLIDES) throw new Error(`单个演示文稿最多 ${MAX_SLIDES} 页`)
+      let index = project.slides.length
+      if (typeof afterId === 'string' && afterId) {
+        const found = project.slides.findIndex(item => item.id === afterId)
+        if (found < 0) throw new Error('参照页面不存在')
+        index = found + 1
+      }
+      const now = new Date().toISOString()
+      project.slides.splice(index, 0, {
+        id: randomUUID(),
+        kind: 'content',
+        title: `新页面 ${index + 1}`,
+        intent: '',
+        prompt: DEFAULT_SLIDE_PROMPT,
+        skills: [],
+        knowledge: [],
+        content: null,
+        status: 'pending',
+        error: '',
+        updatedAt: now,
+      })
+      project.updatedAt = now
+      return structuredClone(project)
+    })
+  }
+
+  /** 删除一页；生成中的页面拒绝删除，删空后大纲回到未确认状态。 */
+  removeSlide (id: number, slideId: string): Promise<PptProject> {
+    return this.db.mutate((db) => {
+      const project = db.projects.find(item => item.id === id)
+      if (!project) throw new Error(`PPT 项目 #${id} 不存在`)
+      const index = project.slides.findIndex(item => item.id === slideId)
+      if (index < 0) throw new Error('页面不存在')
+      if (project.slides[index]?.status === 'generating') throw new Error('这一页正在生成，请等待完成后再删除')
+      project.slides.splice(index, 1)
+      if (!project.slides.length) project.outlineConfirmed = false
+      project.updatedAt = new Date().toISOString()
+      return structuredClone(project)
+    })
+  }
+
+  /** 调整页面顺序：direction 取 up / down（也接受 -1 / 1）；到边界保持不变。 */
+  moveSlide (id: number, slideId: string, direction: unknown): Promise<PptProject> {
+    const delta = direction === 'up' || direction === -1 || direction === '-1'
+      ? -1
+      : direction === 'down' || direction === 1 || direction === '1' ? 1 : 0
+    if (!delta) throw new Error('移动方向无效：仅支持 up / down')
+    return this.db.mutate((db) => {
+      const project = db.projects.find(item => item.id === id)
+      if (!project) throw new Error(`PPT 项目 #${id} 不存在`)
+      const index = project.slides.findIndex(item => item.id === slideId)
+      if (index < 0) throw new Error('页面不存在')
+      const target = index + delta
+      if (target < 0 || target >= project.slides.length) return structuredClone(project)
+      const [moved] = project.slides.splice(index, 1)
+      if (moved) project.slides.splice(target, 0, moved)
+      project.updatedAt = new Date().toISOString()
+      return structuredClone(project)
+    })
   }
 
   /** 导出：PPTX（原生可编辑文本框），或 Markdown 大纲全文。 */

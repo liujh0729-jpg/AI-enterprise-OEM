@@ -1,4 +1,4 @@
-import { binaryMetrics, populationStabilityIndex, scoreOf, type BinaryMetrics } from '../asset/math.ts'
+import { binaryMetrics, populationStabilityIndex, scoreOf, type BinaryMetrics } from '../asset/public.ts'
 
 /**
  * 可解释的 WOE 评分卡与确定性 IRLS 逻辑回归（与线上 backend/src/insight/scorecard-engine.ts 同源）。

@@ -1,8 +1,9 @@
 /** Compact command buttons of the native Office view. */
 import { useCallback, type MouseEvent, type ReactNode } from 'react'
 import {
-  Button, IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular, IconCloseOutlineRegular, IconPauseOutlineRegular,
-  IconPlayOutlineRegular, IconRefreshOutlineRegular, Tooltip,
+  Button, IconCheckOutlineRegular, IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular, IconCloseOutlineRegular,
+  IconEditOutlineRegular, IconPauseOutlineRegular, IconPlayOutlineRegular, IconRefreshOutlineRegular,
+  IconSaveOutlineRegular, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { OfficeKey } from './locales.ts'
 import css from './Editor.module.css'
@@ -11,6 +12,7 @@ const icons = {
   play: IconPlayOutlineRegular, stop: IconCloseOutlineRegular, previous: IconChevronLeftOutlineRegular,
   next: IconChevronRightOutlineRegular, pause: IconPauseOutlineRegular, resume: IconPlayOutlineRegular,
   retry: IconRefreshOutlineRegular, reconnect: IconRefreshOutlineRegular,
+  edit: IconEditOutlineRegular, save: IconSaveOutlineRegular, done: IconCheckOutlineRegular,
 } satisfies Partial<Record<OfficeKey, typeof IconPlayOutlineRegular>>
 /** Commands available in the Office view's controls. */
 export type OfficeAction = keyof typeof icons

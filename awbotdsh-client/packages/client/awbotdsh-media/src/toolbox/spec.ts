@@ -144,6 +144,102 @@ function buildToolNav(tools: readonly ToolDef[]): ToolNavEntry[] {
 /** Left-menu roster derived from {@link TOOLS}; never maintain a second ordering list. */
 export const TOOL_NAV: readonly ToolNavEntry[] = buildToolNav(TOOLS)
 
+/** 原生工具名：`aipdd_drama_<kind>`；旧名保留，不作为新名字扩展。 */
+export function agentToolName(kind: ToolKind): string {
+  return `aipdd_drama_${kind.split('-').join('_')}`
+}
+
+/** 契约分组名（ARCHITECTURE.md §5.2、docs/CONTRACT.md §2）。 */
+export type CreationToolGroup = 'creation_models' | 'creation_tools'
+
+/** 模型目录分组别名；`drama_models` 作为兼容名继续提供。 */
+export const MODEL_TOOL_ALIAS = 'creation_models'
+
+/** 工具箱分组别名；`aipdd_drama_*` 逐工具名作为兼容名继续提供。 */
+export const TOOL_GROUP_ALIAS = 'creation_tools'
+
+/** 架构 §5.2 的工具上下文；工具 schema 封闭，只能作为旁路元数据存在。 */
+export type CreationToolContext =
+  | 'creation_project'
+  | 'creation_story'
+  | 'creation_canvas'
+  | 'creation_generate'
+  | 'creation_job'
+  | 'creation_library'
+  | 'creation_models'
+  | 'creation_tools'
+
+/** 按上下文暴露的别名工具名；路由与执行仍在 tools.ts，旧 `drama_*` 名不变。 */
+export const CONTEXT_TOOL_ALIASES = [
+  'creation_project',
+  'creation_story',
+  'creation_canvas',
+  'creation_generate',
+  'creation_job',
+  'creation_library',
+] as const
+
+/** One context alias tool name. */
+export type ContextToolAlias = (typeof CONTEXT_TOOL_ALIASES)[number]
+
+/** 旧 `drama_*` 名 → 上下文；兼容层只做映射，不改名。 */
+const LEGACY_TOOL_CONTEXTS: Readonly<Record<string, CreationToolContext>> = {
+  drama_check: 'creation_project',
+  drama_projects: 'creation_project',
+  drama_project: 'creation_project',
+  drama_ingest: 'creation_story',
+  drama_episodes: 'creation_story',
+  drama_story: 'creation_story',
+  drama_script: 'creation_story',
+  drama_plan: 'creation_story',
+  drama_prompts: 'creation_story',
+  drama_media: 'creation_generate',
+  drama_run: 'creation_generate',
+  drama_assets: 'creation_library',
+  drama_models: 'creation_models',
+  drama_tos: 'creation_library',
+  drama_research: 'creation_story',
+  drama_status: 'creation_job',
+  drama_cancel: 'creation_job',
+}
+
+/**
+ * 每个已注册工具所属的上下文。
+ *
+ * 宿主 `ToolDefinition` schema 封闭，不能携带额外字段，所以上下文只放在这张旁路表里；
+ * `creation_tools` 的 list 会把它原样列出，别名工具与旧名都在表内。
+ */
+export const TOOL_CONTEXTS: Readonly<Record<string, CreationToolContext>> = {
+  ...LEGACY_TOOL_CONTEXTS,
+  ...Object.fromEntries(TOOLS.map(tool => [agentToolName(tool.kind), 'creation_tools' as const])),
+  [MODEL_TOOL_ALIAS]: 'creation_models',
+  [TOOL_GROUP_ALIAS]: 'creation_tools',
+  ...Object.fromEntries(CONTEXT_TOOL_ALIASES.map(name => [name, name])),
+}
+
+/**
+ * 一个工具在契约分组里的位置。
+ *
+ * 宿主 `ToolDefinition` 只接受 name/description/parameters（schema 封闭，额外键会被
+ * 拒绝），所以分组元数据放在这张旁路表里：schema 不变，别名工具可以据此列出分组。
+ */
+export interface ToolContextMeta {
+  readonly group: CreationToolGroup
+  /** 实际注册的工具名。 */
+  readonly name: string
+  /** 稳定的分组说明，供别名工具与提示词引用。 */
+  readonly context: string
+}
+
+/** 每个原生工具所属的契约分组；与 `aipdd_drama_*` 一一对应。 */
+export const TOOL_CONTEXT: Readonly<Record<ToolKind, ToolContextMeta>> = Object.fromEntries(
+  TOOLS.map(tool => [tool.kind, {
+    group: 'creation_tools' as const,
+    name: agentToolName(tool.kind),
+    context: 'creation_tools：本机工具箱（媒体走 AIPDD/算力网关，文本走 DSH 模型网关）',
+  }]),
+) as Record<ToolKind, ToolContextMeta>
+
 /** Look up one tool definition; throws for unknown kinds. */
 export function toolByKind(kind: ToolKind): ToolDef {
   const tool = TOOLS.find(entry => entry.kind === kind)

@@ -19,7 +19,7 @@ const mocked = vi.hoisted(() => ({
 
 vi.mock('@aipdd/aipdd-ds-harness-remote', () => mocked)
 
-const { mountRemote } = await import('../src/remote/mount.ts')
+const { mountRemote } = await import('../src/integrations/remote.ts')
 
 type Mounted = { name?: string; inject?: readonly string[]; Config?: unknown; apply?: unknown }
 

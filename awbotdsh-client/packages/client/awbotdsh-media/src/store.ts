@@ -1,7 +1,11 @@
+import { randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import { TOOLS_WORKSPACE_ID } from './toolbox/spec.js'
 import {
+  CANVAS_SCHEMA_VERSION,
+  CONFIGS_SCHEMA_VERSION,
+  PROJECT_SCHEMA_VERSION,
   defaultEpisodeStages,
   defaultProjectStages,
   type Beat,
@@ -12,6 +16,13 @@ import {
 } from './types.js'
 
 const SOURCE_FILE = 'source.txt'
+
+/** JSON 文档的一层：非空、非数组的对象。 */
+type JsonObject = Record<string, unknown>
+
+function isJsonObject(value: unknown): value is JsonObject {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
 
 /** 入参是 JSON 字段，可能是任意值；只把字符串与数字当作文本，其余一律视为空，避免 `[object Object]`。 */
 function asText(value: unknown): string {
@@ -26,10 +37,140 @@ function objectEntries(value: unknown): Array<[string, unknown]> {
   return Object.entries(value as Record<string, unknown>)
 }
 
-/** project.json 来自磁盘：版本与分集数组必须可读，否则按损坏处理。 */
-function assertCompatibleProject(value: unknown): asserts value is ProjectState {
-  const stored = value as Partial<Record<keyof ProjectState, unknown>>
-  if (stored.version !== 2 || !Array.isArray(stored.episodes)) throw new Error('project.json 结构不兼容')
+/* ── schemaVersion 读取与迁移 ─────────────────────────────── */
+
+/**
+ * 校验文档声明的 `schemaVersion`。
+ *
+ * 未来版本直接拒绝：用旧插件读新文档，随后一次保存就会把新字段洗掉。
+ * @param label - 出现在错误里的人类可读文件描述（已含项目 id）。
+ * @returns 文档版本号（1..current）。
+ */
+function declaredSchemaVersion(doc: JsonObject, label: string, current: number): number {
+  const raw = doc.schemaVersion
+  if (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw < 1) {
+    throw new Error(
+      `${label} 的 schemaVersion 非法（${String(raw)}），当前最高支持 ${String(current)}；`
+      + '请修复该字段，或删除文件后从备份恢复',
+    )
+  }
+  if (raw > current) {
+    throw new Error(
+      `${label} 的 schemaVersion 为 ${String(raw)}，高于当前插件支持的 ${String(current)}；`
+      + '请升级创作插件后再打开，避免旧版本覆盖新数据',
+    )
+  }
+  return raw
+}
+
+/**
+ * 旧项目没有 `schemaVersion`：`version: 1|2` 的文档、以及没有 `version` 但已有 `episodes`
+ * 的更早期文档，都按 schemaVersion 0（还没有版本字段的时代）处理。
+ */
+function legacyProjectVersion(doc: JsonObject, label: string): number {
+  if (doc.version === 1 || doc.version === 2) return 0
+  if (doc.version === undefined && Array.isArray(doc.episodes)) return 0
+  throw new Error(
+    `${label} 缺少可识别的 schemaVersion 或 version，无法判断数据格式；`
+    + '请确认这是创作插件的项目文件，或从备份恢复',
+  )
+}
+
+/** 文档版本：新文档看 `schemaVersion`，旧项目回退到 `version`。 */
+function projectVersionOf(doc: JsonObject, label: string): number {
+  return doc.schemaVersion === undefined
+    ? legacyProjectVersion(doc, label)
+    : declaredSchemaVersion(doc, label, PROJECT_SCHEMA_VERSION)
+}
+
+/** 文档里的乐观版本号；缺失或非法时返回 undefined（旧文档没有这个字段）。 */
+function readRevision(doc: unknown): number | undefined {
+  const raw = isJsonObject(doc) ? doc.revision : undefined
+  return typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0 ? raw : undefined
+}
+
+/**
+ * 为每个 Beat 补齐稳定身份：缺 `beatId` 或项目内重复时生成新值，`index` 不是正整数时按位置补 1..n。
+ * 重排 / 删除不会调用这里，所以已有 beatId 保持不变。
+ * @returns 是否改动了任何 Beat（决定加载后是否要回写磁盘）。
+ */
+function ensureBeatIds(project: ProjectState): boolean {
+  const seen = new Set<string>()
+  let changed = false
+  for (const episode of project.episodes) {
+    for (let position = 0; position < episode.beats.length; position += 1) {
+      const beat = episode.beats[position] as Beat
+      const stored = typeof beat.beatId === 'string' ? beat.beatId.trim() : ''
+      if (!stored || seen.has(stored)) {
+        beat.beatId = randomUUID()
+        changed = true
+      }
+      seen.add(beat.beatId as string)
+      if (!Number.isInteger(beat.index) || beat.index < 1) {
+        beat.index = position + 1
+        changed = true
+      }
+    }
+  }
+  return changed
+}
+
+/**
+ * project.json 增量迁移（就地改写，保留未知键）。
+ *
+ * 0 → 1：补齐 Beat 稳定身份与 `revision`；同时把缺省数组/阶段补成当前结构。
+ * @param label - 错误信息里的文件描述。
+ */
+function migrateProjectDocument(doc: JsonObject, label: string): { project: ProjectState; migrated: boolean } {
+  const from = projectVersionOf(doc, label)
+  if (!Array.isArray(doc.episodes)) throw new Error(`${label} 缺少 episodes 数组，无法读取分集与 Beat`)
+  const project = doc as unknown as ProjectState
+  project.version = 2
+  project.stages = { ...defaultProjectStages(), ...(isJsonObject(project.stages) ? project.stages : {}) }
+  project.chapters = Array.isArray(project.chapters) ? project.chapters : []
+  project.characters = Array.isArray(project.characters) ? project.characters : []
+  project.scenes = Array.isArray(project.scenes) ? project.scenes : []
+  project.props = Array.isArray(project.props) ? project.props : []
+  project.whiteModels = Array.isArray(project.whiteModels)
+    ? project.whiteModels.filter(entry => entry !== null && typeof entry === 'object'
+      && typeof (entry as { id?: unknown }).id === 'string'
+      && typeof (entry as { file?: unknown }).file === 'string')
+    : []
+  project.prompts = isJsonObject(project.prompts) ? project.prompts : {}
+  project.episodes = project.episodes.map((episode, position) => {
+    if (!isJsonObject(episode)) throw new Error(`${label} 的 episodes[${String(position)}] 不是对象，无法读取`)
+    const row = episode as unknown as EpisodeState
+    row.stages = { ...defaultEpisodeStages(), ...(isJsonObject(row.stages) ? row.stages : {}) }
+    row.beats = Array.isArray(row.beats) ? row.beats.filter(isJsonObject) as unknown as Beat[] : []
+    return row
+  })
+  const addedIds = ensureBeatIds(project)
+  project.schemaVersion = PROJECT_SCHEMA_VERSION
+  const revision = readRevision(doc)
+  if (revision === undefined) delete project.revision
+  else project.revision = revision
+  return { project, migrated: from < PROJECT_SCHEMA_VERSION || addedIds }
+}
+
+/* ── 同进程单写者 ─────────────────────────────────────────── */
+
+/** 按项目目录串行化的写入队列：同一进程内的读改写不会交叉落盘。 */
+const writeQueues = new Map<string, Promise<void>>()
+
+/**
+ * 把一次写入排到该项目目录的队尾；前一次失败不影响后一次。
+ * @param key - 队列键（项目目录）。
+ * @param work - 实际写入动作。
+ */
+function serializeWrite<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const previous = writeQueues.get(key) ?? Promise.resolve()
+  const run = previous.then(work, work)
+  const tail = run.then(() => undefined, () => undefined)
+  writeQueues.set(key, tail)
+  void tail.then(() => {
+    if (writeQueues.get(key) === tail) writeQueues.delete(key)
+  })
+  return run
 }
 
 export function sanitizeProjectId(raw: unknown): string {
@@ -97,6 +238,7 @@ export async function createProject(
   const now = new Date().toISOString()
   const project: ProjectState = {
     version: 2,
+    schemaVersion: PROJECT_SCHEMA_VERSION,
     id,
     title,
     createdAt: now,
@@ -124,31 +266,54 @@ export async function createProject(
   return project
 }
 
+/**
+ * 读取项目并做增量迁移：旧版本按 0 → 1 升级，缺 Beat 身份的补齐后立即回写。
+ *
+ * 迁移写回失败不影响读取（下一次保存会再次补齐），但仍把当前文档返回给调用方。
+ */
 export async function loadProject(workspaceDir: string, rawId: string): Promise<ProjectState> {
   const id = sanitizeProjectId(rawId)
   const file = join(projectDir(workspaceDir, id), 'project.json')
+  const label = `项目 ${id} 的 project.json`
+  let parsed: unknown
   try {
-    const project = await readJson<unknown>(file)
-    assertCompatibleProject(project)
-    project.stages = { ...defaultProjectStages(), ...project.stages }
-    project.chapters = Array.isArray(project.chapters) ? project.chapters : []
-    project.characters = Array.isArray(project.characters) ? project.characters : []
-    project.scenes = Array.isArray(project.scenes) ? project.scenes : []
-    project.props = Array.isArray(project.props) ? project.props : []
-    project.prompts = project.prompts && typeof project.prompts === 'object' && !Array.isArray(project.prompts)
-      ? project.prompts
-      : {}
-    for (const episode of project.episodes) episode.stages = { ...defaultEpisodeStages(), ...episode.stages }
-    return project
+    parsed = JSON.parse(await readFile(file, 'utf8'))
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
-    throw new Error(`项目 ${id} 不存在或已损坏：${detail}`)
+    throw new Error(await exists(file)
+      ? `${label} 无法读取：${detail}`
+      : `项目 ${id} 不存在：${detail}`)
   }
+  if (!isJsonObject(parsed)) throw new Error(`${label} 顶层必须是 JSON 对象`)
+  const { project, migrated } = migrateProjectDocument(parsed, label)
+  if (migrated) await saveProject(workspaceDir, project).catch(() => undefined)
+  return project
 }
 
+/**
+ * 原子写入项目并递增 `revision`。
+ *
+ * 同一进程内按项目目录串行；`revision` 落后于磁盘时拒绝写入并提示重新加载，避免
+ * load→改→save 覆盖并发修改（例如面板编辑与长任务同时写同一项目）。
+ */
 export async function saveProject(workspaceDir: string, project: ProjectState): Promise<void> {
-  project.updatedAt = new Date().toISOString()
-  await writeJson(join(projectDir(workspaceDir, project.id), 'project.json'), project)
+  const dir = projectDir(workspaceDir, project.id)
+  await serializeWrite(dir, async () => {
+    const file = join(dir, 'project.json')
+    const onDisk = readRevision(await readJson<unknown>(file).catch(() => undefined))
+    if (project.revision !== undefined && onDisk !== undefined && project.revision !== onDisk) {
+      throw new Error(
+        `项目 ${project.id} 已被其他操作更新（磁盘 revision ${String(onDisk)}，本次基于 ${String(project.revision)}）；`
+        + '请重新加载项目后再保存，避免覆盖他人修改',
+      )
+    }
+    ensureBeatIds(project)
+    project.version = 2
+    project.schemaVersion = PROJECT_SCHEMA_VERSION
+    project.revision = (onDisk ?? project.revision ?? 0) + 1
+    project.updatedAt = new Date().toISOString()
+    await writeJson(file, project)
+  })
 }
 
 export async function listProjects(workspaceDir: string): Promise<ProjectState[]> {
@@ -249,21 +414,41 @@ function canvasFile(workspaceDir: string, id: string): string {
   return join(projectDir(workspaceDir, id), 'canvas.json')
 }
 
+/**
+ * 读取画布坐标。
+ *
+ * 旧文件是「节点 id → {x,y}」的裸表（schemaVersion 0）；带 `schemaVersion` 的文档把坐标放在
+ * `positions` 下。文件缺失视为空画布；损坏或版本非法给出可操作错误——静默回空会在下次保存时
+ * 把整张画布冲掉。
+ */
 export async function loadCanvas(workspaceDir: string, id: string): Promise<CanvasLayout> {
+  const projectId = sanitizeProjectId(id)
+  const file = canvasFile(workspaceDir, projectId)
+  const label = `项目 ${projectId} 的 canvas.json`
+  let parsed: unknown
   try {
-    const raw: unknown = JSON.parse(await readFile(canvasFile(workspaceDir, id), 'utf8'))
-    const result: CanvasLayout = {}
-    for (const [key, value] of objectEntries(raw)) {
-      const point = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
-      const x = Number(point.x)
-      const y = Number(point.y)
-      if (!key || !Number.isFinite(x) || !Number.isFinite(y)) continue
-      result[key.slice(0, 80)] = { x: Math.max(-20000, Math.min(20000, x)), y: Math.max(-20000, Math.min(20000, y)) }
-    }
-    return result
-  } catch {
-    return {}
+    parsed = JSON.parse(await readFile(file, 'utf8'))
+  } catch (error) {
+    if (!(await exists(file))) return {}
+    const detail = error instanceof Error ? error.message : String(error)
+    throw new Error(`${label} 无法读取：${detail}；请修复或删除该文件后重新保存画布`)
   }
+  if (!isJsonObject(parsed)) throw new Error(`${label} 顶层必须是 JSON 对象`)
+  let source: unknown = parsed
+  if (parsed.schemaVersion !== undefined) {
+    declaredSchemaVersion(parsed, label, CANVAS_SCHEMA_VERSION)
+    source = parsed.positions
+    if (!isJsonObject(source)) throw new Error(`${label} 的 positions 必须是对象`)
+  }
+  const result: CanvasLayout = {}
+  for (const [key, value] of objectEntries(source)) {
+    const point = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
+    const x = Number(point.x)
+    const y = Number(point.y)
+    if (!key || !Number.isFinite(x) || !Number.isFinite(y)) continue
+    result[key.slice(0, 80)] = { x: Math.max(-20000, Math.min(20000, x)), y: Math.max(-20000, Math.min(20000, y)) }
+  }
+  return result
 }
 
 /** 节点参数配置：与坐标分开存，canvas.json 的结构只认 {x,y}，混写会让旧数据读成非法值。 */
@@ -274,11 +459,23 @@ const CONFIG_KINDS = 8
 const CONFIG_KEYS = 60
 const CONFIG_TEXT = 4000
 
+/** 节点配置的当前文件名（架构 §5.4）。写入只写这个名字。 */
+export const NODE_CONFIGS_FILE = 'node-configs.json'
+/** 旧文件名：只作为迁移来源读取，迁移成功后改名为 {@link LEGACY_NODE_CONFIGS_BACKUP}。 */
+export const LEGACY_NODE_CONFIGS_FILE = 'configs.json'
+/** 旧文件迁移后的只读备份名：内容原样保留，插件不再读也不再写。 */
+export const LEGACY_NODE_CONFIGS_BACKUP = 'configs.json.bak'
+
 function configsFile(workspaceDir: string, id: string): string {
-  return join(projectDir(workspaceDir, id), 'configs.json')
+  return join(projectDir(workspaceDir, id), NODE_CONFIGS_FILE)
 }
 
-/** 只收标量与有限长度：配置层写什么不由前端说了算，越界值直接丢。 */
+/**
+ * 只收标量与有限长度：配置层写什么不由前端说了算，越界值直接丢。
+ *
+ * 未知节点 id / kind / 字段名一律保留（不做白名单），只要值是标量；对象与数组值丢弃，
+ * 因为它们无法无损 JSON 往返到节点参数。
+ */
 export function sanitizeConfigs(value: unknown): NodeConfigs {
   const result: NodeConfigs = {}
   if (!value || typeof value !== 'object') return result
@@ -303,23 +500,106 @@ export function sanitizeConfigs(value: unknown): NodeConfigs {
   return result
 }
 
-export async function loadConfigs(workspaceDir: string, id: string): Promise<NodeConfigs> {
-  const raw = await readFile(configsFile(workspaceDir, sanitizeProjectId(id)), 'utf8').catch(() => '')
-  if (!raw) return {}
+/** 读取失败的统一可操作文案：校验前提是该文件确实存在，避免把「刚被删」误报成损坏。 */
+function configsReadError(label: string, error: unknown): Error {
+  const detail = error instanceof Error ? error.message : String(error)
+  return new Error(`${label} 无法读取：${detail}；请修复或删除该文件后重新保存节点配置`)
+}
+
+/**
+ * 读取一个节点配置文档（新名或旧名）。
+ *
+ * 旧文档是裸的三层表（schemaVersion 0）；带 `schemaVersion` 的文档把配置放在 `nodes` 下。
+ * 文件不存在返回 undefined，由调用方决定是否回退旧文件名；损坏或版本非法必须报错，
+ * 静默回空会让下一次保存把用户整份节点配置覆盖掉。
+ */
+async function readConfigsFile(file: string, label: string): Promise<NodeConfigs | undefined> {
+  let text: string
   try {
-    return sanitizeConfigs(JSON.parse(raw))
-  } catch {
-    return {}
+    text = await readFile(file, 'utf8')
+  } catch (error) {
+    if (!(await exists(file))) return undefined
+    throw configsReadError(label, error)
   }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch (error) {
+    throw configsReadError(label, error)
+  }
+  if (!isJsonObject(parsed)) throw new Error(`${label} 顶层必须是 JSON 对象；请修复或删除该文件后重新保存节点配置`)
+  if (parsed.schemaVersion === undefined) return sanitizeConfigs(parsed)
+  declaredSchemaVersion(parsed, label, CONFIGS_SCHEMA_VERSION)
+  if (!isJsonObject(parsed.nodes)) {
+    throw new Error(`${label} 缺少 nodes 对象；请修复或删除该文件后重新保存节点配置`)
+  }
+  return sanitizeConfigs(parsed.nodes)
+}
+
+/**
+ * 旧 `configs.json` 转只读备份：改名而不是删除，数据不丢；已有备份时先清掉再改名。
+ *
+ * 只在本进程的写入队列里调用（迁移与普通保存同一把锁），避免并发加载同时改名。
+ * 旧文件不在时无事发生；改名失败由调用方吞掉，旧文件原地保留同样是安全状态。
+ */
+async function retireLegacyConfigs(dir: string): Promise<void> {
+  const legacy = join(dir, LEGACY_NODE_CONFIGS_FILE)
+  if (!(await exists(legacy))) return
+  const backup = join(dir, LEGACY_NODE_CONFIGS_BACKUP)
+  await rm(backup, { force: true })
+  await rename(legacy, backup)
+}
+
+/**
+ * 旧文件迁移：把读到的配置写成新文件，再把旧文件转成备份。
+ *
+ * 写入失败不阻断本次读取（内容已在内存里，下一次保存仍写新文件）；并发加载时只有排在队首的
+ * 一次真正落盘，后来者看到新文件即跳过写入，只做备份收尾。
+ */
+async function migrateLegacyConfigs(dir: string, configs: NodeConfigs): Promise<void> {
+  await serializeWrite(dir, async () => {
+    const target = join(dir, NODE_CONFIGS_FILE)
+    if (!(await exists(target))) await writeJson(target, { schemaVersion: CONFIGS_SCHEMA_VERSION, nodes: configs })
+    await retireLegacyConfigs(dir)
+  })
+}
+
+/**
+ * 读取节点配置。
+ *
+ * 优先读 `node-configs.json`；只在它缺失时才读旧 `configs.json`，读成功后迁移写入新名并
+ * 把旧文件改名为只读备份。新文件损坏直接报错、不回退旧文件，避免用旧数据覆盖较新的配置。
+ * 两个文件都不存在视为空配置。
+ */
+export async function loadConfigs(workspaceDir: string, id: string): Promise<NodeConfigs> {
+  const projectId = sanitizeProjectId(id)
+  const dir = projectDir(workspaceDir, projectId)
+  const current = await readConfigsFile(join(dir, NODE_CONFIGS_FILE), `项目 ${projectId} 的 ${NODE_CONFIGS_FILE}`)
+  if (current) {
+    await serializeWrite(dir, () => retireLegacyConfigs(dir)).catch(() => undefined)
+    return current
+  }
+  const legacy = await readConfigsFile(
+    join(dir, LEGACY_NODE_CONFIGS_FILE),
+    `项目 ${projectId} 的 ${LEGACY_NODE_CONFIGS_FILE}（旧文件名）`,
+  )
+  if (!legacy) return {}
+  await migrateLegacyConfigs(dir, legacy).catch(() => undefined)
+  return legacy
 }
 
 export async function saveConfigs(workspaceDir: string, id: string, value: unknown): Promise<NodeConfigs> {
+  const projectId = sanitizeProjectId(id)
   const result = sanitizeConfigs(value)
-  await writeJson(configsFile(workspaceDir, sanitizeProjectId(id)), result)
+  await serializeWrite(projectDir(workspaceDir, projectId), () => writeJson(configsFile(workspaceDir, projectId), {
+    schemaVersion: CONFIGS_SCHEMA_VERSION,
+    nodes: result,
+  }))
   return result
 }
 
 export async function saveCanvas(workspaceDir: string, id: string, layout: unknown): Promise<CanvasLayout> {
+  const projectId = sanitizeProjectId(id)
   const result: CanvasLayout = {}
   for (const [key, value] of Object.entries(layout && typeof layout === 'object' ? layout as Record<string, unknown> : {})) {
     const point = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
@@ -328,7 +608,10 @@ export async function saveCanvas(workspaceDir: string, id: string, layout: unkno
     if (!key || !Number.isFinite(x) || !Number.isFinite(y)) continue
     result[key.slice(0, 80)] = { x: Math.round(x), y: Math.round(y) }
   }
-  await writeJson(canvasFile(workspaceDir, sanitizeProjectId(id)), result)
+  await serializeWrite(projectDir(workspaceDir, projectId), () => writeJson(canvasFile(workspaceDir, projectId), {
+    schemaVersion: CANVAS_SCHEMA_VERSION,
+    positions: result,
+  }))
   return result
 }
 

@@ -7,9 +7,9 @@
  * trusted，杜绝运行中自我扩权（§14.4 最后一条：权限变更必须伴随新版本与新清单哈希）。
  * @module @aipdd/dsh-awbotdsh-intelligent-ecosystem/apps/registry
  */
-import { safeRelativePath } from '../appcenter/install.ts'
-import { COMMUNITY_MAX_RUNTIME, normalizeSha256, runtimeLevelOf, runtimeRank, type RuntimeLevel } from '../appcenter/manifest.ts'
-import { canonicalJson } from '../p2p/crypto.ts'
+import { safeRelativePath } from '../appcenter/public.ts'
+import { COMMUNITY_MAX_RUNTIME, normalizeSha256, runtimeLevelOf, runtimeRank, type RuntimeLevel } from '../appcenter/public.ts'
+import { canonicalJson } from '../p2p/public.ts'
 
 /** 运行时级别，与 `appcenter/manifest.ts` 共用同一把梯子（G0 WASM / G1 iframe / G2 原生 / G3 内置）。 */
 export type AppRuntime = RuntimeLevel

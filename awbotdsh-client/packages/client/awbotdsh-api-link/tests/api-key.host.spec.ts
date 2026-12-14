@@ -14,7 +14,7 @@ import {
   saveKey,
   testKey,
   validateKeyFormat,
-} from '../src/platform/api-key.ts'
+} from '../src/keys/aipdd-key.ts'
 
 const KEY = `sk-${'b'.repeat(48)}`
 

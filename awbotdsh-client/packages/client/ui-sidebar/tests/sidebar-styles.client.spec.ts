@@ -128,6 +128,16 @@ describe('SidebarRoot.module.css', () => {
     expect(declarations('.root.collapsed')?.get('padding')).toBe('18px 10px 6px')
   })
 
+  it('keeps the fullscreen top strip out of the traffic-light corner', () => {
+    // Native fullscreen only auto-hides the lights; the collapse toggle keeps the strip's
+    // trailing end rather than trading places with controls that hover back into that corner.
+    expect(declarations('.topStrip')?.get('justify-content')).toBe('flex-end')
+    const positiveFullscreen = [...css.matchAll(/([^{}]+)\{/g)]
+      .map(([, selectors = '']) => selectors.replace(/:not\([^)]*\)/gu, ''))
+      .filter(selectors => selectors.includes('[data-fullscreen]'))
+    expect(positiveFullscreen.filter(selectors => selectors.includes('.topStrip'))).toEqual([])
+  })
+
   it('fades macOS control colors and the scroll fade between windowed and fullscreen materials', () => {
     const darwin = ":global([data-platform='darwin'])"
     const windowed = ":global([data-platform='darwin']:not([data-fullscreen]))"

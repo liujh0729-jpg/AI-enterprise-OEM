@@ -27,6 +27,7 @@ import { exitElementFullscreen, isOccludedByFullscreen, requestElementFullscreen
 import { bindPinchZoom, fitZoom, restoreZoomAnchor } from './zoom.ts'
 import { bindTouchSelection } from './touch-selection.ts'
 import { OfficeInput } from './input.ts'
+import { pastedText, typedCharacter } from './editing.ts'
 import { previewPages } from './progressive.ts'
 import { DocumentSurface, type DocumentSurfaceControls } from './DocumentSurface.tsx'
 import type { FrameContentView } from '@deepseek-ai/dsh-frame-forwarding/client'
@@ -62,7 +63,17 @@ function PageGaps({ pages }: { pages: readonly Rect[] }) {
 }
 
 /** Native editor slot props and its plugin-owned connection. */
-export type Props = Pick<PropsRuntime<'sidebar.right.pane.tab'>, 'useTabInfo' | 'useResource'> & PropsLocale<'desktopOffice'> & { revision: number; connection: OfficeConnection; registerPresentation?: ((tab: TabId, action: PresentationAction) => () => void) | undefined; onFailure?: ((error: unknown) => void) | undefined; onLoaded?: ((version: string) => void) | undefined }
+export type Props = Pick<PropsRuntime<'sidebar.right.pane.tab'>, 'useTabInfo' | 'useResource'>
+  & PropsLocale<'desktopOffice'>
+  & {
+    revision: number
+    connection: OfficeConnection
+    registerPresentation?: ((tab: TabId, action: PresentationAction) => () => void) | undefined
+    onFailure?: ((error: unknown) => void) | undefined
+    onLoaded?: ((version: string) => void) | undefined
+    /** Whether this view offers its editing entry point; the document itself still opens read-only until the user asks. */
+    enableEditing?: boolean | undefined
+  }
 /** One toolbar action button, bound to the operation it runs through the serialized control queue. */
 function ToolbarAction({ actionKey, label, disabled, active, busy, onClick, action }: {
   readonly actionKey: OfficeAction
@@ -87,7 +98,9 @@ function ToolbarAction({ actionKey, label, disabled, active, busy, onClick, acti
 }
 
 /** Display the current file without placing transient content in Session state. */
-export function OfficeView({ useTabInfo, t, revision, connection, registerPresentation, onFailure, onLoaded }: Props): ReactNode {
+export function OfficeView({
+  useTabInfo, t, revision, connection, registerPresentation, onFailure, onLoaded, enableEditing,
+}: Props): ReactNode {
   const { tab } = useTabInfo()
   const [viewTarget] = useState(() => globalThis.document.createElement('div'))
   /** Whether another element of the document is fullscreen, covering this view. */
@@ -164,6 +177,16 @@ export function OfficeView({ useTabInfo, t, revision, connection, registerPresen
   const [paused, setPaused] = useState(false)
   const [operationBusy, setBusy] = useState(false)
   const busy = operationBusy || transitioningPlayback
+  /** Whether the user asked this view to edit the file; every open of the view carries it. */
+  const [editing, setEditing] = useState(false)
+  const editingRef = useRef(editing)
+  editingRef.current = editing
+  /** Whether this view offers the editing entry point, so a read-only preview stays the default until the user asks. */
+  const canEdit = enableEditing !== false
+  /** Whether the engine granted editing for the open document. */
+  const [editable, setEditable] = useState(false)
+  /** Whether the engine holds content changes that no save has written to the file. */
+  const [dirty, setDirty] = useState(false)
   const viewport = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const rowHeaders = useRef<HTMLDivElement>(null)
@@ -284,7 +307,8 @@ export function OfficeView({ useTabInfo, t, revision, connection, registerPresen
       const file = parseFileAddress(tab.contentId)
       if (file?.scope !== 'session') throw new Error('Office requires a session file address.')
       const request: OfficeOpenFields = { address: tab.contentId, owner: tab.id, revision,
-        sessionId: file.sessionId as SessionId, path: file.path }
+        sessionId: file.sessionId as SessionId, path: file.path,
+        ...(editingRef.current && canEdit ? { writable: true } : {}) }
       const progress = (stage: OfficeLoadingStage): void => {
         if (active() && openingGeneration.current === generation) setLoadingStage(stage)
       }
@@ -314,9 +338,11 @@ export function OfficeView({ useTabInfo, t, revision, connection, registerPresen
       partTarget.current = undefined
       current.current = state
       setDocument(state)
+      setEditable(reply.writable)
+      setDirty(false)
       onLoaded?.(reply.version)
     },
-    [connection, tab.contentId, tab.id, tab.signal, revision],
+    [connection, tab.contentId, tab.id, tab.signal, revision, canEdit],
   )
   const interaction = usePreviewInteraction({ documentType: document?.info.documentType, t, request, send, inputQueue, busy, action,
     failAction, renderFailure, playing, settling, playbackTransition, contentView: () => contentView.current })
@@ -564,6 +590,37 @@ export function OfficeView({ useTabInfo, t, revision, connection, registerPresen
   }, [action, connection, failRendering, leavePlayback, open, zoom, fit])
   onExpiry.current = () => { if (mounted.current && !tab.signal.aborted) reload(true) }
   useEffect(() => tab.actions.bindCommands({ refresh: reload }), [tab.actions, reload])
+  /** Localize one save failure; the Host reports why through the structured Remote error. */
+  const saveMessage = useCallback((error: unknown): string => {
+    const remote = remoteErrorOf(error)
+    switch (remote?.code) {
+      case 'office/document-read-only': return t('readOnly')
+      case 'office/save-conflict': return t('saveConflict')
+      case 'office/save-failed': return remote.details.reason === 'too-large' ? t('saveTooLarge') : t('saveFailed')
+      default: return error instanceof Error ? error.message : String(error)
+    }
+  }, [t])
+  /** Write the current document back to its file and refresh the revision the Host reports. */
+  const save = useCallback(async (): Promise<void> => {
+    try {
+      await send.save()
+      setDirty((await send.revision()).dirty)
+    } catch (error) {
+      // The unsaved content is still in the engine, so the view keeps offering the save.
+      setDirty(true)
+      throw new Error(saveMessage(error), { cause: error })
+    }
+  }, [send, saveMessage])
+  /** Replace this view's document with one opened under the other editing permission. */
+  const toggleEditing = useCallback((): void => {
+    if (settling.current) return
+    const next = !editingRef.current
+    editingRef.current = next
+    setEditing(next)
+    setEditable(false)
+    setDirty(false)
+    reload()
+  }, [reload])
   const play = (): Promise<void> => {
     if (playbackTransition.current !== undefined) return playbackTask.current as Promise<void>
     if (playingRef.current || settling.current || viewport.current === null || current.current === undefined) return Promise.resolve()
@@ -704,6 +761,22 @@ export function OfficeView({ useTabInfo, t, revision, connection, registerPresen
       return
     }
     if (event.nativeEvent.isComposing) return
+    if (editable) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+        event.preventDefault()
+        setDirty(true)
+        action(() => send.command({ command: event.shiftKey ? 'Redo' : 'Undo', arguments: {} }))
+        return
+      }
+      const typed = typedCharacter({ key: event.key, ctrlKey: event.ctrlKey, metaKey: event.metaKey,
+        altKey: event.altKey, isComposing: event.nativeEvent.isComposing })
+      if (typed !== undefined) {
+        event.preventDefault()
+        setDirty(true)
+        action(() => send.input(typed))
+        return
+      }
+    }
     if (document?.info.documentType === 'presentation' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
       && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
       event.preventDefault()
@@ -724,7 +797,20 @@ export function OfficeView({ useTabInfo, t, revision, connection, registerPresen
       <div ref={viewMount} className={css.viewMount} />
       {createPortal(<div ref={editor} className={`${css.editor} ${playing ? css.playing : ''}`} onKeyDown={onKey}
         role={presenting ? 'dialog' : undefined} aria-modal={presenting ? true : undefined}
-        aria-label={presenting ? t('playbackControls') : undefined}>
+        aria-label={presenting ? t('playbackControls') : undefined}
+        onPaste={(event) => {
+          if (!editable || playing) return
+          const value = pastedText(event.clipboardData.getData('text/plain'), event.clipboardData.getData('text/html'))
+          if (value === undefined) return
+          event.preventDefault()
+          setDirty(true)
+          action(() => send.input(value))
+        }}
+        onCompositionEnd={(event) => {
+          if (!editable || playing || event.data.length === 0) return
+          setDirty(true)
+          action(() => send.input({ op: 'composition', type: 2, text: event.data }))
+        }}>
         {displayedFailure !== undefined && (
           <div className={css.error} role="alert">
             {t(renderStop?.kind === 'paused' ? 'channelPaused' : 'failure', { message: displayedFailure })}
@@ -853,6 +939,19 @@ export function OfficeView({ useTabInfo, t, revision, connection, registerPresen
                 },
               }}
               onZoom={zoomTo} onActiveChange={floating.onActiveChange} />}
+            {!playing && canEdit && (
+              <div className={css.editControls} role="toolbar" aria-label={t('editControls')}>
+                {editable
+                  ? <>
+                    {button('save', save, !dirty)}
+                    {button('done', () => { toggleEditing(); return Promise.resolve() })}
+                  </>
+                  : button('edit', () => { toggleEditing(); return Promise.resolve() })}
+              </div>
+            )}
+            {!playing && canEdit && editing && !editable && displayedFailure === undefined && (
+              <div className={css.notice} role="status">{t('editingUnavailable')}</div>
+            )}
             {playing && <div ref={playbackControls} className={css.playbackControls} role="toolbar" aria-label={t('playbackControls')}
               data-visible={floating.visible}
               onPointerEnter={() => { floating.onActiveChange(true) }}

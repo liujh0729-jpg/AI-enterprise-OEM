@@ -1,8 +1,12 @@
 /**
- * 火山 AI MediaKit 的独立配置：成片画质增强的可选凭据。
+ * 火山 AI MediaKit 的旧面板凭据通道（成片画质增强的可选凭据）。
  *
- * 只写入本机凭据库（`VOLCENGINE_MEDIAKIT_API_KEY`）；读取时兼容用户已有的
- * `VOLCENGINE_API_KEY` 环境变量/凭据，状态里只返回掩码，不返回明文。
+ * 新的写入路径是「设置 → 模型 → 第三方模型提供商」里的「火山引擎 AI MediaKit」：
+ * 模型页把 Key 存进本机凭据库，档案只留引用；成片增强由 api-link 的
+ * `resolveMediaKitKey` 按「提供商档案 apiKeyEnv → VOLCENGINE_MEDIAKIT_API_KEY →
+ * VOLCENGINE_API_KEY」解析。本模块保留给旧面板与既有 HTTP 接口：只写入
+ * `VOLCENGINE_MEDIAKIT_API_KEY`，读取时同样兼容用户已有的 `VOLCENGINE_API_KEY`，
+ * 状态里只返回掩码，不返回明文。
  */
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import type { Context } from '@deepseek-ai/cordis'

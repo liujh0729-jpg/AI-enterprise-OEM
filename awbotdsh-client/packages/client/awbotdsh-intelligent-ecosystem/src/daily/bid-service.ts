@@ -1,12 +1,12 @@
 /**
  * 投标文件（标书）生成：招标原文 → 大纲（读取或自动生成）→ 用户确认 → 逐章生成 → 导出。
- * 项目记录存 <DSH_HOME>/awbotdsh-intelligent-work/bid-projects.json；生成只用宿主模型与已绑定的技能/知识库。
+ * 项目记录存 <DSH_HOME>/awbotdsh-ecosystem/bid-projects.json；生成只用宿主模型与已绑定的技能/知识库。
  */
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import type { LlmRunner } from '../llm.ts'
 import { pluginRoot } from '../settings.ts'
+import { JsonDatabase } from '../shared/json-database.ts'
 import { buildDocx, paragraphsFromMarkdown } from './docx.ts'
 import type { BidProject, BidSection } from './types.ts'
 
@@ -40,6 +40,29 @@ function bidFile(): string {
 
 function emptyDb(): BidDb {
   return { version: 1, nextId: 1, projects: [] }
+}
+
+function normalizeDb(raw: unknown): BidDb {
+  const input = raw && typeof raw === 'object' ? raw as Partial<BidDb> : {}
+  const projects = Array.isArray(input.projects)
+    ? input.projects.map(normalizeProject).filter((item): item is BidProject => Boolean(item))
+    : []
+  const nextId = Math.max(Number(input.nextId) || 1, projects.reduce((max, item) => Math.max(max, item.id), 0) + 1)
+  return { version: 1, nextId, projects }
+}
+
+/** 上次中断的章节恢复成失败，用户可重试。 */
+function recoverInterrupted(db: BidDb): boolean {
+  let recovered = false
+  for (const project of db.projects) {
+    for (const item of project.sections) {
+      if (item.status !== 'generating') continue
+      item.status = 'failed'
+      item.error = '上次生成中断，请重试'
+      recovered = true
+    }
+  }
+  return recovered
 }
 
 function normalizeSection(raw: unknown): BidSection | null {
@@ -93,58 +116,32 @@ export interface BidDeps {
 }
 
 export class BidService {
-  private data: BidDb | null = null
-  private queue: Promise<unknown> = Promise.resolve()
+  private readonly db: JsonDatabase<BidDb>
 
-  constructor(private readonly deps: BidDeps, private readonly file: string = bidFile()) {}
-
-  async init(): Promise<void> {
-    try {
-      const raw: unknown = JSON.parse(await readFile(this.file, 'utf8'))
-      const input = raw && typeof raw === 'object' ? raw as Partial<BidDb> : {}
-      const projects = Array.isArray(input.projects)
-        ? input.projects.map(normalizeProject).filter((item): item is BidProject => Boolean(item))
-        : []
-      const nextId = Math.max(Number(input.nextId) || 1, projects.reduce((max, item) => Math.max(max, item.id), 0) + 1)
-      this.data = { version: 1, nextId, projects }
-    } catch {
-      this.data = emptyDb()
-      await this.persist(this.data)
-    }
-  }
-
-  private ensure(): BidDb {
-    if (!this.data) throw new Error('标书项目库尚未初始化')
-    return this.data
-  }
-
-  private mutate<T>(work: (db: BidDb) => T): Promise<T> {
-    const task = this.queue.then(async () => {
-      const draft = structuredClone(this.ensure())
-      const result = work(draft)
-      if (draft.projects.length > MAX_PROJECTS) draft.projects.splice(0, draft.projects.length - MAX_PROJECTS)
-      await this.persist(draft)
-      this.data = draft
-      return result
+  constructor(private readonly deps: BidDeps, file: string = bidFile()) {
+    this.db = new JsonDatabase<BidDb>({
+      file,
+      label: '标书项目库',
+      empty: emptyDb,
+      normalize: normalizeDb,
+      cap: (db) => {
+        if (db.projects.length > MAX_PROJECTS) db.projects.splice(0, db.projects.length - MAX_PROJECTS)
+      },
+      afterLoad: recoverInterrupted,
     })
-    this.queue = task.then(() => undefined, () => undefined)
-    return task
   }
 
+  init(): Promise<void> {
+    return this.db.init()
+  }
+
+  /** 直接落盘给定模型（不改变内存中的当前库）。 */
   async persist(db: BidDb): Promise<void> {
-    await mkdir(dirname(this.file), { recursive: true })
-    const temp = `${this.file}.tmp-${process.pid}-${Date.now()}`
-    await writeFile(temp, JSON.stringify(db, null, 2) + '\n', { mode: 0o600 })
-    try {
-      await rename(temp, this.file)
-    } catch {
-      await rm(this.file, { force: true })
-      await rename(temp, this.file)
-    }
+    await this.db.persist(db)
   }
 
   list(): Array<Omit<BidProject, 'tenderText' | 'sections'> & { sectionCount: number; doneCount: number }> {
-    return this.ensure().projects
+    return this.db.get().projects
       .map(({ tenderText: _text, sections, ...rest }) => ({
         ...rest,
         sectionCount: sections.length,
@@ -154,7 +151,7 @@ export class BidService {
   }
 
   get(id: number): BidProject {
-    const found = this.ensure().projects.find(project => project.id === id)
+    const found = this.db.get().projects.find(project => project.id === id)
     if (!found) throw new Error(`标书项目 #${id} 不存在`)
     return structuredClone(found)
   }
@@ -165,7 +162,7 @@ export class BidService {
     if (!tenderText.trim()) throw new Error('请先粘贴或导入招标文件原文')
     const targetMin = Math.max(0, Math.floor(Number(input.targetMin) || 0))
     const targetMax = Math.max(targetMin, Math.floor(Number(input.targetMax) || 0))
-    return this.mutate((db) => {
+    return this.db.mutate((db) => {
       const now = new Date().toISOString()
       const project: BidProject = {
         id: db.nextId++,
@@ -187,7 +184,7 @@ export class BidService {
   }
 
   update(id: number, patch: { title?: unknown; text?: unknown }): Promise<BidProject> {
-    return this.mutate((db) => {
+    return this.db.mutate((db) => {
       const project = db.projects.find(item => item.id === id)
       if (!project) throw new Error(`标书项目 #${id} 不存在`)
       if (typeof patch.text === 'string') project.tenderText = patch.text.slice(0, 400_000)
@@ -198,7 +195,7 @@ export class BidService {
   }
 
   remove(id: number): Promise<{ id: number; deleted: true }> {
-    return this.mutate((db) => {
+    return this.db.mutate((db) => {
       const index = db.projects.findIndex(item => item.id === id)
       if (index < 0) throw new Error(`标书项目 #${id} 不存在`)
       db.projects.splice(index, 1)
@@ -245,7 +242,7 @@ export class BidService {
       status: 'pending',
       updatedAt: now,
     }) as BidSection)
-    return this.mutate((db) => {
+    return this.db.mutate((db) => {
       const target_ = db.projects.find(item => item.id === id)
       if (!target_) throw new Error(`标书项目 #${id} 不存在`)
       Object.assign(target_, {
@@ -263,7 +260,7 @@ export class BidService {
 
   /** 大纲编辑：增删改章节、权重、字数、提示词、绑定。确认后锁定。 */
   saveOutline(id: number, input: { sections?: unknown; confirm?: unknown }): Promise<BidProject> {
-    return this.mutate((db) => {
+    return this.db.mutate((db) => {
       const project = db.projects.find(item => item.id === id)
       if (!project) throw new Error(`标书项目 #${id} 不存在`)
       if (Array.isArray(input.sections)) {
@@ -309,9 +306,11 @@ export class BidService {
       ? this.deps.knowledge(section.knowledge.join(' '), `${section.title} ${project.title}`, 6)
       : ''
     const outlineText = project.sections.map(item => `${'  '.repeat(item.level - 1)}- ${item.title}`).join('\n')
-    await this.mutate((db) => {
+    await this.db.mutate((db) => {
       const row = db.projects.find(item => item.id === id)?.sections.find(item => item.id === sectionId)
-      if (row) { row.status = 'generating'; row.error = '' }
+      if (!row) throw new Error('章节不存在')
+      if (row.status === 'generating') throw new Error('章节正在生成，请等待完成')
+      row.status = 'generating'; row.error = ''
     })
     try {
       const content = await this.deps.llm.complete({
@@ -335,7 +334,7 @@ export class BidService {
       const model = (() => {
         try { return `${this.deps.llm.selection().provider}/${this.deps.llm.selection().model}` } catch { return '' }
       })()
-      return await this.mutate((db) => {
+      return await this.db.mutate((db) => {
         const row = db.projects.find(item => item.id === id)
         const target = row?.sections.find(item => item.id === sectionId)
         if (!row || !target) throw new Error('章节已不存在')
@@ -348,7 +347,7 @@ export class BidService {
         return structuredClone(row)
       })
     } catch (error) {
-      await this.mutate((db) => {
+      await this.db.mutate((db) => {
         const target = db.projects.find(item => item.id === id)?.sections.find(item => item.id === sectionId)
         if (target) {
           target.status = 'failed'

@@ -35,6 +35,15 @@ export const zh = {
   selectSheet: '选择整个工作表',
   slide: '幻灯片',
   slideList: '幻灯片列表',
+  edit: '编辑文档',
+  done: '完成编辑',
+  save: '保存',
+  editControls: '文档编辑控件',
+  editingUnavailable: '当前文档无法编辑，已按只读方式打开。',
+  readOnly: '文档为只读，无法保存。',
+  saveConflict: '源文件已被外部修改，请刷新后重试。',
+  saveTooLarge: '文档超出了可保存的大小上限。',
+  saveFailed: '无法保存文档，请重试。',
 } satisfies Record<string, string>
 /** English dictionary with the same controls. */
 export const en: Record<keyof typeof zh, string> = {
@@ -73,6 +82,15 @@ export const en: Record<keyof typeof zh, string> = {
   selectSheet: 'Select entire sheet',
   slide: 'Slide',
   slideList: 'Slide list',
+  edit: 'Edit document',
+  done: 'Finish editing',
+  save: 'Save',
+  editControls: 'Document editing controls',
+  editingUnavailable: 'This document opened read-only; editing is unavailable here.',
+  readOnly: 'This document is read-only.',
+  saveConflict: 'The file changed outside this view; reload before saving again.',
+  saveTooLarge: 'The document exceeds the size limit for saving.',
+  saveFailed: 'The document could not be saved; try again.',
 }
 /** Japanese dictionary with the same controls. */
 export const ja: Record<keyof typeof zh, string> = {
@@ -111,6 +129,15 @@ export const ja: Record<keyof typeof zh, string> = {
   selectSheet: 'シート全体を選択',
   slide: 'スライド',
   slideList: 'スライド一覧',
+  edit: 'ドキュメントを編集',
+  done: '編集を終了',
+  save: '保存',
+  editControls: 'ドキュメント編集コントロール',
+  editingUnavailable: 'このドキュメントは編集できないため、読み取り専用で開きました。',
+  readOnly: '読み取り専用のため保存できません。',
+  saveConflict: '外部でファイルが変更されました。再読み込みしてから保存してください。',
+  saveTooLarge: '保存できるサイズの上限を超えています。',
+  saveFailed: '保存できませんでした。再試行してください。',
 }
 /** Spanish dictionary with the same controls. */
 export const es: Record<keyof typeof zh, string> = {
@@ -149,6 +176,15 @@ export const es: Record<keyof typeof zh, string> = {
   selectSheet: 'Seleccionar toda la hoja',
   slide: 'Diapositiva',
   slideList: 'Lista de diapositivas',
+  edit: 'Editar documento',
+  done: 'Terminar la edición',
+  save: 'Guardar',
+  editControls: 'Controles de edición del documento',
+  editingUnavailable: 'Este documento se abrió como solo lectura; la edición no está disponible aquí.',
+  readOnly: 'Este documento es de solo lectura.',
+  saveConflict: 'El archivo cambió fuera de esta vista; vuelve a cargarlo antes de guardar.',
+  saveTooLarge: 'El documento supera el límite de tamaño para guardar.',
+  saveFailed: 'No se pudo guardar el documento; inténtalo de nuevo.',
 }
 /** French dictionary with the same controls. */
 export const fr: Record<keyof typeof zh, string> = {
@@ -187,6 +223,15 @@ export const fr: Record<keyof typeof zh, string> = {
   selectSheet: 'Sélectionner toute la feuille',
   slide: 'Diapositive',
   slideList: 'Liste des diapositives',
+  edit: 'Modifier le document',
+  done: 'Terminer la modification',
+  save: 'Enregistrer',
+  editControls: 'Commandes de modification du document',
+  editingUnavailable: 'Ce document s\'est ouvert en lecture seule ; la modification n\'est pas possible ici.',
+  readOnly: 'Ce document est en lecture seule.',
+  saveConflict: 'Le fichier a changé en dehors de cette vue ; rechargez avant d\'enregistrer.',
+  saveTooLarge: 'Le document dépasse la taille limite d\'enregistrement.',
+  saveFailed: 'Impossible d\'enregistrer le document ; réessayez.',
 }
 /** German dictionary with the same controls. */
 export const de: Record<keyof typeof zh, string> = {
@@ -225,6 +270,15 @@ export const de: Record<keyof typeof zh, string> = {
   selectSheet: 'Ganzes Tabellenblatt auswählen',
   slide: 'Folie',
   slideList: 'Folienliste',
+  edit: 'Dokument bearbeiten',
+  done: 'Bearbeitung beenden',
+  save: 'Speichern',
+  editControls: 'Steuerelemente zum Bearbeiten des Dokuments',
+  editingUnavailable: 'Dieses Dokument wurde schreibgeschützt geöffnet; Bearbeiten ist hier nicht möglich.',
+  readOnly: 'Dieses Dokument ist schreibgeschützt.',
+  saveConflict: 'Die Datei wurde außerhalb dieser Ansicht geändert; vor dem Speichern neu laden.',
+  saveTooLarge: 'Das Dokument überschreitet die Größengrenze zum Speichern.',
+  saveFailed: 'Das Dokument konnte nicht gespeichert werden; bitte erneut versuchen.',
 }
 /** Russian dictionary with the same controls. */
 export const ru: Record<keyof typeof zh, string> = {
@@ -263,6 +317,15 @@ export const ru: Record<keyof typeof zh, string> = {
   selectSheet: 'Выбрать весь лист',
   slide: 'Слайд',
   slideList: 'Список слайдов',
+  edit: 'Редактировать документ',
+  done: 'Завершить редактирование',
+  save: 'Сохранить',
+  editControls: 'Элементы управления редактированием документа',
+  editingUnavailable: 'Документ открыт только для чтения; редактирование недоступно.',
+  readOnly: 'Документ доступен только для чтения.',
+  saveConflict: 'Файл изменён вне этого окна; обновите его перед сохранением.',
+  saveTooLarge: 'Документ превышает предельный размер для сохранения.',
+  saveFailed: 'Не удалось сохранить документ; повторите попытку.',
 }
 /** Portuguese dictionary with the same controls. */
 export const pt: Record<keyof typeof zh, string> = {
@@ -301,6 +364,15 @@ export const pt: Record<keyof typeof zh, string> = {
   selectSheet: 'Selecionar a planilha inteira',
   slide: 'Slide',
   slideList: 'Lista de slides',
+  edit: 'Editar documento',
+  done: 'Concluir edição',
+  save: 'Salvar',
+  editControls: 'Controles de edição do documento',
+  editingUnavailable: 'Este documento foi aberto somente para leitura; a edição não está disponível aqui.',
+  readOnly: 'Este documento é somente leitura.',
+  saveConflict: 'O arquivo mudou fora desta visualização; recarregue antes de salvar.',
+  saveTooLarge: 'O documento excede o limite de tamanho para salvar.',
+  saveFailed: 'Não foi possível salvar o documento; tente novamente.',
 }
 /** Locale keys supplied to the Office slot. */
 export type OfficeKey = keyof typeof zh

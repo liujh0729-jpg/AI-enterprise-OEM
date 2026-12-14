@@ -12,6 +12,8 @@ import type { ReciprocityScope, ReciprocityStatus } from './core/reciprocity/ser
 import type { AppLedgerState, LedgerKind, LedgerSummary } from './core/reciprocity/ledger.ts'
 import type { SignedRecord } from './p2p/record-store.ts'
 import type { AssetRecordInput, AssetSearchHit, P2PNodeInfo, WorldRecordInput, WorldRecordView, WorldSearchHit } from './p2p/service.ts'
+import type { AppRegistration } from './apps/registry.ts'
+import type { RoomView } from './apps/rooms.ts'
 
 export type { WorldHome } from './world/session.ts'
 export type { TicketClaims, TicketErrorCode, TicketScope, TicketVerdict } from './core/tickets.ts'
@@ -19,9 +21,11 @@ export type { ReciprocityScope, ReciprocityStatus } from './core/reciprocity/ser
 export type { AppLedgerState, LedgerKind, LedgerSummary, LedgerTotals } from './core/reciprocity/ledger.ts'
 export type { RecordKind, SignedRecord } from './p2p/record-store.ts'
 export type { AssetRecordInput, AssetSearchHit, P2PNodeInfo, WorldRecordInput, WorldRecordView, WorldSearchHit } from './p2p/service.ts'
+export type { AppManifest, AppRegistration, AppRegistryErrorCode, AppRuntime } from './apps/registry.ts'
+export type { JoinRoomResult, RoomErrorCode, RoomMemberView, RoomView } from './apps/rooms.ts'
 
 /** 契约版本：不兼容的字段变更才递增，新增可选能力不递增。 */
-export const ECOSYSTEM_API_VERSION = 1
+export const ECOSYSTEM_API_VERSION = 2
 
 /**
  * 实际可用的能力名。每项都对应一个已注册的服务或宿主路由：
@@ -32,7 +36,11 @@ export const ECOSYSTEM_API_VERSION = 1
  * - `ledger`：`awbotdshLedger` 贡献账本；
  * - `world.social`：`awbotdshWorld.social` 世界域社交动作；
  * - `world.open`：`awbotdshWorld.open` / `status` / `diagnose` 世界域开放与诊断；
- * - `room.tickets`：`/api/awbotdsh/ecosystem/rooms/ticket` 房间票据签发路由。
+ * - `room.tickets`：`/api/awbotdsh/ecosystem/rooms/ticket` 房间票据签发路由；
+ * - `apps.registry`：`awbotdshApps.applications` / `application` / `activeVersion` 与
+ *   `/api/awbotdsh/ecosystem/apps` 的注册表快照与登记；
+ * - `apps.rooms`：`awbotdshApps.rooms` / `room` 与 `/api/awbotdsh/ecosystem/rooms` 的房间状态与创建；
+ * - `apps.tickets`：`awbotdshApps.issueRoomTicket` 房间票据签发服务面。
  */
 export const ECOSYSTEM_CAPABILITIES = [
   'p2p.records',
@@ -43,15 +51,55 @@ export const ECOSYSTEM_CAPABILITIES = [
   'world.social',
   'world.open',
   'room.tickets',
+  'apps.registry',
+  'apps.rooms',
+  'apps.tickets',
+  'identity.node',
+  'identity.records',
+  'identity.tickets',
+  'identity.reciprocity',
+  'identity.ledger',
+  'content.assets',
+  'content.download',
+  'content.share',
+  'knowledge.context',
+  'knowledge.projects',
+  'knowledge.personas',
+  'documents.word',
+  'documents.ppt',
+  'documents.excel',
+  'diagrams.mindmap',
+  'diagrams.flowchart',
+  'diagrams.prototype',
+  'runner.projects',
+  'runner.execute',
+  'runner.workspace',
+  'mail.accounts',
+  'mail.compose',
+  'mail.send',
+  'mail.sync',
+  'mail.read',
+  'appcenter.catalog',
 ] as const
 
 /** 能力名联合类型，消费方按它做编译期核对。 */
 export type EcosystemCapability = typeof ECOSYSTEM_CAPABILITIES[number]
 
-/** 客户端面板 id：与 `src/client/index.ts` 注册的字符串一致，改动需同步两侧。 */
+/**
+ * 客户端面板 id 表：除 `appCenter` 外，每项都是 `src/client/index.ts` 里 main / sidebar.panellist
+ * 注册的 key，改动需同步两侧。
+ *
+ * `appCenter` 仅世界栏目，不是宿主面板：应用中心已并入小世界左侧导航，宿主没有它的 main 或
+ * sidebar.panellist 注册，`layout.selectPanel(ECOSYSTEM_PANEL_IDS.appCenter)` 必然抛错。
+ * 这个字符串只是 `src/client/world/world-shell.tsx` 里「应用中心」栏目的容器元素 id。
+ */
 export const ECOSYSTEM_PANEL_IDS = {
   world: 'awbotdsh-intelligent-ecosystem-world',
   appCenter: 'awbotdsh-intelligent-ecosystem-appcenter',
+  daily: 'awbotdsh-intelligent-work-daily',
+  mail: 'awbotdsh-intelligent-work-mail',
+  assets: 'awbotdsh-intelligent-work-assets',
+  marketing: 'awbotdsh-intelligent-work-marketing',
 } as const
 
 /** 面板 id 联合类型。 */
@@ -66,8 +114,17 @@ export const ECOSYSTEM_SERVICE_NAMES = {
   info: 'awbotdshEcosystemInfo',
   p2p: 'awbotdshP2P',
   tickets: 'awbotdshTickets',
+  apps: 'awbotdshApps',
   reciprocity: 'awbotdshReciprocity',
   ledger: 'awbotdshLedger',
+  identity: 'awbotdshIdentity',
+  content: 'awbotdshContent',
+  knowledge: 'awbotdshKnowledge',
+  documents: 'awbotdshDocuments',
+  diagrams: 'awbotdshDiagrams',
+  runner: 'awbotdshRunner',
+  mail: 'awbotdshMail',
+  appCenter: 'awbotdshAppCenter',
 } as const
 
 /** 网络资产命中后的完整记录（含发布者与有效期）。 */
@@ -152,6 +209,30 @@ export interface EcosystemWorld {
   diagnose (): Promise<unknown>
 }
 
+/**
+ * 应用运行域服务面（对应 `awbotdshApps`）：只读注册表与房间状态，加房间票据签发。
+ *
+ * 登记、建房、入房、挂传输都是宿主与房主侧的运行时动作，不在这里暴露；
+ * 消费方拿到的每个返回值都是快照，改它不会影响运行域内部状态。
+ */
+export interface EcosystemApps {
+  /** 全部已登记的应用版本（按 appId / version 排序的只读快照）。 */
+  applications (): readonly AppRegistration[]
+  /** 按 appId 取 active 版本；给了 `version` 则取该版本，不存在返回 null。 */
+  application (appId: string, version?: string): AppRegistration | null
+  /** 当前 active 版本号；没有返回 null。 */
+  activeVersion (appId: string): string | null
+  /** 全部房间视图（含成员与座位占用）。 */
+  rooms (): readonly RoomView[]
+  /** 单个房间视图；不存在返回 null。 */
+  room (roomId: string): RoomView | null
+  /**
+   * 为房间签发一次性入房票据；房间标识不合法时抛 `rooms.room-invalid`。
+   * TTL 与 HTTP 路由一致地夹取到 60..3600 秒。
+   */
+  issueRoomTicket (roomId: string, ttlSec?: number): { ticket: string; roomId: string; expiresAt: number }
+}
+
 /** 生态信息（对应 `awbotdshEcosystemInfo`）：能力发现入口。 */
 export interface EcosystemInfo {
   /** 契约版本，等于 {@link ECOSYSTEM_API_VERSION}。 */
@@ -160,4 +241,165 @@ export interface EcosystemInfo {
   capabilities: readonly EcosystemCapability[]
   /** 客户端面板 id。 */
   panelIds: EcosystemPanelIds
+}
+
+/** 文档种类：Word / 演示文稿 / 工作簿。 */
+export type DocumentKind = 'word' | 'ppt' | 'excel'
+
+/** 文档摘要：外部插件只拿摘要与 id，不触碰内部项目模型。 */
+export interface DocumentRef {
+  kind: DocumentKind
+  id: string
+  title: string
+  updatedAt: string
+}
+
+/** 文档能力：创建、导入、导出。 */
+export interface EcosystemDocuments {
+  list (kind?: DocumentKind): Promise<DocumentRef[]>
+  create (kind: DocumentKind, input: { title: string; sourceText?: string }): Promise<DocumentRef>
+  import (kind: DocumentKind, bytes: Uint8Array, filename: string): Promise<DocumentRef>
+  export (kind: DocumentKind, id: string, format: string): Promise<{ filename: string; type: string; body: string | Uint8Array }>
+}
+
+/** 图示种类：思维导图 / 流程图 / 原型。 */
+export type DiagramKind = 'mindmap' | 'flowchart' | 'prototype'
+
+/** 图示摘要。 */
+export interface DiagramRef {
+  kind: DiagramKind
+  id: string
+  title: string
+  updatedAt: string
+}
+
+/** 图示能力：创建、导入、渲染、导出。 */
+export interface EcosystemDiagrams {
+  list (kind?: DiagramKind): Promise<DiagramRef[]>
+  create (kind: DiagramKind, input: { title: string }): Promise<DiagramRef>
+  import (kind: DiagramKind, bytes: Uint8Array, filename: string): Promise<DiagramRef>
+  render (kind: DiagramKind, id: string, options?: { pageId?: string }): Promise<{ svg: string }>
+  export (kind: DiagramKind, id: string, format: string): Promise<{ filename: string; type: string; body: string | Uint8Array }>
+}
+
+/** 本机工程摘要。 */
+export interface RunnerProjectSummary {
+  id: number
+  name: string
+  path: string
+  kind: string
+  updatedAt: string
+}
+
+/** 本机运行摘要。 */
+export interface RunnerRunSummary {
+  id: number
+  projectId: number
+  kind: string
+  command: string
+  status: string
+  exitCode: number | null
+  startedAt: string
+  endedAt?: string
+}
+
+/** 本机工程运行器能力。 */
+export interface EcosystemRunner {
+  list (): RunnerProjectSummary[]
+  runs (): Promise<RunnerRunSummary[]>
+  start (input: { projectId: number; kind: string; command?: string; confirm?: boolean; timeoutMinutes?: number }): Promise<RunnerRunSummary>
+  stop (runId: number): Promise<RunnerRunSummary>
+  artifacts (projectId: number): Promise<Array<{ path: string; name: string; size: number; updatedAt: string }>>
+  workspace (sessionId: string, path?: string): Promise<unknown>
+}
+
+/** 内容下载输入：与资产网络下载保持一致。 */
+export interface ContentDownloadInput {
+  fileSha256: string
+  version?: number
+  destination?: string
+}
+
+/** 内容下载结果。 */
+export interface ContentDownloadResult {
+  path: string
+  sha256: string
+  bytes: number
+  pieces: number
+  endpoint: string
+}
+
+/** 内容能力：P2P 资产记录、下载与分享。 */
+export interface EcosystemContent {
+  publish (asset: AssetRecordInput): Promise<{ recordKey: string; stored: number }>
+  find (fileSha256: string, version?: number): Promise<EcosystemRemoteAsset[]>
+  search (keyword: string, limit?: number): Promise<AssetSearchHit[]>
+  download (input: ContentDownloadInput): Promise<ContentDownloadResult>
+  shareInfo (token: string): Promise<Record<string, unknown>>
+}
+
+/** 知识库项目与人设。 */
+export interface KnowledgeProject {
+  name: string
+  count: number
+}
+
+export interface KnowledgePersona {
+  id: string
+  name: string
+  prompt: string
+}
+
+/** 知识库能力：本机检索、项目、人设。 */
+export interface EcosystemKnowledge {
+  context (query: string, limit?: number): string
+  knowledge (query: string, limit?: number): string
+  projects (): Array<KnowledgeProject>
+  personas (): Promise<KnowledgePersona[]>
+}
+
+/** 邮箱账号摘要（不含任何口令字段）。 */
+export interface MailAccountSummary {
+  id: string
+  name: string
+  email: string
+  protocol: string
+  enabled: boolean
+}
+
+/** 邮箱能力：账号、同步、写信、发送与读取。 */
+export interface EcosystemMail {
+  accounts (): Promise<MailAccountSummary[]>
+  sync (accountId: string): Promise<unknown>
+  compose (input: Record<string, unknown>): Promise<unknown>
+  sendDraft (draftId: string): Promise<unknown>
+  unified (input: Record<string, unknown>): Promise<unknown>
+  search (input: Record<string, unknown>): Promise<unknown>
+  message (input: Record<string, unknown>): Promise<unknown>
+}
+
+/** 已安装应用摘要。 */
+export interface InstalledAppSummary {
+  appId: string
+  version: string
+  runtime: string
+  installedAt: string
+  sourceRepo: string
+}
+
+/** 应用中心能力：只读目录。 */
+export interface EcosystemAppCenter {
+  installed (): Promise<InstalledAppSummary[]>
+}
+
+/** 身份与信任能力：节点、签名记录、票据、互惠与账本。 */
+export interface EcosystemIdentity {
+  node (): P2PNodeInfo | null
+  publish (record: SignedRecord): Promise<number>
+  find (recordKey: string): Promise<SignedRecord[]>
+  issueTicket (scope: TicketScope, target: string, ttlSec: number): string
+  verifyTicket (token: string, scope: TicketScope, target: string): Promise<TicketVerdict>
+  requireNetwork (ipv4Available?: boolean): Promise<void>
+  requireReciprocity (scope: ReciprocityScope): Promise<ReciprocityStatus>
+  ledger (): LedgerSummary
 }

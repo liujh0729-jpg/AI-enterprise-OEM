@@ -7,7 +7,7 @@
 import { createElement as h, useEffect, useState, type ChangeEvent, type KeyboardEvent } from 'react'
 import { IconAppsAddOutlineRegular, IconSettingsOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Context } from '@deepseek-ai/cordis'
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { PropsRuntime, Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 // Type-only: pulls the settings slot map (settings.section, settings.onboarding).
@@ -16,18 +16,18 @@ import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 // Type-only: declares the account page's top slot this plugin contributes to.
 import type {} from '@deepseek-ai/dsh-client-ui-settings-account/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
-import { strOf } from '../narrow.js'
-import { EnvPanel } from './env-panel.js'
-import { PhoneBindingCard } from './phone-binding.js'
-import { TaskBoardCard, TaskBoardPanel } from './task-board.js'
-import { ApiLinkCard } from './card.js'
-import { AppSettings, createAppCardsSource } from './app-settings.js'
-import { BrandMark, BrandName, createLinkBrandSource } from './brand.js'
-import { createMessageCenterSource } from './message-center-source.js'
-import { LinkAccountRow } from './account-row.js'
-import { en, NS, zh } from './locales.js'
-import { Welcome } from './welcome.js'
-import { openSendToPhoneDialog } from './send-to-phone-dialog.js'
+import { strOf } from './support/json.js'
+import { EnvPanel } from './environment/env-panel.js'
+import { PhoneBindingCard } from './account/phone-binding.js'
+import { TaskBoardCard, TaskBoardPanel } from './tasks/task-board.js'
+import { ApiLinkCard } from './settings/card.js'
+import { AppSettings, createAppCardsSource } from './settings/app-settings.js'
+import { BrandMark, BrandName, createLinkBrandSource } from './account/brand.js'
+import { createMessageCenterSource } from './inbox/message-center-source.js'
+import { LinkAccountRow } from './account/account-row.js'
+import { en, NS, zh, type LinkKey } from './locales.js'
+import { Welcome } from './account/welcome.js'
+import { openSendToPhoneDialog } from './account/send-to-phone-dialog.js'
 
 export const inject = ['slots', 'locale', 'uiWorkspace']
 
@@ -72,13 +72,17 @@ function labelOf(fields: LinkRecord): string {
   return strOf(fields.siteName) || strOf(fields.username) || strOf(fields.baseUrl)
 }
 
+/** 本文件的文案键类型：面板通过 props 从注册处拿到绑定好的 t。 */
+type TranslateLink = Translate<LinkKey>
+
 /**
  * 调用一条链路接口。
+ * @param t - 本命名空间的翻译函数，用于兜底失败原因。
  * @param action - 接口动作名。
  * @param payload - 随请求体发送的参数。
- * @returns 成功时的 JSON 对象；失败时抛出带中文原因的 Error。
+ * @returns 成功时的 JSON 对象；失败时抛出带原因的 Error。
  */
-async function api(action: string, payload: Record<string, unknown> = {}): Promise<LinkRecord> {
+async function api(t: TranslateLink, action: string, payload: Record<string, unknown> = {}): Promise<LinkRecord> {
   const res = await fetch('/api/platform/link/' + action, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -86,7 +90,7 @@ async function api(action: string, payload: Record<string, unknown> = {}): Promi
   })
   const data: unknown = await res.json().catch((): null => null)
   const fields = recordOf(data)
-  if (!data || fields.error) throw new Error(strOf(fields.error) || '请求失败')
+  if (!data || fields.error) throw new Error(strOf(fields.error) || t('account.requestFailed'))
   return fields
 }
 
@@ -95,7 +99,7 @@ function failureOf(error: unknown): string {
   return error instanceof Error ? error.message : strOf(error)
 }
 
-function Panel(): ReturnType<typeof h> {
+function Panel({ t }: { t: TranslateLink }): ReturnType<typeof h> {
   const [status, setStatus] = useState<LinkRecord | null>(null)
   const [method, setMethod] = useState<'account' | 'code'>('account')
   const [baseUrl, setBaseUrl] = useState('')
@@ -104,16 +108,19 @@ function Panel(): ReturnType<typeof h> {
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState('')
   const [message, setMessage] = useState('')
+  /** 提示语气：成功与失败各自上色，不看文案内容。 */
+  const [good, setGood] = useState(false)
   const [missing, setMissing] = useState<Record<string, string>>({})
 
   const load = async (): Promise<void> => {
     try {
-      const data = await api('status')
+      const data = await api(t, 'status')
       setStatus(data)
       // 回填只在用户还没输入时生效：这里读到的是挂载时的旧 state，直接判断会把刚敲的地址清空。
       setBaseUrl(previous => previous || strOf(data.baseUrl))
     } catch (error: unknown) {
       setMessage(failureOf(error))
+      setGood(false)
     }
   }
   useEffect(() => {
@@ -128,13 +135,15 @@ function Panel(): ReturnType<typeof h> {
     setBusy(action)
     setMessage('')
     try {
-      const data = await api(action, payload)
+      const data = await api(t, action, payload)
       setMessage(ok(data))
+      setGood(true)
       setMissing({})
       if (action === 'login') setPassword('')
       if (action === 'logout') { setUsername(''); setPassword(''); setCode('') }
     } catch (error: unknown) {
       setMessage(failureOf(error))
+      setGood(false)
     } finally {
       setBusy('')
       // 失败也可能改了状态（401 清档案、登录半成功），一律重读并广播，界面身份不滞留。
@@ -166,13 +175,13 @@ function Panel(): ReturnType<typeof h> {
   const validate = (): Record<string, string> => {
     const reasons: Record<string, string> = {}
     const address = baseUrl.trim()
-    if (!address) reasons.baseUrl = '请填写平台地址'
-    else if (!/^https?:\/\//i.test(address)) reasons.baseUrl = '平台地址要以 http:// 或 https:// 开头'
+    if (!address) reasons.baseUrl = t('account.panel.required.baseUrl')
+    else if (!/^https?:\/\//i.test(address)) reasons.baseUrl = t('account.panel.required.protocol')
     if (method === 'account') {
-      if (!username.trim()) reasons.username = '请填写平台账号'
-      if (!password) reasons.password = '请填写平台密码'
+      if (!username.trim()) reasons.username = t('account.panel.required.username')
+      if (!password) reasons.password = t('account.panel.required.password')
     } else if (!codeValid) {
-      reasons.code = '请填写平台生成的绑定码（形如 XXXX-XXXX）'
+      reasons.code = t('account.panel.required.code')
     }
     return reasons
   }
@@ -181,12 +190,13 @@ function Panel(): ReturnType<typeof h> {
     const reasons = validate()
     setMissing(reasons)
     if (Object.keys(reasons).length) {
-      setMessage('还有必填项没填完：' + Object.values(reasons).join('；'))
+      setMessage(t('account.panel.requiredSummary', { reasons: Object.values(reasons).join('；') }))
+      setGood(false)
       return
     }
     void (method === 'account'
-      ? run('login', { baseUrl, username, password }, data => '已登录：' + labelOf(data))
-      : run('claim', { baseUrl, code }, data => '已绑定：' + labelOf(data)))
+      ? run('login', { baseUrl, username, password }, data => t('account.panel.loggedIn', { name: labelOf(data) }))
+      : run('claim', { baseUrl, code }, data => t('account.panel.claimed', { name: labelOf(data) })))
   }
   /** 清掉一个字段的缺项提示，其余字段的提示保持可见。 */
   const clearMissing = (key: string): void => {
@@ -209,8 +219,8 @@ function Panel(): ReturnType<typeof h> {
   const currentPaired = Boolean(status?.paired)
   const signedIn = Boolean(status?.loggedIn) || currentPaired
   const signOut = (): void => {
-    if (!window.confirm('退出后会取消进行中的任务、清除已同步的模型渠道，并解除本机与平台账号的绑定。确认退出？')) return
-    void run('logout', {}, () => '已退出，可重新登录')
+    if (!window.confirm(t('account.panel.signOutConfirm'))) return
+    void run('logout', {}, () => t('account.panel.signedOut'))
   }
   const tab = (value: 'account' | 'code', text: string) => h('button', {
     type: 'button',
@@ -232,10 +242,10 @@ function Panel(): ReturnType<typeof h> {
         },
       },
     h('div', { style: row },
-      h('strong', { style: { fontSize: 16 } }, '设备绑定'),
-      h('span', { style: muted }, '先填平台地址，再用账号密码登录或使用平台配对码绑定；带 * 的是必填项')),
-    h('div', { style: row }, tab('account', '账号密码登录'), tab('code', '绑定码登录')),
-    field('平台地址', 'baseUrl', h('input', {
+      h('strong', { style: { fontSize: 16 } }, t('account.panel.title')),
+      h('span', { style: muted }, t('account.panel.hint'))),
+    h('div', { style: row }, tab('account', t('account.panel.tabAccount')), tab('code', t('account.panel.tabCode'))),
+    field(t('account.panel.baseUrl'), 'baseUrl', h('input', {
       style: input,
       value: baseUrl,
       placeholder: 'https://your-platform.example.com',
@@ -244,47 +254,46 @@ function Panel(): ReturnType<typeof h> {
     })),
     method === 'account'
       ? h('div', { style: column },
-        field('账号', 'username', h('input', {
+        field(t('account.panel.username'), 'username', h('input', {
           style: input,
           value: username,
           autoComplete: 'username',
-          placeholder: '平台账号或邮箱',
+          placeholder: t('account.panel.usernamePlaceholder'),
           'aria-invalid': missing.username !== undefined,
           onChange: edit('username', setUsername),
         })),
-        field('密码', 'password', h('input', {
-          style: input, type: 'password', value: password, autoComplete: 'current-password', placeholder: '平台密码',
+        field(t('account.panel.password'), 'password', h('input', {
+          style: input, type: 'password', value: password, autoComplete: 'current-password', placeholder: t('account.panel.passwordPlaceholder'),
           'aria-invalid': missing.password !== undefined,
           onChange: edit('password', setPassword),
           onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
             if (event.key === 'Enter') submit()
           },
         })),
-        h('div', { style: muted }, '账号密码只用于换平台会话一次，不在本机保存。'),
+        h('div', { style: muted }, t('account.panel.passwordHint')),
       )
       : h('div', { style: column },
-        field('绑定码', 'code', h('input', {
+        field(t('account.panel.code'), 'code', h('input', {
           style: input, value: code, maxLength: 9, autoComplete: 'one-time-code',
-          placeholder: 'XXXX-XXXX（平台「Agent-Bot → AWBotDSH 主机」生成）',
+          placeholder: t('account.panel.codePlaceholder'),
           'aria-invalid': missing.code !== undefined,
           onChange: edit('code', (value) => { setCode(value.toUpperCase().replace(/[^A-Z0-9-]/g, '')) }),
           onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
             if (event.key === 'Enter') submit()
           },
         })),
-        h('div', { style: muted },
-          '绑定码由平台生成：Agent-Bot → AWBotDSH 主机 → 生成配对码。主机名由客户端自报，不需要在平台填写。'),
+        h('div', { style: muted }, t('account.panel.codeHint')),
       ),
     h('div', { style: row },
       h('button', {
         style: primary,
         disabled: !!busy,
         onClick: submit,
-      }, busy === 'login' ? '登录中…' : busy === 'claim' ? '绑定中…' : method === 'account' ? '登录' : '绑定')),
-    h('div', { style: { fontSize: 12, color: message.includes('成功') || message.startsWith('已') ? 'var(--dsw-alias-state-success-primary,#047857)' : 'var(--dsw-alias-state-error-primary,#b91c1c)' } }, message || ''),
+      }, busy === 'login' ? t('account.panel.loggingIn') : busy === 'claim' ? t('account.panel.binding') : method === 'account' ? t('account.panel.login') : t('account.panel.bindCode'))),
+    h('div', { style: { fontSize: 12, color: good ? 'var(--dsw-alias-state-success-primary,#047857)' : 'var(--dsw-alias-state-error-primary,#b91c1c)' } }, message || ''),
     servers.length
       ? h('div', { style: { ...row, alignItems: 'stretch', flexDirection: 'column' as const, borderTop: '1px solid var(--dsw-alias-border-l2,#e5e7eb)', paddingTop: 10 } },
-        h('div', { style: muted }, '已绑定服务器'),
+        h('div', { style: muted }, t('account.panel.servers')),
         ...servers.map((entry) => {
           const fields = recordOf(entry)
           const serverBase = strOf(fields.baseUrl)
@@ -293,23 +302,27 @@ function Panel(): ReturnType<typeof h> {
           return h('div', { key: serverBase, style: row },
             h('span', { style: { flex: 1, minWidth: 0 } }, `${serverLabel} · ${serverBase}`),
             active
-              ? h('span', { style: { fontSize: 12, color: 'var(--dsw-alias-state-success-primary,#047857)' } }, '当前')
-              : h('button', { style: button, disabled: !!busy, onClick: () => void run('switch', { baseUrl: serverBase }, () => '已切换服务器') }, '切换'),
+              ? h('span', { style: { fontSize: 12, color: 'var(--dsw-alias-state-success-primary,#047857)' } }, t('account.panel.current'))
+              : h('button', { style: button, disabled: !!busy, onClick: () => void run('switch', { baseUrl: serverBase }, () => t('account.panel.switched')) }, t('account.panel.switch')),
             active
-              ? h('button', { style: button, disabled: !!busy, onClick: () => void run('unbind', {}, () => '已解绑当前服务器') }, '解绑')
+              ? h('button', { style: button, disabled: !!busy, onClick: () => void run('unbind', {}, () => t('account.panel.unboundServer')) }, t('account.panel.unbindServer'))
               : null)
         }))
       : null,
     h('div', { style: row },
       h('span', { style: { ...muted, flex: 1, minWidth: 0 } },
         currentBase
-          ? `当前：${currentName} @ ${currentBase}${currentPaired ? ' · 手机任务已就绪' : ''}`
-          : '尚未绑定'),
+          ? t('account.panel.currentLine', {
+            name: currentName,
+            base: currentBase,
+            phone: currentPaired ? t('account.panel.phoneReady') : '',
+          })
+          : t('account.panel.notBound')),
       signedIn
-        ? h('button', { style: danger, disabled: !!busy, onClick: signOut }, busy === 'logout' ? '退出中…' : '退出登录')
+        ? h('button', { style: danger, disabled: !!busy, onClick: signOut }, busy === 'logout' ? t('account.panel.signingOut') : t('account.panel.signOut'))
         : null)),
     // 账户页下方：手机与主机（B↔C），与上面的平台↔主机（R_AB）各自独立成卡。
-    h(PhoneBindingCard))
+    h(PhoneBindingCard, { t }))
 }
 
 export function apply(ctx: Context): void {
@@ -318,10 +331,10 @@ export function apply(ctx: Context): void {
     const command = scope.get('commandUi') as CommandUiLike
     scope.effect(() => command.register({
       name: 'send-to-phone',
-      label: () => '向手机发指令',
-      description: () => '把内容发给已配对的手机执行',
+      label: () => t('account.command.send'),
+      description: () => t('account.command.sendDescription'),
       available: () => true,
-      ui: { kind: 'action', run: () => { openSendToPhoneDialog() } },
+      ui: { kind: 'action', run: () => { openSendToPhoneDialog(t) } },
     }))
   })
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'awbotdsh-api-link: dictionaries')
@@ -332,7 +345,7 @@ export function apply(ctx: Context): void {
   ctx.slots.inject('sidebar.brand.mark', () =>
     ctx.slots.register({ name: 'sidebar.brand.mark', priority: 1, inject: brandInject }, BrandMark))
   ctx.slots.inject('sidebar.brand.name', () =>
-    ctx.slots.register({ name: 'sidebar.brand.name', priority: 1, inject: brandInject }, BrandName))
+    ctx.slots.register({ name: 'sidebar.brand.name', priority: 1, locale: NS, inject: brandInject }, BrandName))
   // 应用设置：所有应用与基础设置的小卡片都从这里进入；卡片内容由各插件注册。
   const appCards = createAppCardsSource(ctx)
   ctx.slots.inject('settings.section', () =>
@@ -365,7 +378,7 @@ export function apply(ctx: Context): void {
   }
   ctx.slots.inject('settings.app.application', () =>
     ctx.slots.register({
-      name: 'settings.app.application', id: 'awbotdsh-tasks', order: 5, label: '我的任务', locale: NS,
+      name: 'settings.app.application', id: 'awbotdsh-tasks', order: 5, label: () => t('tasks.title'), locale: NS,
       inject: () => ({ onNewTask: startTaskDraft }),
     }, TaskBoardCard),
   )
@@ -380,7 +393,7 @@ export function apply(ctx: Context): void {
     inject: () => ({ onNewTask: startTaskDraft }),
   }, TaskBoardPanel))
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
-    name: 'sidebar.panellist', id: 'awbotdsh-tasks', order: 9, label: '我的任务',
+    name: 'sidebar.panellist', id: 'awbotdsh-tasks', order: 9, label: () => t('tasks.title'), locale: NS,
   }, TasksPanelIcon))
   ctx.slots.inject('settings.onboarding', () =>
     ctx.slots.register({ name: 'settings.onboarding', id: 'awbotdsh-api-link-welcome', order: -200 },
@@ -388,7 +401,7 @@ export function apply(ctx: Context): void {
   )
   // The binding card is part of the account page now, above its identity and balances.
   ctx.slots.inject('settings.account.top', () =>
-    ctx.slots.register({ name: 'settings.account.top' }, Panel),
+    ctx.slots.register({ name: 'settings.account.top' }, () => h(Panel, { t })),
   )
   // 环境监测：检测与安装都在本页；P2P 配置统一在「应用设置 → P2P 设置」，这里不再重复。
   // AI 修复把提示词交给 Agent：Agent 先调 awbotdsh_env_check，与用户确认后逐项调 awbotdsh_env_install。
@@ -407,7 +420,7 @@ export function apply(ctx: Context): void {
   }
   ctx.slots.inject('settings.section', () =>
     ctx.slots.register({
-      name: 'settings.section', id: 'awbotdsh-api-link-env', order: 20, label: '环境监测',
+      name: 'settings.section', id: 'awbotdsh-api-link-env', order: 20, label: () => t('env.title'), locale: NS,
       inject: () => ({ onAiRepair: startEnvRepair }),
     }, EnvPanel),
   )

@@ -3,7 +3,7 @@
  *
  * 库对象与 connect 函数都以参数注入，本模块只负责“把账号变成协议客户端”，
  * 因此装配处可以决定用哪个实现，测试可以喂假对象。
- * @module @aipdd/dsh-awbotdsh-intelligent-work/mail-adapters
+ * @module @aipdd/dsh-awbotdsh-intelligent-ecosystem/mail-adapters
  */
 
 import type { ImapClientLike, MessageParser, PopLines, SmtpTransportLike } from './mail-net.ts'

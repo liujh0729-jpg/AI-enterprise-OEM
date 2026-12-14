@@ -12,7 +12,7 @@ const pnpmEntry=path.join(process.env.APPDATA||path.join(os.homedir(),'AppData',
 const pnpmCommand=process.platform==='win32'?process.execPath:'pnpm';
 const pnpmPrefix=process.platform==='win32'?[pnpmEntry]:[];
 if(process.platform==='win32'&&!existsSync(pnpmEntry))throw new Error(`未找到 pnpm 入口：${pnpmEntry}`);
-const build=spawnSync(pnpmCommand,[...pnpmPrefix,'--filter','@enterprise/contracts','build'],{cwd:root,stdio:'inherit'});if(build.error)throw build.error;if(build.status)process.exit(build.status);
+for(const packageName of ['@enterprise/finance-core','@enterprise/contracts']){const build=spawnSync(pnpmCommand,[...pnpmPrefix,'--filter',packageName,'build'],{cwd:root,stdio:'inherit'});if(build.error)throw build.error;if(build.status)process.exit(build.status);}
 const tempRoot=process.env.ENTERPRISE_TEMP_DIR||path.join(root,'.tmp','dev-runtime');mkdirSync(tempRoot,{recursive:true});
 const runtime=mkdtempSync(path.join(tempRoot,'enterprise-dev-'));for(const dir of ['logs','temp/client_body_temp','temp/proxy_temp','temp/fastcgi_temp','temp/uwsgi_temp','temp/scgi_temp'])mkdirSync(path.join(runtime,dir),{recursive:true});const runtimePath=runtime.split(path.sep).join('/');const conf=readFileSync(path.join(root,'infra/nginx/enterprise.conf'),'utf8');
 writeFileSync(path.join(runtime,'nginx.conf'),`pid ${runtimePath}/nginx.pid;\nerror_log stderr;\nevents {}\nhttp { access_log off; client_body_temp_path ${runtimePath}/body; ${conf} }`);

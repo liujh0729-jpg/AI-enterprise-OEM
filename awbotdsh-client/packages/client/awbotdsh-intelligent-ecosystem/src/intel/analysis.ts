@@ -1,5 +1,5 @@
 import type { InsightContent, InsightFavorite, InsightRun, InsightSource } from '../types.ts'
-import { CORPUS_SOURCE_NAME } from '../corpus/constants.ts'
+import { CORPUS_SOURCE_NAME } from '../corpus/public.ts'
 import type {
   IntelContent,
   IntelCreator,

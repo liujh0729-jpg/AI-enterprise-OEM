@@ -132,6 +132,11 @@ export interface HostAuthorizationControl {
   setAgentBackends?(config: ResolvedConfig): Promise<void>
   setTerminalEnabled?(enabled: boolean): void
   setLoopbackPorts?(ports: readonly number[]): void
+  /**
+   * Broadcast one `awbot.*` event to every connected client; returns the number
+   * of clients reached, so a caller can tell live delivery from outbox-only.
+   */
+  emitHostEvent?(topic: string, payload: unknown): number
   pairingControl?(action: 'start' | 'status' | 'confirm' | 'cancel', input: { sessionId?: string; verificationCode?: string }): Promise<import('./pairing-contract.js').HostPairingView | undefined>
   hostStatus(): {
     deviceId?: string

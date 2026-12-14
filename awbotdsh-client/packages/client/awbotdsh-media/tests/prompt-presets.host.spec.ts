@@ -4,13 +4,14 @@ import {
   promptPresetValue,
   resetPromptPreset,
   savePromptPreset,
-} from '../src/prompt-presets.ts'
+} from '../src/story/prompt-presets.ts'
 import { buildImagePrompt, buildVideoPrompt, portraitImagePrompt, sceneImagePrompt, storyPrompt } from '../src/prompts.ts'
 import { defaultProjectStages, type Beat, type ProjectState, type SceneCard } from '../src/types.ts'
 
 function project(prompts: Record<string, string> = {}): ProjectState {
   return {
     version: 2,
+    schemaVersion: 1,
     id: 'p1',
     title: '测试项目',
     createdAt: '2026-01-01T00:00:00.000Z',

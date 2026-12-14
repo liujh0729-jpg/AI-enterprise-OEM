@@ -21,7 +21,7 @@ const info = { documentType: 'text', renderBackend: 'ganesh', width: 100, height
 const slideInfo = { ...info, documentType: 'presentation', parts: [{ index: 0, name: 'First' }, { index: 1, name: 'Second' }] } as const
 const slides = { ...source, address: 'dsh-resource://file/session/fixture/slides.pptx', path: 'slides.pptx' }
 
-function documentMock(close: () => Promise<void>, initialInfo: EditorDocument['initialInfo'] = info) {
+function documentMock(close: () => Promise<void>, initialInfo: EditorDocument['initialInfo'] = info, writable = false) {
   const listeners = new Set<(event: EditorEvent) => void>()
   let currentInfo = initialInfo
   const checkPaintPart = (area: Parameters<EditorDocument['render']>[0]): void => {
@@ -29,7 +29,7 @@ function documentMock(close: () => Promise<void>, initialInfo: EditorDocument['i
       throw new Error('A background part requires a presentation')
   }
   const document = {
-    processId: 7, initialInfo, missingFonts: [], writable: false, revision: 0, close,
+    processId: 7, initialInfo, missingFonts: [], writable, revision: 0, close,
     onEvent: (listener: (event: EditorEvent) => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
     attachSurfaceTransport: vi.fn<EditorDocument['attachSurfaceTransport']>(async () => {}),
     detachSurfaceTransport: vi.fn<EditorDocument['detachSurfaceTransport']>(async () => {}),
@@ -45,7 +45,8 @@ function documentMock(close: () => Promise<void>, initialInfo: EditorDocument['i
       return { width: 1, height: 2, shared: true as const, requestId: 'frame', revision: 0 }
     }),
     presentation: vi.fn<EditorDocument['presentation']>(async () => {}), getSelection: vi.fn(async () => 'selected'), dispatch: vi.fn(async () => {}),
-    input: vi.fn(async () => {}),
+    input: vi.fn<EditorDocument['input']>(async () => {}),
+    exportSnapshot: vi.fn<EditorDocument['exportSnapshot']>(async () => ({ bytes: Uint8Array.of(5), format: 'docx', revision: 1 })),
   } satisfies Partial<EditorDocument>
   return { document: document as Partial<EditorDocument> as EditorDocument, mock: document,
     emit: (event: EditorEvent) => { for (const listener of listeners) listener(event) } }
@@ -65,6 +66,11 @@ async function fixture(options: {
     processPathFromHostPath: vi.fn((path: string): string | undefined => path),
     stat: vi.fn(async (): Promise<{ type: string; version: string } | undefined> => ({ type: 'file', version: 'v1' })),
     readBytes: vi.fn(async () => Uint8Array.of(1)),
+    writeBytes: vi.fn(async (): Promise<{ operation: 'create' | 'update'; version: string }> => ({ operation: 'update', version: 'v2' })),
+  }
+  /** Authorized workspace file the save path re-checks before writing; tests change its version to model an external edit. */
+  const files = {
+    stat: vi.fn(async (): Promise<{ absolutePath: string; version: string }> => ({ absolutePath: '/workspace/file.docx', version: 'v1' })),
   }
   // Open channels; deleting one models Desktop invalidating it.
   const channels = new Set<FrameRxId>()
@@ -87,8 +93,8 @@ async function fixture(options: {
   } satisfies FrameForwardingService
   const closed = vi.fn(async () => {})
   const documents: ReturnType<typeof documentMock>[] = []
-  const openDocument = vi.fn(async (_request: OfficeEditorRequest): Promise<EditorDocument> => {
-    const created = documentMock(closed, options.documentInfo)
+  const openDocument = vi.fn(async (request: OfficeEditorRequest): Promise<EditorDocument> => {
+    const created = documentMock(closed, options.documentInfo, request.writable === true)
     documents.push(created)
     return created.document
   })
@@ -97,13 +103,14 @@ async function fixture(options: {
   const discoverRuntime = vi.fn(async (): Promise<RuntimeInfo | undefined> => runtime)
   const officeKit = { discoverRuntime, openDocument } satisfies Pick<OfficeKit, 'discoverRuntime' | 'openDocument'>
   ctx.provide('fs', fs as never)
+  ctx.provide('workspaceFiles', files as never)
   ctx.provide('sandboxPolicy', { workspaceRoot: '/workspace' } as never)
   if (options.officeKit !== 'absent') ctx.provide('officeKit', officeKit as never)
   if (options.capabilities !== 'absent') ctx.provide('frameForwarding', frameForwarding)
   /** Arrange the next engine the service opens before it is used. */
   const next = (arrange: (created: ReturnType<typeof documentMock>) => void) => {
-    openDocument.mockImplementationOnce(async () => {
-      const created = documentMock(closed, options.documentInfo)
+    openDocument.mockImplementationOnce(async (request) => {
+      const created = documentMock(closed, options.documentInfo, request.writable === true)
       arrange(created)
       documents.push(created)
       return created.document
@@ -122,7 +129,8 @@ async function fixture(options: {
   }
   const dispose = async () => { await ctx.fiber.dispose() }
   return {
-    ctx, service, fs, frameForwarding, officeKit, channels, closed, documents, next, warn, open, dispose, [Symbol.asyncDispose]: dispose,
+    ctx, service, fs, files, frameForwarding, officeKit, channels, closed, documents, next, warn, open, dispose,
+    [Symbol.asyncDispose]: dispose,
   }
 }
 
@@ -183,7 +191,7 @@ test('document operations are published under the officePreview Remote namespace
   expect(remoteMethods(f.service).map(({ method, mode }) => [method, mode ?? 'unary'])).toEqual([
     ['availability', 'unary'], ['open', 'stream'], ['events', 'stream'], ['retain', 'stream'], ['info', 'unary'], ['viewport', 'unary'], ['part', 'unary'], ['paint', 'unary'],
     ['pagePreview', 'unary'], ['values', 'unary'], ['presentation', 'unary'], ['selection', 'unary'], ['command', 'unary'],
-    ['input', 'unary'], ['reconnect', 'unary'], ['release', 'unary'],
+    ['input', 'unary'], ['revision', 'unary'], ['save', 'unary'], ['reconnect', 'unary'], ['release', 'unary'],
   ])
 })
 
@@ -256,7 +264,7 @@ test('opening reports loading stages, resolves the path in the Session workspace
   expect(opened.document).toEqual({
     documentId: expect.any(String) as string as OfficeDocumentId,
     nativeView: { rx: rx(1), frameTimeoutMs: 1 },
-    info, format: 'docx', version: 'v1',
+    info, format: 'docx', version: 'v1', writable: false,
     rendering: { operationTimeoutMs: 30000, overscanViewports: 0.5, reanchorHysteresis: 0.25, zoomSettleMs: 120, creditRetryLimit: 3,
       maxPagePreviewBytes: 32 * 1024 * 1024 },
   } satisfies OfficeOpenedDocument)
@@ -668,6 +676,98 @@ test('document operations bound native coordinates and render through the shared
   expect(native.waitForInput).not.toHaveBeenCalled()
   await f.service.release(id)
   await expect(f.service.info(id)).rejects.toThrow('Office document is closed.')
+})
+
+test('an editable document accepts typed input, pastes and content commands, then saves its snapshot back to the file', async () => {
+  await using f = await fixture()
+  const opened = await f.open({ ...source, writable: true })
+  expect(opened.document).toMatchObject({ writable: true })
+  expect(f.officeKit.openDocument.mock.calls[0]![0]).toMatchObject({ writable: true })
+  const id = opened.document!.documentId, native = f.documents[0]!.mock
+  const typed = { op: 'key', type: 0, character: 65, key: 0 } as const
+  const pasted = { op: 'paste', mime: 'text/plain;charset=utf-8', text: 'hi' } as const
+  const composed = { op: 'composition', type: 2, text: 'あ' } as const
+  for (const input of [typed, pasted, composed]) await f.service.input(id, input)
+  expect(native.input.mock.calls.map(([event]) => event)).toEqual([typed, pasted, composed])
+  await f.service.command(id, { command: 'Bold', arguments: {} })
+  expect(native.dispatch).toHaveBeenLastCalledWith('Bold', {})
+  await expect(f.service.input(id, { op: 'paste', mime: 'text/plain;charset=utf-8',
+    text: 'x'.repeat(f.service.config.maxInputTextBytes + 1) })).rejects.toMatchObject({ code: 'gateway/bad-request' })
+  // Navigation keys keep working through the same entry while the engine holds a new content revision.
+  ;(native as unknown as { revision: number }).revision = 3
+  expect(await f.service.revision(id)).toMatchObject({ revision: 3, writable: true, version: 'v1', dirty: true })
+  native.exportSnapshot.mockResolvedValueOnce({ bytes: Uint8Array.of(9, 8, 7), format: 'docx', revision: 3 })
+  expect(await f.service.save(id)).toMatchObject({ documentId: id, revision: 3, version: 'v2', bytes: 3 })
+  expect(f.fs.writeBytes).toHaveBeenCalledExactlyOnceWith(
+    { targetKey: '/workspace/file.docx', displayPath: '/workspace/file.docx' },
+    Uint8Array.of(9, 8, 7),
+    { kind: 'replaceIfVersion', version: 'v1' },
+  )
+  expect(await f.service.revision(id)).toMatchObject({ revision: 3, version: 'v2', writable: true, dirty: false })
+})
+
+test('a read-only document refuses content input, content commands and saving with a structured reason', async () => {
+  await using f = await fixture()
+  const id = (await f.open()).document!.documentId, native = f.documents[0]!.mock
+  for (const input of [
+    { op: 'key', type: 0, character: 65, key: 1024 } as const,
+    { op: 'paste', mime: 'text/plain;charset=utf-8', text: 'hi' } as const,
+    { op: 'composition', type: 2, text: 'あ' } as const,
+  ]) {
+    await expect(f.service.input(id, input)).rejects.toMatchObject({
+      code: 'office/document-read-only', details: { operation: 'input' }, message: 'Office document is read-only.',
+    })
+  }
+  await expect(f.service.command(id, { command: 'Bold', arguments: {} }))
+    .rejects.toMatchObject({ code: 'office/document-read-only', details: { operation: 'command' } })
+  await f.service.command(id, { command: 'SelectAll', arguments: {} })
+  expect(native.dispatch).toHaveBeenCalledExactlyOnceWith('SelectAll', {})
+  await expect(f.service.save(id)).rejects.toMatchObject({
+    code: 'office/document-read-only', details: { operation: 'save' }, message: 'Office document is read-only.',
+  })
+  expect(native.exportSnapshot).not.toHaveBeenCalled()
+  expect(f.fs.writeBytes).not.toHaveBeenCalled()
+})
+
+test('saving refuses a file that changed after the document read it and never leaves a half-written file', async () => {
+  await using f = await fixture()
+  const id = (await f.open({ ...source, writable: true })).document!.documentId
+  const native = f.documents[0]!.mock
+  f.files.stat.mockResolvedValueOnce({ absolutePath: '/workspace/file.docx', version: 'external' })
+  await expect(f.service.save(id)).rejects.toMatchObject({ code: 'office/save-conflict', details: { reason: 'source-changed' } })
+  expect(native.exportSnapshot).not.toHaveBeenCalled()
+  // The write guard closes the window between the observation and the atomic replacement.
+  f.fs.writeBytes.mockRejectedValueOnce(Object.assign(new Error('stale'), { code: 'FS_STALE_VERSION' }))
+  await expect(f.service.save(id)).rejects.toMatchObject({ code: 'office/save-conflict', details: { reason: 'source-changed' } })
+  // A deleted or relinked path is no longer the file this document read.
+  f.files.stat.mockRejectedValueOnce(new Error('no entry at "file.docx"'))
+  await expect(f.service.save(id)).rejects.toMatchObject({ code: 'office/save-conflict', details: { reason: 'source-changed' } })
+  // An engine that cannot export leaves the file untouched and reports why.
+  native.exportSnapshot.mockRejectedValueOnce(new Error('export failed'))
+  await expect(f.service.save(id)).rejects.toMatchObject({ code: 'office/save-failed', details: { reason: 'snapshot' } })
+  // A snapshot above the document byte limit is refused before any write.
+  native.exportSnapshot.mockResolvedValueOnce({ bytes: new Uint8Array(f.service.config.maxDocumentBytes + 1), format: 'docx', revision: 1 })
+  await expect(f.service.save(id)).rejects.toMatchObject({ code: 'office/save-failed', details: { reason: 'too-large' } })
+  expect(f.fs.writeBytes).toHaveBeenCalledOnce()
+  // The document keeps its saved revision, so a later save after the external edit is a fresh check.
+  expect(await f.service.revision(id)).toMatchObject({ version: 'v1' })
+})
+
+test('an engine that grants no editing leaves the preview read-only, and the other permission replaces the document', async () => {
+  await using f = await fixture()
+  f.officeKit.openDocument.mockImplementationOnce(async () => {
+    const created = documentMock(f.closed, info, false)
+    f.documents.push(created)
+    return created.document
+  })
+  const degraded = await f.open({ ...source, writable: true })
+  expect(degraded.document).toMatchObject({ writable: false })
+  expect(f.warn).toHaveBeenCalledWith('Native Office editing is unavailable for this document; it opened read-only.')
+  await expect(f.service.save(degraded.document!.documentId))
+    .rejects.toMatchObject({ code: 'office/document-read-only' })
+  const editable = await f.open({ ...source, writable: true })
+  expect(editable.document?.documentId).not.toBe(degraded.document!.documentId)
+  expect(f.closed).toHaveBeenCalledOnce()
 })
 
 test('a document view waiting for its engine delays only its own later operations', async () => {

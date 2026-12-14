@@ -1,5 +1,5 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { JobHandle, JobId, JobRegistry, JobSpec, JobView } from '@deepseek-ai/dsh-jobs'
+import type { JobEvents, JobHandle, JobId, JobRegistry, JobSpec, JobView } from '@deepseek-ai/dsh-jobs'
 
 declare module '@deepseek-ai/dsh-jobs' {
   interface JobKindMap {
@@ -14,6 +14,72 @@ export interface JobStarter {
   get(id: JobId, caller?: Parameters<JobRegistry['get']>[1]): JobView
   kill(id: JobId, caller?: Parameters<JobRegistry['kill']>[1], reason?: string): 'requested' | 'already-finished'
   attachController(name: string): () => void
+  /**
+   * Lifecycle stream of the registry. When the host exposes it, a project
+   * registration ends exactly when its job leaves the visible set; a host
+   * without it keeps registrations until the owning service is disposed.
+   */
+  readonly events?: JobEvents
+}
+
+/** One job projection plus the explicit project metadata this package recorded at submit time. */
+export interface ProjectJobView extends JobView {
+  /** Owning drama project recorded by {@link submitJob}; absent while unknown. */
+  readonly projectId?: string
+  /** True only when a submit-time registration named this job's project. */
+  readonly projectIdKnown?: boolean
+}
+
+/**
+ * Explicit jobId → projectId table owned by this adapter.
+ *
+ * The host `JobSpec` carries no project field, so a label is display text and
+ * can never be parsed back into an owner. Registrations are written by
+ * {@link submitJob} while the job starts and dropped when the registry reports
+ * the job removed, so a restarted or unknown job stays unknown instead of
+ * being guessed from its label.
+ */
+export class JobProjects {
+  private readonly projects = new Map<string, string>()
+  private unwatch: (() => void) | undefined
+
+  /** Follow registry removals once; hosts without a lifecycle stream keep entries for the service lifetime. */
+  watch(jobs: JobStarter): void {
+    if (this.unwatch !== undefined) return
+    const events = jobs.events
+    if (events === undefined) return
+    try {
+      this.unwatch = events.subscribe({ owners: 'all' }, event => {
+        if (event.type === 'removed') this.projects.delete(String(event.job.id))
+      })
+    } catch (error) {
+      // A host without a usable lifecycle stream keeps registrations until the owning service is disposed.
+      void error
+    }
+  }
+
+  /** Record (or clear, for an empty project id) the project one submitted job works on. */
+  remember(jobId: JobId | string, projectId: string): void {
+    const project = projectId.trim()
+    if (project === '') this.projects.delete(String(jobId))
+    else this.projects.set(String(jobId), project)
+  }
+
+  /** Project recorded for a job id, or undefined when the job predates this table. */
+  projectIdOf(jobId: JobId | string): string | undefined {
+    return this.projects.get(String(jobId))
+  }
+
+  /** Drop one registration; returns whether there was one. */
+  forget(jobId: JobId | string): boolean {
+    return this.projects.delete(String(jobId))
+  }
+
+  /** Project one job view with its explicit metadata; an unregistered job is marked unknown. */
+  view(job: JobView): ProjectJobView {
+    const projectId = this.projects.get(String(job.id))
+    return projectId === undefined ? { ...job, projectIdKnown: false } : { ...job, projectId, projectIdKnown: true }
+  }
 }
 
 /** Model-facing label of one job, used to group the drama jobs a project started. */
@@ -42,11 +108,21 @@ export interface LegacyJob {
   log: string[]
 }
 
-/** One job as the panel reads it, with the project id recovered from its label. */
+/**
+ * One job as the panel reads it.
+ *
+ * The project id comes only from the explicit metadata attached by
+ * {@link JobProjects.view}; the label is display text and is never parsed. A
+ * job without a registration reports an empty `projectId` and
+ * `projectIdKnown: false` instead of a guessed owner.
+ * @param job - registry projection, optionally carrying explicit project metadata.
+ */
 export function jobSummary(job: JobView): Record<string, unknown> {
+  const project = jobProjectIdOf(job) ?? ''
   return {
     id: job.id,
-    projectId: projectIdOf(job.label) ?? '',
+    projectId: project,
+    projectIdKnown: project !== '',
     label: job.label,
     status: job.status,
     progress: job.progress ?? '',
@@ -56,21 +132,32 @@ export function jobSummary(job: JobView): Record<string, unknown> {
   }
 }
 
+/** Explicit project metadata already attached to a projection, never read from its label. */
+function jobProjectIdOf(job: JobView): string | undefined {
+  const project = (job as ProjectJobView).projectId
+  return project === undefined || project === '' ? undefined : project
+}
+
 export interface SubmitJobOptions {
   /** Owning session; omitted runs the job unowned and open to every caller. */
   readonly owner?: string
   readonly label: string
-  /** Drama project the job works on; encoded in the label so the task manager can group it. */
+  /** Drama project the job works on; registered explicitly, never recovered from the label. */
   readonly projectId?: string
+  /** Registry that owns the explicit jobId → projectId table. */
+  readonly projects?: JobProjects
   readonly work: (controls: LegacyJobControls) => Promise<unknown>
 }
 
-/** Model-facing label of one job: `[projectId] label`, or the bare label for non-project work. */
+/** Model-facing label of one job: `[projectId] label`, or the bare label for non-project work. Display only. */
 export function jobLabelOf(projectId: string | undefined, label: string): string {
   return projectId ? `[${projectId}] ${label}` : label
 }
 
-/** Project id encoded in a job label by {@link jobLabelOf}, or undefined. */
+/**
+ * Project id still embedded in a legacy label written by {@link jobLabelOf}.
+ * Display/back-compat only: new code reads ownership from {@link JobProjects}.
+ */
 export function projectIdOf(label: string): string | undefined {
   const match = /^\[([^\]]+)\] /.exec(label)
   return match?.[1]
@@ -80,7 +167,7 @@ export function projectIdOf(label: string): string | undefined {
  * Run one long task through the harness registry so the model can see, wait on
  * and kill it and the user sees it in the task manager.
  * @param jobs - the registry, or null when the composition loads none.
- * @param options - owner, label and the work to run.
+ * @param options - owner, label, project registration and the work to run.
  * @returns the registry job as the legacy callers read it.
  */
 export function submitJob(jobs: JobStarter | null, options: SubmitJobOptions): LegacyJob {
@@ -138,6 +225,12 @@ export function submitJob(jobs: JobStarter | null, options: SubmitJobOptions): L
     },
   })
   legacy.id = id
+  // The project is recorded against the registry-issued id, not parsed out of
+  // the display label: later status/list reads must not depend on label text.
+  if (options.projects !== undefined) {
+    options.projects.watch(jobs)
+    if (options.projectId !== undefined) options.projects.remember(id, options.projectId)
+  }
   return legacy
 }
 

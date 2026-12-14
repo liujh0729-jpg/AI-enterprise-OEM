@@ -59,13 +59,13 @@ function fixture() {
   vi.spyOn(office.connection, 'frameForwardingSession').mockImplementation(id => sessions.get(id))
   ctx.effect(() => async () => { await Promise.all([...sessions.values()].map(session => session.close())) })
   let opens = 0
-  const open = vi.spyOn(office.connection, 'open').mockImplementation(async ({ address }): Promise<OfficeOpenedDocument> => {
+  const open = vi.spyOn(office.connection, 'open').mockImplementation(async ({ address, writable }): Promise<OfficeOpenedDocument> => {
     calls.push({ op: 'open', id: undefined })
     const format = formats.find(format => address.endsWith(format.extension))!
     const id = brandString<OfficeDocumentId>(`${format.extension}-${++opens}`)
     sessions.set(id, new FrameForwardingOfficeSession(wire.client.connect(brandString<FrameRxId>(id)), 1000))
     return {
-      documentId: id, format: format.extension, version: 'v1',
+      documentId: id, format: format.extension, version: 'v1', writable: writable === true,
       rendering: { operationTimeoutMs: 30000, overscanViewports: 0.5, reanchorHysteresis: 0.25, zoomSettleMs: 0, creditRetryLimit: 3,
         maxPagePreviewBytes: 1048576 },
       info: { renderBackend: 'ganesh', documentType: format.documentType, width: 15000, height: 18000, rectangles: '0,0,15000,18000',

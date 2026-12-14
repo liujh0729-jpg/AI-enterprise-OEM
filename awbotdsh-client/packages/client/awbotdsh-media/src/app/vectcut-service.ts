@@ -1,0 +1,459 @@
+import { join } from 'node:path'
+import type { JobStarter } from '../jobs-adapters.js'
+import {
+  applyPreset,
+  createPresetFromProject,
+  deletePreset,
+  listPresets,
+  renamePreset,
+} from '../tools/vectcut/presets.js'
+import {
+  createCustomTemplate,
+  deleteCustomTemplate,
+  listCustomTemplates,
+  renameCustomTemplate,
+} from '../tools/vectcut/custom-templates.js'
+import {
+  draftCoverFile,
+  listDrafts,
+  runDraftAction,
+  type DraftActionInput,
+} from '../tools/vectcut/library.js'
+import { listTemplates } from '../tools/vectcut/templates.js'
+import type { VectcutToolBridge } from '../tools/vectcut/tools.js'
+import { saveProjectDraft } from '../tools/vectcut/draft.js'
+import { loadProject as loadVectcutProject } from '../tools/vectcut/project.js'
+import {
+  automationRoot,
+  buildAutomationDraft,
+  createAutomationRecord,
+  listAutomationRecords,
+  listRecentAutomationRecords,
+  loadAutomationRecord,
+  newAutomationId,
+  normalizeAutomationInput,
+  normalizePlan,
+  openAutomationEditor,
+  planAutomation,
+  previewFileOf,
+  probeAutomationAssets,
+  renderAutomationPreview,
+  resumeAutomation,
+  saveAutomationRecord,
+} from '../tools/vectcut/automation.js'
+import type { AutomationRecord } from '../tools/vectcut/automation-types.js'
+import { AUTOMATION_CANCELLED_ERROR, applyJobTerminal } from '../tools/vectcut/job-state.js'
+import type { DetectedEditor } from '../tools/vectcut/editor.js'
+import { AppService, asText } from './deps.js'
+
+/**
+ * Persisted automation record plus the backend job executing it.
+ * The record schema itself lives in vectcut-automation-types; the job link is
+ * written by this service and is the single source of truth for the record's
+ * terminal status (see vectcut-job-state).
+ */
+type AutomationRecordWithJob = AutomationRecord & { jobId?: string }
+
+/** 分区块容错的错误文案：带上区块名与原因，面板可直接展示。 */
+function libraryErrorText(area: string, reason: unknown): string {
+  const detail = reason instanceof Error ? reason.message : String(reason)
+  return `${area}读取失败：${detail}`
+}
+
+/** Tools 上下文（VectCut 分支）：AI 剪映自动化、草稿、预设与编辑器。 */
+export class VectcutService extends AppService {
+  /** 记录关联 job 的只读投影；没有关联、宿主没任务服务或 job 已不存在时为 null。 */
+  private jobSnapshotOf(jobId: string): ReturnType<JobStarter['get']> | null {
+    const id = jobId.trim()
+    const jobs = this.jobs
+    if (id === '' || jobs === null) return null
+    try {
+      return jobs.get(id as Parameters<JobStarter['get']>[0])
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * 把记录的终态对齐到关联 job（job 是单一真相），有变化才落盘。
+   * 读接口与恢复入口都用它，保证 panel 看到的 done/failed/cancelled 一定来自 job 结算，
+   * 阶段名、计划、草稿、预览等其余字段原样保留。
+   */
+  private async alignRecordFromJob(record: AutomationRecord): Promise<AutomationRecord> {
+    const jobId = record.jobId ?? ''
+    if (jobId.trim() === '') return record
+    const aligned = applyJobTerminal(record, this.jobSnapshotOf(jobId))
+    if (aligned === record) return record
+    Object.assign(record, aligned)
+    try {
+      await saveAutomationRecord(record)
+    } catch {
+      // 读接口不因记录写盘失败而失败；返回值仍以 job 派生结果为准。
+    }
+    return record
+  }
+
+  /** 让 AWBotDSH 文本模型把主题拆成分镜；只读本机素材，不生成媒体。 */
+  async planVectcutAutomation(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const input = normalizeAutomationInput(body, this.currentSettings())
+    return { plan: await planAutomation(this.llm, input) }
+  }
+
+  /** 纯本地一键：模型规划分镜 → 组装草稿 → 安装到剪映 → 可选预览与拉起编辑器。 */
+  async startVectcutAutomation(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const input = normalizeAutomationInput(body, this.currentSettings())
+    const id = newAutomationId()
+    const record: AutomationRecordWithJob = createAutomationRecord(id, input)
+    await saveAutomationRecord(record)
+    const job = this.submit('', 'AI 剪映自动化', async (controls) => {
+      const signal = controls.signal
+      const update = async (patch: Partial<AutomationRecord>): Promise<void> => {
+        Object.assign(record, patch, { updatedAt: new Date().toISOString() })
+        try {
+          await saveAutomationRecord(record)
+        } catch {
+          // 记录写入失败不应中断已经开始的草稿生成。
+        }
+      }
+      const note = async (line: string): Promise<void> => {
+        record.log = [...record.log.slice(-100), line]
+        controls.log(line)
+        await update({})
+      }
+      try {
+        // 取消传播：每个阶段边界都检查 signal，取消后不再提交新产物。
+        signal.throwIfAborted()
+        controls.progress(0, 4, '规划分镜')
+        await update({ phase: 'planning' })
+        const plan = body.plan !== undefined && body.plan !== null
+          ? await (async () => {
+            const probed = await probeAutomationAssets(input.mediaPaths, signal)
+            const adopted = normalizePlan(body.plan, input, probed.assets)
+            return { ...adopted, warnings: [...probed.warnings, ...adopted.warnings] }
+          })()
+          : await planAutomation(this.llm, input, signal)
+        signal.throwIfAborted()
+        await update({ plan, phase: 'assembling' })
+        controls.progress(1, 4, '生成草稿')
+        const built = await buildAutomationDraft(plan, input, signal)
+        // 草稿已落盘即为提交点：先记账再检查取消，恢复时才能跳过已提交步骤。
+        await update({
+          projectId: built.projectId,
+          draftDir: built.draft.draftDir,
+          installed: built.draft.installed ?? null,
+          installError: built.draft.installError ?? '',
+          warnings: [...plan.warnings, ...built.warnings],
+        })
+        await note(built.draft.installed !== null
+          ? `草稿已安装：${built.draft.installed.draftDir}`
+          : `草稿已保存：${built.draft.draftDir}`)
+        signal.throwIfAborted()
+        if (input.generatePreview) {
+          await update({ phase: 'preview' })
+          controls.progress(2, 4, '渲染预览')
+          const preview = await renderAutomationPreview(plan, join(automationRoot(), id), signal)
+          if (preview.skipped !== null) await note(preview.skipped)
+          if (preview.warnings.length > 0) await update({ warnings: [...record.warnings, ...preview.warnings] })
+          if (preview.path !== '') await update({ previewPath: preview.path })
+          signal.throwIfAborted()
+        }
+        let editorLaunch: DetectedEditor | null = null
+        if (input.openEditor) {
+          signal.throwIfAborted()
+          await update({ phase: 'launching' })
+          controls.progress(3, 4, '打开剪映')
+          try {
+            editorLaunch = await openAutomationEditor(input.editor, undefined, signal)
+          } catch (error) {
+            // 取消不是拉起失败：交给外层统一落 cancelled。
+            if (signal.aborted) throw error
+            await note(error instanceof Error ? error.message : String(error))
+          }
+        }
+        signal.throwIfAborted()
+        await update({ status: 'done', phase: 'done', editorLaunch, progress: { done: 4, total: 4, label: '完成' } })
+        return { automationId: id }
+      } catch (error) {
+        const cancelled = signal.aborted
+        await update({
+          status: cancelled ? 'cancelled' : 'failed',
+          phase: cancelled ? 'cancelled' : 'failed',
+          error: cancelled ? AUTOMATION_CANCELLED_ERROR : error instanceof Error ? error.message : String(error),
+        })
+        throw error
+      }
+    })
+    // 记录与后台任务的关联：取消接口（POST /api/drama/vectcut/automation/cancel）据此停止 job，
+    // 记录的终态也从这条关联派生。
+    const jobId = asText((job as { id?: unknown }).id)
+    if (jobId) {
+      record.jobId = jobId
+      Object.assign(record, applyJobTerminal(record, this.jobSnapshotOf(jobId)))
+      try {
+        await saveAutomationRecord(record)
+      } catch {
+        // 记录写入失败不应让已经开始的任务失败；此时取消接口会报「没有关联的后台任务」。
+      }
+    }
+    return { job, automationId: id }
+  }
+
+  /**
+   * Cancel one running AI 剪映 automation: stop its backend job, then record it as cancelled.
+   * A record without a linked job (or a job that already settled) fails with an explicit
+   * reason instead of reporting a cancellation that did not stop anything.
+   * @param id - automation record id.
+   * @returns the cancelled record and the registry's kill acknowledgement.
+   */
+  async cancelVectcutAutomation(id: string): Promise<Record<string, unknown>> {
+    const loaded = await loadAutomationRecord(id) as AutomationRecordWithJob
+    // 先把记录对齐到 job 已报告的终态，避免对已完成的任务重复取消。
+    const record = await this.alignRecordFromJob(loaded)
+    const jobId = (record.jobId ?? '').trim()
+    if (!jobId) throw new Error(`自动化 ${id} 没有关联的后台任务，无法取消`)
+    const jobs = this.jobs
+    if (jobs === null) throw new Error('后台任务不可用：当前宿主未加载任务管理服务（ctx.jobs）')
+    const job = (() => {
+      try {
+        return jobs.get(jobId as Parameters<JobStarter['get']>[0])
+      } catch {
+        throw new Error(`自动化 ${id} 的后台任务 ${jobId} 已不存在，无法取消`)
+      }
+    })()
+    if (job.status !== 'running') throw new Error(`自动化 ${id} 的后台任务 ${jobId} 状态为 ${job.status}，无法再次取消`)
+    if (record.status !== 'running') {
+      throw new Error(`自动化 ${id} 已${record.status === 'cancelled' ? '取消' : '结束'}，无需取消`)
+    }
+    const cancel = jobs.kill(jobId as Parameters<JobStarter['kill']>[0], undefined, '用户取消')
+    // kill 是终态的权威：job 结算为 killed，记录同步落 cancelled，不再产生新产物。
+    Object.assign(record, {
+      status: 'cancelled',
+      phase: 'cancelled',
+      error: AUTOMATION_CANCELLED_ERROR,
+      updatedAt: new Date().toISOString(),
+    })
+    try {
+      await saveAutomationRecord(record)
+    } catch {
+      // 任务已被停止；记录写入失败不影响本次取消结果。
+    }
+    return { automation: record, cancel }
+  }
+
+  async vectcutAutomation(id: string): Promise<AutomationRecord> {
+    return this.alignRecordFromJob(await loadAutomationRecord(id))
+  }
+
+  /** Recent automation records, newest first; the panel offers recovery on failed/cancelled ones. */
+  async recentVectcutAutomations(limit = 10): Promise<AutomationRecord[]> {
+    const records = await listRecentAutomationRecords(limit)
+    return Promise.all(records.map(record => this.alignRecordFromJob(record)))
+  }
+
+  /**
+   * Resume one unfinished automation as a new background job. The job id is
+   * recorded before the recovery work starts, so the same cancel endpoint can
+   * still stop it.
+   * @param id - automation record id.
+   * @returns the new job and the resumed record id.
+   */
+  async resumeVectcutAutomation(id: string): Promise<Record<string, unknown>> {
+    // 恢复入口同样先从 job 对齐终态：已完成的任务不再被误恢复，取消的任务按实际进度跳过已提交步骤。
+    const existing = await this.alignRecordFromJob(await loadAutomationRecord(id))
+    if (existing.status === 'running') throw new Error(`自动化任务 ${id} 仍在运行；请等待结束，或先取消再恢复`)
+    if (existing.status === 'done') throw new Error(`自动化任务 ${id} 已完成，无需恢复`)
+    let release = (): void => {}
+    const ready = new Promise<void>((resolve) => { release = resolve })
+    const job = this.submit('', '恢复 AI 剪映自动化', async (controls) => {
+      await ready
+      return resumeAutomation(id, { llm: this.llm, signal: controls.signal })
+    })
+    const jobId = asText((job as { id?: unknown }).id)
+    if (jobId) {
+      try {
+        const record = await loadAutomationRecord(id)
+        record.jobId = jobId
+        Object.assign(record, applyJobTerminal(record, this.jobSnapshotOf(jobId)))
+        await saveAutomationRecord(record)
+      } catch {
+        // 记录写入失败不应阻止恢复；此时取消接口可能找不到本次任务。
+      }
+    }
+    release()
+    return { job, automationId: id }
+  }
+
+  async vectcutAutomations(): Promise<AutomationRecord[]> {
+    const records = await listAutomationRecords(20)
+    return Promise.all(records.map(record => this.alignRecordFromJob(record)))
+  }
+
+  async vectcutAutomationPreview(id: string): Promise<string> {
+    return previewFileOf(id)
+  }
+
+  async openVectcutEditor(editor: string): Promise<DetectedEditor> {
+    return openAutomationEditor(editor === 'jianying' || editor === 'capcut' ? editor : 'auto')
+  }
+
+  /**
+   * Everything the AI 剪映自动化 workspace renders in one request.
+   * 三个区块各自容错：草稿、预设、自建模板任一失败只让该区块为空并给出提示，
+   * 精选模板与其余区块照常返回，接口本身仍为 200。
+   */
+  async vectcutLibrary(): Promise<Record<string, unknown>> {
+    const [drafts, presets, customTemplates] = await Promise.allSettled([
+      listDrafts(),
+      listPresets(),
+      listCustomTemplates(),
+    ])
+    const errors: Record<string, string> = {}
+    if (drafts.status === 'rejected') errors.drafts = libraryErrorText('草稿库', drafts.reason)
+    if (presets.status === 'rejected') errors.presets = libraryErrorText('预设库', presets.reason)
+    if (customTemplates.status === 'rejected') errors.customTemplates = libraryErrorText('我的模板', customTemplates.reason)
+    return {
+      templates: listTemplates(),
+      customTemplates: customTemplates.status === 'fulfilled' ? customTemplates.value : [],
+      presets: presets.status === 'fulfilled' ? presets.value : [],
+      drafts: drafts.status === 'fulfilled' ? drafts.value : [],
+      errors,
+    }
+  }
+
+  /** 「我的模板」增删改：自建口播/图文/混剪制作配方，独立于精选模板与自动化模板 id 表。 */
+  async vectcutTemplateAction(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const action = asText(body.action)
+    if (action === 'create') {
+      return {
+        ok: true,
+        template: await createCustomTemplate({
+          name: asText(body.name) || undefined,
+          type: asText(body.type) || undefined,
+          brief: asText(body.brief) || undefined,
+          aspect: asText(body.aspect) || undefined,
+          targetDurationSec: body.targetDurationSec === undefined ? undefined : Number(body.targetDurationSec),
+          mediaHint: asText(body.mediaHint) || undefined,
+        }),
+      }
+    }
+    if (action === 'delete') {
+      return { ...await deleteCustomTemplate(asText(body.id)) }
+    }
+    if (action === 'rename') {
+      return { ok: true, template: await renameCustomTemplate(asText(body.id), asText(body.name)) }
+    }
+    throw new Error('不支持的模板操作：只支持 create、delete、rename')
+  }
+
+  vectcutDraftCover(id: string): string {
+    return draftCoverFile(id)
+  }
+
+  async vectcutDraftAction(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const action = asText(body.action) as DraftActionInput['action']
+    if (!['rename', 'duplicate', 'delete', 'install', 'import', 'reveal'].includes(action)) throw new Error('不支持的草稿操作')
+    const editorValue = asText(body.editor)
+    const result = await runDraftAction({
+      action,
+      id: asText(body.id) || asText(body.draftId),
+      name: asText(body.name),
+      sourceDir: asText(body.sourceDir),
+      editor: editorValue === 'jianying' || editorValue === 'capcut' ? editorValue : 'auto',
+      overwrite: body.overwrite === true,
+    })
+    return result as unknown as Record<string, unknown>
+  }
+
+  async vectcutPresetAction(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const action = asText(body.action)
+    if (action === 'create_from_automation') {
+      // 面板列的是自动化记录：先从关联 job 对齐终态，再要求记录里已有 VectCut 项目。
+      const automationId = asText(body.automationId)
+      if (automationId === '') throw new Error('缺少自动化记录 id：请先选择一条 AI 剪映生成记录')
+      const record = await this.alignRecordFromJob(await loadAutomationRecord(automationId))
+      const projectId = (record.projectId || '').trim()
+      if (projectId === '') {
+        throw new Error('这次生成还没有可提取的项目，请等草稿生成完成后再保存为预设')
+      }
+      return {
+        ok: true,
+        preset: await createPresetFromProject({
+          projectId,
+          name: asText(body.name) || undefined,
+          category: asText(body.category) || undefined,
+        }),
+      }
+    }
+    if (action === 'create') {
+      const projectId = asText(body.projectId).trim()
+      if (projectId === '') {
+        throw new Error('缺少 VectCut 项目 id：预设只能从 AI 剪映生成的项目提取，请改用「从生成记录创建预设」')
+      }
+      return {
+        ok: true,
+        preset: await createPresetFromProject({
+          projectId,
+          name: asText(body.name) || undefined,
+          description: asText(body.description) || undefined,
+          category: asText(body.category) || undefined,
+          startMs: body.startMs === undefined ? undefined : Number(body.startMs),
+          endMs: body.endMs === undefined ? undefined : Number(body.endMs),
+        }),
+      }
+    }
+    if (action === 'apply') {
+      const raw = typeof body.replacements === 'object' && body.replacements !== null && !Array.isArray(body.replacements)
+        ? body.replacements as Record<string, unknown>
+        : {}
+      const replacements = Object.fromEntries(Object.entries(raw).map(([key, value]) => [key, asText(value)]))
+      return {
+        ok: true,
+        ...await applyPreset({
+          presetId: asText(body.presetId),
+          projectId: asText(body.projectId) || undefined,
+          projectName: asText(body.projectName) || undefined,
+          targetStartMs: body.targetStartMs === undefined ? undefined : Number(body.targetStartMs),
+          replacements,
+        }),
+      }
+    }
+    if (action === 'apply_draft') {
+      const raw = typeof body.replacements === 'object' && body.replacements !== null && !Array.isArray(body.replacements)
+        ? body.replacements as Record<string, unknown>
+        : {}
+      const replacements = Object.fromEntries(Object.entries(raw).map(([key, value]) => [key, asText(value)]))
+      const applied = await applyPreset({
+        presetId: asText(body.presetId),
+        projectName: asText(body.projectName) || undefined,
+        targetStartMs: body.targetStartMs === undefined ? undefined : Number(body.targetStartMs),
+        replacements,
+      })
+      const project = await loadVectcutProject(applied.projectId)
+      const editorValue = asText(body.editor)
+      const stamp = new Date().toISOString().slice(5, 19).replace(/[-:T]/g, '-')
+      const draft = await saveProjectDraft(project, {
+        name: asText(body.draftName) || `${applied.presetName} ${stamp}`,
+        install: body.install !== false,
+        editor: editorValue === 'jianying' || editorValue === 'capcut' ? editorValue : 'auto',
+        overwrite: body.overwrite === true,
+      })
+      return { ok: true, ...applied, draft }
+    }
+    if (action === 'delete') return { ...await deletePreset(asText(body.presetId)) }
+    if (action === 'rename') {
+      return {
+        ok: true,
+        preset: await renamePreset(asText(body.presetId), asText(body.name), asText(body.description) || undefined),
+      }
+    }
+    throw new Error('不支持的预设操作')
+  }
+
+  /** Bridge handed to the model-facing vectcut tools. */
+  vectcutToolBridge(): VectcutToolBridge {
+    return {
+      llm: this.llm,
+      aspectRatio: () => this.currentSettings().aspectRatio,
+    }
+  }
+}

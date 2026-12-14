@@ -3,6 +3,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { outputImages, outputVideos } from './media.js';
 import { uploadImage } from './reference.js';
 import { stopPolicy } from './manual-stop.js';
+import type { RunDigestFacts, RunProvenance } from './contracts.js';
+import { httpFetch } from './io.js';
 
 import { MCP_TOOLS, MCP_INSTRUCTIONS } from './tool-definitions.js';
 export { MCP_TOOLS, MCP_INSTRUCTIONS } from './tool-definitions.js';
@@ -29,6 +31,7 @@ export interface McpRuntime {
   manualStopGuard?: import('./manual-stop.js').ManualStopGuard
   status(sessionId?: string): Record<string, unknown>
   request(path: string, init?: RequestInit, signal?: AbortSignal): Promise<any>
+  fetch(path: string, init?: RequestInit): Promise<Response>
   command(sessionId: string, action: string, args?: Record<string, unknown>, signal?: AbortSignal, clientId?: string): Promise<any>
   taskResults(sessionId: string): unknown[]
   leaseState(): Record<string, unknown>
@@ -238,12 +241,16 @@ export async function callComfyTool(runtime: McpRuntime, name: string, args: Too
     const selected = images[args.index ?? 0]; if (!selected) throw new Error('该任务尚无可读取的图片');
     const image = { ...selected, promptId: args.promptId };
     const query = new URLSearchParams({ filename: image.filename ?? '', subfolder: image.subfolder || '', type: image.type || 'output' });
-    const res = await fetch(runtime.url + '/view?' + query, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000) });
+    const res = await runtime.fetch('/view?' + query, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000) });
     if (!res.ok) throw new Error('读取图片失败：' + res.status);
     const mimeType = res.headers.get('content-type')?.split(';')[0] || 'image/png';
     if (!mimeType.startsWith('image/')) throw new Error('返回值不是图片');
     const bytes = Buffer.from(await res.arrayBuffer()); if (bytes.length > 20 * 1024 * 1024) throw new Error('图片超过 20 MB，请使用 ComfyUI 保存较小预览');
-    return { content: [{ type: 'text', text: JSON.stringify(image) }, { type: 'image', data: bytes.toString('base64'), mimeType }], structuredContent: { image } };
+    // The provenance of the task the file came from rides in the structured payload, so the caller
+    // can say which workflow and input hash produced it without a second lookup.
+    const provenance = runtime.generations.records.get(String(args.promptId))?.provenance;
+    return { content: [{ type: 'text', text: JSON.stringify(image) }, { type: 'image', data: bytes.toString('base64'), mimeType }],
+      structuredContent: { image, ...(provenance ? { provenance } : {}) } };
   }
   if (!sessionId) throw new Error('需要当前对话身份。dsh 自动提供；独立 MCP 客户端先 server_info 获取面板的 sessionId 和 clientId。');
   if (name === 'list_reference_images') throw new Error('参考图列表需要在 dsh 对话中使用；独立 MCP 请提供 upload_image 的 dataBase64/mediaType');
@@ -284,14 +291,45 @@ export async function callComfyTool(runtime: McpRuntime, name: string, args: Too
   if (name === 'run') {
     runtime.manualStopGuard?.check(sessionId);
     await runtime.generations.connect(signal);
-    const result = await runtime.command(sessionId, 'run', {}, signal, args.clientId) as Record<string, any>;
-    runtime.generations.track(result.prompt_id, sessionId);
-    let persistenceWarning: string | undefined;
-    try { await runtime.generations.flush(); } catch (error) { persistenceWarning = '任务已经提交，但恢复记录保存失败：' + (error as Error).message + '。请勿重复 run。'; }
-    return asResult({ ...result, completionEvents: true, completionNotification: false, waitTool: 'wait_for_completion', ...(persistenceWarning ? { persistenceWarning } : {}) });
+    const probe = await probeRun(runtime, sessionId, signal, args.clientId);
+    // A page that answered the digest probe by actually queueing (a bridge older than the
+    // digestOnly arg, which the protocol gate should prevent) already has a task; reuse it rather
+    // than submitting a second one.
+    if (probe?.submitted) return submitResult(runtime, sessionId, probe.queued ?? {});
+    const key = probe?.digest ? sessionId + '\u0000' + probe.digest : null;
+    // One slot per digest: a simultaneous identical run waits for the first one instead of
+    // probing a ledger the first one has not written to yet.
+    const slot = key ? runtime.generations.joinRun(key) : null;
+    if (slot && 'waiting' in slot) await slot.waiting.catch(() => { /* The first caller's failure is its own; this one re-reads the ledger. */ });
+    const release = slot && 'release' in slot ? slot.release : null;
+    try {
+      if (probe?.digest) {
+        const replay = runtime.generations.findReplay(sessionId, probe.digest);
+        if (replay) return asResult({
+          submitted: true, duplicate: true, prompt_id: replay.promptId, status: replay.status,
+          digest: probe.digest, workflowPath: probe.workflowPath ?? null,
+          ...(replay.provenance ? { provenance: replay.provenance } : {}),
+          message: '相同工作流与输入已提交过（prompt_id 相同），本次没有再次提交。用 wait_for_completion / get_image 取这次的结果，不要重复 run。'
+        });
+      }
+      const result = await runtime.command(sessionId, 'run', { ...(probe?.digest ? { digest: probe.digest } : {}) }, signal, args.clientId) as Record<string, any>;
+      return await submitResult(runtime, sessionId, result, probe);
+    } finally { release?.(); }
   }
   if (name === 'interrupt') {
     await runtime.command(sessionId, 'list_nodes', {}, signal, args.clientId);
+    const queue = await runtime.request('/queue', {}, signal);
+    const running = ((queue.queue_running || []) as unknown[][]).map(item => String(item[1]));
+    if (!running.length) throw new Error('ComfyUI 当前没有正在运行的任务，未中断任何内容。');
+    // /interrupt stops whatever the instance runs. Refuse when that is a tracked generation of
+    // another conversation: cancellation must not reach across sessions (each session's own
+    // cancel_task only deletes that session's queued prompt).
+    const foreign = running.filter(promptId => {
+      const owner = [...runtime.generations.records.values()].find(record => record.promptId === promptId && !record.result);
+      return !!owner && owner.sessionId !== sessionId;
+    });
+    if (foreign.length) throw new Error('正在运行的任务属于另一条对话（prompt_id: ' + foreign.join(', ')
+      + '）。interrupt 会中断整个 ComfyUI 实例，已拒绝以免误伤其他实例；请等它结束，或由发起它的对话在面板里停止。');
     await runtime.request('/interrupt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }, signal);
     return asResult({ interrupted: true, ...stopPolicy('interrupted') });
   }
@@ -559,6 +597,50 @@ export function draftEnvelope(storage: Record<string, any> | null | undefined): 
   };
 }
 
+/** The digest probe's reply, plus the page's own submission when it answered by queueing instead. */
+interface RunProbe extends RunDigestFacts { queued?: Record<string, any> }
+
+/**
+ * Ask the page what it is about to queue without queueing it. Failures are swallowed on purpose:
+ * the digest is an idempotency optimisation, and the real submission reports the same fault with
+ * the context the caller needs. `args.digestOnly` is meaningless to a bridge that predates it — the
+ * protocol gate refuses such a page instead of letting this probe queue a generation.
+ */
+async function probeRun(runtime: McpRuntime, sessionId: string, signal?: AbortSignal, clientId?: string): Promise<RunProbe | null> {
+  let reply: Record<string, any>;
+  try { reply = await runtime.command(sessionId, 'run', { digestOnly: true }, signal, clientId) as Record<string, any>; }
+  catch { return null; }
+  if (!reply || typeof reply !== 'object') return null;
+  const facts: RunProbe = {
+    digest: typeof reply.digest === 'string' && reply.digest ? reply.digest : null,
+    workflowHash: typeof reply.workflowHash === 'string' ? reply.workflowHash : null,
+    inputHash: typeof reply.inputHash === 'string' ? reply.inputHash : null,
+    workflowPath: typeof reply.workflowPath === 'string' ? reply.workflowPath : null,
+    submitted: reply.submitted === true,
+  };
+  if (facts.submitted) facts.queued = reply;
+  return facts;
+}
+
+/** Track one submitted prompt with the provenance of what produced it, and answer the caller. */
+async function submitResult(runtime: McpRuntime, sessionId: string, result: Record<string, any>, probe?: RunProbe | null): Promise<McpResult> {
+  const promptId = String(result?.prompt_id ?? '');
+  if (!promptId) throw new Error('ComfyUI 没有返回有效的 prompt_id');
+  const text = (value: unknown, fallback: string | null): string | null => typeof value === 'string' && value ? value : fallback;
+  const provenance: RunProvenance = {
+    promptId, sessionId, jobId: null,
+    workflowPath: text(result.workflowPath, probe?.workflowPath ?? null),
+    workflowHash: text(result.workflowHash, probe?.workflowHash ?? null),
+    inputHash: text(result.inputHash, probe?.inputHash ?? null),
+    digest: text(result.digest, probe?.digest ?? null),
+    createdAt: Date.now(), status: 'queued',
+  };
+  runtime.generations.track(promptId, sessionId, provenance);
+  let persistenceWarning: string | undefined;
+  try { await runtime.generations.flush(); } catch (error) { persistenceWarning = '任务已经提交，但恢复记录保存失败：' + (error as Error).message + '。请勿重复 run。'; }
+  return asResult({ ...result, provenance, completionEvents: true, completionNotification: false, waitTool: 'wait_for_completion', ...(persistenceWarning ? { persistenceWarning } : {}) });
+}
+
 /** Gather the facts the planner needs, then plan. Fails open: if the canvas cannot be read
  *  (dead page, old bridge) the batch still goes to the page, which judges it as before —
  *  a planner that cannot see must not become a planner that refuses. */
@@ -625,14 +707,14 @@ export function createMcpHandler(runtime: McpRuntime, readJson: (req: IncomingMe
 export async function connectMcp(endpoint: string, token: string): Promise<McpConnection> {
   let initialized = false;
   const rpc = async (method: string, params?: unknown, signal?: AbortSignal): Promise<any> => {
-    const res = await fetch(endpoint, { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' },
+    const res = await httpFetch(endpoint, { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' },
       ...(signal ? { signal } : {}), body: JSON.stringify({ jsonrpc: '2.0', id: randomUUID(), method, params }) });
     const response = await res.json() as { error?: { message?: string }; result?: any };
     if (!res.ok || response.error) throw new Error(response.error?.message || 'MCP HTTP ' + res.status);
     return response.result;
   };
   await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'dsh-comfyui-web-adapter', version: '0.5.1' } }, AbortSignal.timeout(2000));
-  await fetch(endpoint, { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }), signal: AbortSignal.timeout(2000) });
+  await httpFetch(endpoint, { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }), signal: AbortSignal.timeout(2000) });
   initialized = true;
   return { rpc, initialized, tools: (await rpc('tools/list', undefined, AbortSignal.timeout(2000))).tools as McpToolSpec[] };
 }

@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { collectIpv6Interfaces, enableIpv6, gateOfIpv6, isGlobalIpv6, scanIpv6 } from '../src/platform/env-ipv6.ts'
+import { collectIpv6Interfaces, enableIpv6, gateOfIpv6, isGlobalIpv6, scanIpv6 } from '../src/environment/ipv6.ts'
 
 const temporary: string[] = []
 

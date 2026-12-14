@@ -12,7 +12,7 @@ vi.mock('node:os', async (importOriginal) => {
   return { ...actual, networkInterfaces: () => rows, hostname: () => 'test-host' }
 })
 
-const { lanAddresses } = await import('../src/platform/direct-link.ts')
+const { lanAddresses } = await import('../src/mobile/direct-link.ts')
 
 describe('lanAddresses', () => {
   it('排除 VMware/WSL 虚拟网卡、回环与 169.254 地址', () => {

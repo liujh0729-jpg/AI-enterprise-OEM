@@ -1,0 +1,3 @@
+- insert:
+    - id: awbotdsh-ecosystem-stub
+      name: '@aipdd/dsh-awbotdsh-ecosystem-stub'

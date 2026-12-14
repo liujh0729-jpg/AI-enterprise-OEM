@@ -4,7 +4,7 @@
  * 按所有者决定「直接迁移并删除」：先复制行与内容 blob，校验条目数、sha256 与分享 token，
  * 全部通过后才递减小世界的文件引用并删除已迁移的云盘行与 blob；任一步失败都保留旧数据不动。
  * 迁移标记记录源库指纹，重跑是空操作。小世界内容附件引用的文件不在此范围。
- * @module @aipdd/dsh-awbotdsh-intelligent-work/assets/migrate
+ * @module @aipdd/dsh-awbotdsh-intelligent-ecosystem/assets/migrate
  */
 import { copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'

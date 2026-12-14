@@ -333,22 +333,11 @@ export function apply(ctx: Context): void {
     name: 'settings.notice', inject: () => operations,
     children: { 'settings.launcher.notifications': { kind: 'single', scope: 'root' } },
   }, AccountNotices)))
-  ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.section', () => {
-    let unregister: (() => void) | undefined
-    const update = () => {
-      if (snapshot.view?.status === 'credential-stored') {
-        unregister ??= ctx.slots.register({
-          name: 'settings.section', id: 'account', order: -10, label: () => t('nav'),
-          locale: 'settings.account', children: { 'settings.account.top': { kind: 'single', scope: 'root' } },
-          inject: () => operations,
-        }, AccountSection)
-      } else {
-        unregister?.()
-        unregister = undefined
-      }
-    }
-    listeners.add(update)
-    update()
-    return () => { listeners.delete(update); unregister?.() }
-  }))
+  // 账号页只承载 settings.account.top 的设备绑定卡片，DeepSeek 登录状态不参与决定：
+  // 分区随 account/watch 访问权注册，未登录 DeepSeek 也可进入并配对设备。
+  ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section', id: 'account', order: -10, label: () => t('nav'),
+    locale: 'settings.account', children: { 'settings.account.top': { kind: 'single', scope: 'root' } },
+    inject: () => operations,
+  }, AccountSection)))
 }

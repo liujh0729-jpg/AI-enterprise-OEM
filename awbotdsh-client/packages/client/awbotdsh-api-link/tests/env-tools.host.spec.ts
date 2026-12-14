@@ -2,9 +2,9 @@
  * awbotdsh_env_install：Agent 只在用户确认后安装；未确认时返回缺失清单而不改动本机。
  */
 import { describe, expect, it } from 'vitest'
-import type { EnvironmentMonitor } from '../src/platform/env-monitor.ts'
-import { envCheckTools } from '../src/platform/env-tools.ts'
-import type { EnvReport } from '../src/platform/env-types.ts'
+import type { EnvironmentMonitor } from '../src/environment/monitor.ts'
+import { envCheckTools } from '../src/environment/tools.ts'
+import type { EnvReport } from '../src/environment/types.ts'
 
 type Exec = (args: Record<string, unknown>) => Promise<string>
 
@@ -14,7 +14,8 @@ const report: EnvReport = {
   items: [
     { id: 'ffmpeg', group: 'runtime', status: 'missing', required: true, detail: { zh: '未找到 FFmpeg', en: 'FFmpeg was not found' } },
   ],
-  summary: { ok: 0, warn: 0, missing: 1, info: 0 },
+  summary: { ok: 0, warn: 0, missing: 1, unsupported: 0, info: 0 },
+  capabilities: [],
 }
 
 function harness(): { exec: Exec; calls: string[] } {
@@ -29,7 +30,7 @@ function harness(): { exec: Exec; calls: string[] } {
           ...report,
           overall: 'ok',
           items: report.items.map(row => ({ ...row, status: 'ok' as const })),
-          summary: { ok: 1, warn: 0, missing: 0, info: 0 },
+          summary: { ok: 1, warn: 0, missing: 0, unsupported: 0, info: 0 },
         },
       }
     },
@@ -53,6 +54,23 @@ describe('awbotdsh_env_install', () => {
     const result = JSON.parse(await exec({ id: 'ffmpeg', confirm: true })) as Record<string, unknown>
     expect(result).toMatchObject({ ok: true, installed: expect.objectContaining({ id: 'ffmpeg' }), remaining: [] })
     expect(calls).toEqual(['ffmpeg'])
+  })
+
+  it('接受微信开发者工具安装项', async () => {
+    const { exec, calls } = harness()
+    const result = JSON.parse(await exec({ id: 'wechat-devtools', confirm: true })) as Record<string, unknown>
+    expect(result).toMatchObject({ ok: true, installed: expect.objectContaining({ id: 'wechat-devtools' }) })
+    expect(calls).toEqual(['wechat-devtools'])
+  })
+
+  it('接受 Android SDK 与模拟器安装项', async () => {
+    for (const id of ['android-sdk', 'android-emulator']) {
+      const { exec, calls } = harness()
+      const result = JSON.parse(await exec({ id, confirm: true })) as { ok: boolean; installed: { id: string } }
+      expect(result.ok).toBe(true)
+      expect(result.installed.id).toBe(id)
+      expect(calls).toEqual([id])
+    }
   })
 
   it('不支持的组件在参数校验阶段被拒绝', async () => {

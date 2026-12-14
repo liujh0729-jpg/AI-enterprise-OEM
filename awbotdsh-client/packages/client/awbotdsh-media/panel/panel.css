@@ -253,10 +253,44 @@ a:hover { text-decoration: underline; }
 }
 .settings-body { min-width: 0; }
 .settings-body > .panel { margin-top: 0; }
-.settings-note {
-  margin-bottom: 12px; padding: 10px 12px; border-radius: 12px;
-  border: 1px dashed var(--drama-border); background: var(--drama-elevated);
-  color: var(--drama-muted); font-size: 12px;
+/* 资产（OSS）里随通道展开的 TOS 配置块，用分隔线区分而不另起面板。 */
+.asset-tos { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--drama-border-soft); }
+.asset-tos[hidden] { display: none; }
+
+/* ── 设置 → 模型：分类默认 ─────────────────────────────────── */
+.model-tabs {
+  display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; margin-bottom: 12px;
+  border: 1px solid var(--drama-border-soft); border-radius: 999px; background: var(--drama-elevated);
+}
+.model-tabs button {
+  border: 0; background: transparent; color: var(--drama-muted);
+  padding: 6px 12px; border-radius: 999px; cursor: pointer; font-size: 12px;
+}
+.model-tabs button:hover { background: var(--drama-hover); color: var(--drama-text); }
+.model-tabs button.active {
+  background: color-mix(in srgb, var(--drama-accent) 16%, transparent);
+  color: var(--drama-accent); font-weight: 600;
+}
+.model-list { display: flex; flex-direction: column; gap: 6px; }
+.model-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 12px; border: 1px solid var(--drama-border-soft); border-radius: 12px;
+  background: var(--drama-surface);
+}
+.model-row.is-default {
+  border-color: color-mix(in srgb, var(--drama-success) 35%, transparent);
+  background: color-mix(in srgb, var(--drama-success) 6%, var(--drama-surface));
+}
+.model-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.model-main strong {
+  font-size: 13px; font-weight: 600; color: var(--drama-text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.model-channel { font-size: 11px; color: var(--drama-muted); }
+.model-badge {
+  font-size: 11px; padding: 2px 8px; border-radius: 999px; white-space: nowrap;
+  color: var(--drama-success); border: 1px solid rgba(81, 191, 111, .35);
+  background: rgba(81, 191, 111, .08);
 }
 @media (max-width: 900px) {
   .settings-shell { grid-template-columns: minmax(0, 1fr); }
@@ -289,6 +323,22 @@ a:hover { text-decoration: underline; }
 .feature-card h3 { margin: 0; font-size: 18px; }
 .feature-card p { margin: 0; color: var(--drama-muted); font-size: 13px; line-height: 1.6; }
 .feature-card .actions { margin-top: auto; padding-top: 6px; }
+
+/* ── 3D / 白模面板 ─────────────────────────────────────────── */
+.pro3d-links { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; font-size: 13px; }
+.pro3d-links a { border-bottom: 1px dashed color-mix(in srgb, var(--drama-accent) 55%, transparent); padding-bottom: 1px; }
+.pro3d-links a:hover { border-bottom-style: solid; }
+.pro3d-item {
+  border: 1px solid var(--drama-border-soft); border-radius: 14px;
+  background: var(--drama-surface); padding: 14px;
+}
+.pro3d-item + .pro3d-item { margin-top: 10px; }
+.pro3d-item-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.pro3d-item-head strong { font-size: 14px; }
+.pro3d-video {
+  display: block; width: 100%; max-height: 420px; margin-top: 12px;
+  background: #000; border-radius: 10px;
+}
 
 /* ── 提示词预设 ─────────────────────────────────────────────── */
 .prompt-list { display: grid; gap: 10px; }
@@ -470,21 +520,132 @@ a:hover { text-decoration: underline; }
 .cv-compose-count { font-size: 14px; font-weight: 500; }
 .cv-compose-hint { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 
+/* 节点状态：空态 / 待开始 / 加载 / 失败 / 就绪，角标与节点体共用一套语义色 */
+.cv-node-head .badge.is-done::before { background: #34d399; }
+.cv-node-head .badge.is-running::before { background: #67e8f9; animation: cv-pulse 1.1s ease-in-out infinite; }
+.cv-node-head .badge.is-failed { color: #fca5a5; }
+.cv-node-head .badge.is-failed::before { background: #ef4444; }
+.cv-node-head .badge.is-idle::before, .cv-node-head .badge.is-empty::before { background: rgba(255, 255, 255, .36); }
+@keyframes cv-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+
+.cv-state {
+  align-self: flex-start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 10px; line-height: 1; padding: 3px 7px; border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, .12); color: rgba(255, 255, 255, .66);
+  background: rgba(255, 255, 255, .04);
+}
+.cv-state-ready { color: #6ee7b7; border-color: rgba(52, 211, 153, .32); background: rgba(52, 211, 153, .12); }
+.cv-state-running { color: #a5f3fc; border-color: rgba(103, 232, 249, .32); background: rgba(103, 232, 249, .12); }
+.cv-state-failed { color: #fca5a5; border-color: rgba(239, 68, 68, .34); background: rgba(239, 68, 68, .12); }
+.cv-state-blocked { color: #fcd34d; border-color: rgba(252, 211, 77, .3); background: rgba(252, 211, 77, .1); }
+
+.cv-hint {
+  font-size: 10px; line-height: 1.4; color: rgba(255, 255, 255, .5);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.cv-hint-error { color: #fca5a5; }
+.cv-node-body .btn:disabled { opacity: .42; cursor: not-allowed; }
+
+/* 分镜板卡片 */
+.cv-card {
+  display: flex; flex-direction: column; gap: 3px; min-width: 0;
+  border: 1px solid var(--drama-border-soft); border-radius: 8px; padding: 6px;
+  background: var(--drama-surface);
+}
+.cv-card-thumb { height: 96px; border-radius: 6px; overflow: hidden; background: #282828; }
+.cv-card-thumb.is-empty {
+  display: flex; align-items: center; justify-content: center;
+  color: rgba(255, 255, 255, .3); font-size: 10px; border: 1px dashed rgba(255, 255, 255, .12);
+}
+.cv-card-title { font-size: 11px; color: var(--drama-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-card-meta { font-size: 10px; color: var(--drama-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-card-flags { display: flex; flex-wrap: wrap; gap: 3px; }
+.cv-card-flag {
+  font-size: 9px; line-height: 1; padding: 2px 5px; border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, .12); color: rgba(255, 255, 255, .45);
+}
+.cv-card-flag.is-on { color: #6ee7b7; border-color: rgba(52, 211, 153, .3); background: rgba(52, 211, 153, .1); }
+.cv-card-flag.is-off { color: rgba(255, 255, 255, .38); }
+
+/* 媒体节点里浮在操作行上方的说明 */
+.cv-media-hint {
+  position: absolute; left: 8px; right: 8px; bottom: 44px; z-index: 2;
+  max-width: none; padding: 4px 7px; border-radius: 6px;
+  background: rgba(0, 0, 0, .55); color: rgba(255, 255, 255, .72);
+  font-size: 10px; backdrop-filter: blur(6px);
+}
+.cv-media-hint.cv-hint-error { color: #fca5a5; }
+
+/* 风格节点：画幅 + 默认值 + 继承来源 + 编辑入口 */
+.cv-node-style .cv-style-face { justify-content: space-between; gap: 2px; padding: 10px 12px; }
+.cv-node-style .cv-style-aspect { font-size: 18px; }
+.cv-style-source { position: relative; font-size: 10px; color: rgba(255, 255, 255, .55); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-style-edit {
+  position: relative; align-self: flex-start;
+  border: 1px solid rgba(255, 255, 255, .22); border-radius: 999px;
+  background: rgba(0, 0, 0, .34); color: rgba(255, 255, 255, .88);
+  font-size: 10px; line-height: 1; padding: 3px 8px; cursor: pointer;
+}
+.cv-style-edit:hover { background: rgba(0, 0, 0, .52); border-color: rgba(255, 255, 255, .34); }
+.cv-style-edit.is-ghost { background: transparent; color: rgba(255, 255, 255, .6); }
+.cv-style-actions { position: relative; display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* style 节点就地编辑表单：窄节点里也能看清四个字段 */
+.cv-style-form {
+  position: relative; display: flex; flex-direction: column; gap: 8px; height: 100%;
+  padding: 12px; border-radius: 14px; overflow: auto;
+  background: linear-gradient(135deg, rgba(91, 160, 255, .22), rgba(34, 211, 238, .06) 45%, rgba(0, 0, 0, .55));
+}
+.cv-style-form label { display: flex; flex-direction: column; gap: 3px; font-size: 10px; color: rgba(255, 255, 255, .55); }
+.cv-style-form .row2 { display: flex; gap: 6px; }
+.cv-style-form .row2 label { flex: 1; min-width: 0; }
+.cv-style-form input, .cv-style-form select {
+  width: 100%; height: 26px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, .14);
+  background: rgba(0, 0, 0, .5); color: #fff; font-size: 11px; padding: 0 6px;
+}
+.cv-style-form input:focus, .cv-style-form select:focus { outline: none; border-color: rgba(103, 232, 249, .5); }
+.cv-style-form select option { background: var(--drama-modal); color: var(--drama-text); }
+.cv-style-form input:disabled, .cv-style-form select:disabled { opacity: .55; }
+.cv-style-status { font-size: 10px; line-height: 1.4; color: rgba(255, 255, 255, .5); }
+.cv-style-status.is-saved { color: #6ee7b7; }
+.cv-style-status.is-error { color: #fca5a5; }
+.cv-style-form .cv-style-actions { margin-top: auto; }
+.cv-style-form .cv-style-actions .btn { font-size: 10px; padding: 3px 7px; }
+
+/* 合成节点：分辨率按钮直接触发合成，最近一次的选择保持高亮 */
+.cv-node-compose .cv-node-body { padding: 6px; }
+.cv-node-compose .actions { justify-content: center; flex-wrap: wrap; gap: 4px; }
+.cv-node-compose .btn { font-size: 10px; padding: 3px 7px; }
+.cv-compose-face .line { justify-content: center; gap: 6px; font-size: 11px; }
+.cv-compose-face .cv-compose-hint { max-width: 100%; margin-top: 2px; }
+.cv-node-compose .cv-res.is-on { background: rgba(103, 232, 249, .2); border-color: rgba(103, 232, 249, .4); color: #cffafe; }
+
 .cv-toolbar {
   position: absolute; top: 16px; left: 50%; transform: translateX(-50%); z-index: 20;
   display: flex; align-items: center; gap: 8px; padding: 6px 8px;
-  border: 1px solid #22232c; border-radius: 8px;
+  box-sizing: border-box; max-width: calc(100% - 32px);
+  overflow-x: auto; overflow-y: hidden;
+  border: 1px solid rgba(255, 255, 255, .65); border-radius: 8px;
   background: #15161d;
-  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, .1), 0 4px 6px -4px rgba(0, 0, 0, .1);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .45), 0 10px 15px -3px rgba(0, 0, 0, .1), 0 4px 6px -4px rgba(0, 0, 0, .1);
+  scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .3) transparent;
 }
-.cv-toolbar .divider { width: 1px; height: 24px; background: #22232c; margin: 0 2px; }
+.cv-toolbar::-webkit-scrollbar { height: 4px; }
+.cv-toolbar::-webkit-scrollbar-track { background: transparent; }
+.cv-toolbar::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .3); border-radius: 999px; }
+.cv-toolbar .divider { flex: 0 0 auto; width: 1px; height: 24px; background: #22232c; margin: 0 2px; }
 .cv-toolbar .tool {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   border: 0; background: transparent; color: #8b8f9c;
   border-radius: 4px; padding: 6px; cursor: pointer; font-size: 12px;
 }
 .cv-toolbar .tool:hover { background: #0a0c12; color: #e8eaf0; }
-.cv-toolbar .tool.primary { background: #22d3ee; color: #06101f; border-radius: 4px; padding: 6px 12px; font-size: 14px; font-weight: 500; }
+/* 「添加节点」保持单行：窄屏时工具栏横向滚动，按钮不压缩、不折字。 */
+.cv-toolbar .tool.primary {
+  background: #22d3ee; color: #06101f; border-radius: 4px; padding: 6px 14px;
+  min-width: 96px; font-size: 14px; font-weight: 500;
+  white-space: nowrap; flex: 0 0 auto;
+}
 .cv-toolbar .tool.primary:hover { background: #67e8f9; }
 .cv-toolbar .tool svg { width: 16px; height: 16px; }
 
@@ -538,6 +699,11 @@ a:hover { text-decoration: underline; }
 .task-row + .task-row { margin-top: 8px; }
 .task-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 12px; color: var(--drama-muted); }
 .task-text strong { color: var(--drama-text); font-size: 13px; font-weight: 600; }
+.task-text .task-detail { font-size: 11px; line-height: 1.5; color: #fca5a5; word-break: break-word; white-space: pre-wrap; }
+.task-row.is-failed { border-color: rgba(239, 68, 68, .26); }
+.task-row.is-cancelled { border-color: rgba(252, 211, 77, .2); }
+.task-row.is-cancelled .task-detail { color: #fcd34d; }
+.task-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; flex: 0 0 auto; }
 
 /* ── 剧集列表 ───────────────────────────────────────────────── */
 .episode-wrap { height: 100%; overflow: auto; padding: 22px 28px 64px; }
@@ -633,6 +799,13 @@ a:hover { text-decoration: underline; }
 }
 .dp-choice.is-on { border-color: rgba(255, 255, 255, .34); background: rgba(255, 255, 255, .16); color: #fff }
 .dp-field:not(.dp-field-prompt) .dp-field-input { flex: 1; width: auto; min-width: 0 }
+/* 模型字段的来源说明：已覆盖 / 跟随设置 / 继承全局默认 */
+.dp-field-inline { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0 }
+.dp-field-source {
+  flex: 0 1 auto; min-width: 0; max-width: 52%;
+  font-size: 10px; line-height: 1.3; color: rgba(255, 255, 255, .45);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .dp-ops-foot {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 8px 12px 10px; border-top: 1px solid rgba(255, 255, 255, .06);
@@ -739,6 +912,19 @@ a:hover { text-decoration: underline; }
   padding: 0 8px 8px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .dp-asset-empty { grid-column: 1 / -1; padding: 48px 0; text-align: center; color: rgba(255, 255, 255, .35); font-size: 13px }
+.dp-asset-empty-hint { margin-top: 6px; font-size: 12px; color: rgba(255, 255, 255, .28) }
+.dp-asset-empty-actions { display: flex; justify-content: center; gap: 8px; margin-top: 14px }
+.dp-asset-alert {
+  margin: 0 20px 8px; padding: 8px 10px; border-radius: 8px; font-size: 12px;
+  border: 1px solid rgba(239, 68, 68, .3); background: rgba(239, 68, 68, .1); color: #fca5a5;
+  word-break: break-word;
+}
+.dp-asset-notice {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin: 0 20px 8px; padding: 8px 10px; border-radius: 8px; font-size: 12px;
+  border: 1px solid rgba(252, 211, 77, .25); background: rgba(252, 211, 77, .08); color: #fcd34d;
+}
+.dp-asset-notice[hidden], .dp-asset-alert[hidden] { display: none; }
 .dp-asset-foot { display: flex; justify-content: flex-end; padding: 10px 20px 16px; border-top: 1px solid rgba(255, 255, 255, .06) }
 .dp-asset-insert {
   height: 32px; padding: 0 16px; border: 0; border-radius: 8px;
@@ -784,3 +970,259 @@ a:hover { text-decoration: underline; }
   outline: 2px solid var(--drama-accent);
   outline-offset: 2px;
 }
+
+/* AI 剪映自动化工作区：精选模板 / 草稿库 / 预设库 */
+.vcai-hero {
+  display: flex; align-items: flex-end; justify-content: space-between; gap: 16px;
+  padding: 18px 20px; margin-bottom: 12px; border: 1px solid var(--drama-border);
+  border-radius: 14px; background: linear-gradient(135deg, color-mix(in srgb, var(--drama-accent) 14%, transparent), transparent 55%), var(--drama-panel);
+}
+.vcai-hero h2 { margin: 0 0 4px; font-size: 20px; }
+.vcai-hero p { margin: 0; max-width: 640px; color: var(--drama-muted); font-size: 13px; line-height: 1.6; }
+.vcai-hero-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* 模板库与创建模板共用的筛选 chip：比模板 chip 更紧凑，只承载一层文字。 */
+.vcai-filters { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 12px; }
+.vcai-chip.vcai-filter {
+  min-width: 0; height: 28px; padding: 0 12px; font-size: 12px;
+  border-radius: 999px; background: transparent; color: var(--drama-secondary);
+}
+.vcai-chip.vcai-filter.active { background: var(--drama-primary); border-color: var(--drama-primary); color: var(--drama-primary-text); }
+.vcai-badge {
+  align-self: flex-start; padding: 1px 8px; border-radius: 999px;
+  border: 1px solid color-mix(in srgb, #fff 45%, transparent);
+  font-size: 10px; letter-spacing: .08em; text-transform: uppercase;
+}
+.vcai-badge.is-custom { border-color: color-mix(in srgb, var(--drama-accent) 70%, transparent); }
+.vcai-preset-head .vcai-badge { border-color: var(--drama-border-strong); color: var(--drama-muted); }
+.vcai-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.vcai-tab {
+  height: 32px; padding: 0 14px; border: 1px solid var(--drama-border); border-radius: 999px;
+  background: transparent; color: var(--drama-secondary); font-size: 13px; cursor: pointer;
+}
+.vcai-tab:hover { background: var(--drama-hover); color: var(--drama-text); }
+.vcai-tab.active { background: var(--drama-primary); border-color: var(--drama-primary); color: var(--drama-primary-text); }
+.vcai-chip {
+  display: flex; align-items: center; gap: 8px; min-width: 150px; padding: 8px 10px;
+  border: 1px solid var(--drama-border); border-radius: 10px; background: var(--drama-elevated);
+  color: var(--drama-text); text-align: left; cursor: pointer;
+}
+.vcai-chip:hover { border-color: var(--drama-border-strong); }
+.vcai-chip.active { border-color: var(--drama-accent); box-shadow: inset 0 0 0 1px var(--drama-accent); }
+.vcai-selected {
+  display: flex; justify-content: space-between; gap: 16px; padding: 12px 14px; margin-bottom: 12px;
+  border: 1px solid var(--drama-border); border-radius: 12px; background: var(--drama-elevated);
+}
+.vcai-selected-tag { color: var(--drama-accent); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
+.vcai-structure { margin: 6px 0 0; padding-left: 18px; color: var(--drama-secondary); font-size: 12px; line-height: 1.7; }
+.vcai-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.vcai-card {
+  display: flex; flex-direction: column; overflow: hidden;
+  border: 1px solid var(--drama-border); border-radius: 12px; background: var(--drama-panel);
+}
+.vcai-card:hover { border-color: color-mix(in srgb, var(--drama-accent) 45%, transparent); }
+.vcai-cover {
+  display: flex; flex-direction: column; justify-content: flex-end; gap: 2px;
+  min-height: 112px; padding: 14px; color: #fff;
+  background: linear-gradient(150deg, var(--vcai-accent, #333), #111 88%);
+}
+.vcai-cover span { font-size: 11px; opacity: .8; letter-spacing: .08em; }
+.vcai-cover strong { font-size: 19px; }
+.vcai-cover small { font-size: 11px; opacity: .85; }
+.vcai-card-body { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px 14px; }
+.vcai-card-body p { margin: 0; color: var(--drama-muted); font-size: 12px; line-height: 1.6; }
+.vcai-card-body .actions { margin-top: auto; padding-top: 4px; }
+.vcai-draft {
+  display: flex; gap: 10px; padding: 10px; border: 1px solid var(--drama-border);
+  border-radius: 12px; background: var(--drama-panel);
+}
+.vcai-draft-cover {
+  display: flex; align-items: center; justify-content: center; flex: none;
+  width: 96px; height: 54px; overflow: hidden; border-radius: 8px;
+  background: var(--drama-elevated); color: var(--drama-muted); font-size: 20px; font-weight: 600;
+}
+.vcai-draft-cover img { width: 100%; height: 100%; object-fit: cover; }
+.vcai-draft-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.vcai-draft-body strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vcai-draft-body .actions { margin-top: 6px; }
+.vcai-meta { color: var(--drama-muted); font-size: 12px; }
+.vcai-preset { padding: 12px 14px; border: 1px solid var(--drama-border); border-radius: 12px; background: var(--drama-panel); }
+.vcai-preset-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.vcai-preset p { margin: 6px 0; color: var(--drama-muted); font-size: 12px; line-height: 1.6; }
+.vcai-preset .actions { margin-top: 6px; }
+.vcai-create-preset { padding: 12px 14px; margin: 10px 0 12px; border: 1px dashed var(--drama-border-strong); border-radius: 12px; }
+.vcai-apply { margin-top: 12px; }
+.vcai-apply textarea { width: 100%; min-height: 76px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+@media (max-width: 760px) {
+  .vcai-hero { flex-direction: column; align-items: flex-start; }
+  .vcai-draft { flex-direction: column; }
+  .vcai-draft-cover { width: 100%; height: 120px; }
+}
+
+/* ── 画布多选 / 框选 / 撤销与快捷键提示 ─────────────────────── */
+/* 单选保持原有观感；多选集合统一加青色描边，主选中（配置层目标）再加重一圈。 */
+.cv-node.selected.is-multi,
+.cv-node.surface-input.selected.is-multi {
+  border-color: rgba(103, 232, 249, .55);
+  box-shadow: 0 0 0 1px rgba(103, 232, 249, .28), 0 12px 30px rgba(0, 0, 0, .34);
+  z-index: 6;
+}
+.cv-node.selected.is-multi.is-primary { border-color: rgba(103, 232, 249, .85); box-shadow: 0 0 0 2px rgba(103, 232, 249, .35), 0 16px 38px rgba(0, 0, 0, .42); }
+.cv-node.dragging.selected { z-index: 8; box-shadow: 0 18px 50px rgba(0, 0, 0, .5), 0 0 0 1px rgba(103, 232, 249, .35); }
+
+/* 框选模式与框选矩形：矩形按屏幕坐标绘制，不随画布缩放。 */
+.cv-root.box-select { cursor: crosshair; }
+.cv-root.box-select.panning { cursor: grabbing; }
+.cv-marquee {
+  position: absolute; z-index: 15; pointer-events: none;
+  border: 1px dashed rgba(103, 232, 249, .85); border-radius: 4px;
+  background: rgba(103, 232, 249, .1);
+}
+
+/* 多选数量提示：画布顶部居中，避开工具栏与右下小地图。 */
+.cv-selbar {
+  position: absolute; top: 66px; left: 50%; transform: translateX(-50%); z-index: 21;
+  display: inline-flex; align-items: center; gap: 10px; padding: 5px 8px 5px 12px;
+  border: 1px solid rgba(103, 232, 249, .35); border-radius: 999px;
+  background: rgba(16, 18, 23, .86); backdrop-filter: blur(14px);
+  color: #cffafe; font-size: 12px; white-space: nowrap;
+}
+.cv-selbar-hint { color: rgba(255, 255, 255, .45); }
+.cv-selbar-clear {
+  border: 0; border-radius: 999px; padding: 2px 8px; cursor: pointer;
+  background: rgba(103, 232, 249, .16); color: #cffafe; font-size: 11px;
+}
+.cv-selbar-clear:hover { background: rgba(103, 232, 249, .28); }
+
+/* 工具栏：撤销/重做/框选/快捷键；禁用态与激活态都能一眼分清。 */
+.cv-toolbar .tool[disabled] { opacity: .35; cursor: default; }
+.cv-toolbar .tool[disabled]:hover { background: transparent; color: #8b8f9c; }
+.cv-toolbar .tool.is-on { background: rgba(103, 232, 249, .16); color: #a5f3fc; }
+
+/* 快捷键帮助浮层：左下角，窄屏隐藏。 */
+.cv-shortcuts {
+  position: absolute; left: 16px; bottom: 16px; z-index: 24;
+  width: 280px; max-width: calc(100vw - 32px); padding: 14px 16px;
+  border: 1px solid #22232c; border-radius: 12px;
+  background: rgba(16, 18, 23, .94); backdrop-filter: blur(20px);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, .45);
+  color: rgba(255, 255, 255, .78); font-size: 12px;
+}
+.cv-shortcuts-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.cv-shortcuts-head strong { font-size: 13px; font-weight: 600; color: #e8eaf0; }
+.cv-shortcuts-close { border: 0; background: transparent; color: rgba(255, 255, 255, .45); cursor: pointer; font-size: 16px; line-height: 1; padding: 0 2px; }
+.cv-shortcuts-close:hover { color: #fff; }
+.cv-shortcut-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 3px 0; }
+.cv-shortcut-row kbd {
+  flex: 0 0 auto; padding: 1px 6px; border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, .14); background: rgba(255, 255, 255, .06);
+  color: rgba(255, 255, 255, .7); font-size: 11px; font-family: inherit;
+}
+.cv-shortcuts-foot { margin-top: 9px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, .08); color: rgba(255, 255, 255, .42); font-size: 11px; line-height: 1.5; }
+@media (max-width: 760px) {
+  .cv-shortcuts { display: none; }
+  .cv-selbar { top: 60px; font-size: 11px; }
+}
+
+/* ── 节点内共享布局 / 表单类 ─────────────────────────────────
+ * 节点与画布生成 HTML 时复用这些类，不再各写一份同值内联样式；
+ * 位置、尺寸、选中色等真动态值仍按内联处理。
+ */
+.cv-row { display: flex; align-items: center; gap: 6px; }
+.cv-row.is-tight { gap: 4px; }
+.cv-row.is-wrap { flex-wrap: wrap; }
+.cv-stack { display: flex; flex-direction: column; gap: 6px; }
+.cv-scroll { flex: 1; min-height: 0; overflow: auto; }
+.cv-scroll.is-soft { flex: 1 1 auto; }
+.cv-grow { flex: 1; min-width: 0; }
+.cv-truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 表单控件：节点内 select / input 共用一套外观，宽度由 .is-fill / .is-grow 决定。 */
+.cv-control {
+  height: 26px; min-width: 0; box-sizing: border-box;
+  border-radius: 6px; border: 1px solid rgba(255, 255, 255, .14);
+  background-color: rgba(13, 14, 20, .85); color: var(--drama-text);
+  font-size: 11px; padding: 2px 6px;
+}
+.cv-control.is-fill { width: 100%; }
+.cv-control.is-grow { flex: 1 1 0; min-width: 0; }
+.cv-control.is-quiet {
+  height: auto; background: #0d0e14; border-color: rgba(255, 255, 255, .12);
+  color: inherit; padding: 4px 6px;
+}
+
+/* 节点内说明文字与预览的常用变体（覆盖 .cv-node-body 的默认字号）。 */
+.cv-node-body .is-sm, .cv-node-body .cv-hint.is-sm { font-size: 11px; }
+.cv-node-body .cv-hint.is-block { white-space: normal; text-align: center; }
+.cv-node-body .cv-fill-y { flex: 1; min-height: 0; }
+.cv-preview.is-text { display: block; text-align: left; place-items: stretch; }
+.cv-node-body .cv-pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 11px; }
+
+/* 媒体：铺满容器 / 等比预览 / 行内音频。 */
+.cv-figure { width: 100%; height: 100%; object-fit: contain; border-radius: 8px; }
+.cv-figure.is-cover { object-fit: cover; }
+.cv-figure.is-video { background: #000; }
+.cv-thumb { max-width: 48%; max-height: 100%; object-fit: contain; border-radius: 8px; }
+.cv-audio { width: 100%; }
+.cv-media-label { display: block; width: 100%; }
+.cv-media-label.is-fill { height: 100%; min-height: 0; }
+
+/* 深色卡片：结果 / 检索列表复用 .cv-card 布局，只换底色与内边距。 */
+.cv-card.cv-card-dark { padding: 6px 8px; border: 1px solid rgba(255, 255, 255, .08); background: #191b20; }
+
+/* 资产列表行：左侧类型、中间名称、右侧相对路径。 */
+.cv-result-row { width: 100%; display: flex; align-items: center; gap: 6px; text-align: left; padding: 4px 6px; }
+.cv-result-path { flex: 0 0 42%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: #8b8f9c; }
+
+/* 节点预览里的多图缩略图：居中换行，图本身用 .cv-thumb 限制尺寸。 */
+.cv-thumb-grid { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; height: 100%; align-items: center; justify-content: center; }
+
+/* 节点内更多共享变体：媒体尺寸、分栏字段、列表项与分镜格。 */
+.cv-node-body .is-xs { font-size: 10px; }
+.cv-wrap { white-space: pre-wrap; word-break: break-word; }
+.cv-clear { flex: 0 0 auto; }
+.cv-video-sm { width: 100%; max-height: 86px; border-radius: 8px; }
+.cv-video-md { width: 100%; max-height: 150px; border-radius: 8px; background: #000; }
+.cv-frame-sm { width: 100%; max-height: 88px; object-fit: cover; border-radius: 6px; margin-top: 4px; }
+.cv-thumb-wide { max-height: 120px; max-width: 100%; border-radius: 8px; object-fit: contain; }
+.cv-img-cover { width: 100%; height: 100%; object-fit: cover; }
+.cv-preview-full { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 8px; }
+.cv-field-col { display: flex; flex-direction: column; gap: 3px; }
+.cv-list-item {
+  display: flex; flex-direction: column; gap: 4px;
+  padding: 6px; border: 1px solid rgba(255, 255, 255, .08); border-radius: 8px;
+}
+.cv-row.is-clip { min-width: 0; }
+.cv-chip-row { display: flex; gap: 4px; overflow-x: auto; padding-bottom: 2px; }
+
+/* 分镜板格子：小卡片里放状态、缩略图、提示词与单格操作。 */
+.cv-grid-cell {
+  display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 5px;
+  border: 1px solid rgba(255, 255, 255, .08); border-radius: 8px; background: rgba(255, 255, 255, .02);
+}
+.cv-grid-thumb {
+  height: 48px; padding: 0; overflow: hidden;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, .35); border-radius: 6px;
+}
+.cv-grid-overlay {
+  position: absolute; left: 0; top: 0; right: 0; bottom: 0; z-index: 9;
+  display: flex; align-items: center; justify-content: center; padding: 12px;
+  background: rgba(5, 7, 12, .92);
+}
+
+/* 结果列表左右分栏与逐行条目。 */
+.cv-split { display: flex; gap: 8px; flex: 1; min-height: 0; }
+.cv-pane-list { flex: 0 0 47%; min-width: 0; display: flex; flex-direction: column; gap: 4px; overflow: auto; }
+.cv-pane-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.cv-min { min-width: 0; }
+.cv-list-row {
+  display: grid; grid-template-columns: 28px 1fr auto; gap: 8px; align-items: center;
+  padding: 5px 0; border-bottom: 1px solid rgba(255, 255, 255, .06);
+}
+/* 预览区改为纵向列表：视频拆条等按行铺开。 */
+.cv-preview.cv-preview-list {
+  display: flex; flex-direction: column; align-items: stretch; text-align: left;
+  overflow: auto; gap: 6px; place-items: stretch;
+}
+.cv-file-hidden { display: none; }
+.cv-grid-btn { flex: 1 1 0; padding: 3px 4px; font-size: 10px; }

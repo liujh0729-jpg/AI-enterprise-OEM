@@ -1,6 +1,4 @@
-import { readFile, writeFile, rename, mkdir } from 'node:fs/promises'
-import { dirname } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { readTextFileOrNull, writeTextFileAtomic } from './io.js'
 
 // Usage notes: the gotchas that cost a round trip once and should never cost a second one —
 // "this pack writes its prompt through globalThis.AICG3D_H3.setPromptText", "workflowJson has
@@ -37,10 +35,11 @@ export class NoteStore {
 
   constructor(file: string) { this.file = file; this.entries = {}; this.writes = Promise.resolve() }
   async start(): Promise<this> {
-    try {
-      const data = JSON.parse(await readFile(this.file, 'utf8')) as NoteFile
+    const text = await readTextFileOrNull(this.file)
+    if (text !== null) {
+      const data = JSON.parse(text) as NoteFile
       this.entries = data.entries && typeof data.entries === 'object' ? data.entries : {}
-    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+    }
     return this
   }
   /** Returns the target's note list as it now stands, so the caller can echo it back verbatim. */
@@ -102,11 +101,7 @@ export class NoteStore {
   }
   flush(): Promise<void> {
     const text = JSON.stringify({ version: 1, entries: this.entries }, null, 1) + '\n'
-    const next: Promise<void> = this.writes.catch(() => {}).then(async () => {
-      await mkdir(dirname(this.file), { recursive: true })
-      const temp = this.file + '.' + randomUUID() + '.tmp'
-      await writeFile(temp, text, { mode: 0o600 }); await rename(temp, this.file)
-    })
+    const next: Promise<void> = this.writes.catch(() => {}).then(() => writeTextFileAtomic(this.file, text))
     this.writes = next
     return next
   }

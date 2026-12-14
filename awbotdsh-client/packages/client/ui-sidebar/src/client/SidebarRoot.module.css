@@ -91,6 +91,18 @@
   --dsh-windows-menu-start: 84px;
 }
 
+:global(html[data-windows-titlebar]:has([data-sidebar-collapsed='true']):has([data-shell-leading])) {
+  --dsh-windows-menu-start: 12px;
+}
+
+/* The caption no longer owns the collapsed-sidebar controls: the frame's
+   content-area leading seat renders them. Hide the duplicate caption pair so
+   the top-left caption corner stays free on every page. */
+:global(html[data-windows-titlebar]:has([data-shell-leading])) .root.collapsed .toggle,
+:global(html[data-windows-titlebar]:has([data-shell-leading])) .root.collapsed .newSessionRow {
+  display: none;
+}
+
 :global([data-windows-titlebar]) .collapsed .newSession {
   position: fixed;
   top: calc((var(--dsh-windows-titlebar-height) - 28px) / 2);
@@ -226,11 +238,9 @@
   transform: translateX(4px);
 }
 
-/* Window fullscreen hides the traffic lights (html[data-fullscreen], desktop
-   preload): the toggle takes their spot at the strip's left edge. */
-:global([data-fullscreen]) .topStrip {
-  justify-content: flex-start;
-}
+/* Native fullscreen only auto-hides the traffic lights here (hovering the
+   corner brings them back at x 16–68), so the strip keeps the toggle at its
+   trailing end in every window state instead of trading places with them. */
 
 /* The strip's full 52px foot leaves the wordmark too low; the content column
    tucks 12px back under it, still clear of the toggle (28px control centered

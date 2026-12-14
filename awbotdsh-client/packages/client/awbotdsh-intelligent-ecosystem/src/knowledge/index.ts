@@ -84,11 +84,7 @@ export async function apply(ctx:Context):Promise<KnowledgeAssembly>{
   registerRoutes(ctx,service,online,center)
   // 本包把 ctx.inject 的回调面收窄成 PersonaChild，宿主 Context 的结构面比它更宽，只在入口处收敛一次。
   applyPersona(ctx as unknown as Parameters<typeof applyPersona>[0])
-  // 对外读取面：AI 邮箱等插件按宿主服务取本地人设与知识条目，不直接读知识库文件。
-  ctx.provide('awbotdshKnowledge',{
-    personas:listPersonas,
-    knowledge:(query:string,limit=6)=>knowledgeExcerpt(service.store.entries.values(),query||'',limit),
-  })
+  // 对外读取面统一在装配末尾注册，字段与 `./api` 的 EcosystemKnowledge 保持一致。
   registerKbCommand(ctx,id=>service.imports.study(id))
   ctx.inject(['systemPrompt'],child=>child.effect(()=>service.recall.setProvider(child.get('systemPrompt'))))
   ctx.on('session/event',(session,event)=>{if(strOf(record(event).type)==='session/title')service.pendingTitles.forget(session.id);try{service.recall.event(session,event)}catch{ctx.logger.warn('自动召回事件处理失败，本轮跳过')}if(event.type==='turn/end'){void service.markPending(session.id,text(record(session.header).title)||session.id).catch((e:unknown)=>{ctx.logger.warn(messageOf(e))})}})
@@ -104,17 +100,21 @@ export async function apply(ctx:Context):Promise<KnowledgeAssembly>{
   ctx.logger.info('知识库已启用：'+service.settings.root)
   const context=(query:string,limit=6)=>knowledgeExcerpt(service.store.entries.values(),query||'',limit)
   ctx.effect(()=>setKnowledgeContext(context))
-  return {
-    context,
-    projects:()=>{
-      const counts=new Map<string,number>()
-      for(const entry of service.store.entries.values()){
-        if(entry.archived||!entry.project)continue
-        counts.set(entry.project,(counts.get(entry.project)||0)+1)
-      }
-      return [...counts.entries()].map(([name,count])=>({ name,count })).sort((a,b)=>a.name.localeCompare(b.name))
-    },
+  const projects=()=>{
+    const counts=new Map<string,number>()
+    for(const entry of service.store.entries.values()){
+      if(entry.archived||!entry.project)continue
+      counts.set(entry.project,(counts.get(entry.project)||0)+1)
+    }
+    return [...counts.entries()].map(([name,count])=>({ name,count })).sort((a,b)=>a.name.localeCompare(b.name))
   }
+  ctx.effect(()=>ctx.provide('awbotdshKnowledge',{
+    context,
+    projects,
+    personas:listPersonas,
+    knowledge:(query:string,limit=6)=>knowledgeExcerpt(service.store.entries.values(),query||'',limit),
+  }))
+  return { context, projects }
 }
 
 /** 进程内的知识检索句柄：由 apply 装配时写入，Agent 工具与日常工作域共用同一份知识库。 */
@@ -240,9 +240,25 @@ export function registerRoutes(ctx:Context,service:KnowledgeService,online:Onlin
     for await (const chunk of req as AsyncIterable<Uint8Array>){buf+=Buffer.from(chunk).toString();bytes+=Buffer.byteLength(chunk);if(bytes>limit)throw new Error('请求内容超过限制')}
     try{return record(JSON.parse(buf||'{}'))}catch{throw new Error('请求 JSON 无效')}
   }
+  /** POST 只接受 JSON 请求体；返回 false 时由调用方给可行动提示。 */
+  const isJson=(req:IncomingMessage)=>String(req.headers['content-type']??'').split(';')[0].trim().toLowerCase()==='application/json'
+  /** 页面内嵌 token 的同一份凭据：所有 /api/kb 系列接口都按它校验，避免只判 owner。 */
+  const tokenOf=(req:IncomingMessage)=>req.headers['x-kb-token']===token
   const routes:WebRoute[]=[{ kind:'exact',path:'/kb',handler:async(req,res,peer)=>{if(peer?.principal.kind!=='owner'){send(res,403,{ error:'仅宿主所有者可访问知识库' });return}if(!['GET','HEAD'].includes(req.method??'')){send(res,405,{ error:'不支持的方法' });return}try{const html=(await fs.readFile(new URL('./panel.html',import.meta.url),'utf8')).replace('__KB_TOKEN__',token);res.writeHead(200,{ 'content-type':'text/html; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'same-origin','content-security-policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'" });res.end(req.method==='HEAD'?'':html)}catch(e){send(res,500,{ error:messageOf(e) })}} },
     { kind:'prefix',path:'/kb/assets',handler:async(req,res)=>{const name=new URL(req.url??'','http://local').pathname.split('/').at(-1)||'';if(req.method!=='GET'||!['panel.js','style.css','center-page.js','center-page.css'].includes(name)){send(res,404,{ error:'资源不存在' });return}try{const data=await fs.readFile(new URL('./'+name,import.meta.url));res.writeHead(200,{ 'content-type':name.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff' });res.end(data)}catch(e){send(res,500,{ error:messageOf(e) })}} },
-    centerPageRoute(token),{ kind:'prefix',path:'/api/kb-online',handler:async(req,res,peer)=>{if(peer?.principal.kind!=='owner'){send(res,403,{ error:'仅宿主所有者可访问知识库' });return}try{const url=new URL(req.url??'','http://local');const action=url.pathname.slice('/api/kb-online/'.length);const data=req.method==='POST'?await body(req):{};if(!['GET','POST'].includes(req.method??'')){send(res,405,{ error:'不支持的方法' });return}let result:unknown
+    { kind:'exact',path:'/api/kb/token',handler:async(req,res,peer)=>{
+      // 只给宿主所有者：React 客户端用它取得页面内嵌的同一份 token，再带 x-kb-token 调 /api/kb 与 /api/kb-online。
+      if(peer?.principal.kind!=='owner'){send(res,403,{ error:'仅宿主所有者可访问知识库' });return}
+      if(req.method!=='GET'){send(res,405,{ error:'不支持的方法' });return}
+      send(res,200,{ token })
+    } },
+    centerPageRoute(token),{ kind:'prefix',path:'/api/kb-online',handler:async(req,res,peer)=>{
+      // 与 /api/kb 同一套鉴权：owner + x-kb-token，且只接受 GET/POST，POST 必须是 JSON。
+      if(peer?.principal.kind!=='owner'){send(res,403,{ error:'仅宿主所有者可访问知识库' });return}
+      if(!tokenOf(req)){send(res,403,{ error:'请从知识库页面访问' });return}
+      if(!['GET','POST'].includes(req.method??'')){send(res,405,{ error:'不支持的方法' });return}
+      if(req.method==='POST'&&!isJson(req)){send(res,415,{ error:'请以 JSON 提交（content-type: application/json）' });return}
+      try{const url=new URL(req.url??'','http://local');const action=url.pathname.slice('/api/kb-online/'.length);const data=req.method==='POST'?await body(req):{};let result:unknown
       if(action==='status'){const status=await online.status();result=await online.status(status.connected?await online.listSpaces().catch(()=>[]):[])}
       else if(action==='save')result=await online.save(data)
       else if(action==='spaces')result=await online.listSpaces()

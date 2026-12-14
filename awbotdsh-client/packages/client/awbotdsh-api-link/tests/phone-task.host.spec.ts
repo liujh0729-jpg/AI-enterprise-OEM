@@ -6,8 +6,8 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { LinkStore } from '../src/platform/index.ts'
-import { TaskBoard } from '../src/platform/task-board.ts'
+import { LinkStore } from '../src/account/facade.ts'
+import { TaskBoard } from '../src/tasks/board.ts'
 
 let home = ''
 let previousHome: string | undefined

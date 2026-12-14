@@ -1,3 +1,4 @@
+import { modelFieldHint } from '../fields.js'
 import type { ToolExecutor, ToolField } from '../fields.js'
 import type { ToolRun } from '../run.js'
 import { text, uploads } from './shared.js'
@@ -67,7 +68,7 @@ async function runReplace(kind: OmniKind, input: Record<string, unknown>, run: T
   return { prompt, videos: outputs, count: outputs.length }
 }
 
-const MODEL_FIELD: ToolField = { key: 'model', type: 'model', modelKind: 'video', label: { zh: '视频模型', en: 'Video model' }, hint: { zh: '留空自动选择支持参考生成的视频模型。', en: 'Leave empty to auto-select a reference-capable video model.' } }
+const MODEL_FIELD: ToolField = { key: 'model', type: 'model', modelKind: 'video', label: { zh: '视频模型', en: 'Video model' }, hint: modelFieldHint({ zh: '建议选择支持参考生成的视频模型', en: 'Prefer a reference-capable video model' }) }
 
 const PROMPT_FIELD: ToolField = { key: 'prompt', type: 'textarea', label: { zh: '补充要求', en: 'Extra instructions' }, placeholder: { zh: '可选：描述替换后的外观、动作或镜头要求', en: 'Optional: describe the target look, motion or camera' } }
 

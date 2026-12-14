@@ -245,6 +245,11 @@ export interface InstallBundleOptions {
    * same way and fails with `not-bundle`, and one whose bundle patches cannot load fails as an operation error.
    */
   expected?: { readonly name: string; readonly version: string }
+  /**
+   * The tarball's expected SHA-256. When the source URL cannot be reached, the optional
+   * `awbotdshPluginPackages` service may fetch the same bytes from the P2P asset network.
+   */
+  expectedSha256?: string
 }
 
 /** Where an inspection asks. */

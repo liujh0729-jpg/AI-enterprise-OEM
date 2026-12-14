@@ -8,7 +8,7 @@ import { merkleRoot, sha256Hex } from '../src/p2p/crypto.ts'
 import { P2PError } from '../src/bigdata/errors.ts'
 import { ShardStore } from '../src/bigdata/shard-store.ts'
 import { BigdataState } from '../src/bigdata/state-db.ts'
-import { defaultBigdataSettings } from '../src/bigdata/settings.ts'
+import { defaultBigdataSettings, deltasDir } from '../src/bigdata/settings.ts'
 import type { ManifestDelta, ManifestShard } from '../src/bigdata/types.ts'
 
 let home = ''
@@ -33,7 +33,7 @@ function shardOf(id: string, content: string, revision = 1): { shard: ManifestSh
 
 function downloader(client: Record<string, unknown>, resolve: (id: string) => ManifestShard | null, received: number[] = []): Downloader {
   return new Downloader({
-    state, store, client: client as never, settings: () => settings,
+    state, store, client: client as never, deltasDir, settings: () => settings,
     token: () => 'T', resolveShard: resolve,
     onReceived: bytes => received.push(bytes),
   })

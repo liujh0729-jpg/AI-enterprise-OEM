@@ -109,10 +109,60 @@ function integer(value: unknown, fallback: number, min: number, max: number): nu
   return chosen
 }
 
-async function localFile(value: unknown): Promise<string> {
+/**
+ * 显式放开的安全分析目录：`AWBOT_SECURITY_ALLOW_ROOTS`，按操作系统路径分隔符（Windows `;`，其它 `:`）分隔。
+ * 默认为空——不放宽任何目录；未设置的机器只能分析下面 DEFAULT_SECURITY_DIRS 内的文件。
+ */
+const ALLOW_ROOTS_ENV = 'AWBOT_SECURITY_ALLOW_ROOTS'
+/** 默认白名单：DSH home 本身与知识库 / 生态两个数据目录。 */
+const DEFAULT_SECURITY_DIRS = ['', 'awbotdsh-kb', 'awbotdsh-ecosystem']
+
+/** 比较用的路径形态：Windows 大小写不敏感。 */
+function comparablePath(value: string): string {
+  const resolved = path.resolve(value)
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
+/** realpath 之后的包含判断：同一路径或位于该目录之下才算命中。 */
+function withinRoot(root: string, file: string): boolean {
+  const base = comparablePath(root)
+  const target = comparablePath(file)
+  if (target === base) return false
+  return target.startsWith(base.endsWith(path.sep) ? base : base + path.sep)
+}
+
+/**
+ * 安全分析允许读取的根目录（已是 realpath 形态）：
+ * `$DSH_HOME`、`$DSH_HOME/awbotdsh-kb`、`$DSH_HOME/awbotdsh-ecosystem`，加上 `AWBOT_SECURITY_ALLOW_ROOTS` 中显式列出的目录。
+ * 不存在的目录被跳过——它们下面的文件本来也不可能存在。
+ */
+export async function securityAllowedRoots(home: string): Promise<string[]> {
+  const roots: string[] = []
+  const seen = new Set<string>()
+  const add = async (candidate: string): Promise<void> => {
+    if (!candidate || !path.isAbsolute(candidate)) return
+    let real: string
+    try { real = await fs.realpath(candidate) } catch { return }
+    const key = comparablePath(real)
+    if (seen.has(key)) return
+    seen.add(key)
+    roots.push(real)
+  }
+  for (const name of DEFAULT_SECURITY_DIRS) await add(path.join(home, name))
+  for (const entry of String(process.env[ALLOW_ROOTS_ENV] ?? '').split(path.delimiter)) await add(entry.trim())
+  return roots
+}
+
+/** 校验并解析待分析文件：绝对路径、非网络路径、realpath 后必须落在白名单目录内。 */
+export async function securityFilePath(home: string, value: unknown): Promise<string> {
   if (typeof value !== 'string' || !path.isAbsolute(value) || value.includes('\0') || /^[/\\]{2}/.test(value) || (process.platform === 'win32' && value.slice(2).includes(':'))) throw new Error('请提供本机文件的绝对路径')
-  const file = await fs.realpath(value)
+  const file = await fs.realpath(value).catch(() => { throw new Error('文件不存在或无法读取：请确认路径拼写与本机权限') })
   if (/^[/\\]{2}/.test(file)) throw new Error('不支持网络或设备路径')
+  const roots = await securityAllowedRoots(home)
+  // realpath 已解开符号链接：指向白名单外的链接会在这里被拒绝，`..` 越界同样按真实路径判定。
+  if (!roots.some(root => withinRoot(root, file))) {
+    throw new Error(`仅允许分析 ${roots.length ? roots.join('、') : 'DSH 数据目录'} 内的文件；如需分析其它目录，请显式设置环境变量 ${ALLOW_ROOTS_ENV}（多个目录用「${path.delimiter}」分隔）后重试`)
+  }
   const stat = await fs.stat(file)
   if (!stat.isFile() || stat.size > 128 * 1024 * 1024) throw new Error('仅支持不超过128MB的普通文件')
   return file
@@ -128,7 +178,7 @@ export async function runSecurity(service: KnowledgeService, action: string, arg
   if (!supported.includes(action)) throw new Error('未知分析操作')
   if (RETIRED_ACTIONS[action]) throw new Error(RETIRED_ACTIONS[action])
   const request: Record<string, unknown> = { action }
-  if (!['versions', 'interfaces', 'capture'].includes(action)) request.file = await localFile(args.file)
+  if (!['versions', 'interfaces', 'capture'].includes(action)) request.file = await securityFilePath(service.home, args.file)
   if (action === 'strings') request.limit = integer(args.limit, 100, 1, 200)
   if (action === 'disasm') {
     if (!runtime.objdump) throw new Error('未安装反汇编器：请在分析运行环境的 runtime.json 配置 objdump 路径')
@@ -199,7 +249,7 @@ function archOf(arch: string): string {
 }
 
 export function securityTools(service: KnowledgeService) {
-  const file = { type: 'string' as const, description: '待分析的本机文件绝对路径；最大128MB' }
+  const file = { type: 'string' as const, description: '待分析的本机文件绝对路径；只允许 DSH 数据目录内（$DSH_HOME 及其 awbotdsh-kb、awbotdsh-ecosystem 子目录，或 AWBOT_SECURITY_ALLOW_ROOTS 显式放开的目录）；最大128MB' }
   const limit = { type: 'integer' as const, description: '最多返回1–200项，默认100；仅代表文件前缀' }
   const spec = (name: string, description: string, action: string, properties: ParameterSchemaSpec, required: string[] = []) => {
     const parameters = { ...properties }

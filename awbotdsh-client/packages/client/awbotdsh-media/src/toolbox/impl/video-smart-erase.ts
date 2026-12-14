@@ -1,3 +1,4 @@
+import { modelFieldHint } from '../fields.js'
 import type { ToolExecutor } from '../fields.js'
 import type { ToolRun } from '../run.js'
 import { oneOf, text, uploads } from './shared.js'
@@ -64,7 +65,7 @@ export const videoSmartEraseExecutor: ToolExecutor = {
       label: { zh: '抽帧间隔（秒）', en: 'Frame interval (s)' },
       hint: { zh: '越小越干净但越慢；默认每秒一帧。', en: 'Smaller is cleaner but slower; one frame per second by default.' },
     },
-    { key: 'model', type: 'model', modelKind: 'image', label: { zh: '图像模型', en: 'Image model' }, hint: { zh: '建议选择支持图生图的模型；留空自动选择。', en: 'Prefer an image-to-image model; leave empty to auto-select.' } },
+    { key: 'model', type: 'model', modelKind: 'image', label: { zh: '图像模型', en: 'Image model' }, hint: modelFieldHint({ zh: '建议选择支持图生图的模型', en: 'Prefer an image-to-image model' }) },
     {
       key: 'prompt',
       type: 'textarea',

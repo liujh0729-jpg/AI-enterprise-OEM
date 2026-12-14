@@ -73,11 +73,23 @@ export interface AccountSectionInjected {
 export type AccountSectionProps =
   PropsRuntime<'settings.section'> & PropsLocale<'settings.account'> & PropsRenderSlots<'settings.account.top'>
   & InjectFace<AccountSectionInjected>
-/** @param props - the section label and the platform card slot above the removed DeepSeek cards. @returns account settings UI. */
+/**
+ * @param props - the section label and the platform card slot above the removed DeepSeek cards.
+ * @returns account settings UI; a missing platform contributor renders an actionable empty state, never a blank page.
+ */
 export function AccountSection({ t, renderSlot }: AccountSectionProps) {
   return (
     <section className={css.section} aria-label={t('nav')}>
-      {renderSlot('settings.account.top', {})}
+      <h2 className={css.heading}>{t('nav')}</h2>
+      {renderSlot('settings.account.top', {}, {
+        // The page body is a plugin contribution; without it the section would paint nothing at all.
+        fallback: (
+          <div className={css.empty} role="status" data-account-empty>
+            <strong className={css.emptyTitle}>{t('emptyTitle')}</strong>
+            <p className={css.emptyDescription}>{t('emptyDescription')}</p>
+          </div>
+        ),
+      })}
     </section>
   )
 }

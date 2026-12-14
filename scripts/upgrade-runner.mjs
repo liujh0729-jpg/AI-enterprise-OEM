@@ -512,6 +512,7 @@ async function buildProject() {
     await dockerCompose(['build', ...composeServices], { timeoutMs: 90 * 60_000 });
     return;
   }
+  await run(pnpm, ['--filter', '@enterprise/finance-core', 'build'], { shell: true, timeoutMs: 20 * 60_000 });
   await run(pnpm, ['--filter', '@enterprise/contracts', 'build'], { shell: true, timeoutMs: 20 * 60_000 });
   await run(pnpm, ['--filter', 'aiworkin-enterprise-api', 'build'], { shell: true, timeoutMs: 20 * 60_000 });
   await run(pnpm, ['--filter', 'aiworkin-enterprise-web', 'build'], { shell: true, timeoutMs: 40 * 60_000 });

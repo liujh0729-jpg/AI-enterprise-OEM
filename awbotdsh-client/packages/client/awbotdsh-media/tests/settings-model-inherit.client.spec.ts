@@ -1,0 +1,211 @@
+// @vitest-environment jsdom
+/**
+ * 创作设置 → 模型的分类默认分两层：创作自己的覆盖写在插件设置里，
+ * 留空时按分类继承全局（宿主/平台）默认；恢复继承只清插件字段，不写全局。
+ */
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { runInNewContext } from 'node:vm'
+import { describe, expect, it, vi } from 'vitest'
+
+const panelDir = resolve(import.meta.dirname, '../panel')
+const read = (file: string): string => readFileSync(resolve(panelDir, file), 'utf8')
+
+/** One category's inherit state as the host reports it under /state. */
+interface ModelDefault {
+  model: string
+  provider: string
+  value: string
+  source: string
+  inheritable: boolean
+}
+
+const EMPTY_DEFAULT: ModelDefault = { model: '', provider: '', value: '', source: '', inheritable: false }
+
+const SETTINGS = {
+  textSelection: null as { provider: string; model: string } | null,
+  visionSelection: null as { provider: string; model: string } | null,
+  aspectRatio: '9:16',
+  targetEpisodes: 12,
+  targetBeats: 18,
+  imageModel: '',
+  videoModel: '',
+  ttsModel: '',
+  musicModel: '',
+  embeddingModel: '',
+  embeddingDimension: 0,
+  enhanceModel: '',
+  ttsVoice: 'alloy',
+  mediaConcurrency: 2,
+  workspaceDir: '/tmp/drama',
+}
+
+interface PanelState {
+  data: Record<string, unknown>
+  models: unknown
+  view: string
+  hostTheme: string
+  mediaModels: unknown
+  mediaModelsAt: number
+  settingsSection: string
+  settingsModelTab: string
+}
+
+interface PanelRuntime {
+  state: PanelState
+  api: (path: string, body?: unknown) => Promise<unknown>
+  render(): void
+  refresh(): void
+}
+
+interface PanelWindow {
+  DramaPanel?: PanelRuntime
+  addEventListener(type: string, listener: (event: MessageEvent) => void): void
+  parent: { postMessage(data: unknown, origin: string): void }
+  location: Location
+}
+
+const CATALOG = {
+  media: {
+    groups: {
+      image: [{ id: 'ap-seedream-5.0-pro' }, { id: 'ap-seedream-4.0' }],
+      music: [{ id: 'ap-music-1' }],
+    },
+  },
+}
+
+/** Boot the real panel scripts in load order, then install the event delegates. */
+function boot(modelDefaults: Partial<Record<string, ModelDefault>> = {}, settings: Partial<typeof SETTINGS> = {}) {
+  document.body.innerHTML = '<div id="app"></div><div id="config-layer"></div>'
+  const runtimeWindow: PanelWindow = {
+    addEventListener() {},
+    parent: { postMessage() {} },
+    location: window.location,
+  } as unknown as PanelWindow
+  const sandbox = {
+    window: runtimeWindow,
+    document,
+    location: window.location,
+    localStorage: window.localStorage,
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 0,
+    clearInterval: () => {},
+    console,
+  }
+  runInNewContext([read('locales.js'), read('core.js'), read('app.js')].join('\n;\n'), sandbox)
+  const dp = runtimeWindow.DramaPanel
+  if (dp === undefined) throw new Error('panel scripts did not install window.DramaPanel')
+  const calls: Array<{ path: string; body?: unknown }> = []
+  dp.refresh = vi.fn(async () => ({}))
+  dp.api = vi.fn(async (path: string, body?: unknown) => {
+    calls.push(body === undefined ? { path } : { path, body })
+    return {}
+  })
+  runInNewContext(read('events.js'), { ...sandbox })
+  dp.state.view = 'settings'
+  dp.state.hostTheme = 'dark'
+  dp.state.settingsSection = 'models'
+  dp.state.mediaModels = CATALOG
+  dp.state.mediaModelsAt = Date.now()
+  dp.state.models = { providers: [{ id: 'deepseek-official', name: 'DeepSeek', models: [{ id: 'deepseek-v4', name: 'V4' }] }] }
+  dp.state.data = {
+    settings: { ...SETTINGS, ...settings },
+    tos: {},
+    media: { available: true, detail: '' },
+    mediakit: { configured: false, masked: '', source: '' },
+    assetChannel: {},
+    workspaceDir: '/tmp/drama',
+    defaultSelection: null,
+    modelDefaults,
+  }
+  return { dp, calls }
+}
+
+describe('创作设置的分类默认继承全局', () => {
+  it('创作字段为空时提示继承全局默认，并标出全局默认行', () => {
+    const { dp } = boot({
+      image: { model: 'ap-seedream-4.0', provider: '', value: 'ap-seedream-4.0', source: 'platform', inheritable: true },
+    })
+    dp.state.settingsModelTab = 'image'
+    dp.render()
+    const text = document.body.textContent ?? ''
+    expect(text).toContain('未设置创作默认，继承全局默认：ap-seedream-4.0')
+    expect(text).toContain('全局默认')
+    // 继承不是插件预置默认：不出现“默认”徽章，也不出现恢复按钮。
+    expect(document.querySelector('.model-badge.is-inherited')).not.toBeNull()
+    expect(document.querySelector('[data-act="restore-inherit-model"]')).toBeNull()
+    expect([...document.querySelectorAll('.model-row.is-default')].length).toBe(0)
+  })
+
+  it('文本类继承宿主默认时带渠道名', () => {
+    const { dp } = boot({
+      text: {
+        model: 'deepseek-v4',
+        provider: 'deepseek-official',
+        value: 'deepseek-official|deepseek-v4',
+        source: 'agent-default',
+        inheritable: true,
+      },
+    })
+    dp.state.settingsModelTab = 'text'
+    dp.render()
+    expect(document.body.textContent).toContain('deepseek-official / deepseek-v4')
+  })
+
+  it('创作设置有自己的默认时优先使用它，并可恢复继承', () => {
+    const { dp } = boot(
+      { image: { model: 'ap-seedream-4.0', provider: '', value: 'ap-seedream-4.0', source: 'platform', inheritable: true } },
+      { imageModel: 'ap-seedream-5.0-pro' },
+    )
+    dp.state.settingsModelTab = 'image'
+    dp.render()
+    expect(document.body.textContent).toContain('创作默认：ap-seedream-5.0-pro')
+    expect(document.body.textContent).not.toContain('继承全局默认')
+    expect(document.querySelector('[data-act="restore-inherit-model"]')).not.toBeNull()
+  })
+
+  it('恢复继承只清除插件字段，不修改全局默认', () => {
+    const { dp, calls } = boot({}, { imageModel: 'ap-seedream-5.0-pro' })
+    dp.state.settingsModelTab = 'image'
+    dp.render()
+    const button = document.querySelector('[data-act="restore-inherit-model"]') as HTMLButtonElement | null
+    expect(button?.getAttribute('data-category')).toBe('image')
+    button?.click()
+    expect(calls.find(call => call.path === '/settings')).toEqual({ path: '/settings', body: { imageModel: '' } })
+    expect(calls.some(call => JSON.stringify(call.body ?? '').includes('platformDefaults'))).toBe(false)
+  })
+
+  it('设为默认只写插件设置，不改动全局', () => {
+    const { dp, calls } = boot()
+    dp.state.settingsModelTab = 'image'
+    dp.render()
+    const button = document.querySelector('[data-act="set-default-model"]') as HTMLButtonElement | null
+    expect(button?.getAttribute('data-category')).toBe('image')
+    button?.click()
+    expect(calls.find(call => call.path === '/settings')).toEqual({ path: '/settings', body: { imageModel: 'ap-seedream-5.0-pro' } })
+  })
+
+  it('全局也没有该分类默认、以及该分类没有全局来源时给出不同提示', () => {
+    const { dp } = boot({
+      image: { model: '', provider: '', value: '', source: '', inheritable: true },
+      music: EMPTY_DEFAULT,
+    })
+    dp.state.settingsModelTab = 'image'
+    dp.render()
+    expect(document.body.textContent).toContain('全局也没有该分类默认')
+
+    dp.state.settingsModelTab = 'music'
+    dp.render()
+    expect(document.body.textContent).toContain('全局不提供该分类默认')
+  })
+
+  it('视觉分类恢复继承清空 visionSelection', () => {
+    const { dp, calls } = boot({}, { visionSelection: { provider: 'deepseek-official', model: 'deepseek-vl' } })
+    dp.state.settingsModelTab = 'vision'
+    dp.render()
+    const button = document.querySelector('[data-act="restore-inherit-model"]') as HTMLButtonElement | null
+    button?.click()
+    expect(calls.find(call => call.path === '/settings')).toEqual({ path: '/settings', body: { visionSelection: null } })
+  })
+})

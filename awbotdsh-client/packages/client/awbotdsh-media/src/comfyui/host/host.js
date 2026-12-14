@@ -1,7 +1,6 @@
 import { homedir } from 'node:os';
 import { join, dirname, resolve, relative, isAbsolute } from 'node:path';
 import { createMcpToolDefinition } from '@deepseek-ai/dsh-mcp-client';
-import { comfyAssetPath } from '../assets.js';
 import { ComfyRuntime, readJson, json } from './runtime.js';
 import { connectMcp } from './mcp.js';
 import { runWithCompletionJob, resumeCompletionJob } from './completion-job.js';
@@ -10,7 +9,6 @@ import { installComfyExtension } from './extension-install.js';
 import { ManualStopGuard } from './manual-stop.js';
 import { referenceImages, uploadImage, assertUploadable } from './reference.js';
 import { nativeToolSchema } from './tool-definitions.js';
-import { readFile, writeFile } from 'node:fs/promises';
 
 import { ComfyLauncher, pickWindowsPath } from './launcher.js';
 import { ComfyInstaller } from './installer.js';
@@ -24,23 +22,29 @@ function sameOrigin(req) {
   if (!origin) return true;
   try { return new URL(origin).host === req.headers.host; } catch { return false; }
 }
-export async function apply(ctx) {
+/** Mount the ComfyUI host for one plugin instance; `assets` is that instance's packaged bridge. */
+export async function applyHost(ctx, assets) {
   const home = process.env.DSH_HOME || join(homedir(), '.dsh');
-  const runtime = await new ComfyRuntime(join(home, 'comfyui', 'config.json')).start();
+  const runtime = await new ComfyRuntime(join(home, 'comfyui', 'config.json'), { assets }).start();
   const launcher = await new ComfyLauncher(runtime, { picker: (kind, signal) => {
     const capability = ctx.get?.('directoryPicker')?.capability?.();
     return kind === 'folder' && capability?.kind === 'native' ? capability.pick(signal) : pickWindowsPath(kind, signal);
   }, prepare: async target => {
-    const config = JSON.parse(await readFile(runtime.configFile, 'utf8').catch(() => '{}'));
+    const config = await runtime.settings.read();
     const customNodesDir = join(target.comfyRoot, 'custom_nodes');
     const frontendRelative = target.python && config.frontendExtensionsDir ? relative(dirname(target.python), config.frontendExtensionsDir) : null;
     const sameFrontend = frontendRelative !== null && !isAbsolute(frontendRelative) && frontendRelative !== '..' && !frontendRelative.startsWith('..\\') && !frontendRelative.startsWith('../');
     if (!(config.customNodesDir && resolve(config.customNodesDir) === resolve(customNodesDir)) && !sameFrontend) {
-      delete config.frontendExtensionsDir;
-      config.customNodesDir = customNodesDir;
-      await writeFile(runtime.configFile, JSON.stringify(config, null, 2) + '\n', { mode: 0o600 });
+      // One adapter for the document: the deletion is part of the same read-modify-write, so it
+      // cannot race the connect/launcher writers into a half-old config.
+      const next = await runtime.settings.update(current => {
+        const { frontendExtensionsDir: _removed, ...rest } = current;
+        return { ...rest, customNodesDir };
+      });
+      runtime.extensionInstallation = await installComfyExtension(assets, next, runtime.frameOrigin);
+      return;
     }
-    runtime.extensionInstallation = await installComfyExtension(config, runtime.frameOrigin);
+    runtime.extensionInstallation = await installComfyExtension(assets, config, runtime.frameOrigin);
   } }).init();
   const installer = runtime.installer = new ComfyInstaller(dirname(runtime.configFile), {
     // A finished download is an installation the launcher can already see; select it so the
@@ -52,6 +56,9 @@ export async function apply(ctx) {
         && (!prefix || resolve(item.path).toLowerCase().startsWith(prefix)));
       if (target) await launcher.select(target.path, target.kind).catch(() => undefined);
     },
+    // The install policy is optional and lives in the same settings document as everything else;
+    // absent keys keep the old behaviour (any http/https direct link, no digest check).
+    policy: async () => (await runtime.settings.read()).installer,
   });
   const ensureController = createJobControllerLoader(ctx);
   const sessions = new Map();
@@ -64,10 +71,10 @@ export async function apply(ctx) {
   const settings = async () => ({ ...runtime.status(), token: runtime.token, protocol: 'MCP', launcher: await launcher.status(),
     installer: installer.getStatus(),
     mcp: { enabled: runtime.mcpEnabled, endpoint: runtime.frameOrigin + '/mcp',
-      clientConfig: { mcpServers: { comfyui: { command: 'node', args: [comfyAssetPath('mcp-stdio.mjs')],
+      clientConfig: { mcpServers: { comfyui: { command: 'node', args: [assets.path('mcp-stdio.mjs')],
         env: { DSH_HOME: home } } } } } });
   ctx.effect(() => () => runtime.stop());
-  const config = JSON.parse(await readFile(runtime.configFile, 'utf8').catch(() => '{}'));
+  const config = await runtime.settings.read();
   const resume = agent => {
     sessions.set(agent.session.id, agent.session);
     if (stopGuard.capture(agent.session)) runtime.generations.changed();
@@ -82,7 +89,7 @@ export async function apply(ctx) {
     }
   };
   if (ctx.on) ctx.on('agent/created', ({ agent }) => { resume(agent); });
-  runtime.extensionInstallation = await installComfyExtension(config, runtime.frameOrigin);
+  runtime.extensionInstallation = await installComfyExtension(assets, config, runtime.frameOrigin);
   if (runtime.extensionInstallation.status !== 'installed') ctx.logger?.warn?.(runtime.extensionInstallation.message);
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact', path: '/dsh-comfyui/api', handler: async (req, res) => {
@@ -167,11 +174,19 @@ export async function apply(ctx) {
     tick();
   }
   await ensureMcp();
+  // Event streams are EventSource connections, which cannot send a header. The panel therefore
+  // exchanges its control-plane credential (header, POST body) for a short-lived, session-bound
+  // HttpOnly cookie plus a one-time ticket; the master token itself never enters a URL.
+  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/dsh-comfyui/ticket', handler: async (req, res) => {
+    if (!sameOrigin(req)) { json(res, 403, { error: 'Origin mismatch' }); return; }
+    await runtime.handleEventTicket(req, res);
+  } }));
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/dsh-comfyui/events', handler: (req, res) => {
     const query = new URL(req.url, 'http://localhost').searchParams;
-    const sessionId = query.get('sessionId');
-    if (req.method !== 'GET' || !sessionId || query.get('token') !== runtime.token || req.headers['sec-fetch-site'] === 'cross-site'
-      || !sameOrigin(req)) { json(res, 403, { error: 'Authentication failed' }); return; }
+    const authorized = req.method === 'GET' && req.headers['sec-fetch-site'] !== 'cross-site' && sameOrigin(req)
+      ? runtime.authorizeEvents(req, query.get('sessionId')) : null;
+    if (!authorized) { json(res, 403, { error: 'Authentication failed' }); return; }
+    const sessionId = authorized.sessionId;
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
     const publish = () => { if (!res.destroyed) res.write('data: ' + JSON.stringify({ tasks: runtime.taskResults(sessionId) }) + '\n\n'); };
     runtime.taskListeners.add(publish); publish();

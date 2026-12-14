@@ -6,10 +6,11 @@ import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typer
 import type { WorkspaceFileScope } from '@deepseek-ai/dsh-api-workspace-files'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type {
-  EditorDocument, EditorInfo, EditorViewport, OfficeEditorRequest, OfficeKit, PresentationControl,
+  EditorDocument, EditorInfo, EditorSnapshot, EditorViewport, OfficeEditorRequest, OfficeKit,
+  PresentationControl,
 } from '@deepseek-ai/dsh-office-kit'
 import type { FrameChannel } from '@deepseek-ai/dsh-frame-forwarding'
-import type { FsTarget } from '@deepseek-ai/dsh-fs'
+import type { FsTarget, FsVersion } from '@deepseek-ai/dsh-fs'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
@@ -17,12 +18,13 @@ import { AsyncChannel } from './channel.ts'
 import { Config } from './config.ts'
 import { MAX_OFFICE_PIXEL_DIMENSION } from './render-limits.ts'
 import type {
-  OfficeClientId, OfficeDocumentEvent, OfficeDocumentGeometry, OfficeDocumentId, OfficeDocumentInfo,
-  OfficeDocumentStatus, OfficeFrameReply, OfficeFrameRequest, OfficeHeaderQuery, OfficeLoadingStage, OfficeOpenedDocument,
-  OfficeOpenProgress, OfficeOpenRequest, OfficePagePreviewReply, OfficePagePreviewRequest, OfficePaintRequest,
-  OfficePresentationControl, OfficePreviewAvailability, OfficeQueryResult,
-  OfficeReconnectResult, OfficeReconnectTrigger, OfficeRetentionFrame, OfficeSelectionCommand, OfficeSelectionFormat,
-  OfficeSelectionInput, OfficeSelectionText,
+  OfficeClientId, OfficeCommand, OfficeDocumentEvent, OfficeDocumentGeometry, OfficeDocumentId, OfficeDocumentInfo,
+  OfficeDocumentInput, OfficeDocumentRevision, OfficeDocumentStatus, OfficeFrameReply, OfficeFrameRequest,
+  OfficeHeaderQuery,
+  OfficeLoadingStage, OfficeOpenedDocument, OfficeOpenProgress, OfficeOpenRequest, OfficePagePreviewReply,
+  OfficePagePreviewRequest, OfficePaintRequest, OfficePresentationControl, OfficePreviewAvailability, OfficeQueryResult,
+  OfficeReconnectResult, OfficeReconnectTrigger, OfficeRetentionFrame, OfficeSaveResult, OfficeSelectionCommand,
+  OfficeSelectionFormat, OfficeSelectionText,
   OfficeViewport, Rect,
 } from './types.ts'
 
@@ -38,10 +40,17 @@ interface DocumentRecord {
   lease?: AsyncChannel<OfficeRetentionFrame>
   orphanTimer?: NodeJS.Timeout
   readonly sessionId: SessionId
+  /** Session workspace that authorized `target`, re-checked before every save. */
+  readonly scope: WorkspaceFileScope
   readonly target: FsTarget
-  readonly version: string
+  /** File version this document read at open or produced at its last save. */
+  version: string
   readonly format: OfficeOpenedDocument['format']
   readonly document: EditorDocument
+  /** Whether the engine accepted the requested editing permission. */
+  readonly writable: boolean
+  /** Engine content revision the file held at open or received at the last save. */
+  savedRevision: number
   /** Frame-forwarding channel owned by this document view. */
   channel?: FrameChannel
   /** Whether the current engine holds the channel's producer connection. */
@@ -56,7 +65,15 @@ interface DocumentRecord {
 
 type TrackedOpenOptions = OfficeEditorRequest & { readonly onProgress: (stage: OfficeLoadingStage) => void }
 
-const SELECTION_COMMANDS = new Set(['SelectAll', 'GoToStartOfDoc', 'GoToEndOfDoc', 'GoToCell', 'Copy'])
+/** Commands a read-only document accepts; they never change content. */
+const SELECTION_COMMANDS = new Set<OfficeCommand>(['SelectAll', 'GoToStartOfDoc', 'GoToEndOfDoc', 'GoToCell', 'Copy'])
+/** Every command an editable document accepts; Kit refuses the ones its engine does not implement. */
+const EDITING_COMMANDS = new Set<OfficeCommand>([
+  'Undo', 'Redo', 'Bold', 'Italic', 'Underline', 'CharFontName', 'FontHeight', 'LeftPara', 'CenterPara', 'RightPara',
+  'JustifyPara', 'DefaultBullet', 'DefaultNumbering', 'ULSpacing', 'SelectAll', 'GoToStartOfDoc', 'GoToEndOfDoc',
+  'GoToCell', 'DuplicatePage', 'InsertPage', 'DeletePage', 'Cut', 'Copy', 'Delete', 'InsertRowsBefore',
+  'InsertColumnsBefore', 'DeleteRows', 'DeleteColumns',
+])
 const NAVIGATION_KEYS = new Set([1024, 1025, 1026, 1027, 1028, 1029, 1030, 1031, 1281, 1282])
 
 /**
@@ -84,8 +101,10 @@ function documentInfo(value: EditorInfo): OfficeDocumentInfo {
 }
 
 /**
- * Remote-only service for read-only native Office documents. The operations of one document view run in Remote arrival
- * order; different views run concurrently, so one view's slow or waiting operation does not delay another's.
+ * Remote-only service for native Office documents. Documents open read-only unless the request sets `writable`, and an
+ * editable document can save its snapshot back to the file it read, under that file's version guard. The operations of
+ * one document view run in Remote arrival order; different views run concurrently, so one view's slow or waiting
+ * operation does not delay another's.
  */
 export default class OfficePreview extends TypertRemoteService {
   static inject = ['fs', 'sandboxPolicy']
@@ -100,6 +119,8 @@ export default class OfficePreview extends TypertRemoteService {
   /** Cached runtime probe for the active `officeKit` provider instance; replaced if `officeKit` reloads. */
   private nativeRuntime: { readonly kit: OfficeKit; readonly supported: Promise<boolean> } | undefined
   private nativeFrames: Promise<boolean> | undefined
+  /** Cancels workspace-file checks that outlive provider disposal; aborted once admitted work has settled. */
+  private readonly lifetime = new AbortController()
   private stopped = false
 
   /**
@@ -115,6 +136,7 @@ export default class OfficePreview extends TypertRemoteService {
       for (const subscriber of this.subscribers) subscriber.end()
       await Promise.all(this.queues.values())
       await Promise.all(this.pendingOpens)
+      this.lifetime.abort()
       const results = await Promise.allSettled([...this.documents.values()].map(record => this.closeDocument(record)))
       for (const result of results) if (result.status === 'rejected') this.ctx.logger.warn(result.reason)
       this.documents.clear()
@@ -171,7 +193,7 @@ export default class OfficePreview extends TypertRemoteService {
   /**
    * Open a Session file, or reattach the document already bound to this view.
    * @param workspaceFileScope - Session workspace root resolved from the Session identity on the wire.
-   * @param request - View identity and file path.
+   * @param request - View identity, file path, and explicit editing permission; omission opens read-only.
    * @param signal - Stops progress delivery. An admitted open waits for a renderer lease until its grace period expires.
    * @returns Loading stages followed by the opened document.
    */
@@ -395,7 +417,8 @@ export default class OfficePreview extends TypertRemoteService {
   }
 
   /**
-   * Run a selection or navigation command; content commands remain unavailable.
+   * Run a whitelisted command. Selection and navigation commands serve read-only documents; content commands require
+   * an editable document.
    * @param documentId - Open document.
    * @param request - Whitelisted command and its UNO arguments.
    * @returns Document status.
@@ -403,30 +426,151 @@ export default class OfficePreview extends TypertRemoteService {
   @Remote
   command(documentId: OfficeDocumentId, request: OfficeSelectionCommand): Promise<OfficeDocumentStatus> {
     return this.operate(documentId, async (record) => {
-      if (!SELECTION_COMMANDS.has(request.command)) throw new Error('Office document is read-only.')
+      if (!this.commandAllowed(record, request.command)) throw this.readOnly('command')
       await record.document.dispatch(request.command, request.arguments)
       return this.status(record)
     })
   }
 
   /**
-   * Deliver selection pointer input or a navigation key.
+   * Deliver ordered native input: pointer input, a key with or without a committed character, a composition update, or
+   * a paste. Pointer input and navigation keys serve read-only documents; every other input requires an editable one.
    * @param documentId - Open document.
-   * @param input - Mouse input in twips or a navigation key without a character.
+   * @param input - Mouse input in twips, a key, a composition update, or a committed paste.
    * @returns Document status.
    */
   @Remote
-  input(documentId: OfficeDocumentId, input: OfficeSelectionInput): Promise<OfficeDocumentStatus> {
+  input(documentId: OfficeDocumentId, input: OfficeDocumentInput): Promise<OfficeDocumentStatus> {
     return this.operate(documentId, async (record) => {
-      if (input.op === 'mouse') {
-        await record.document.input({ op: 'mouse', type: input.type, x: integer(input.x), y: integer(input.y),
-          count: integer(input.count, 1, 3), buttons: integer(input.buttons, 0, 7), modifiers: integer(input.modifiers, 0, 65535) })
-      } else {
-        if (input.character !== 0 || !NAVIGATION_KEYS.has(input.key & 4095)) throw new Error('Office document is read-only.')
-        await record.document.input({ op: 'key', type: input.type, character: 0, key: integer(input.key, 0, 65535) })
+      switch (input.op) {
+        case 'mouse':
+          await record.document.input({ op: 'mouse', type: input.type, x: integer(input.x), y: integer(input.y),
+            count: integer(input.count, 1, 3), buttons: integer(input.buttons, 0, 7), modifiers: integer(input.modifiers, 0, 65535) })
+          break
+        case 'key': {
+          const navigation = input.character === 0 && NAVIGATION_KEYS.has(input.key & 4095)
+          if (!navigation && !this.editable(record)) throw this.readOnly('input')
+          await record.document.input({ op: 'key', type: input.type,
+            character: integer(input.character, 0, 0x10ffff), key: integer(input.key, 0, 65535) })
+          break
+        }
+        case 'composition':
+          if (!this.editable(record)) throw this.readOnly('input')
+          await record.document.input({ op: 'composition', type: input.type, text: this.inputText(input.text) })
+          break
+        case 'paste':
+          if (!this.editable(record)) throw this.readOnly('input')
+          await record.document.input({ op: 'paste', mime: input.mime, text: this.inputText(input.text) })
+          break
+        /* v8 ignore next -- OfficeDocumentInput is a closed union */
+        default: assertNever(input, 'Office document input')
       }
       return this.status(record)
     })
+  }
+
+  /**
+   * Read the edit state of one open document.
+   * @param documentId - Open document.
+   * @returns Engine revision, editing permission, the file version the document is based on, and whether unsaved
+   * content changes exist.
+   */
+  @Remote
+  revision(documentId: OfficeDocumentId): Promise<OfficeDocumentRevision> {
+    return this.operate(documentId, record => Promise.resolve({
+      ...this.status(record), revision: record.document.revision, writable: record.writable,
+      version: record.version, dirty: record.document.revision !== record.savedRevision,
+    }))
+  }
+
+  /**
+   * Export the current document and write it back to the file it was opened from. The file is replaced atomically
+   * through `ctx.fs` and only when its version still matches the one this document read or last saved, so a concurrent
+   * external write is refused instead of overwritten and an interrupted save leaves the previous file intact. Saves of
+   * one document run in its operation queue, so they never interleave.
+   * @param documentId - Open editable document.
+   * @returns The saved revision, the file version the write produced, and its size.
+   * @throws {RemoteError} `office/document-read-only` for a read-only document, `office/save-conflict` when the file
+   * changed after this document read or last saved it, `office/save-failed` when the snapshot or the write failed.
+   */
+  @Remote
+  save(documentId: OfficeDocumentId): Promise<OfficeSaveResult> {
+    return this.operate<OfficeSaveResult>(documentId, async (record) => {
+      if (!this.editable(record)) throw this.readOnly('save')
+      const files = this.ctx.get('workspaceFiles')
+      const fs = this.ctx.get('fs')
+      if (files === undefined || fs === undefined) {
+        throw new RemoteError('office/save-failed', 'Office document saving requires workspaceFiles and fs.', { reason: 'unavailable' })
+      }
+      // Re-authorize the path in the Session workspace and compare the version this document is based on.
+      let source: { readonly absolutePath: string; readonly version: string }
+      try {
+        source = await files.stat(record.scope, this.ctx.fs.processPath(record.target), this.lifetime.signal)
+      } catch (cause) {
+        if (this.lifetime.signal.aborted) throw cause
+        // Missing, linked elsewhere, or no longer a regular file: the document no longer owns that path.
+        throw new RemoteError('office/save-conflict', 'The source file is no longer the file this document read.', {
+          reason: 'source-changed',
+        }, { cause })
+      }
+      if (source.absolutePath !== this.ctx.fs.processPath(record.target) || source.version !== record.version) {
+        throw new RemoteError('office/save-conflict', 'The source file changed since this document was opened.', {
+          reason: 'source-changed',
+        })
+      }
+      let snapshot: EditorSnapshot
+      try { snapshot = await record.document.exportSnapshot() }
+      catch (cause) {
+        throw new RemoteError('office/save-failed', 'The Office document could not be exported.', { reason: 'snapshot' }, { cause })
+      }
+      if (snapshot.format !== record.format) {
+        throw new RemoteError('office/save-failed', 'The Office document snapshot has an unexpected format.', { reason: 'snapshot' })
+      }
+      if (snapshot.bytes.byteLength > this.config.maxDocumentBytes) {
+        throw new RemoteError('office/save-failed', 'The Office document snapshot exceeds maxDocumentBytes.', { reason: 'too-large' })
+      }
+      let version: string
+      try {
+        // The version guard closes the window between the observation above and the atomic replacement.
+        const written = await fs.writeBytes(record.target, snapshot.bytes,
+          { kind: 'replaceIfVersion', version: record.version as FsVersion })
+        version = written.version
+      } catch (cause) {
+        if (typeof cause === 'object' && cause !== null && 'code' in cause && cause.code === 'FS_STALE_VERSION') {
+          throw new RemoteError('office/save-conflict', 'The source file changed while this document was saving.', {
+            reason: 'source-changed',
+          }, { cause })
+        }
+        throw new RemoteError('office/save-failed', 'The Office document could not be written.', { reason: 'write-failed' }, { cause })
+      }
+      record.version = version
+      record.savedRevision = snapshot.revision
+      return { ...this.status(record), revision: snapshot.revision, version, bytes: snapshot.bytes.byteLength }
+    })
+  }
+
+  /** Whether the engine of this document accepts content input, content commands, and snapshots. */
+  private editable(record: DocumentRecord): boolean {
+    return record.writable && record.document.writable
+  }
+
+  private commandAllowed(record: DocumentRecord, command: OfficeCommand): boolean {
+    return this.editable(record) ? EDITING_COMMANDS.has(command) : SELECTION_COMMANDS.has(command)
+  }
+
+  /** The refusal every read-only document reports, naming the operation so a renderer can localize it. */
+  private readOnly(operation: 'input' | 'command' | 'save'): RemoteError {
+    return new RemoteError('office/document-read-only', 'Office document is read-only.', { operation })
+  }
+
+  /** Bound one paste or composition text by the configured byte budget before it reaches the engine. */
+  private inputText(text: string): string {
+    if (typeof text !== 'string' || Buffer.byteLength(text, 'utf8') > this.config.maxInputTextBytes) {
+      throw new RemoteError('gateway/bad-request', 'Office input text exceeds maxInputTextBytes.', {
+        issues: [{ maxInputTextBytes: this.config.maxInputTextBytes }],
+      })
+    }
+    return text
   }
 
   /**
@@ -541,7 +685,7 @@ export default class OfficePreview extends TypertRemoteService {
 
   private opened(record: DocumentRecord, info: OfficeOpenedDocument['info']): OfficeOpenedDocument {
     const { operationTimeoutMs, overscanViewports, reanchorHysteresis, zoomSettleMs, creditRetryLimit, maxPagePreviewBytes } = this.config
-    return { ...this.status(record), info, format: record.format, version: record.version,
+    return { ...this.status(record), info, format: record.format, version: record.version, writable: record.writable,
       rendering: { operationTimeoutMs, overscanViewports, reanchorHysteresis, zoomSettleMs, creditRetryLimit, maxPagePreviewBytes } }
   }
 
@@ -563,14 +707,18 @@ export default class OfficePreview extends TypertRemoteService {
     const path = this.ctx.fs.processPath(target)
     if (this.ctx.fs.processPathFromHostPath(path) !== path) throw new Error('Native Office requires a local filesystem.')
     const owned = [...this.documents.values()].find(record => record.viewKey === key)
+    const writable = request.writable === true
+    let retired = false
     if (owned !== undefined) {
       if (owned.sessionId !== scope.sessionId || owned.target.targetKey !== target.targetKey)
         throw new Error('Office view is already bound to another file.')
-      if (owned.revision !== revision) {
+      // A different edit permission needs a document opened with it, so the view replaces this one.
+      if (owned.revision !== revision || owned.writable !== writable) {
         await this.closeDocument(owned)
+        retired = true
       }
     }
-    if (owned?.revision === revision) {
+    if (!retired && owned !== undefined && owned.revision === revision) {
       try {
         if (owned.failed !== undefined) throw new Error(owned.failed)
         // A reattaching renderer starts its viewport versions over, so it receives a fresh channel.
@@ -595,12 +743,17 @@ export default class OfficePreview extends TypertRemoteService {
     if ((await this.ctx.fs.stat(target))?.version !== stat.version) throw new Error('Office file changed while opening.')
     const renderBackend = this.config.renderBackend
     const document = await this.openWithinDeadline(kit, {
-      onProgress, bytes, format, renderBackend, options: this.options(),
+      onProgress, bytes, format, renderBackend, writable, options: this.options(),
     })
+    // Kit reports the permission it granted; an engine that ignores `writable` leaves the view read-only rather than
+    // failing its preview.
+    const editable = writable && document.writable
+    if (writable && !editable) this.ctx.logger.warn('Native Office editing is unavailable for this document; it opened read-only.')
     let openingFailure: Error | undefined
     const record: DocumentRecord = {
-      id: brandString<OfficeDocumentId>(randomUUID()), viewKey: key, revision, sessionId: scope.sessionId, target,
-      version: stat.version, format, document, attached: false, automaticReconnects: [], presentation: undefined,
+      id: brandString<OfficeDocumentId>(randomUUID()), viewKey: key, revision, sessionId: scope.sessionId, scope, target,
+      version: stat.version, format, document, writable: editable, savedRevision: document.revision,
+      attached: false, automaticReconnects: [], presentation: undefined,
       unsubscribe: document.onEvent((event) => { if (event.kind === 'failure') openingFailure = event.error }),
     }
     let initialInfo: OfficeDocumentInfo

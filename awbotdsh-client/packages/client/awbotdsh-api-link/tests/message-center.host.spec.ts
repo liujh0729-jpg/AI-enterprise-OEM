@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { markAllMessagesRead, markMessageRead, readMessageCenter } from '../src/platform/message-center.ts'
+import { markAllMessagesRead, markMessageRead, readMessageCenter } from '../src/inbox/messages.ts'
 
 const KEY = `sk-${'b'.repeat(48)}`
 let home = ''

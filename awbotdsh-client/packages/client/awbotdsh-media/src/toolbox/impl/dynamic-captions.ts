@@ -1,4 +1,5 @@
 import { writeFile } from 'node:fs/promises'
+import { modelFieldHint } from '../fields.js'
 import type { ToolExecutor } from '../fields.js'
 import type { ToolRun } from '../run.js'
 import { flag, oneOf, text, uploads } from './shared.js'
@@ -188,7 +189,7 @@ export const dynamicCaptionsExecutor: ToolExecutor = {
     },
     { key: 'fontSize', type: 'number', min: 16, max: 160, label: { zh: '字号（留空自适应）', en: 'Font size (auto when empty)' } },
     { key: 'language', type: 'text', label: { zh: '识别语言（可选）', en: 'Language (optional)' }, placeholder: { zh: '如 zh、en；留空自动', en: 'e.g. zh, en; empty to auto-detect' } },
-    { key: 'model', type: 'model', modelKind: 'asr', required: false, label: { zh: '识别模型', en: 'ASR model' }, hint: { zh: '留空自动选择。', en: 'Leave empty to auto-select.' } },
+    { key: 'model', type: 'model', modelKind: 'asr', required: false, label: { zh: '识别模型', en: 'ASR model' }, hint: modelFieldHint() },
   ],
   run: runDynamicCaptions,
 }

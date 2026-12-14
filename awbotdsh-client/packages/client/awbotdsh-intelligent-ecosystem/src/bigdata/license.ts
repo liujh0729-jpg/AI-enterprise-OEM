@@ -4,7 +4,7 @@ import type { BigdataSettings } from './settings.ts'
 import type { BigdataState } from './state-db.ts'
 import type { ShardStore } from './shard-store.ts'
 import type { ContributionState, ObligationFact, TokenScope, TokenState } from './types.ts'
-import { verifyToken } from '../p2p/token.ts'
+import { verifyToken } from '../p2p/public.ts'
 
 /** license 表键名；与 Origin 心跳字段保持同名，便于对账。 */
 export const LICENSE_KEYS = {
@@ -28,19 +28,34 @@ export const LICENSE_KEYS = {
  * 判定依据全部是本机可验证的事实，不接受调用方自报状态。
  */
 export class LicenseGate {
+  /** 令牌只存在于内存与宿主凭据服务；状态库里的 token 行是待清空的旧副本。 */
+  private token = ''
+
   constructor(
     private readonly state: BigdataState,
     private readonly store: ShardStore,
     private readonly settings: () => BigdataSettings,
     private readonly clock: () => number = Date.now,
+    private readonly tokenStore?: { write(token: string): Promise<void> },
   ) {}
+
+  /** 从宿主凭据服务恢复令牌；启动时由大数据服务调用。 */
+  hydrateToken(token: string): void {
+    this.token = token
+  }
+
+  /** 当前 Origin 成员令牌，只存在于内存和宿主凭据服务，不落状态库。 */
+  tokenValue(): string {
+    // 迁移写凭据失败时旧行仍是唯一副本；此时仍按旧行使用，等下次启动重试迁移。
+    return this.token || this.state.licenseValue(LICENSE_KEYS.token)
+  }
 
   /**
    * 自签身份：令牌由本机节点私钥签署（无中心签发者），只做结构与过期校验；
    * 准入的实际依据是本机可验证的存储/运营事实（evaluate 的 facts），不是令牌本身。
    */
   tokenState(): TokenState {
-    const token = this.state.licenseValue(LICENSE_KEYS.token)
+    const token = this.tokenValue()
     const peerId = this.peerId()
     const verified = verifyToken(token, '', this.clock(), { allowUnsigned: true })
     if (verified.verdict !== 'valid') return verified
@@ -82,10 +97,30 @@ export class LicenseGate {
     return Math.max(0, Math.floor((this.clock() - at) / 1000))
   }
 
-  setToken(token: string, expiresAt: string, scopes: string[] = []): void {
-    this.state.setLicense(LICENSE_KEYS.token, token)
-    this.state.setLicense(LICENSE_KEYS.expiresAt, expiresAt)
-    this.state.setLicense(LICENSE_KEYS.scopes, JSON.stringify(scopes))
+  /**
+   * 令牌续期/换发：先写凭据服务再更新内存与清旧行。
+   * 写入失败时内存与旧行都保持原状，避免唯一副本丢失。
+   * 未接凭据服务（测试或旧装配）时退回状态库同行，此时它就是唯一副本。
+   */
+  setToken(token: string, expiresAt: string, scopes: string[] = []): Promise<void> {
+    if (!this.tokenStore) {
+      this.token = token
+      this.state.setLicense(LICENSE_KEYS.token, token)
+      this.state.setLicense(LICENSE_KEYS.expiresAt, expiresAt)
+      this.state.setLicense(LICENSE_KEYS.scopes, JSON.stringify(scopes))
+      return Promise.resolve()
+    }
+    const task = (async (): Promise<void> => {
+      await this.tokenStore!.write(token)
+      this.token = token
+      this.state.setLicense(LICENSE_KEYS.expiresAt, expiresAt)
+      this.state.setLicense(LICENSE_KEYS.scopes, JSON.stringify(scopes))
+      this.state.setLicense(LICENSE_KEYS.token, '')
+    })()
+    // 旧调用方（同步循环）不 await：拒绝仍会通过返回值暴露给 await 方，
+    // 但未处理的拒绝不能升成进程级异常。
+    task.catch(() => undefined)
+    return task
   }
 
   revocationSeq(): number {

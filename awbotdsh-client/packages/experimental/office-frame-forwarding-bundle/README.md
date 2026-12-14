@@ -1,5 +1,5 @@
 ---
-description: "Experimental native read-only Office preview for Desktop."
+description: "Experimental native Office preview and optional editing for Desktop."
 kind: "package-bundle"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Office read-only preview is preinstalled and disabled by default. Enabling or disabling it in Plugins applies live, like other optional bundles. Its plugins render only when the Host runs inside Desktop, which owns the native frame transport; in Web the existing PDF and spreadsheet preview remains.
+Office preview is preinstalled and disabled by default. Enabling or disabling it in Plugins applies live, like other optional bundles. Its plugins render only when the Host runs inside Desktop, which owns the native frame transport; in Web the existing PDF and spreadsheet preview remains. Documents open read-only until Edit document is selected; the editable view accepts typing, paste, undo/redo, and Save, and a save checks the source file version so an external write is refused.
 
 ## Table of Contents
 

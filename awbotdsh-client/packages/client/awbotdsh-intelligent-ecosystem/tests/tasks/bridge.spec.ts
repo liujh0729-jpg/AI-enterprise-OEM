@@ -84,6 +84,24 @@ describe('小世界任务桥', () => {
     bridge.dispose()
   })
 
+  it('小世界待审批取不到时只跳过该来源，其他来源照常同步', async () => {
+    const schedule = host()
+    const logs: string[] = []
+    const social = runtime({ bots: ['b1'], comments: ['m1'] })
+    social.social = async () => { throw new Error('secure credential adapter unavailable') }
+    const bridge = new TaskBridge({
+      runtime: social,
+      host: schedule,
+      store: new TaskBridgeFileStore(join(root, 'task-bridge.json')),
+      log: (_level, message) => { logs.push(message) },
+    })
+    const result = await bridge.reconcile()
+    expect(result.created).toBe(2)
+    expect(logs.join('\n')).toContain('小世界待审批不可用')
+    expect(schedule.created.map(item => item.title)).not.toContain('小世界 · Bot 动作待审批')
+    bridge.dispose()
+  })
+
   it('宿主任务被人删掉后，下次对齐会重建', async () => {
     const schedule = host()
     const store = new TaskBridgeFileStore(join(root, 'task-bridge.json'))

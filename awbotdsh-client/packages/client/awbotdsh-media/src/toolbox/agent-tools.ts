@@ -3,7 +3,8 @@ import type { ParameterPropertySpec, ToolDefinition } from '@deepseek-ai/dsh-too
 import type { DramaService } from '../service.js'
 import type { ToolField } from './fields.js'
 import { EXECUTORS } from './registry.js'
-import { TOOLS, type ToolKind } from './spec.js'
+import { toToolResult } from './result.js'
+import { agentToolName, TOOL_CONTEXTS, TOOL_GROUP_ALIAS, TOOLS, type ToolKind } from './spec.js'
 
 const output = {
   schema: { type: 'string' } as const,
@@ -11,8 +12,14 @@ const output = {
   render: (_args: unknown, value: string) => [{ type: 'text' as const, text: value }],
 } as const
 
-/** `projectId` is the one parameter every toolbox tool requires. */
-const projectParameter: ParameterPropertySpec = { type: 'string', description: '插件项目 id（必填）' }
+/**
+ * `projectId` is the one parameter every toolbox tool requires.
+ *
+ * Declaring `required` lets the tool pipeline reject a missing value before
+ * execution with its unified `invalid arguments` error; execution still parses
+ * the same argument, so existing callers keep working.
+ */
+const projectParameter: ParameterPropertySpec = { type: 'string', description: '插件项目 id（必填）', required: true }
 
 function recordOf(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return {}
@@ -80,16 +87,97 @@ function parameterFor(field: ToolField): ParameterPropertySpec {
 }
 
 function toolName(kind: ToolKind): string {
-  return `aipdd_drama_${kind.split('-').join('_')}`
+  return agentToolName(kind)
+}
+
+/** 工具名 → 上下文；未登记的旧名按工具箱分组兜底。 */
+function contextOf(name: string): string {
+  return TOOL_CONTEXTS[name] ?? TOOL_GROUP_ALIAS
+}
+
+/** 把已注册的工具名还原成工具箱 kind；不是工具箱工具时返回空串。 */
+function toolboxKindOf(name: string): string {
+  if (name === '') return ''
+  return TOOLS.find(entry => agentToolName(entry.kind) === name)?.kind ?? ''
 }
 
 function safeJson(value: unknown): string {
   return JSON.stringify(value).replace(/[<>&]/g, character => ({ '<': '\\u003c', '>': '\\u003e', '&': '\\u0026' })[character] ?? character)
 }
 
+/** Whether a tool needs the caller to pin a model itself (no default may exist). */
+function modelRequired(kind: ToolKind): boolean {
+  return (EXECUTORS[kind]?.fields ?? []).some(field => field.type === 'model' && field.required !== false)
+}
+
+/**
+ * `creation_tools`：工具箱分组别名。
+ *
+ * 只做目录与参数键的自省，不执行、不读设置；执行仍是逐工具的 `aipdd_drama_*`。
+ * 结果只含 kind、工具名、能力、参数键与所属上下文，不含任何内部路径。
+ */
+function creationToolsAlias(): ToolDefinition {
+  return defineTool({
+    name: TOOL_GROUP_ALIAS,
+    description: '创作工具箱分组（creation_tools）：list 列出全部本机工具、其 aipdd_drama_* 工具名、所需模型能力与所属上下文；describe 查看某个工具的参数键与模型要求，或用 tool 直接查任意已注册工具（含 drama_* 与 creation_* 别名）所属的上下文。执行某个工具仍调用对应的 aipdd_drama_* 工具。',
+    parameters: {
+      action: { type: 'string', enum: ['list', 'describe'], description: '操作，默认 list' },
+      kind: { type: 'string', description: 'describe 时的工具 kind，例如 image-generate' },
+      tool: { type: 'string', description: 'describe 时可直接给已注册工具名，例如 drama_story / creation_project' },
+    },
+    output,
+    async execute(rawArgs: unknown): Promise<string> {
+      const args = recordOf(rawArgs)
+      const action = asText(args.action).trim() || 'list'
+      if (action === 'describe') {
+        const kindArg = asText(args.kind).trim()
+        const toolArg = asText(args.tool).trim()
+        const kind = kindArg === '' ? toolboxKindOf(toolArg) : kindArg
+        if (kind !== '') {
+          const spec = TOOLS.find(entry => entry.kind === kind)
+          const executor = spec === undefined ? undefined : EXECUTORS[spec.kind]
+          if (spec === undefined || executor === undefined) throw new Error(`未知工具：${kind}`)
+          return safeJson({
+            artifactIds: [],
+            warnings: [],
+            kind: spec.kind,
+            tool: toolName(spec.kind),
+            context: contextOf(toolName(spec.kind)),
+            modelKind: spec.modelKind,
+            modelRequired: modelRequired(spec.kind),
+            fields: executor.fields.map(field => ({ key: field.key, type: field.type, required: field.required !== false })),
+          })
+        }
+        if (toolArg === '') throw new Error(`未知工具：${kindArg}`)
+        const context = TOOL_CONTEXTS[toolArg]
+        if (context === undefined) throw new Error(`未知工具：${toolArg}`)
+        return safeJson({ artifactIds: [], warnings: [], tool: toolArg, context })
+      }
+      if (action !== 'list') throw new Error('action 只能是 list / describe')
+      return safeJson({
+        artifactIds: [],
+        warnings: [],
+        context: TOOL_GROUP_ALIAS,
+        tools: TOOLS.map(spec => ({
+          kind: spec.kind,
+          tool: toolName(spec.kind),
+          context: contextOf(toolName(spec.kind)),
+          modelKind: spec.modelKind,
+          modelRequired: modelRequired(spec.kind),
+          available: EXECUTORS[spec.kind] !== undefined,
+        })),
+        // 全部已注册工具（含旧 drama_* 与上下文别名）的归属；schema 封闭，只能旁路列出。
+        contexts: Object.entries(TOOL_CONTEXTS)
+          .map(([tool, context]) => ({ tool, context }))
+          .sort((left, right) => left.tool.localeCompare(right.tool)),
+      })
+    },
+  })
+}
+
 /** Native Agent tools: one per toolbox executor, sharing the page's DSH implementation. */
 export function toolboxTools(service: DramaService): ToolDefinition[] {
-  return TOOLS.flatMap((spec) => {
+  return [...TOOLS.flatMap((spec) => {
     const executor = EXECUTORS[spec.kind]
     if (executor === undefined) return []
     const parameters: Record<string, ParameterPropertySpec> = { projectId: projectParameter }
@@ -117,8 +205,10 @@ export function toolboxTools(service: DramaService): ToolDefinition[] {
           if (field.multiple) input[field.key] = uploaded
           else if (uploaded[0] !== undefined) input[field.key] = uploaded[0]
         }
-        return safeJson(await service.toolboxRunNow(projectId, spec.kind, input, exec.signal, exec.agent?.id))
+        const value = await service.toolboxRunNow(projectId, spec.kind, input, exec.signal, exec.agent?.id)
+        // 只回稳定 ID、告警与实际模型；去路径与去 settings 见 toolbox/result.ts。
+        return safeJson(toToolResult({ value, localModel: spec.kind }))
       },
     })]
-  })
+  }), creationToolsAlias()]
 }

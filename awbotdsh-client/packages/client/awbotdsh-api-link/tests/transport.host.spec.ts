@@ -5,8 +5,8 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
-import { createTransport } from '../src/api/transport.ts'
-import type { ChannelSource } from '../src/api/types.ts'
+import { createTransport } from '../src/media-api/transport.ts'
+import type { ChannelSource } from '../src/media-api/types.ts'
 
 const source: ChannelSource = {
   channel: 'points', label: '平台积分', baseUrl: 'https://platform.test/v1',

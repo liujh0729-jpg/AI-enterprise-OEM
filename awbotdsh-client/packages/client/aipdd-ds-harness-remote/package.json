@@ -55,11 +55,12 @@
     }
   },
   "dependencies": {
-    "@deepseek-ai/schemastery": "^3.18.5",
-    "@dsh-remote/client-core": "workspace:*",
-    "@dsh-remote/crypto": "workspace:*",
-    "@dsh-remote/protocol": "workspace:*",
-    "@dsh-remote/webrtc": "workspace:*",
+    "@deepseek-ai/schemastery": "workspace:~",
+    "@dsh-remote/crypto": "workspace:~",
+    "@dsh-remote/protocol": "workspace:~",
+    "@dsh-remote/webrtc": "workspace:~",
+    "@roamhq/wrtc": "0.10.0",
+    "werift": "0.26.0",
     "qrcode": "^1.5.4",
     "zod": "4.6.6",
     "ws": "^8.21.3",
@@ -68,15 +69,24 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
-    "@deepseek-ai/dsh-settings": "workspace:*"
+    "@dsh-remote/client-core": "workspace:~"
   },
   "devDependencies": {
+    "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-client-connection": "workspace:*",
+    "@deepseek-ai/dsh-client-file-upload": "workspace:*",
+    "@deepseek-ai/dsh-client-locale": "workspace:*",
+    "@deepseek-ai/dsh-client-ui-plugin-manager": "workspace:*",
+    "@deepseek-ai/dsh-client-ui-settings": "workspace:*",
+    "@deepseek-ai/dsh-client-ui-settings-general": "workspace:*",
+    "@deepseek-ai/dsh-client-ui-sidebar": "workspace:*",
+    "@deepseek-ai/dsh-client-ui-slots": "workspace:*",
+    "@deepseek-ai/dsh-settings": "workspace:*",
+    "@dsh-remote/client-core": "workspace:~",
     "@types/qrcode": "^1.5.6",
     "@types/ws": "^8.18.1",
-    "werift": "0.26.0"
-  },
-  "optionalDependencies": {
-    "@roamhq/wrtc": "0.10.0"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "license": "MIT"
 }

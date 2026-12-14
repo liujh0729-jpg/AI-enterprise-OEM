@@ -6,7 +6,12 @@ import { apply, inject } from '../src/client/index.ts'
 import { en, NS, zh } from '../src/client/locales.ts'
 
 interface PanelInjected {
-  connectFrame(frame: HTMLIFrameElement): () => void
+  connectFrame(
+    frame: HTMLIFrameElement,
+    openTools?: (projectId: string, category: 'video' | 'image') => void,
+    openComfyUI?: () => void,
+    openImageEditor?: () => void,
+  ): () => void
 }
 
 interface CapturedEntry {
@@ -143,5 +148,39 @@ describe('awbotdsh-media browser half', () => {
     const afterCleanup = posts.length
     ctx.locale.setLocale('zh')
     expect(posts).toHaveLength(afterCleanup)
+  })
+
+  it('opens the image editor when the panel asks', async () => {
+    const { ctx, entries } = bench()
+    await activate(ctx)
+    const parentListeners = new Set<(event: MessageEvent<unknown>) => void>()
+    const iframeWindow = { postMessage() {} }
+    vi.stubGlobal('window', {
+      location: { origin: 'https://host.test' },
+      addEventListener(_type: string, listener: (event: MessageEvent<unknown>) => void) {
+        parentListeners.add(listener)
+      },
+      removeEventListener(_type: string, listener: (event: MessageEvent<unknown>) => void) {
+        parentListeners.delete(listener)
+      },
+    })
+    const frame = {
+      contentWindow: iframeWindow,
+      addEventListener() {},
+      removeEventListener() {},
+    } as unknown as HTMLIFrameElement
+    const connector = entryOf(entries, 'main').options.inject
+    if (connector === undefined) throw new Error('main slot has no iframe connector')
+    const openImageEditor = vi.fn()
+    const cleanup = connector().connectFrame(frame, () => undefined, () => undefined, openImageEditor)
+    for (const listener of parentListeners) {
+      listener({
+        source: iframeWindow,
+        origin: 'https://host.test',
+        data: { type: 'awbotdsh-media:open-image-editor' },
+      } as unknown as MessageEvent<unknown>)
+    }
+    expect(openImageEditor).toHaveBeenCalledTimes(1)
+    cleanup()
   })
 })

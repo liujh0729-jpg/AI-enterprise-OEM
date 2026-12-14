@@ -1,6 +1,6 @@
-# 小世界客户端 UI 规范
+# 智慧生态「世界」域客户端 UI 规范
 
-适用于 `src/client/` 的面板（社交世界、我的世界、私域直播、供需服务、设置）以及小世界在宿主中注册的界面。公开访客网页（`runtime/web/`）另有 `runtime/web/UI-SPEC.md`，两者不共享实现。
+适用于 `src/client/` 的世界域面板（社交世界、我的世界、私域直播、供需服务、设置）以及世界域在宿主中注册的界面；这些面板原属小世界，合并进 `awbotdsh-intelligent-ecosystem` 后仍按本规范维护。公开访客网页（`runtime/web/`）另有 `runtime/web/UI-SPEC.md`，两者不共享实现。
 
 ## 1. 设计基础
 

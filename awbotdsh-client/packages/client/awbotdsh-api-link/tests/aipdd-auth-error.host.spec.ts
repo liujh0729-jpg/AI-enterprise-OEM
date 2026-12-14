@@ -3,10 +3,10 @@
  * 已带指引的失败在自动选模型时原样透传，不再补一句把人带偏的「请显式传 model」。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { chooseModel, listModels } from '../src/media/api.ts'
-import { listComputeModels } from '../src/media/compute-client.ts'
-import { responseError } from '../src/media/tool-kit.ts'
-import type { ComputeSourceConfig } from '../src/media/compute-sources.ts'
+import { chooseModel, listModels } from '../src/multimodal/gateway.ts'
+import { listComputeModels } from '../src/multimodal/compute/client.ts'
+import { responseError } from '../src/multimodal/toolkit.ts'
+import type { ComputeSourceConfig } from '../src/multimodal/compute/sources.ts'
 
 const ctx = {
   credentials: { resolve: async () => ({ value: 'sk-aipdd-key' }) },

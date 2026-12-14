@@ -12,6 +12,7 @@ import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
+import { credentialRef, type CredentialRef } from '@deepseek-ai/dsh-credentials'
 import { dshHome } from '../settings.ts'
 
 /** 世界域失败码；HTTP 层按码交给客户端分支，不解析文案。 */
@@ -234,6 +235,44 @@ function chatsOf (value: unknown): WorldChatRow[] {
   return arrayOf<WorldChatRow>(recordOf(value).threads)
 }
 
+/**
+ * 上游 runtime 的凭据适配器契约：两个成员都按可选处理。
+ * 上游在每位成员上做能力探测，缺失时降级（社交身份则直接报
+ * `secure credential adapter unavailable`），因此宿主没有凭据服务时给空对象。
+ */
+export type RuntimeCredentialAdapter = {
+  getCredential?: (name: string) => Promise<string | null>
+  setCredential?: (name: string, value: string) => Promise<void>
+}
+
+/**
+ * 上游连字符凭据名转宿主的 CredentialRef：
+ * `small-world-social-identity` → `SMALL_WORLD_SOCIAL_IDENTITY`。
+ * 宿主只接受环境变量式引用（`[A-Za-z_][A-Za-z0-9_]*`），其余字符统一换成下划线。
+ */
+export function runtimeCredentialRef (name: string): CredentialRef {
+  return credentialRef(name.replace(/[^A-Za-z0-9_]/g, '_').toUpperCase())
+}
+
+/**
+ * 把宿主 `ctx.get('credentials')` 的 `resolve`/`set` 映射成上游需要的
+ * `getCredential`/`setCredential`。这是两者之间唯一的翻译点。
+ *
+ * 凭据服务按调用时解析：它在会话加载时可能尚未 ACTIVE，若把服务快照进闭包，
+ * 之后的社交身份读写会永久不可用。服务仍缺席时给出可操作错误，而不是伪装成空值。
+ */
+export function runtimeCredentialAdapter (context: Context): RuntimeCredentialAdapter {
+  const requireCredentials = () => {
+    const credentials = context.get('credentials')
+    if (!credentials) throw new Error('凭据服务不可用：社交身份需要宿主在「设置 → 账号」启用安全凭据存储')
+    return credentials
+  }
+  return {
+    getCredential: async (name: string) => (await requireCredentials().resolve(runtimeCredentialRef(name)))?.value ?? null,
+    setCredential: async (name: string, value: string) => { await requireCredentials().set(runtimeCredentialRef(name), value) },
+  }
+}
+
 /** 会话构造参数。 */
 export interface WorldSessionOptions {
   /** 覆盖世界数据目录；省略时按覆盖变量与 `$DSH_HOME` 约定解析。 */
@@ -442,6 +481,7 @@ export class WorldSession implements WorldSessionLike {
     const loaded = await import(moduleUrl) as { Runtime: new (options: Record<string, unknown>) => WorldRuntime }
     const runtime = new loaded.Runtime({
       ctx: this.context,
+      adapter: runtimeCredentialAdapter(this.context),
       dataDir: this.dataDir,
       sourceDir: root,
       baseUrl: process.env.AIWORKIN_BASE_URL?.trim() || 'https://api.aiworkin.com',

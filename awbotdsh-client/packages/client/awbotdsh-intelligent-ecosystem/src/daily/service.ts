@@ -4,13 +4,20 @@
  */
 import type {} from '@deepseek-ai/dsh-skill'
 import type { LlmRunner } from '../llm.ts'
-import { strOf } from '../knowledge/narrow.ts'
+import { strOf } from '../shared/narrow.ts'
 import { BidService } from './bid-service.ts'
 import { CloudTables } from './cloud-tables.ts'
+import { CodeService, type CodeEnvProvider, type CodeExecutor } from './code/service.ts'
+import { ExcelService } from './excel-service.ts'
+import { FlowchartService } from './flowchart/service.ts'
 import { LocalTableStore } from './local-tables.ts'
+import { MindMapService } from './mindmap/service.ts'
+import type { OfficeDocumentAdapter } from './office-adapter.ts'
 import { PptService } from './ppt-service.ts'
+import { PrototypeService } from './prototype/service.ts'
+import { WordService } from './word-service.ts'
 import { PlatformAccountError, refreshPlatformSession } from './platform-account.ts'
-import { readDeviceBinding } from '../knowledge/device-binding.ts'
+import { readDeviceBinding } from '../shared/device-binding.ts'
 import { TENDER_FIELDS, TenderService, tenderRowData, type TenderWeb } from './tender-service.ts'
 import { getTenderEnabled, listTenderSources, pickTenderSources, removeTenderSource, saveTenderSource, setTenderEnabled } from './tender-sources.ts'
 import type { TenderRow } from './types.ts'
@@ -23,6 +30,10 @@ export interface DailyDeps {
   /** 知识库项目清单（标书章节可绑定的库）。 */
   knowledgeProjects(): Array<{ name: string; count: number }>
   skills: { list(): Promise<Array<{ name: string; description: string }>>; get(name: string): Promise<{ content: string } | undefined> }
+  /** 编程卡片的宿主编译执行器与环境探测；缺省时卡片只读。 */
+  code?: { executor?: CodeExecutor; env?: CodeEnvProvider }
+  /** 桌面端 Office 引擎；缺省时 Excel 只做模型内编辑与 xlsx 导出。 */
+  office?: OfficeDocumentAdapter
 }
 
 export interface SaveRowsInput {
@@ -37,25 +48,47 @@ export class DailyService {
   readonly cloud = new CloudTables()
   readonly tender: TenderService
   readonly bid: BidService
+  readonly word: WordService
   readonly ppt: PptService
+  readonly excel: ExcelService
+  readonly mindmap: MindMapService
+  readonly flowchart: FlowchartService
+  readonly prototype: PrototypeService
+  readonly code: CodeService
   private readonly deps: DailyDeps
 
   constructor(deps: DailyDeps) {
     this.deps = deps
     this.local = new LocalTableStore()
+    this.code = new CodeService(deps.code ?? {})
     this.tender = new TenderService({ web: deps.web, llm: deps.llm })
     const knowledge = (project: string, query: string, limit: number): string => deps.knowledge(`${project} ${query}`, limit)
     const skill = async (name: string): Promise<string> => (await deps.skills.get(name).catch(() => undefined))?.content ?? ''
     this.bid = new BidService({ llm: deps.llm, knowledge, skill })
+    this.word = new WordService({ llm: deps.llm, knowledge, skill })
     this.ppt = new PptService({ llm: deps.llm, knowledge, skill })
+    this.excel = new ExcelService({ llm: deps.llm, ...(deps.office ? { office: deps.office } : {}) })
+    this.mindmap = new MindMapService()
+    this.flowchart = new FlowchartService()
+    this.prototype = new PrototypeService()
   }
 
   static async create(deps: DailyDeps): Promise<DailyService> {
     const service = new DailyService(deps)
     await service.local.init()
     await service.bid.init()
+    await service.word.init()
     await service.ppt.init()
+    await service.excel.init()
+    await service.mindmap.init()
+    await service.flowchart.init()
+    await service.prototype.init()
+    await service.code.init()
     return service
+  }
+
+  dispose(): void {
+    this.code.dispose()
   }
 
   /** 工作台总状态：账号、数据源、表格计数、标书项目数。 */
@@ -77,6 +110,12 @@ export class DailyService {
         bidProjects: projects.length,
         bidSectionsDone: projects.reduce((sum, item) => sum + item.doneCount, 0),
         pptProjects: this.ppt.list().length,
+        wordProjects: this.word.list().length,
+        excelProjects: this.excel.list().length,
+        mindmapDocs: this.mindmap.list().length,
+        flowchartDocs: this.flowchart.list().length,
+        prototypeDocs: this.prototype.list().length,
+        codeProjects: this.code.listProjects().length,
       },
     }
   }

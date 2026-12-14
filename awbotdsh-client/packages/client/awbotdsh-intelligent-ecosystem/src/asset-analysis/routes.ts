@@ -3,19 +3,55 @@
  * 全部为无状态确定性计算：界面把行情/持仓/台账/样本等数据贴在请求体里，后端调用纯函数算子并原样返回，不落库、不联网。
  * 数值口径与 agent 工具面（src/asset/tools.ts、src/scorecard/tools.ts）同源，重能力另走 Agent 技能包。
  */
-import { concentration, correlationMatrix, populationStabilityIndex, priceSeriesMetrics, relativeMetrics, returnsFromPrices, riskContributions, technicalIndicators } from '../asset/math.ts'
-import { isAssetImportKind, normalizeImportRows, ruleMapping } from '../asset/import-parser.ts'
-import { bootstrapConcentration, concentrationIndices } from '../portfolio/concentration.ts'
-import { frontierPoints, optimizePortfolio } from '../portfolio/optimizer.ts'
-import type { OptimizationMethod, WeightBounds } from '../portfolio/optimizer.ts'
-import { creditProfile, dpdBuckets, ecl, expertLgd, exposureDistribution, stageDistribution, transitionMatrix, vintageDistribution } from '../credit/analytics.ts'
-import type { LoanRecord } from '../credit/analytics.ts'
-import { rwaProfile } from '../rwa/analytics.ts'
-import type { RwaAsset, RwaQuote, RwaSettlement, RwaValuation } from '../rwa/analytics.ts'
-import { buildScorecard, scoreRecords } from '../scorecard/engine.ts'
-import type { ScorecardFeatureSpec, ScorecardOptions, ScorecardSample } from '../scorecard/engine.ts'
-import { absWaterfall } from '../scorecard/abs.ts'
-import type { AbsTrancheInput, AbsWaterfallInput } from '../scorecard/abs.ts'
+import {
+  concentration,
+  correlationMatrix,
+  isAssetImportKind,
+  normalizeImportRows,
+  populationStabilityIndex,
+  priceSeriesMetrics,
+  relativeMetrics,
+  returnsFromPrices,
+  riskContributions,
+  ruleMapping,
+  technicalIndicators,
+} from '../asset/public.ts'
+import {
+  bootstrapConcentration,
+  concentrationIndices,
+  frontierPoints,
+  optimizePortfolio,
+  type OptimizationMethod,
+  type WeightBounds,
+} from '../portfolio/public.ts'
+import {
+  creditProfile,
+  dpdBuckets,
+  ecl,
+  expertLgd,
+  exposureDistribution,
+  stageDistribution,
+  transitionMatrix,
+  vintageDistribution,
+  type LoanRecord,
+} from '../credit/public.ts'
+import {
+  rwaProfile,
+  type RwaAsset,
+  type RwaQuote,
+  type RwaSettlement,
+  type RwaValuation,
+} from '../rwa/public.ts'
+import {
+  absWaterfall,
+  buildScorecard,
+  scoreRecords,
+  type AbsTrancheInput,
+  type AbsWaterfallInput,
+  type ScorecardFeatureSpec,
+  type ScorecardOptions,
+  type ScorecardSample,
+} from '../scorecard/public.ts'
 
 function num (value: unknown): number {
   const parsed = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : Number.NaN

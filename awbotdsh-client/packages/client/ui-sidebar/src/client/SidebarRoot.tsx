@@ -218,9 +218,15 @@ export function SidebarRoot({
     const controlled = sidebarFocus.current?.getAttribute('aria-controls')?.split(/\s+/) ?? []
     const ownsMenuFocus = controlled.some(id => document.getElementById(id)?.contains(document.activeElement))
     if (sidebarFocus.current !== document.activeElement && !ownsMenuFocus) return
-    const opener = drawer
-      ? column.current?.ownerDocument.querySelector<HTMLElement>('[data-sidebar-opener]')
+    // The frame's content-area leading seat owns the opener whenever it is
+    // mounted (drawers and collapsed desktop sidebars); the caption toggle may
+    // be hidden there, so never send focus to it.
+    const ownerDocument = column.current?.ownerDocument
+    const leadingOpener = ownerDocument?.querySelector<HTMLElement>('[data-shell-leading] [data-sidebar-opener]')
+    const inlineOpener = drawer
+      ? ownerDocument?.querySelector<HTMLElement>('[data-sidebar-opener]')
       : column.current?.querySelector<HTMLElement>('[data-sidebar-toggle]')
+    const opener = leadingOpener ?? inlineOpener
     if (opener != null && !isBehindModal(opener)) focusWithoutRing(opener, { preventScroll: true })
   }, [drawer, collapsed])
   const [pointerInside, setPointerInside] = useState(false)

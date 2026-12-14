@@ -18,7 +18,7 @@ import { RegistryCache } from '../src/bigdata/registry.ts'
 import { ShardStore } from '../src/bigdata/shard-store.ts'
 import { BigdataState } from '../src/bigdata/state-db.ts'
 import { SyncLoop } from '../src/bigdata/sync.ts'
-import { defaultBigdataSettings, type BigdataSettings } from '../src/bigdata/settings.ts'
+import { defaultBigdataSettings, deltasDir, type BigdataSettings } from '../src/bigdata/settings.ts'
 import type { ManifestShard, RegistrySnapshot } from '../src/bigdata/types.ts'
 import { DhtNode } from '../src/p2p/dht.ts'
 import { DhtServer } from '../src/p2p/dht-server.ts'
@@ -298,7 +298,7 @@ async function stack(overrides: Partial<BigdataSettings> = {}): Promise<Stack> {
   state.run("INSERT OR REPLACE INTO peers_cache (peer_id, endpoint, health, last_seen, queryable, relay_only) VALUES ('origin-stub', ?, 50, '', 1, 0)", originBase)
   state.run("INSERT OR REPLACE INTO placements (shard_id, peer_id, health, updated_at) VALUES ('demo/city/aaaa/r1', 'origin-stub', 50, '')")
   const downloader = new Downloader({
-    state, store, client, settings: () => settings, token: () => state.licenseValue('token'),
+    state, store, client, deltasDir, settings: () => settings, token: () => state.licenseValue('token'),
     resolveShard: resolve,
     onReceived: (bytes) =>{  state.bumpStats({ recv_bytes: bytes }) },
   })
@@ -358,7 +358,7 @@ describe('bigdata integration against a protocol-faithful origin', () => {
       s.license.markHeartbeat()
       const server = new PeerServer({
         state: s.state, store: s.store, license: s.license, engine: s.engine, watermark: s.watermark,
-        settings: () => s.settings, originPubkey: () => PUBKEY,
+        deltasDir, settings: () => s.settings, originPubkey: () => PUBKEY,
       })
       await server.start()
       const port = server.listeningPort
@@ -439,7 +439,7 @@ describe('bigdata integration against a protocol-faithful origin', () => {
       s.license.markHeartbeat()
       const server = new PeerServer({
         state: s.state, store: s.store, license: s.license, engine: s.engine, watermark: s.watermark,
-        settings: () => s.settings, originPubkey: () => PUBKEY,
+        deltasDir, settings: () => s.settings, originPubkey: () => PUBKEY,
       })
       await server.start()
       const port = server.listeningPort
@@ -466,7 +466,7 @@ describe('bigdata integration against a protocol-faithful origin', () => {
       const corrupt: ManifestShard = { ...real, shard_id: 'demo/city/bbbb/r1', dim_hash: 'bbbb', pieces: ['00'.repeat(32)], sqlite_sha256: 'ff'.repeat(32), merkle_root: '' }
       const missing: ManifestShard = { ...real, shard_id: 'demo/city/cccc/r1', dim_hash: 'cccc' }
       const dl = new Downloader({
-        state: s.state, store: s.store, client: s.client, settings: () => s.settings,
+        state: s.state, store: s.store, client: s.client, deltasDir, settings: () => s.settings,
         token: () => s.state.licenseValue('token'),
         resolveShard: id => (id === corrupt.shard_id ? corrupt : id === missing.shard_id ? null : real),
       })

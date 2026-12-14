@@ -58,6 +58,8 @@ it('stacks font fields at narrow widths while keeping font-size controls on the 
       await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
       await openSettings(page, 'zh')
       const dialog = page.getByRole('dialog', { name: '设置', exact: true })
+      // 账号分区按 order -10 排在最前，设置默认落在它上面；字体行在「通用设置」里。
+      await dialog.getByRole('button', { name: '通用设置', exact: true }).click()
       await dialog.getByRole('button', { name: '更多字体设置', exact: true }).click()
       await page.evaluate((platform) => {
         document.documentElement.toggleAttribute('data-windows-titlebar', platform === 'win32')
@@ -113,6 +115,8 @@ it('uses 16px text for coarse-pointer font fields and preserves compact fine-poi
       await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
       await openSettings(page, 'zh')
       const dialog = page.getByRole('dialog', { name: '设置', exact: true })
+      // 同上：先离开默认落地的账号分区。
+      await dialog.getByRole('button', { name: '通用设置', exact: true }).click()
       await dialog.getByRole('button', { name: '更多字体设置', exact: true }).click()
       expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(hasTouch)
       for (const name of ['正文字体', '代码字体', '终端字体']) {
@@ -177,9 +181,13 @@ it('shares settings card materials and control sizes in both palettes', async ()
     const section = dialog.getByRole('region', { name: '账号与余额', exact: true })
     await section.waitFor()
     // The page keeps only the platform device-binding card; the DeepSeek identity
-    // card and the recharge/bonus balance rows are gone.
-    await expect.poll(() => section.innerText()).toContain('设备绑定')
+    // card and the recharge/bonus balance rows are gone. This composition does not
+    // load the platform plugin, so the section must show its actionable empty
+    // state — never a blank body (the 1.8.4 regression).
+    await expect.poll(() => section.innerText()).toContain('平台账号卡片未加载')
     const accountText = await section.innerText()
+    expect(accountText).toContain('账号与余额')
+    expect(accountText).toContain('API 与平台连接')
     expect(accountText).not.toContain('已登录 DeepSeek')
     expect(accountText).not.toContain('充值余额')
     expect(accountText).not.toContain('查询用量')

@@ -9,9 +9,9 @@ import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import type { TicketService } from '../core/tickets.ts'
 import { appendAudit } from '../core/audit.ts'
+import { issueRoomTicket, RoomTicketError } from './ticket-issue.ts'
 
 const PATH = '/api/awbotdsh/ecosystem/rooms/ticket'
-const ROOM_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 
 function send(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
@@ -41,16 +41,19 @@ export function registerRoomTicketRoutes(ctx: Context, auditFile?: string): void
         const chunks: Buffer[] = []
         for await (const chunk of req) chunks.push(Buffer.from(chunk as Uint8Array))
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as Record<string, unknown>
-        const roomId = typeof body.roomId === 'string' ? body.roomId.trim() : ''
-        if (!ROOM_ID.test(roomId)) {
-          send(res, 400, { error: '房间标识不合法', code: 'rooms.room-invalid' })
-          return
+        let issued
+        try {
+          // 房间标识校验与 TTL 夹取在 apps/ticket-issue 一处完成，服务面签发走同一套规则。
+          issued = issueRoomTicket(tickets, body.roomId, body.ttlSec)
+        } catch (error) {
+          if (error instanceof RoomTicketError) {
+            send(res, 400, { error: error.message, code: error.code })
+            return
+          }
+          throw error
         }
-        const ttlRaw = Number(body.ttlSec)
-        const ttlSec = Number.isFinite(ttlRaw) ? Math.min(3600, Math.max(60, Math.floor(ttlRaw))) : 300
-        const ticket = tickets.issue('room', roomId, ttlSec)
-        await appendAudit(auditFile, { action: 'room-ticket', roomId, ttlSec }).catch(() => undefined)
-        send(res, 200, { ticket, roomId, expiresAt: Date.now() + ttlSec * 1000 })
+        await appendAudit(auditFile, { action: 'room-ticket', roomId: issued.roomId, ttlSec: issued.ttlSec }).catch(() => undefined)
+        send(res, 200, { ticket: issued.ticket, roomId: issued.roomId, expiresAt: issued.expiresAt })
       } catch (error) {
         send(res, 400, {
           error: error instanceof Error ? error.message : '签发失败',

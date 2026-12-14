@@ -75,8 +75,21 @@ export async function verifyAssetToken(token: string): Promise<AssetLinkToken> {
   return { projectId, relative, expiresAt }
 }
 
+/** 本地直连需要本机对外公开的基址；相对地址只在本浏览器内可读，外部模型无法访问。 */
+export const LOCAL_PUBLIC_URL_REQUIRED =
+  '本地直连缺少公开地址：外部模型无法访问相对地址。请在「设置 → 创作 → 资产外链」填写本机可被外部访问的 IPv6/域名，或改用对象存储通道'
+
+/** 本地通道是否具备可被外部访问的公开地址。 */
+export function localAssetReachable(publicBaseUrl: string | undefined): boolean {
+  return Boolean((publicBaseUrl || '').trim())
+}
+
+/**
+ * 生成浏览器可访问的本地资产地址。没有公开基址时直接报错：
+ * 返回相对地址会让调用方误以为外部模型可读取。
+ */
 export function localAssetUrl(publicBaseUrl: string, token: string): string {
   const base = (publicBaseUrl || '').trim().replace(/\/+$/, '')
-  const path = `/drama-asset/${token}`
-  return base ? `${base}${path}` : path
+  if (!base) throw new Error(LOCAL_PUBLIC_URL_REQUIRED)
+  return `${base}/drama-asset/${token}`
 }

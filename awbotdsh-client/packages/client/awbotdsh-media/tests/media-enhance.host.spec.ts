@@ -99,4 +99,39 @@ describe('local film enhancement output state', () => {
     expect(pipe.project.episodes[0]!.enhancedFile).toBe('ep001/final.enhanced.mp4')
     expect(result.results[0]).toEqual({ episode: 1, enhanced: 'ep001/final.enhanced.mp4', skipped: true })
   })
+
+  it('fails the task when ffmpeg cannot produce the enhanced film and keeps the failure detail', async () => {
+    // ffmpeg 可用（-version 成功）但重编码失败：逐集失败不能只写进结果就返回成功。
+    processMocks.spawn.mockImplementation((command: string, args: string[]) => {
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new EventEmitter(),
+        stderr: new EventEmitter(),
+        kill: vi.fn(() => true),
+      })
+      queueMicrotask(() => {
+        if (command === 'ffmpeg' && args[0] === '-version') {
+          child.emit('close', 0)
+          return
+        }
+        if (command === 'ffprobe') {
+          child.stdout.emit('data', '640x360')
+          child.emit('close', 0)
+          return
+        }
+        child.stderr.emit('data', 'ffmpeg 增强失败')
+        child.emit('close', 1)
+      })
+      return child
+    })
+    const { pipe } = await fixture()
+
+    const error = await enhanceEpisodes(pipe, { engine: 'local', resolution: '1080p' }).catch((item: unknown) => item)
+    expect(error).toBeInstanceOf(Error)
+    expect((error as Error).message).toMatch(/成片增强有 1 项失败/u)
+    const details = (error as { details?: { results?: Array<Record<string, unknown>> } }).details
+    expect(String(details?.results?.[0]?.error)).toContain('增强失败')
+    // 失败集数不写 enhancedFile，原成片仍在。
+    expect(pipe.project.episodes[0]!.enhancedFile).toBeUndefined()
+    expect(pipe.project.episodes[0]!.finalFile).toBe('ep001/final.mp4')
+  })
 })

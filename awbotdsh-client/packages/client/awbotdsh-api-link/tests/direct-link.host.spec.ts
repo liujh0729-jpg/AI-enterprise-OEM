@@ -9,8 +9,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RtcDataChannelTransport, type RtcDataChannel, type RtcIceCandidateInit, type RtcPeerConnection, type RtcPeerConnectionFactory, type RtcSessionDescriptionInit, type RtcStats } from '@dsh-remote/webrtc'
-import { DEFAULT_ICE_SERVERS, DirectLink, iceServersFromEnv, lanAddresses, makeDirectCode, normalizeDirectCode, type DirectLinkOptions } from '../src/platform/direct-link.ts'
-import { acceptHostClaim } from '../src/platform/index.ts'
+import { DEFAULT_ICE_SERVERS, DirectLink, iceServersFromEnv, lanAddresses, makeDirectCode, normalizeDirectCode, type DirectLinkOptions } from '../src/mobile/direct-link.ts'
+import { acceptHostClaim } from '../src/account/claim.ts'
 
 let home = ''
 let previousHome: string | undefined

@@ -8,8 +8,8 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { describe, expect, it } from 'vitest'
-import { migrateLegacyConfig, readLegacyConfig } from '../src/host/config-migration.ts'
-import { resolveMountConfig } from '../src/mcp/mount.ts'
+import { migrateLegacyConfig, readLegacyConfig } from '../src/core/config-migration.ts'
+import { resolveMountConfig } from '../src/integrations/mcp.ts'
 
 const DOCUMENT = `plugins:
   - id: awbotdsh-mcp

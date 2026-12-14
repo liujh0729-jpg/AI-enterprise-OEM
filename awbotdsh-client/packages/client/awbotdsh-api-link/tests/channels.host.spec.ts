@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { channelReadiness, pickAutoChannel, resolveChannel } from '../src/api/channels.ts'
-import { API_PLAZA_KEY_REF, awcoinMediaBase, PlazaProbe, readLinkProfile } from '../src/api/plaza.ts'
+import { channelReadiness, pickAutoChannel, resolveChannel } from '../src/media-api/billing.ts'
+import { API_PLAZA_KEY_REF, awcoinMediaBase, PlazaProbe, readLinkProfile } from '../src/media-api/plaza.ts'
 
 const EK = `ek_${'a'.repeat(40)}`
 const SK = `sk-${'b'.repeat(48)}`

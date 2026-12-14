@@ -9,6 +9,10 @@ import { scorecardTools } from '../src/scorecard/tools.ts'
 import { bigdataTools } from '../src/bigdata/tools.ts'
 import { prospectTools } from '../src/prospect/tools.ts'
 import { dailyTools } from '../src/daily/tools.ts'
+import { mindmapTools } from '../src/daily/mindmap/tools.ts'
+import { flowchartTools } from '../src/daily/flowchart/tools.ts'
+import { prototypeTools } from '../src/daily/prototype/tools.ts'
+import { codeTools } from '../src/daily/code/tools.ts'
 import { marketingTools as platformMarketingTools } from '../src/marketing/tools.ts'
 import { marketingTools as localMarketingTools } from '../src/awb-marketing/tools.ts'
 import { supplyTools } from '../src/supply/tools.ts'
@@ -32,6 +36,10 @@ function registeredSurface (): ToolDefinition[] {
     ...bigdataTools({} as never),
     ...prospectTools({} as never),
     ...dailyTools({} as never),
+    ...mindmapTools({} as never),
+    ...flowchartTools({} as never),
+    ...prototypeTools({} as never),
+    ...codeTools({} as never),
     ...localMarketingTools({} as never) as unknown as ToolDefinition[],
   ]
 }
@@ -41,7 +49,9 @@ const DOMAIN_PREFIXES = ['intelligent_work_', 'daily_', 'knowledge_', 'security_
 
 /** 说明必须同时给出中文与英文（英文段以「英文：/英文:」开头）。 */
 function hasBilingualDescription (description: string): boolean {
-  return /[\u4e00-\u9fff]/.test(description) && /英文[:：]\s*[A-Za-z]/.test(description)
+  if (!/[\u4e00-\u9fff]/.test(description)) return false
+  // 兼容两种既有写法：中文在前 +「英文：」，或英文在前 +「中文：」。
+  return /英文[:：]\s*[A-Za-z]/.test(description) || /^[A-Za-z][\s\S]*中文[:：]/.test(description)
 }
 
 /**
@@ -53,7 +63,29 @@ const DEFERRED = new Set([
   'daily_tender_search', 'daily_tender_sources', 'daily_tender_save',
   'daily_bid_project_create', 'daily_bid_outline', 'daily_bid_section_generate', 'daily_bid_generate_all',
   'daily_ppt_project_create', 'daily_ppt_outline', 'daily_ppt_slide_generate', 'daily_ppt_generate_all',
+  'daily_ppt_slide_add', 'daily_ppt_slide_move', 'daily_ppt_slide_remove', 'daily_ppt_slide_update',
+  'daily_word_project_create', 'daily_word_project_create_from_tender', 'daily_word_outline',
+  'daily_word_section_generate', 'daily_word_section_update', 'daily_word_generate_all',
+  'daily_excel_list', 'daily_excel_apply', 'daily_excel_set_cell', 'daily_excel_recalculate',
   'daily_local_table_land', 'daily_cloud_table_land',
+  // 迁移回来的 AI Word / Excel / 演示页编辑 / 导图 / 流程图 / 原型 / 本机工程工具。
+  'daily_word_project_create', 'daily_word_project_create_from_tender', 'daily_word_outline',
+  'daily_word_section_generate', 'daily_word_generate_all', 'daily_word_section_update',
+  'daily_excel_list', 'daily_excel_apply', 'daily_excel_set_cell', 'daily_excel_recalculate',
+  'daily_ppt_slide_update', 'daily_ppt_slide_add', 'daily_ppt_slide_remove', 'daily_ppt_slide_move',
+  'daily_mindmap_list', 'daily_mindmap_get', 'daily_mindmap_create', 'daily_mindmap_update',
+  'daily_mindmap_apply', 'daily_mindmap_outline_save', 'daily_mindmap_export', 'daily_mindmap_import',
+  'daily_flowchart_list', 'daily_flowchart_get', 'daily_flowchart_create', 'daily_flowchart_update',
+  'daily_flowchart_apply', 'daily_flowchart_export',
+  'daily_prototype_list', 'daily_prototype_get', 'daily_prototype_create', 'daily_prototype_import',
+  'daily_prototype_update', 'daily_prototype_apply', 'daily_prototype_text_patch', 'daily_prototype_export',
+  'daily_code_project', 'daily_code_doctor', 'daily_code_scripts', 'daily_code_open', 'daily_code_git',
+  'daily_code_stop', 'daily_code_log', 'daily_code_preview', 'daily_code_artifacts', 'daily_code_package',
+  'daily_code_wechat', 'daily_code_android',
+  // 编程卡片：13 个工具全部延迟，避免常驻挤占上下文。
+  'daily_code_project', 'daily_code_doctor', 'daily_code_scripts', 'daily_code_open', 'daily_code_git',
+  'daily_code_run', 'daily_code_stop', 'daily_code_log', 'daily_code_preview', 'daily_code_artifacts',
+  'daily_code_package', 'daily_code_wechat', 'daily_code_android',
   // 电商情报：本机库全量聚合，结果体量大。
   'intelligent_work_intel_feed', 'intelligent_work_intel_digest', 'intelligent_work_intel_creators',
   // 平台营销数据：十几个只读数据工具，按需加载。
@@ -71,7 +103,7 @@ const DEFERRED = new Set([
 describe('registered tool surface', () => {
   it('registers uniquely named tools', () => {
     const names = registeredSurface().map(tool => tool.name)
-    expect(names).toHaveLength(67)
+    expect(names).toHaveLength(116)
     expect(new Set(names).size).toBe(names.length)
   })
 

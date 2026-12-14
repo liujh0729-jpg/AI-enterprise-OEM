@@ -32,4 +32,19 @@ describe('宿主票据密钥', () => {
     expect((await tickets.verify(token, 'room', 'asset-1')).ok).toBe(false)
     expect((await tickets.verify(token, 'download', 'asset-2')).ok).toBe(false)
   })
+
+  it('持久化 epoch 与已消费 nonce，重启后不能重放', async () => {
+    const first = await createHostTicketService()
+    const token = first.issue('download', 'asset-1', 60)
+    expect((await first.verify(token, 'download', 'asset-1')).ok).toBe(true)
+
+    const second = await createHostTicketService()
+    expect(await second.verify(token, 'download', 'asset-1')).toMatchObject({ ok: false, code: 'REPLAY' })
+    const roomToken = second.issue('room', 'room-1', 60)
+    expect(second.revokeEpoch()).toBe(1)
+
+    const third = await createHostTicketService()
+    expect(third.epoch).toBe(1)
+    expect(await third.verify(roomToken, 'room', 'room-1')).toMatchObject({ ok: false, code: 'EPOCH' })
+  })
 })

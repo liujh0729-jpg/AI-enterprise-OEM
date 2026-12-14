@@ -86,6 +86,14 @@ type ModelsSectionFace = InjectFace<ModelsSectionInjected>
  */
 const PRODUCT_PROVIDER_IDS: ReadonlySet<string> = new Set(['aipdd'])
 
+/**
+ * Media providers this product registers on the Models page (Volcengine AI
+ * MediaKit through the api-link plugin). They render like a shipped route —
+ * the page offers no custom tag — but stay removable, because the user added
+ * the profile and its key.
+ */
+const SHIPPED_MEDIA_PROVIDER_IDS: ReadonlySet<string> = new Set(['volcengine-mediakit'])
+
 /** Provider identity shared by row actions and confirmation copy. */
 export interface ProviderIdentity {
   /** Stable provider route id. */
@@ -524,6 +532,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
           }
           const open = !addOpen && editing?.provider === row.entry.provider
           const productManaged = PRODUCT_PROVIDER_IDS.has(row.entry.provider)
+          const shipped = productManaged || SHIPPED_MEDIA_PROVIDER_IDS.has(row.entry.provider)
           const credentialConfigured = row.credential?.configured === true
           const credentialMissing = !credentialConfigured
             && row.apiKeyEnv !== undefined
@@ -540,7 +549,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
                   {/* Only the adapter can tell a hand-declared route from a
                       shipped one it also has a stored profile for, so the tag
                       follows its answer and stays off when it gives none. */}
-                  {row.entry.declared === true && !productManaged
+                  {row.entry.declared === true && !shipped
                     ? <span className={styles['rowTag']}>{t('customTag')}</span>
                     : null}
                   {/* The store keeps the account row only while the account lists models. */}

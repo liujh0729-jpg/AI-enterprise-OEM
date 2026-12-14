@@ -18,6 +18,12 @@ export const zh = {
   'chip.on.aria': '计划模式已开启，按下关闭',
   'chip.on.title': '计划模式已开启 — 点击关闭（/plan off）',
   'chip.exitFailed': '退出计划模式失败',
+  'copy': '复制',
+  'copied': '复制成功',
+  'codeBlock.title': '代码块',
+  'codeBlock.wrap': '自动换行',
+  'codeBlock.unwrap': '取消自动换行',
+  'markdown.footnotes': '脚注',
 } satisfies Record<string, string>
 
 /** The plan namespace key union. */
@@ -41,6 +47,12 @@ export const en = {
   'chip.on.aria': 'Plan mode on, press to turn off',
   'chip.on.title': 'Plan mode on — click to turn off (/plan off)',
   'chip.exitFailed': 'Failed to exit plan mode',
+  'copy': 'Copy',
+  'copied': 'Copied',
+  'codeBlock.title': 'Code block',
+  'codeBlock.wrap': 'Wrap lines',
+  'codeBlock.unwrap': 'Do not wrap lines',
+  'markdown.footnotes': 'Footnotes',
 } satisfies Record<PlanKey, string>
 
 /** Japanese copy, checked against the English keys. */
@@ -61,6 +73,12 @@ export const ja = {
   'chip.on.aria': '計画モードはオンです。押すとオフになります',
   'chip.on.title': '計画モードはオンです — クリックでオフ (/plan off)',
   'chip.exitFailed': '計画モードを終了できませんでした',
+  'copy': 'コピー',
+  'copied': 'コピーしました',
+  'codeBlock.title': 'コードブロック',
+  'codeBlock.wrap': '行を折り返す',
+  'codeBlock.unwrap': '行を折り返さない',
+  'markdown.footnotes': '脚注',
 } satisfies Record<keyof typeof en, string>
 
 /** Spanish dictionary, checked against the English keys. */
@@ -81,6 +99,12 @@ export const es = {
   'chip.on.aria': 'Modo plan activado, presione para apagar',
   'chip.on.title': 'Modo de planificación activado: haga clic para desactivar (/plan off)',
   'chip.exitFailed': 'No se pudo salir del modo de plan',
+  'copy': 'Copiar',
+  'copied': 'Copiado',
+  'codeBlock.title': 'Bloque de código',
+  'codeBlock.wrap': 'Ajustar líneas',
+  'codeBlock.unwrap': 'No ajustar líneas',
+  'markdown.footnotes': 'Notas a pie de página',
 } satisfies Record<keyof typeof en, string>
 
 /** French dictionary, checked against the English keys. */
@@ -101,6 +125,12 @@ export const fr = {
   'chip.on.aria': 'Mode Plan activé, appuyez pour désactiver',
   'chip.on.title': 'Mode Plan activé — cliquez pour désactiver (/plan off)',
   'chip.exitFailed': 'Échec de la sortie du mode Plan',
+  'copy': 'Copier',
+  'copied': 'Copié',
+  'codeBlock.title': 'Bloc de code',
+  'codeBlock.wrap': 'Activer le retour à la ligne',
+  'codeBlock.unwrap': 'Désactiver le retour à la ligne',
+  'markdown.footnotes': 'Notes de bas de page',
 } satisfies Record<keyof typeof en, string>
 
 /** German dictionary, checked against the English keys. */
@@ -121,6 +151,12 @@ export const de = {
   'chip.on.aria': 'Planmodus ein, zum Ausschalten drücken',
   'chip.on.title': 'Planmodus ein – zum Ausschalten klicken (/plan off)',
   'chip.exitFailed': 'Der Planmodus konnte nicht beendet werden',
+  'copy': 'Kopieren',
+  'copied': 'Kopiert',
+  'codeBlock.title': 'Codeblock',
+  'codeBlock.wrap': 'Zeilen umbrechen',
+  'codeBlock.unwrap': 'Zeilen nicht umbrechen',
+  'markdown.footnotes': 'Fußnoten',
 } satisfies Record<keyof typeof en, string>
 
 /** Russian dictionary, checked against the English keys. */
@@ -141,6 +177,12 @@ export const ru = {
   'chip.on.aria': 'Режим планирования включен. Нажмите, чтобы выключить.',
   'chip.on.title': 'Режим планирования включен — нажмите, чтобы выключить (/plan off)',
   'chip.exitFailed': 'Не удалось выйти из режима планирования.',
+  'copy': 'Копировать',
+  'copied': 'Скопировано',
+  'codeBlock.title': 'Блок кода',
+  'codeBlock.wrap': 'Переносить строки',
+  'codeBlock.unwrap': 'Не переносить строки',
+  'markdown.footnotes': 'Сноски',
 } satisfies Record<keyof typeof en, string>
 
 /** Portuguese dictionary, checked against the English keys. */
@@ -161,4 +203,10 @@ export const pt = {
   'chip.on.aria': 'Modo de planejamento ativado, pressione para desligar',
   'chip.on.title': 'Modo de planejamento ativado – clique para desligar (/plan off)',
   'chip.exitFailed': 'Falha ao sair do modo de plano',
+  'copy': 'Copiar',
+  'copied': 'Copiado',
+  'codeBlock.title': 'Bloco de código',
+  'codeBlock.wrap': 'Quebrar linhas',
+  'codeBlock.unwrap': 'Não quebrar linhas',
+  'markdown.footnotes': 'Notas de rodapé',
 } satisfies Record<keyof typeof en, string>

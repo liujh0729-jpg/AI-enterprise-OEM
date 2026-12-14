@@ -12,6 +12,24 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
       /** `stale` waits for viewport readiness; `credit-timeout` waits for a free frame surface with backoff. */
       readonly reason: 'stale' | 'credit-timeout'
     }
+    /** The document was opened read-only, so it refuses content input, content commands, and saving. */
+    'office/document-read-only': {
+      /** The refused operation, so a renderer can name what stayed read-only. */
+      readonly operation: 'input' | 'command' | 'save'
+    }
+    /** The authorized file changed after this document read or last saved it; nothing was written. */
+    'office/save-conflict': {
+      /** `source-changed` until the view reopens the document from the current file. */
+      readonly reason: 'source-changed'
+    }
+    /** The document could not produce or store a snapshot; the file keeps its previous content. */
+    'office/save-failed': {
+      /**
+       * `unavailable`: this Host cannot read or write workspace files. `snapshot`: the engine failed to export.
+       * `too-large`: the snapshot exceeds the document byte limit. `write-failed`: the filesystem refused the write.
+       */
+      readonly reason: 'unavailable' | 'snapshot' | 'too-large' | 'write-failed'
+    }
   }
 }
 
@@ -40,6 +58,11 @@ export interface OfficeOpenRequest {
   readonly revision: number
   /** Absolute path or path relative to the Session workspace root. */
   readonly path: string
+  /**
+   * Only `true` opens an editable document: content input, content commands, and `save` become available, and a
+   * different `writable` replaces the document bound to this view. Omission or `false` keeps the read-only preview.
+   */
+  readonly writable?: boolean
 }
 
 /** Axis-aligned rectangle; each use names its coordinate unit. */
@@ -120,6 +143,11 @@ export interface OfficeOpenedDocument extends OfficeDocumentStatus {
   readonly format: 'docx' | 'xlsx' | 'pptx'
   /** Source version read for this document. */
   readonly version: string
+  /**
+   * Whether the engine accepted the requested editing permission. A view that asked for `writable` but receives
+   * `false` shows the document read-only instead of losing the preview.
+   */
+  readonly writable: boolean
   readonly rendering: {
     /** Client request deadline in milliseconds, from the Host's existing `operationTimeoutMs` setting. */
     readonly operationTimeoutMs: number
@@ -134,6 +162,31 @@ export interface OfficeOpenedDocument extends OfficeDocumentStatus {
     /** Maximum RGBA bytes per page preview and total bytes retained in the document's page-preview cache. */
     readonly maxPagePreviewBytes: number
   }
+}
+
+/**
+ * Edit state of one open document. `revision` counts content changes inside the engine, so a view can tell whether its
+ * unsaved edits survived a reattachment; `dirty` compares it with the revision last written to the file.
+ */
+export interface OfficeDocumentRevision extends OfficeDocumentStatus {
+  /** Current engine content revision; monotonic within one open. */
+  readonly revision: number
+  /** Whether this document accepts content input, content commands, and saving. */
+  readonly writable: boolean
+  /** Version of the authorized file as read at open or produced by the last save. */
+  readonly version: string
+  /** Whether the engine holds content changes that no save has written to the file. */
+  readonly dirty: boolean
+}
+
+/** A saved document: the snapshot now in the file, with the version the write produced. */
+export interface OfficeSaveResult extends OfficeDocumentStatus {
+  /** Content revision the saved snapshot identified. */
+  readonly revision: number
+  /** Version of the file after the atomic replacement; the next save and `revision` compare against it. */
+  readonly version: string
+  /** Size in bytes of the snapshot written. */
+  readonly bytes: number
 }
 
 /** Loading progress followed by the opened document. */
@@ -212,13 +265,26 @@ export interface OfficeSelectionText extends OfficeDocumentStatus {
 
 /** Selection and navigation commands available to a read-only document. */
 export interface OfficeSelectionCommand {
-  readonly command: 'SelectAll' | 'GoToStartOfDoc' | 'GoToEndOfDoc' | 'GoToCell' | 'Copy'
+  readonly command: OfficeCommand
   /** UNO arguments by documented name. */
   readonly arguments: Readonly<Record<string, {
     readonly type: 'string' | 'boolean' | 'long' | 'short' | 'float'
     readonly value: string | number | boolean
   }>>
 }
+
+/**
+ * Commands a native document accepts. `SelectAll`, `GoToStartOfDoc`, `GoToEndOfDoc`, `GoToCell`, and `Copy` serve every
+ * document; the others change content or formatting and require an editable document. The values mirror LibreOffice
+ * Kit's `EditorCommand`.
+ */
+export type OfficeCommand =
+  | 'Undo' | 'Redo' | 'Bold' | 'Italic' | 'Underline' | 'CharFontName' | 'FontHeight'
+  | 'LeftPara' | 'CenterPara' | 'RightPara' | 'JustifyPara' | 'DefaultBullet' | 'DefaultNumbering' | 'ULSpacing'
+  | 'SelectAll' | 'GoToStartOfDoc' | 'GoToEndOfDoc' | 'GoToCell'
+  | 'DuplicatePage' | 'InsertPage' | 'DeletePage'
+  | 'Cut' | 'Copy' | 'Delete'
+  | 'InsertRowsBefore' | 'InsertColumnsBefore' | 'DeleteRows' | 'DeleteColumns'
 
 /** Pointer input in twips, or a navigation key using LibreOfficeKit's VCL key constants. */
 export type OfficeSelectionInput =
@@ -233,6 +299,23 @@ export type OfficeSelectionInput =
     readonly modifiers: number
   }
   | { readonly op: 'key'; readonly type: 0 | 1; readonly character: number; readonly key: number }
+
+/**
+ * Ordered native input of an editable document: pointer input, key input including committed characters, interactive
+ * composition updates, and one committed paste. A read-only document accepts only pointer input and navigation keys.
+ */
+export type OfficeDocumentInput = OfficeSelectionInput
+  | {
+    readonly op: 'composition'
+    /** 0 updates the preedit of the native selection; 2 ends it. */
+    readonly type: 0 | 2
+    readonly text: string
+  }
+  | {
+    readonly op: 'paste'
+    readonly mime: 'text/plain;charset=utf-8' | 'text/html'
+    readonly text: string
+  }
 
 /** Transient native engine notification; never document content or a Session event. */
 export type OfficeEngineEvent =

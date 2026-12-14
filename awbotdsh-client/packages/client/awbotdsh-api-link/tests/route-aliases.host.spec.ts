@@ -36,14 +36,14 @@ describe('宿主路由前缀别名', () => {
   })
 
   it('两个入口都注册了主路径与别名', async () => {
-    const sources = ['../src/platform/index.ts', '../src/api/index.ts']
+    const sources = ['../src/routes/index.ts', '../src/media-api/index.ts']
     for (const file of sources) {
       const text = await import(file).then(() => 'ok')
       assert.equal(text, 'ok')
     }
     const { readFileSync } = await import('node:fs')
-    const platform = readFileSync(new URL('../src/platform/index.ts', import.meta.url), 'utf8')
-    const api = readFileSync(new URL('../src/api/index.ts', import.meta.url), 'utf8')
+    const platform = readFileSync(new URL('../src/routes/index.ts', import.meta.url), 'utf8')
+    const api = readFileSync(new URL('../src/media-api/index.ts', import.meta.url), 'utf8')
     assert.match(platform, /'\/api\/platform\/link', '\/api\/link'/u)
     assert.match(api, /'\/api\/platform\/media-api', '\/api\/media-api'/u)
     assert.match(platform, /slice\(routePath\.length \+ 1\)/u)

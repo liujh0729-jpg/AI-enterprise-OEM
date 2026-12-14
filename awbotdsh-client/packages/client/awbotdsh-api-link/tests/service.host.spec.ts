@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MediaApiService } from '../src/api/service.ts'
-import { API_PLAZA_KEY_REF } from '../src/api/plaza.ts'
-import type { ChannelSource, MediaOperation, MediaTransport, MediaTransportResponse } from '../src/api/types.ts'
+import { MediaApiService } from '../src/media-api/service.ts'
+import { API_PLAZA_KEY_REF } from '../src/media-api/plaza.ts'
+import type { ChannelSource, MediaOperation, MediaTransport, MediaTransportResponse } from '../src/media-api/types.ts'
 
 const EK = `ek_${'a'.repeat(40)}`
 const SK = `sk-${'b'.repeat(48)}`

@@ -3,6 +3,7 @@
  * 只处理公开页面，不绕过登录；每个来源的数据都标注来源名与链接。
  */
 import type { LlmRunner } from '../llm.ts'
+import { fetchUrlIssue } from '../shared/url-policy.ts'
 import type { TenderRow, TenderSource } from './types.ts'
 
 export interface TenderWeb {
@@ -162,7 +163,7 @@ export class TenderService {
         const searchQuery = `${source.name}${region ? ' ' + region : ''} ${keyword} 招标公告`
         const found = await this.deps.web.search({ query: searchQuery, maxResults: PAGES_PER_SOURCE * 2 }, signal)
         const candidates = found.sources
-          .filter(item => /^https?:\/\//i.test(item.url))
+          .filter(item => /^https?:\/\//i.test(item.url) && fetchUrlIssue(item.url) === null)
           .slice(0, PAGES_PER_SOURCE)
         for (const candidate of candidates) {
           signal?.throwIfAborted()

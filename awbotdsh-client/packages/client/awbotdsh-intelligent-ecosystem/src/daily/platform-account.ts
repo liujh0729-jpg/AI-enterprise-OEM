@@ -4,8 +4,8 @@
  *
  * 绑定与登录在「设置 → 账号与余额」完成（awbotdsh-link 插件负责）。
  */
-import { isBound, readDeviceBinding } from '../knowledge/device-binding.ts'
-import { num, record, strOf, text } from '../knowledge/narrow.ts'
+import { isBound, readDeviceBinding } from '../shared/device-binding.ts'
+import { num, record, strOf, text } from '../shared/narrow.ts'
 
 /** 平台接口错误的统一形态：code 便于界面分支，guidance 是可行动提示。 */
 export class PlatformAccountError extends Error {

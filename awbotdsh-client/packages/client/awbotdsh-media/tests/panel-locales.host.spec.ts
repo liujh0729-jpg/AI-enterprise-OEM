@@ -13,11 +13,15 @@ interface PanelApi {
   app: HTMLElement
   locale: string
   render(): void
-  runtimeText(value: unknown): string
+  runtimeText(value: unknown, status?: number): string
+  errorCodeOf(message: unknown, status?: number): string
   setLocale(locale: string): void
   t(key: string, params?: Record<string, string>): string
 }
 interface PanelWindow {
+  /** 内部主名；`DramaLocales` 是 `CreationLocales` 的兼容别名。 */
+  CreationLocales?: { zh: Dictionary; en: Dictionary }
+  /** 旧名，仅为兼容既有面板脚本保留。 */
   DramaLocales: { zh: Dictionary; en: Dictionary }
   DramaPanel: PanelApi
   addEventListener(type: string, listener: (event: MessageEvent) => void): void
@@ -30,9 +34,18 @@ function panelWindow(): PanelWindow {
   return runtimeWindow
 }
 
+/** 优先读内部主名 `CreationLocales`，回退旧名 `DramaLocales`。 */
+function panelLocales(): { zh: Dictionary; en: Dictionary } {
+  return panelWindow().CreationLocales ?? panelWindow().DramaLocales
+}
+
 describe('drama panel locale runtime', () => {
+  it('keeps CreationLocales as the alias of the legacy DramaLocales', () => {
+    expect(panelWindow().CreationLocales).toBe(panelWindow().DramaLocales)
+  })
+
   it('keeps Chinese and English keys and placeholders aligned', () => {
-    const { zh, en } = panelWindow().DramaLocales
+    const { zh, en } = panelLocales()
     expect(Object.keys(en).sort()).toEqual(Object.keys(zh).sort())
     const placeholders = (text: string): string[] => [...text.matchAll(/\{([^{}]+)\}/gu)].map(match => match[1]!).sort()
     for (const key of Object.keys(zh)) {
@@ -58,7 +71,7 @@ describe('drama panel locale runtime', () => {
   })
 
   it('uses project-neutral creation copy in Chinese and English', () => {
-    const { zh, en } = panelWindow().DramaLocales
+    const { zh, en } = panelLocales()
     expect(zh['create.heading']).toBe('新建项目')
     expect(zh['projects.new']).toBe('新建项目')
     expect(zh['projects.empty']).toContain('还没有项目')
@@ -72,12 +85,42 @@ describe('drama panel locale runtime', () => {
   it('translates known backend diagnostics and preserves unknown diagnostics verbatim', () => {
     const panel = panelWindow().DramaPanel
     panel.setLocale('en')
-    expect(panel.t('app.name')).toBe(panelWindow().DramaLocales.en['app.name'])
+    expect(panel.t('app.name')).toBe(panelLocales().en['app.name'])
     expect(panel.runtimeText('小说解析')).toBe('Parse novel')
     expect(panel.runtimeText('进行中')).toBe('In progress')
     expect(panel.runtimeText('provider returned diagnostic 42')).toBe('provider returned diagnostic 42')
     panel.setLocale('zh')
     expect(panel.runtimeText('Novel parsed')).toBe('小说解析完成')
+  })
+
+  it('把已知服务端诊断映射成稳定错误码，未知状态不归类', () => {
+    const panel = panelWindow().DramaPanel
+    expect(panel.errorCodeOf('仅宿主所有者可访问「创作」')).toBe('forbidden')
+    expect(panel.errorCodeOf('', 401)).toBe('unauthorized')
+    expect(panel.errorCodeOf('', 403)).toBe('forbidden')
+    expect(panel.errorCodeOf('', 404)).toBe('notFound')
+    expect(panel.errorCodeOf('', 409)).toBe('conflict')
+    expect(panel.errorCodeOf('尚未配置文本模型：请在设置里选择')).toBe('modelMissing')
+    expect(panel.errorCodeOf('媒体网关尚未接入')).toBe('gatewayNotConnected')
+    expect(panel.errorCodeOf('任务 job_1 已取消')).toBe('cancelled')
+    expect(panel.errorCodeOf('上游 504 Gateway Timeout', 504)).toBe('timeout')
+    expect(panel.errorCodeOf('provider returned diagnostic 42')).toBe('')
+    expect(panel.errorCodeOf('', 400)).toBe('')
+    expect(panel.errorCodeOf(null, undefined)).toBe('')
+  })
+
+  it('已知错误码按 code 取 i18n，精确文案保持原翻译，未知文案原样透传', () => {
+    const panel = panelWindow().DramaPanel
+    panel.setLocale('en')
+    expect(panel.runtimeText('媒体网关尚未接入')).toBe(panelLocales().en['runtime.error.code.gatewayNotConnected'])
+    expect(panel.runtimeText('服务端拒绝访问', 403)).toBe(panelLocales().en['runtime.error.code.forbidden'])
+    expect(panel.runtimeText('上游请求超时，请重试')).toBe(panelLocales().en['runtime.error.code.timeout'])
+    // 既有精确文案仍走原 key，错误码不覆盖它的细节。
+    expect(panel.runtimeText('任务已取消')).toBe(panelLocales().en['runtime.error.jobCancelled'])
+    expect(panel.runtimeText('provider returned diagnostic 42')).toBe('provider returned diagnostic 42')
+    expect(panel.runtimeText('unmapped failure', 400)).toBe('unmapped failure')
+    panel.setLocale('zh')
+    expect(panel.runtimeText('尚未配置文本模型：请重新选择')).toBe(panelLocales().zh['runtime.error.code.modelMissing'])
   })
 
   it('preserves drafts, focus, and text selection when the locale changes', () => {
@@ -97,7 +140,7 @@ describe('drama panel locale runtime', () => {
 
     expect(panel.locale).toBe('en')
     expect(document.documentElement.lang).toBe('en')
-    expect(document.title).toBe(panelWindow().DramaLocales.en['document.title'])
+    expect(document.title).toBe(panelLocales().en['document.title'])
     expect((document.getElementById('draft') as HTMLTextAreaElement).value).toBe('用户未保存的故事草稿')
     expect((document.getElementById('title') as HTMLInputElement).value).toBe('用户未保存的标题')
     expect(document.activeElement?.id).toBe('draft')

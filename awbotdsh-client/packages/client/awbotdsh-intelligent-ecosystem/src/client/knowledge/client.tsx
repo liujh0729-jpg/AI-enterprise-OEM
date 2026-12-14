@@ -111,6 +111,29 @@ export function apply(ctx: Context): void {
   const interpolate = (t: Translate, key: KnowledgeKey, params: Record<string, string>) =>
     Object.entries(params).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, value), t(key))
 
+  // 宿主把同一份 token 内嵌在知识库页面；React 侧首次调用 GET /api/kb/token 取得并缓存，之后所有 /api/kb-online 请求都带上。
+  let kbTokenPromise: Promise<string> | null = null
+  const kbToken = (t: Translate): Promise<string> => {
+    if (kbTokenPromise) return kbTokenPromise
+    const pending = (async () => {
+      const response = await fetch('/api/kb/token', { headers: { accept: 'application/json' }, credentials: 'same-origin' })
+      const body = (await response.json().catch(() => null)) as { token?: unknown; error?: unknown } | null
+      if (!response.ok) {
+        const reason = typeof body?.error === 'string' && body.error ? body.error : `HTTP ${response.status}`
+        throw new Error(`${t('error.request')}：${reason}。请确认当前登录的是宿主所有者，并刷新页面后重试；必要时重启宿主`)
+      }
+      const token = typeof body?.token === 'string' ? body.token : ''
+      if (!token) throw new Error(`${t('error.request')}：宿主未返回知识库访问令牌，请重启宿主后重试`)
+      return token
+    })().catch((error: unknown) => {
+      // 失败不缓存：下一次操作重新申请，避免把临时故障固定成永久失败。
+      kbTokenPromise = null
+      throw error
+    })
+    kbTokenPromise = pending
+    return pending
+  }
+
   function Frame({ t, compact = false, close }: { t: Translate; compact?: boolean; close?: () => void }) {
     const session = (ctx as InsightContext).uiSession.current
     const binding = useSyncExternalStore(session.subscribe, session.getSnapshot)
@@ -156,8 +179,10 @@ export function apply(ctx: Context): void {
     const [busy, setBusy] = useState('')
     const [message, setMessage] = useState<{ text: string; good: boolean } | null>(null)
     const call = async (action: string, payload: Record<string, unknown> = {}): Promise<OnlineState> => {
-      const response = await fetch('/api/kb-online/' + action, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
+      const token = await kbToken(t)
+      const response = await fetch('/api/kb-online/' + action, { method: 'POST', headers: { 'x-kb-token': token, 'content-type': 'application/json' }, body: JSON.stringify(payload) })
       const data = (await response.json().catch(() => null)) as OnlineState | null
+      if (response.status === 403) kbTokenPromise = null
       if (!data || data.error) throw new Error(data?.error || t('error.request'))
       return data
     }
@@ -177,6 +202,23 @@ export function apply(ctx: Context): void {
         const data = await call(action, payload)
         setState(data)
         setMessage({ text: success, good: true })
+      } catch (error) {
+        setMessage({ text: errorText(error, t('error.request')), good: false })
+      } finally {
+        setBusy('')
+      }
+    }
+    const disconnect = async () => {
+      setBusy('logout')
+      setMessage(null)
+      try {
+        const response = await fetch('/api/link/logout', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+        if (!response.ok) {
+          const data = (await response.json().catch(() => null)) as { error?: string } | null
+          throw new Error(data?.error || t('error.request'))
+        }
+        setState(await call('status'))
+        setMessage({ text: t('online.disconnectSuccess'), good: true })
       } catch (error) {
         setMessage({ text: errorText(error, t('error.request')), good: false })
       } finally {
@@ -224,7 +266,7 @@ export function apply(ctx: Context): void {
           </div>
           <div style={row}>
             <button type="button" style={primary} disabled={!!busy} onClick={() => void run('sync', {}, interpolate(t, 'online.syncComplete', { pages: String(stats?.pages || 0), memories: String(stats?.memories || 0) }))}>{t(busy === 'sync' ? 'online.syncing' : 'online.sync')}</button>
-            <button type="button" style={button} disabled={!!busy} onClick={() => void run('logout', {}, t('online.disconnectSuccess'))}>{t('online.disconnect')}</button>
+            <button type="button" style={button} disabled={!!busy} onClick={() => void disconnect()}>{t('online.disconnect')}</button>
           </div>
         </div>
         {synced ? <div style={caption}>{interpolate(t, 'online.spaceSummary', { name: spaceName, pages: String(stats?.pages || 0), memories: String(stats?.memories || 0), written: String(stats?.written || 0) })}</div> : null}

@@ -69,6 +69,8 @@ export interface TicketServiceOptions {
   now?: () => number
   /** 初始 epoch，默认 0。 */
   epoch?: number
+  /** epoch 变化时回调；宿主用它把吊销代数持久化到磁盘。 */
+  onEpochChange?: (epoch: number) => void
 }
 
 type TokenEnvelope = TicketClaims & { v: number; mac: string }
@@ -140,6 +142,7 @@ export class TicketService {
   private readonly key: Buffer
   private readonly nonces: NonceStore
   private readonly clock: () => number
+  private readonly onEpochChange: ((epoch: number) => void) | undefined
   private currentEpoch: number
 
   constructor(options: TicketServiceOptions) {
@@ -148,6 +151,7 @@ export class TicketService {
     this.key = key
     this.nonces = options.nonces ?? new MemoryNonceStore()
     this.clock = options.now ?? Date.now
+    this.onEpochChange = options.onEpochChange
     this.currentEpoch = Number.isInteger(options.epoch) ? options.epoch as number : 0
   }
 
@@ -213,6 +217,7 @@ export class TicketService {
   /** 吊销当前代全部票据：后续校验旧票一律 `EPOCH`；返回新的代数。 */
   revokeEpoch(): number {
     this.currentEpoch += 1
+    this.onEpochChange?.(this.currentEpoch)
     return this.currentEpoch
   }
 }

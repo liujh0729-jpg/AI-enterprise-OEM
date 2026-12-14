@@ -23,6 +23,11 @@ export const Config = z.object({
     .min(1)
     .max(256 * 1024 * 1024)
     .default(64 * 1024 * 1024),
+  maxInputTextBytes: z
+    .natural()
+    .min(1)
+    .max(64 * 1024 * 1024)
+    .default(1024 * 1024),
   orphanRetentionMs: z.natural().min(1).max(2_147_483_647).default(60_000),
   operationTimeoutMs: z.natural().min(1000).max(300000).default(30000),
   channelConnectTimeoutMs: z.natural().min(1).max(299999).default(10_000),
@@ -51,6 +56,8 @@ export interface Config {
   presentationFrameRate: number
   /** Maximum source document size in bytes. */
   maxDocumentBytes: number
+  /** Maximum UTF-8 bytes of one paste or composition update; larger text input is refused before it reaches the engine. */
+  maxInputTextBytes: number
   /** Milliseconds an open document can wait for its first or next renderer lease. */
   orphanRetentionMs: number
   /** Deadline for the initial open and for each native operation after an editor has started. */

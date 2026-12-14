@@ -39,6 +39,7 @@ import type { PluginRouteBridge } from './plugin-route-bridge.js'
 import type { RemoteCompactionOperations, RemoteCompactionOwner } from './remote-compaction-operations.js'
 
 import type { SessionTransferPeer } from './session-transfer.js'
+import type { HostRpcHandler, HostRpcRegistry } from './host-rpc.js'
 
 export { RpcError } from './safe-error.js'
 
@@ -151,6 +152,8 @@ export class RpcRouter {
     private readonly sameLinkIpv6Endpoints?: AuthenticatedPeerChannel['sameLinkIpv6Endpoints'],
     private readonly workspaceGit?: WorkspaceGitHost,
     private readonly attention?: AttentionPeerRoute,
+    /** Host-owned `awbot.*` extensions; consulted only for methods outside {@link apiMethods}. */
+    private readonly hostRpc?: HostRpcRegistry,
   ) {}
 
   async closePeerStreams(): Promise<void> {
@@ -176,7 +179,12 @@ export class RpcRouter {
     }
     const parsedPayload = wireRequestSchema.safeParse(message.payload)
     if (!parsedPayload.success) return createRpcError(message.id, 'INVALID_MESSAGE', 'The RPC request payload is invalid.')
-    if (!apiMethods.has(parsedPayload.data.method)) {
+    const { method } = parsedPayload.data
+    const builtin = apiMethods.has(method)
+    // Registered `awbot.*` extensions answer on the same channel; a built-in
+    // name never falls through to the registry, so extensions cannot shadow them.
+    const extension: HostRpcHandler | undefined = builtin ? undefined : this.hostRpc?.handler(method)
+    if (!builtin && extension === undefined) {
       return createRpcError(message.id, 'METHOD_NOT_FOUND', 'The requested method does not exist.')
     }
     const request = message as RemoteMessage<RpcRequestPayload>
@@ -186,7 +194,9 @@ export class RpcRouter {
     this.active += 1
     const startedAt = performance.now()
     try {
-      const result = await this.invoke(request.payload.method, request.payload.params)
+      const result = extension === undefined
+        ? await this.invoke(request.payload.method, request.payload.params)
+        : await extension(request.payload.params)
       const subMethod = !request.payload.method.startsWith('session.transfer.') && typeof (request.payload.params as Record<string, unknown> | undefined)?.method === 'string'
         ? String((request.payload.params as Record<string, unknown>).method)
         : undefined
@@ -199,7 +209,9 @@ export class RpcRouter {
       })
       return createRpcResponse(request.id, result)
     } catch (error: unknown) {
-      const response = errorResponse(request.id, error)
+      // An extension author writes its failures for the paired phone, so an
+      // extension keeps its own message; built-in methods keep the generic text.
+      const response = extension === undefined ? errorResponse(request.id, error) : extensionErrorResponse(request.id, error)
       const failedEndpoint = safeLogEndpoint(request.payload.method, request.payload.params)
       const reason = workspaceFileFailureReason(error)
       this.logger?.warn('host rpc failed', {
@@ -438,5 +450,25 @@ function errorResponse(requestId: string, error: unknown): RemoteMessage<RpcErro
     requestId,
     code,
     code === 'INVALID_MESSAGE' ? 'The RPC parameters are invalid.' : 'The Host could not complete the request.',
+  )
+}
+
+/** Bound an extension's own failure text: the reply frame stays small. */
+const EXTENSION_FAILURE_MESSAGE_MAX = 200
+
+/**
+ * Error response for an `awbot.*` extension method.
+ *
+ * The handler is an in-process Host plugin — the same trust domain as the Host —
+ * and writes its message for the paired phone, so that message survives instead
+ * of the generic Host failure text; it is still bounded before it goes on the wire.
+ */
+function extensionErrorResponse(requestId: string, error: unknown): RemoteMessage<RpcErrorPayload> {
+  if (error instanceof RpcError) return createRpcError(requestId, error.code, error.message, error.details, error.retryable)
+  const message = error instanceof Error ? error.message.trim() : String(error).trim()
+  return createRpcError(
+    requestId,
+    safeErrorCode(error),
+    message === '' ? 'The Host could not complete the request.' : message.slice(0, EXTENSION_FAILURE_MESSAGE_MAX),
   )
 }

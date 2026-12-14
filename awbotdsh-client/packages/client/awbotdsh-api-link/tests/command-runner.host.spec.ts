@@ -6,8 +6,8 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { CommandRunner, COMMAND_TEXT_MAX, type CommandRunnerOptions } from '../src/platform/command-runner.ts'
-import { TaskBoard } from '../src/platform/task-board.ts'
+import { CommandRunner, COMMAND_TEXT_MAX, type CommandRunnerOptions } from '../src/mobile/command-runner.ts'
+import { TaskBoard } from '../src/tasks/board.ts'
 
 type Listener = (...args: unknown[]) => void
 
