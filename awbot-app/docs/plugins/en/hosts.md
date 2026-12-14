@@ -26,7 +26,7 @@ dsh plugin --profile web add /absolute/path/to/my-plugin
 - Changed the `dshGo` manifest: the bridge re-reads `package.json` by modification time.
 - Changed code under `lib/`: restart the engine (on-device: the app's Engine page; dev machine: restart `dsh web`). Removing and re-adding does not reload code already loaded.
 - Uninstall: `dsh plugin --profile web remove <package name>`.
-- Declare the DSH versions you support in `engines.dsh` (e.g. `>=0.2.1-rc.2 <0.3.0-0`); DSH refuses incompatible installs and says why.
+- `engines.dsh` may be omitted or `*`; DSH never refuses an install by version and reports differences as diagnostics only.
 
 ### Getting the folder into the on-device environment
 

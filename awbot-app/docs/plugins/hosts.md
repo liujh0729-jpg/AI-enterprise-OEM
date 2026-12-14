@@ -26,7 +26,7 @@ dsh plugin --profile web add /绝对路径/my-plugin
 - 改了 `package.json` 的 `dshGo`：桥接按文件修改时间自动重读，App 下次拉清单就是新的。
 - 改了 `lib/` 里的代码：要重启引擎（本机引擎在 App 的「引擎」页；开发机重启 `dsh web`）。卸了再装不会重新加载已经载入的代码。
 - 卸载：`dsh plugin --profile web remove 包名`。
-- `engines.dsh` 写清支持的 DSH 版本（例如 `>=0.2.1-rc.2 <0.3.0-0`），版本不对时 DSH 会拒装并说明原因。
+- `engines.dsh` 可省略或写 `*`；DSH 不按版本拒装，版本差异只作为诊断。
 
 ### 把文件夹放进本机环境
 

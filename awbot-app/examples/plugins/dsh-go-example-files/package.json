@@ -7,18 +7,52 @@
   "license": "MIT",
   "type": "module",
   "main": "lib/index.js",
-  "exports": { ".": "./lib/index.js", "./cordis.patch.yml": "./cordis.patch.yml", "./package.json": "./package.json" },
-  "files": ["lib", "cordis.patch.yml", "README.md", "README.en.md", "LICENSE"],
-  "scripts": { "test": "node --test test/*.test.js", "check": "node ../../../sdk/plugin-kit/bin/check.mjs ." },
-  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } },
-  "dshGo": {
-    "v": 1,
-    "title": { "zh": "文件摘要", "en": "File digest" },
-    "icon": "document",
-    "capabilities": ["files"],
-    "contributes": {
-      "panels": [{ "id": "files", "title": { "zh": "文件摘要", "en": "File digest" }, "icon": "document" }]
+  "exports": {
+    ".": "./lib/index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "README.md",
+    "README.en.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "check": "node ../../../sdk/plugin-kit/bin/check.mjs ."
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
     }
   },
-  "engines": { "node": ">=22.19", "dsh": ">=0.2.1-rc.2 <0.3.0-0" }
+  "dshGo": {
+    "v": 1,
+    "title": {
+      "zh": "文件摘要",
+      "en": "File digest"
+    },
+    "icon": "document",
+    "capabilities": [
+      "files"
+    ],
+    "contributes": {
+      "panels": [
+        {
+          "id": "files",
+          "title": {
+            "zh": "文件摘要",
+            "en": "File digest"
+          },
+          "icon": "document"
+        }
+      ]
+    }
+  },
+  "engines": {
+    "node": ">=22.19",
+    "dsh": "*"
+  }
 }

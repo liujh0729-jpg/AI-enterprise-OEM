@@ -15,7 +15,7 @@
 
 ## 安装
 
-需要 DSH 0.2.1-rc.2 及以上（`engines.dsh`）。把整个文件夹放到主机上，然后：
+可在任意版本的 DSH 上运行（不按 `engines.dsh` 限制）。把整个文件夹放到主机上，然后：
 
 ```sh
 dsh plugin --profile web add /绝对路径/dsh-go-example-weather

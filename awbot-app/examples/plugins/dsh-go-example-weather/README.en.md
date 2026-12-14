@@ -15,7 +15,7 @@ Weather data: [Open-Meteo](https://open-meteo.com) (free, no key, CC BY 4.0); th
 
 ## Install
 
-Requires DSH 0.2.1-rc.2 or later (`engines.dsh`). Put the folder on the host, then:
+Runs on any DSH version (no `engines.dsh` gate). Put the folder on the host, then:
 
 ```sh
 dsh plugin --profile web add /absolute/path/to/dsh-go-example-weather

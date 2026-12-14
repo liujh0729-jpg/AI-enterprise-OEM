@@ -43,7 +43,6 @@ const WORDS = {
     unknownIcon: '不认识的图标，已换成默认图标',
     notBundle: '不是 DSH 组合包：package.json 缺 dsh.bundle.patch，DSH 装不上',
     patchMissing: (p) => `找不到组合包补丁文件 ${p}`,
-    noEngines: '没写 engines.dsh：DSH 不检查版本，装到不兼容的 DSH 上会在运行时出错',
     noName: '缺少 name',
     cardBindings: '工具卡没有数据模型，绑定都会显示成「—」',
     cardTaps: '工具卡（第 0 期）不能点：按钮、确认不显示，选项只读',
@@ -84,7 +83,6 @@ const WORDS = {
     unknownIcon: 'Unknown icon; drawn as the default icon',
     notBundle: 'Not a DSH bundle: package.json lacks dsh.bundle.patch, DSH cannot install it',
     patchMissing: (p) => `Bundle patch file ${p} not found`,
-    noEngines: 'No engines.dsh: DSH does not check versions and an incompatible DSH fails at run time',
     noName: 'Missing name',
     cardBindings: 'A tool card has no data model; every binding shows as "—"',
     cardTaps: 'Tool cards (phase 0) are not tappable: buttons and confirms are hidden, options read-only',
@@ -175,7 +173,6 @@ function packageIssues(pkgJson, dir, w) {
   const patch = pkgJson.dsh?.bundle?.patch
   if (typeof patch !== 'string') out.push({ path: '/dsh/bundle/patch', code: 'package', severity: 'error', message: w.notBundle })
   else if (!existsSync(join(dir, patch))) out.push({ path: '/dsh/bundle/patch', code: 'package', severity: 'error', message: w.patchMissing(patch) })
-  if (typeof pkgJson.engines?.dsh !== 'string') out.push({ path: '/engines/dsh', code: 'package', severity: 'warn', message: w.noEngines })
   return out
 }
 

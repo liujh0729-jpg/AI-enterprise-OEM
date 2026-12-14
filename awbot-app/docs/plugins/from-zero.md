@@ -10,7 +10,7 @@
 
 示例基于 **DSH / dsh-tools 0.2.1-rc.4**，需要 Node 22.19 或以上（本文在 Node 24 上验证）。DSH Go 现在内置 0.2.2-rc.1（要求 Node 24.9 或以上），仓库里的示例插件也在它上面跑测试。
 
-`engines.dsh` 和 dsh-tools 的依赖写**验证过的版本范围**，和仓库里的示例插件一样：`">=0.2.1-rc.2 <0.3.0-0"`。DSH 安装时按 semver 比较，写成一个精确版本，引擎一升级（例如 rc.2 → rc.4）插件就会被拒装，哪怕代码一行没变。下限写你测过的最低版本；上限停在下一个次版本之前，因为 0.x 的次版本可以有破坏性改动。要支持范围以外的版本，先在那个版本上跑一遍同样的测试，再放宽。
+版本不设门槛：DSH 不会因为版本不符拒装插件。`engines.dsh` 可省略或写 `*`，dsh-tools 等 peer 写 `*`，插件应尽量在所有 DSH 版本上可用；实际接口差异在运行时通过日志暴露并修复，不要用窄版本范围缩小可用性。
 
 需要一个已安装的 `dsh` CLI，以及一份包含 `sdk/plugin-kit/` 的 dsh-go 开发源码。SDK 目前随仓库分发，没有发布到 npm；不要把示例中的名称 `@dsh-go/plugin-kit` 当成可直接安装的公共包。本文直接调用源码中的检查器，插件运行时只依赖 DSH 提供的 `dsh-tools`。
 
@@ -312,7 +312,7 @@ DSH_HOME="$DSH_TUTORIAL_HOME" dsh web --no-open
 | `package.json.name` | 使用自己拥有的唯一包名，例如 `@your-scope/dsh-text-metrics`，替换示意 scope |
 | `cordis.patch.yml` 的 `name` | 与包名完全一致 |
 | patch 的 `id`、模块的 `export const name`、工具的 `name` | 选择自己的前缀，避免多个教程衍生包占用同一行或同名工具；同步测试期望 |
-| `version`、`engines.dsh` 与 peer 范围 | `engines.dsh` 和 peer 写实际验证过的版本范围（下限是测过的最低版本，上限停在下一个次版本之前）；已发布的同名同版本不能重复使用 |
+| `version`、`engines.dsh` 与 peer 范围 | `engines.dsh` 可省略或写 `*`，peer 写 `*`，不按 DSH 版本收窄可用性；已发布的同名同版本不能重复使用 |
 | `repository` | 指向这个包的真实公开 GitHub 仓库；单仓多包还应填写正确的 `directory` |
 | `keywords` | 可加入 `dsh-plugin` 和 `dsh-bundle`，使发现源能识别用途 |
 | README、许可与 `files` | 说明安装、用途、数据流、兼容版本；选择许可并提供相应 LICENSE，元数据与实际内容一致 |
@@ -382,7 +382,7 @@ JS
 | 现象 | 先核对 |
 |---|---|
 | 安装后插件不挂载 | `dsh.bundle.patch`、tarball 中的 patch 文件、patch `name` 与包名是否一致 |
-| CLI 认为版本不兼容 | `dsh --version` 与 `engines.dsh`；先验证目标版本，不靠删除约束跳过问题 |
+| 装到其他版本的 DSH | 默认允许加载；按运行日志修复真实接口差异，不要添加窄版本范围 |
 | `--load` 过了但真实主机加载失败 | 实际 profile、模块解析、peer 依赖、日志；测试收集器不是完整主机 |
 | 普通工具结果成功但没有卡片 | 新工具调用的 `meta`；构造异常、体积超限会正常退回 `{}` |
 | 卡片局部出现占位 | 运行检查器查看具体 JSON 路径，修该节点并重新调用工具 |

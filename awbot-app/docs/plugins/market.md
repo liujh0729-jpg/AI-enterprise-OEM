@@ -7,7 +7,7 @@
 基础是 npm 包，构建与发布流程见[从零到市场](from-zero.md)第 6 节。要点：
 
 - 包名自己拥有；`cordis.patch.yml` 的 `name` 与包名完全一致；带 scope 的包名在 YAML 里加引号。
-- `engines.dsh` 与 peer 写实际验证过的版本范围。
+- `engines.dsh` 可省略或写 `*`，peer 写 `*`，保持跨 DSH 版本可用。
 - `repository` 指向真实的公开仓库；`keywords` 加 `dsh-plugin`、`dsh-bundle`。
 - 选择 OSI 认可的许可并提供 LICENSE，元数据与实际内容一致。
 - 发布：仅适用于没有 `prepare`/`prepublishOnly` 等构建脚本的插件，可用 `npm publish --access public --ignore-scripts`；依赖这些脚本的插件，先按[从零到市场](from-zero.md)第 6 节完成构建与测试再发布。用 `npm view <包名> name version repository dist.integrity --json` 核对。

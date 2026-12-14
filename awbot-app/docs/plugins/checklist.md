@@ -25,7 +25,7 @@ node sdk/plugin-kit/bin/check.mjs 插件目录 --load   # 再加载宿主半侧�
 | ⬜ | 静态 `effect` 只用 insert / command / open / link / toast / copy | ⚙️ |
 | ⬜ | 状态条的 `panel` 指向本插件的面板 | ⚙️ |
 | ⬜ | 静态视图文件在包目录内、≤ 32 KiB | ⚙️ |
-| ⬜ | `engines.dsh` 写了支持的 DSH 版本 | ⚙️ |
+| ⬜ | `engines.dsh` 可省略或写 `*`（插件不按 DSH 版本限制） | ⚙️ |
 
 ## 宿主半侧
 

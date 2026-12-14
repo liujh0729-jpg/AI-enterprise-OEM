@@ -30,19 +30,37 @@
   },
   "dshGo": {
     "v": 1,
-    "title": { "zh": "用量", "en": "Usage" },
+    "title": {
+      "zh": "用量",
+      "en": "Usage"
+    },
     "icon": "chart",
     "contributes": {
       "composer.strip": [
-        { "id": "today", "icon": "chart", "panel": "usage" }
+        {
+          "id": "today",
+          "icon": "chart",
+          "panel": "usage"
+        }
       ],
       "panels": [
-        { "id": "usage", "title": { "zh": "用量", "en": "Usage" }, "icon": "chart", "placement": ["session.tab", "features"] }
+        {
+          "id": "usage",
+          "title": {
+            "zh": "用量",
+            "en": "Usage"
+          },
+          "icon": "chart",
+          "placement": [
+            "session.tab",
+            "features"
+          ]
+        }
       ]
     }
   },
   "engines": {
     "node": ">=22.19",
-    "dsh": ">=0.2.1-rc.2 <0.3.0-0"
+    "dsh": "*"
   }
 }

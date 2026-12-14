@@ -7,7 +7,7 @@ A plugin goes through three layers: an npm package → a market index → instal
 The package is the base. Build and publish steps are in [From zero to market](from-zero.md) §6. Key points:
 
 - You own the package name; `cordis.patch.yml`'s `name` must match it exactly; quote scoped names in YAML.
-- Set `engines.dsh` and peers to a version range you actually tested.
+- Omit `engines.dsh` or set `*`, and use `*` peers so the plugin stays usable across DSH versions.
 - `repository` points at the real public repo; add `dsh-plugin` and `dsh-bundle` to `keywords`.
 - Choose an OSI-approved licence and ship a LICENSE; keep metadata truthful.
 - Publish with `npm publish --access public --ignore-scripts` only if the plugin has no build scripts such as `prepare` or `prepublishOnly`; if it depends on them, finish the build and tests first as in [From zero to market](from-zero.md) §6. Then check with `npm view <name> name version repository dist.integrity --json`.

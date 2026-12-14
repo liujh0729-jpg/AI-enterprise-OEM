@@ -10,7 +10,7 @@ The sequence is: write the bundle, test and check its view, install it on a host
 
 The example targets **DSH and dsh-tools 0.2.1-rc.4** and needs Node 22.19 or later (this guide was verified on Node 24). DSH Go now ships 0.2.2-rc.1 (which needs Node 24.9 or later), and the repository's example plugins run their tests on it.
 
-`engines.dsh` and the dsh-tools dependencies name a **tested version range**, the same as the example plugins in this repository: `">=0.2.1-rc.2 <0.3.0-0"`. DSH compares versions with semver when it installs a plugin, so a single exact version gets the plugin refused as soon as the engine moves on (rc.2 → rc.4, say) even if not a line changed. The lower bound is the oldest version you tested; the upper bound stops before the next minor version, because a 0.x minor may break things. To support a version outside the range, run the same tests on it first, then widen the range.
+There is no version gate: DSH never refuses to install a plugin because of a version mismatch. `engines.dsh` may be omitted or set to `*`, and dsh-tools peers use `*`, so plugins stay usable across DSH versions. Interface differences surface at run time in logs; fix those instead of narrowing the usable range.
 
 You need an installed `dsh` CLI and a complete dsh-go development checkout containing `sdk/plugin-kit/`. The SDK is distributed with the repository and is not published to npm. The name `@dsh-go/plugin-kit` in examples is not an instruction to install a public npm package. This guide invokes the checker from the checkout; the plugin itself uses DSH's `dsh-tools` at runtime.
 
@@ -312,7 +312,7 @@ The exercise uses `private:true` to prevent accidental publication. Before a rea
 | `package.json.name` | Choose a unique name you own, such as `@your-scope/dsh-text-metrics`, replacing the example scope |
 | `name` in `cordis.patch.yml` | Match the package name exactly |
 | Patch `id`, module `export const name`, tool `name` | Use your own prefix so derivative packages do not compete for the same row or tool; update test expectations |
-| `version`, `engines.dsh`, peer ranges | `engines.dsh` and the peer name the version range actually tested (lower bound: the oldest tested; upper bound: before the next minor); a published name/version pair cannot be reused |
+| `version`, `engines.dsh`, peer ranges | `engines.dsh` may be omitted or `*`; peers use `*`; never narrow availability by DSH version; a published name/version pair cannot be reused |
 | `repository` | Point to the package's real public GitHub repository; use the correct `directory` for a monorepo package |
 | `keywords` | Include `dsh-plugin` and `dsh-bundle` when applicable to aid discovery |
 | README, license, `files` | Explain installation, purpose, data flow and compatibility; choose a license and supply a matching LICENSE and metadata |
@@ -382,7 +382,7 @@ Finally search for the package in the app, verify version, source and target hos
 | Symptom | Check first |
 |---|---|
 | Installed but not mounted | `dsh.bundle.patch`, the patch in the tarball, and its `name` matching the package |
-| Version rejected by the CLI | `dsh --version` against `engines.dsh`; test the target version before changing the range |
+| Installing on another DSH version | Loading is allowed; fix real interface differences from run logs instead of adding a narrow range |
 | `--load` passes but the real host fails | Actual profile, module resolution, peers and logs; a test collector is not a complete host |
 | Tool succeeds without a card | Metadata of a new call; view exceptions or size limits correctly fall back to `{}` |
 | One part of the card is a placeholder | Run the checker for the precise JSON path, fix that node and make another call |

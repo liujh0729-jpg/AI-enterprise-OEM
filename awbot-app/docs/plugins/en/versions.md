@@ -8,7 +8,7 @@
 | View format `v` | The view root's `v` (optional) | Style and component language, separate from NA | `1` and `2`; omitted means `1` |
 | `minApp` | `dshGo.minApp` | You, when you need something only newer apps have | unset |
 
-Also declare the DSH versions you support in `package.json` `engines.dsh` (DSH checks it on install).
+`engines.dsh` in `package.json` may be omitted or `*`; DSH never refuses an install by version and reports differences at run time.
 
 ## How v1 evolves
 
@@ -100,6 +100,6 @@ Cards live in the conversation log; a chat opened a year later must still draw. 
 | 0.2.2-rc.1 | The engine DSH Go ships: the slot catalog (109 slots) and the web island recipes are checked against it |
 | 0.2.1-rc.4 | Development baseline: the slot catalog (103 slots) and the web island recipes are checked against it |
 | 0.2.1-rc.2 | Verified (tool card path, plugin install, bridge) |
-| Other 0.2.x | Declare in `engines.dsh`; `presentationMeta` exists since 0.2.0 |
+| Other 0.2.x | Verify actual behavior; do not narrow availability with `engines.dsh` |
 
 If the official `@dsh-std/ui` settles a panel format, we move to it; the renderer and this format stay.
