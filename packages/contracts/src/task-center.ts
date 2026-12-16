@@ -22,6 +22,18 @@ export const TASK_CATEGORY_LABELS: Record<string, string> = {
   audit: "审核",
 };
 
+/**
+ * 任务分组（与本地 AWBotDSH「我的任务」两个页签同一口径）：
+ * personal＝个人任务（别人派给我、我自建、平台同步给我的单据类待办）；
+ * system＝系统任务（我主动请求的 Agent 运行与自动化执行）。
+ */
+export const TASK_GROUPS = ["personal", "system"] as const;
+export type TaskGroup = (typeof TASK_GROUPS)[number];
+export const TASK_GROUP_LABELS: Record<string, string> = {
+  personal: "个人任务",
+  system: "系统任务",
+};
+
 /** 中心状态机：OPEN → DOING → DONE / CANCELED / EXPIRED（与业务状态正交）。 */
 export const TASK_STATUSES = [
   "OPEN",
@@ -95,6 +107,8 @@ export const myTaskSchema = z.object({
   sourceId: z.string(),
   category: z.string(),
   categoryLabel: z.string(),
+  /** personal | system；旧数据或未标时按源回退。 */
+  taskGroup: z.string(),
   title: z.string(),
   description: z.string(),
   link: z.string(),
@@ -148,6 +162,8 @@ export const taskSummarySchema = z.object({
   total: z.number(),
   byCategory: z.array(taskGroupStatSchema),
   bySource: z.array(taskGroupStatSchema),
+  /** 按分组（个人任务 / 系统任务）统计的未办件数。 */
+  byGroup: z.array(taskGroupStatSchema),
 });
 export type TaskSummary = z.infer<typeof taskSummarySchema>;
 
@@ -173,6 +189,8 @@ export const taskCenterEndpoints = {
       status: z.string().optional(),
       category: z.string().optional(),
       source: z.string().optional(),
+      /** personal | system：按分组过滤 */
+      taskGroup: z.string().optional(),
       keyword: z.string().optional(),
       /** 默认只列未办；置 true 时「已关闭」也一并返回 */
       includeClosed: z.coerce.boolean().optional(),

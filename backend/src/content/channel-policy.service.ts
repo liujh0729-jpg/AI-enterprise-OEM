@@ -52,6 +52,7 @@ function normalize(body: unknown): ContentChannelPolicy {
       typeof source.allowCustom === 'boolean' ? source.allowCustom : true,
     presetTypes,
     disabledProviders,
+    platformComputeOnly: source.platformComputeOnly === true,
   };
 }
 
@@ -107,6 +108,7 @@ export class ContentChannelPolicyService {
         next.disabledProviders.length
           ? `关闭算力渠道：${next.disabledProviders.join('、')}`
           : '全部算力渠道可用',
+        next.platformComputeOnly ? '禁止非本平台算力' : '允许非本平台算力',
       ].join('；'),
     );
     return next;

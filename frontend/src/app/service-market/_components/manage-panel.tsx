@@ -3,14 +3,20 @@
 import { Button, Input, InputNumber, Modal, Select, Space, Table, Tag, message } from "antd";
 import { useEffect, useMemo, useState } from "react";
 import { serviceMarketApi } from "@/api/service-market";
+import { EMPTY_REGIONS, useLocationDictionary } from "@/query/locations";
 import { Panel, TabStrip, type HeroTab } from "@/components/ui/panel";
 import {
   SERVICE_MARKET_DOMAINS,
   SERVICE_MARKET_ORDER_STATUS_LABELS,
   SERVICE_MARKET_PRICE_GUIDE_LABELS,
+  SERVICE_MARKET_AFTER_SALE_TYPE_LABELS,
   SERVICE_MARKET_PRODUCT_STATUS_LABELS,
+  SERVICE_MARKET_RETURN_STATUS_LABELS,
+  SERVICE_MARKET_STORE_STATUS_LABELS,
+  type ServiceMarketAfterSale,
   type ServiceMarketCategory,
   type ServiceMarketDeposit,
+  type ServiceMarketMallCategory,
   type ServiceMarketOrder,
   type ServiceMarketProduct,
   type ServiceMarketStore,
@@ -18,6 +24,7 @@ import {
 
 type ProductForm = {
   title: string;
+  type: "SERVICE" | "DIGITAL" | "PHYSICAL";
   domain: (typeof SERVICE_MARKET_DOMAINS)[number];
   categoryId: string;
   specMode: "GENERIC" | "SPECIAL";
@@ -41,7 +48,16 @@ export function ServiceMarketManagePanel() {
   const [deposits, setDeposits] = useState<ServiceMarketDeposit[]>([]);
   const [products, setProducts] = useState<ServiceMarketProduct[]>([]);
   const [orders, setOrders] = useState<ServiceMarketOrder[]>([]);
+  const [afterSales, setAfterSales] = useState<ServiceMarketAfterSale[]>([]);
+  const [mallCategories, setMallCategories] = useState<ServiceMarketMallCategory[]>([]);
+  const [mallCategoryIds, setMallCategoryIds] = useState<number[]>([]);
+  const [verifyInput, setVerifyInput] = useState("");
+  const [shipModal, setShipModal] = useState<ServiceMarketOrder | null>(null);
+  const [shipForm, setShipForm] = useState({ expressCompany: "", trackingNo: "" });
+  const [exchangeModal, setExchangeModal] = useState<ServiceMarketAfterSale | null>(null);
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
+  const [excludedProvinces, setExcludedProvinces] = useState<string[]>([]);
+  const regions = useLocationDictionary().data ?? EMPTY_REGIONS;
   const [storeForm, setStoreForm] = useState({
     name: "",
     intro: "",
@@ -50,6 +66,7 @@ export function ServiceMarketManagePanel() {
   });
   const [productForm, setProductForm] = useState<ProductForm>({
     title: "",
+    type: "SERVICE",
     domain: "TAX",
     categoryId: "",
     specMode: "GENERIC",
@@ -67,7 +84,11 @@ export function ServiceMarketManagePanel() {
       serviceMarketApi.providerProducts({ query: { page: 1, pageSize: 100 } }).catch(() => ({ list: [] })),
       serviceMarketApi.providerOrders({ query: { page: 1, pageSize: 100 } }).catch(() => ({ list: [] })),
       serviceMarketApi.deposits().catch(() => []),
-    ]).then(([mine, cats, productPage, orderPage, depositRows]) => {
+      serviceMarketApi.providerAfterSales({ query: { page: 1, pageSize: 100 } }).catch(() => ({ list: [] })),
+      serviceMarketApi.mallCategories().catch(() => []),
+    ]).then(([mine, cats, productPage, orderPage, depositRows, afterSalePage, mallRows]) => {
+      setAfterSales(afterSalePage?.list ?? []);
+      setMallCategories(mallRows ?? []);
       setStore(mine);
       setCategories(
         (cats ?? []).filter((row) => row.enabled && row.domain !== "DIGITAL"),
@@ -87,6 +108,11 @@ export function ServiceMarketManagePanel() {
           siteId: mine.serviceDeskSiteId,
           agentId: mine.serviceDeskAiAgentId,
         });
+        setExcludedProvinces(
+          [...new Set((mine.shippingExcludedRegions || []).map((row) => row.province))].filter(
+            Boolean,
+          ),
+        );
       }
     });
   };
@@ -116,13 +142,32 @@ export function ServiceMarketManagePanel() {
           serviceDeskSiteId: storeForm.siteId,
           serviceDeskAiAgentId: storeForm.agentId,
           categoryIds: selectedCategories,
+          shippingExcludedRegions: excludedProvinces.map((province) => ({ province, city: "" })),
         },
       });
       setStore(row);
-      message.success("店铺已保存，保证金已按所选类目扣除");
+      message.success("已提交入驻申请，等待平台审核");
       load();
     } catch (error) {
       message.error(error instanceof Error ? error.message : "保存失败");
+    }
+  };
+
+  /** 审核通过后缴保证金开店（积分）。 */
+  const payDeposit = async () => {
+    try {
+      await serviceMarketApi.depositPay({
+        body: {
+          categoryIds:
+            (store?.appliedCategoryIds?.length
+              ? store.appliedCategoryIds
+              : selectedCategories) || [],
+        },
+      });
+      message.success("保证金已缴纳，店铺已开店");
+      load();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "缴纳失败");
     }
   };
 
@@ -147,11 +192,13 @@ export function ServiceMarketManagePanel() {
           domain: productForm.domain,
           categoryId: productForm.categoryId,
           title: productForm.title,
-          type: "SERVICE",
+          type: productForm.type,
           digitalScope: "",
           specMode: productForm.specMode,
           priceGuideMode: productForm.priceGuideMode,
-          publish: productForm.priceGuideMode !== "FIXED",
+          mallCategoryIds,
+          publish:
+            store?.status === "ACTIVE" && productForm.priceGuideMode !== "FIXED",
           specs: [
             {
               name: productForm.specName,
@@ -162,7 +209,9 @@ export function ServiceMarketManagePanel() {
           ],
         },
       });
-      message.success("商品已保存并上架");
+      message.success(
+        store?.status === "ACTIVE" ? "商品已保存并上架" : "商品已保存（开店后才能上架）",
+      );
       setProductForm((prev) => ({ ...prev, title: "" }));
       load();
     } catch (error) {
@@ -202,7 +251,7 @@ export function ServiceMarketManagePanel() {
           />
           <Select
             mode="multiple"
-            placeholder="选择经营类目（开店提交即按类目扣押金）"
+            placeholder="选择经营类目（入驻审核通过后按类目缴保证金）"
             value={selectedCategories}
             onChange={setSelectedCategories}
             options={categories.map((row) => ({
@@ -211,9 +260,16 @@ export function ServiceMarketManagePanel() {
             }))}
           />
           <div className="text-12 muted">
-            本次应缴保证金：{depositTotal} 积分；退店且无未完成订单时退回。已缴：
+            应缴保证金：{depositTotal} 积分（审核通过后缴纳，缴清才开店）；退店且无未完成订单时退回。已缴：
             {deposits.reduce((sum, row) => sum + row.paidPoints - row.deductedPoints, 0)} 积分。
           </div>
+          <Select
+            mode="multiple"
+            placeholder="不发货地区（选整省；实物商品下单时拦截）"
+            value={excludedProvinces}
+            onChange={setExcludedProvinces}
+            options={regions.map((row) => ({ value: row.value, label: row.label }))}
+          />
           <Input
             placeholder="AI 客服站点 ID（开店时设置一次，可选）"
             value={storeForm.siteId}
@@ -224,12 +280,30 @@ export function ServiceMarketManagePanel() {
             value={storeForm.agentId}
             onChange={(event) => setStoreForm({ ...storeForm, agentId: event.target.value })}
           />
-          <Space>
+          <Space wrap>
             <Button type="primary" onClick={saveStore}>
-              {store ? "保存店铺" : "开店并扣保证金"}
+              {!store
+                ? "提交入驻申请"
+                : ["PENDING", "REJECTED", "CLOSED"].includes(store.status)
+                  ? "重新提交入驻申请"
+                  : "保存店铺资料"}
             </Button>
-            {store ? <Tag>{store.status}</Tag> : <Tag>未开店</Tag>}
-            {store && store.status !== "CLOSED" ? (
+            {store?.status === "APPROVED" ? (
+              <Button type="primary" onClick={payDeposit}>
+                缴纳保证金并开店
+              </Button>
+            ) : null}
+            {store ? (
+              <Tag>{SERVICE_MARKET_STORE_STATUS_LABELS[store.status] || store.status}</Tag>
+            ) : (
+              <Tag>未入驻</Tag>
+            )}
+            {store?.status === "REJECTED" && store.auditNote ? (
+              <span className="text-12" style={{ color: "#cf1322" }}>
+                驳回原因：{store.auditNote}
+              </span>
+            ) : null}
+            {store && ["ACTIVE", "APPROVED"].includes(store.status) ? (
               <Button danger onClick={closeStore}>
                 退店并退保证金
               </Button>
@@ -259,6 +333,35 @@ export function ServiceMarketManagePanel() {
                 options={SERVICE_MARKET_DOMAINS.filter((value) => value !== "DIGITAL").map(
                   (value) => ({ value, label: value }),
                 )}
+              />
+              <Select
+                style={{ width: 130 }}
+                value={productForm.type}
+                onChange={(value) => {
+                  setProductForm({
+                    ...productForm,
+                    type: value,
+                    domain:
+                      value === "DIGITAL"
+                        ? "DIGITAL"
+                        : value === "PHYSICAL"
+                          ? ("PHYSICAL" as ProductForm["domain"])
+                          : productForm.domain,
+                  });
+                }}
+                options={[
+                  { value: "SERVICE", label: "服务商品" },
+                  { value: "DIGITAL", label: "数字商品" },
+                  { value: "PHYSICAL", label: "实物商品" },
+                ]}
+              />
+              <Select
+                mode="multiple"
+                style={{ minWidth: 200 }}
+                placeholder="商城分类（可多选）"
+                value={mallCategoryIds}
+                onChange={(values) => setMallCategoryIds(values)}
+                options={mallCategories.map((row) => ({ value: row.id, label: row.name }))}
               />
               <Select
                 style={{ width: 280 }}
@@ -354,45 +457,243 @@ export function ServiceMarketManagePanel() {
         </>
       ) : null}
       {tab === "orders" ? (
-        <Table
-          rowKey="id"
-          size="small"
-          pagination={false}
-          dataSource={orders}
-          columns={[
-            { title: "订单号", dataIndex: "orderNo" },
-            { title: "积分", dataIndex: "totalPoints" },
-            {
-              title: "状态",
-              dataIndex: "status",
-              render: (value) => SERVICE_MARKET_ORDER_STATUS_LABELS[value] || value,
-            },
-            {
-              title: "操作",
-              render: (_, row) => (
-                <Space>
-                  {row.status === "PAID" ? (
-                    <Button
-                      size="small"
-                      onClick={async () => {
-                        await serviceMarketApi.orderAccept({ body: { id: row.id } });
-                        load();
-                      }}
-                    >
-                      接单
-                    </Button>
-                  ) : null}
-                  {["PAID", "ACCEPTED", "DELIVERING"].includes(row.status) ? (
-                    <Button size="small" type="primary" onClick={() => deliver(row)}>
-                      交付
-                    </Button>
-                  ) : null}
-                </Space>
-              ),
-            },
-          ]}
-        />
+        <>
+          <Space wrap style={{ marginBottom: 12 }}>
+            <Input
+              placeholder="输入买家出示的核销码"
+              value={verifyInput}
+              style={{ width: 240 }}
+              onChange={(event) => setVerifyInput(event.target.value)}
+            />
+            <Button
+              type="primary"
+              onClick={async () => {
+                try {
+                  await serviceMarketApi.verify({ body: { code: verifyInput.trim() } });
+                  message.success("核销成功");
+                  setVerifyInput("");
+                  load();
+                } catch (error) {
+                  message.error(error instanceof Error ? error.message : "核销失败");
+                }
+              }}
+            >
+              核销
+            </Button>
+          </Space>
+          <Table
+            rowKey="id"
+            size="small"
+            pagination={false}
+            dataSource={orders}
+            columns={[
+              { title: "订单号", dataIndex: "orderNo" },
+              { title: "积分", dataIndex: "totalPoints" },
+              {
+                title: "类型",
+                render: (_, row) =>
+                  row.items.some((item) => item.type === "PHYSICAL")
+                    ? "实物"
+                    : row.items.some((item) => item.type === "DIGITAL")
+                      ? "数字"
+                      : "服务",
+              },
+              {
+                title: "状态",
+                dataIndex: "status",
+                render: (value) => SERVICE_MARKET_ORDER_STATUS_LABELS[value] || value,
+              },
+              {
+                title: "操作",
+                render: (_, row) => (
+                  <Space wrap>
+                    {row.status === "PAID" ? (
+                      <Button
+                        size="small"
+                        onClick={async () => {
+                          await serviceMarketApi.orderAccept({ body: { id: row.id } });
+                          load();
+                        }}
+                      >
+                        接单
+                      </Button>
+                    ) : null}
+                    {row.items.some((item) => item.type === "PHYSICAL") &&
+                    ["PAID", "ACCEPTED"].includes(row.status) ? (
+                      <Button size="small" type="primary" onClick={() => setShipModal(row)}>
+                        发货
+                      </Button>
+                    ) : null}
+                    {!row.items.some((item) => item.type === "PHYSICAL") &&
+                    ["PAID", "ACCEPTED", "DELIVERING"].includes(row.status) ? (
+                      <Button size="small" type="primary" onClick={() => deliver(row)}>
+                        交付
+                      </Button>
+                    ) : null}
+                  </Space>
+                ),
+              },
+            ]}
+          />
+          <div style={{ fontWeight: 600, margin: "18px 0 8px" }}>售后处理</div>
+          <Table
+            rowKey="id"
+            size="small"
+            pagination={false}
+            dataSource={afterSales}
+            columns={[
+              { title: "售后单号", dataIndex: "afterSaleNo" },
+              {
+                title: "类型",
+                dataIndex: "type",
+                render: (value) => SERVICE_MARKET_AFTER_SALE_TYPE_LABELS[value] || value,
+              },
+              { title: "申请积分", dataIndex: "applyPoints" },
+              { title: "状态", dataIndex: "status" },
+              {
+                title: "退货",
+                dataIndex: "returnStatus",
+                render: (value) => SERVICE_MARKET_RETURN_STATUS_LABELS[value] || value,
+              },
+              {
+                title: "操作",
+                render: (_, row) => (
+                  <Space wrap>
+                    {["PENDING", "PROVIDER_REJECTED"].includes(row.status) ? (
+                      <>
+                        <Button
+                          size="small"
+                          type="primary"
+                          onClick={async () => {
+                            try {
+                              await serviceMarketApi.afterSaleHandle({
+                                body: { id: row.id, decision: "AGREE" },
+                              });
+                              message.success(
+                                row.type === "EXCHANGE" ? "已同意，请换货发货" : "已同意退款",
+                              );
+                              load();
+                            } catch (error) {
+                              message.error(error instanceof Error ? error.message : "处理失败");
+                            }
+                          }}
+                        >
+                          同意
+                        </Button>
+                        <Button
+                          size="small"
+                          danger
+                          onClick={async () => {
+                            await serviceMarketApi.afterSaleHandle({
+                              body: { id: row.id, decision: "REJECT" },
+                            });
+                            load();
+                          }}
+                        >
+                          拒绝
+                        </Button>
+                      </>
+                    ) : null}
+                    {row.type === "RETURN_REFUND" && row.returnStatus === "SHIPPED" ? (
+                      <Button
+                        size="small"
+                        onClick={async () => {
+                          await serviceMarketApi.afterSaleReceive({ body: { id: row.id } });
+                          message.success("已确认收到退货");
+                          load();
+                        }}
+                      >
+                        确认收货
+                      </Button>
+                    ) : null}
+                    {row.type === "EXCHANGE" && row.status === "PROVIDER_AGREED" ? (
+                      <Button size="small" type="primary" onClick={() => setExchangeModal(row)}>
+                        换货发货
+                      </Button>
+                    ) : null}
+                  </Space>
+                ),
+              },
+            ]}
+          />
+        </>
       ) : null}
+
+      <Modal
+        open={Boolean(shipModal)}
+        title={`实物发货 · ${shipModal?.orderNo || ""}`}
+        onCancel={() => setShipModal(null)}
+        onOk={async () => {
+          if (!shipModal) return;
+          try {
+            await serviceMarketApi.ship({
+              body: {
+                id: shipModal.id,
+                expressCompany: shipForm.expressCompany,
+                trackingNo: shipForm.trackingNo,
+              },
+            });
+            message.success("已发货，超期未确认将自动收货");
+            setShipModal(null);
+            setShipForm({ expressCompany: "", trackingNo: "" });
+            load();
+          } catch (error) {
+            message.error(error instanceof Error ? error.message : "发货失败");
+          }
+        }}
+        okText="确认发货"
+      >
+        <div style={{ display: "grid", gap: 10 }}>
+          <Input
+            placeholder="快递公司"
+            value={shipForm.expressCompany}
+            onChange={(event) => setShipForm({ ...shipForm, expressCompany: event.target.value })}
+          />
+          <Input
+            placeholder="快递单号"
+            value={shipForm.trackingNo}
+            onChange={(event) => setShipForm({ ...shipForm, trackingNo: event.target.value })}
+          />
+        </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(exchangeModal)}
+        title={`换货发货 · ${exchangeModal?.afterSaleNo || ""}`}
+        onCancel={() => setExchangeModal(null)}
+        onOk={async () => {
+          if (!exchangeModal) return;
+          try {
+            await serviceMarketApi.afterSaleExchange({
+              body: {
+                id: exchangeModal.id,
+                expressCompany: shipForm.expressCompany,
+                trackingNo: shipForm.trackingNo,
+              },
+            });
+            message.success("换货已发货");
+            setExchangeModal(null);
+            setShipForm({ expressCompany: "", trackingNo: "" });
+            load();
+          } catch (error) {
+            message.error(error instanceof Error ? error.message : "发货失败");
+          }
+        }}
+        okText="确认发货"
+      >
+        <div style={{ display: "grid", gap: 10 }}>
+          <Input
+            placeholder="快递公司"
+            value={shipForm.expressCompany}
+            onChange={(event) => setShipForm({ ...shipForm, expressCompany: event.target.value })}
+          />
+          <Input
+            placeholder="快递单号"
+            value={shipForm.trackingNo}
+            onChange={(event) => setShipForm({ ...shipForm, trackingNo: event.target.value })}
+          />
+        </div>
+      </Modal>
     </Panel>
   );
 }

@@ -13,6 +13,8 @@ export function rpaBrowserSource(
     key: 'rpa',
     label: '浏览器代理',
     category: 'matter',
+    // 我请求的 Agent 执行中途停下等确认：属系统任务。
+    taskGroup: 'system',
     push: true,
     collect: () => Promise.resolve([]),
     async recheck(draft) {

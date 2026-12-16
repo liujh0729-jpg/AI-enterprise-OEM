@@ -45,6 +45,7 @@ import { LOCALAPI_CHANNEL_ID } from '../model-plaza/localapi';
 import { platformModelFor } from '../model-plaza/platform-defaults.service';
 import { ContentCrypto } from '../content/content-crypto';
 import { ContentModelCatalogService } from '../content/model-catalog.service';
+import { ContentChannelPolicyService } from '../content/channel-policy.service';
 import { aipddBaseUrl } from '../content/content-shared';
 import { parseId } from '../common/parse-id';
 import {
@@ -99,6 +100,21 @@ type GrantSource = 'default' | 'platform' | 'client';
 type GrantSummary = NonNullable<BotHostView['modelGrant']>;
 /** 客户端同步上来的渠道在平台「模型设置」里的名字前缀（按主机识别，重名即更新）。 */
 const CLIENT_CHANNEL_PREFIX = 'AWBotDSH · ';
+
+/**
+ * 平台渠道策略里的「只允许平台算力」开关（system_settings 单键 JSON）。
+ * 按已约定的字段名 `platformComputeOnly` 读原值：策略归一化由 content 模块负责，
+ * 字段尚未进契约时这里按缺省 false 处理，不影响其它策略字段。
+ */
+function readPlatformComputeOnlyFlag(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  try {
+    const parsed = JSON.parse(raw) as { platformComputeOnly?: unknown } | null;
+    return parsed?.platformComputeOnly === true;
+  } catch {
+    return false;
+  }
+}
 
 function hashToken(token: string) {
   return createHash('sha256').update(token).digest('hex');
@@ -818,6 +834,22 @@ export class BotHostService {
     }
     if (!apiKey) {
       throw new BusinessException(ErrorCode.BAD_REQUEST, 'API Key 不能为空');
+    }
+    // 平台只允许用平台算力时：客户端同步来的外部渠道（AIPDD 与自定义 OpenAI 兼容）
+    // 一律不落库，既不建渠道也不写授权；过滤而非整体失败，回执如实说明跳过。
+    // 平台下发渠道（本站模型广场 / AIPDD 内置）不经过这里，照常由心跳下发。
+    const policyRow = await this.prisma.systemSetting.findUnique({
+      where: { key: ContentChannelPolicyService.KEY },
+    });
+    if (readPlatformComputeOnlyFlag(policyRow?.value)) {
+      return {
+        synced: false,
+        skipped: true,
+        reason: '平台已限定只使用平台算力渠道，本次外部渠道设置未同步',
+        channelId: 0,
+        channelName: '',
+        model,
+      };
     }
     const current = await this.prisma.workbuddyHostModelGrant.findUnique({
       where: { hostId: host.id },
@@ -1884,14 +1916,18 @@ export class BotHostService {
    * 加上 AIPDD（0）与本站模型广场（-1）两个内置渠道；每个渠道带解密后的 Key
    * 与可用模型清单，客户端据此注册成本机 DSH 模型供应商。
    * 单条渠道不可用（未配 Key / 上游不可达 / 被平台关闭）只跳过，不影响其它渠道。
+   * `platformComputeOnly` 透传平台渠道策略：为 true 时客户端只应使用平台下发渠道。
    */
   async modelChannels(host: { userId: string }) {
-    const [rows, slots] = await Promise.all([
+    const [rows, slots, policyRow] = await Promise.all([
       this.prisma.contentModelChannel.findMany({
         where: { userId: host.userId, enabled: true },
         orderBy: { id: 'asc' },
       }),
       this.prisma.contentModelSlot.findMany({ where: { userId: host.userId } }),
+      this.prisma.systemSetting.findUnique({
+        where: { key: ContentChannelPolicyService.KEY },
+      }),
     ]);
     const candidates = [
       {
@@ -2004,6 +2040,8 @@ export class BotHostService {
       // 客户端按这一段决定「API 广场积分通道」是否可用；不可用时带原因，
       // 客户端必须如实提示，不得静默改用 AIPDD 直连。
       apiPlaza: await this.apiPlazaAccess(host),
+      // 平台限定只用平台算力渠道：客户端据此收起自有渠道入口（缺省 false）。
+      platformComputeOnly: readPlatformComputeOnlyFlag(policyRow?.value),
     };
   }
 

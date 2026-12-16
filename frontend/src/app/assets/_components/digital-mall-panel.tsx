@@ -23,6 +23,7 @@ export function DigitalMallPanel() {
   const [folders, setFolders] = useState<ContentAssetFolder[]>([]);
   const [, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
+  const [storeStatus, setStoreStatus] = useState<string>("");
   const [form, setForm] = useState({
     title: "",
     pricePoints: 0,
@@ -42,7 +43,19 @@ export function DigitalMallPanel() {
 
   useEffect(load, []);
 
+  // 入驻是统一闸门：未入驻/未通过审核不能发布任何商品（含数字商品）
+  useEffect(() => {
+    serviceMarketApi
+      .storeMine()
+      .then((row) => setStoreStatus(row?.status || ""))
+      .catch(() => setStoreStatus(""));
+  }, []);
+
   const openPublish = () => {
+    if (storeStatus !== "ACTIVE") {
+      message.warning("请先在积分商城入驻并通过审核、缴纳保证金");
+      return;
+    }
     setForm({ title: "", pricePoints: 0, digitalScope: "FILE", assetId: "", folderId: 0 });
     setOpen(true);
     contentApi
@@ -90,7 +103,7 @@ export function DigitalMallPanel() {
       title="数字商城"
       titleExtra={
         <span className="text-12 muted">
-          所有登录用户都可发布单文件或文件夹权限；买家支付后开放查看/下载，7 天内可退款
+          发布数字商品需先入驻积分商城并通过审核；买家支付后开放查看/下载
         </span>
       }
       extra={
@@ -98,13 +111,21 @@ export function DigitalMallPanel() {
           <Button icon={<ReloadOutlined aria-hidden />} onClick={load}>
             刷新
           </Button>
-          <Button
-            type="primary"
-            icon={<CloudUploadOutlined aria-hidden />}
-            onClick={openPublish}
-          >
-            发布数字商品
-          </Button>
+          {storeStatus === "ACTIVE" ? (
+            <Button
+              type="primary"
+              icon={<CloudUploadOutlined aria-hidden />}
+              onClick={openPublish}
+            >
+              发布数字商品
+            </Button>
+          ) : (
+            <Link href="/service-market/console">
+              <Button type="primary" icon={<ShopOutlined aria-hidden />}>
+                去入驻
+              </Button>
+            </Link>
+          )}
         </>
       }
     >

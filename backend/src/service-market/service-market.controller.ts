@@ -57,6 +57,34 @@ export class ServiceMarketController {
     return this.market.digitalAccess(user);
   }
 
+  mallCategories() {
+    return this.market.mallCategories();
+  }
+
+  addresses(user: CurrentUser) {
+    return this.market.addresses(user);
+  }
+
+  addressSave(user: CurrentUser, body: Record<string, unknown>) {
+    return this.market.addressSave(user, body);
+  }
+
+  addressRemove(user: CurrentUser, body: Record<string, unknown>) {
+    return this.market.addressRemove(user, body);
+  }
+
+  orderCode(user: CurrentUser, query: Record<string, unknown>) {
+    return this.market.orderCode(user, query as { id: number });
+  }
+
+  orderReceive(user: CurrentUser, body: Record<string, unknown>) {
+    return this.market.orderReceive(user, body);
+  }
+
+  afterSaleReturnShip(user: CurrentUser, body: Record<string, unknown>) {
+    return this.market.afterSaleReturnShip(user, body);
+  }
+
   storeMine(user: CurrentUser) {
     return this.market.storeMine(user);
   }
@@ -97,6 +125,22 @@ export class ServiceMarketController {
     return this.market.orderDeliver(user, body);
   }
 
+  ship(user: CurrentUser, body: Record<string, unknown>) {
+    return this.market.ship(user, body);
+  }
+
+  verify(user: CurrentUser, body: Record<string, unknown>) {
+    return this.market.verifyCode(user, body);
+  }
+
+  afterSaleReceive(user: CurrentUser, body: Record<string, unknown>) {
+    return this.market.afterSaleReceive(user, body);
+  }
+
+  afterSaleExchange(user: CurrentUser, body: Record<string, unknown>) {
+    return this.market.afterSaleExchange(user, body);
+  }
+
   income(user: CurrentUser) {
     return this.market.income(user);
   }
@@ -119,6 +163,10 @@ export class ServiceMarketController {
 
   withdrawApply(user: CurrentUser, body: Record<string, unknown>) {
     return this.market.withdrawApply(user, body);
+  }
+
+  providerAfterSales(user: CurrentUser, query: Record<string, unknown>) {
+    return this.market.providerAfterSales(user, query);
   }
 
   afterSaleHandle(user: CurrentUser, body: Record<string, unknown>) {
@@ -153,6 +201,26 @@ export class ServiceMarketAdminController {
   categorySave(user: CurrentUser, body: Record<string, unknown>) {
     this.admin(user);
     return this.market.saveCategory(user, body);
+  }
+
+  mallCategories(user: CurrentUser) {
+    this.admin(user);
+    return this.market.adminMallCategories();
+  }
+
+  mallCategorySave(user: CurrentUser, body: Record<string, unknown>) {
+    this.admin(user);
+    return this.market.saveMallCategory(user, body);
+  }
+
+  mallCategoryRemove(user: CurrentUser, body: Record<string, unknown>) {
+    this.admin(user);
+    return this.market.removeMallCategory(user, body);
+  }
+
+  officialStoreSave(user: CurrentUser, body: Record<string, unknown>) {
+    this.admin(user);
+    return this.market.adminOfficialStore(user, body);
   }
 
   stores(user: CurrentUser, query: Record<string, unknown>) {

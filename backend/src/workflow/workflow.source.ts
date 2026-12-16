@@ -12,6 +12,8 @@ export function workflowSource(engine: WorkflowEngine): TaskSource {
     key: 'workflow',
     label: '工作流',
     category: 'task',
+    // 工作流是自动化执行，派生出的人工/表单节点归系统任务。
+    taskGroup: 'system',
     // Push-only：工作流任务是节点执行时推送写入的，不参与「collect 未返回即关闭」的对账。
     push: true,
     collect: () => Promise.resolve([]),

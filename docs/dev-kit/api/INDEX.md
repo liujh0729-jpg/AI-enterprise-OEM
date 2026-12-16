@@ -108,7 +108,7 @@
 | `rules` | 规则引擎 | 4 | `rules.md` |
 | `seo` | SEO 工作台 | 78 | `seo.md` |
 | `service-desk` | 客服工单 | 49 | `service-desk.md` |
-| `service-market` | service-market | 47 | `service-market.md` |
+| `service-market` | service-market | 63 | `service-market.md` |
 | `services` | 服务发布 | 7 | `services.md` |
 | `shares` | 公开分享 | 4 | `shares.md` |
 | `skillhub` | 技能市场 | 3 | `skillhub.md` |

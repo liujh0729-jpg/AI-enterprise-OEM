@@ -4143,6 +4143,8 @@ export function createServices() {
       service: insightService,
       scheduler: insightScheduler,
     },
+    // 积分商城（服务市集）：自动收货调度复用同一实例。
+    serviceMarketService,
     // M6 供求广场：社交板复用企业板块同一上游通道（DemandService + AiworkinClient）。
     aiworkinClient,
     aipddIntegration: aipddIntegrationService,

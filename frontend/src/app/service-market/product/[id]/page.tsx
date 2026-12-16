@@ -8,7 +8,9 @@ import { useEffect, useMemo, useState } from "react";
 import { serviceMarketApi } from "@/api/service-market";
 import { EmptyState, PageHero, Panel } from "@/components/ui/panel";
 import {
+  SERVICE_MARKET_DELIVERY_MODE_LABELS,
   SERVICE_MARKET_PRICE_GUIDE_LABELS,
+  type ServiceMarketAddress,
   type ServiceMarketProduct,
 } from "@enterprise/contracts";
 
@@ -19,6 +21,8 @@ export default function ServiceMarketProductPage() {
   const [specId, setSpecId] = useState<number | null>(null);
   const [, setLoading] = useState(false);
   const [buying, setBuying] = useState(false);
+  const [addresses, setAddresses] = useState<ServiceMarketAddress[]>([]);
+  const [addressId, setAddressId] = useState<number | null>(null);
 
   useEffect(() => {
     const id = Number(params?.id);
@@ -35,6 +39,18 @@ export default function ServiceMarketProductPage() {
       .finally(() => setLoading(false));
   }, [params?.id]);
 
+  useEffect(() => {
+    if (product?.type !== "PHYSICAL") return;
+    serviceMarketApi
+      .addresses()
+      .then((rows) => {
+        const list = rows ?? [];
+        setAddresses(list);
+        setAddressId(list.find((row) => row.isDefault)?.id ?? list[0]?.id ?? null);
+      })
+      .catch(() => setAddresses([]));
+  }, [product?.type]);
+
   const spec = useMemo(
     () => product?.specs.find((item) => item.id === specId) || null,
     [product, specId],
@@ -42,10 +58,19 @@ export default function ServiceMarketProductPage() {
 
   const buy = async () => {
     if (!product || !spec) return;
+    if (product.type === "PHYSICAL" && !addressId) {
+      message.warning("请先在个人中心添加收货地址");
+      return;
+    }
     setBuying(true);
     try {
       await serviceMarketApi.orderCreate({
-        body: { productId: product.id, specId: spec.id, quantity: 1 },
+        body: {
+          productId: product.id,
+          specId: spec.id,
+          quantity: 1,
+          ...(product.type === "PHYSICAL" && addressId ? { addressId } : {}),
+        },
       });
       message.success("下单成功，积分已扣减");
       router.push("/service-market/orders");
@@ -71,7 +96,17 @@ export default function ServiceMarketProductPage() {
         <Panel title={product.title}>
           <div style={{ display: "grid", gap: 14 }}>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <Tag>{product.type === "DIGITAL" ? "数字商品" : "服务商品"}</Tag>
+              <Tag>
+                {product.type === "DIGITAL"
+                  ? "数字商品"
+                  : product.type === "PHYSICAL"
+                    ? "实物商品"
+                    : "服务商品"}
+              </Tag>
+              <Tag color="cyan">
+                {SERVICE_MARKET_DELIVERY_MODE_LABELS[product.deliveryMode] ||
+                  product.deliveryMode}
+              </Tag>
               <Tag color="blue">
                 {SERVICE_MARKET_PRICE_GUIDE_LABELS[product.priceGuideMode] ||
                   "自主定价"}
@@ -107,8 +142,28 @@ export default function ServiceMarketProductPage() {
             <div style={{ fontSize: 24, fontWeight: 700 }}>
               {spec ? `${spec.pricePoints} 积分` : "请选择规格"}
             </div>
+            {product.type === "PHYSICAL" ? (
+              <div>
+                <div style={{ fontWeight: 600, marginBottom: 8 }}>收货地址</div>
+                <Select
+                  style={{ width: 420, maxWidth: "100%" }}
+                  value={addressId || undefined}
+                  placeholder={addresses.length ? "选择收货地址" : "请先在个人中心添加收货地址"}
+                  onChange={(value) => setAddressId(value)}
+                  options={addresses.map((row) => ({
+                    value: row.id,
+                    label: `${row.receiverName} ${row.phone} ${row.province}${row.city}${row.district}${row.detail}`,
+                  }))}
+                />
+                <Link href="/service-market/addresses" style={{ marginLeft: 8 }}>
+                  管理收货地址
+                </Link>
+              </div>
+            ) : null}
             <div className="text-12 muted">
-              下单即按积分结算；数字商品 7 天内可申请退款，服务商拒绝后平台可介入判定。
+              下单即按积分结算；售后窗口由平台按商品类型配置，商家拒绝后平台可介入判定。
+              {product.deliveryMode === "VERIFY" ? "本商品到店出示核销码完成核销。" : ""}
+              {product.deliveryMode === "EXPRESS" ? "本商品包邮，发货后超期未确认将自动收货。" : ""}
             </div>
             <Button
               type="primary"

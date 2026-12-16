@@ -50,6 +50,7 @@ export default function TasksPage() {
   const { request: requestPassword, modal: passwordModal } = usePasswordConfirm();
   const [paging, setPaging] = useState({ page: 1, pageSize: 20 });
   const [scope, setScope] = useState<"unclosed" | "all">("unclosed");
+  const [group, setGroup] = useState("");
   const [category, setCategory] = useState("");
   const [source, setSource] = useState("");
   const [keyword, setKeyword] = useState("");
@@ -61,6 +62,7 @@ export default function TasksPage() {
   const params = {
     page: paging.page,
     pageSize: paging.pageSize,
+    ...(group ? { taskGroup: group } : {}),
     ...(category ? { category } : {}),
     ...(source ? { source } : {}),
     ...(keyword.trim() ? { keyword: keyword.trim() } : {}),
@@ -263,6 +265,29 @@ export default function TasksPage() {
         }
       >
         <div className="table-wrap">
+          <PillTabs
+            items={[
+              {
+                key: "personal",
+                label: "个人任务",
+                count: summary?.byGroup?.find((item) => item.key === "personal")?.count,
+              },
+              {
+                key: "system",
+                label: "系统任务",
+                count: summary?.byGroup?.find((item) => item.key === "system")?.count,
+              },
+              { key: "", label: "全部" },
+            ]}
+            value={group}
+            variant="soft"
+            size="small"
+            onChange={(key) => {
+              resetPage();
+              setGroup(key);
+            }}
+            style={{ marginRight: 12 }}
+          />
           <PillTabs
             items={[
               { key: "unclosed", label: "未办", count: summary?.pending },

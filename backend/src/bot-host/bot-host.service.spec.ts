@@ -210,6 +210,8 @@ function setup(input: {
   const contentModelChannel = table([]);
   // 渠道算力开关与平台 AIPDD Key 都挂在 system_settings 上；缺省行＝全部支持、平台没配 Key。
   const systemSetting = table([]);
+  // API 广场积分通道读平台签发的 API Key；缺省没有 Key，只回「先签发一把」的提示。
+  const apiKey = table([]);
   const contentAgentConversation = table([]);
   const contentAgentMessage = table([]);
   const prisma = stub<PrismaService>({
@@ -224,6 +226,7 @@ function setup(input: {
     contentModelSlot,
     contentModelChannel,
     systemSetting,
+    apiKey,
     contentAgentConversation,
     contentAgentMessage,
   });
@@ -245,6 +248,8 @@ function setup(input: {
     workbuddyHostPairCode,
     workbuddyHostModelGrant,
     contentModelSlot,
+    contentModelChannel,
+    systemSetting,
     contentAgentMessage,
   };
 }
@@ -1041,6 +1046,76 @@ describe('BotHostService', () => {
     expect(back.grant).toMatchObject({
       source: 'default',
       model: 'platform-default',
+    });
+  });
+
+  it('平台限定只用平台算力：model-config 带标志，客户端同步的外部渠道不落库', async () => {
+    const {
+      service,
+      workbuddyHostModelGrant,
+      contentModelChannel,
+      systemSetting,
+    } = setup({ hosts: [hostRow] });
+    const principal = {
+      id: 1,
+      userId: 'u1',
+      name: 'PC',
+      clientKind: 'DESKTOP' as const,
+    };
+
+    const open = await service.modelChannels(principal);
+    expect(open.platformComputeOnly).toBe(false);
+
+    systemSetting.rows.push({
+      id: 1,
+      key: 'content_channel_policy',
+      value: JSON.stringify({
+        allowCustom: true,
+        presetTypes: {},
+        disabledProviders: [],
+        platformComputeOnly: true,
+      }),
+    });
+    const gated = await service.modelChannels(principal);
+    expect(gated.platformComputeOnly).toBe(true);
+
+    const before = {
+      grants: workbuddyHostModelGrant.rows.length,
+      channels: contentModelChannel.rows.length,
+    };
+    await expect(
+      service.syncModelFromClient(principal, {
+        baseUrl: 'https://api.example.com/v1',
+        model: 'gpt-x',
+        apiKey: 'sk-client',
+      }),
+    ).resolves.toMatchObject({ synced: false, skipped: true });
+    expect(workbuddyHostModelGrant.rows).toHaveLength(before.grants);
+    expect(contentModelChannel.rows).toHaveLength(before.channels);
+  });
+
+  it('平台没限定算力时，客户端同步的外部渠道照常落库并授权给本机', async () => {
+    const { service, workbuddyHostModelGrant, contentModelChannel } = setup({
+      hosts: [hostRow],
+    });
+    const principal = {
+      id: 1,
+      userId: 'u1',
+      name: 'PC',
+      clientKind: 'DESKTOP' as const,
+    };
+    const saved = await service.syncModelFromClient(principal, {
+      baseUrl: 'https://api.example.com/v1',
+      model: 'gpt-x',
+      apiKey: 'sk-client',
+    });
+    expect(saved).toMatchObject({ synced: true, model: 'gpt-x' });
+    expect(contentModelChannel.rows).toHaveLength(1);
+    expect(workbuddyHostModelGrant.rows).toHaveLength(1);
+    expect(workbuddyHostModelGrant.rows[0]).toMatchObject({
+      source: 'client',
+      channelId: saved.channelId,
+      model: 'gpt-x',
     });
   });
 

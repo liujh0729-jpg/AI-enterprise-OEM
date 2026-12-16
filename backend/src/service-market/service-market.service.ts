@@ -3,6 +3,7 @@ import {
   type ServiceMarketOrder as ServiceMarketOrderRow,
   type ServiceMarketProduct as ServiceMarketProductRow,
 } from '../../generated/prisma';
+import { createHash, randomInt } from 'node:crypto';
 import { BusinessException } from '../common/business.exception';
 import { ErrorCode } from '../common/error-code';
 import { allocateNo } from '../common/document-number';
@@ -23,8 +24,25 @@ const DEFAULT_SETTINGS = {
   autoConfirmDays: 7,
   acceptTimeoutHours: 24,
   refundWindowDays: 7,
+  /** 是否开放积分商城入驻（关闭后不再接受新的入驻申请） */
+  onboardingOpen: true,
+  /** 核销码有效期（小时） */
+  verifyCodeTtlHours: 24,
+  /** 各商品类型的售后窗口（天） */
+  refundWindowDaysByType: { SERVICE: 7, DIGITAL: 7, PHYSICAL: 7 },
+  /** 各商品类型的自动确认/自动收货天数 */
+  autoReceiveDaysByType: { SERVICE: 7, DIGITAL: 7, PHYSICAL: 10 },
   platformServiceDeskSiteId: '',
 };
+
+const SERVICE_AFTER_SALE_TYPES = [
+  'ONLY_REFUND',
+  'RETURN_REFUND',
+  'EXCHANGE',
+  'REFUND',
+  'PARTIAL_REFUND',
+  'DISPUTE',
+];
 
 type CategoryInfo = {
   name: string;
@@ -48,6 +66,13 @@ for (const module of MODULE_CATEGORIES) {
     });
   }
 }
+CATEGORY_INFO.set('physical_goods', {
+  name: '实物商品',
+  parentName: '实物商城',
+  parentKey: 'physical_mall',
+  domain: 'PHYSICAL',
+  label: '实物商城',
+});
 CATEGORY_INFO.set(DIGITAL_MARKET_CATEGORY_ID, {
   name: '数字资产',
   parentName: '数字商城',
@@ -232,12 +257,29 @@ export class ServiceMarketService {
     logo: string;
     intro: string;
     status: string;
+    isOfficial?: boolean;
+    appliedCategoryIds?: Prisma.JsonValue;
+    shippingExcludedRegions?: Prisma.JsonValue;
     serviceDeskSiteId: string;
     serviceDeskAiAgentId: string;
     rating: Prisma.Decimal;
     salesCount: number;
     auditNote: string;
   }) {
+    const applied = Array.isArray(row.appliedCategoryIds)
+      ? row.appliedCategoryIds.map((item) => str(item, 64)).filter(Boolean)
+      : [];
+    const excluded = Array.isArray(row.shippingExcludedRegions)
+      ? (row.shippingExcludedRegions as unknown[])
+          .filter(
+            (item): item is Record<string, unknown> =>
+              Boolean(item) && typeof item === 'object',
+          )
+          .map((item) => ({
+            province: str(item.province, 48),
+            city: str(item.city, 48),
+          }))
+      : [];
     return {
       id: row.id,
       providerUserId: row.providerUserId,
@@ -245,6 +287,9 @@ export class ServiceMarketService {
       logo: row.logo,
       intro: row.intro,
       status: row.status,
+      isOfficial: row.isOfficial === true,
+      appliedCategoryIds: applied,
+      shippingExcludedRegions: excluded,
       serviceDeskSiteId: row.serviceDeskSiteId,
       serviceDeskAiAgentId: row.serviceDeskAiAgentId,
       rating: num(row.rating),
@@ -300,6 +345,10 @@ export class ServiceMarketService {
       select: { name: true },
     });
     const info = CATEGORY_INFO.get(String(row.categoryId));
+    const links = await this.prisma.serviceMarketProductCategory.findMany({
+      where: { productId: Number(row.id) },
+      select: { categoryId: true },
+    });
     const enabled = specs.filter((item) => item.enabled);
     const minPoints = enabled.length
       ? Math.min(...enabled.map((item) => num(item.pricePoints)))
@@ -329,6 +378,7 @@ export class ServiceMarketService {
       auditNote: String(row.auditNote || ''),
       storeName: store?.name || '',
       minPoints,
+      mallCategoryIds: links.map((item) => item.categoryId),
       specs: specs.map((item) => this.specView(item)),
       createdAt:
         row.createdAt instanceof Date ? row.createdAt.toISOString() : undefined,
@@ -350,6 +400,13 @@ export class ServiceMarketService {
       where: { id: Number(order.storeId) },
       select: { name: true },
     });
+    const shipments = await this.prisma.serviceMarketShipment.findMany({
+      where: { orderId: Number(order.id) },
+      orderBy: { id: 'asc' },
+    });
+    const codes = await this.prisma.serviceMarketVerificationCode.findMany({
+      where: { orderId: Number(order.id) },
+    });
     const byItem = new Map(deliveries.map((row) => [row.orderItemId, row]));
     const accessByItem = new Map(accesses.map((row) => [row.orderItemId, row]));
     return {
@@ -370,6 +427,30 @@ export class ServiceMarketService {
       refundedPoints: num(order.refundedPoints),
       status: String(order.status || ''),
       remark: String(order.remark || ''),
+      receiverName: String(order.receiverName || ''),
+      receiverPhone: String(order.receiverPhone || ''),
+      receiverProvince: String(order.receiverProvince || ''),
+      receiverCity: String(order.receiverCity || ''),
+      receiverDistrict: String(order.receiverDistrict || ''),
+      receiverAddress: String(order.receiverAddress || ''),
+      autoReceiveAt: iso(order.autoReceiveAt),
+      shipments: shipments.map((row) => ({
+        id: row.id,
+        kind: row.kind,
+        expressCompany: row.expressCompany,
+        trackingNo: row.trackingNo,
+        status: row.status,
+        shippedAt: iso(row.shippedAt) || '',
+        receivedAt: iso(row.receivedAt),
+      })),
+      verificationCode: codes.length
+        ? {
+            code: '',
+            status: codes[0].status,
+            expiresAt: iso(codes[0].expiresAt) || '',
+            verifiedAt: iso(codes[0].verifiedAt),
+          }
+        : null,
       items: items.map((item) => {
         const delivery = byItem.get(item.id);
         const access = accessByItem.get(item.id);
@@ -416,6 +497,479 @@ export class ServiceMarketService {
           ? order.createdAt.toISOString()
           : undefined,
     };
+  }
+
+  /** 平台统一核销码：8 位数字，哈希查重。 */
+  private async newVerifyCode(tx: Prisma.TransactionClient): Promise<string> {
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const code = String(randomInt(0, 100_000_000)).padStart(8, '0');
+      const hit = await tx.serviceMarketVerificationCode.findUnique({
+        where: { codeHash: createHash('sha256').update(code).digest('hex') },
+        select: { id: true },
+      });
+      if (!hit) return code;
+    }
+    throw new BusinessException(
+      ErrorCode.INTERNAL_ERROR,
+      '核销码生成失败，请重试',
+    );
+  }
+
+  /** 买家查看本人订单的核销码（明文只在本人这里出现）。 */
+  async orderCode(user: CurrentUser, query: { id: number }) {
+    const order = await this.prisma.serviceMarketOrder.findFirst({
+      where: { id: Number(query.id), buyerUserId: user.userId },
+    });
+    if (!order) throw new BusinessException(ErrorCode.NOT_FOUND, '订单不存在');
+    const row = await this.prisma.serviceMarketVerificationCode.findFirst({
+      where: { orderId: order.id },
+    });
+    if (!row)
+      throw new BusinessException(ErrorCode.NOT_FOUND, '该订单无需核销');
+    return {
+      code: row.codeMasked,
+      status: row.status,
+      expiresAt: iso(row.expiresAt) || '',
+      verifiedAt: iso(row.verifiedAt),
+    };
+  }
+
+  /** 商家核销：一码一次，核销即交付。 */
+  async verifyCode(user: CurrentUser, body: Record<string, unknown>) {
+    const raw = str(body.code, 32).replace(/\s+/g, '');
+    if (!raw)
+      throw new BusinessException(ErrorCode.BAD_REQUEST, '请输入核销码');
+    const row = await this.prisma.serviceMarketVerificationCode.findUnique({
+      where: { codeHash: createHash('sha256').update(raw).digest('hex') },
+    });
+    if (!row || row.providerUserId !== user.userId) {
+      throw new BusinessException(ErrorCode.NOT_FOUND, '核销码无效');
+    }
+    if (row.status === 'VERIFIED') {
+      throw new BusinessException(ErrorCode.CONFLICT, '核销码已使用');
+    }
+    if (row.status !== 'WAITING' || row.expiresAt.getTime() <= Date.now()) {
+      throw new BusinessException(ErrorCode.BAD_REQUEST, '核销码已过期或作废');
+    }
+    await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.serviceMarketVerificationCode.updateMany({
+        where: { id: row.id, status: 'WAITING' },
+        data: {
+          status: 'VERIFIED',
+          verifiedBy: user.userId,
+          verifiedAt: new Date(),
+        },
+      });
+      if (claimed.count === 0) {
+        throw new BusinessException(ErrorCode.CONFLICT, '核销码已使用');
+      }
+      await tx.serviceMarketOrderItem.update({
+        where: { id: row.orderItemId },
+        data: { fulfillmentStatus: 'DELIVERED' },
+      });
+      await tx.serviceMarketDelivery.upsert({
+        where: { orderItemId: row.orderItemId },
+        create: {
+          orderItemId: row.orderItemId,
+          type: 'VERIFY',
+          note: '到店核销完成',
+          deliveredAt: new Date(),
+        },
+        update: {
+          type: 'VERIFY',
+          note: '到店核销完成',
+          deliveredAt: new Date(),
+        },
+      });
+      const items = await tx.serviceMarketOrderItem.findMany({
+        where: { orderId: row.orderId },
+      });
+      if (items.every((item) => item.fulfillmentStatus === 'DELIVERED')) {
+        await tx.serviceMarketOrder.update({
+          where: { id: row.orderId },
+          data: { status: 'DELIVERED' },
+        });
+      }
+    });
+    const order = await this.prisma.serviceMarketOrder.findUnique({
+      where: { id: row.orderId },
+    });
+    return this.orderView(order!);
+  }
+
+  /** 实物发货：填快递并开始自动收货倒计时。 */
+  async ship(user: CurrentUser, body: Record<string, unknown>) {
+    const order = await this.prisma.serviceMarketOrder.findFirst({
+      where: { id: Number(body.id), providerUserId: user.userId },
+    });
+    if (!order) throw new BusinessException(ErrorCode.NOT_FOUND, '订单不存在');
+    if (!['PAID', 'ACCEPTED'].includes(order.status)) {
+      throw new BusinessException(ErrorCode.BAD_REQUEST, '当前订单不能发货');
+    }
+    const cfg = await this.settings();
+    const days =
+      Number((cfg.autoReceiveDaysByType as Record<string, number>).PHYSICAL) ||
+      10;
+    const row = await this.prisma.$transaction(async (tx) => {
+      await tx.serviceMarketShipment.create({
+        data: {
+          orderId: order.id,
+          providerUserId: user.userId,
+          kind: 'DELIVER',
+          expressCompany: str(body.expressCompany, 64),
+          trackingNo: str(body.trackingNo, 64),
+          note: str(body.note, 300),
+          createdBy: user.userId,
+        },
+      });
+      return tx.serviceMarketOrder.update({
+        where: { id: order.id },
+        data: {
+          status: 'SHIPPED',
+          autoReceiveAt: new Date(Date.now() + days * 86400000),
+        },
+      });
+    });
+    return this.orderView(row);
+  }
+
+  /** 买家确认收货。 */
+  async orderReceive(user: CurrentUser, body: Record<string, unknown>) {
+    const order = await this.prisma.serviceMarketOrder.findFirst({
+      where: { id: Number(body.id), buyerUserId: user.userId },
+    });
+    if (!order) throw new BusinessException(ErrorCode.NOT_FOUND, '订单不存在');
+    if (order.status !== 'SHIPPED') {
+      throw new BusinessException(
+        ErrorCode.BAD_REQUEST,
+        '当前订单不能确认收货',
+      );
+    }
+    return this.completeOrder(order.id);
+  }
+
+  private async completeOrder(orderId: number) {
+    const row = await this.prisma.$transaction(async (tx) => {
+      await tx.serviceMarketShipment.updateMany({
+        where: { orderId, status: 'SHIPPED' },
+        data: { status: 'RECEIVED', receivedAt: new Date() },
+      });
+      await tx.serviceMarketOrderItem.updateMany({
+        where: { orderId },
+        data: { fulfillmentStatus: 'COMPLETED' },
+      });
+      return tx.serviceMarketOrder.update({
+        where: { id: orderId },
+        data: { status: 'COMPLETED' },
+      });
+    });
+    return this.orderView(row);
+  }
+
+  /** 定时批处理：实物发货超过 N 天自动收货。 */
+  async autoReceiveSweep(now = new Date()) {
+    const shipped = await this.prisma.serviceMarketOrder.findMany({
+      where: { status: 'SHIPPED', autoReceiveAt: { lte: now } },
+      select: { id: true },
+      take: 500,
+    });
+    for (const row of shipped) {
+      await this.completeOrder(row.id);
+    }
+    // 数字 / 服务（核销或人工交付后待确认）：超过平台配置天数自动确认
+    const cfg = await this.settings();
+    const table = cfg.autoReceiveDaysByType as Record<string, number>;
+    const delivered = await this.prisma.serviceMarketOrder.findMany({
+      where: { status: 'DELIVERED' },
+      select: { id: true, updatedAt: true },
+      take: 200,
+      orderBy: { id: 'asc' },
+    });
+    const itemRows = delivered.length
+      ? await this.prisma.serviceMarketOrderItem.findMany({
+          where: { orderId: { in: delivered.map((row) => row.id) } },
+          select: { orderId: true, type: true },
+        })
+      : [];
+    const typeOf = new Map<number, string>();
+    for (const item of itemRows) {
+      if (!typeOf.has(item.orderId)) typeOf.set(item.orderId, item.type);
+    }
+    let autoConfirmed = 0;
+    for (const row of delivered) {
+      const type = typeOf.get(row.id) || 'SERVICE';
+      const days = Number(table?.[type]) || 0;
+      if (days <= 0) continue;
+      if (row.updatedAt.getTime() + days * 86400000 > now.getTime()) continue;
+      await this.completeOrder(row.id);
+      autoConfirmed += 1;
+    }
+    return { completed: shipped.length + autoConfirmed };
+  }
+
+  async addresses(user: CurrentUser) {
+    const rows = await this.prisma.serviceMarketBuyerAddress.findMany({
+      where: { userId: user.userId },
+      orderBy: [{ isDefault: 'desc' }, { id: 'desc' }],
+    });
+    return rows.map((row) => this.addressView(row));
+  }
+
+  private addressView(row: {
+    id: number;
+    receiverName: string;
+    phone: string;
+    province: string;
+    city: string;
+    district: string;
+    detail: string;
+    isDefault: boolean;
+  }) {
+    return {
+      id: row.id,
+      receiverName: row.receiverName,
+      phone: row.phone,
+      province: row.province,
+      city: row.city,
+      district: row.district,
+      detail: row.detail,
+      isDefault: row.isDefault,
+    };
+  }
+
+  async addressSave(user: CurrentUser, body: Record<string, unknown>) {
+    const id = Number(body.id) || 0;
+    const data = {
+      receiverName: str(body.receiverName, 64),
+      phone: str(body.phone, 32),
+      province: str(body.province, 48),
+      city: str(body.city, 48),
+      district: str(body.district, 48),
+      detail: str(body.detail, 300),
+      isDefault: body.isDefault === true,
+    };
+    if (!data.receiverName || !data.phone || !data.detail) {
+      throw new BusinessException(
+        ErrorCode.BAD_REQUEST,
+        '请填写收件人、电话与详细地址',
+      );
+    }
+    const row = await this.prisma.$transaction(async (tx) => {
+      if (data.isDefault) {
+        await tx.serviceMarketBuyerAddress.updateMany({
+          where: { userId: user.userId },
+          data: { isDefault: false },
+        });
+      }
+      if (id) {
+        const hit = await tx.serviceMarketBuyerAddress.findFirst({
+          where: { id, userId: user.userId },
+        });
+        if (!hit)
+          throw new BusinessException(ErrorCode.NOT_FOUND, '地址不存在');
+        return tx.serviceMarketBuyerAddress.update({ where: { id }, data });
+      }
+      const count = await tx.serviceMarketBuyerAddress.count({
+        where: { userId: user.userId },
+      });
+      return tx.serviceMarketBuyerAddress.create({
+        data: {
+          userId: user.userId,
+          ...data,
+          isDefault: data.isDefault || count === 0,
+        },
+      });
+    });
+    return this.addressView(row);
+  }
+
+  async addressRemove(user: CurrentUser, body: Record<string, unknown>) {
+    const id = Number(body.id);
+    const hit = await this.prisma.serviceMarketBuyerAddress.findFirst({
+      where: { id, userId: user.userId },
+    });
+    if (!hit) throw new BusinessException(ErrorCode.NOT_FOUND, '地址不存在');
+    await this.prisma.serviceMarketBuyerAddress.delete({ where: { id } });
+    return { removed: true };
+  }
+
+  async mallCategories() {
+    const rows = await this.prisma.serviceMarketCategory.findMany({
+      where: { enabled: true },
+      orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+    });
+    return rows.map((row) => this.mallCategoryView(row));
+  }
+
+  async adminMallCategories() {
+    const rows = await this.prisma.serviceMarketCategory.findMany({
+      orderBy: [{ parentId: 'asc' }, { sortOrder: 'asc' }, { id: 'asc' }],
+    });
+    return rows.map((row) => this.mallCategoryView(row));
+  }
+
+  private mallCategoryView(row: {
+    id: number;
+    parentId: number;
+    name: string;
+    icon: string;
+    sortOrder: number;
+    enabled: boolean;
+  }) {
+    return {
+      id: row.id,
+      parentId: row.parentId,
+      name: row.name,
+      icon: row.icon,
+      sortOrder: row.sortOrder,
+      enabled: row.enabled,
+    };
+  }
+
+  async saveMallCategory(_user: CurrentUser, body: Record<string, unknown>) {
+    const id = Number(body.id) || 0;
+    const data = {
+      parentId: Number(body.parentId) || 0,
+      name: str(body.name, 64),
+      icon: str(body.icon, 200),
+      sortOrder: Number(body.sortOrder) || 0,
+      enabled: body.enabled !== false,
+    };
+    if (!data.name)
+      throw new BusinessException(ErrorCode.BAD_REQUEST, '请填写分类名称');
+    const row = id
+      ? await this.prisma.serviceMarketCategory.update({ where: { id }, data })
+      : await this.prisma.serviceMarketCategory.create({ data });
+    return this.mallCategoryView(row);
+  }
+
+  async removeMallCategory(_user: CurrentUser, body: Record<string, unknown>) {
+    const id = Number(body.id);
+    const used = await this.prisma.serviceMarketProductCategory.count({
+      where: { categoryId: id },
+    });
+    if (used > 0) {
+      throw new BusinessException(
+        ErrorCode.CONFLICT,
+        `仍有 ${used} 个商品使用该分类`,
+      );
+    }
+    await this.prisma.serviceMarketCategory.delete({ where: { id } });
+    return { removed: true };
+  }
+
+  /** 平台官方店：唯一、免审核、免保证金、不抽佣。 */
+  async adminOfficialStore(_user: CurrentUser, body: Record<string, unknown>) {
+    const providerUserId = str(body.providerUserId, 64);
+    if (!providerUserId) {
+      throw new BusinessException(
+        ErrorCode.BAD_REQUEST,
+        '请指定官方店归属账号',
+      );
+    }
+    return this.prisma.$transaction(async (tx) => {
+      await tx.serviceMarketStore.updateMany({
+        where: { isOfficial: true, providerUserId: { not: providerUserId } },
+        data: { isOfficial: false },
+      });
+      const row = await tx.serviceMarketStore.upsert({
+        where: { providerUserId },
+        create: {
+          providerUserId,
+          name: str(body.name, 120) || '平台官方店',
+          logo: str(body.logo, 500),
+          intro: str(body.intro, 20000),
+          isOfficial: true,
+          status: 'ACTIVE',
+        },
+        update: {
+          name: str(body.name, 120) || '平台官方店',
+          logo: str(body.logo, 500),
+          intro: str(body.intro, 20000),
+          isOfficial: true,
+          status: 'ACTIVE',
+        },
+      });
+      return this.storeView(row);
+    });
+  }
+
+  /** 买家提交退货回寄物流。 */
+  async afterSaleReturnShip(user: CurrentUser, body: Record<string, unknown>) {
+    const row = await this.prisma.serviceMarketAfterSale.findFirst({
+      where: { id: Number(body.id), buyerUserId: user.userId },
+    });
+    if (!row) throw new BusinessException(ErrorCode.NOT_FOUND, '售后单不存在');
+    if (row.type !== 'RETURN_REFUND' || row.returnStatus !== 'WAITING') {
+      throw new BusinessException(ErrorCode.BAD_REQUEST, '当前售后无需回寄');
+    }
+    const updated = await this.prisma.serviceMarketAfterSale.update({
+      where: { id: row.id },
+      data: {
+        returnCompany: str(body.returnCompany, 64),
+        returnTrackingNo: str(body.returnTrackingNo, 64),
+        returnStatus: 'SHIPPED',
+      },
+    });
+    return this.afterSaleView(updated);
+  }
+
+  /** 商家确认收到退货。 */
+  async afterSaleReceive(user: CurrentUser, body: Record<string, unknown>) {
+    const row = await this.prisma.serviceMarketAfterSale.findFirst({
+      where: { id: Number(body.id), providerUserId: user.userId },
+    });
+    if (!row) throw new BusinessException(ErrorCode.NOT_FOUND, '售后单不存在');
+    if (row.type !== 'RETURN_REFUND' || row.returnStatus !== 'SHIPPED') {
+      throw new BusinessException(
+        ErrorCode.BAD_REQUEST,
+        '当前售后没有待验收的退货',
+      );
+    }
+    const updated = await this.prisma.serviceMarketAfterSale.update({
+      where: { id: row.id },
+      data: { returnStatus: 'RECEIVED', returnReceivedAt: new Date() },
+    });
+    return this.afterSaleView(updated);
+  }
+
+  /** 商家换货补发。 */
+  async afterSaleExchange(user: CurrentUser, body: Record<string, unknown>) {
+    const row = await this.prisma.serviceMarketAfterSale.findFirst({
+      where: { id: Number(body.id), providerUserId: user.userId },
+    });
+    if (!row) throw new BusinessException(ErrorCode.NOT_FOUND, '售后单不存在');
+    if (row.type !== 'EXCHANGE' || row.status !== 'PROVIDER_AGREED') {
+      throw new BusinessException(
+        ErrorCode.BAD_REQUEST,
+        '当前售后不能换货发货',
+      );
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await tx.serviceMarketShipment.create({
+        data: {
+          orderId: row.orderId,
+          providerUserId: user.userId,
+          kind: 'EXCHANGE',
+          expressCompany: str(body.expressCompany, 64),
+          trackingNo: str(body.trackingNo, 64),
+          note: str(body.note, 300),
+          createdBy: user.userId,
+        },
+      });
+      await tx.serviceMarketAfterSale.update({
+        where: { id: row.id },
+        data: {
+          status: 'RESOLVED',
+          resolvedAt: new Date(),
+          providerNote: str(body.note, 500),
+        },
+      });
+    });
+    const updated = await this.prisma.serviceMarketAfterSale.findUnique({
+      where: { id: row.id },
+    });
+    return this.afterSaleView(updated!);
   }
 
   private async assertProvider(user: CurrentUser) {
@@ -491,7 +1045,16 @@ export class ServiceMarketService {
     return this.storeView(row);
   }
 
+  /**
+   * 提交入驻申请：所有商家（服务 / 数字 / 实物）都先入驻、经平台审核通过，
+   * 缴纳完类目保证金（积分）后才成为「营业中」并可以发布商品。
+   * 待审核/已驳回/已关闭的店铺可修改资料后重新提交。
+   */
   async storeSave(user: CurrentUser, body: Record<string, unknown>) {
+    const settings = await this.settings();
+    if (!settings.onboardingOpen) {
+      throw new BusinessException(ErrorCode.FORBIDDEN, '积分商城暂未开放入驻');
+    }
     const categoryIds = Array.isArray(body.categoryIds)
       ? [
           ...new Set(
@@ -506,116 +1069,64 @@ export class ServiceMarketService {
         throw new BusinessException(ErrorCode.BAD_REQUEST, '未知经营类目');
       }
     }
-    const settings = categoryIds.length
-      ? await this.prisma.serviceMarketCategorySetting.findMany({
-          where: { categoryId: { in: categoryIds } },
-        })
-      : [];
-    const settingMap = new Map(settings.map((row) => [row.categoryId, row]));
-    for (const categoryId of categoryIds) {
-      const setting = settingMap.get(categoryId);
-      if (setting && !setting.enabled) {
-        throw new BusinessException(
-          ErrorCode.BAD_REQUEST,
-          '类目未开放或已停用',
-        );
-      }
-    }
-    const plans: Array<{ categoryId: string; required: number; add: number }> =
-      [];
-    for (const categoryId of categoryIds) {
-      const required = num(settingMap.get(categoryId)?.depositPoints);
-      if (!required) continue;
-      const existing = await this.prisma.serviceMarketDeposit.findUnique({
-        where: {
-          providerUserId_categoryId: {
-            providerUserId: user.userId,
-            categoryId,
-          },
-        },
+    if (categoryIds.length) {
+      const rows = await this.prisma.serviceMarketCategorySetting.findMany({
+        where: { categoryId: { in: categoryIds } },
       });
-      const paid = num(existing?.paidPoints) - num(existing?.deductedPoints);
-      const add = Number(Math.max(0, required - paid).toFixed(4));
-      if (add > 0) plans.push({ categoryId, required, add });
-    }
-    const need = Number(
-      plans.reduce((sum, item) => sum + item.add, 0).toFixed(4),
-    );
-    if (need > 0) {
-      await this.points.summary(user.userId);
-      const balance = await this.points.balance(user.userId);
-      if (balance < need) {
-        throw new BusinessException(
-          ErrorCode.POINTS_INSUFFICIENT,
-          `开店需缴纳类目保证金 ${need} 积分`,
-        );
-      }
-    }
-    const row = await this.prisma.$transaction(async (tx) => {
-      const store = await tx.serviceMarketStore.upsert({
-        where: { providerUserId: user.userId },
-        create: {
-          providerUserId: user.userId,
-          name: str(body.name, 120) || '我的服务商城',
-          logo: str(body.logo, 500),
-          intro: str(body.intro, 20000),
-          status: 'ACTIVE',
-          serviceDeskSiteId: str(body.serviceDeskSiteId, 64),
-          serviceDeskAiAgentId: str(body.serviceDeskAiAgentId, 64),
-        },
-        update: {
-          name: str(body.name, 120) || '我的服务商城',
-          logo: str(body.logo, 500),
-          intro: str(body.intro, 20000),
-          status: 'ACTIVE',
-          serviceDeskSiteId: str(body.serviceDeskSiteId, 64),
-          serviceDeskAiAgentId: str(body.serviceDeskAiAgentId, 64),
-        },
-      });
-      if (need > 0) {
-        await this.points.debitTx(tx, user.userId, 'SPEND', need, {
-          scene: 'service_market_deposit',
-          refType: 'service_market_store',
-          refId: String(store.id),
-          remark: '开店缴纳类目保证金',
-        });
-        for (const plan of plans) {
-          const deposit = await tx.serviceMarketDeposit.upsert({
-            where: {
-              providerUserId_categoryId: {
-                providerUserId: user.userId,
-                categoryId: plan.categoryId,
-              },
-            },
-            create: {
-              providerUserId: user.userId,
-              categoryId: plan.categoryId,
-              requiredPoints: decimal(plan.required),
-              paidPoints: decimal(plan.add),
-              status: 'ACTIVE',
-            },
-            update: {
-              requiredPoints: decimal(plan.required),
-              paidPoints: { increment: decimal(plan.add) },
-              status: 'ACTIVE',
-            },
-          });
-          await tx.serviceMarketDepositTx.create({
-            data: {
-              depositId: deposit.id,
-              providerUserId: user.userId,
-              type: 'PAY',
-              amount: decimal(plan.add),
-              balancePoints: deposit.paidPoints,
-              refType: 'store',
-              refId: String(store.id),
-              remark: '开店缴纳类目保证金',
-            },
-          });
+      for (const row of rows) {
+        if (!row.enabled) {
+          throw new BusinessException(
+            ErrorCode.BAD_REQUEST,
+            '类目未开放或已停用',
+          );
         }
       }
-      return store;
-    });
+    }
+    const existing = await this.storeOf(user.userId);
+    if (existing?.isOfficial) {
+      throw new BusinessException(
+        ErrorCode.BAD_REQUEST,
+        '平台官方店由平台后台维护',
+      );
+    }
+    const resubmit =
+      !existing || ['PENDING', 'REJECTED', 'CLOSED'].includes(existing.status);
+    if (resubmit && !categoryIds.length) {
+      throw new BusinessException(ErrorCode.BAD_REQUEST, '请选择经营类目');
+    }
+    const excludedRegions = Array.isArray(body.shippingExcludedRegions)
+      ? (body.shippingExcludedRegions as unknown[])
+          .filter(
+            (item): item is Record<string, unknown> =>
+              Boolean(item) && typeof item === 'object',
+          )
+          .map((item) => ({
+            province: str(item.province, 48),
+            city: str(item.city, 48),
+          }))
+          .filter((item) => item.province)
+          .slice(0, 200)
+      : [];
+    const data = {
+      name: str(body.name, 120) || '我的服务商城',
+      logo: str(body.logo, 500),
+      intro: str(body.intro, 20000),
+      serviceDeskSiteId: str(body.serviceDeskSiteId, 64),
+      serviceDeskAiAgentId: str(body.serviceDeskAiAgentId, 64),
+      ...(Array.isArray(body.shippingExcludedRegions)
+        ? { shippingExcludedRegions: excludedRegions }
+        : {}),
+      ...(categoryIds.length ? { appliedCategoryIds: categoryIds } : {}),
+      ...(resubmit ? { status: 'PENDING', auditNote: '' } : {}),
+    };
+    const row = existing
+      ? await this.prisma.serviceMarketStore.update({
+          where: { providerUserId: user.userId },
+          data,
+        })
+      : await this.prisma.serviceMarketStore.create({
+          data: { providerUserId: user.userId, ...data },
+        });
     return this.storeView(row);
   }
 
@@ -733,38 +1244,51 @@ export class ServiceMarketService {
         '类目与业务板块不匹配',
       );
     }
-    const type = str(body.type, 16) === 'DIGITAL' ? 'DIGITAL' : 'SERVICE';
+    const requestedType = str(body.type, 16).toUpperCase();
+    const type =
+      requestedType === 'DIGITAL'
+        ? 'DIGITAL'
+        : requestedType === 'PHYSICAL'
+          ? 'PHYSICAL'
+          : 'SERVICE';
     const isDigital = type === 'DIGITAL';
+    const isPhysical = type === 'PHYSICAL';
     if (isDigital && info.domain !== 'DIGITAL') {
       throw new BusinessException(
         ErrorCode.BAD_REQUEST,
         '数字商品必须归入数字商城类目',
       );
     }
-    if (!isDigital && info.domain === 'DIGITAL') {
+    if (isPhysical && info.domain !== 'PHYSICAL') {
       throw new BusinessException(
         ErrorCode.BAD_REQUEST,
-        '服务商品不能归入数字商城类目',
+        '实物商品必须归入实物商城类目',
       );
     }
-    if (isDigital) {
-      // 数字商城：所有登录用户都可发布，不要求服务商备案。
-    } else {
+    if (
+      !isDigital &&
+      !isPhysical &&
+      ['DIGITAL', 'PHYSICAL'].includes(info.domain)
+    ) {
+      throw new BusinessException(
+        ErrorCode.BAD_REQUEST,
+        '服务商品不能归入商城零售类目',
+      );
+    }
+    // 入驻是统一闸门：所有商家先入驻并通过审核
+    const store = await this.storeOf(user.userId);
+    if (!store) {
+      throw new BusinessException(ErrorCode.NOT_FOUND, '请先入驻积分商城');
+    }
+    if (!['APPROVED', 'ACTIVE'].includes(store.status)) {
+      throw new BusinessException(
+        ErrorCode.BAD_REQUEST,
+        '入驻审核通过后才能发布商品',
+      );
+    }
+    if (!store.isOfficial && type === 'SERVICE') {
       await this.assertProvider(user);
       await this.assertProviderDomain(user, info.domain);
-    }
-    let store = await this.storeOf(user.userId);
-    if (!store) {
-      if (!isDigital) {
-        throw new BusinessException(ErrorCode.NOT_FOUND, '请先创建店铺');
-      }
-      store = await this.prisma.serviceMarketStore.create({
-        data: {
-          providerUserId: user.userId,
-          name: '我的数字商城',
-          status: 'ACTIVE',
-        },
-      });
     }
     const digitalScope = isDigital ? str(body.digitalScope, 16) : '';
     if (isDigital && !['FILE', 'FOLDER'].includes(digitalScope)) {
@@ -781,13 +1305,23 @@ export class ServiceMarketService {
     if (!specs.length)
       throw new BusinessException(ErrorCode.BAD_REQUEST, '至少一个规格');
     const publish = body.publish === true;
+    const deliveryMode = isDigital
+      ? 'DIGITAL'
+      : isPhysical
+        ? 'EXPRESS'
+        : ['VERIFY', 'MANUAL'].includes(
+              str(body.deliveryMode, 16).toUpperCase(),
+            )
+          ? str(body.deliveryMode, 16).toUpperCase()
+          : 'VERIFY';
     if (publish && store.status !== 'ACTIVE') {
       throw new BusinessException(
         ErrorCode.BAD_REQUEST,
         '店铺审核通过后才能上架',
       );
     }
-    if (publish) await this.assertDeposit(user.userId, categoryId);
+    if (publish && !store.isOfficial)
+      await this.assertDeposit(user.userId, categoryId);
 
     const normalized: Array<Record<string, unknown>> = [];
     for (const raw of specs) {
@@ -897,7 +1431,7 @@ export class ServiceMarketService {
               digitalScope,
               specMode,
               priceGuideMode,
-              deliveryMode: str(body.deliveryMode, 16) || 'REMOTE',
+              deliveryMode,
               province: str(body.province, 48),
               city: str(body.city, 48),
               responseTime: str(body.responseTime, 64),
@@ -919,7 +1453,7 @@ export class ServiceMarketService {
               digitalScope,
               specMode,
               priceGuideMode,
-              deliveryMode: str(body.deliveryMode, 16) || 'REMOTE',
+              deliveryMode,
               province: str(body.province, 48),
               city: str(body.city, 48),
               responseTime: str(body.responseTime, 64),
@@ -953,6 +1487,25 @@ export class ServiceMarketService {
             sortOrder: Number(item.sortOrder),
           },
         });
+      }
+      const mallIds = Array.isArray(body.mallCategoryIds)
+        ? [
+            ...new Set(
+              body.mallCategoryIds
+                .map((item) => Number(item))
+                .filter((item) => Number.isFinite(item) && item > 0),
+            ),
+          ]
+        : [];
+      if (Array.isArray(body.mallCategoryIds)) {
+        await tx.serviceMarketProductCategory.deleteMany({
+          where: { productId: product.id },
+        });
+        for (const categoryId of mallIds) {
+          await tx.serviceMarketProductCategory.create({
+            data: { productId: product.id, categoryId },
+          });
+        }
       }
       if (publish) {
         return tx.serviceMarketProduct.update({
@@ -1044,30 +1597,82 @@ export class ServiceMarketService {
     query: {
       domain?: string;
       categoryId?: string;
+      mallCategoryId?: number | string;
       type?: string;
       keyword?: string;
+      minPoints?: number | string;
+      maxPoints?: number | string;
+      sort?: string;
       page?: number;
       pageSize?: number;
     },
   ) {
     const page = Number(query.page || 1);
     const pageSize = Number(query.pageSize || 20);
+    const mallCategoryId = Number(query.mallCategoryId) || 0;
+    const minPoints =
+      query.minPoints === undefined ? null : Number(query.minPoints);
+    const maxPoints =
+      query.maxPoints === undefined ? null : Number(query.maxPoints);
     const where: Prisma.ServiceMarketProductWhereInput = {
       status: 'ONLINE',
       ...(query.domain ? { domain: String(query.domain).toUpperCase() } : {}),
       ...(query.categoryId ? { categoryId: query.categoryId } : {}),
       ...(query.type ? { type: String(query.type).toUpperCase() } : {}),
       ...(query.keyword ? { title: { contains: String(query.keyword) } } : {}),
+      ...(mallCategoryId
+        ? { productCategories: { some: { categoryId: mallCategoryId } } }
+        : {}),
+      ...(minPoints !== null || maxPoints !== null
+        ? {
+            specs: {
+              some: {
+                enabled: true,
+                ...(minPoints !== null
+                  ? { pricePoints: { gte: minPoints } }
+                  : {}),
+                ...(maxPoints !== null
+                  ? { pricePoints: { lte: maxPoints } }
+                  : {}),
+              },
+            },
+          }
+        : {}),
     };
-    const [rows, total] = await Promise.all([
-      this.prisma.serviceMarketProduct.findMany({
-        where,
-        orderBy: [{ salesCount: 'desc' }, { id: 'desc' }],
-        skip: (page - 1) * pageSize,
-        take: pageSize,
-      }),
+    const sort = String(query.sort || 'sales');
+    const orderBy: Prisma.ServiceMarketProductOrderByWithRelationInput[] =
+      sort === 'newest'
+        ? [{ id: 'desc' }]
+        : [{ salesCount: 'desc' }, { id: 'desc' }];
+    const priceSort = sort === 'price_asc' || sort === 'price_desc';
+    const [fetched, total] = await Promise.all([
+      priceSort
+        ? this.prisma.serviceMarketProduct.findMany({
+            where,
+            orderBy,
+            take: 500,
+          })
+        : this.prisma.serviceMarketProduct.findMany({
+            where,
+            orderBy,
+            skip: (page - 1) * pageSize,
+            take: pageSize,
+          }),
       this.prisma.serviceMarketProduct.count({ where }),
     ]);
+    const rows = fetched;
+    if (sort === 'price_asc' || sort === 'price_desc') {
+      const views = await Promise.all(
+        fetched.map((row) => this.productView(row)),
+      );
+      views.sort((a, b) =>
+        sort === 'price_asc'
+          ? (a.minPoints ?? 0) - (b.minPoints ?? 0)
+          : (b.minPoints ?? 0) - (a.minPoints ?? 0),
+      );
+      const sliced = views.slice((page - 1) * pageSize, page * pageSize);
+      return { list: sliced, total, page, pageSize };
+    }
     return {
       list: await Promise.all(rows.map((row) => this.productView(row))),
       total,
@@ -1145,7 +1750,13 @@ export class ServiceMarketService {
     if (!unitPoints)
       throw new BusinessException(ErrorCode.BAD_REQUEST, '规格价格无效');
     const totalPoints = Number((unitPoints * quantity).toFixed(4));
-    const rateBps = await this.commissionRateBps(product.categoryId);
+    const storeRow = await this.prisma.serviceMarketStore.findUnique({
+      where: { id: product.storeId },
+      select: { isOfficial: true },
+    });
+    const rateBps = storeRow?.isOfficial
+      ? 0
+      : await this.commissionRateBps(product.categoryId);
     const commissionPoints = Number(
       ((totalPoints * rateBps) / 10000).toFixed(4),
     );
@@ -1214,6 +1825,54 @@ export class ServiceMarketService {
       }
     }
 
+    let receiver: {
+      receiverName: string;
+      receiverPhone: string;
+      receiverProvince: string;
+      receiverCity: string;
+      receiverDistrict: string;
+      receiverAddress: string;
+    } | null = null;
+    if (product.type === 'PHYSICAL') {
+      const addressId = Number(body.addressId) || 0;
+      const address = addressId
+        ? await this.prisma.serviceMarketBuyerAddress.findFirst({
+            where: { id: addressId, userId: user.userId },
+          })
+        : null;
+      if (!address) {
+        throw new BusinessException(
+          ErrorCode.BAD_REQUEST,
+          '实物商品请选择收货地址',
+        );
+      }
+      const storeForShip = await this.prisma.serviceMarketStore.findUnique({
+        where: { id: product.storeId },
+        select: { shippingExcludedRegions: true },
+      });
+      const excluded = Array.isArray(storeForShip?.shippingExcludedRegions)
+        ? (storeForShip.shippingExcludedRegions as unknown[])
+        : [];
+      const blocked = excluded.some((item) => {
+        const row = (item || {}) as Record<string, unknown>;
+        const province = str(row.province, 48);
+        const city = str(row.city, 48);
+        if (!province) return false;
+        if (province !== address.province) return false;
+        return !city || city === address.city;
+      });
+      if (blocked) {
+        throw new BusinessException(ErrorCode.BAD_REQUEST, '该地区暂不发货');
+      }
+      receiver = {
+        receiverName: address.receiverName,
+        receiverPhone: address.phone,
+        receiverProvince: address.province,
+        receiverCity: address.city,
+        receiverDistrict: address.district,
+        receiverAddress: address.detail,
+      };
+    }
     const order = await this.prisma.$transaction(async (tx) => {
       const orderNo = await allocateNo(tx, 'SM');
       const created = await tx.serviceMarketOrder.create({
@@ -1229,6 +1888,7 @@ export class ServiceMarketService {
           incomePoints: decimal(incomePoints),
           status: 'PAID',
           remark: str(body.remark, 500),
+          ...(receiver || {}),
         },
       });
       const item = await tx.serviceMarketOrderItem.create({
@@ -1344,6 +2004,25 @@ export class ServiceMarketService {
         await tx.serviceMarketOrder.update({
           where: { id: created.id },
           data: { status: 'DELIVERED' },
+        });
+      }
+      // 服务类「到店核销」：支付即生成平台统一核销码，核销后才算交付
+      if (product.type === 'SERVICE' && product.deliveryMode === 'VERIFY') {
+        const cfg = await this.settings();
+        const code = await this.newVerifyCode(tx);
+        await tx.serviceMarketVerificationCode.create({
+          data: {
+            orderId: created.id,
+            orderItemId: item.id,
+            buyerUserId: user.userId,
+            providerUserId: product.providerUserId,
+            codeHash: createHash('sha256').update(code).digest('hex'),
+            codeMasked: code,
+            expiresAt: new Date(
+              Date.now() +
+                Math.max(1, Number(cfg.verifyCodeTtlHours || 24)) * 3600_000,
+            ),
+          },
         });
       }
       return created;
@@ -1685,15 +2364,21 @@ export class ServiceMarketService {
       where: { orderItemId: item.id },
     });
     const start = deliveries[0]?.deliveredAt || order.createdAt;
-    const deadline = new Date(
-      start.getTime() + Number(settings.refundWindowDays || 7) * 86400000,
-    );
+    const windowTable = settings.refundWindowDaysByType as Record<
+      string,
+      number
+    >;
+    const windowDays =
+      Number(windowTable?.[item.type]) ||
+      Number(settings.refundWindowDays || 7);
+    const deadline = new Date(start.getTime() + windowDays * 86400000);
     if (new Date() > deadline) {
       throw new BusinessException(ErrorCode.BAD_REQUEST, '已超过可退款期限');
     }
     const remaining = num(order.totalPoints) - num(order.refundedPoints);
     const apply = Number(body.applyPoints || 0);
-    if (!(apply > 0) || apply > remaining) {
+    const isExchange = str(body.type, 24).toUpperCase() === 'EXCHANGE';
+    if ((!isExchange && !(apply > 0)) || apply < 0 || apply > remaining) {
       throw new BusinessException(ErrorCode.BAD_REQUEST, '退款金额不合法');
     }
     const pending = await this.prisma.serviceMarketAfterSale.findFirst({
@@ -1705,6 +2390,23 @@ export class ServiceMarketService {
     if (pending) {
       throw new BusinessException(ErrorCode.BAD_REQUEST, '已有处理中售后');
     }
+    const requestedType = str(body.type, 24).toUpperCase();
+    const type = SERVICE_AFTER_SALE_TYPES.includes(requestedType)
+      ? requestedType
+      : 'ONLY_REFUND';
+    if (
+      ['RETURN_REFUND', 'EXCHANGE'].includes(type) &&
+      item.type !== 'PHYSICAL'
+    ) {
+      throw new BusinessException(
+        ErrorCode.BAD_REQUEST,
+        '退货退款/换货仅适用于实物商品',
+      );
+    }
+    const refundQuantity = Math.min(
+      Math.max(0, Number(body.refundQuantity) || 0),
+      item.quantity,
+    );
     const row = await this.prisma.serviceMarketAfterSale.create({
       data: {
         afterSaleNo: await allocateNo(this.prisma, 'SF'),
@@ -1712,7 +2414,9 @@ export class ServiceMarketService {
         orderItemId: item.id,
         buyerUserId: user.userId,
         providerUserId: order.providerUserId,
-        type: str(body.type, 24) || 'REFUND',
+        type,
+        refundQuantity,
+        returnStatus: type === 'RETURN_REFUND' ? 'WAITING' : 'NONE',
         applyPoints: decimal(apply),
         reason: str(body.reason, 500),
         evidence: Array.isArray(body.evidence)
@@ -1800,6 +2504,33 @@ export class ServiceMarketService {
     };
   }
 
+  async providerAfterSales(
+    user: CurrentUser,
+    query: { status?: string; page?: number; pageSize?: number },
+  ) {
+    const page = Number(query.page || 1);
+    const pageSize = Number(query.pageSize || 20);
+    const where: Prisma.ServiceMarketAfterSaleWhereInput = {
+      providerUserId: user.userId,
+      ...(query.status ? { status: query.status } : {}),
+    };
+    const [rows, total] = await Promise.all([
+      this.prisma.serviceMarketAfterSale.findMany({
+        where,
+        orderBy: { id: 'desc' },
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+      }),
+      this.prisma.serviceMarketAfterSale.count({ where }),
+    ]);
+    return {
+      list: rows.map((row) => this.afterSaleView(row)),
+      total,
+      page,
+      pageSize,
+    };
+  }
+
   async afterSaleHandle(user: CurrentUser, body: Record<string, unknown>) {
     const row = await this.prisma.serviceMarketAfterSale.findFirst({
       where: { id: Number(body.id), providerUserId: user.userId },
@@ -1809,6 +2540,24 @@ export class ServiceMarketService {
       throw new BusinessException(ErrorCode.BAD_REQUEST, '当前售后不能处理');
     }
     const decision = str(body.decision, 16);
+    if (decision === 'AGREE' && row.type === 'EXCHANGE') {
+      const updated = await this.prisma.serviceMarketAfterSale.update({
+        where: { id: row.id },
+        data: {
+          status: 'PROVIDER_AGREED',
+          providerDecision: 'AGREE',
+          providerNote: str(body.note, 500),
+        },
+      });
+      return this.afterSaleView(updated);
+    }
+    if (
+      decision === 'AGREE' &&
+      row.type === 'RETURN_REFUND' &&
+      row.returnStatus !== 'RECEIVED'
+    ) {
+      throw new BusinessException(ErrorCode.BAD_REQUEST, '请先确认收到退货');
+    }
     if (decision === 'AGREE') {
       const amount = Number(body.refundPoints || 0) || num(row.applyPoints);
       await this.executeRefund(
@@ -1919,68 +2668,152 @@ export class ServiceMarketService {
     return rows.map((row) => this.depositView(row));
   }
 
+  /**
+   * 审核通过后缴纳类目保证金（积分）；全部应缴类目缴清后店铺转为「营业中」。
+   * 已营业的店铺新增类目时也可补缴。
+   */
   async depositPay(user: CurrentUser, body: Record<string, unknown>) {
-    await this.assertProvider(user);
-    const categoryId = str(body.categoryId, 64);
-    const setting = await this.categorySetting(categoryId);
-    const required = num(setting?.depositPoints);
-    if (!required)
-      throw new BusinessException(ErrorCode.BAD_REQUEST, '该类目无需保证金');
-    const existing = await this.prisma.serviceMarketDeposit.findUnique({
-      where: {
-        providerUserId_categoryId: { providerUserId: user.userId, categoryId },
-      },
-    });
-    const paid = num(existing?.paidPoints) - num(existing?.deductedPoints);
-    const need = Number((required - paid).toFixed(4));
-    if (need <= 0) return this.depositView(existing!);
-    const balance = await this.points.balance(user.userId);
-    if (balance < need) {
-      throw new BusinessException(ErrorCode.POINTS_INSUFFICIENT);
+    const store = await this.storeOf(user.userId);
+    if (!store) {
+      throw new BusinessException(ErrorCode.BAD_REQUEST, '请先提交入驻申请');
     }
-    const row = await this.prisma.$transaction(async (tx) => {
-      const debit = await this.points.debitTx(tx, user.userId, 'SPEND', need, {
-        scene: 'service_market_deposit',
-        refType: 'service_market_deposit',
-        refId: categoryId,
-        remark: '类目保证金',
-      });
-      const deposit = await tx.serviceMarketDeposit.upsert({
+    if (!['APPROVED', 'ACTIVE'].includes(store.status)) {
+      throw new BusinessException(
+        ErrorCode.BAD_REQUEST,
+        '入驻审核通过后才能缴纳保证金',
+      );
+    }
+    const requested = Array.isArray(body.categoryIds)
+      ? body.categoryIds.map((item) => str(item, 64)).filter(Boolean)
+      : [str(body.categoryId, 64)].filter(Boolean);
+    const applied = Array.isArray(store.appliedCategoryIds)
+      ? store.appliedCategoryIds.map((item) => str(item, 64)).filter(Boolean)
+      : [];
+    const targets = [...new Set([...applied, ...requested])];
+    if (!targets.length) {
+      throw new BusinessException(ErrorCode.BAD_REQUEST, '请选择经营类目');
+    }
+    const plans: Array<{ categoryId: string; required: number; add: number }> =
+      [];
+    for (const categoryId of targets) {
+      const setting = await this.categorySetting(categoryId);
+      const required = num(setting?.depositPoints);
+      const existing = await this.prisma.serviceMarketDeposit.findUnique({
         where: {
           providerUserId_categoryId: {
             providerUserId: user.userId,
             categoryId,
           },
         },
-        create: {
-          providerUserId: user.userId,
-          categoryId,
-          requiredPoints: decimal(required),
-          paidPoints: decimal(need),
-          status: 'ACTIVE',
-          paidTxId: debit.txId,
-        },
-        update: {
-          requiredPoints: decimal(required),
-          paidPoints: { increment: decimal(need) },
-          status: 'ACTIVE',
-        },
       });
-      await tx.serviceMarketDepositTx.create({
-        data: {
-          depositId: deposit.id,
-          providerUserId: user.userId,
-          type: 'PAY',
-          amount: decimal(need),
-          balancePoints: deposit.paidPoints,
-          refType: 'deposit',
-          refId: categoryId,
+      const paid = num(existing?.paidPoints) - num(existing?.deductedPoints);
+      const add = Number(Math.max(0, required - paid).toFixed(4));
+      if (add > 0) plans.push({ categoryId, required, add });
+    }
+    const need = Number(
+      plans.reduce((sum, item) => sum + item.add, 0).toFixed(4),
+    );
+    if (need > 0) {
+      await this.points.summary(user.userId);
+      const balance = await this.points.balance(user.userId);
+      if (balance < need) {
+        throw new BusinessException(
+          ErrorCode.POINTS_INSUFFICIENT,
+          `开店需缴纳类目保证金 ${need} 积分`,
+        );
+      }
+    }
+    if (need > 0) {
+      await this.prisma.$transaction(async (tx) => {
+        await this.points.debitTx(tx, user.userId, 'SPEND', need, {
+          scene: 'service_market_deposit',
+          refType: 'service_market_store',
+          refId: String(store.id),
           remark: '缴纳类目保证金',
-        },
+        });
+        for (const plan of plans) {
+          const deposit = await tx.serviceMarketDeposit.upsert({
+            where: {
+              providerUserId_categoryId: {
+                providerUserId: user.userId,
+                categoryId: plan.categoryId,
+              },
+            },
+            create: {
+              providerUserId: user.userId,
+              categoryId: plan.categoryId,
+              requiredPoints: decimal(plan.required),
+              paidPoints: decimal(plan.add),
+              status: 'ACTIVE',
+            },
+            update: {
+              requiredPoints: decimal(plan.required),
+              paidPoints: { increment: decimal(plan.add) },
+              status: 'ACTIVE',
+            },
+          });
+          await tx.serviceMarketDepositTx.create({
+            data: {
+              depositId: deposit.id,
+              providerUserId: user.userId,
+              type: 'PAY',
+              amount: decimal(plan.add),
+              balancePoints: deposit.paidPoints,
+              refType: 'store',
+              refId: String(store.id),
+              remark: '缴纳类目保证金',
+            },
+          });
+        }
       });
-      return deposit;
+    }
+    // 应缴类目全部缴清后开店
+    if (store.status === 'APPROVED') {
+      let satisfied = true;
+      for (const categoryId of applied) {
+        const setting = await this.categorySetting(categoryId);
+        const required = num(setting?.depositPoints);
+        if (!required) continue;
+        const deposit = await this.prisma.serviceMarketDeposit.findUnique({
+          where: {
+            providerUserId_categoryId: {
+              providerUserId: user.userId,
+              categoryId,
+            },
+          },
+        });
+        const paid = num(deposit?.paidPoints) - num(deposit?.deductedPoints);
+        if (paid < required) {
+          satisfied = false;
+          break;
+        }
+      }
+      if (satisfied) {
+        await this.prisma.serviceMarketStore.update({
+          where: { id: store.id },
+          data: { status: 'ACTIVE' },
+        });
+      }
+    }
+    const first = await this.prisma.serviceMarketDeposit.findUnique({
+      where: {
+        providerUserId_categoryId: {
+          providerUserId: user.userId,
+          categoryId: targets[0],
+        },
+      },
     });
-    return this.depositView(row);
+    return this.depositView(
+      first || {
+        id: 0,
+        categoryId: targets[0],
+        requiredPoints: decimal(0),
+        paidPoints: decimal(0),
+        deductedPoints: decimal(0),
+        status: 'ACTIVE',
+        refundedPoints: decimal(0),
+      },
+    );
   }
 
   private withdrawalView(row: {
@@ -2215,12 +3048,22 @@ export class ServiceMarketService {
 
   async storeAudit(_user: CurrentUser, body: Record<string, unknown>) {
     const providerUserId = str(body.providerUserId, 64);
+    const store = await this.prisma.serviceMarketStore.findUnique({
+      where: { providerUserId },
+    });
+    if (!store) throw new BusinessException(ErrorCode.NOT_FOUND, '店铺不存在');
+    let status = str(body.status, 16) || 'APPROVED';
+    if (
+      !['APPROVED', 'REJECTED', 'ACTIVE', 'SUSPENDED', 'CLOSED'].includes(
+        status,
+      )
+    ) {
+      status = 'APPROVED';
+    }
+    if (store.isOfficial) status = 'ACTIVE';
     const row = await this.prisma.serviceMarketStore.update({
       where: { providerUserId },
-      data: {
-        status: str(body.status, 16) || 'ACTIVE',
-        auditNote: str(body.note, 500),
-      },
+      data: { status, auditNote: str(body.note, 500) },
     });
     return this.storeView(row);
   }
@@ -2231,13 +3074,26 @@ export class ServiceMarketService {
       status?: string;
       keyword?: string;
       domain?: string;
+      official?: string;
       page?: number;
       pageSize?: number;
     },
   ) {
     const page = Number(query.page || 1);
     const pageSize = Number(query.pageSize || 20);
+    const officialStoreIds =
+      query.official === 'true'
+        ? (
+            await this.prisma.serviceMarketStore.findMany({
+              where: { isOfficial: true },
+              select: { id: true },
+            })
+          ).map((row) => row.id)
+        : [];
     const where: Prisma.ServiceMarketProductWhereInput = {
+      ...(query.official === 'true'
+        ? { storeId: { in: officialStoreIds } }
+        : {}),
       ...(query.status ? { status: query.status } : {}),
       ...(query.domain ? { domain: String(query.domain).toUpperCase() } : {}),
       ...(query.keyword ? { title: { contains: String(query.keyword) } } : {}),
@@ -2310,13 +3166,26 @@ export class ServiceMarketService {
     query: {
       status?: string;
       keyword?: string;
+      official?: string;
       page?: number;
       pageSize?: number;
     },
   ) {
     const page = Number(query.page || 1);
     const pageSize = Number(query.pageSize || 20);
+    const officialStoreIds =
+      query.official === 'true'
+        ? (
+            await this.prisma.serviceMarketStore.findMany({
+              where: { isOfficial: true },
+              select: { id: true },
+            })
+          ).map((row) => row.id)
+        : [];
     const where: Prisma.ServiceMarketOrderWhereInput = {
+      ...(query.official === 'true'
+        ? { storeId: { in: officialStoreIds } }
+        : {}),
       ...(query.status ? { status: query.status } : {}),
       ...(query.keyword
         ? { orderNo: { contains: String(query.keyword) } }

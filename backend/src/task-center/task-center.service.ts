@@ -2,6 +2,8 @@ import {
   TASK_ASSIGN_STRATEGY_LABELS,
   TASK_CATEGORIES,
   TASK_CATEGORY_LABELS,
+  TASK_GROUP_LABELS,
+  TASK_GROUPS,
   TASK_PRIORITY_LABELS,
   TASK_STATUS_LABELS,
   taskFormSchema,
@@ -136,6 +138,11 @@ export class TaskCenterService {
     const sourceStatus = (draft.sourceStatus || '').slice(0, 32);
     const sourceStatusLabel = (draft.sourceStatusLabel || '').slice(0, 40);
     const dueAt = toDate(draft.dueAt);
+    // 分组：草案显式声明优先，否则按源的类型（业务源 personal，自动化执行源 system）。
+    const taskGroup =
+      draft.taskGroup ??
+      this.registry.get(draft.source)?.taskGroup ??
+      'personal';
     const now = new Date();
     // 已存在的行只刷新业务字段：承办人可能已被负责人改派，不能让源的下次 collect 弹回。
     const row = existing
@@ -174,6 +181,7 @@ export class TaskCenterService {
             source: draft.source,
             sourceId: draft.sourceId || '',
             category: draft.category || 'matter',
+            taskGroup,
             title,
             description,
             link,
@@ -340,6 +348,7 @@ export class TaskCenterService {
       ...(status ? { status } : includeClosed ? {} : { status: UNCLOSED }),
       ...(query.category ? { category: text(query.category) } : {}),
       ...(query.source ? { source: text(query.source) } : {}),
+      ...(query.taskGroup ? { taskGroup: text(query.taskGroup) } : {}),
       ...(keyword
         ? {
             OR: [
@@ -391,13 +400,20 @@ export class TaskCenterService {
     if (!skipRefresh) await this.refresh(user);
     const rows = await this.prisma.myTask.findMany({
       where: { assigneeUserId: user.userId },
-      select: { status: true, category: true, source: true, dueAt: true },
+      select: {
+        status: true,
+        category: true,
+        source: true,
+        taskGroup: true,
+        dueAt: true,
+      },
     });
     const now = new Date();
     const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const dayEnd = new Date(dayStart.getTime() + 86_400_000);
     const categoryCounts = new Map<string, number>();
     const sourceCounts = new Map<string, number>();
+    const groupCounts = new Map<string, number>();
     let open = 0;
     let doing = 0;
     let dueToday = 0;
@@ -414,6 +430,7 @@ export class TaskCenterService {
         (categoryCounts.get(row.category) ?? 0) + 1,
       );
       sourceCounts.set(row.source, (sourceCounts.get(row.source) ?? 0) + 1);
+      groupCounts.set(row.taskGroup, (groupCounts.get(row.taskGroup) ?? 0) + 1);
       if (row.dueAt) {
         if (row.dueAt < now) overdue += 1;
         else if (row.dueAt < dayEnd) dueToday += 1;
@@ -431,6 +448,11 @@ export class TaskCenterService {
         count,
       }))
       .sort((a, b) => b.count - a.count);
+    const byGroup: TaskGroupStat[] = TASK_GROUPS.map((key) => ({
+      key,
+      label: TASK_GROUP_LABELS[key] || key,
+      count: groupCounts.get(key) ?? 0,
+    }));
     const org = await this.orgQueueCounts(user.userId, now);
     return {
       pending: open + doing,
@@ -443,6 +465,7 @@ export class TaskCenterService {
       total: rows.length,
       byCategory,
       bySource,
+      byGroup,
     };
   }
 
@@ -636,6 +659,7 @@ export class TaskCenterService {
       sourceId: row.sourceId,
       category: row.category,
       categoryLabel: TASK_CATEGORY_LABELS[row.category] || row.category,
+      taskGroup: row.taskGroup,
       title: row.title,
       description: row.description,
       link: row.link,

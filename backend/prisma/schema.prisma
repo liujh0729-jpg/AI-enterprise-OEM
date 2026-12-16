@@ -14102,6 +14102,8 @@ model MyTask {
   dedupKey          String    @unique @map("dedup_key") @db.VarChar(191)
   /// approval | report | task | matter | audit
   category          String    @default("matter") @db.VarChar(16)
+  /// 分组（与本地 AWBotDSH「我的任务」两页签同口径）：personal 个人任务 | system 系统任务
+  taskGroup         String    @default("personal") @map("task_group") @db.VarChar(8)
   title             String    @db.VarChar(200)
   description       String    @default("") @db.Text
   /// 去处理的 URL
@@ -14140,6 +14142,7 @@ model MyTask {
   @@index([assigneeUserId, status, createdAt])
   @@index([assigneeUserId, category, status])
   @@index([assigneeUserId, source, status])
+  @@index([assigneeUserId, taskGroup, status])
   @@index([assigneeType, orgType, orgUserId, status])
   @@map("my_tasks")
 }
@@ -23842,8 +23845,14 @@ model ServiceMarketStore {
   name                 String   @db.VarChar(120)
   logo                 String   @default("") @db.VarChar(500)
   intro                String   @default("") @db.Text
-  /// PENDING | ACTIVE | SUSPENDED | CLOSED
+  /// PENDING 待审核 | APPROVED 待缴保证金 | REJECTED 已驳回 | ACTIVE 营业中 | SUSPENDED 已停用 | CLOSED 已关闭
   status               String   @default("PENDING") @db.VarChar(16)
+  /// 平台官方店（唯一）：免保证金、不参与抽佣、由平台后台维护
+  isOfficial           Boolean  @default(false) @map("is_official")
+  /// 入驻申请的经营类目（审核与缴保证金依据）
+  appliedCategoryIds   Json     @default("[]") @map("applied_category_ids")
+  /// 实物商品不发货地区：[{ province, city }]；空＝全国可发
+  shippingExcludedRegions Json  @default("[]") @map("shipping_excluded_regions")
   serviceDeskSiteId    String   @default("") @map("service_desk_site_id") @db.VarChar(64)
   serviceDeskAiAgentId String   @default("") @map("service_desk_ai_agent_id") @db.VarChar(64)
   rating               Decimal  @default(0) @db.Decimal(3, 2)
@@ -23883,7 +23892,7 @@ model ServiceMarketProduct {
   subtitle       String   @default("") @db.VarChar(200)
   description    String   @default("") @db.Text
   tags           String   @default("") @db.VarChar(300)
-  /// SERVICE | DIGITAL
+  /// SERVICE | DIGITAL | PHYSICAL
   type           String   @default("SERVICE") @db.VarChar(16)
   /// FILE | FOLDER（仅 DIGITAL）
   digitalScope   String   @default("") @map("digital_scope") @db.VarChar(16)
@@ -23893,7 +23902,8 @@ model ServiceMarketProduct {
   priceGuideMode String   @default("NONE") @map("price_guide_mode") @db.VarChar(16)
   /// DRAFT | PENDING | ONLINE | OFFLINE | REJECTED
   status         String   @default("DRAFT") @db.VarChar(16)
-  deliveryMode   String   @default("REMOTE") @map("delivery_mode") @db.VarChar(16)
+  /// VERIFY 到店核销 | DIGITAL 数字授权 | EXPRESS 快递发货 | MANUAL 人工交付（存量）
+  deliveryMode   String   @default("VERIFY") @map("delivery_mode") @db.VarChar(16)
   province       String   @default("") @db.VarChar(48)
   city           String   @default("") @db.VarChar(48)
   responseTime   String   @default("") @map("response_time") @db.VarChar(64)
@@ -23949,9 +23959,18 @@ model ServiceMarketOrder {
   commissionPoints Decimal  @default(0) @map("commission_points") @db.Decimal(18, 4)
   incomePoints     Decimal  @default(0) @map("income_points") @db.Decimal(18, 4)
   refundedPoints   Decimal  @default(0) @map("refunded_points") @db.Decimal(18, 4)
-  /// PAID | ACCEPTED | DELIVERING | DELIVERED | COMPLETED | REFUNDING | REFUNDED | CLOSED | CANCELLED
+  /// PAID | ACCEPTED | DELIVERING | DELIVERED | SHIPPED | COMPLETED | REFUNDING | REFUNDED | CLOSED | CANCELLED
   status           String   @default("PAID") @db.VarChar(16)
   payTxId          Int      @default(0) @map("pay_tx_id")
+  /// 实物订单收货快照（下单时写入，售后回寄也用它展示）
+  receiverName     String   @default("") @map("receiver_name") @db.VarChar(64)
+  receiverPhone    String   @default("") @map("receiver_phone") @db.VarChar(32)
+  receiverProvince String   @default("") @map("receiver_province") @db.VarChar(48)
+  receiverCity     String   @default("") @map("receiver_city") @db.VarChar(48)
+  receiverDistrict String   @default("") @map("receiver_district") @db.VarChar(48)
+  receiverAddress  String   @default("") @map("receiver_address") @db.VarChar(300)
+  /// 发货后自动确认收货截止时间（实物）
+  autoReceiveAt    DateTime? @map("auto_receive_at")
   remark           String   @default("") @db.VarChar(500)
   createdAt        DateTime @default(now()) @map("created_at")
   updatedAt        DateTime @updatedAt @map("updated_at")
@@ -24161,11 +24180,19 @@ model ServiceMarketAfterSale {
   orderItemId      Int       @map("order_item_id")
   buyerUserId      String    @map("buyer_user_id") @db.VarChar(64)
   providerUserId   String    @map("provider_user_id") @db.VarChar(64)
-  /// REFUND | PARTIAL_REFUND | DISPUTE
-  type             String    @default("REFUND") @db.VarChar(24)
+  /// ONLY_REFUND 仅退款 | RETURN_REFUND 退货退款 | EXCHANGE 换货（兼容存量 REFUND | PARTIAL_REFUND | DISPUTE）
+  type             String    @default("ONLY_REFUND") @db.VarChar(24)
   applyPoints      Decimal   @default(0) @map("apply_points") @db.Decimal(18, 4)
+  /// 按数量部分退（实物）；0＝未按数量
+  refundQuantity   Int       @default(0) @map("refund_quantity")
   reason           String    @default("") @db.VarChar(500)
   evidence         Json      @default("[]")
+  /// 退货回寄：买家填单，商家验收
+  returnCompany    String    @default("") @map("return_company") @db.VarChar(64)
+  returnTrackingNo String    @default("") @map("return_tracking_no") @db.VarChar(64)
+  /// NONE | WAITING | SHIPPED | RECEIVED
+  returnStatus     String    @default("NONE") @map("return_status") @db.VarChar(16)
+  returnReceivedAt DateTime? @map("return_received_at")
   /// PENDING | PROVIDER_AGREED | PROVIDER_REJECTED | PLATFORM_PENDING | RESOLVED | REJECTED | CANCELLED
   status           String    @default("PENDING") @db.VarChar(24)
   providerDecision String    @default("") @map("provider_decision") @db.VarChar(16)
@@ -24208,6 +24235,101 @@ model ServiceMarketAuditLog {
 
   @@index([targetType, targetId, createdAt])
   @@map("service_market_audit_logs")
+}
+
+// ============================================================
+// 服务市集（积分商城）扩展：入驻审核、核销、实物发货、售后类型、商城分类
+// ============================================================
+
+/// 买家收货地址（平台商城专用，不与各小程序商城地址混用）
+model ServiceMarketBuyerAddress {
+  id           Int      @id @default(autoincrement())
+  userId       String   @map("user_id") @db.VarChar(64)
+  receiverName String   @map("receiver_name") @db.VarChar(64)
+  phone        String   @db.VarChar(32)
+  province     String   @default("") @db.VarChar(48)
+  city         String   @default("") @db.VarChar(48)
+  district     String   @default("") @db.VarChar(48)
+  detail       String   @db.VarChar(300)
+  isDefault    Boolean  @default(false) @map("is_default")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@index([userId, isDefault])
+  @@map("service_market_buyer_addresses")
+}
+
+/// 实物发货单：DELIVER 正常发货 | EXCHANGE 换货补发 | RETURN 退货回寄（买家→商家）
+model ServiceMarketShipment {
+  id             Int       @id @default(autoincrement())
+  orderId        Int       @map("order_id")
+  providerUserId String    @map("provider_user_id") @db.VarChar(64)
+  /// DELIVER | EXCHANGE | RETURN
+  kind           String    @default("DELIVER") @db.VarChar(16)
+  expressCompany String    @default("") @map("express_company") @db.VarChar(64)
+  trackingNo     String    @default("") @map("tracking_no") @db.VarChar(64)
+  /// SHIPPED | RECEIVED
+  status         String    @default("SHIPPED") @db.VarChar(16)
+  note           String    @default("") @db.VarChar(300)
+  shippedAt      DateTime  @default(now()) @map("shipped_at")
+  receivedAt     DateTime? @map("received_at")
+  createdBy      String    @default("") @map("created_by") @db.VarChar(64)
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  @@index([orderId, kind])
+  @@index([providerUserId, status])
+  @@map("service_market_shipments")
+}
+
+/// 到店核销码（平台统一生成；一码一次，哈希入库）
+model ServiceMarketVerificationCode {
+  id             Int       @id @default(autoincrement())
+  orderId        Int       @map("order_id")
+  orderItemId    Int       @unique @map("order_item_id")
+  buyerUserId    String    @map("buyer_user_id") @db.VarChar(64)
+  providerUserId String    @map("provider_user_id") @db.VarChar(64)
+  codeHash       String    @unique @map("code_hash") @db.VarChar(64)
+  /// 明文密文（AES-256-GCM，仅买家本人可解密查看）
+  codeCipher     String    @default("") @map("code_cipher") @db.Text
+  /// 只展示末 4 位，便于客服核对，不落明文
+  codeMasked     String    @default("") @map("code_masked") @db.VarChar(16)
+  /// WAITING | VERIFIED | VOID
+  status         String    @default("WAITING") @db.VarChar(16)
+  expiresAt      DateTime  @map("expires_at")
+  verifiedBy     String    @default("") @map("verified_by") @db.VarChar(64)
+  verifiedAt     DateTime? @map("verified_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  @@index([buyerUserId, status])
+  @@index([providerUserId, status])
+  @@map("service_market_verification_codes")
+}
+
+/// 商城前台商品分类（平台维护；商品可挂多个）
+model ServiceMarketCategory {
+  id        Int      @id @default(autoincrement())
+  parentId  Int      @default(0) @map("parent_id")
+  name      String   @db.VarChar(64)
+  icon      String   @default("") @db.VarChar(200)
+  sortOrder Int      @default(0) @map("sort_order")
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([parentId, name])
+  @@index([enabled, sortOrder])
+  @@map("service_market_categories")
+}
+
+/// 商品 ↔ 商城分类（多对多；叶子类目仍用于资质与佣金）
+model ServiceMarketProductCategory {
+  id         Int @id @default(autoincrement())
+  productId  Int @map("product_id")
+  categoryId Int @map("category_id")
+
+  @@unique([productId, categoryId])
+  @@index([categoryId])
+  @@map("service_market_product_categories")
 }
 
 /// 能耗抄表

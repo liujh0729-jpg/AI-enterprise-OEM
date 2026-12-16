@@ -7,10 +7,18 @@ import type { CurrentUser } from '../auth/current-user';
  * 它的「待办」就会自动出现在当前账号的「我的任务」里。
  */
 
+/** 任务分组（与本地 AWBotDSH「我的任务」同一口径）：个人任务 / 系统任务。 */
+export type TaskGroup = 'personal' | 'system';
+
 /** 一条待办的标准化草案：源只负责把业务对象翻译成这些字段。 */
 export type TaskDraft = {
   /** 被 @ 到的账号（账号级，跨角色）；assigneeType=ORG 时留空 */
   assigneeUserId: string;
+  /**
+   * 分组：personal＝别人派给我 / 我自建 / 平台同步给我的单据类待办；
+   * system＝我主动请求的 Agent 运行与自动化执行。缺省按源的类型（业务源 personal，bot 主机/工作流等 system）。
+   */
+  taskGroup?: TaskGroup;
   /** 承办类型：USER 落到账号；ORG 落在机构队列，等负责人改派或到期自动落实 */
   assigneeType?: 'USER' | 'ORG';
   /** 归属主体：派给服务商时 orgType=PROVIDER、orgUserId=服务商账号 */
@@ -53,6 +61,8 @@ export interface TaskSource {
   key: string;
   label: string;
   category: string;
+  /** 该源默认归入的分组；缺省 personal。bot 主机、工作流等自动化执行源声明 system。 */
+  taskGroup?: TaskGroup;
   /** Push-only 源：任务由模块主动派发，不参与「collect 未返回即关闭」的对账。 */
   push?: boolean;
   /**

@@ -19,6 +19,7 @@ import { taxSource } from './sources/tax.source';
 import { riskSource } from './sources/risk.source';
 import { rpaBrowserSource } from './sources/rpa.source';
 import { botHostSource } from './sources/bot-host.source';
+import { workbuddyCloudSource } from './sources/workbuddy-cloud.source';
 
 /** 板块源复用各板块自己的身份域列表，需要板块服务与身份服务（其余 7 个存量源只读 prisma）。 */
 export interface BoardSourceDeps {
@@ -32,7 +33,7 @@ export interface BoardSourceDeps {
   chrome?: () => ChromeAgentService | undefined;
 }
 
-/** 接入的 13 个源：账号级聚合，各源只读，不改各模块授权语义。 */
+/** 接入的源：账号级聚合，各源只读，不改各模块授权语义。 */
 export function registerTaskSources(
   registry: TaskSourceRegistry,
   prisma: PrismaService,
@@ -51,5 +52,6 @@ export function registerTaskSources(
     .register(taxSource(boards.tax, boards.identity))
     .register(riskSource(boards.risks || (() => undefined)))
     .register(rpaBrowserSource(boards.chrome || (() => undefined)))
-    .register(botHostSource(prisma));
+    .register(botHostSource(prisma))
+    .register(workbuddyCloudSource(prisma));
 }

@@ -270,6 +270,27 @@ function num(value: number, digits = 4) {
   return Number(value || 0).toFixed(digits);
 }
 
+/**
+ * 「禁止非本平台算力」的开关字段 platformComputeOnly 由共享契约新增；前端契约类型
+ * 还没发布该字段时用这个扩展类型读写，契约落地后可直接改回 ContentChannelPolicy 的字段。
+ */
+type PolicyWithPlatformComputeOnly = ContentChannelPolicy & {
+  platformComputeOnly?: boolean;
+};
+
+/** 读取「禁止非本平台算力」：旧数据没有该字段时按关闭处理。 */
+function platformComputeOnlyOf(policy: ContentChannelPolicy): boolean {
+  return (policy as PolicyWithPlatformComputeOnly).platformComputeOnly === true;
+}
+
+/** 写回「禁止非本平台算力」：沿用现有 policy 状态与 channel-policy 保存接口。 */
+function withPlatformComputeOnly(
+  policy: ContentChannelPolicy,
+  value: boolean,
+): ContentChannelPolicy {
+  return { ...policy, platformComputeOnly: value } as ContentChannelPolicy;
+}
+
 export function ModelPlazaAdminTab() {
   const { message } = App.useApp();
   const [tab, setTab] = useState<Tab>("catalog");
@@ -1245,6 +1266,28 @@ export function ModelPlazaAdminTab() {
                         {policy.allowCustom
                           ? "关闭后用户不能再新增这类渠道，已存在的渠道仍可继续使用。"
                           : "已关闭新增：用户侧「模型设置」会隐藏新增入口，后端也会拒绝新建；已存在的渠道继续可用。"}
+                      </Notice>
+                      <Space size={12}>
+                        <Switch
+                          checked={platformComputeOnlyOf(policy)}
+                          onChange={(checked) =>
+                            setPolicy((prev) =>
+                              prev
+                                ? withPlatformComputeOnly(prev, checked)
+                                : prev,
+                            )
+                          }
+                        />
+                        <span>禁止非本平台算力</span>
+                      </Space>
+                      <Notice
+                        variant={
+                          platformComputeOnlyOf(policy) ? "warn" : "info"
+                        }
+                      >
+                        {platformComputeOnlyOf(policy)
+                          ? "已开启：绑定本平台的 AWBotDSH 客户端只能使用本平台模型广场的算力；客户端会隐藏「添加模型提供商」，AIPDD 及其它外部渠道不可用。"
+                          : "开启后，绑定本平台的 AWBotDSH 客户端只能使用本平台模型广场的算力；客户端会隐藏「添加模型提供商」，AIPDD 及其它外部渠道不可用。"}
                       </Notice>
                       <div>
                         <div style={{ marginBottom: 8 }}>

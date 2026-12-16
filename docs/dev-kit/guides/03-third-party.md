@@ -3,7 +3,7 @@
 ## 清单入口
 
 - 仓库级：`docs/dev-kit/THIRD_PARTY.md`（名称、许可证、引入形态、作用域、证据路径、合规状态）。
-- 客户端逐文件映射：`awbot-app/THIRD_PARTY_NOTICES.md` 与 `awbot-app/PROVENANCE.md`；`awbotdsh-client/THIRD_PARTY_NOTICES.md` 与 `awbotdsh-client/PROVENANCE.md`。
+- 客户端逐文件映射：`awbot-app/THIRD_PARTY_NOTICES.md` 与 `awbot-app/PROVENANCE.md`；`awbotdsh-client/THIRD_PARTY_NOTICES.md` 与 `awbotdsh-client/SOURCE.md`。
 - 商业授权边界：`docs/商业授权说明.md`。
 
 ## 许可口径

@@ -13,7 +13,7 @@
 
 | 名称 | 上游 | 许可证 | 引入形态 | 作用域 | 证据路径 | 改动与约束 | 状态 |
 |---|---|---|---|---|---|---|---|
-| DeepSeek Harness | https://github.com/deepseek-ai/deepseek-harness | MIT | vendored 改写（算法与 UI 组件） | `awbot-app/`、`awbotdsh-client/` | `awbot-app/THIRD_PARTY_NOTICES.md`（DeepSeek Harness 段，含逐文件映射）；`awbotdsh-client/PROVENANCE.md`、`awbotdsh-client/LICENSE`、`awbotdsh-client/THIRD_PARTY_NOTICES.md` | 保留版权与许可；AWBotDSH 基于 `0.2.2-rc.5` 工作快照，派生关系写入 PROVENANCE / NOTICE | ✅ |
+| DeepSeek Harness | https://github.com/deepseek-ai/deepseek-harness | MIT | vendored 改写（算法与 UI 组件） | `awbot-app/`、`awbotdsh-client/` | `awbot-app/THIRD_PARTY_NOTICES.md`（DeepSeek Harness 段，含逐文件映射）；`awbotdsh-client/SOURCE.md`、`awbotdsh-client/LICENSE`、`awbotdsh-client/THIRD_PARTY_NOTICES.md` | 保留版权与许可；AWBotDSH 基于 `0.2.2-rc.5` 工作快照，派生关系写入 PROVENANCE / NOTICE | ✅ |
 | ds-harness-remote | https://github.com/liguobao/ds-harness-remote | MIT | vendored 改写（项目自持 fork） | 主仓 `services/ds-harness-remote/`、`awbotdsh-client/` | `services/ds-harness-remote/PROVENANCE-AIPDD.md`、`FORK.md`、包内 `LICENSE`；品牌包装包 `awbotdsh-client/packages/client/aipdd-ds-harness-remote/UPSTREAM.md` | 以 `0.6.9` 为 fork 基线，不再合并上游；保留 MIT 版权与许可；协议与行为以本仓为准 | ✅ |
 | dsh-go（上游工程） | `io.github.ccch1mneyyy` 的 dsh-go | AGPL-3.0 | 源码快照 + 品牌改写 | `awbot-app/` | `awbot-app/PROVENANCE.md`、`awbot-app/LICENSE` | 随 APK 提供对应源码；品牌与吉祥物不在 AGPL 范围（`awbot-app/ASSETS.md`） | ✅ |
 | Phase | 见 `awbot-app/THIRD_PARTY_NOTICES.md` | MIT | vendored 改写（认证后的压缩支持） | `awbot-app/` | 同上「Phase」段 | 不改密码算法 | ✅ |
@@ -21,7 +21,7 @@
 | DS Bot | 见 `awbot-app/THIRD_PARTY_NOTICES.md` | Apache-2.0 | vendored 改写 | `awbot-app/` | 同上「DS Bot」段 | 已修改，须保留许可与变更说明 | ✅ |
 | dartssh2 | https://github.com/vicajilau/dartssh2（4.1.0） | MIT | vendored 本地包 | `awbot-app/` | `awbot-app/packages/dartssh2/VENDORED.md`、包内 `LICENSE` | 保留包内原始许可；Flutter 按本地依赖收集 | ✅ |
 | Automa | https://github.com/AutomaApp/automa | 未标注（待补） | 随客户端内置扩展（构建产物） | `awbotdsh-client/` | `awbotdsh-client/packages/client/awbotdsh-browser/bundled-extensions/automa/` | 构建产物随仓收录；当前缺独立 LICENSE / NOTICE / PROVENANCE | ❌ |
-| fingerprint-chromium 指纹内核 | https://github.com/adryfish/fingerprint-chromium | BSD-3-Clause（The ungoogled-chromium Authors） | 必随客户端产物内置的外部运行时二进制（源码不入库） | `awbotdsh-client/` | `awbotdsh-client/apps/desktop/resources/kernels/README.md`；`awbotdsh-client/PROVENANCE.md` | 仅按 `--fingerprint=` 协议调用，不改二进制；构建者须从仓库外提供内核，打包时强制校验目标平台可执行文件、非空上游许可与完整文件树，缺失即终止。签名后复核完整树，发布前从最终 EXE/DMG/ZIP 提取内核并比对身份证据。Chromium 组件级许可清单仍需在正式分发前补全 | ⚠️ |
+| fingerprint-chromium 指纹内核 | https://github.com/adryfish/fingerprint-chromium | BSD-3-Clause（The ungoogled-chromium Authors） | 必随客户端产物内置的外部运行时二进制（源码不入库） | `awbotdsh-client/` | `awbotdsh-client/apps/desktop/resources/kernels/README.md`；`awbotdsh-client/SOURCE.md` | 仅按 `--fingerprint=` 协议调用，不改二进制；构建者须从仓库外提供内核，打包时强制校验目标平台可执行文件、非空上游许可与完整文件树，缺失即终止。签名后复核完整树，发布前从最终 EXE/DMG/ZIP 提取内核并比对身份证据。Chromium 组件级许可清单仍需在正式分发前补全 | ⚠️ |
 | BotBuddy 客户端（已退役） | 历史自研客户端 | 历史版本为 UNLICENSED | 历史组件，未收录于当前源码树 | 当前 `awbotdsh-client/` 的前身，已被 AWBotDSH 替代 | 当前源码树无 BotBuddy 文件；现行客户端许可见 `awbotdsh-client/LICENSE` | 不作为现行分发物；现行 AWBotDSH 桌面端与 DSH 插件按 MIT 提供 | ⚠️ |
 | WorkBuddy 客户端 | 本仓 `workbuddy-host-client/` | 与本仓一致（AGPL-3.0-only） | 自研 | `workbuddy-host-client/` | `workbuddy-host-client/` | 同上 | ⚠️ |
 | CRMEB v8.0 | https://www.crmeb.com/ | Apache-2.0 | **仅参考**（业务分层与数据结构） | `.scratch/`（本地，不入库） | `README.md` 致谢；`.gitignore` 忽略 `.scratch/` | 未移植源码，不计入分发 | ⚠️ |

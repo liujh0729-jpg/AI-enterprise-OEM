@@ -13,6 +13,19 @@ const OPEN_PHRASES: Record<string, string> = {
 };
 
 /**
+ * 平台执行状态 → 本地「我的任务」状态（与 AWBotDSH 客户端同一映射）。
+ * PENDING 待领取 = 排队；DISPATCHED 执行中；TIMEOUT 归失败。
+ */
+const LOCAL_STATUS: Record<string, string> = {
+  PENDING: '排队中',
+  DISPATCHED: '执行中',
+  DONE: '已完成',
+  FAILED: '失败',
+  TIMEOUT: '超时失败',
+  CANCELED: '已关闭',
+};
+
+/**
  * Bot 主机：本人账号下发给自己主机的、尚未跑完的指令。
  * 待办的终结只看指令回执（DONE/FAILED/TIMEOUT/CANCELED），不看任务中心里点没点「完成」。
  */
@@ -21,6 +34,8 @@ export function botHostSource(prisma: PrismaService): TaskSource {
     key: 'workbuddy_host',
     label: 'Bot 主机',
     category: 'task',
+    // 本人请求主机/Agent 执行的指令：属系统任务。
+    taskGroup: 'system',
     async collect(
       user: CurrentUser,
       options?: TaskCollectOptions,
@@ -59,7 +74,10 @@ export function botHostSource(prisma: PrismaService): TaskSource {
         createdBy: row.userId,
         dueAt: null,
         sourceStatus: row.status,
-        sourceStatusLabel: BOT_COMMAND_STATUS_LABELS[row.status] || row.status,
+        sourceStatusLabel:
+          LOCAL_STATUS[row.status] ||
+          BOT_COMMAND_STATUS_LABELS[row.status] ||
+          row.status,
       }));
     },
     async recheck(draft) {

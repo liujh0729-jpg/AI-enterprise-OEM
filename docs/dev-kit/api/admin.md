@@ -111,7 +111,7 @@
 | `AdminMp_removeCatalog` | DELETE | `/enterprise/admin/model-plaza/catalog/:id` | 删除目录 | 写 | admin(平台管理员) | id |  |  | data |
 | `AdminMp_toggleCatalog` | POST | `/enterprise/admin/model-plaza/catalog/:id/toggle` | 启停目录 | 写 | admin(平台管理员) | id |  | enabled | data |
 | `AdminMp_channelPolicy` | GET | `/enterprise/admin/model-plaza/channel-policy` | 渠道策略 | 读 | admin(平台管理员) |  |  |  | data |
-| `AdminMp_saveChannelPolicy` | PUT | `/enterprise/admin/model-plaza/channel-policy` | 保存渠道策略 | 写 | admin(平台管理员) |  |  | allowCustom, presetTypes, disabledProviders | data |
+| `AdminMp_saveChannelPolicy` | PUT | `/enterprise/admin/model-plaza/channel-policy` | 保存渠道策略 | 写 | admin(平台管理员) |  |  | allowCustom, presetTypes, disabledProviders, platformComputeOnly | data |
 | `AdminMp_importModels` | POST | `/enterprise/admin/model-plaza/import` | 导入模型 | 写 | admin(平台管理员) |  |  | upstreamId, models, enabled, disableMissing | data |
 | `AdminMp_mediaTools` | GET | `/enterprise/admin/model-plaza/media/tools` | MEDIA工具 | 读 | admin(平台管理员) |  |  |  | data |
 | `AdminMp_saveMediaTool` | POST | `/enterprise/admin/model-plaza/media/tools/:id` | 保存MEDIA工具 | 写 | admin(平台管理员) | id |  | enabled, billingUnit, metering | data |

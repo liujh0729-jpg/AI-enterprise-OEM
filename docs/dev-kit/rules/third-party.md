@@ -3,7 +3,7 @@
 ## 清单
 
 - 仓库级清单：`docs/dev-kit/THIRD_PARTY.md`（半自动汇总 + 人工核注）。
-- 客户端内部更细的逐文件映射：`awbot-app/THIRD_PARTY_NOTICES.md`、`awbot-app/PROVENANCE.md`、`awbotdsh-client/THIRD_PARTY_NOTICES.md`、`awbotdsh-client/PROVENANCE.md`。
+- 客户端内部更细的逐文件映射：`awbot-app/THIRD_PARTY_NOTICES.md`、`awbot-app/PROVENANCE.md`、`awbotdsh-client/THIRD_PARTY_NOTICES.md`、`awbotdsh-client/SOURCE.md`。
 - 未标注许可证的条目必须标 ❌ 并列待办；**不编造许可证**。
 
 ## 引入形态
