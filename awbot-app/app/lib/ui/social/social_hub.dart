@@ -41,6 +41,37 @@ class SocialHeaderButton extends StatelessWidget {
   }
 }
 
+/// 顶栏社交圆键左侧的 AI 视频指导圆键:实时画面 + 提问。
+class VideoGuideHeaderButton extends StatelessWidget {
+  const VideoGuideHeaderButton({super.key, required this.onOpen});
+
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return Semantics(
+      button: true,
+      label: l10n.videoGuideEntry,
+      excludeSemantics: true,
+      child: Padding(
+        padding: const EdgeInsets.only(right: 8),
+        child: GlassSurface(
+          tier: GlassTier.chrome,
+          circle: true,
+          grouped: true,
+          onTap: onOpen,
+          child: SizedBox(
+            width: 44,
+            height: 44,
+            child: Icon(AppIcons.video, size: 20, color: Theme.of(context).colorScheme.onSurface),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 Future<void> showSocialHub(BuildContext context) => showAppSheet<void>(
   context,
   isScrollControlled: true,

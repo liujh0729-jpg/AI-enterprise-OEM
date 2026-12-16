@@ -2,6 +2,12 @@
 # so the Android dependency graph and pubspec.lock stay as they are.
 # OHOS implementations from oh-flutter on AtomGit, pinned by tag.
 dependency_overrides:
+  # AI 视频指导's live preview; the tag is the oh-flutter fork of the same camera API.
+  camera:
+    git:
+      url: https://atomgit.com/oh-flutter/flutter_packages.git
+      path: packages/camera/camera
+      ref: camera_v0.11.1-ohos-1.0.0
   file_picker:
     git:
       url: https://atomgit.com/oh-flutter/file_picker.git

@@ -25445,6 +25445,136 @@ class L10nEn extends L10n {
   String get usageUpgradeOff => 'Turn off';
 
   @override
+  String get videoGuideTitle => 'AI video coach';
+
+  @override
+  String get videoGuideEntry => 'AI video coach';
+
+  @override
+  String get videoGuidePromptToggle => 'Prompt';
+
+  @override
+  String get videoGuideMicToggle => 'Voice input';
+
+  @override
+  String get videoGuideAiVoiceToggle => 'AI voice';
+
+  @override
+  String get videoGuideModelSettings => 'Model settings';
+
+  @override
+  String get videoGuideCameraToggle => 'Camera';
+
+  @override
+  String get videoGuideCameraOff => 'Camera is off';
+
+  @override
+  String get videoGuideCameraDenied => 'No camera permission. Allow it to see the live picture.';
+
+  @override
+  String get videoGuidePromptHint => 'What you are doing, or what you want to ask…';
+
+  @override
+  String get videoGuideSend => 'Send';
+
+  @override
+  String get videoGuideListening => 'Listening…';
+
+  @override
+  String get videoGuideStop => 'Stop';
+
+  @override
+  String get videoGuideClose => 'Close';
+
+  @override
+  String get videoGuideUnderstandRole => 'Understanding model';
+
+  @override
+  String get videoGuideSpeakRole => 'Text to speech';
+
+  @override
+  String get videoGuideListenRole => 'Speech to text';
+
+  @override
+  String get videoGuideVerdictOk => 'Ready';
+
+  @override
+  String get videoGuideVerdictWarn => 'To confirm';
+
+  @override
+  String get videoGuideVerdictBad => 'Unusable';
+
+  @override
+  String get videoGuideOverallReady => 'Result: all three are ready. You can start.';
+
+  @override
+  String get videoGuideOverallPartial =>
+      'Result: everything is set, but the understanding model is not yet proven to read images. Ask one question with the camera on to confirm.';
+
+  @override
+  String get videoGuideOverallBlocked => 'Result: cannot run yet.';
+
+  @override
+  String get videoGuideUnderstandUnconfirmed => 'Not yet proven that this model understands images.';
+
+  @override
+  String get videoGuideUnderstandNoImages =>
+      'This model does not accept images, so the camera picture is wasted on it.';
+
+  @override
+  String get videoGuideUnderstandSuggest => 'Pick a model that takes image input from the chat header.';
+
+  @override
+  String get videoGuideSpeakUnset => 'No reading voice is chosen.';
+
+  @override
+  String get videoGuideSpeakSuggest => 'Choose DeepSeek\'s default voice in Settings › Voice (no extra key).';
+
+  @override
+  String get videoGuideListenUnset =>
+      'No on-phone speech recognition: the system one is unavailable and the local model is not downloaded.';
+
+  @override
+  String get videoGuideListenSuggest => 'Download the Chinese model in Settings › Voice to recognize on the phone.';
+
+  @override
+  String get videoGuideAsrOnPhone => 'On-phone model';
+
+  @override
+  String get videoGuideAsrCloud => 'Cloud recognition';
+
+  @override
+  String get videoGuideAsrPhone => 'System recognition (on phone)';
+
+  @override
+  String get videoGuideUses => 'Follows the global setting';
+
+  @override
+  String get videoGuideSettingsEnableHint =>
+      'Show the AI video coach left of the social key in the header: open the camera, ask by text or voice, and the AI explains as it answers';
+
+  @override
+  String get searchKwVideoGuide => 'video coach,camera,live picture,see the picture,video question,AI guidance';
+
+  @override
+  String get videoGuideCameraNoCamera => 'This device has no camera; asking by text or voice still works.';
+
+  @override
+  String get videoGuideCameraFailed => 'The camera could not open, perhaps in use by another app.';
+
+  @override
+  String get videoGuideCameraOpenSettings => 'Open settings';
+
+  @override
+  String get videoGuideNotInUse => 'Not in use (switch off)';
+
+  @override
+  String get videoGuideOpenVoiceSettings => 'Voice settings';
+
+  @override
+  String get videoGuideOpenModelList => 'Chat model list';
+
+  @override
   String viewArtifactSaved(String value) {
     return 'Saved to $value';
   }

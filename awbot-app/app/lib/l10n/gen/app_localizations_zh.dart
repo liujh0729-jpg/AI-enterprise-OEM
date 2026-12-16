@@ -24175,6 +24175,132 @@ class L10nZh extends L10n {
   String get usageUpgradeOff => '关闭';
 
   @override
+  String get videoGuideTitle => 'AI 视频指导';
+
+  @override
+  String get videoGuideEntry => 'AI 视频指导';
+
+  @override
+  String get videoGuidePromptToggle => '提示词输入';
+
+  @override
+  String get videoGuideMicToggle => '语音输入';
+
+  @override
+  String get videoGuideAiVoiceToggle => 'AI 语音';
+
+  @override
+  String get videoGuideModelSettings => '模型设置';
+
+  @override
+  String get videoGuideCameraToggle => '摄像头';
+
+  @override
+  String get videoGuideCameraOff => '摄像头未打开';
+
+  @override
+  String get videoGuideCameraDenied => '没有摄像头权限。允许后才能实时看画面。';
+
+  @override
+  String get videoGuidePromptHint => '说说你正在做什么，或想问什么…';
+
+  @override
+  String get videoGuideSend => '发送';
+
+  @override
+  String get videoGuideListening => '正在听…';
+
+  @override
+  String get videoGuideStop => '停止';
+
+  @override
+  String get videoGuideClose => '关闭';
+
+  @override
+  String get videoGuideUnderstandRole => '理解模型';
+
+  @override
+  String get videoGuideSpeakRole => '文字转语音';
+
+  @override
+  String get videoGuideListenRole => '语音转文字';
+
+  @override
+  String get videoGuideVerdictOk => '可用';
+
+  @override
+  String get videoGuideVerdictWarn => '需确认';
+
+  @override
+  String get videoGuideVerdictBad => '不可用';
+
+  @override
+  String get videoGuideOverallReady => '结论：三项都可用，可以开始。';
+
+  @override
+  String get videoGuideOverallPartial => '结论：设置齐全，但还没验证理解模型能读图片。问一句带画面的问题就能确认。';
+
+  @override
+  String get videoGuideOverallBlocked => '结论：暂时不能用。';
+
+  @override
+  String get videoGuideUnderstandUnconfirmed => '还没验证这个模型能否理解图片。';
+
+  @override
+  String get videoGuideUnderstandNoImages => '这个模型不接受图片，视频画面用不上。';
+
+  @override
+  String get videoGuideUnderstandSuggest => '在聊天顶栏换一个支持图像输入的模型。';
+
+  @override
+  String get videoGuideSpeakUnset => '还没选朗读音色。';
+
+  @override
+  String get videoGuideSpeakSuggest => '在 设置 › 语音 里选 DeepSeek 默认音色（无需额外密钥）。';
+
+  @override
+  String get videoGuideListenUnset => '没有可用的本地语音识别：系统识别不可用，端上模型也未下载。';
+
+  @override
+  String get videoGuideListenSuggest => '在 设置 › 语音 里下载中文识别模型，即可本地识别。';
+
+  @override
+  String get videoGuideAsrOnPhone => '端上识别模型';
+
+  @override
+  String get videoGuideAsrCloud => '云端识别';
+
+  @override
+  String get videoGuideAsrPhone => '系统识别（本地）';
+
+  @override
+  String get videoGuideUses => '沿用全局设置';
+
+  @override
+  String get videoGuideSettingsEnableHint => '在顶栏社交入口左边显示 AI 视频指导：打开摄像头，用文字或语音提问，AI 边答边讲解';
+
+  @override
+  String get searchKwVideoGuide => '视频指导,摄像头,实时画面,看画面,视频问答,AI 指导';
+
+  @override
+  String get videoGuideCameraNoCamera => '这台设备没有摄像头，文字和语音提问照样可用。';
+
+  @override
+  String get videoGuideCameraFailed => '摄像头打不开，可能被其他应用占用。';
+
+  @override
+  String get videoGuideCameraOpenSettings => '打开设置';
+
+  @override
+  String get videoGuideNotInUse => '未启用（开关关闭）';
+
+  @override
+  String get videoGuideOpenVoiceSettings => '语音设置';
+
+  @override
+  String get videoGuideOpenModelList => '聊天模型列表';
+
+  @override
   String viewArtifactSaved(String value) {
     return '已存到 $value';
   }

@@ -109,6 +109,7 @@ import 'mention/mention_picker.dart';
 import 'mention/mention_text_controller.dart';
 import 'model_sheet.dart';
 import '../social/social_hub.dart';
+import '../video_guide/video_guide_page.dart';
 import 'slash_palette.dart';
 import 'trajectory_sheet.dart';
 import 'usage_sheet.dart';
@@ -1996,9 +1997,34 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                         // The social key takes the header's right: finding people and
                         // managing digital twins, keyed by the same AIPDD API Key.
                         // Changing the model stays one tap away at the composer's foot.
-                        trailing: ref.watch(settingsProvider.select((s) => s.socialEnabled))
-                            ? const SocialHeaderButton(key: ValueKey('social-header'))
-                            : null,
+                        // The video coach sits just left of it.
+                        trailing:
+                            !ref.watch(settingsProvider.select((s) => s.socialEnabled)) &&
+                                !ref.watch(settingsProvider.select((s) => s.videoGuideEnabled))
+                            ? null
+                            : Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (ref.watch(settingsProvider.select((s) => s.videoGuideEnabled)))
+                                    VideoGuideHeaderButton(
+                                      key: const ValueKey('video-guide-header'),
+                                      onOpen: () => openVideoGuide(
+                                        context,
+                                        session: () async {
+                                          final id = ref.read(currentSessionProvider);
+                                          if (id != null) return id;
+                                          try {
+                                            return await ref.read(sessionsProvider.notifier).create();
+                                          } on Object {
+                                            return null;
+                                          }
+                                        },
+                                      ),
+                                    ),
+                                  if (ref.watch(settingsProvider.select((s) => s.socialEnabled)))
+                                    const SocialHeaderButton(key: ValueKey('social-header')),
+                                ],
+                              ),
                       ),
                     ),
                   ),
@@ -2708,10 +2734,7 @@ class _PanelLoading extends StatelessWidget {
                   const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2)),
                   const SizedBox(width: 12),
                   Flexible(
-                    child: Text(
-                      appL10n.plugslotsCreativeLoading,
-                      style: Theme.of(context).textTheme.bodyMedium,
-                    ),
+                    child: Text(appL10n.plugslotsCreativeLoading, style: Theme.of(context).textTheme.bodyMedium),
                   ),
                 ],
               ),

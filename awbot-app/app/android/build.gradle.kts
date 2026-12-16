@@ -24,6 +24,16 @@ subprojects {
 subprojects {
     project.evaluationDependsOn(":app")
 }
+// camera_android_camerax (AI 视频指导) compiles against CameraX's API jar, which
+// annotates a field with @NonNull from this library's class: the plugin module's
+// own javac step fails without it on its compile classpath.
+subprojects {
+    if (name == "camera_android_camerax") {
+        project.plugins.withId("com.android.library") {
+            project.dependencies.add("implementation", "androidx.concurrent:concurrent-futures:1.1.0")
+        }
+    }
+}
 
 tasks.register<Delete>("clean") {
     delete(rootProject.layout.buildDirectory)

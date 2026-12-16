@@ -44306,6 +44306,258 @@ abstract class L10n {
   /// **'关闭'**
   String get usageUpgradeOff;
 
+  /// No description provided for @videoGuideTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'AI 视频指导'**
+  String get videoGuideTitle;
+
+  /// No description provided for @videoGuideEntry.
+  ///
+  /// In zh, this message translates to:
+  /// **'AI 视频指导'**
+  String get videoGuideEntry;
+
+  /// No description provided for @videoGuidePromptToggle.
+  ///
+  /// In zh, this message translates to:
+  /// **'提示词输入'**
+  String get videoGuidePromptToggle;
+
+  /// No description provided for @videoGuideMicToggle.
+  ///
+  /// In zh, this message translates to:
+  /// **'语音输入'**
+  String get videoGuideMicToggle;
+
+  /// No description provided for @videoGuideAiVoiceToggle.
+  ///
+  /// In zh, this message translates to:
+  /// **'AI 语音'**
+  String get videoGuideAiVoiceToggle;
+
+  /// No description provided for @videoGuideModelSettings.
+  ///
+  /// In zh, this message translates to:
+  /// **'模型设置'**
+  String get videoGuideModelSettings;
+
+  /// No description provided for @videoGuideCameraToggle.
+  ///
+  /// In zh, this message translates to:
+  /// **'摄像头'**
+  String get videoGuideCameraToggle;
+
+  /// No description provided for @videoGuideCameraOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'摄像头未打开'**
+  String get videoGuideCameraOff;
+
+  /// No description provided for @videoGuideCameraDenied.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有摄像头权限。允许后才能实时看画面。'**
+  String get videoGuideCameraDenied;
+
+  /// No description provided for @videoGuidePromptHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'说说你正在做什么，或想问什么…'**
+  String get videoGuidePromptHint;
+
+  /// No description provided for @videoGuideSend.
+  ///
+  /// In zh, this message translates to:
+  /// **'发送'**
+  String get videoGuideSend;
+
+  /// No description provided for @videoGuideListening.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在听…'**
+  String get videoGuideListening;
+
+  /// No description provided for @videoGuideStop.
+  ///
+  /// In zh, this message translates to:
+  /// **'停止'**
+  String get videoGuideStop;
+
+  /// No description provided for @videoGuideClose.
+  ///
+  /// In zh, this message translates to:
+  /// **'关闭'**
+  String get videoGuideClose;
+
+  /// No description provided for @videoGuideUnderstandRole.
+  ///
+  /// In zh, this message translates to:
+  /// **'理解模型'**
+  String get videoGuideUnderstandRole;
+
+  /// No description provided for @videoGuideSpeakRole.
+  ///
+  /// In zh, this message translates to:
+  /// **'文字转语音'**
+  String get videoGuideSpeakRole;
+
+  /// No description provided for @videoGuideListenRole.
+  ///
+  /// In zh, this message translates to:
+  /// **'语音转文字'**
+  String get videoGuideListenRole;
+
+  /// No description provided for @videoGuideVerdictOk.
+  ///
+  /// In zh, this message translates to:
+  /// **'可用'**
+  String get videoGuideVerdictOk;
+
+  /// No description provided for @videoGuideVerdictWarn.
+  ///
+  /// In zh, this message translates to:
+  /// **'需确认'**
+  String get videoGuideVerdictWarn;
+
+  /// No description provided for @videoGuideVerdictBad.
+  ///
+  /// In zh, this message translates to:
+  /// **'不可用'**
+  String get videoGuideVerdictBad;
+
+  /// No description provided for @videoGuideOverallReady.
+  ///
+  /// In zh, this message translates to:
+  /// **'结论：三项都可用，可以开始。'**
+  String get videoGuideOverallReady;
+
+  /// No description provided for @videoGuideOverallPartial.
+  ///
+  /// In zh, this message translates to:
+  /// **'结论：设置齐全，但还没验证理解模型能读图片。问一句带画面的问题就能确认。'**
+  String get videoGuideOverallPartial;
+
+  /// No description provided for @videoGuideOverallBlocked.
+  ///
+  /// In zh, this message translates to:
+  /// **'结论：暂时不能用。'**
+  String get videoGuideOverallBlocked;
+
+  /// No description provided for @videoGuideUnderstandUnconfirmed.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没验证这个模型能否理解图片。'**
+  String get videoGuideUnderstandUnconfirmed;
+
+  /// No description provided for @videoGuideUnderstandNoImages.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个模型不接受图片，视频画面用不上。'**
+  String get videoGuideUnderstandNoImages;
+
+  /// No description provided for @videoGuideUnderstandSuggest.
+  ///
+  /// In zh, this message translates to:
+  /// **'在聊天顶栏换一个支持图像输入的模型。'**
+  String get videoGuideUnderstandSuggest;
+
+  /// No description provided for @videoGuideSpeakUnset.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没选朗读音色。'**
+  String get videoGuideSpeakUnset;
+
+  /// No description provided for @videoGuideSpeakSuggest.
+  ///
+  /// In zh, this message translates to:
+  /// **'在 设置 › 语音 里选 DeepSeek 默认音色（无需额外密钥）。'**
+  String get videoGuideSpeakSuggest;
+
+  /// No description provided for @videoGuideListenUnset.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有可用的本地语音识别：系统识别不可用，端上模型也未下载。'**
+  String get videoGuideListenUnset;
+
+  /// No description provided for @videoGuideListenSuggest.
+  ///
+  /// In zh, this message translates to:
+  /// **'在 设置 › 语音 里下载中文识别模型，即可本地识别。'**
+  String get videoGuideListenSuggest;
+
+  /// No description provided for @videoGuideAsrOnPhone.
+  ///
+  /// In zh, this message translates to:
+  /// **'端上识别模型'**
+  String get videoGuideAsrOnPhone;
+
+  /// No description provided for @videoGuideAsrCloud.
+  ///
+  /// In zh, this message translates to:
+  /// **'云端识别'**
+  String get videoGuideAsrCloud;
+
+  /// No description provided for @videoGuideAsrPhone.
+  ///
+  /// In zh, this message translates to:
+  /// **'系统识别（本地）'**
+  String get videoGuideAsrPhone;
+
+  /// No description provided for @videoGuideUses.
+  ///
+  /// In zh, this message translates to:
+  /// **'沿用全局设置'**
+  String get videoGuideUses;
+
+  /// No description provided for @videoGuideSettingsEnableHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'在顶栏社交入口左边显示 AI 视频指导：打开摄像头，用文字或语音提问，AI 边答边讲解'**
+  String get videoGuideSettingsEnableHint;
+
+  /// No description provided for @searchKwVideoGuide.
+  ///
+  /// In zh, this message translates to:
+  /// **'视频指导,摄像头,实时画面,看画面,视频问答,AI 指导'**
+  String get searchKwVideoGuide;
+
+  /// No description provided for @videoGuideCameraNoCamera.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台设备没有摄像头，文字和语音提问照样可用。'**
+  String get videoGuideCameraNoCamera;
+
+  /// No description provided for @videoGuideCameraFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'摄像头打不开，可能被其他应用占用。'**
+  String get videoGuideCameraFailed;
+
+  /// No description provided for @videoGuideCameraOpenSettings.
+  ///
+  /// In zh, this message translates to:
+  /// **'打开设置'**
+  String get videoGuideCameraOpenSettings;
+
+  /// No description provided for @videoGuideNotInUse.
+  ///
+  /// In zh, this message translates to:
+  /// **'未启用（开关关闭）'**
+  String get videoGuideNotInUse;
+
+  /// No description provided for @videoGuideOpenVoiceSettings.
+  ///
+  /// In zh, this message translates to:
+  /// **'语音设置'**
+  String get videoGuideOpenVoiceSettings;
+
+  /// No description provided for @videoGuideOpenModelList.
+  ///
+  /// In zh, this message translates to:
+  /// **'聊天模型列表'**
+  String get videoGuideOpenModelList;
+
   /// No description provided for @viewArtifactSaved.
   ///
   /// In zh, this message translates to:

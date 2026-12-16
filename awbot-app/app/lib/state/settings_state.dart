@@ -26,6 +26,7 @@ class AppSettings {
     this.chatTextScale = 1.0,
     this.foldCompletedTurns = true,
     this.socialEnabled = true,
+    this.videoGuideEnabled = true,
     this.visualReplies = true,
     this.customProviderIds = const {},
     this.loaded = false,
@@ -71,6 +72,9 @@ class AppSettings {
   /// 顶栏的 AIworkin 社交入口;关掉后主界面不再显示社交按钮。
   final bool socialEnabled;
 
+  /// 顶栏的 AI 视频指导入口(社交键左边)。
+  final bool videoGuideEnabled;
+
   /// Tell the local DSH it may answer with ```dsh-ui views (charts, cards,
   /// options): a section of the managed AGENTS.md, written at engine start.
   /// Off only drops the instructions; views that arrive are still drawn.
@@ -101,6 +105,7 @@ class AppSettings {
     double? chatTextScale,
     bool? foldCompletedTurns,
     bool? socialEnabled,
+    bool? videoGuideEnabled,
     bool? visualReplies,
     Set<String>? customProviderIds,
     bool? loaded,
@@ -118,6 +123,7 @@ class AppSettings {
     chatTextScale: chatTextScale ?? this.chatTextScale,
     foldCompletedTurns: foldCompletedTurns ?? this.foldCompletedTurns,
     socialEnabled: socialEnabled ?? this.socialEnabled,
+    videoGuideEnabled: videoGuideEnabled ?? this.videoGuideEnabled,
     visualReplies: visualReplies ?? this.visualReplies,
     customProviderIds: customProviderIds ?? this.customProviderIds,
     loaded: loaded ?? this.loaded,
@@ -145,6 +151,7 @@ class SettingsController extends Notifier<AppSettings> {
   static const _chatTextScaleKey = 'chat_text_scale';
   static const _foldTurnsKey = 'fold_completed_turns';
   static const _socialEnabledKey = 'social_enabled';
+  static const _videoGuideEnabledKey = 'video_guide_enabled';
   static const _visualRepliesKey = 'visual_replies';
   static const _secure = AppSecureStorage();
   late Future<void> _loaded;
@@ -194,6 +201,7 @@ class SettingsController extends Notifier<AppSettings> {
       chatTextScale: _knownScale(prefs.getDouble(_chatTextScaleKey)),
       foldCompletedTurns: prefs.getBool(_foldTurnsKey) ?? true,
       socialEnabled: prefs.getBool(_socialEnabledKey) ?? true,
+      videoGuideEnabled: prefs.getBool(_videoGuideEnabledKey) ?? true,
       visualReplies: prefs.getBool(_visualRepliesKey) ?? true,
       customProviderIds: providerIds,
       loaded: true,
@@ -297,6 +305,12 @@ class SettingsController extends Notifier<AppSettings> {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_socialEnabledKey, value);
     state = state.copyWith(socialEnabled: value);
+  }
+
+  Future<void> setVideoGuideEnabled(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_videoGuideEnabledKey, value);
+    state = state.copyWith(videoGuideEnabled: value);
   }
 
   /// Takes effect at the next engine start (the instructions live in the

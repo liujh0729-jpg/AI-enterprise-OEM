@@ -17,6 +17,10 @@
       "value": "用于您主动开始的语音输入和录音。"
     },
     {
+      "name": "camera_reason",
+      "value": "用于 AI 视频指导中您主动打开的实时画面。"
+    },
+    {
       "name": "shortcut_new_chat",
       "value": "New chat"
     },

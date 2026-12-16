@@ -61,6 +61,9 @@ abstract final class AppIcons {
   /// 插话:本轮中途送进去。
   static const steer = DshGlyphs.arrowElbowDownRight;
 
+  /// 打开提示词输入框(AI 视频指导).
+  static const textField = DshGlyphs.textAa;
+
   /// 排队:本轮结束后发送。
   static const queued = DshGlyphs.clock;
 

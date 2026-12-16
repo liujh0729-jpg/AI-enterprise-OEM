@@ -179,6 +179,16 @@ class SettingsScreen extends ConsumerWidget {
               value: settings.socialEnabled,
               onChanged: (v) => unawaited(notifier.setSocialEnabled(v)),
             ),
+            SettingsSwitchTile(
+              key: const ValueKey('settings-video-guide'),
+              icon: AppIcons.video,
+              tint: SettingsHues.ai,
+              spot: Spots.videoGuide,
+              title: l10n.videoGuideEntry,
+              subtitle: l10n.videoGuideSettingsEnableHint,
+              value: settings.videoGuideEnabled,
+              onChanged: (v) => unawaited(notifier.setVideoGuideEnabled(v)),
+            ),
           ],
         ),
         SettingsSection(

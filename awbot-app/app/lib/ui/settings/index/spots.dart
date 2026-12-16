@@ -648,6 +648,14 @@ abstract final class Spots {
     title: (l) => l.socialSettingsEnable,
     keywords: (l) => l.searchKwSocial,
   );
+  static final videoGuide = SettingSpot(
+    'video-guide',
+    page: SettingsPageId.hub,
+    group: _ai,
+    title: (l) => l.videoGuideEntry,
+    keywords: (l) => l.searchKwVideoGuide,
+    freq: Freq.medium,
+  );
   static final foldTurns = SettingSpot(
     'fold-turns',
     page: SettingsPageId.hub,
