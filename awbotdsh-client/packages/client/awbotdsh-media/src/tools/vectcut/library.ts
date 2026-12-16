@@ -20,6 +20,8 @@ export interface DraftSummary {
   readonly createdAt: string
   readonly updatedAt: string
   readonly hasProject: boolean
+  /** 体检发现的问题：空轨、越界片段、素材文件缺失等；空数组表示没有发现。 */
+  readonly issues: string[]
 }
 
 export interface DraftActionInput {
@@ -84,6 +86,33 @@ function profileOf(file: string, content: JsonObject): VectCutProfile {
   return platform.app_source === 'cc' ? 'capcut_legacy' : 'jianying_legacy'
 }
 
+/** 草稿体检：空轨、越界/零长片段、素材文件缺失。只读磁盘，最多报 20 条。 */
+function draftIssues(content: JsonObject, durationUs: number): string[] {
+  const issues: string[] = []
+  const tracks = Array.isArray(content.tracks) ? content.tracks.map(object) : []
+  tracks.forEach((track, index) => {
+    const segments = Array.isArray(track.segments) ? track.segments.map(object) : []
+    const name = text(track.name) || `轨道 ${index + 1}`
+    if (segments.length === 0) issues.push(`${name} 是空轨`)
+    for (const segment of segments) {
+      const range = object(segment.target_timerange)
+      const start = numberOr(range.start, 0)
+      const duration = numberOr(range.duration, 0)
+      if (duration <= 0) issues.push(`${name} 有零时长片段`)
+      else if (durationUs > 0 && start + duration > durationUs + 1000) issues.push(`${name} 有片段超出草稿总时长`)
+    }
+  })
+  const materials = object(content.materials)
+  for (const key of ['videos', 'audios']) {
+    const rows = Array.isArray(materials[key]) ? materials[key].map(object) : []
+    for (const row of rows) {
+      const path = text(row.path)
+      if (path !== '' && !existsSync(path)) issues.push(`素材文件缺失：${path}`)
+    }
+  }
+  return issues.slice(0, 20)
+}
+
 async function summaryOf(dir: string, dirName: string): Promise<DraftSummary | null> {
   const loaded = await contentOf(dir)
   if (loaded === null) return null
@@ -97,6 +126,7 @@ async function summaryOf(dir: string, dirName: string): Promise<DraftSummary | n
   const coverName = COVER_NAMES.find(name => existsSync(join(dir, name))) ?? ''
   const name = text(meta.draft_name) || text(content.name) || dirName
   const created = numberOr(content.create_time, 0)
+  const durationUs = Math.max(0, numberOr(content.duration, 0))
   return {
     id: dirName,
     name,
@@ -104,13 +134,14 @@ async function summaryOf(dir: string, dirName: string): Promise<DraftSummary | n
     profile: profileOf(file, content),
     width: numberOr(canvas.width, 1080),
     height: numberOr(canvas.height, 1920),
-    durationUs: Math.max(0, numberOr(content.duration, 0)),
+    durationUs,
     trackCount: tracks.length,
     materialCount,
     cover: coverName !== '' ? join(dir, coverName) : '',
     createdAt: new Date(created > 0 ? created / 1000 : info.birthtimeMs).toISOString(),
     updatedAt: info.mtime.toISOString(),
     hasProject: existsSync(join(dir, 'project.json')),
+    issues: draftIssues(content, durationUs),
   }
 }
 

@@ -4,8 +4,8 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { ComfyAssets } from '../src/comfyui/assets.ts'
-import { BRIDGE_PROTOCOL, ComfyRuntime, EXTERNAL_SESSION } from '../src/comfyui/host/runtime.js'
+import { ComfyAssets } from '../src/tools/comfyui/assets.ts'
+import { BRIDGE_PROTOCOL, ComfyRuntime, EXTERNAL_SESSION } from '../src/tools/comfyui/host/runtime.js'
 
 // The bridge and proxy used to hand the master token to any local GET and forward any local
 // request into ComfyUI, so a process that never touched a panel could rewrite the canvas without

@@ -3,12 +3,14 @@ import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/p
 import { dirname, join, relative, resolve } from 'node:path'
 import { TOOLS_WORKSPACE_ID } from './toolbox/spec.js'
 import {
+  CANVAS_EDGE_LIMIT,
   CANVAS_SCHEMA_VERSION,
   CONFIGS_SCHEMA_VERSION,
   PROJECT_SCHEMA_VERSION,
   defaultEpisodeStages,
   defaultProjectStages,
   type Beat,
+  type CanvasEdge,
   type CanvasLayout,
   type ChapterMeta,
   type EpisodeState,
@@ -418,31 +420,54 @@ function canvasFile(workspaceDir: string, id: string): string {
 }
 
 /**
- * 读取画布坐标。
+ * 画布文档：坐标 + 用户连线。
  *
- * 旧文件是「节点 id → {x,y}」的裸表（schemaVersion 0）；带 `schemaVersion` 的文档把坐标放在
- * `positions` 下。文件缺失视为空画布；损坏或版本非法给出可操作错误——静默回空会在下次保存时
- * 把整张画布冲掉。
+ * `edges: null` 表示「用户从未编辑过连线」——旧文档没有该字段，或用户撤销回默认；
+ * 面板据此沿用内置主链默认边。空数组 `[]` 表示用户明确删光了连线。
  */
-export async function loadCanvas(workspaceDir: string, id: string): Promise<CanvasLayout> {
-  const projectId = sanitizeProjectId(id)
-  const file = canvasFile(workspaceDir, projectId)
-  const label = `项目 ${projectId} 的 canvas.json`
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(await readFile(file, 'utf8'))
-  } catch (error) {
-    if (!(await exists(file))) return {}
-    const detail = error instanceof Error ? error.message : String(error)
-    throw new Error(`${label} 无法读取：${detail}；请修复或删除该文件后重新保存画布`)
+export interface CanvasDocument {
+  readonly positions: CanvasLayout
+  readonly edges: CanvasEdge[] | null
+}
+
+const CANVAS_NODE_ID = /^[a-z][a-z0-9-]{0,39}$/
+
+/**
+ * 连线清洗：只收两个合法节点 id，去自环、去重、截断到上限。
+ *
+ * 节点是否存在由面板按当前节点注册表校验；存储层只保证文档结构安全可读。
+ * @param value - 磁盘或请求里的 `edges` 字段（`[[from, to], ...]` 或 `[{from, to}, ...]`）。
+ * @returns 清洗后的边；字段不是数组时返回 `null`（视为未编辑）。
+ */
+function sanitizeCanvasEdges(value: unknown): CanvasEdge[] | null {
+  if (!Array.isArray(value)) return null
+  const seen = new Set<string>()
+  const result: CanvasEdge[] = []
+  for (const entry of value) {
+    let from: unknown
+    let to: unknown
+    if (Array.isArray(entry)) {
+      from = entry[0]
+      to = entry[1]
+    } else if (isJsonObject(entry)) {
+      from = entry.from
+      to = entry.to
+    } else continue
+    if (typeof from !== 'string' || typeof to !== 'string') continue
+    const left = from.trim()
+    const right = to.trim()
+    if (!CANVAS_NODE_ID.test(left) || !CANVAS_NODE_ID.test(right)) continue
+    if (left === right) continue
+    const key = `${left}\u0000${right}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push([left, right])
+    if (result.length >= CANVAS_EDGE_LIMIT) break
   }
-  if (!isJsonObject(parsed)) throw new Error(`${label} 顶层必须是 JSON 对象`)
-  let source: unknown = parsed
-  if (parsed.schemaVersion !== undefined) {
-    declaredSchemaVersion(parsed, label, CANVAS_SCHEMA_VERSION)
-    source = parsed.positions
-    if (!isJsonObject(source)) throw new Error(`${label} 的 positions 必须是对象`)
-  }
+  return result
+}
+
+function positionsFrom(source: unknown): CanvasLayout {
   const result: CanvasLayout = {}
   for (const [key, value] of objectEntries(source)) {
     const point = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
@@ -452,6 +477,42 @@ export async function loadCanvas(workspaceDir: string, id: string): Promise<Canv
     result[key.slice(0, 80)] = { x: Math.max(-20000, Math.min(20000, x)), y: Math.max(-20000, Math.min(20000, y)) }
   }
   return result
+}
+
+/**
+ * 读取画布文档（坐标 + 连线）。
+ *
+ * 旧文件是「节点 id → {x,y}」的裸表（schemaVersion 0）；带 `schemaVersion` 的文档把坐标放在
+ * `positions` 下，schemaVersion ≥ 2 时还可带 `edges`。文件缺失视为空画布；损坏或版本非法给出
+ * 可操作错误——静默回空会在下次保存时把整张画布冲掉。
+ */
+export async function loadCanvasDocument(workspaceDir: string, id: string): Promise<CanvasDocument> {
+  const projectId = sanitizeProjectId(id)
+  const file = canvasFile(workspaceDir, projectId)
+  const label = `项目 ${projectId} 的 canvas.json`
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(await readFile(file, 'utf8'))
+  } catch (error) {
+    if (!(await exists(file))) return { positions: {}, edges: null }
+    const detail = error instanceof Error ? error.message : String(error)
+    throw new Error(`${label} 无法读取：${detail}；请修复或删除该文件后重新保存画布`)
+  }
+  if (!isJsonObject(parsed)) throw new Error(`${label} 顶层必须是 JSON 对象`)
+  let source: unknown = parsed
+  let edges: CanvasEdge[] | null = null
+  if (parsed.schemaVersion !== undefined) {
+    declaredSchemaVersion(parsed, label, CANVAS_SCHEMA_VERSION)
+    source = parsed.positions
+    if (!isJsonObject(source)) throw new Error(`${label} 的 positions 必须是对象`)
+    edges = sanitizeCanvasEdges(parsed.edges)
+  }
+  return { positions: positionsFrom(source), edges }
+}
+
+/** 读取画布坐标（旧调用方只关心位置；连线用 {@link loadCanvasDocument}）。 */
+export async function loadCanvas(workspaceDir: string, id: string): Promise<CanvasLayout> {
+  return (await loadCanvasDocument(workspaceDir, id)).positions
 }
 
 /** 节点参数配置：与坐标分开存，canvas.json 的结构只认 {x,y}，混写会让旧数据读成非法值。 */
@@ -601,21 +662,51 @@ export async function saveConfigs(workspaceDir: string, id: string, value: unkno
   return result
 }
 
-export async function saveCanvas(workspaceDir: string, id: string, layout: unknown): Promise<CanvasLayout> {
+/**
+ * 原子写入画布文档。
+ *
+ * `edges` 三态：`undefined` 保留磁盘上的连线（只移动节点的保存不会清掉用户连线）；
+ * `null` 明确回到「未编辑」默认态；数组则清洗后整体覆盖。返回值是实际落盘的文档。
+ * @param edges - 请求里的 `edges` 字段，见上。
+ */
+export async function saveCanvasDocument(
+  workspaceDir: string,
+  id: string,
+  layout: unknown,
+  edges?: unknown,
+): Promise<CanvasDocument> {
   const projectId = sanitizeProjectId(id)
-  const result: CanvasLayout = {}
+  const positions: CanvasLayout = {}
   for (const [key, value] of Object.entries(layout && typeof layout === 'object' ? layout as Record<string, unknown> : {})) {
     const point = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
     const x = Number(point.x)
     const y = Number(point.y)
     if (!key || !Number.isFinite(x) || !Number.isFinite(y)) continue
-    result[key.slice(0, 80)] = { x: Math.round(x), y: Math.round(y) }
+    positions[key.slice(0, 80)] = { x: Math.round(x), y: Math.round(y) }
   }
-  await serializeWrite(projectDir(workspaceDir, projectId), () => writeJson(canvasFile(workspaceDir, projectId), {
-    schemaVersion: CANVAS_SCHEMA_VERSION,
-    positions: result,
-  }))
-  return result
+  const dir = projectDir(workspaceDir, projectId)
+  return serializeWrite(dir, async () => {
+    // 只在请求没带 edges 时读旧文档：读失败不阻断位置保存，按未编辑处理。
+    const previous = edges === undefined
+      ? await loadCanvasDocument(workspaceDir, projectId).catch(() => ({ positions: {}, edges: null }))
+      : null
+    const nextEdges = edges === undefined ? previous?.edges ?? null : sanitizeCanvasEdges(edges)
+    const document: Record<string, unknown> = { schemaVersion: CANVAS_SCHEMA_VERSION, positions }
+    // 从未编辑过连线时保持旧信封形状（无 edges 字段），新代码读出来同样是默认主链。
+    if (nextEdges !== null || edges !== undefined) document.edges = nextEdges
+    await writeJson(canvasFile(workspaceDir, projectId), document)
+    return { positions, edges: nextEdges }
+  })
+}
+
+/** 兼容入口：只关心坐标的调用方拿到位置部分。 */
+export async function saveCanvas(
+  workspaceDir: string,
+  id: string,
+  layout: unknown,
+  edges?: unknown,
+): Promise<CanvasLayout> {
+  return (await saveCanvasDocument(workspaceDir, id, layout, edges)).positions
 }
 
 export function episodeMarkdown(_project: ProjectState, episode: EpisodeState): string {

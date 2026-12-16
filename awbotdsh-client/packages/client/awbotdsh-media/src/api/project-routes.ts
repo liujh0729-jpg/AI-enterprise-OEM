@@ -30,7 +30,9 @@ export function registerProjectRoutes(api: ApiContext): void {
   api.postJson('style', async (_req, res, _url, body) => { send(res, 200, await service.saveStyleOf(text(body.projectId), body)) })
   api.postJson('import', async (_req, res, _url, body) => { send(res, 200, { project: await service.importFromPath(body) }) })
   api.postJson('saveSource', async (_req, res, _url, body) => { send(res, 200, await service.saveSourceOf(text(body.projectId), text(body.text))) })
-  api.postJson('canvas', async (_req, res, _url, body) => { send(res, 200, await service.saveCanvasOf(text(body.projectId), body.positions, body.layoutVersion)) })
+  api.postJson('canvas', async (_req, res, _url, body) => { send(res, 200, body.edges === undefined
+    ? await service.saveCanvasOf(text(body.projectId), body.positions, body.layoutVersion)
+    : await service.saveCanvasOf(text(body.projectId), body.positions, body.layoutVersion, body.edges)) })
   api.postJson('configs', async (_req, res, _url, body) => { send(res, 200, await service.saveConfigsOf(text(body.projectId), body.configs)) })
   api.postJson('beat-context', async (_req, res, _url, body) => { send(res, 200, await service.saveBeatContextOf(text(body.projectId), body)) })
   api.postJson('beats/patch', async (_req, res, _url, body) => { send(res, 200, await service.patchBeatsOf(text(body.projectId), body)) })

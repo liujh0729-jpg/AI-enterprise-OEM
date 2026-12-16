@@ -12,7 +12,7 @@
  * 任务页签的失败记录用一次无视频的合成（服务端立即报错）产生。
  */
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -20,7 +20,10 @@ import type { Browser, Page } from 'playwright'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { launchWebScaffold, watchConsole, type WebScaffold } from './scaffold.ts'
-import { ZH_BROWSER_LOCALE } from './support.ts'
+import { openSidebarPanel, ZH_BROWSER_LOCALE } from './support.ts'
+
+// 本机已集成的 Chromium 内核在仓库外；指定路径时复用它，不复制进源码仓库。
+const executablePath = process.env.DSH_PLAYWRIGHT_EXECUTABLE_PATH
 
 const MEDIA_DIR = fileURLToPath(new URL('../../../packages/client/awbotdsh-media/', import.meta.url))
 const API_LINK_DIR = fileURLToPath(new URL('../../../packages/client/awbotdsh-api-link/', import.meta.url))
@@ -28,10 +31,10 @@ const DIST_INDEX = fileURLToPath(new URL('../dist/index.html', import.meta.url))
 
 const NODE_IDS = ['upload', 'style', 'screenplay', 'script', 'storyboard', 'image', 'video', 'audio', 'compose'] as const
 const NODE_TITLES = ['小说/素材', '风格', '剧本', '分镜', '分镜板', '图片', '视频', '配音', '合成']
-const HOME_CARDS = ['音视频工具', '影视画布', 'AI 剪映自动化', 'AI图像创作', '3D / 白模', 'ComfyUI']
-const HOME_ACTIONS = ['open-tools', 'open-canvas', 'open-vectcut-ai', 'open-image-editor', 'open-pro3d', 'open-comfyui']
+const HOME_CARDS = ['AI图像创作', '音视频工具', '影视画布', 'AI 剪映自动化', '3D 导演台', 'ComfyUI']
+const HOME_ACTIONS = ['open-image-editor', 'open-tools', 'open-canvas', 'open-vectcut-ai', 'open-pro3d', 'open-comfyui']
 
-const available = existsSync(DIST_INDEX) && existsSync(chromium.executablePath())
+const available = existsSync(DIST_INDEX) && (executablePath !== undefined || existsSync(chromium.executablePath()))
 
 describe.skipIf(!available)('web e2e: 创作画布交互', () => {
   let scaffold: WebScaffold
@@ -54,7 +57,7 @@ describe.skipIf(!available)('web e2e: 创作画布交互', () => {
         ],
       },
     })
-    browser = await chromium.launch()
+    browser = await chromium.launch(executablePath === undefined ? {} : { executablePath })
     const probe = await scaffold.hostFetch('/api/drama/create', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -182,18 +185,18 @@ describe.skipIf(!available)('web e2e: 创作画布交互', () => {
     return bodies
   }
 
-  it('经外壳打开创作工作台：首页 6 卡片文案、顺序与入口动作', async () => {
+  it('经外壳打开创作工作台：首页 9 卡片文案、顺序与入口动作', async () => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: ZH_BROWSER_LOCALE })
     const tripwire = watchConsole(page)
     await page.addInitScript(() => { localStorage.setItem('awbotdsh.welcome.seen.v1', '1') })
     try {
       await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
       await page.locator('[class*="frame"]').first().waitFor({ timeout: 30_000 })
-      await page.getByRole('button', { name: '创作', exact: true }).click()
+      await openSidebarPanel(page, '创作')
       const frame = page.frameLocator('iframe[title="创作工作台"]')
       await frame.getByRole('heading', { name: '影视画布', exact: true }).waitFor({ timeout: 30_000 })
       const titles = await frame.locator('.feature-card h3').allTextContents()
-      // 当前口径是 6 张卡片（图像创作工具已并入编辑器，3D/白模补位）。
+      // 两个板块共 9 张卡片：图像与音视频 6 张，自媒体运营 3 张。
       expect(titles.slice(0, HOME_CARDS.length)).toEqual(HOME_CARDS)
       const actions = await frame.locator('.feature-card').evaluateAll(cards =>
         cards.map(card => card.querySelector('[data-act]')?.getAttribute('data-act') ?? ''))
@@ -211,14 +214,14 @@ describe.skipIf(!available)('web e2e: 创作画布交互', () => {
     try {
       await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
       await page.locator('[class*="frame"]').first().waitFor({ timeout: 30_000 })
-      await page.getByRole('button', { name: '创作', exact: true }).click()
+      await openSidebarPanel(page, '创作')
       const frame = page.frameLocator('iframe[title="创作工作台"]')
       await frame.locator('.feature-card').first().waitFor({ timeout: 30_000 })
       await frame.locator('.feature-card', { has: page.locator('[data-act="open-image-editor"]') })
         .getByRole('button', { name: '打开', exact: true })
         .click()
-      // 父级收到 postMessage 后切到 image-editor：内置编辑器顶栏与导出按钮出现。
-      await page.getByRole('button', { name: '导出 PNG', exact: true }).waitFor({ timeout: 30_000 })
+      // 父级收到 postMessage 后切到 image-editor：内置编辑器顶栏菜单出现。
+      await page.locator('[data-editor-menu="true"]').waitFor({ timeout: 30_000 })
       expect(await page.getByTitle('关闭 AI 图像创作', { exact: true }).count()).toBe(1)
       expect(tripwire.pageErrors).toEqual([])
     } finally {
@@ -240,6 +243,65 @@ describe.skipIf(!available)('web e2e: 创作画布交互', () => {
       const nodes = await page.locator('.cv-node').evaluateAll(rows =>
         rows.map(row => row.getAttribute('data-node') ?? ''))
       expect(nodes).toEqual([...NODE_IDS])
+      expect(tripwire.pageErrors).toEqual([])
+    } finally {
+      await page.close()
+    }
+  }, 150_000)
+
+  it('端口拖拽建立连线并持久化，重载后仍在，点选可删除', async () => {
+    const page = await browser.newPage({ viewport: { width: 1400, height: 1000 }, locale: ZH_BROWSER_LOCALE })
+    const tripwire = watchConsole(page)
+    const edgeSelector = '.cv-edge-hit[data-edge-from="upload"][data-edge-to="video"]'
+    try {
+      const id = await seedProject({ title: '画布连线探针' })
+      await openPanel(page)
+      await openProjectViaList(page, id)
+      await addNode(page, 'upload')
+      await addNode(page, 'video')
+      await page.locator('[data-node="upload"] [data-port-out]').waitFor({ timeout: 10_000 })
+      await page.locator('[data-node="video"] [data-port-in]').waitFor({ timeout: 10_000 })
+
+      // 端口拖拽：从 upload 输出端口拖到 video 输入端口松开。
+      const from = await page.locator('[data-node="upload"] [data-port-out]').boundingBox()
+      const to = await page.locator('[data-node="video"] [data-port-in]').boundingBox()
+      if (!from || !to) throw new Error('端口不可见，无法拖拽')
+      await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+      await page.mouse.down()
+      await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 })
+      await page.mouse.up()
+      await expect.poll(() => page.locator(edgeSelector).count(), { timeout: 10_000 }).toBe(1)
+
+      // 落盘：canvas.json 的 edges 带上这条边（位置保存防抖 450ms）。
+      const state = await scaffold.hostFetch('/api/drama').then(response => response.json()) as { workspaceDir?: string }
+      const canvasFile = join(state.workspaceDir ?? '', id, 'canvas.json')
+      const edgesOf = async (): Promise<unknown[]> => {
+        const doc = JSON.parse(await readFile(canvasFile, 'utf8')) as { edges?: unknown[] }
+        return Array.isArray(doc.edges) ? doc.edges : []
+      }
+      await expect.poll(edgesOf, { timeout: 10_000 }).toContainEqual(['upload', 'video'])
+
+      // 刷新后重新打开项目，连线仍在（用户改动后以保存的边为准）。
+      await page.reload({ waitUntil: 'load' })
+      await openPanel(page)
+      await openProjectViaList(page, id)
+      await expect.poll(() => page.locator(edgeSelector).count(), { timeout: 10_000 }).toBe(1)
+
+      // 点选连线 + Delete 删除；删除后同样落盘。
+      // 曲线中点由 SVG 几何计算，避免用包围盒中心点到线外；面板直接挂在 /drama 文档里。
+      const edgePoint = await page.locator(edgeSelector).evaluate((hit: SVGPathElement) => {
+        const sum = hit.getTotalLength() / 2
+        const local = hit.getPointAtLength(sum)
+        const matrix = hit.getScreenCTM()
+        if (!matrix) return null
+        const point = new DOMPoint(local.x, local.y).matrixTransform(matrix)
+        return { x: point.x, y: point.y }
+      })
+      if (!edgePoint) throw new Error('连线不可见，无法点选')
+      await page.mouse.click(edgePoint.x, edgePoint.y)
+      await page.keyboard.press('Delete')
+      await expect.poll(() => page.locator(edgeSelector).count(), { timeout: 10_000 }).toBe(0)
+      await expect.poll(async () => (await edgesOf()).some(edge => JSON.stringify(edge) === JSON.stringify(['upload', 'video'])), { timeout: 10_000 }).toBe(false)
       expect(tripwire.pageErrors).toEqual([])
     } finally {
       await page.close()
@@ -482,11 +544,17 @@ describe.skipIf(!available)('web e2e: 创作画布交互', () => {
       await openPanel(page)
       await page.locator('#app [data-act="open-vectcut-ai"]').click()
       await page.getByRole('heading', { name: 'AI 剪映自动化', exact: true }).waitFor({ timeout: 10_000 })
-      // 卡片默认落在创作表单；模板库是同级页签，可来回切换。
-      expect(await page.locator('.vcai-tab.active').innerText()).toBe('开始创作')
+      // 默认落在模板库；没有「开始创作」页签，创建入口是「创建模板」。
+      expect(await page.locator('.vcai-tab.active').innerText()).toMatch(/^模板库/)
       for (const tab of ['library', 'presets', 'drafts']) {
         expect(await page.locator(`#app [data-act="vc-tab"][data-tab="${tab}"]`).count(), tab).toBe(1)
       }
+      expect(await page.locator('#app [data-act="vc-tab"][data-tab="create"]').count()).toBe(0)
+      const createTemplate = page.locator('#app [data-act="vc-template-create"]')
+      await createTemplate.waitFor({ timeout: 10_000 })
+      expect(await page.locator('#vcai-brief').count()).toBe(0)
+      await createTemplate.click()
+      await page.locator('#vcai-brief').waitFor({ timeout: 10_000 })
       for (const fieldId of ['vcai-brief', 'vcai-media', 'vcai-aspect', 'vcai-style', 'vcai-duration', 'vcai-preview', 'vcai-open']) {
         expect(await page.locator(`#${fieldId}`).count(), fieldId).toBe(1)
       }
@@ -498,12 +566,6 @@ describe.skipIf(!available)('web e2e: 创作画布交互', () => {
       expect(await plan.innerText()).toBe('生成分镜方案')
       // 方案未生成前不出现「生成草稿」，避免跳过规划直接跑。
       expect(await page.locator('#app [data-act="vectcut-run"]').count()).toBe(0)
-      // 模板库页签显示模板库骨架，不渲染创作表单；切回创作页签表单回来。
-      await page.locator('#app [data-act="vc-tab"][data-tab="library"]').click()
-      await page.locator('#app [data-act="vc-template-create"]').waitFor({ timeout: 10_000 })
-      expect(await page.locator('#vcai-brief').count()).toBe(0)
-      await page.locator('#app [data-act="vc-tab"][data-tab="create"]').click()
-      await page.locator('#vcai-brief').waitFor({ timeout: 10_000 })
       expect(tripwire.pageErrors).toEqual([])
     } finally {
       await page.close()

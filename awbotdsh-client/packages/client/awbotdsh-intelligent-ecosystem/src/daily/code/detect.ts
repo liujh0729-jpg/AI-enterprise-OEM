@@ -2,7 +2,7 @@
  * 工程识别：只读 package.json / 锁文件 / 构建文件，推导项目类型与可执行预设。
  * 识别不到时保留 unknown，由用户在卡片里手填命令，不猜命令。
  */
-import { readFile, stat } from 'node:fs/promises'
+import { readFile, readdir, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import type { CodePackageManager, CodeProjectKind, CodeRunKind } from './types.ts'
 
@@ -35,6 +35,18 @@ async function readJson<T> (path: string): Promise<T | null> {
   } catch {
     return null
   }
+}
+
+/** Xcode 工程：.xcodeproj / .xcworkspace 目录，或 Podfile + Swift/Objective-C 源码。 */
+async function hasXcodeProject (path: string): Promise<boolean> {
+  try {
+    const entries = await readdir(path)
+    if (entries.some(name => name.endsWith('.xcodeproj') || name.endsWith('.xcworkspace'))) return true
+  } catch {
+    return false
+  }
+  if (await isFile(join(path, 'Podfile'))) return true
+  return false
 }
 
 export async function ensureDirectory (path: string): Promise<void> {
@@ -134,6 +146,18 @@ export async function detectProject (path: string): Promise<DetectedProject> {
         install: 'flutter pub get',
         build: 'flutter build apk --debug',
         test: 'flutter test',
+      },
+    }
+  }
+
+  if (await hasXcodeProject(path)) {
+    return {
+      name,
+      kind: 'ios',
+      packageManager,
+      scripts: {
+        build: 'xcodebuild -scheme ' + name + ' -configuration Debug -sdk iphonesimulator build',
+        test: 'xcodebuild -scheme ' + name + ' test',
       },
     }
   }

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import Schema from '@deepseek-ai/schemastery'
 import { Context } from '@deepseek-ai/cordis'
 import { bindSnapshotSelector, RemoteError } from '@deepseek-ai/dsh-client-test-runtime'
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type {
   CredentialInfo, RemoteResult, SettingsNamespaceView,
 } from '@deepseek-ai/dsh-api-remotes/client'
@@ -355,16 +356,19 @@ function cardSeatCalls(
     ])
 }
 
-async function mountFace(scripted: ReturnType<typeof scriptedFace>) {
+async function mountFace(scripted: ReturnType<typeof scriptedFace>, platformComputeOnly?: boolean) {
   const { face, update, mutate, set, unset } = scripted
   const ctx = ctxWith(face)
   const mirror = new SettingsDescribeMirror(ctx)
   const controller = new ModelsSettingsStore(ctx, settingsSchema, mirror)
   await controller.load()
   const renderSlot = stubRenderSlot()
+  const policy = createSnapshotStore<boolean>(platformComputeOnly ?? false)
   const injected: ModelsSectionProps = {
     controller,
     useSnapshot: bindSnapshotSelector(controller.store),
+    // exactOptionalPropertyTypes：只有明确传了平台策略时才带上该键。
+    ...(platformComputeOnly === undefined ? {} : { usePlatformPolicy: bindSnapshotSelector(policy) }),
     operations: operationsWith(face),
     schema: settingsSchema,
     t,
@@ -389,6 +393,47 @@ async function mountFirstRun(overrides: Parameters<typeof scriptedFace>[0] = {})
       Object.fromEntries(refs.map(ref => [ref, { configured: false, writable: true }])),
     )))
   return mountFace(scripted)
+}
+
+/**
+ * Mount the page with the built-in AIPDD route and one hand-declared
+ * OpenAI-compatible channel in the pi-ai namespace.
+ * @param platformComputeOnly - inject the platform-policy hook reading this
+ * value; omitted, the section renders with no policy at all.
+ */
+async function mountAipddSection(platformComputeOnly?: boolean) {
+  const scripted = scriptedFace()
+  const views = wireNamespaces()
+  const piAi = views.find(view => view.ns === 'llm-pi-ai')!
+  const profile: JsonValue = {
+    displayName: 'AIPDD',
+    apiKeyEnv: 'AIPDD_API_KEY',
+    api: 'openai-completions',
+    baseURL: 'https://app.aipdd.work/v1',
+    models: [{ id: 'aipdd-chat', name: 'aipdd-chat' }],
+  }
+  const relay: JsonValue = {
+    displayName: 'Relay',
+    apiKeyEnv: 'RELAY_API_KEY',
+    api: 'openai-completions',
+    baseURL: 'https://relay.example/v1',
+    models: [{ id: 'relay-chat', name: 'relay-chat' }],
+  }
+  const piAiValue = piAi.value as { providers: Record<string, JsonValue> }
+  const providers: Record<string, JsonValue> = { ...piAiValue.providers, aipdd: profile, relay }
+  const withAipdd = views.map((view): SettingsNamespaceView => view !== piAi ? view : {
+    ...view,
+    value: { ...piAiValue, providers },
+    user: { providers },
+  })
+  scripted.face.settings.describe.mockResolvedValue(remoteOk({ writable: true, hasDocument: false, namespaces: withAipdd }))
+  const directory = await scripted.face.llm.listConfigurableProviders()
+  scripted.face.llm.listConfigurableProviders.mockResolvedValue(remoteOk([
+    ...directory.value,
+    { provider: 'aipdd', displayName: 'AIPDD', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'aipdd'], declared: true },
+    { provider: 'relay', displayName: 'Relay', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'relay'], declared: true },
+  ]))
+  return mountFace(scripted, platformComputeOnly)
 }
 
 /**
@@ -2074,35 +2119,49 @@ describe('ModelsSection', () => {
   })
 
   it('renders the built-in AIPDD route without the custom tag or a remove action', async () => {
-    const scripted = scriptedFace()
-    const views = wireNamespaces()
-    const piAi = views.find(view => view.ns === 'llm-pi-ai')!
-    const profile: JsonValue = {
-      displayName: 'AIPDD',
-      apiKeyEnv: 'AIPDD_API_KEY',
-      api: 'openai-completions',
-      baseURL: 'https://app.aipdd.work/v1',
-      models: [{ id: 'aipdd-chat', name: 'aipdd-chat' }],
-    }
-    const piAiValue = piAi.value as { providers: Record<string, JsonValue> }
-    const providers: Record<string, JsonValue> = { ...piAiValue.providers, aipdd: profile }
-    const withAipdd = views.map((view): SettingsNamespaceView => view !== piAi ? view : {
-      ...view,
-      value: { ...piAiValue, providers },
-      user: { providers },
-    })
-    scripted.face.settings.describe.mockResolvedValue(remoteOk({ writable: true, hasDocument: false, namespaces: withAipdd }))
-    const directory = await scripted.face.llm.listConfigurableProviders()
-    scripted.face.llm.listConfigurableProviders.mockResolvedValue(remoteOk([
-      ...directory.value,
-      { provider: 'aipdd', displayName: 'AIPDD', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'aipdd'], declared: true },
-    ]))
-    await mountFace(scripted)
+    await mountAipddSection()
     const row = screen.getByText('AIPDD').closest('li')!
     const target = { provider: 'aipdd', displayName: 'AIPDD' }
     expect(within(row).queryByText(en.customTag)).toBeNull()
     expect(within(row).queryByRole('button', { name: providerCopy(en.removeProvider, target) })).toBeNull()
     expect(within(row).getByRole('button', { name: providerCopy(en.editProvider, target) })).toBeTruthy()
+  })
+
+  it('hides the add entry and locks the built-in AIPDD row under a platform-compute-only policy', async () => {
+    await mountAipddSection(true)
+    expect(screen.queryByRole('button', { name: en.add })).toBeNull()
+    const row = screen.getByText('AIPDD').closest('li')!
+    const target = { provider: 'aipdd', displayName: 'AIPDD' }
+    expect(within(row).getByText(en.platformComputeOnly)).toBeTruthy()
+    expect(within(row).getByRole<HTMLButtonElement>('button', { name: providerCopy(en.editProvider, target) }).disabled).toBe(true)
+    // A catalog route that is not the platform's own keeps the ordinary rules.
+    const openaiRow = screen.getByRole('button', { name: openaiCopy(en.editProvider) }).closest('li')!
+    expect(within(openaiRow).queryByText(en.platformComputeOnly)).toBeNull()
+    expect(within(openaiRow).getByRole<HTMLButtonElement>('button', { name: openaiCopy(en.editProvider) }).disabled).toBe(false)
+  })
+
+  it('locks a custom OpenAI-compatible channel read-only under the policy, key field included', async () => {
+    await mountAipddSection(true)
+    const target = { provider: 'relay', displayName: 'Relay' }
+    const row = screen.getByText('Relay', { selector: '[class*="rowName"]' }).closest('li')!
+    expect(within(row).getByText(en.platformComputeOnly)).toBeTruthy()
+    const edit = within(row).getByRole<HTMLButtonElement>('button', { name: providerCopy(en.editProvider, target) })
+    const remove = within(row).getByRole<HTMLButtonElement>('button', { name: providerCopy(en.removeProvider, target) })
+    expect(edit.disabled).toBe(true)
+    expect(remove.disabled).toBe(true)
+    fireEvent.click(edit)
+    expect(within(row).queryByLabelText(en.keyInput)).toBeNull()
+    fireEvent.click(within(row).getByText(en.platformComputeOnly))
+    expect(screen.queryByLabelText(en.keyInput)).toBeNull()
+  })
+
+  it('keeps the add entry and an editable AIPDD row when the policy is off', async () => {
+    await mountAipddSection(false)
+    expect(screen.getByRole('button', { name: en.add })).toBeTruthy()
+    const row = screen.getByText('AIPDD').closest('li')!
+    const target = { provider: 'aipdd', displayName: 'AIPDD' }
+    expect(within(row).queryByText(en.platformComputeOnly)).toBeNull()
+    expect(within(row).getByRole<HTMLButtonElement>('button', { name: providerCopy(en.editProvider, target) }).disabled).toBe(false)
   })
 
   it('folds the model list and the advanced settings without discarding what they hold', async () => {

@@ -5,18 +5,24 @@
   // 内部主名 Creation；DramaLocales 仅为兼容旧面板脚本保留。
   var LOCALES = window.CreationLocales || window.DramaLocales || { zh: {}, en: {} }
   /* ── postMessage 协议 ───────────────────────────────────────
-   * 面板运行时的唯一消息名表：core.js 与 events.js 只读 DP.PROTOCOL，不再手写
-   * 字面量。src/client/protocol.ts 的 PANEL_MESSAGES 是宿主侧的孪生声明，
-   * tests/protocol-panel.client.spec.ts 断言两份一致；改名必须同一次改动两边同步。
+   * 面板运行时的唯一消息名表：core.js 与 events.js 只读 DP.PROTOCOL，不手写
+   * 字面量。DP.PROTOCOL 由 scripts/generate-panel-protocol.mjs 从
+   * src/client/protocol.ts 的 PANEL_MESSAGES 生成（下方生成块，请勿手改）；
+   * 改名只改源文件并重新生成，tests/protocol-panel.client.spec.ts 防止腐烂。
    */
+  // @generated protocol:start（scripts/generate-panel-protocol.mjs 生成，请勿手改）
   DP.PROTOCOL = {
     ready: 'awbotdsh-media:ready',
     openTools: 'awbotdsh-media:open-tools',
     openComfyUI: 'awbotdsh-media:open-comfyui',
+    openComputeSettings: 'awbotdsh-media:open-compute-settings',
     openImageEditor: 'awbotdsh-media:open-image-editor',
+    openStage: 'awbotdsh-media:open-stage',
     locale: 'awbotdsh-media:locale',
-    theme: 'awbotdsh:theme'
+    theme: 'awbotdsh:theme',
+    comfyOpenStatus: 'awbotdsh-media:comfyui-status'
   }
+  // @generated protocol:end
   var JOB_TEXT = {
     '一键生产': 'runtime.job.oneClick',
     'One-click production': 'runtime.job.oneClick',
@@ -561,7 +567,13 @@
   }
 
   DP.state = {
-    view: location.pathname.indexOf('/drama/settings') === 0 ? 'settings' : 'home',
+    view: (function () {
+      try {
+        var q = new URLSearchParams(location.search).get('view')
+        if (q === 'projects' || q === 'vectcut-ai' || q === 'pro3d' || q === 'settings') return q
+      } catch (error) { /* 无 URLSearchParams 时退回路径判断 */ }
+      return location.pathname.indexOf('/drama/settings') === 0 ? 'settings' : 'home'
+    })(),
     currentId: '',
     data: null,
     detail: null,
@@ -587,7 +599,6 @@
       tab: 'library',
       // mode：'' 模板库 / 'create' 创建模板 / 'featured' 用精选模板 / 'custom' 用自建模板。
       mode: '',
-      showSettings: false,
       templateId: '',
       customTemplateId: '',
       templateType: 'voiceover',
@@ -616,6 +627,12 @@
     createMode: 'simple',
     importOpen: false,
     positions: {},
+    // 连线：null = 从未编辑过，沿用内置主链 DP.EDGES；数组 = 用户编辑后的完整边表。
+    // edgesDirty 为真时，即使回到默认态也随保存显式发送 edges:null，撤销才能落盘。
+    edges: null,
+    edgesDirty: false,
+    selectedEdge: null,
+    edgeDraft: null,
     viewport: { x: 40, y: 80, z: 0.8 },
     selectedNode: '',
     // 画布多选与布局撤销：selection 是选中集合，selectedNode 仍是配置层的主选中；
@@ -632,28 +649,23 @@
     styleStatus: '',
     styleError: '',
     addPanel: false,
+    // 首页板块折叠状态（本机记忆）：key 是板块 id。
+    homeCollapsed: (function () {
+      try { return JSON.parse(window.localStorage.getItem('media.home.collapsed') || '{}') || {} } catch (error) { return {} }
+    })(),
+    // ComfyUI 卡片打开中：opening 读取设置 / starting 拉起本机服务，由宿主回传进度。
+    comfyOpening: false,
+    comfyOpeningPhase: '',
     locked: false,
     drag: null,
     pan: null,
     loadedFor: '',
     fittedFor: '',
     saveTimer: null,
-    // 3D / 白模面板：与画布项目解耦，选中项目后才读写白模记录。
+    // 3D 导演台入口：只记当前选中的项目，编辑在父窗口的全屏导演台里进行。
     pro3d: {
-      projectId: '',
-      items: null,
-      loading: false,
-      error: '',
-      loadedFor: '',
-      pending: null,
-      importPath: '',
-      importName: '',
-      importNote: '',
-      importing: false,
-      importError: '',
-      previewId: '',
-      removingId: ''
-    },
+      projectId: ''
+    }
   }
 
   /** 作业标签带 `[项目 id]` 前缀，展示时去掉。 */
@@ -675,6 +687,316 @@
     var pad = function (n) { return String(n).padStart(2, '0') }
     return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()) + ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes())
   }
+
+  /* ── 节点共享的展示辅助 ────────────────────────────────────
+   * 像素/画幅/时长、文件名脱敏、错误三段、参考素材 chip、复制按钮都在这里，
+   * 节点只拼 HTML 并注册动作，避免各写一份。样式类名集中在此，便于补 CSS。
+   */
+
+  /** 像素文本：`1920×1080`；任一值非正数返回空串。 */
+  DP.pixelText = function (width, height) {
+    var w = Math.round(Number(width) || 0)
+    var h = Math.round(Number(height) || 0)
+    return w > 0 && h > 0 ? w + '×' + h : ''
+  }
+
+  /** 画幅：按最大公约数约分（1920×1080 → 16:9）；无效尺寸返回空串。 */
+  DP.aspectOf = function (width, height) {
+    var w = Math.round(Number(width) || 0)
+    var h = Math.round(Number(height) || 0)
+    if (w <= 0 || h <= 0) return ''
+    var a = w
+    var b = h
+    while (b) {
+      var rest = a % b
+      a = b
+      b = rest
+    }
+    return Math.round(w / a) + ':' + Math.round(h / a)
+  }
+
+  /** 时长文本：不足一分钟保留一位小数（3.2s），更长给 分:秒。 */
+  DP.durationText = function (ms) {
+    var seconds = Number(ms) / 1000
+    if (!isFinite(seconds) || seconds <= 0) return ''
+    if (seconds < 60) return String(Math.round(seconds * 10) / 10) + 's'
+    var whole = Math.round(seconds)
+    var pad = function (n) { return String(n).padStart(2, '0') }
+    return Math.floor(whole / 60) + ':' + pad(whole % 60)
+  }
+
+  /** 媒体元信息：像素 + 画幅 + 时长，缺项跳过。 */
+  DP.mediaMetaText = function (width, height, durationMs) {
+    var parts = []
+    var pixels = DP.pixelText(width, height)
+    if (pixels) parts.push(pixels)
+    var aspect = DP.aspectOf(width, height)
+    if (aspect) parts.push(aspect)
+    var duration = DP.durationText(durationMs)
+    if (duration) parts.push(duration)
+    return parts.join(' · ')
+  }
+
+  /**
+   * 文件名：只保留最后一段，去掉盘符、反斜杠目录与查询串。
+   * 节点一律用它显示用户文件，绝不显示本机绝对路径。
+   */
+  DP.fileNameOf = function (value) {
+    var text = String(value === undefined || value === null ? '' : value).trim()
+    if (!text) return ''
+    text = text.replace(/[?#].*$/, '').replace(/\\/g, '/')
+    var parts = text.split('/').filter(Boolean)
+    var name = parts.length ? parts[parts.length - 1] : ''
+    return name.replace(/^[A-Za-z]:/, '')
+  }
+
+  /** 文件是否疑似本机绝对路径（盘符、UNC、/home、/Users、/tmp 等）。 */
+  DP.isAbsolutePath = function (value) {
+    var text = String(value === undefined || value === null ? '' : value).trim()
+    if (!text) return false
+    return /^[A-Za-z]:[\\/]/.test(text) || /^\\\\/.test(text) ||
+      /^\/(?:home|Users|tmp|var|mnt|opt|root|private)\//.test(text)
+  }
+
+  /**
+   * 错误三段：摘要、详情、请求 id。
+   * request id 从 `request_id=<id>`（也接受 `requestId: <id>`）里取出并单独展示，
+   * 详情保留完整原因便于复制排障。
+   * @param value - 任意错误值（Error / 字符串 / 对象）。
+   * @returns {{summary: string, details: string, requestId: string}}
+   */
+  DP.errorParts = function (value) {
+    var raw = value instanceof Error ? String(value.message || '') : (value === undefined || value === null ? '' : String(value))
+    var text = raw.trim()
+    var requestId = ''
+    var match = /request[_\s-]?id\s*[=:]\s*([^;,\s]+)/i.exec(text)
+    if (match) requestId = match[1]
+    var details = text.replace(/request[_\s-]?id\s*[=:]\s*[^;,\s]+;?/gi, '').replace(/\s{2,}/g, ' ').trim()
+    var firstLine = details.split(/\r?\n/)[0] || ''
+    var summary = firstLine.length > 120 ? firstLine.slice(0, 117) + '…' : firstLine
+    return { summary: summary, details: details, requestId: requestId }
+  }
+
+  /**
+   * 错误块：摘要（红色语义）+ 详情 + requestId + 一键复制。
+   * 复制按钮只带 `data-copy`，由 core 的委托监听完成，节点无需注册动作。
+   * @param value - 错误值。
+   * @param options - { title?: 标题文案, requestId?: 显式 request id }
+   * @returns HTML 字符串；没有错误文本时为空串。
+   */
+  DP.errorBlockHtml = function (value, options) {
+    var parts = DP.errorParts(value)
+    var extra = options && options.requestId ? String(options.requestId) : ''
+    if (extra && !parts.requestId) parts.requestId = extra
+    if (!parts.summary && !parts.requestId) return ''
+    var copyText = [parts.summary, parts.details, parts.requestId ? 'requestId: ' + parts.requestId : '']
+      .filter(Boolean).join('\n')
+    return '<div class="cv-error" data-error-block>' +
+      (options && options.title ? '<div class="cv-error-title">' + DP.esc(options.title) + '</div>' : '') +
+      '<div class="cv-error-summary">' + DP.esc(parts.summary || DP.t('node.errorUnknown')) + '</div>' +
+      (parts.details && parts.details !== parts.summary
+        ? '<div class="cv-error-detail" title="' + DP.esc(parts.details) + '">' + DP.esc(parts.details) + '</div>'
+        : '') +
+      (parts.requestId
+        ? '<div class="cv-error-request"><span class="cv-error-request-label">' + DP.esc(DP.t('node.errorRequestId')) + '</span>' +
+          '<code class="cv-error-request-id" data-request-id>' + DP.esc(parts.requestId) + '</code></div>'
+        : '') +
+      '<div class="cv-error-actions"><button type="button" class="btn small" data-copy="' +
+      DP.esc(copyText) + '">' + DP.esc(DP.t('node.errorCopy')) + '</button></div></div>'
+  }
+
+  /** 任务仍在运行的提示（带可选的取消按钮）。 */
+  DP.stillRunningHtml = function (options) {
+    var config = options || {}
+    return '<div class="cv-running" data-running><span class="cv-running-dot"></span>' +
+      DP.esc(DP.t('node.stillRunning')) +
+      (config.cancelAct ? '<button type="button" class="btn small" data-act="' + DP.esc(config.cancelAct) + '">' +
+        DP.esc(DP.t('node.cancelRun')) + '</button>' : '') + '</div>'
+  }
+
+  /** 参考素材列表归一：字符串或 `{url,relative,name}` 都转成对象，丢掉空项。 */
+  DP.referencesOf = function (fields) {
+    var list = Array.isArray(fields && fields.references) ? fields.references : []
+    return list.map(function (ref, index) {
+      if (typeof ref === 'string') return { url: ref, relative: '', name: DP.fileNameOf(ref), index: index }
+      if (!ref || typeof ref !== 'object') return null
+      var url = typeof ref.url === 'string' ? ref.url : ''
+      var relative = typeof ref.relative === 'string' ? ref.relative : ''
+      if (!url && !relative) return null
+      return {
+        url: url,
+        relative: relative,
+        name: typeof ref.name === 'string' && ref.name ? DP.fileNameOf(ref.name) : DP.fileNameOf(relative || url),
+        index: index
+      }
+    }).filter(Boolean)
+  }
+
+  /**
+   * 已选参考素材 chip：缩略图 + 名称 + 单个移除，右上角显示 `已选/上限`。
+   * 超过上限时追加红色内联提示。
+   * @param fields - 节点配置（读 `references`）。
+   * @param options - { limit, nodeId, action?: 移除动作名，缺省 unref, preview?: function(ref) }
+   * @returns HTML 字符串；没有参考素材时为空串。
+   */
+  DP.referenceChipsHtml = function (fields, options) {
+    var config = options || {}
+    var refs = DP.referencesOf(fields)
+    if (!refs.length) return ''
+    var limit = Math.max(0, Number(config.limit) || refs.length)
+    var nodeId = config.nodeId || ''
+    var action = config.action || 'unref'
+    var preview = typeof config.preview === 'function' ? config.preview : function (ref) { return ref.url || ref.relative }
+    var chips = refs.map(function (ref) {
+      var src = preview(ref) || ''
+      var title = ref.name || DP.fileNameOf(ref.relative || ref.url)
+      return '<span class="cv-ref-chip" title="' + DP.esc(title) + '">' +
+        (src ? '<img class="cv-ref-thumb" src="' + DP.esc(src) + '" alt="" data-metrics />' : '<span class="cv-ref-thumb is-empty"></span>') +
+        '<span class="cv-ref-name">' + DP.esc(title) + '</span>' +
+        (nodeId ? '<button type="button" class="cv-ref-remove" data-act="node:' + DP.esc(nodeId) + ':' + DP.esc(action) +
+          '" data-index="' + ref.index + '" title="' + DP.esc(DP.t('node.referenceRemove')) + '">×</button>' : '') +
+        '</span>'
+    }).join('')
+    var count = DP.t('node.referenceCount', { count: refs.length, limit: limit })
+    var over = limit > 0 && refs.length > limit
+      ? '<div class="cv-hint cv-hint-error">' + DP.esc(DP.t('node.referenceOverLimit', { count: refs.length, limit: limit })) + '</div>'
+      : ''
+    return '<div class="cv-ref-chips" data-ref-chips>' + chips +
+      '<span class="cv-ref-count">' + DP.esc(count) + '</span></div>' + over
+  }
+
+  /**
+   * 目录声明过的选项才返回：读统一目录里的数组字段（如 imageSizeOptions）。
+   * 未声明（缺字段、空数组或非数组）一律返回空数组，调用方据此不渲染控件。
+   */
+  DP.catalogOptions = function (key) {
+    var catalog = DP.state && DP.state.mediaModels
+    var rows = catalog && Array.isArray(catalog[key]) ? catalog[key] : []
+    return rows.map(function (row) {
+      if (typeof row === 'string') return { id: row, label: row }
+      if (!row || typeof row !== 'object' || !row.id) return null
+      return { id: String(row.id), label: String(row.label || row.id) }
+    }).filter(Boolean)
+  }
+
+  /** 分段控件：纯 DOM 按钮组，选中项 `is-on`；选项为空时返回空串。 */
+  DP.segmentedHtml = function (options) {
+    var config = options || {}
+    var rows = Array.isArray(config.options) ? config.options : []
+    if (!rows.length) return ''
+    var current = String(config.value === undefined || config.value === null ? '' : config.value)
+    var attr = config.attr || 'data-value'
+    var act = config.act || ''
+    var items = rows.map(function (row) {
+      var value = String(row.value !== undefined ? row.value : row.id)
+      var label = String(row.label !== undefined ? row.label : value)
+      var title = row.title ? ' title="' + DP.esc(DP.t(row.title)) + '"' : ''
+      return '<button type="button" class="cv-seg-item' + (value === current ? ' is-on' : '') + '"' +
+        (act ? ' data-act="' + DP.esc(act) + '"' : '') + ' ' + attr + '="' + DP.esc(value) + '"' +
+        (row.disabled ? ' disabled' : '') + title + '>' + DP.esc(label) + '</button>'
+    }).join('')
+    return '<div class="cv-seg' + (config.grid ? ' cv-seg-grid' : '') + '" role="group"' +
+      (config.label ? ' aria-label="' + DP.esc(DP.t(config.label)) + '"' : '') + '>' + items + '</div>'
+  }
+
+  /* ── 共享交互：复制按钮与图片真实尺寸 ───────────────────── */
+
+  /**
+   * 复制文本：优先 Clipboard API，旧浏览器退回隐藏 textarea + execCommand。
+   * @param text - 要复制的文本。
+   * @returns Promise，失败时 reject。
+   */
+  DP.copyText = function (text) {
+    var value = String(text === undefined || text === null ? '' : text)
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(value)
+    }
+    return new Promise(function (resolve, reject) {
+      if (typeof document === 'undefined') { reject(new Error('clipboard unavailable')); return }
+      var area = document.createElement('textarea')
+      area.value = value
+      area.setAttribute('readonly', '')
+      area.style.position = 'fixed'
+      area.style.opacity = '0'
+      document.body.appendChild(area)
+      area.select()
+      var ok = false
+      try { ok = document.execCommand('copy') } catch (error) { ok = false }
+      document.body.removeChild(area)
+      if (ok) resolve()
+      else reject(new Error('clipboard unavailable'))
+    })
+  }
+
+  // 一键复制按钮（错误块等）走委托：节点只写 data-copy，不各自绑事件。
+  document.addEventListener('click', function (event) {
+    var button = event.target && event.target.closest ? event.target.closest('[data-copy]') : null
+    if (!button) return
+    DP.copyText(button.getAttribute('data-copy') || '').then(function () {
+      DP.notify('ok', 'node.errorCopied')
+    }, function () {
+      DP.notify('error', 'node.errorCopyFailed')
+    })
+  })
+
+  // 图片加载后把真实像素与画幅写进同容器内的 `[data-metrics-text]`：
+  // 关闭图片只发宽松的 load 事件，必须用捕获阶段监听。
+  document.addEventListener('load', function (event) {
+    var img = event.target
+    if (!img || img.tagName !== 'IMG' || !img.hasAttribute('data-metrics')) return
+    var width = img.naturalWidth
+    var height = img.naturalHeight
+    if (!width || !height) return
+    var scope = img.closest('[data-metrics-scope]') || img.parentNode
+    var text = scope ? scope.querySelector('[data-metrics-text]') : null
+    if (!text) return
+    var meta = DP.mediaMetaText(width, height, 0)
+    text.textContent = meta
+    text.setAttribute('data-width', String(width))
+    text.setAttribute('data-height', String(height))
+    text.setAttribute('data-aspect', DP.aspectOf(width, height))
+  }, true)
+
+  /** 打开设置页并切到指定分区（节点「打开设置」按钮共用）。 */
+  DP.openSettings = function (section) {
+    DP.state.view = 'settings'
+    DP.state.settingsSection = section || 'directory'
+    DP.state.currentId = ''
+    DP.state.detail = null
+    DP.state.selectedNode = ''
+    DP.state.addPanel = false
+    DP.state.message = null
+    if (typeof DP.render === 'function') DP.render()
+  }
+
+  mergeNodeLocales({
+    zh: {
+      'node.errorUnknown': '未知错误',
+      'node.errorSummary': '错误',
+      'node.errorRequestId': '请求 ID',
+      'node.errorCopy': '复制错误信息',
+      'node.errorCopied': '已复制错误信息',
+      'node.errorCopyFailed': '复制失败，请手动选择文本',
+      'node.stillRunning': '任务仍在运行…',
+      'node.cancelRun': '取消任务',
+      'node.referenceCount': '{count}/{limit}',
+      'node.referenceRemove': '移除',
+      'node.referenceOverLimit': '已选 {count} 个，超过上限 {limit}：请先移除多余素材'
+    },
+    en: {
+      'node.errorUnknown': 'Unknown error',
+      'node.errorSummary': 'Error',
+      'node.errorRequestId': 'Request ID',
+      'node.errorCopy': 'Copy error report',
+      'node.errorCopied': 'Error report copied',
+      'node.errorCopyFailed': 'Copy failed; select the text manually',
+      'node.stillRunning': 'Still running…',
+      'node.cancelRun': 'Cancel task',
+      'node.referenceCount': '{count}/{limit}',
+      'node.referenceRemove': 'Remove',
+      'node.referenceOverLimit': '{count} selected, over the limit of {limit}: remove some first'
+    }
+  })
 
   /* ── 网络出口 ───────────────────────────────────────────────
    * panel 里只有这里出现 fetch：JSON 命令、原始字节上传、节点清单都走同一套
@@ -717,6 +1039,35 @@
       options.body = JSON.stringify(body)
     }
     return DP.requestJson(dramaUrl(path), options)
+  }
+
+  /**
+   * 规范前缀 `/api/creation/v1` 的只读 GET：解包 `{ data }`，失败时把契约错误
+   * `{ error: { code, message, requestId, retryable } }` 映射到 Error 的 status/code/retryable，
+   * 节点据此区分「接口未就绪」「无权限」「参数错误」并给出可操作提示。
+   */
+  DP.creationApi = function (path, query) {
+    var url = '/api/creation/v1' + path + (query ? '?' + query : '')
+    return fetch(url, { credentials: 'same-origin', headers: { accept: 'application/json' } }).then(function (response) {
+      return response.text().then(function (text) {
+        var payload = null
+        if (text) {
+          try { payload = JSON.parse(text) } catch (error) { payload = null }
+        }
+        if (!response.ok) {
+          var detail = payload && payload.error
+          var message = detail && typeof detail === 'object'
+            ? String(detail.message || detail.code || '')
+            : String(detail || '')
+          var failure = new Error(message || ('HTTP ' + response.status))
+          failure.status = response.status
+          failure.code = detail && typeof detail === 'object' ? String(detail.code || '') : ''
+          failure.retryable = Boolean(detail && typeof detail === 'object' && detail.retryable)
+          throw failure
+        }
+        return payload && payload.data !== undefined ? payload.data : payload
+      })
+    })
   }
 
   /** 原始字节上传：文件名走 x-file-name，其余参数进 query。 */
@@ -1088,10 +1439,26 @@
 
   /** 模型目录里某一能力的模型 id（image / video / audio），没有目录时为空数组。 */
   DP.mediaModelIds = function (kind) {
+    return DP.mediaModelOptions(kind).map(function (model) { return model.id })
+  }
+
+  /**
+   * 模型下拉选项：id 用于提交，label 带渠道名（宿主目录的 name 已含「渠道 / 模型」）。
+   * 同一模型多渠道时仍按 id 去重，保留目录顺序。
+   */
+  DP.mediaModelOptions = function (kind) {
     var catalog = DP.state.mediaModels || {}
     var groups = (catalog.media && catalog.media.groups) || {}
+    var seen = {}
     return (groups[kind] || []).map(function (model) {
-      return model && model.id ? String(model.id) : ''
+      if (!model || !model.id) return null
+      var id = String(model.id)
+      if (seen[id]) return null
+      seen[id] = true
+      var name = model.name ? String(model.name) : ''
+      var channel = model.channel ? String(model.channel) : ''
+      var label = name || (channel ? channel + ' / ' + id : id)
+      return { id: id, label: label, channel: channel }
     }).filter(Boolean)
   }
 
@@ -1116,48 +1483,6 @@ DP.loadPromptLibrary = function (projectId, force) {
     DP.state.promptLibraryLoading = false
     if (DP.state.currentId === id && DP.state.projectTab === 'prompts') DP.render()
   })
-}
-
-/** 白模接口错误文案：路由还没落地时给「接口未就绪」，其它错误保留后端原因。 */
-DP.whiteModelError = function (message) {
-  var text = String(message == null ? '' : message)
-  if (/HTTP 40[45]|not implemented|not found/i.test(text)) return DP.t('pro3d.errorEndpointMissing')
-  return DP.runtimeText(text)
-}
-
-/**
- * 白模视频列表：进入 3D / 白模面板或切换项目时读取。
- * 读取失败保留错误态供重试，不伪造空列表。
- */
-DP.loadWhiteModels = function (force) {
-  var panel = DP.state.pro3d
-  var id = panel.projectId
-  if (!id) {
-    panel.items = null
-    panel.error = ''
-    panel.loadedFor = ''
-    return Promise.resolve(null)
-  }
-  if (panel.loading && panel.pending) return panel.pending
-  if (!force && panel.loadedFor === id && panel.items !== null) return Promise.resolve(panel.items)
-  panel.loading = true
-  panel.error = ''
-  if (panel.loadedFor !== id) panel.items = null
-  DP.render()
-  var pending = DP.api('/white-model/list?id=' + encodeURIComponent(id)).then(function (data) {
-    panel.items = data && Array.isArray(data.whiteModels) ? data.whiteModels : []
-    panel.loadedFor = id
-  }).catch(function (error) {
-    panel.items = null
-    panel.error = error && error.message ? error.message : String(error)
-    panel.loadedFor = ''
-  }).then(function () {
-    panel.loading = false
-    panel.pending = null
-    if (DP.state.view === 'pro3d') DP.render()
-  })
-  panel.pending = pending
-  return pending
 }
 
 DP.refresh = function () {
@@ -1186,6 +1511,13 @@ DP.refresh = function () {
             // v2 及更早版本把整套默认节点写进了布局，那是系统初始化而不是用户添加，升级时清空。
             DP.savePositions(DP.CANVAS_LAYOUT_VERSION)
           }
+          // 连线：服务端返回 null（旧项目/从未编辑）时沿用内置主链默认边；数组即用户边表。
+          DP.state.edges = Array.isArray(detail.canvasEdges) ? detail.canvasEdges.map(function (edge) {
+            return [String(edge[0]), String(edge[1])]
+          }) : null
+          DP.state.edgesDirty = false
+          DP.state.selectedEdge = null
+          DP.state.edgeDraft = null
           DP.state.loadedFor = DP.state.currentId
           DP.state.fittedFor = ''
           DP.state.selectedNode = ''
@@ -1371,18 +1703,50 @@ DP.refresh = function () {
     return '/drama-media/' + encodeURIComponent(projectId) + '/' + parts.join('/')
   }
 
+  /** 规范前缀的产物/分组只读地址；与 src/client/api/paths.ts#API_PATHS.artifacts 一致。 */
+  DP.artifactsPath = function (projectId) {
+    return '/projects/' + encodeURIComponent(projectId) + '/artifacts'
+  }
+
   DP.savePositions = function (layoutVersion) {
     if (!DP.state.currentId) return
     if (DP.state.saveTimer) clearTimeout(DP.state.saveTimer)
     var version = Number(layoutVersion)
     DP.state.saveTimer = setTimeout(function () {
       DP.state.saveTimer = null
-      DP.api('/canvas', {
+      var body = {
         projectId: DP.state.currentId,
-        positions: DP.state.positions,
-        ...(Number.isFinite(version) && version >= 2 ? { layoutVersion: version } : {})
-      }).catch(function () {})
+        positions: DP.state.positions
+      }
+      // 未编辑过连线时不带 edges：服务端保留磁盘上的显式边（或旧项目的默认态）。
+      if (DP.state.edgesDirty) body.edges = Array.isArray(DP.state.edges) ? DP.state.edges : null
+      if (Number.isFinite(version) && version >= 2) body.layoutVersion = version
+      DP.api('/canvas', body).catch(function () {})
     }, 450)
+  }
+
+  /** 宿主回传 ComfyUI 打开阶段：更新首页卡片按钮状态，失败时在页面顶部给出提示。 */
+  DP.handleComfyOpenStatus = function (message) {
+    var status = message && message.status
+    if (status === 'opening' || status === 'starting') {
+      DP.state.comfyOpening = true
+      DP.state.comfyOpeningPhase = status
+      DP.state.message = null
+      DP.render()
+      return
+    }
+    if (status !== 'done' && status !== 'error') return
+    DP.state.comfyOpening = false
+    DP.state.comfyOpeningPhase = ''
+    if (status === 'error') {
+      var code = message.code || 'failed'
+      var key = 'home.comfyOpenError.' + code
+      var text = DP.t(key)
+      if (text === key) text = code === 'failed' && message.message ? message.message : DP.t('home.comfyOpenError.failed')
+      DP.setMessage('error', text)
+      return
+    }
+    DP.render()
   }
 
   DP.setLocale('zh')
@@ -1396,6 +1760,10 @@ DP.refresh = function () {
     if (event.data.type === DP.PROTOCOL.theme && (event.data.appearance === 'light' || event.data.appearance === 'dark')) {
       DP.state.hostTheme = event.data.appearance
       DP.applyTheme()
+      return
+    }
+    if (event.data.type === DP.PROTOCOL.comfyOpenStatus) {
+      DP.handleComfyOpenStatus(event.data)
       return
     }
   })

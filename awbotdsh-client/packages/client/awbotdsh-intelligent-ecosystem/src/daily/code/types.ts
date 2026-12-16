@@ -3,7 +3,7 @@
  * 只存本机路径与命令，不保存任何凭据或源码内容。
  */
 
-export type CodeProjectKind = 'web' | 'miniprogram' | 'android' | 'flutter' | 'node' | 'python' | 'unknown'
+export type CodeProjectKind = 'web' | 'miniprogram' | 'android' | 'flutter' | 'ios' | 'node' | 'python' | 'unknown'
 
 export type CodePackageManager = 'npm' | 'pnpm' | 'yarn' | 'bun' | ''
 

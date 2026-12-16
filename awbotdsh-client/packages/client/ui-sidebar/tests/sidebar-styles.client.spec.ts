@@ -115,7 +115,8 @@ describe('SidebarRoot.module.css', () => {
   })
 
   it('keeps the reviewed expanded spacing separate from rail and caption controls', () => {
-    expect(declarations('.logoRow')?.get('padding')).toBe('8px 0 8px 8px')
+    expect(declarations('.logoRow')?.get('height')).toBe('40px')
+    expect(declarations('.logoRow')?.get('padding')).toBe('0')
     expect(declarations('.logoRow')?.get('margin-bottom')).toBe('0')
     expect(declarations('.newSessionRow')?.get('margin')).toBe('0 calc(var(--dsh-sidebar-paint-inset) + 1px) 6px')
     expect(declarations('.newSession')?.get('margin')).toBe('0')
@@ -126,6 +127,16 @@ describe('SidebarRoot.module.css', () => {
     expect(declarations(':global([data-windows-titlebar]) .root:not(.collapsed) .newSessionRow')?.has('margin-left')).toBe(false)
     expect(declarations('.topStrip')?.get('height')).toBe('52px')
     expect(declarations('.root.collapsed')?.get('padding')).toBe('18px 10px 6px')
+  })
+
+  it('keeps the collapsed Windows toggle and New Session fixed in the caption row', () => {
+    // Collapsing must not move the caption controls or hand them to the
+    // content-area leading seat.
+    expect(declarations(':global([data-windows-titlebar]) .toggle')?.get('position')).toBe('fixed')
+    expect(declarations(':global([data-windows-titlebar]) .collapsed .newSession')?.get('position')).toBe('fixed')
+    expect(declarations(':global([data-windows-titlebar]) .collapsed .newSession')?.get('left')).toBe('48px')
+    expect(declarations(":global(html[data-windows-titlebar]:has([data-sidebar-collapsed='true']))")?.get('--dsh-windows-menu-start')).toBe('84px')
+    expect(css).not.toContain(':has([data-shell-leading]')
   })
 
   it('keeps the fullscreen top strip out of the traffic-light corner', () => {
@@ -208,14 +219,11 @@ describe('SidebarRoot.module.css', () => {
     expect(declarations('.collapsed :where(:scope, *) .newSession')?.get('width')).toBe('36px')
   })
 
-  it('keeps full-size brand artwork with a compact mark-to-name gap', () => {
-    expect(declarations('.brandIdentity')?.get('gap')).toBe('5px')
-    expect(declarations('.brandIdentity')?.get('height')).toBe('24px')
-    expect(declarations('.brandName')?.get('height')).toBe('24px')
-    expect(declarations('.brandName')?.get('line-height')).toBe('24px')
-    expect(declarations('.brandName')?.get('font-size')).toBe('18px')
-    expect(declarations('.fallbackBrandName')?.get('font-size')).toBe('17px')
-    expect(declarations('.fallbackBrandName')?.get('white-space')).toBe('nowrap')
+  it('keeps the Windows caption toggle row collapsed to zero height', () => {
+    const row = declarations(':global([data-windows-titlebar]) .root .logoRow')
+    expect(row?.get('height')).toBe('0')
+    expect(row?.get('margin')).toBe('0')
+    expect(row?.get('padding')).toBe('0')
   })
 
   it('lays panel trailing content out after the title like a Session row, reserving no room without content', () => {

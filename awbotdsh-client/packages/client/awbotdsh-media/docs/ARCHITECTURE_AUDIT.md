@@ -181,7 +181,7 @@
 1. `ArtifactStore`：追加写、只读文件、MIME/大小/解码校验、原子提交。——**已实施**：`src/library/artifact-store.ts`（`artifacts/{files,records,groups,bindings}`，独占创建不覆盖，先写 payload 再写记录）。
 2. Artifact/Version/Group/Binding + provenance + cost；Beat 绑定 ID，不再存路径。——**已实施**：`src/library/artifact-library.ts`、`provenance.ts`、`src/assets/artifact-bindings.ts`（Beat 侧仍保留旧路径字段做兼容）。
 3. 素材与产物分库；Library 台账加锁/版本；外链失败补偿。——**已实施**：台账只登记 `uploads` / `references`，产物走 ArtifactStore，预签名 URL 只存对象 key 读取时再签；台账有串行写队列 + revision 重试；外链失败删除本次文件/条目回滚。
-4. 前端结果库改为按 Artifact/Group 读取。——**未实施**：`panel/nodes/results.js` 仍读 `GET /api/drama/assets` 的 `media` 分组。
+4. 前端结果库改为按 Artifact/Group 读取。——**已实施**：`GET /projects/{id}/artifacts`（`src/api/v1-routes.ts`）返回 Group/槽位/绑定与游标分页行；`panel/nodes/results.js` 从 Group 主选 Artifact 展示（缩略图/类型/名称），旧 `/api/drama/assets` 只作兼容回退并在 UI 标明来源；浏览器 SDK 见 `src/client/api/artifacts.ts`。
 
 退出：同槽位重生成保留旧版本；主选切换不复制文件；外链失败可回滚。——前两项有 `tests/library-artifact-*.host.spec.ts`、`tests/assets-artifacts.host.spec.ts` 覆盖文件，**未实跑**；外链回滚仍未实现。
 

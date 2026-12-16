@@ -206,16 +206,42 @@ export class AccountStore {
     if (!/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(value)) throw new Error('请输入 XXXX-XXXX 格式的绑定码')
     const control = this.options.remote()
     if (typeof control?.claimBinding !== 'function') throw new Error('Remote 插件未就绪，请重启客户端后重试')
-    const result = await control.claimBinding({ serverUrl: url, code: value }).catch((reason: unknown) => {
-      if (String(reason).includes('PAIRING_ACCOUNT_CONFLICT')) {
-        throw new Error('本机已绑定该服务器上的其他账号，不能直接覆盖：请先解绑或退出登录，再重新生成配对码绑定')
+    const previous = {
+      baseUrl: this.state.baseUrl,
+      username: this.state.username,
+      token: this.state.token,
+    }
+    const claimOnce = () => control.claimBinding!({ serverUrl: url, code: value })
+    let result: Record<string, unknown>
+    try {
+      result = await claimOnce()
+    } catch (reason) {
+      if (!String(reason).includes('PAIRING_ACCOUNT_CONFLICT')) throw reason
+      // Re-submitting a binding replaces the previous one: drop the old local binding and retry once.
+      await this.retireRemoteBinding()
+      try {
+        result = await claimOnce()
+      } catch (last) {
+        if (String(last).includes('PAIRING_ACCOUNT_CONFLICT')) {
+          throw new Error('平台仍拒绝本次绑定：设备身份与其他账号冲突，请重新生成绑定码后再试')
+        }
+        throw last
       }
-      throw reason
-    })
+    }
     const bot = recordOf(result.bot)
     this.stateEpoch += 1
+    const nextName = stringOf(result.displayName) || stringOf(result.account)
+    if (previous.baseUrl && (previous.baseUrl !== url || previous.username !== nextName)) {
+      await this.goPlatformOffline(previous.baseUrl, previous.token)
+      if (previous.baseUrl !== url) {
+        const servers = { ...this.state.servers }
+        // oxlint-disable-next-line typescript/no-dynamic-delete -- keys are user-entered server URLs.
+        delete servers[previous.baseUrl]
+        this.state.servers = servers
+      }
+    }
     this.state.baseUrl = url
-    this.state.username = stringOf(result.displayName) || stringOf(result.account)
+    this.state.username = nextName
     this.state.avatar = ''
     this.state.siteName = stringOf(result.siteName)
     this.state.userToken = stringOf(result.platformToken)
@@ -227,6 +253,14 @@ export class AccountStore {
     await this.persist()
     void this.refreshProfile()
     return this.status()
+  }
+
+  /** Drop local Remote credentials so a re-submitted binding can replace the previous account. */
+  private async retireRemoteBinding(): Promise<void> {
+    const control = this.options.remote()
+    if (typeof control?.logout === 'function') await control.logout().catch(() => undefined)
+    this.state = emptyState()
+    await this.persist().catch(() => undefined)
   }
 
   /** Platform account/password login; a remote-host authorization failure is non-fatal. */
@@ -407,12 +441,13 @@ export class AccountStore {
     return this.status()
   }
 
-  private async goPlatformOffline(): Promise<void> {
-    if (!this.state.baseUrl || !this.state.token) return
-    await this.call('/api/public/awbotdsh/logout', {
+  private async goPlatformOffline(baseUrl: string = this.state.baseUrl, token: string = this.state.token): Promise<void> {
+    if (!baseUrl || !token) return
+    await fetch(`${baseUrl.replace(/\/+$/, '')}/api/public/awbotdsh/logout`, {
       method: 'POST',
-      headers: { 'x-bot-token': this.state.token },
+      headers: { accept: 'application/json', 'content-type': 'application/json', 'x-bot-token': token },
       body: '{}',
+      signal: AbortSignal.timeout(10000),
     }).catch(() => undefined)
   }
 

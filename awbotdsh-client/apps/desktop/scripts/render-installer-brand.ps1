@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Render the installer brand artwork (AW mark above, product caption below).
 .DESCRIPTION
@@ -103,10 +103,10 @@ function Write-BrandArt {
 
             $captionTop = $markTop + $markSize + $gapBelowMark
             $captionBox = [Drawing.RectangleF]::new(0, [single] $captionTop, [single] $canvasWidth, [single] $captionBottomBand)
-            $captionFont = [Drawing.Font]::new('Segoe UI', 15, [Drawing.FontStyle]::Regular, [Drawing.GraphicsUnit]::Pixel)
+            $captionFont = [Drawing.Font]::new('Microsoft YaHei UI', 14, [Drawing.FontStyle]::Regular, [Drawing.GraphicsUnit]::Pixel)
             try {
                 $ink = [Drawing.SolidBrush]::new($caption)
-                try { $graphics.DrawString('AWBot DeepSeek Harness', $captionFont, $ink, $captionBox, $format) } finally { $ink.Dispose() }
+                try { $graphics.DrawString('AWBotDSH 基于 DeepSeek Harness 深度开发', $captionFont, $ink, $captionBox, $format) } finally { $ink.Dispose() }
             } finally { $captionFont.Dispose() }
         } finally { $format.Dispose() }
 

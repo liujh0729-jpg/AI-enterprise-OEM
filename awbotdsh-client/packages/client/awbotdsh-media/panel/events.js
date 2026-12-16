@@ -164,7 +164,7 @@
     if (!def) return false
     state.projectTab = 'canvas'
     if (!state.positions[nodeId]) {
-      var beforeFocus = DP.canvasPositionsSnapshot ? DP.canvasPositionsSnapshot() : null
+      var beforeFocus = DP.canvasSnapshot ? DP.canvasSnapshot() : null
       state.positions[nodeId] = DP.placeNode(def)
       if (DP.recordCanvasHistory) DP.recordCanvasHistory(beforeFocus)
       DP.savePositions()
@@ -272,7 +272,7 @@
     }
   }
 
-  /** 保存开始创作页当前输入，切换页签或套模板时不丢内容。 */
+  /** 保存当前制作表单输入，切换页签或套模板时不丢内容。 */
   function captureAutomationForm() {
     var auto = DP.state.automation
     var brief = document.getElementById('vcai-brief')
@@ -307,8 +307,7 @@
       if (!auto.brief) auto.brief = template.exampleBrief || ''
     }
     auto.mode = 'featured'
-    auto.tab = 'create'
-    auto.showSettings = false
+    auto.tab = 'library'
     DP.render()
   }
 
@@ -331,8 +330,7 @@
     if (template.brief) auto.brief = template.brief
     if (template.mediaHint) auto.media = template.mediaHint
     auto.mode = 'custom'
-    auto.tab = 'create'
-    auto.showSettings = false
+    auto.tab = 'library'
     DP.render()
   }
 
@@ -458,75 +456,6 @@
     })
   }
 
-  /** 白模导入：只提交本机绝对路径，成功后强制刷新列表（服务端返回带列表时直接采用）。 */
-  function pro3dImport() {
-    var panel = state.pro3d
-    if (panel.importing) return
-    if (!panel.projectId) { DP.notify('error', 'pro3d.selectProject'); return }
-    var path = String(panel.importPath || '').trim()
-    if (!path) { DP.notify('error', 'pro3d.needPath'); return }
-    var name = String(panel.importName || '').trim()
-    var note = String(panel.importNote || '').trim()
-    panel.importing = true
-    panel.importError = ''
-    DP.render()
-    DP.api('/white-model/import', {
-      projectId: panel.projectId,
-      path: path,
-      ...(name ? { name: name } : {}),
-      ...(note ? { note: note } : {})
-    }).then(function (data) {
-      var duplicated = Boolean(data && data.duplicated)
-      panel.importing = false
-      panel.importPath = ''
-      panel.importName = ''
-      panel.importNote = ''
-      if (data && Array.isArray(data.whiteModels)) {
-        panel.items = data.whiteModels
-        panel.loadedFor = panel.projectId
-        panel.error = ''
-        DP.setMessage('ok', DP.t(duplicated ? 'pro3d.importDuplicated' : 'pro3d.importDone'))
-        return
-      }
-      return DP.loadWhiteModels(true).then(function () {
-        DP.setMessage('ok', DP.t(duplicated ? 'pro3d.importDuplicated' : 'pro3d.importDone'))
-      })
-    }).catch(function (error) {
-      panel.importing = false
-      panel.importError = error && error.message ? error.message : String(error)
-      DP.render()
-    })
-  }
-
-  /** 删除白模记录：二次确认后只删当前项目内的这条记录。 */
-  function pro3dRemove(button) {
-    var panel = state.pro3d
-    var assetId = button.getAttribute('data-id') || ''
-    if (!assetId || !panel.projectId || panel.removingId) return
-    var name = button.getAttribute('data-name') || assetId
-    if (!window.confirm(DP.t('pro3d.confirmDelete', { name: name }))) return
-    panel.removingId = assetId
-    panel.error = ''
-    DP.render()
-    DP.api('/white-model/remove', { projectId: panel.projectId, id: assetId }).then(function (data) {
-      panel.removingId = ''
-      if (data && Array.isArray(data.whiteModels)) {
-        panel.items = data.whiteModels
-        panel.loadedFor = panel.projectId
-        DP.setMessage('ok', DP.t('pro3d.removeDone'))
-        return
-      }
-      return DP.loadWhiteModels(true).then(function () {
-        DP.setMessage('ok', DP.t('pro3d.removeDone'))
-      })
-    }).catch(function (error) {
-      panel.removingId = ''
-      // 记录仍在，错误显示在列表上方，不清空已加载的列表。
-      panel.error = error && error.message ? error.message : String(error)
-      DP.render()
-    })
-  }
-
   DP.app.addEventListener('click', function (event) {
     var button = event.target.closest('[data-act]')
     if (!button) return
@@ -535,6 +464,18 @@
     var episode = Number(button.getAttribute('data-episode') || 0)
     var kind = button.getAttribute('data-kind') || ''
     var job = button.getAttribute('data-job') || ''
+
+    // 页内 AI Agent 按钮：通知宿主把当前功能页移入右栏三栏。
+    if (action === 'ai-agent') {
+      var aiKind = button.getAttribute('data-kind') || ''
+      var aiTitle = button.getAttribute('data-title') || ''
+      if (aiKind) {
+        try {
+          window.parent.postMessage({ type: 'awbotdsh-ai-surface:open', kind: aiKind, title: aiTitle }, window.location.origin)
+        } catch (error) { /* 独立打开面板时没有宿主 */ }
+      }
+      return
+    }
 
     // 通用节点动作最先分派，避免落到具体节点的 if 链里被误吞。
     if (dispatchNodeAction(action, button)) return
@@ -574,11 +515,34 @@
       return
     }
     if (action === 'open-comfyui') {
+      if (state.comfyOpening) return
+      state.comfyOpening = true
+      state.comfyOpeningPhase = 'opening'
+      state.message = null
+      DP.render()
       window.parent.postMessage({ type: DP.PROTOCOL.openComfyUI }, window.location.origin)
+      return
+    }
+    if (action === 'open-compute-settings') {
+      window.parent.postMessage({ type: DP.PROTOCOL.openComputeSettings }, window.location.origin)
+      return
+    }
+    if (action === 'open-stage') {
+      // 合并页的导演台入口：用 3D 页里选中的项目；项目视图的旧入口仍回退 currentId。
+      var stageProject = state.pro3d.projectId || state.currentId || ''
+      window.parent.postMessage({ type: DP.PROTOCOL.openStage, projectId: stageProject }, window.location.origin)
       return
     }
     if (action === 'open-image-editor') {
       openImageEditorWith(button.getAttribute('data-project') || '', button.getAttribute('data-relative') || '')
+      return
+    }
+    if (action === 'home-section-toggle') {
+      var groupId = button.getAttribute('data-group') || ''
+      if (!groupId) return
+      state.homeCollapsed[groupId] = !state.homeCollapsed[groupId]
+      try { window.localStorage.setItem('media.home.collapsed', JSON.stringify(state.homeCollapsed)) } catch (error) { /* 隐私模式下只影响记忆 */ }
+      DP.render()
       return
     }
     if (action === 'open-vectcut-ai') {
@@ -587,8 +551,7 @@
       state.detail = null
       state.message = null
       state.automation.mode = ''
-      state.automation.showSettings = false
-      state.automation.tab = 'create'
+      state.automation.tab = 'library'
       DP.render()
       DP.loadVectcutLibrary()
       return
@@ -602,21 +565,21 @@
       var pro3dProjects = (state.data && state.data.projects) || []
       var projectAlive = pro3dProjects.some(function (project) { return project.id === state.pro3d.projectId })
       if (!projectAlive) state.pro3d.projectId = pro3dProjects.length > 0 ? pro3dProjects[0].id : ''
-      state.pro3d.previewId = ''
-      state.pro3d.importError = ''
-      DP.render()
-      DP.loadWhiteModels(false)
-      return
-    }
-    if (action === 'pro3d-refresh') { DP.loadWhiteModels(true); return }
-    if (action === 'pro3d-preview') {
-      var pro3dPreview = button.getAttribute('data-id') || ''
-      state.pro3d.previewId = state.pro3d.previewId === pro3dPreview ? '' : pro3dPreview
       DP.render()
       return
     }
-    if (action === 'pro3d-import') { pro3dImport(); return }
-    if (action === 'pro3d-remove') { pro3dRemove(button); return }
+    if (action === 'pro3d-open-canvas') {
+      // 次要入口：退出 3D 页回到该项目的画布视图。
+      if (!state.pro3d.projectId) return
+      state.currentId = state.pro3d.projectId
+      state.loadedFor = ''
+      state.projectTab = 'canvas'
+      state.openEpisode = 0
+      state.message = null
+      state.view = 'home'
+      DP.refresh()
+      return
+    }
     if (action === 'vectcut-plan') {
       var autoPlan = state.automation
       var planBody = automationPayload()
@@ -659,6 +622,60 @@
       }).catch(function (error) {
         autoRun.busy = false
         autoRun.error = error.message
+        DP.render()
+      })
+      return
+    }
+    if (action === 'vectcut-run-batch') {
+      var autoBatch = state.automation
+      var batchBody = automationPayload()
+      // 批量：主题多行输入时逐行各出一条；只有一行时报错提示。
+      var briefLines = String(autoBatch.brief || '').split(/\r?\n/).map(function (line) { return line.trim() }).filter(Boolean)
+      if (briefLines.length < 2) {
+        autoBatch.error = DP.t('auto.batchNeedLines')
+        DP.render()
+        return
+      }
+      autoBatch.busy = true
+      autoBatch.error = ''
+      DP.render()
+      DP.api('/vectcut/automation/batch', Object.assign({}, batchBody, { briefs: briefLines, plan: undefined })).then(function (data) {
+        autoBatch.busy = false
+        autoBatch.batchIds = (data && data.automationIds) || []
+        DP.notify('ok', 'auto.batchStarted')
+        DP.render()
+      }).catch(function (error) {
+        autoBatch.busy = false
+        autoBatch.error = error.message
+        DP.render()
+      })
+      return
+    }
+    if (action === 'vectcut-replan-segment') {
+      var autoSeg = state.automation
+      var segIndex = Number(button.getAttribute('data-index')) || 0
+      var reply = window.prompt(DP.t('auto.segmentPrompt'), '')
+      if (reply === null || !reply.trim() || !autoSeg.plan) return
+      autoSeg.busy = true
+      autoSeg.error = ''
+      DP.render()
+      var segInput = automationPayload()
+      DP.api('/vectcut/automation/replan', {
+        plan: autoSeg.plan,
+        segmentIndex: segIndex,
+        instruction: reply.trim().slice(0, 500),
+        brief: String(autoSeg.brief || autoSeg.plan.title || ''),
+        templateId: autoSeg.templateId || '',
+        aspect: segInput.aspect,
+        style: segInput.style,
+        targetDurationSec: Number(autoSeg.plan.totalDurationMs || 0) / 1000 || segInput.targetDurationSec
+      }).then(function (data) {
+        autoSeg.busy = false
+        if (data && data.plan) autoSeg.plan = data.plan
+        DP.render()
+      }).catch(function (error) {
+        autoSeg.busy = false
+        autoSeg.error = error.message
         DP.render()
       })
       return
@@ -729,21 +746,9 @@
     if (action === 'vc-tab') {
       captureAutomationForm()
       state.automation.tab = button.getAttribute('data-tab') || 'create'
-      state.automation.showSettings = false
       DP.render()
       if (state.automation.tab === 'drafts' || state.automation.tab === 'presets') DP.loadVectcutLibrary()
       if (state.automation.tab === 'presets') DP.loadVectcutAutomations()
-      return
-    }
-    if (action === 'vc-settings-open') {
-      captureAutomationForm()
-      state.automation.showSettings = true
-      DP.render()
-      return
-    }
-    if (action === 'vc-settings-close') {
-      state.automation.showSettings = false
-      DP.render()
       return
     }
     if (action === 'vc-library-filter') {
@@ -759,8 +764,7 @@
     if (action === 'vc-template-create') {
       captureAutomationForm()
       state.automation.mode = 'create'
-      state.automation.tab = 'create'
-      state.automation.showSettings = false
+      state.automation.tab = 'library'
       // 创建模板不复用上一轮选中的模板，避免 plan 仍带着旧的 templateId。
       state.automation.templateId = ''
       state.automation.customTemplateId = ''
@@ -873,6 +877,11 @@
     if (action === 'vc-preset-apply') {
       state.automation.presetApplyId = button.getAttribute('data-id') || ''
       DP.render()
+      // 套用表单放在预设库顶部；点击卡片后滚回表单，避免用户以为没有响应。
+      var applyPanel = document.querySelector('.vcai-apply')
+      if (applyPanel && typeof applyPanel.scrollIntoView === 'function') {
+        try { applyPanel.scrollIntoView({ behavior: 'smooth', block: 'start' }) } catch (error) { applyPanel.scrollIntoView() }
+      }
       return
     }
     if (action === 'vc-preset-cancel') {
@@ -1077,6 +1086,29 @@
     if (action === 'asset-library') { if (DP.openAssetLibrary) DP.openAssetLibrary(state.selectedNode); return }
     if (action === 'canvas-undo') { if (DP.canvasUndo) DP.canvasUndo(); return }
     if (action === 'canvas-redo') { if (DP.canvasRedo) DP.canvasRedo(); return }
+    if (action === 'menu-add') { state.contextMenu = null; state.addPanel = true; DP.render(); return }
+    if (action === 'menu-upload') { state.contextMenu = null; state.importOpen = true; DP.render(); return }
+    if (action === 'menu-copy') { state.contextMenu = null; DP.copyCanvasSelection(); DP.render(); return }
+    if (action === 'menu-paste') {
+      var pastePoint = state.contextMenu
+      state.contextMenu = null
+      // 菜单粘贴对齐到右键点；没有坐标上下文时退回落点偏移的普通粘贴。
+      DP.pasteCanvasClipboard(pastePoint && DP.clientToWorld ? DP.clientToWorld(pastePoint.clientX, pastePoint.clientY) : undefined)
+      return
+    }
+    if (action === 'menu-delete') {
+      state.contextMenu = null
+      if (!DP.deleteCanvasSelection()) DP.render()
+      return
+    }
+    if (action === 'menu-center') {
+      var centerId = (state.contextMenu && state.contextMenu.node) || state.selectedNode
+      state.contextMenu = null
+      if (centerId && DP.centerNode) DP.centerNode(centerId)
+      else DP.render()
+      return
+    }
+    if (action === 'menu-select-all') { state.contextMenu = null; DP.selectAllCanvasNodes(); return }
     if (action === 'toggle-box-select') {
       state.boxSelect = !state.boxSelect
       DP.render()
@@ -1099,7 +1131,7 @@
       state.addPanel = false
       // 加入画布 = 在布局里落下位置；已存在的节点只定位，不重置坐标。
       if (def && !state.positions[nodeId]) {
-        var beforeAdd = DP.canvasPositionsSnapshot ? DP.canvasPositionsSnapshot() : null
+        var beforeAdd = DP.canvasSnapshot ? DP.canvasSnapshot() : null
         state.positions[nodeId] = DP.placeNode(def)
         if (DP.recordCanvasHistory) DP.recordCanvasHistory(beforeAdd)
         DP.savePositions()
@@ -1114,7 +1146,20 @@
     }
     if (action === 'zoom-in') { DP.zoomBy(1.15); return }
     if (action === 'zoom-out') { DP.zoomBy(0.87); return }
-    if (action === 'fit') { DP.fitView(); return }
+    if (action === 'fit') { DP.state.zoomMenu = false; DP.fitView(); return }
+    if (action === 'zoom-menu') {
+      // 缩放条上的百分比按钮：展开/收起预设档位，不改变比例。
+      state.zoomMenu = !state.zoomMenu
+      DP.render()
+      return
+    }
+    if (action === 'zoom-preset') {
+      var presetPercent = Number(button.getAttribute('data-percent') || 0)
+      state.zoomMenu = false
+      if (presetPercent > 0) DP.setZoom(presetPercent / 100)
+      else DP.render()
+      return
+    }
     if (action === 'organize') { DP.organize(); return }
     if (action === 'toggle-lock') { state.locked = !state.locked; DP.render(); return }
     if (action === 'cancel-job') { DP.act('cancel', { jobId: job }); return }
@@ -1175,46 +1220,39 @@
       })
       return
     }
-    if (action === 'save-tos') {
-      DP.act('tos', {
-        tosEnabled: readValue('set-tos-enabled') === '1',
-        tosRegion: readValue('set-tos-region'),
-        tosBucket: readValue('set-tos-bucket'),
-        tosEndpoint: readValue('set-tos-endpoint'),
-        tosPrefix: readValue('set-tos-prefix'),
-        tosPublicBaseUrl: readValue('set-tos-public'),
-        tosUseForVideoFrame: readValue('set-tos-frame') === '1',
-        accessKeyId: readValue('set-tos-ak'),
-        secretAccessKey: readValue('set-tos-sk'),
-        sessionToken: readValue('set-tos-token')
-      }, 'message.tosSaved')
-      return
-    }
     if (action === 'save-asset-channel') {
+      // 两个开关映射到既有的本地通道：IPv6 直连地址只在勾选时提交；
+      // 数字资产管理是否优先由宿主按绑定状态判定，这里不再提交对象存储字段。
+      var assetOptions = state.assetOptions || {}
+      var assetIpv6 = assetOptions.ipv6 !== false
+      var assetPlatform = assetOptions.platform !== false
+      if (!assetIpv6 && !assetPlatform) {
+        DP.setMessage('error', DP.t('assetChannel.atLeastOne'))
+        return
+      }
       DP.act('asset-channel', {
-        assetChannel: readValue('set-asset-channel') || 'local',
-        assetPublicBaseUrl: readValue('set-asset-public'),
-        aliyunOssRegion: readValue('set-aliyun-region'),
-        aliyunOssBucket: readValue('set-aliyun-bucket'),
-        aliyunOssEndpoint: readValue('set-aliyun-endpoint'),
-        aliyunOssPrefix: readValue('set-aliyun-prefix'),
-        aliyunAccessKeyId: readValue('set-aliyun-ak'),
-        aliyunAccessKeySecret: readValue('set-aliyun-sk'),
-        aliyunSecurityToken: readValue('set-aliyun-token'),
-        tencentCosRegion: readValue('set-tencent-region'),
-        tencentCosBucket: readValue('set-tencent-bucket'),
-        tencentCosPrefix: readValue('set-tencent-prefix'),
-        tencentSecretId: readValue('set-tencent-id'),
-        tencentSecretKey: readValue('set-tencent-key'),
-        tencentSessionToken: readValue('set-tencent-token')
+        assetChannel: 'local',
+        assetPublicBaseUrl: assetIpv6 ? readValue('set-asset-public') : ''
       }, 'message.assetChannelSaved')
       return
     }
-    if (action === 'test-asset-channel') { DP.act('asset-channel-test', {}, 'message.assetChannelTested'); return }
-    if (action === 'test-tos') { DP.act('tos-test', {}, 'message.tosTested'); return }
-    if (action === 'clear-tos') {
-      if (!window.confirm(DP.t('confirm.clearTos'))) return
-      DP.act('tos', { clearSecrets: true }, 'message.tosCleared')
+    if (action === 'test-asset-channel') {
+      // 测试结果直接回写到资产区的状态行：成功给出通道与地址，失败给出详情。
+      state.assetTestResult = { ok: null }
+      DP.render()
+      DP.api('/asset-channel-test', {}).then(function (data) {
+        var result = data || {}
+        state.assetTestResult = {
+          ok: result.ok !== false,
+          text: result.ok === false
+            ? DP.runtimeText(result.detail || '')
+            : DP.t('assetChannel.testOk', { channel: DP.esc(String(result.channel || '')), url: DP.esc(String(result.url || '')) })
+        }
+        DP.render()
+      }).catch(function (error) {
+        state.assetTestResult = { ok: false, text: error && error.message ? String(error.message) : String(error) }
+        DP.render()
+      })
       return
     }
     if (action === 'settings-section') {
@@ -1235,6 +1273,7 @@
       var modelPatch = null
       if (category === 'text') modelPatch = { textSelection: { provider: provider, model: model } }
       else if (category === 'vision') modelPatch = { visionSelection: { provider: provider, model: model } }
+      else if (category === 'repair') modelPatch = { repairSelection: { provider: provider, model: model } }
       else if (category === 'image') modelPatch = { imageModel: model }
       else if (category === 'video') modelPatch = { videoModel: model }
       else if (category === 'audio') modelPatch = { ttsModel: model }
@@ -1254,6 +1293,7 @@
       var inheritPatch = null
       if (inheritCategory === 'text') inheritPatch = { textSelection: null }
       else if (inheritCategory === 'vision') inheritPatch = { visionSelection: null }
+      else if (inheritCategory === 'repair') inheritPatch = { repairSelection: null }
       else if (inheritCategory === 'image') inheritPatch = { imageModel: '' }
       else if (inheritCategory === 'video') inheritPatch = { videoModel: '' }
       else if (inheritCategory === 'audio') inheritPatch = { ttsModel: '' }
@@ -1294,34 +1334,32 @@
     if (field) applyStyleDraftField(field)
   })
 
-  // 3D / 白模表单：输入先落 state，重绘后字段不丢；切换项目时立即重读列表。
-  DP.app.addEventListener('input', function (event) {
-    var field = event.target && event.target.closest ? event.target.closest('[data-pro3d-field]') : null
-    if (!field) return
-    var key = field.getAttribute('data-pro3d-field')
-    if (key) state.pro3d[key] = field.value
-  })
-
+  // 3D 导演台项目选择：切换项目后重绘，入口面板立即指向新项目。
   DP.app.addEventListener('change', function (event) {
     var select = event.target && event.target.closest ? event.target.closest('[data-pro3d-project]') : null
     if (!select) return
     state.pro3d.projectId = String(select.value || '')
-    state.pro3d.items = null
-    state.pro3d.loadedFor = ''
-    state.pro3d.error = ''
-    state.pro3d.previewId = ''
-    state.pro3d.importError = ''
     DP.render()
-    DP.loadWhiteModels(false)
   })
 
-  // 设置 → 资产（OSS）：切到 TOS 通道时展开 TOS 字段，其它通道收起；
-  // 只切显隐不重绘，避免冲掉同面板里还没保存的其它输入。
+  // 设置 → 资产：IPv6 地址边输入边存草稿，保存触发重绘后输入不丢。
+  DP.app.addEventListener('input', function (event) {
+    if (event.target && event.target.id === 'set-asset-public') state.assetPublicDraft = String(event.target.value || '')
+  })
+
+  // 设置 → 资产：两个开关只切显隐与保存按钮可用性，不重绘，
+  // 避免冲掉同面板里还没保存的 IPv6 地址输入。
   DP.app.addEventListener('change', function (event) {
-    var select = event.target && event.target.id === 'set-asset-channel' ? event.target : null
-    if (!select) return
-    var tos = document.querySelector('[data-asset-tos]')
-    if (tos) tos.hidden = select.value !== 'tos'
+    var box = event.target && event.target.getAttribute ? event.target.getAttribute('data-asset-option') : null
+    if (!box) return
+    var options = state.assetOptions || (state.assetOptions = { ipv6: true, platform: true })
+    options[box] = Boolean(event.target.checked)
+    var ipv6Field = document.querySelector('[data-asset-ipv6-field]')
+    if (ipv6Field) ipv6Field.hidden = options.ipv6 === false
+    var none = document.querySelector('[data-asset-none]')
+    if (none) none.hidden = !(options.ipv6 === false && options.platform === false)
+    var save = document.querySelector('[data-act="save-asset-channel"]')
+    if (save) save.disabled = options.ipv6 === false && options.platform === false
   })
 
   // 画布节点内的轻量控件（视频模型 / 超清）：与配置层写同一份 configs。

@@ -19,8 +19,9 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import { strOf } from './support/json.js'
 import { EnvPanel } from './environment/env-panel.js'
 import { PhoneBindingCard } from './account/phone-binding.js'
-import { TaskBoardCard, TaskBoardPanel } from './tasks/task-board.js'
+import { TaskBoardPanel } from './tasks/task-board.js'
 import { ApiLinkCard } from './settings/card.js'
+import { FeedbackSettingsAction } from './settings/feedback.js'
 import { AppSettings, createAppCardsSource } from './settings/app-settings.js'
 import { BrandMark, BrandName, createLinkBrandSource } from './account/brand.js'
 import { createMessageCenterSource } from './inbox/message-center-source.js'
@@ -28,8 +29,28 @@ import { LinkAccountRow } from './account/account-row.js'
 import { en, NS, zh, type LinkKey } from './locales.js'
 import { Welcome } from './account/welcome.js'
 import { openSendToPhoneDialog } from './account/send-to-phone-dialog.js'
+import * as aiSurface from './ai-surface/index.ts'
+import * as browser from './browser/index.ts'
 
 export const inject = ['slots', 'locale', 'uiWorkspace']
+
+// 「AI 处理」面（原独立插件）并入本包：对外类型与常量继续由 /client 入口提供。
+export { AI_SURFACE_ID } from './ai-surface/index.ts'
+export type {
+  AiSurfaceAction,
+  AiSurfaceActionOutcome,
+  AiSurfaceButtonInjected,
+  AiSurfaceCommandResult,
+  AiSurfaceElement,
+  AiSurfaceExecutorRequest,
+  AiSurfaceFacade,
+  AiSurfaceLabelKey,
+  AiSurfaceObservation,
+  AiSurfaceOpenParams,
+  AiSurfacePage,
+  AiSurfaceRequestResult,
+  AiSurfaceTab,
+} from './ai-surface/index.ts'
 
 /** 客户端命令面只用到 register；结构类型避免把基础设施包变成运行时依赖。 */
 type CommandUiLike = {
@@ -326,6 +347,11 @@ function Panel({ t }: { t: TranslateLink }): ReturnType<typeof h> {
 }
 
 export function apply(ctx: Context): void {
+  // 「AI 处理」面：作为子插件挂载，等右栏服务就绪后提供全局 aiSurface 服务、
+  // 注册页面与右栏标签正文；不影响 api-link 自身其余卡片的激活。
+  ctx.plugin({ name: 'awbotdsh-api-link:ai-surface', inject: aiSurface.inject, apply: aiSurface.apply })
+  // 浏览器设置卡片（原独立插件）：作为子插件挂载，保留原槽位 id 与文案命名空间。
+  ctx.plugin({ name: 'awbotdsh-api-link:browser', inject: browser.inject, apply: browser.apply })
   // “+” → 指令：客户端命令可以精确显示中文标签；host 命令名只允许小写 ASCII。
   ctx.inject(['commandUi'], (scope: Context) => {
     const command = scope.get('commandUi') as CommandUiLike
@@ -376,12 +402,6 @@ export function apply(ctx: Context): void {
       whenDraftExists: 'append',
     })
   }
-  ctx.slots.inject('settings.app.application', () =>
-    ctx.slots.register({
-      name: 'settings.app.application', id: 'awbotdsh-tasks', order: 5, label: () => t('tasks.title'), locale: NS,
-      inject: () => ({ onNewTask: startTaskDraft }),
-    }, TaskBoardCard),
-  )
   // 侧栏面板：「我的任务」排在「自动化任务」（order 10）之上——它是这个人的任务，位置要在系统调度入口前面。
   const TasksPanelIcon = ({ size = 18 }: { size?: number }) => h(
     'svg',
@@ -430,7 +450,7 @@ export function apply(ctx: Context): void {
   )
   // 数字资产面板已迁至智慧工作（awbotdsh-intelligent-work）；设置（本地根目录、云端来源、P2P 开通）统一在面板的「设置」页签，
   // api-link 只保留后端接口与共享配置，不再在基础设置里另开入口。
-  // 左下角账户行：显示设备绑定的平台账户（登录后为用户名），右侧固定小铃铛与提建议灯泡。
+  // 左下角账户行：显示设备绑定的平台账户（登录后为用户名），右侧固定小铃铛。
   // 以 priority -1 覆盖内核账号菜单（single 槽位最低 priority 渲染）。
   const messages = createMessageCenterSource()
   ctx.effect(() => () => { messages.dispose() }, 'awbotdsh-api-link: message center source')
@@ -439,5 +459,11 @@ export function apply(ctx: Context): void {
       name: 'settings.launcher', priority: -1, locale: NS,
       inject: () => ({ hooks: { linkBrand: brand, messages }, refresh: () => { messages.refresh() } }),
     }, LinkAccountRow),
+  )
+  // 提建议：设置页右上角、打开配置文件按钮右侧的操作按钮。
+  ctx.slots.inject('settings.action', () =>
+    ctx.slots.register({
+      name: 'settings.action', id: 'awbotdsh-feedback', order: 1, locale: NS,
+    }, FeedbackSettingsAction),
   )
 }

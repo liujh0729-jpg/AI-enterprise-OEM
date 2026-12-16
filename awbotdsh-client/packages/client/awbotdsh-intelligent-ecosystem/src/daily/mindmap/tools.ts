@@ -105,7 +105,7 @@ export function mindmapTools(service: MindMapService): ToolDefinition[] {
     }),
     defineTool({
       name: 'daily_mindmap_apply',
-      description: '对思维导图做增量操作。中文：ops 支持 add/update/move/remove/setStructure/setTheme/addRelationship/removeRelationship；remove 只允许叶子节点，禁止递归删除。英文：Apply incremental mind-map operations; recursive delete is forbidden.',
+      description: '对思维导图做增量操作。中文：ops 支持 add/update/move/remove/setPosition/setStructure/setTheme/addRelationship/removeRelationship；remove 只允许叶子节点，禁止递归删除。英文：Apply incremental mind-map operations; recursive delete is forbidden.',
       parameters: {
         id: { type: 'string' as const, required: true, description: '文档 id。' },
         ops: { type: 'array' as const, items: { type: 'object' as const, additionalProperties: true } as const, required: true, description: '操作数组，按顺序执行，失败整批回滚。' },

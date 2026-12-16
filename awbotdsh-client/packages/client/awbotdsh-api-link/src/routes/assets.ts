@@ -35,6 +35,7 @@ export function resolveAssetsAction(deps: RouteDeps, sub: string): RouteHandler 
     oss: ({ body }) => serviceOf().saveOss(body.provider, body),
     test: ({ body }) => serviceOf().testCloud(body.provider),
     upload: ({ body }) => serviceOf().upload(body, body.target),
+    share: ({ body }) => serviceOf().share(body),
     delete: ({ body }) => serviceOf().deleteCloud(body),
     read: ({ body }) => serviceOf().readLocal(body),
     p2p: ({ body }) => serviceOf().setP2PEnabled(body.enabled),

@@ -3,8 +3,9 @@
  *
  * 宿主目前只在 `/api/drama` 上提供兼容适配器（见 src/api/http.ts 与
  * src/contract/http.ts 的 `LEGACY_DRAMA_API_PREFIX`）；规范前缀
- * `/api/creation/v1` 目前只开放只读任务资源（`/jobs/{id}` 与 SSE `/jobs/{id}/events`），
- * 这两条从 `CREATION_ROUTES` 取，页面与编辑器不得再手写路径字面量。
+ * `/api/creation/v1` 已开放只读任务资源（`/jobs/{id}` 与 SSE `/jobs/{id}/events`）
+ * 与只读产物资源（`/projects/{id}/artifacts`），这些从 `CREATION_ROUTES` 取，
+ * 页面与编辑器不得再手写路径字面量。
  *
  * TODO(contract): 其余资源迁移后把本文件的构造器整体换成
  * `src/contract/http.ts#CREATION_ROUTES`，并删掉这里的旧路径。
@@ -45,6 +46,18 @@ export const API_PATHS = {
     tasks: (projectId: string) => `${TOOLS}/tasks${query({ projectId })}`,
   },
   assets: (projectId: string) => `${LEGACY_PREFIX}/assets${query({ id: projectId })}`,
+  /** 规范前缀的产物/分组只读视图（`GET /projects/{id}/artifacts`）。 */
+  artifacts: (projectId: string) => CREATION_ROUTES.projectArtifacts(projectId),
+  stage: {
+    list: (projectId: string) => `${LEGACY_PREFIX}/stage-list${query({ id: projectId })}`,
+    get: (projectId: string, stageId: string) => `${LEGACY_PREFIX}/stage${query({ id: projectId, stageId })}`,
+    create: `${LEGACY_PREFIX}/stage-create`,
+    save: `${LEGACY_PREFIX}/stage-save`,
+    remove: `${LEGACY_PREFIX}/stage-delete`,
+    export: `${LEGACY_PREFIX}/stage-export`,
+    blender: `${LEGACY_PREFIX}/stage-blender`,
+    importBlend: `${LEGACY_PREFIX}/stage-import-blend`,
+  },
   assetUpload: (projectId: string, folderId = '') => {
     const params: Record<string, string> = { projectId }
     const folder = folderId.trim()

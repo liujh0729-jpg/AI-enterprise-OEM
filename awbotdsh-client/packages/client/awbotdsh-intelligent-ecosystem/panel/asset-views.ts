@@ -18,7 +18,16 @@
     // 当前工具、每个工具的活动页签、上一次计算结果与忙碌标记；network 是「从网络下载」的独立状态。
     var A: any = { tool: 'asset-research', tab: {}, result: {}, busy: false, network: { busy: false, result: null, error: '' } }
 
-    var TOOLS: Array<{ id: string; title: string; desc: string; tabs: Array<{ key: string; label: string }> }> = [
+    // AI 分析：每个工具一份草稿（提示词、模型、已选素材）与最近一次回答。
+    var AI: any = { draft: {}, answer: {}, busy: false, error: '' }
+
+    function aiDraft () {
+      if (!AI.draft[A.tool]) AI.draft[A.tool] = { prompt: '', parserSelection: null, files: [] }
+      return AI.draft[A.tool]
+    }
+
+    // 五种分析类型共用一套页面：选类型只切换说明、页签与计算动作，不再各占一个入口。
+    var TYPES: Array<{ id: string; title: string; desc: string; tabs: Array<{ key: string; label: string }> }> = [
       {
         id: 'asset-research', title: t('nav.assetResearch'), desc: t('asset.researchDesc'),
         tabs: [
@@ -326,7 +335,7 @@
       return h('section', { class: 'panel asset-network' },
         h('div', { class: 'toolbar' }, h('h3', null, t('asset.networkTitle'))),
         h('p', { class: 'muted' }, t('asset.networkNote')),
-        h('div', { class: 'row' },
+        h('div', { class: 'row asset-network-fields' },
           textField(t('asset.networkSha'), 'n-sha', '', t('asset.networkShaPlaceholder')),
           textField(t('asset.networkVersion'), 'n-version', '', '1'),
           textField(t('asset.networkDestination'), 'n-dest', '', 'reports/q3.pdf')),
@@ -667,11 +676,23 @@
       return h('div', { class: 'muted' }, t('common.none'))
     }
 
+    // 类型选择：五种分析共用同一个页面，切换类型只换说明、页签、输入与计算动作。
+    function typeSelect () {
+      var node = h('select', { class: 'asset-type-select', 'aria-label': t('asset.type') },
+        TYPES.map(function (item) { return h('option', { value: item.id, selected: item.id === A.tool }, item.title) }))
+      node.addEventListener('change', function () { go(node.value) })
+      return node
+    }
+
     function page () {
-      var tool = TOOLS.filter(function (item) { return item.id === A.tool })[0] || TOOLS[0]
+      var tool = TYPES.filter(function (item) { return item.id === A.tool })[0] || TYPES[0]
       var active = A.tool
       return h('div', { class: 'page' },
-        h('section', { class: 'hero' }, h('h2', null, tool.title), h('p', null, tool.desc), hint()),
+        h('section', { class: 'hero asset-hero' },
+          h('div', { class: 'asset-hero-head' }, h('h2', null, t('nav.assetAnalysis')), h('label', { class: 'asset-type' }, h('span', null, t('asset.type')), typeSelect())),
+          h('p', { class: 'asset-hero-desc' }, tool.title + '：' + tool.desc),
+          hint()),
+        aiPanel(),
         h('div', { class: 'tabs' }, tool.tabs.map(function (tab) {
           return h('button', {
             class: 'tab' + ((A.tab[active] || tool.tabs[0].key) === tab.key ? ' active' : ''),
@@ -683,18 +704,124 @@
         networkSection())
     }
 
+    // —— AI 分析：日常语言提示词 + 可选模型 + 上传素材（表格/文档），交给模型分析 ——
+    function readAsBase64 (file: File): Promise<string> {
+      return new Promise(function (resolve, reject) {
+        var reader = new FileReader()
+        reader.onload = function () { resolve(String(reader.result || '').split(',')[1] || '') }
+        reader.onerror = function () { reject(reader.error || new Error('read failed')) }
+        reader.readAsDataURL(file)
+      })
+    }
+
+    function pickFiles (): Promise<File[]> {
+      return new Promise(function (resolve) {
+        var input = document.createElement('input')
+        input.type = 'file'
+        input.multiple = true
+        input.accept = '.xlsx,.docx,.csv,.tsv,.txt,.md,.json,.xml,.yaml,.yml'
+        input.onchange = function () { resolve(Array.prototype.slice.call(input.files || [])) }
+        input.click()
+      })
+    }
+
+    function addFiles () {
+      var draft = aiDraft()
+      pickFiles().then(function (files) {
+        return Promise.all(files.map(function (file) {
+          return readAsBase64(file).then(function (data) { return { name: file.name, data: data } })
+        }))
+      }).then(function (rows) {
+        draft.files = draft.files.concat(rows).slice(0, 6)
+        render()
+      }).catch(reportError)
+    }
+
+    function aiPanel () {
+      var draft = aiDraft()
+      var catalog = ((kit.state && kit.state() && kit.state().modelCatalog) || { providers: [], defaultSelection: null })
+      var providers = catalog.providers || []
+      var selection = draft.parserSelection || catalog.defaultSelection || { provider: '', model: '' }
+      var models = (providers.filter(function (item) { return item.id === selection.provider })[0] || { models: [] }).models
+      var area = h('textarea', { id: 'asset-ai-prompt', rows: 5, maxlength: 8000, placeholder: t('asset.aiPlaceholder') })
+      area.value = draft.prompt || ''
+      area.addEventListener('input', function () { draft.prompt = area.value })
+      var answer = AI.answer[A.tool]
+      return h('section', { class: 'panel asset-ai' },
+        h('div', { class: 'toolbar' }, h('h3', null, t('asset.aiTitle'))),
+        h('p', { class: 'muted' }, t('asset.aiHint')),
+        h('div', { class: 'field full' }, area),
+        h('div', { class: 'row asset-ai-controls' },
+          h('div', { class: 'field' },
+            h('label', null, t('settings.provider')),
+            h('select', { onchange: function (event) {
+              draft.parserSelection = { provider: event.target.value, model: '' }
+              render()
+            } }, h('option', { value: '' }, t('common.none')), providers.map(function (item) {
+              return h('option', { value: item.id, selected: item.id === selection.provider }, item.name)
+            }))),
+          h('div', { class: 'field' },
+            h('label', null, t('settings.modelName')),
+            h('select', { onchange: function (event) {
+              draft.parserSelection = { provider: selection.provider, model: event.target.value }
+            } }, h('option', { value: '' }, t('common.none')), models.map(function (item) {
+              return h('option', { value: item.id, selected: item.id === selection.model }, item.name)
+            }))),
+          h('div', { class: 'asset-ai-actions' },
+            h('button', { class: 'btn', onclick: addFiles }, t('asset.aiUpload')),
+            draft.files.length ? h('button', { class: 'btn ghost', onclick: function () { draft.files = []; render() } }, t('asset.aiClearFiles')) : null,
+            h('button', { class: 'btn primary', disabled: AI.busy, onclick: runAssist }, AI.busy ? t('asset.computing') : t('asset.aiRun')))),
+        draft.files.length ? h('div', { class: 'asset-list' }, draft.files.map(function (file) { return h('span', { class: 'chip' }, file.name) })) : null,
+        AI.error ? h('div', { class: 'notice error', role: 'alert' }, AI.error) : null,
+        answer
+          ? h('div', { class: 'asset-result' },
+            h('div', { class: 'toolbar' }, h('h3', null, t('asset.aiAnswer')), answer.model ? h('span', { class: 'muted' }, '· ' + answer.model) : null),
+            h('div', { class: 'asset-answer' }, answer.answer),
+            answer.materials && answer.materials.length
+              ? h('div', { class: 'muted' }, t('asset.aiMaterials') + '：' + answer.materials.map(function (item) { return item.name + '（' + item.kind + '）' }).join('、'))
+              : null)
+          : null)
+    }
+
+    function runAssist () {
+      var draft = aiDraft()
+      if (!(draft.prompt || '').trim()) { AI.error = t('asset.aiNeedPrompt'); render(); return }
+      if (!draft.parserSelection && !((kit.state && kit.state() && kit.state().modelCatalog) || {}).defaultSelection) {
+        AI.error = t('asset.aiNeedModel')
+        render()
+        return
+      }
+      AI.busy = true
+      AI.error = ''
+      render()
+      var payload: any = { tool: A.tool, prompt: draft.prompt, files: draft.files }
+      if (draft.parserSelection && draft.parserSelection.provider && draft.parserSelection.model) {
+        payload.parserSelection = draft.parserSelection
+      }
+      api('asset/assist', payload).then(function (data) {
+        AI.answer[A.tool] = data || null
+      }).catch(function (error) {
+        AI.error = error && error.message ? error.message : String(error)
+      }).then(function () {
+        AI.busy = false
+        render()
+      })
+    }
+
+    // 'asset' 是首页入口：只打开页面，保留上次选中的分析类型（默认资产研究）。
     function go (toolId) {
-      A.tool = toolId
-      if (!A.tab[toolId]) {
-        var tool = TOOLS.filter(function (item) { return item.id === toolId })[0]
-        A.tab[toolId] = tool ? tool.tabs[0].key : 'main'
+      if (toolId !== 'asset') A.tool = toolId
+      if (!A.tab[A.tool]) {
+        var tool = TYPES.filter(function (item) { return item.id === A.tool })[0]
+        A.tab[A.tool] = tool ? tool.tabs[0].key : 'main'
       }
       A.error = ''
+      AI.error = ''
       render()
     }
 
     function toolIds () {
-      return TOOLS.map(function (item) { return item.id })
+      return TYPES.map(function (item) { return item.id })
     }
 
     return { page: page, go: go, toolIds: toolIds }

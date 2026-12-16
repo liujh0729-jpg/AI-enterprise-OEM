@@ -204,8 +204,13 @@ export function createElectronBuilderConfig(
       // 指纹窗口要加载的 Chrome 扩展必须是真实目录：Chromium 读不了 asar 内的路径。
       context.packager.config.asarUnpack = [
         ...context.packager.config.asarUnpack,
-        '**/dsh/node_modules/@aipdd/dsh-awbotdsh-browser/bundled-extensions/**',
-        '**/dsh/node_modules/@aipdd/dsh-awbotdsh-browser/lib/bundled-extensions/**',
+        '**/dsh/node_modules/@aipdd/dsh-awbotdsh-api-link/bundled-extensions/**',
+        '**/dsh/node_modules/@aipdd/dsh-awbotdsh-api-link/lib/bundled-extensions/**',
+      ]
+      // 共享算力的证据签名 sidecar 是独立子进程脚本：必须落到真实磁盘路径再启动。
+      context.packager.config.asarUnpack = [
+        ...context.packager.config.asarUnpack,
+        '**/dsh/node_modules/@aipdd/dsh-awbotdsh-local-compute/sidecar/**',
       ]
       if (packagesWindows) windowsCode = await prepareWindowsAsarUnpack(context, buildPaths.dsh)
       if (windowsSigner !== undefined) {

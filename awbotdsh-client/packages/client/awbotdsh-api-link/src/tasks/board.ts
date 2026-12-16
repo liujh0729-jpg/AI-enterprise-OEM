@@ -13,11 +13,48 @@ import { mkdir } from 'node:fs/promises'
 import { readJsonFile, statePath, writeJson0600 } from '../core/fs.js'
 import { recordOf } from '../core/json.js'
 
-/** 任务来源：本机插件创建，或平台经 Agent 主机通道下发。 */
-export type TaskSource = 'local' | 'platform'
+/**
+ * 任务来源：本机插件/用户创建、平台经 Agent 主机通道下发，或系统执行（Agent 运行、后台作业、子代理、工作流、定时任务等）。
+ */
+export type TaskSource = 'local' | 'platform' | 'system'
+
+/**
+ * 任务分组（「我的任务」两个页签）：
+ * - `personal` 个人任务：我自己建的任务，以及绑定平台后平台流转同步给我的任务；
+ * - `system` 系统任务：我主动请求的 Agent 运行与各插件执行（后台作业、子代理、工作流、定时任务等）。
+ */
+export type TaskGroup = 'personal' | 'system'
 
 /** 任务状态：可关掉的只有未结束时的那几种。 */
 export type TaskStatus = 'queued' | 'running' | 'paused' | 'done' | 'failed' | 'canceled'
+
+/**
+ * 平台执行状态（WorkbuddyHostCommand.status）→ 本地任务状态。
+ * PENDING 待主机领取 = 排队；DISPATCHED 主机执行中；TIMEOUT 归入失败。
+ */
+export function localStatusOf(platform: string): TaskStatus {
+  switch (platform) {
+    case 'PENDING': return 'queued'
+    case 'DISPATCHED': return 'running'
+    case 'DONE': return 'done'
+    case 'FAILED':
+    case 'TIMEOUT': return 'failed'
+    case 'CANCELED': return 'canceled'
+    default: return 'queued'
+  }
+}
+
+/**
+ * 本地任务状态 → 平台回执口径（本地办结云端任务时上报）。
+ * paused 是本地「等确认」，云端仍视为执行中；canceled 走取消接口，不在此列。
+ */
+export function platformStatusOf(local: TaskStatus): 'running' | 'done' | 'failed' {
+  switch (local) {
+    case 'done': return 'done'
+    case 'failed': return 'failed'
+    default: return 'running'
+  }
+}
 
 /** 一条任务记录。 */
 export interface TaskRecord {
@@ -25,6 +62,8 @@ export interface TaskRecord {
   title: string
   /** 来源类别，列表按它分组显示。 */
   source: TaskSource
+  /** 分组：个人任务或系统任务，面板按它分两个页签。 */
+  group: TaskGroup
   /** 来源展示名：`本机` 或 `平台 · <主机名>`。 */
   sourceLabel: string
   status: TaskStatus
@@ -44,9 +83,20 @@ export interface TaskPatch {
   detail?: string
   status?: TaskStatus
   sourceLabel?: string
+  progress?: string
 }
 
 const TASK_LIMIT = 200
+
+/**
+ * 旧记录没有 group 字段：平台下发的指令与系统执行归系统任务，其余（本机、手机、发给手机）归个人任务。
+ * 只用于读盘兼容，新记录一律由 create/syncPlatform/registerSystem 显式写入。
+ */
+function groupOf(raw: unknown, source: TaskSource): TaskGroup {
+  const value = textOf(raw)
+  if (value === 'personal' || value === 'system') return value
+  return source === 'platform' || source === 'system' ? 'system' : 'personal'
+}
 /** 已结束的状态：不能再被系统改写，只能被用户关掉或删除。 */
 const FINISHED: readonly TaskStatus[] = ['done', 'failed', 'canceled']
 
@@ -74,14 +124,15 @@ function taskOf(raw: unknown): TaskRecord | null {
   if (!id) return null
   // 旧版曾把系统后台作业镜像进任务表；那些行不是用户的任务，加载即丢弃。
   if (textOf(row.jobId)) return null
-  const source = row.source === 'platform' ? 'platform' : 'local'
+  const source = row.source === 'platform' ? 'platform' : row.source === 'system' ? 'system' : 'local'
   const status = isStatus(row.status) ? row.status : 'queued'
   const createdAt = textOf(row.createdAt)
   return {
     id,
     title: textOf(row.title) || '未命名任务',
     source,
-    sourceLabel: textOf(row.sourceLabel) || (source === 'platform' ? '平台' : '本机'),
+    group: groupOf(row.group, source),
+    sourceLabel: textOf(row.sourceLabel) || (source === 'platform' ? '平台' : source === 'system' ? '系统' : '本机'),
     status,
     detail: textOf(row.detail),
     commandCode: textOf(row.commandCode),
@@ -128,12 +179,13 @@ export class TaskBoard {
    * @param input - 标题、可选说明、来源展示名与外部指令编号（电脑下发给手机时用消息编号）。
    * @returns 新建的记录。
    */
-  create(input: { title: string; detail?: string; sourceLabel?: string; commandCode?: string }): TaskRecord {
+  create(input: { title: string; detail?: string; sourceLabel?: string; commandCode?: string; group?: TaskGroup }): TaskRecord {
     const now = new Date().toISOString()
     const task: TaskRecord = {
       id: randomBytes(8).toString('hex'),
       title: input.title.trim() || '未命名任务',
       source: 'local',
+      group: input.group === 'system' ? 'system' : 'personal',
       sourceLabel: textOf(input.sourceLabel) || '本机',
       status: 'queued',
       detail: textOf(input.detail),
@@ -158,15 +210,19 @@ export class TaskBoard {
     hostName: string
     status: TaskStatus
     detail?: string
+    /** 平台流转给我、要我处理的指令归个人任务；我请求主机执行的归系统任务。缺省 system。 */
+    group?: TaskGroup
   }): TaskRecord | undefined {
     const code = textOf(input.commandCode)
     if (!code) return undefined
     const now = new Date().toISOString()
+    const group: TaskGroup = input.group === 'personal' ? 'personal' : 'system'
     const existing = this.tasks.find(task => task.commandCode === code && task.source === 'platform')
     if (existing) {
       // 已结束的记录不再被系统改写（用户关掉后平台迟到的回执不能把它翻回完成）。
       if (FINISHED.includes(existing.status)) return { ...existing }
       existing.status = input.status
+      existing.group = group
       existing.title = textOf(input.title) || existing.title
       existing.sourceLabel = `平台 · ${textOf(input.hostName) || 'Agent 主机'}`
       existing.detail = textOf(input.detail) || existing.detail
@@ -178,11 +234,60 @@ export class TaskBoard {
       id: randomBytes(8).toString('hex'),
       title: textOf(input.title) || '平台任务',
       source: 'platform',
+      group,
       sourceLabel: `平台 · ${textOf(input.hostName) || 'Agent 主机'}`,
       status: input.status,
       detail: textOf(input.detail),
       commandCode: code,
       progress: '',
+      createdAt: now,
+      updatedAt: now,
+    }
+    this.tasks = [task, ...this.tasks].slice(0, TASK_LIMIT)
+    this.publish()
+    return { ...task }
+  }
+
+  /**
+   * 系统执行的状态镜像：同一执行编号（如 `kind:jobId`）只保留一条，状态随执行前进。
+   * 供 Agent 运行、后台作业、子代理、工作流、定时任务等执行面登记到「系统任务」页签。
+   * @param input - 执行编号、标题、来源展示名、状态与可选进度/说明。
+   * @returns 记录；执行编号为空时返回 undefined。
+   */
+  registerSystem(input: {
+    key: string
+    title: string
+    sourceLabel: string
+    status: TaskStatus
+    detail?: string
+    progress?: string
+  }): TaskRecord | undefined {
+    const key = textOf(input.key)
+    if (!key) return undefined
+    const now = new Date().toISOString()
+    const existing = this.tasks.find(task => task.source === 'system' && task.commandCode === key)
+    if (existing) {
+      // 已结束的记录不再被系统改写：用户关掉后迟到的执行结果不能把它翻回完成。
+      if (FINISHED.includes(existing.status)) return { ...existing }
+      existing.status = input.status
+      existing.title = textOf(input.title) || existing.title
+      existing.sourceLabel = textOf(input.sourceLabel) || existing.sourceLabel
+      if (input.detail !== undefined) existing.detail = textOf(input.detail)
+      if (input.progress !== undefined) existing.progress = textOf(input.progress)
+      existing.updatedAt = now
+      this.publish()
+      return { ...existing }
+    }
+    const task: TaskRecord = {
+      id: randomBytes(8).toString('hex'),
+      title: textOf(input.title) || '系统任务',
+      source: 'system',
+      group: 'system',
+      sourceLabel: textOf(input.sourceLabel) || '系统',
+      status: input.status,
+      detail: textOf(input.detail),
+      commandCode: key,
+      progress: textOf(input.progress),
       createdAt: now,
       updatedAt: now,
     }
@@ -205,6 +310,7 @@ export class TaskBoard {
       if (patch.title !== undefined) task.title = textOf(patch.title) || task.title
       if (patch.detail !== undefined) task.detail = textOf(patch.detail)
       if (patch.sourceLabel !== undefined) task.sourceLabel = textOf(patch.sourceLabel) || task.sourceLabel
+      if (patch.progress !== undefined) task.progress = textOf(patch.progress)
       if (patch.status !== undefined && isStatus(patch.status)) task.status = patch.status
       task.updatedAt = new Date().toISOString()
       this.publish()
@@ -243,6 +349,24 @@ export class TaskBoard {
   /** 等最近一次落盘完成（测试与退出前使用）。 */
   idle(): Promise<void> {
     return this.saving
+  }
+
+  /**
+   * 按分组取快照。
+   * @param group - 个人任务或系统任务。
+   * @returns 该分组的最新在前记录。
+   */
+  listByGroup(group: TaskGroup): TaskRecord[] {
+    return this.tasks.filter(task => task.group === group).map(task => ({ ...task }))
+  }
+
+  /** 各分组的未结束件数，供面板页签角标。 */
+  groupCounts(): Record<TaskGroup, number> {
+    const counts: Record<TaskGroup, number> = { personal: 0, system: 0 }
+    for (const task of this.tasks) {
+      if (!FINISHED.includes(task.status)) counts[task.group] += 1
+    }
+    return counts
   }
 
   private publish(): void {

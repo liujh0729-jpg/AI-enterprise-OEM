@@ -5,6 +5,7 @@ import { registerGenerationRoutes } from './api/generation-routes.js'
 import { createApiContext } from './api/http.js'
 import { registerModelRoutes } from './api/model-routes.js'
 import { registerProjectRoutes } from './api/project-routes.js'
+import { registerStageRoutes } from './api/stage-routes.js'
 import { registerSystemRoutes } from './api/system-routes.js'
 import { registerCreationV1Routes } from './api/v1-routes.js'
 import { registerVectcutRoutes } from './api/vectcut-routes.js'
@@ -22,6 +23,7 @@ export function registerRoutes(ctx: Context, service: CreationService): void {
   registerSystemRoutes(api)
   registerAssetRoutes(api)
   registerProjectRoutes(api)
+  registerStageRoutes(api)
   registerGenerationRoutes(api)
   registerModelRoutes(api)
   registerVectcutRoutes(api)

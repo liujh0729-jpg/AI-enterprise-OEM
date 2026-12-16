@@ -61,20 +61,12 @@ it('boots the built plugin graph and renders a fixture session end to end', asyn
 
   // The sidebar renders from the boot graph: every inject layer activated.
   const tree = await screen.findByRole('tree', { name: 'Sessions' }, { timeout: 10_000 })
-  if (clientBuildValue('DSH_CLIENT_BUILD_PROFILE') === 'official') {
-    expect(document.querySelector('svg[viewBox="26 0 156 24"]')).not.toBeNull()
-    expect(screen.queryByText('AWBotDSH Local Build')).toBeNull()
-  } else {
-    expect(document.querySelector('svg[viewBox="0 0 23.16 17.04"]')).not.toBeNull()
-    const version = clientBuildValue('DSH_CLIENT_VERSION')
-    if (version === undefined) throw new Error('default client build record must carry DSH_CLIENT_VERSION')
-    const commit = clientBuildValue('DSH_CLIENT_COMMIT_HASH')
-    const buildVersion = version
-      + (commit === undefined ? '' : `-${commit}`)
-      + (clientBuildValue('DSH_CLIENT_GIT_DIRTY') === 'true' ? '-dirty' : '')
-    screen.getByText('AWBotDSH Local Build')
-    screen.getByText(buildVersion)
-  }
+  // The sidebar no longer renders a brand row on any build profile.
+  expect(['official', 'default', undefined]).toContain(clientBuildValue('DSH_CLIENT_BUILD_PROFILE'))
+  expect(screen.queryByText('AWBotDSH Local Build')).toBeNull()
+  expect(screen.queryByText('AWBotDSH 本地构建')).toBeNull()
+  expect(document.querySelector('svg[viewBox="26 0 156 24"]')).toBeNull()
+  expect(document.querySelector('svg[viewBox="0 0 23.16 17.04"]')).toBeNull()
   // The compact layout dropped group session counts; the fixture workspace
   // group row renders immediately with its sessions beneath it.
   const fixtureGroup = (await within(tree).findAllByText('fixture'))

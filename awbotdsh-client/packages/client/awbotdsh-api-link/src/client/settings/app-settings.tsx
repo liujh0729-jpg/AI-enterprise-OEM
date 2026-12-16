@@ -106,6 +106,7 @@ export function AppSettings({ t, renderSlot, useAppCards, close }: AppSettingsPr
   const card = (row: AppCardRow): ReactNode => h('button', {
     type: 'button',
     className: `${css.card} ${selected === row.id ? css.cardActive : ''}`,
+    'data-app-id': row.id,
     onClick: () => { setSelected(row.id) },
   },
   h('span', { className: css.cardCopy },

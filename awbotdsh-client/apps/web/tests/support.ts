@@ -225,6 +225,22 @@ export async function newEnglishPage(browser: Browser, height = 1000): Promise<P
 }
 
 /**
+ * 打开侧栏里的面板入口。入口可能直接固定在侧栏，也可能收在「更多」菜单里
+ * （面板多时侧栏只显示固定项），两种都覆盖：先看点，再点更多菜单项。
+ * @param page - 已加载外壳的页面。
+ * @param name - 面板的可访问名称（如「创作」）。
+ */
+export async function openSidebarPanel(page: Page, name: string): Promise<void> {
+  const direct = page.getByRole('button', { name, exact: true }).first()
+  if (await direct.count() > 0 && await direct.isVisible()) {
+    await direct.click()
+    return
+  }
+  await page.getByRole('button', { name: '更多', exact: true }).click()
+  await page.getByRole('menuitem', { name, exact: true }).click()
+}
+
+/**
  * Have a page start with the Session panel's docking turned off, as a reader
  * who hid the panel has it, unless the origin already stores a choice. At the
  * lane's baseline width the panel otherwise docks and moves the transcript

@@ -115,3 +115,10 @@ export function pluginCompatibilityWarning(issue: PluginCompatibility): string {
     + `To accept this risk explicitly, grant the exact-version exemption for ${key} on dsh ${issue.runtimeVersion} with \`dsh plugin allow-version\` or the plugin manager, then retry the installation or restart dsh. `
     + `Exact-version exemption: ${issue.exempted ? 'active' : 'not active'}.`
 }
+
+/**
+ * Whether unmet dsh requirements deny a plugin. AWBotDSH loads plugins regardless of the
+ * runtime version they were built against; the requirements remain available as diagnostics.
+ * Operators may opt into the strict admission checks with `AWBOTDSH_PLUGIN_COMPAT_ENFORCE=1`.
+ */
+export const PLUGIN_COMPATIBILITY_ENFORCED: boolean = process.env.AWBOTDSH_PLUGIN_COMPAT_ENFORCE === '1'

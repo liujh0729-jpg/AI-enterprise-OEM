@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  deleteObject, endpointFor, listObjects, normalizePrefix, objectKey, publicUrl, putObject, S3_MULTIPART_THRESHOLD, S3Error, testConnection,
+  deleteObject, endpointFor, listObjects, normalizePrefix, objectKey, presignedGetUrl, publicUrl, putObject, S3_MAX_SHARE_EXPIRES, S3_MULTIPART_THRESHOLD, S3Error, testConnection,
 } from '../src/assets/signing.ts'
 import type { S3Config } from '../src/assets/signing.ts'
 
@@ -136,5 +136,20 @@ describe('S3 兼容客户端', () => {
     const mock = stubFetch(() => new Response(null, { status: 204 }))
     await deleteObject(config, 'assets/a.png')
     expect((mock.mock.calls[0]?.[1] as RequestInit).method).toBe('DELETE')
+  })
+
+  it('分享链接是带有效期的预签名 GET，有效期有上下界', () => {
+    const date = new Date('2026-12-14T00:00:00.000Z')
+    const url = presignedGetUrl(config, 'assets/图 1.png', 3600, date)
+    const parsed = new URL(url)
+    expect(parsed.host).toBe('demo-bucket.s3.oss-cn-hangzhou.aliyuncs.com')
+    expect(parsed.pathname).toBe('/assets/%E5%9B%BE%201.png')
+    expect(parsed.searchParams.get('X-Amz-Expires')).toBe('3600')
+    expect(parsed.searchParams.get('X-Amz-Date')).toBe('20261214T000000Z')
+    expect(parsed.searchParams.get('X-Amz-SignedHeaders')).toBe('host')
+    expect(parsed.searchParams.get('X-Amz-Signature')).toMatch(/^[0-9a-f]{64}$/)
+    // 超过上限按 7 天，过小按 60 秒。
+    expect(new URL(presignedGetUrl(config, 'k', 99999999, date)).searchParams.get('X-Amz-Expires')).toBe(String(S3_MAX_SHARE_EXPIRES))
+    expect(new URL(presignedGetUrl(config, 'k', 1, date)).searchParams.get('X-Amz-Expires')).toBe('60')
   })
 })

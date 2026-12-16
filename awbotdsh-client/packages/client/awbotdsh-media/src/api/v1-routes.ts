@@ -6,7 +6,7 @@
  * 业务逻辑留在 `src/app/*`；旧 `/api/drama` 的 action 分发与响应形状完全不受影响。
  *
  * 只读资源：`GET /projects`、`/projects/{id}`、`/projects/{id}/canvas`、
- * `/projects/{id}/assets`、`/models`、`/jobs/{id}`，以及任务事件流
+ * `/projects/{id}/artifacts`、`/projects/{id}/assets`、`/models`、`/jobs/{id}`，以及任务事件流
  * `/jobs/{id}/events`（SSE，见 `job-events.ts`）。
  * 写命令：`POST /projects`、`PATCH|DELETE /projects/{id}`、`PUT /projects/{id}/canvas`、
  * `PUT /projects/{id}/canvas/configs`、`POST /projects/{id}/generation-runs`、
@@ -80,6 +80,49 @@ interface ModelResource {
   readonly name: string
   readonly channel: string
   readonly capabilities: readonly string[]
+}
+
+/**
+ * 一个产物分组（`ArtifactGroup`）：槽位、成员与主选。
+ * 主选缺省时整字段省略，调用方按“组当前主选”处理。
+ */
+interface ArtifactGroupResource {
+  readonly groupId: string
+  readonly slot: string
+  readonly artifactIds: readonly string[]
+  readonly primaryArtifactId?: string
+}
+
+/**
+ * 一个产物（`Artifact`）：媒体元数据 + 项目相对路径与同源 URL。
+ * 本机存储键、provenance 内部参数与成本不进入只读 DTO。
+ */
+interface ArtifactResource {
+  readonly artifactId: string
+  readonly kind: string
+  readonly groupId?: string
+  readonly slot?: string
+  readonly primary: boolean
+  readonly version: number
+  readonly mime: string
+  readonly bytes: number
+  readonly relative: string
+  readonly url: string
+  readonly width?: number
+  readonly height?: number
+  readonly durationMs?: number
+  readonly createdAt?: string
+}
+
+/** 产物视图：分组、按槽位的成员、未分组行与绑定摘要。 */
+interface ArtifactViewResource {
+  readonly projectId: string
+  readonly groups: readonly ArtifactGroupResource[]
+  readonly bySlot: Readonly<Record<string, readonly ArtifactResource[]>>
+  readonly ungrouped: readonly ArtifactResource[]
+  readonly bindings: readonly Readonly<Record<string, unknown>>[]
+  readonly items: readonly ArtifactResource[]
+  readonly nextCursor: string | null
 }
 
 interface Page {
@@ -242,6 +285,98 @@ async function readAssets(api: ApiContext, projectId: string, url: URL, requestI
   read({ projectId, ...paginate(flattenAssets(projectId, await api.service.assetsOf(projectId)), page) })
 }
 
+/** 分组行只保留契约字段；未知或畸形字段按可空处理。 */
+function artifactGroupOf(value: unknown): ArtifactGroupResource | null {
+  if (!isRow(value)) return null
+  const groupId = typeof value.groupId === 'string' ? value.groupId : ''
+  if (!groupId) return null
+  return {
+    groupId,
+    slot: typeof value.slot === 'string' ? value.slot : '',
+    artifactIds: Array.isArray(value.artifactIds) ? value.artifactIds.filter((id): id is string => typeof id === 'string') : [],
+    ...(typeof value.primaryArtifactId === 'string' && value.primaryArtifactId ? { primaryArtifactId: value.primaryArtifactId } : {}),
+  }
+}
+
+/** 产物行：缺相对路径的行不可展示，直接丢弃；可选字段缺省即省略。 */
+function artifactOf(projectId: string, value: unknown): ArtifactResource | null {
+  if (!isRow(value)) return null
+  const artifactId = typeof value.artifactId === 'string' ? value.artifactId : ''
+  const relative = typeof value.relative === 'string' ? value.relative : ''
+  if (!artifactId || !relative) return null
+  return {
+    artifactId,
+    kind: typeof value.kind === 'string' ? value.kind : '',
+    ...(typeof value.groupId === 'string' && value.groupId ? { groupId: value.groupId } : {}),
+    ...(typeof value.slot === 'string' && value.slot ? { slot: value.slot } : {}),
+    primary: value.primary === true,
+    version: Math.max(1, Math.trunc(Number(value.version)) || 1),
+    mime: typeof value.mime === 'string' ? value.mime : '',
+    bytes: Number(value.bytes) || 0,
+    relative,
+    url: typeof value.url === 'string' && value.url ? value.url : mediaUrl(projectId, relative),
+    ...(Number(value.width) > 0 ? { width: Number(value.width) } : {}),
+    ...(Number(value.height) > 0 ? { height: Number(value.height) } : {}),
+    ...(Number(value.durationMs) > 0 ? { durationMs: Number(value.durationMs) } : {}),
+    ...(typeof value.createdAt === 'string' && value.createdAt ? { createdAt: value.createdAt } : {}),
+  }
+}
+
+/**
+ * `GET /projects/{id}/artifacts`：Artifact/Group 只读视图。
+ *
+ * 行内只有项目相对路径与同源媒体地址；分页覆盖 `items`（已按创建时间倒序的扁平行），
+ * 分组与槽位索引随每页返回，便于 UI 直接从 Group 主选展示。
+ */
+async function readArtifacts(api: ApiContext, projectId: string, url: URL, requestId: string, read: Send): Promise<void> {
+  const page = pageOf(url, requestId)
+  // 专用读入口只在服务层提供时使用；旧装配退回既有素材视图里的 `artifacts` 分组，
+  // 前端始终只读 v1，不再自己解析 `/api/drama/assets` 的 media 分组。
+  const source: unknown = typeof api.service.artifactsOf === 'function'
+    ? await api.service.artifactsOf(projectId)
+    : (await api.service.assetsOf(projectId)).artifacts
+  const view = isRow(source) ? source : {}
+  const groups = (Array.isArray(view.groups) ? view.groups : [])
+    .map(artifactGroupOf)
+    .filter((row): row is ArtifactGroupResource => row !== null)
+  const bySlotRaw = isRow(view.bySlot) ? view.bySlot : {}
+  const bySlot: Record<string, ArtifactResource[]> = {}
+  for (const [slot, rows] of Object.entries(bySlotRaw)) {
+    bySlot[slot] = (Array.isArray(rows) ? rows : [])
+      .map(row => artifactOf(projectId, row))
+      .filter((row): row is ArtifactResource => row !== null)
+  }
+  const ungrouped = (Array.isArray(view.ungrouped) ? view.ungrouped : [])
+    .map(row => artifactOf(projectId, row))
+    .filter((row): row is ArtifactResource => row !== null)
+  const seen = new Set<string>()
+  const items: ArtifactResource[] = []
+  for (const row of [...Object.values(bySlot).flat(), ...ungrouped]) {
+    if (seen.has(row.artifactId)) continue
+    seen.add(row.artifactId)
+    items.push(row)
+  }
+  items.sort((left, right) => (right.createdAt ?? '').localeCompare(left.createdAt ?? ''))
+  const bindings = (Array.isArray(view.bindings) ? view.bindings : []).filter(isRow).map(row => ({
+    key: typeof row.key === 'string' ? row.key : '',
+    groupId: typeof row.groupId === 'string' ? row.groupId : '',
+    ...(typeof row.primaryArtifactId === 'string' && row.primaryArtifactId ? { primaryArtifactId: row.primaryArtifactId } : {}),
+    ...(typeof row.relative === 'string' && row.relative ? { relative: row.relative } : {}),
+    ...(typeof row.url === 'string' && row.url ? { url: row.url } : {}),
+  }))
+  const pageResult = paginate(items, page)
+  const result: ArtifactViewResource = {
+    projectId,
+    groups,
+    bySlot,
+    ungrouped,
+    bindings,
+    items: pageResult.items,
+    nextCursor: pageResult.nextCursor,
+  }
+  read(result)
+}
+
 /** `GET /models`：宿主模型目录，`ref` 用 `ModelRef`；目录不可用时带 `warning` 而不报错。 */
 async function readModels(api: ApiContext, url: URL, requestId: string, read: Send): Promise<void> {
   const page = pageOf(url, requestId)
@@ -365,6 +500,7 @@ export function registerCreationV1Routes(api: ApiContext): void {
             const sub = slash === -1 ? '' : remainder.slice(slash + 1)
             if (sub === '') { await readProject(api, projectId, read); return }
             if (sub === 'canvas') { await readCanvas(api, projectId, read); return }
+            if (sub === 'artifacts') { await readArtifacts(api, projectId, url, requestId, read); return }
             if (sub === 'assets') { await readAssets(api, projectId, url, requestId, read); return }
             fail(404, 'NOT_FOUND', '接口不存在')
             return
@@ -465,7 +601,10 @@ export function registerCreationV1Routes(api: ApiContext): void {
           }
           if (slot === 'canvas' && parts.length === 2 && method === 'PUT') {
             const body = await api.readBody(req)
-            await write(async () => api.service.saveCanvasOf(projectId, body.positions, body.layoutVersion))
+            // 不带 edges 的调用保持原有三参签名：只保存位置时服务端保留已有连线。
+            await write(async () => (body.edges === undefined
+              ? api.service.saveCanvasOf(projectId, body.positions, body.layoutVersion)
+              : api.service.saveCanvasOf(projectId, body.positions, body.layoutVersion, body.edges)))
             return
           }
           if (slot === 'canvas' && parts[2] === 'configs' && parts.length === 3 && method === 'PUT') {

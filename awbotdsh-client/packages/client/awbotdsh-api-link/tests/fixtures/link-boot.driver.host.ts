@@ -12,6 +12,12 @@ import { bootProductionProfile } from '../../../../test-support/loader-smoke/tes
 interface ModelService {
   sync(force?: boolean): Promise<{ providers: Array<{ key: string }>; error: string }>
   status(): { providers: Array<{ key: string }>; error: string }
+  platformComputeOnly(): boolean
+}
+
+interface ModelDefaults {
+  get(kind: string): { provider: string; model: string } | null
+  describe(): Record<string, { provider: string; model: string }>
 }
 
 const configPath = process.argv[2]
@@ -54,6 +60,7 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
         { key: 'doubao', name: '豆包', baseUrl: 'https://ark.test/v1', apiKey: 'sk-test', protocol: 'openai', models: ['doubao-pro'] },
       ],
       defaults: { text: 'doubao-pro' },
+      platformComputeOnly: process.env.LINK_BOOT_COMPUTE_ONLY === '1',
     }), { status: 200, headers: { 'content-type': 'application/json' } })
   }
   return realFetch(input)
@@ -85,6 +92,7 @@ try {
     secondProviderKeys: second.providers.map(row => row.key),
     secondError: second.error,
     statusError: model.status().error,
+    platformComputeOnly: model.platformComputeOnly(),
   }
   const credentials = ctx.get('credentials') as {
     resolve(ref: string): Promise<{ value?: string } | undefined>
@@ -93,6 +101,11 @@ try {
   const settings = ctx.get('settings') as {
     describe(): Array<{ ns: string; value: unknown }>
   }
+  // 分类默认服务：本文件未预置分类默认，读回应为空；有值时由单元测试覆盖解析。
+  const modelDefaults = ctx.get('awbotdshModelDefaults') as ModelDefaults | undefined
+  report.modelDefaultText = modelDefaults?.get('text') ?? null
+  report.modelDefaultUnknown = modelDefaults?.get('other') ?? null
+  report.modelDefaultSnapshot = modelDefaults?.describe() ?? {}
   if (aipddGrantOnly) {
     // 心跳的工作台授权先到：没有 AIPDD 渠道时也应该填进内置 AIPDD Key。
     const deadline = Date.now() + 5_000

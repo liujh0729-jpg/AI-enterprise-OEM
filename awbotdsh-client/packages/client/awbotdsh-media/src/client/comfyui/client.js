@@ -1,10 +1,12 @@
 import React from 'react';
 import { ImageLightbox } from '@deepseek-ai/dsh-client-ui-primitives';
 // ComfyUI 控制面唯一出口：路径、一次性 ticket、SSE 与媒体读取都在 ./api.js 收口。
-import { comfyApi, comfyFrameOrigin, comfyFrameUrl, isComfyMediaUrl, openComfyTaskStream, readComfyMedia, requestComfyTicket } from './api.js';
+import { comfyApi, isComfyMediaUrl, openComfyTaskStream, readComfyMedia, requestComfyTicket } from './api.js';
 const h = React.createElement;
 const { useState, useEffect, useRef, useSyncExternalStore } = React;
   const ID = 'dsh-comfyui-web';
+  /** 本地算力插件的侧栏主面板 id：ComfyUI 的设置与安装在那边统一处理。 */
+  const LOCAL_COMPUTE_PANEL_ID = 'awbotdsh-local-compute';
 
   // The shared dsh locale service owns the language preference. Switching it
   // updates these labels without remounting the ComfyUI iframe.
@@ -211,7 +213,11 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
   "安装日志：": "Install log: ",
   "无法访问剪贴板，请手动复制上方目录与链接后告诉 AI。": "Clipboard is unavailable. Copy the folder and link above and tell the AI.",
   "也可以直接在对话里让 AI 安装 ComfyUI（工具 install_comfyui）。": "You can also ask the AI in a conversation to install ComfyUI (tool: install_comfyui).",
-  "安装失败：{message}": "Install failed: {message}"
+  "安装失败：{message}": "Install failed: {message}",
+  "本地算力设置": "Shared compute settings",
+  "在本地算力中设置 ComfyUI": "Set up ComfyUI under Shared compute",
+  "在 AWBotDSH 自带浏览器中打开 ComfyUI，可改节点、预览并让 AI 操作": "Open ComfyUI in AWBotDSH's bundled browser to edit nodes, preview results and let AI operate the workflow",
+  "ComfyUI 在 AWBotDSH 自带浏览器中打开，本页只做状态、记录与设置。": "ComfyUI opens in AWBotDSH's bundled browser; this page keeps status, records and settings only."
 };
   const ZH = Object.fromEntries(Object.keys(EN).map(key => [key, key]));
   let locale, translate, localeInstalled = false;
@@ -279,41 +285,23 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
     return taskSources.get(sessionId);
   }
   const CSS = `
-    .dsh-comfy { display:flex; flex:1 1 auto; flex-direction:column; width:100%; height:100%; min-width:0; min-height:0; box-sizing:border-box; background:var(--dsw-alias-bg-layer-1,#fff); color:inherit; }
-    .dsh-comfy-bar { display:flex; flex:none; align-items:center; flex-wrap:wrap; gap:10px; padding:8px 12px; border-bottom:1px solid #80808030; font-size:12px; }
-    .dsh-comfy-state { display:flex; align-items:center; gap:6px; margin-right:auto; }
-    .dsh-comfy-dot { width:6px; height:6px; border-radius:50%; background:#d28b35; }
+    .dsh-comfy { display:flex; flex:1 1 auto; flex-direction:column; gap:14px; width:100%; height:100%; min-width:0; min-height:0; box-sizing:border-box; padding:20px; background:var(--dsw-alias-bg-layer-1,#fff); color:inherit; }
+    .dsh-comfy-bar { display:flex; flex:none; align-items:center; flex-wrap:wrap; gap:10px; font-size:13px; }
+    .dsh-comfy-state { display:flex; align-items:center; gap:7px; margin-right:auto; }
+    .dsh-comfy-dot { width:7px; height:7px; border-radius:50%; background:#d28b35; }
     .dsh-comfy-dot.ready { background:#48b08a; }
     .dsh-comfy-dot.off { background:#888; }
-    .dsh-comfy-bar label { display:flex; align-items:center; gap:5px; white-space:nowrap; cursor:pointer; }
-    .dsh-comfy button,.dsh-comfy-entry { background:transparent; color:inherit; border:1px solid #80808040; border-radius:6px; padding:5px 9px; font:inherit; cursor:pointer; }
-    .dsh-comfy button:hover,.dsh-comfy-entry:hover { background:#80808018; }
-    .dsh-comfy button:focus-visible,.dsh-comfy-entry:focus-visible { outline:2px solid #48b08a; outline-offset:2px; }
-    .dsh-comfy .dsh-comfy-privacy { display:flex; align-items:center; gap:7px; }
-    .dsh-comfy .dsh-comfy-privacy[aria-checked=true] { background:#80808024; border-color:#a0a0a080; }
-    .dsh-comfy .dsh-comfy-privacy:focus-visible { outline-color:#aaa; }
-    .dsh-comfy-privacy-track { position:relative; display:inline-block; width:28px; height:16px; border-radius:20px; background:#80808070; }
-    .dsh-comfy-privacy-track::before { content:''; position:absolute; width:12px; height:12px; left:2px; top:2px; border-radius:50%; background:#fff; transition:transform .15s ease; }
-    .dsh-comfy-privacy[aria-checked=true] .dsh-comfy-privacy-track { background:#90949b; }
-    .dsh-comfy-privacy[aria-checked=true] .dsh-comfy-privacy-track::before { transform:translateX(12px); }
-    .dsh-comfy-privacy-state { font-size:11px; opacity:.8; }
-    @media (prefers-reduced-motion:reduce) { .dsh-comfy-privacy-track::before { transition:none; } }
+    .dsh-comfy button,.dsh-comfy-entry,.dsh-comfy-open-settings { background:transparent; color:inherit; border:1px solid #80808040; border-radius:6px; padding:6px 12px; font:inherit; cursor:pointer; text-decoration:none; }
+    .dsh-comfy button:hover,.dsh-comfy-entry:hover,.dsh-comfy-open-settings:hover { background:#80808018; }
+    .dsh-comfy button:focus-visible,.dsh-comfy-entry:focus-visible,.dsh-comfy-open-settings:focus-visible { outline:2px solid #48b08a; outline-offset:2px; }
+    .dsh-comfy button:disabled { opacity:.55; cursor:default; }
     .dsh-comfy-entry { font-size:12px; display:flex; align-items:center; gap:6px; }
-    .dsh-comfy-settings { flex:none; padding:12px; border-bottom:1px solid #80808030; display:grid; gap:12px; font-size:12px; max-height:45%; overflow:auto; }
-    .dsh-comfy-settings-head,.dsh-comfy-settings form { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
-    .dsh-comfy-settings-head strong { margin-right:auto; }
-    .dsh-comfy-switch { display:flex; align-items:center; gap:6px; cursor:pointer; }
-    .dsh-comfy-settings input[type=url] { flex:1; min-width:150px; }
-    .dsh-comfy-settings input[type=url],.dsh-comfy-settings textarea { box-sizing:border-box; background:transparent; color:inherit; border:1px solid #80808060; border-radius:6px; padding:7px; font:12px Consolas,monospace; }
-    .dsh-comfy-settings textarea { display:block; width:100%; resize:vertical; margin:8px 0; }
-    .dsh-comfy-settings p { margin:0; opacity:.75; line-height:1.6; overflow-wrap:anywhere; }
-    .dsh-comfy-settings summary { cursor:pointer; }
-    .dsh-comfy-settings code { overflow-wrap:anywhere; user-select:text; }
-    .dsh-comfy-viewport { flex:1 1 0; min-width:0; min-height:0; overflow:hidden; position:relative; background:#202020; }
-    .dsh-comfy-dock { display:flex; flex:0 1 auto; flex-direction:column; min-height:38px; max-height:53%; margin-top:auto; border-top:1px solid #80808040; font-size:12px; background:var(--dsw-alias-bg-layer-1,#fff); }
+    .dsh-comfy-hint { flex:1 1 0; display:flex; align-items:center; justify-content:center; min-height:0; text-align:center; font-size:13px; line-height:1.8; opacity:.7; padding:24px; }
+    .dsh-comfy-note { font-size:12px; background:#d28b3514; border:1px solid #d28b3540; border-radius:8px; padding:8px 12px; overflow-wrap:anywhere; }
+    .dsh-comfy-dock { display:flex; flex:0 1 auto; flex-direction:column; min-height:38px; max-height:53%; border-top:1px solid #80808040; font-size:12px; background:var(--dsw-alias-bg-layer-1,#fff); }
     .dsh-comfy-dock-bar { display:flex; flex:none; align-items:center; gap:6px; padding:6px 10px; }
     .dsh-comfy-dock-bar button[aria-expanded=true] { background:#80808020; border-color:#80808070; font-weight:600; }
-    .dsh-comfy-drawer { min-height:0; overflow:auto; overscroll-behavior:contain; padding:10px 12px; border-bottom:1px solid #80808030; font-size:13px; }
+    .dsh-comfy-drawer { min-height:0; overflow:auto; overscroll-behavior:contain; padding:10px 12px; border-bottom:1px solid #80808030; font-size:13px; container-type:inline-size; }
     .dsh-comfy-drawer[hidden] { display:none; }
     .dsh-comfy-drawer-head,.dsh-comfy-drawer-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
     .dsh-comfy-drawer-head strong { margin-right:auto; }
@@ -322,13 +310,13 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
     .dsh-comfy-drawer summary { cursor:pointer; padding:6px 0; }
     .dsh-comfy-drawer :is(summary,a):focus-visible { outline:2px solid #48b08a; outline-offset:2px; }
     .dsh-comfy-drawer button:disabled { opacity:.6; cursor:default; }
-    .dsh-comfy-drawer .dsh-comfy-image { padding:0; }
     .dsh-comfy-edit-item { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; gap:8px 12px; padding:10px 0; border-top:1px solid #80808030; }
     .dsh-comfy-edit-item time { display:block; opacity:.8; }
     .dsh-comfy-edit-item > :is(ul,p,.dsh-comfy-drawer-actions) { grid-column:1/-1; margin:0; }
     .dsh-comfy-edit-changes li + li { margin-top:6px; }
     .dsh-comfy-edit-values { display:flex; flex-wrap:wrap; gap:4px 8px; margin:3px 0; overflow-wrap:anywhere; }
     .dsh-comfy-edit-values code { white-space:pre-wrap; }
+    .dsh-comfy-drawer .dsh-comfy-image { padding:0; }
     .dsh-comfy-gallery { margin-top:10px; display:grid; grid-template-columns:clamp(130px,31%,220px) minmax(0,1fr); gap:14px; }
     .dsh-comfy-drawer .dsh-comfy-gallery-list { margin:0; display:grid; align-content:start; gap:4px; max-height:230px; overflow:auto; }
     .dsh-comfy-gallery-list button { width:100%; text-align:start; overflow-wrap:anywhere; }
@@ -344,7 +332,6 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
     }
     .dsh-comfy-gallery-preview .dsh-comfy-image { max-height:240px; }
     .dsh-comfy-gallery-preview .dsh-comfy-image img { object-fit:contain; }
-    .dsh-comfy-drawer { container-type:inline-size; }
     @container (width < 650px) {
       .dsh-comfy-gallery { grid-template-columns:minmax(0,1fr); gap:10px; }
       .dsh-comfy-drawer .dsh-comfy-gallery-list { display:flex; overflow:auto; }
@@ -359,20 +346,6 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
     .dsh-comfy-gallery dl { display:grid; grid-template-columns:auto minmax(0,1fr); gap:3px 8px; }
     .dsh-comfy-gallery dd { margin:0; }
     .dsh-comfy-gallery p { white-space:pre-wrap; }
-    .dsh-comfy-frame { display:block; position:absolute; top:0; left:0; border:0; max-width:none; max-height:none; margin:0; padding:0; background:#202020; transform-origin:top left; }
-    .dsh-comfy-zoom { display:flex; align-items:center; gap:4px; font-variant-numeric:tabular-nums; }
-    .dsh-comfy-zoom button { padding:3px 7px; min-width:26px; }
-    .dsh-comfy-note { padding:8px 12px; font-size:12px; background:#d28b3514; border-bottom:1px solid #d28b3540; overflow-wrap:anywhere; }
-    .dsh-comfy-empty { padding:24px; line-height:1.7; font-size:13px; }
-    .dsh-comfy-launch { padding:16px; display:flex; flex-direction:column; gap:12px; border-bottom:1px solid #80808040; font-size:13px; overflow:auto; flex-shrink:0; max-height:65%; }
-    .dsh-comfy-install { display:flex; flex-direction:column; gap:10px; }
-    .dsh-comfy-launch p { margin:0; line-height:1.6; overflow-wrap:anywhere; }
-    .dsh-comfy-launch-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
-    .dsh-comfy-launch label { display:flex; flex-direction:column; gap:6px; min-width:0; }
-    .dsh-comfy-launch input,.dsh-comfy-launch select { box-sizing:border-box; width:100%; min-width:0; padding:8px; color:inherit; background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid #808080; border-radius:6px; font:inherit; }
-    .dsh-comfy-launch button { padding:7px 12px; border:1px solid #80808070; border-radius:6px; background:transparent; color:inherit; cursor:pointer; }
-    .dsh-comfy-launch button:disabled { opacity:.6; cursor:default; }
-    .dsh-comfy-launch :focus-visible { outline:2px solid currentColor; outline-offset:2px; }
     .dsh-comfy details > summary { cursor:pointer; }
     .dsh-comfy-diagnostics { font-size:12px; overflow-wrap:anywhere; }
     .dsh-comfy-diagnostics pre { white-space:pre-wrap; overflow-wrap:anywhere; margin:8px 0; }
@@ -815,125 +788,6 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
         actionButton('上一页', { disabled: page === 0, onClick: () => go(page - 1) }),
         actionButton('下一页', { disabled: !data || (page + 1) * pageSize >= data.total, onClick: () => go(page + 1) })) : null);
   }
-  function LauncherControls({ connection, onChange }) {
-    const status = connection.launcher || {};
-    const [path, setPath] = useState(status.selected?.path || '');
-    const [choice, setChoice] = useState('');
-    const [busy, setBusy] = useState(false);
-    const [error, setError] = useState('');
-    const controller = useRef(null);
-    const detected = useRef(false);
-    const keyOf = target => JSON.stringify([target.kind, target.path]);
-    const targets = [...(status.targets || [])];
-    if (status.selected && !targets.some(item => keyOf(item) === keyOf(status.selected))) targets.unshift(status.selected);
-    const selectedKey = targets.some(item => keyOf(item) === choice) ? choice
-      : status.selected && targets.some(item => keyOf(item) === keyOf(status.selected)) ? keyOf(status.selected)
-      : targets[0] ? keyOf(targets[0]) : '';
-    const selected = targets.find(item => keyOf(item) === selectedKey);
-    async function action(op, extra = {}) {
-      controller.current?.abort();
-      const request = controller.current = new AbortController();
-      setBusy(true); setError('');
-      try {
-        let result;
-        if (op === 'launcherStart') {
-          await comfyApi({ op: 'launcherSelect', path: selected.path, kind: selected.kind }, connection.token, request.signal);
-        }
-        result = await comfyApi({ op, ...extra }, connection.token, request.signal);
-        if (request.signal.aborted) return;
-        onChange(result);
-        if (!result.cancelled && ['launcherPick', 'launcherInspect'].includes(op) && result.targets?.length) {
-          setChoice(keyOf(result.targets[0])); setPath(result.targets[0].path);
-        }
-      } catch (e) { if (!request.signal.aborted) setError(e.message); }
-      finally { if (!request.signal.aborted) setBusy(false); }
-    }
-    useEffect(() => {
-      if (!detected.current && status.supported) { detected.current = true; action('launcherDetect'); }
-    }, [status.supported]);
-    useEffect(() => () => controller.current?.abort(), []);
-    const launching = status.phase === 'starting' && !status.connected;
-    const message = status.connected ? 'ComfyUI 已就绪' : status.phase === 'launcher-opened'
-      ? '正在等待 ComfyUI。如已打开启动器，请在其中点击启动。'
-      : launching ? '正在启动 ComfyUI…'
-      : ['failed', 'stopped'].includes(status.phase) ? '启动未完成，请重试或选择其他启动文件。' : 'ComfyUI 未运行';
-    return h('div', { className: 'dsh-comfy-launch', 'aria-label': t('本机启动'), 'aria-busy': busy },
-      h('strong', { role: 'status' }, t(message)),
-      !status.supported ? h('p', null, t(status.unavailable === '本机启动目前仅支持 Windows' ? status.unavailable : '此地址不支持本机启动，请在对应设备上打开 ComfyUI。')) : h(React.Fragment, null,
-        h('p', null, t('选择平时使用的启动器，或查找已安装的 ComfyUI。')),
-        h('div', { className: 'dsh-comfy-launch-actions' },
-          h('button', { type: 'button', disabled: busy, onClick: () => action('launcherDetect') }, t('自动检测')),
-          h('button', { type: 'button', disabled: busy, onClick: () => action('launcherPick', { kind: 'folder' }) }, t('选择文件夹…')),
-          h('button', { type: 'button', disabled: busy, onClick: () => action('launcherPick', { kind: 'file' }) }, t('选择启动文件…'))),
-        h('details', null, h('summary', null, t('手动填写路径')),
-          h('form', { onSubmit: event => { event.preventDefault(); action('launcherInspect', { path }); } },
-          h('label', null, t('安装路径'), h('input', { type: 'text', value: path, required: true, onChange: e => setPath(e.target.value), disabled: busy })),
-          h('button', { type: 'submit', disabled: busy || !path.trim() }, t('检测此路径')))),
-        targets.length ? h('label', null, t('启动方式'), h('select', { value: selectedKey, disabled: busy || launching, onChange: e => setChoice(e.target.value) },
-          targets.map(target => h('option', { key: keyOf(target), value: keyOf(target) }, t(target.kind !== 'comfyui' ? '使用启动器或脚本' : '直接启动 ComfyUI') + ' · ' + target.path))))
-          : h('p', null, t('未找到安装目录，可选择文件夹或填写路径。')),
-        selected?.kind === 'comfyui' ? h('p', null, t('需要沿用原来的启动设置？请选择平时使用的启动器或脚本。')) : null,
-        h('div', { className: 'dsh-comfy-launch-actions' }, h('button', { type: 'button', disabled: busy || !selected || status.connected || launching,
-          onClick: () => action('launcherStart') }, busy ? t('正在处理…') : t('启动')))),
-      error || status.error ? h('p', { role: 'alert' }, userMessage(error || status.error)) : null,
-      error || status.error || ['failed', 'stopped'].includes(status.phase) ? diagnostics(error || status.error, status.logPath) : null);
-  }
-  function InstallControls({ connection, askAgent, sessionId }) {
-    const inst = connection.installer || {};
-    const [dir, setDir] = useState('');
-    const [url, setUrl] = useState('');
-    const [busy, setBusy] = useState(false);
-    const [error, setError] = useState('');
-    const [notice, setNotice] = useState('');
-    const controller = useRef(null);
-    const running = ['downloading', 'extracting', 'verifying'].includes(inst.phase);
-    async function action(op, extra = {}) {
-      controller.current?.abort();
-      const request = controller.current = new AbortController();
-      setBusy(true); setError('');
-      try {
-        const result = await comfyApi({ op, ...extra }, connection.token, request.signal);
-        if (request.signal.aborted) return;
-        if (op === 'installerPick' && result.path) setDir(result.path);
-        if (op === 'installerStart') setNotice(t('安装已开始，可在下方查看进度。'));
-      } catch (e) { if (!request.signal.aborted) setError(e.message); }
-      finally { if (!request.signal.aborted) setBusy(false); }
-    }
-    useEffect(() => () => controller.current?.abort(), []);
-    const mb = bytes => bytes ? (bytes / 1048576).toFixed(bytes >= 1073741824 ? 1 : 0) + ' MB' : '';
-    const percent = inst.total ? ' ' + Math.floor((inst.received || 0) / inst.total * 100) + '%（' + mb(inst.received) + ' / ' + mb(inst.total) + '）' : (inst.received ? ' ' + mb(inst.received) : '');
-    const askInstall = () => {
-      const instruction = '请帮我安装 ComfyUI：调用 mcp__comfyui__install_comfyui 工具，op=start，dir="' + dir.trim() + '"，url="' + url.trim() + '"；然后用 op=wait 等待完成（未完成就继续等，勿重复 start），完成后确认面板可以启动 ComfyUI。';
-      if (askAgent?.(sessionId, instruction) === true) { setNotice(t('已把安装指令填入对话输入框。')); return; }
-      navigator.clipboard?.writeText(instruction)
-        .then(() => setNotice(t('安装指令已复制，请粘贴到对话中发送。')), () => setNotice(t('无法访问剪贴板，请手动复制上方目录与链接后告诉 AI。')));
-    };
-    return h('div', { className: 'dsh-comfy-install', 'aria-label': t('一键安装 ComfyUI') },
-      h('strong', null, t('一键安装 ComfyUI')),
-      inst.phase === 'done' ? h('p', { role: 'status' }, t('安装完成，已自动选中安装目录，点击「启动」即可。')) : null,
-      inst.phase !== 'done' ? h(React.Fragment, null,
-        h('label', null, t('安装目录'),
-          h('div', { className: 'dsh-comfy-launch-actions' },
-            h('input', { type: 'text', value: dir, disabled: running, placeholder: 'D:\\AI\\ComfyUI_windows_portable', onChange: e => setDir(e.target.value) }),
-            h('button', { type: 'button', disabled: busy || running, onClick: () => action('installerPick') }, t('选择目录…')))),
-        h('label', null, t('压缩包直链（.zip 或 .7z）'),
-          h('input', { type: 'url', value: url, disabled: running, placeholder: 'https://…/ComfyUI_windows_portable….zip', onChange: e => setUrl(e.target.value) })),
-        h('p', null, t('到官方发布页复制便携包直链，或改用你信任的镜像地址。'), ' ',
-          h('a', { href: 'https://github.com/Comfy-Org/ComfyUI/releases', target: '_blank', rel: 'noopener noreferrer' }, t('官方发布页'))),
-        h('div', { className: 'dsh-comfy-launch-actions' },
-          !running ? h('button', { type: 'button', disabled: busy || !dir.trim() || !url.trim(),
-            onClick: () => action('installerStart', { dir: dir.trim(), url: url.trim() }) }, t('开始安装'))
-            : h('button', { type: 'button', disabled: busy, onClick: () => action('installerCancel') }, t('取消安装')),
-          askAgent ? h('button', { type: 'button', disabled: busy || running || !dir.trim() || !url.trim(), onClick: askInstall }, t('让 AI 安装')) : null),
-        inst.phase === 'downloading' ? h('p', { role: 'status' }, t('正在下载 ComfyUI…') + percent) : null,
-        inst.phase === 'extracting' ? h('p', { role: 'status' }, t('正在解压 ComfyUI…')) : null,
-        inst.phase === 'verifying' ? h('p', { role: 'status' }, t('正在校验安装结果…')) : null,
-        !askAgent ? h('p', null, t('也可以直接在对话里让 AI 安装 ComfyUI（工具 install_comfyui）。')) : null) : null,
-      notice ? h('p', { role: 'status' }, notice) : null,
-      error ? h('p', { role: 'alert' }, localizedMessage(error)) : null,
-      inst.error && inst.phase !== 'idle' ? h('p', { role: 'alert' }, localizedMessage(inst.error)) : null,
-      inst.logPath && ['failed', 'cancelled'].includes(inst.phase) ? h('p', null, t('安装日志：'), h('code', null, inst.logPath)) : null);
-  }
   async function addGalleryImage(ctx, sessionId, item, signal) {
     const binding = ctx.sessions?.binding(sessionId);
     const conversation = ctx.conversation;
@@ -954,145 +808,54 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
     } finally { if (!accepted) conversation.releaseDraftAttachments(drafts); }
   }
 
-  function Body({ sessionId, useTabInfo, attachGalleryImage, askAgent }) {
+  function Body({ sessionId, useTabInfo, attachGalleryImage, openUrl, openLocalCompute }) {
     useTranslations();
     const { tab } = useTabInfo();
-    const frame = useRef(null);
     const clientId = useRef(crypto.randomUUID());
     const [connection, setConnection] = useState(null);
     const [url, setUrl] = useState('http://127.0.0.1:8188');
-    const [ready, setReady] = useState(false);
-    const [bridgeSeen, setBridgeSeen] = useState(false);
-    const [bridgeWaitExpired, setBridgeWaitExpired] = useState(false);
     const [error, setError] = useState('');
-    const [settings, setSettings] = useState(false);
-    const [launchSettings, setLaunchSettings] = useState(false);
-    // 安装入口独立于「本机启动」面板：ComfyUI 已在运行时也要能再次找到安装区。
-    const [installSettings, setInstallSettings] = useState(false);
+    const [busy, setBusy] = useState(false);
     const [drawer, setDrawer] = useState(null);
-    const loadedFrameUrl = useRef(null);
-    const [epoch, setEpoch] = useState(0);
-    const [saving, setSaving] = useState(false);
-    const [switching, setSwitching] = useState(false);
-    const [copied, setCopied] = useState(false);
     const imagePrivacy = useImagePrivacy();
-    const [zoom, setZoom] = useState(() => {
-      try { const saved = Number(localStorage.getItem('dsh.comfyui.zoom')); return saved >= 0.5 && saved <= 1.25 ? saved : 0.85; }
-      catch { return 0.85; }
-    });
     const mcpEnabled = connection?.mcp?.enabled !== false;
-    const installerPhase = connection?.installer?.phase;
-    const installing = ['downloading', 'extracting', 'verifying'].includes(installerPhase);
-    const state = useRef({ allowAI: mcpEnabled, visible: tab.visible });
-    state.current = { allowAI: mcpEnabled, visible: tab.visible };
-    const sendState = () => {
-      if (!connection || !frame.current?.contentWindow) return;
-      frame.current.contentWindow.postMessage({ source: 'dsh-comfyui-parent', clientId: clientId.current, ...state.current }, comfyFrameOrigin(connection.url));
-    };
+    const launcherConnected = connection?.launcher?.connected === true;
+    const ready = launcherConnected && mcpEnabled;
     useEffect(() => {
       const controller = new AbortController();
-      comfyApi(null, null, controller.signal).then(data => { setConnection(data); setUrl(data.url); }).catch(e => { if (!controller.signal.aborted) setError(e.message); });
-      const refresh = setInterval(() => comfyApi(null, null, controller.signal).then(data => {
-        setConnection(previous => previous && previous.url === data.url && previous.frameOrigin === data.frameOrigin && previous.token === data.token && previous.mcp?.enabled === data.mcp?.enabled && JSON.stringify(previous.launcher) === JSON.stringify(data.launcher) && JSON.stringify(previous.installer) === JSON.stringify(data.installer) ? previous : data);
-      }).catch(() => {}), 3000);
+      const load = () => comfyApi(null, null, controller.signal).then(data => { setConnection(data); setUrl(data.url) });
+      load().catch(e => { if (!controller.signal.aborted) setError(e.message) });
+      const refresh = setInterval(() => load().catch(() => {}), 3000);
       return () => { controller.abort(); clearInterval(refresh); };
     }, []);
-    useEffect(() => {
-      // 下载/解压/校验期间自动展开安装区，进度与「取消安装」不会被折叠藏起来。
-      if (installing) setInstallSettings(true);
-    }, [installing]);
-    useEffect(() => {
-      if (!connection) return;
-      const receive = event => {
-        if (event.origin !== comfyFrameOrigin(connection.url) || event.source !== frame.current?.contentWindow || event.data?.source !== 'dsh-comfyui' || event.data.clientId !== clientId.current) return;
-        setBridgeSeen(true);
-        setReady(event.data.ready === true);
-        if (event.data.warning) setError(event.data.warning); else if (event.data.ready) setError(''); else if (event.data.error) setError(event.data.error);
-        sendState();
-      };
-      window.addEventListener('message', receive);
-      const heartbeat = setInterval(sendState, 1000);
-      return () => { window.removeEventListener('message', receive); clearInterval(heartbeat); };
-    }, [connection]);
-    useEffect(() => {
-      setReady(false); setBridgeSeen(false); setBridgeWaitExpired(false);
-      if (!connection) return;
-      const timer = setTimeout(() => setBridgeWaitExpired(true), 12000);
-      return () => clearTimeout(timer);
-    }, [connection?.url, connection?.frameOrigin, connection?.token, epoch]);
-    useEffect(() => {
-      sendState();
-    }, [mcpEnabled, tab.visible, connection]);
-    useEffect(() => { try { localStorage.setItem('dsh.comfyui.zoom', String(zoom)); } catch {} }, [zoom]);
-    const changeZoom = delta => setZoom(value => Math.min(1.25, Math.max(0.5, Math.round((value + delta) * 100) / 100)));
-    async function connect(event) {
-      event.preventDefault(); setSaving(true); setError('');
+    /** 启动：ComfyUI 未运行时先按已选启动文件拉起，再在 AWBotDSH 自带浏览器中打开。 */
+    async function launch() {
+      setBusy(true); setError('');
       try {
-        const data = await comfyApi({ op: 'connect', url }, connection.token);
-        setConnection({ ...data, token: connection.token }); setReady(false); setEpoch(value => value + 1);
-        await comfyApi({ op: 'check' }, connection.token);
-      } catch(e) { setError(e.message); } finally { setSaving(false); }
+        const launcher = connection?.launcher;
+        if (connection && launcher && !launcher.connected && launcher.supported) {
+          if (launcher.selected) await comfyApi({ op: 'launcherSelect', path: launcher.selected.path, kind: launcher.selected.kind }, connection.token);
+          const data = await comfyApi({ op: 'launcherStart' }, connection.token);
+          if (data?.launcher) setConnection(previous => ({ ...previous, launcher: data.launcher }));
+        }
+        openUrl(connection ? connection.url : url);
+      } catch (e) { setError(e.message); } finally { setBusy(false); }
     }
-    async function toggleMcp(enabled) {
-      setSwitching(true); setError('');
-      try { setConnection(await comfyApi({ op: 'setMcpEnabled', enabled }, connection.token)); }
-      catch(e) { setError(e.message); } finally { setSwitching(false); }
-    }
-    async function copyConfig() {
-      try { await navigator.clipboard.writeText(JSON.stringify(connection.mcp.clientConfig, null, 2)); setCopied(true); }
-      catch { setError('复制失败，请选中下方配置手动复制。'); }
-    }
-    const src = connection ? comfyFrameUrl(connection.url, { clientId: clientId.current, sessionId, bridgeOrigin: connection.frameOrigin }) : null;
-    if (connection?.launcher?.connected) loadedFrameUrl.current = connection.url;
-    const bridgeMissing = connection && connection.launcher?.connected !== false && mcpEnabled && !bridgeSeen && bridgeWaitExpired;
-    const installation = connection?.extensionInstallation;
-    const installationHelp = installation?.status === 'failed' || installation?.status === 'unconfigured'
-      ? (readLocale().active.startsWith('zh') ? installation.message : installation.messageEn || installation.message) : t('尚未收到 AI 桥接扩展连接。请确认 ComfyUI 可访问、已安装扩展；首次安装后重启 ComfyUI 并刷新面板。Docker 用户需确认扩展所在目录已持久化挂载。');
-    const setupLink = () => h('a', { href: readLocale().active.startsWith('zh') ? 'https://github.com/mangfufu/dsh-comfyui-web#comfyui-extension-install' : 'https://github.com/mangfufu/dsh-comfyui-web/blob/main/README.en.md#comfyui-extension-install', target: '_blank', rel: 'noopener noreferrer' }, t('安装说明'));
+    const statusLabel = !connection ? t('正在连接本机 ComfyUI…')
+      : connection.launcher?.connected === false ? t('ComfyUI 未运行')
+      : !mcpEnabled ? t('AI 操作已关闭') : t('ComfyUI 已就绪');
     return h('section', { className: 'dsh-comfy', 'aria-label': t('ComfyUI 工作台') },
       h('style', null, CSS),
       h('div', { className: 'dsh-comfy-bar' },
-        h('span', { className: 'dsh-comfy-state', role: 'status' }, h('i', { className: 'dsh-comfy-dot' + (!mcpEnabled ? ' off' : ready ? ' ready' : '') }), !mcpEnabled ? t('AI 操作已关闭') : ready ? t('AI 已连接') : bridgeMissing ? t('AI 尚未连接') : t('等待 ComfyUI')),
-        h('div', { className: 'dsh-comfy-zoom', role: 'group', 'aria-label': t('ComfyUI 界面缩放') },
-          h('button', { type: 'button', onClick: () => changeZoom(-0.05), disabled: zoom <= 0.5, 'aria-label': t('缩小 ComfyUI 界面') }, '−'),
-          h('button', { type: 'button', onClick: () => setZoom(1), title: t('恢复 100% 大小'), 'aria-label': t('当前缩放 {percent}%，点击恢复 100%', { percent: Math.round(zoom * 100) }) }, Math.round(zoom * 100) + '%'),
-          h('button', { type: 'button', onClick: () => changeZoom(0.05), disabled: zoom >= 1.25, 'aria-label': t('放大 ComfyUI 界面') }, '+')),
-        h('button', { type: 'button', className: 'dsh-comfy-privacy', role: 'switch', 'aria-checked': imagePrivacy, 'aria-label': t('图片对话中模糊'),
-          onClick: () => setImagePrivacy(!imagePrivacy), title: t('只影响本插件在对话中返回的图片和视频；左上角的小眼睛可单独切换。') },
-          h('span', null, t('图片对话中模糊')), h('span', { className: 'dsh-comfy-privacy-track', 'aria-hidden': true }),
-          h('span', { className: 'dsh-comfy-privacy-state', 'aria-hidden': true }, imagePrivacy ? t('开') : t('关'))),
-        h('button', { type: 'button', onClick: () => { setReady(false); setEpoch(v => v + 1); }, title: t('刷新 ComfyUI 页面') }, t('刷新')),
-        h('button', { type: 'button', onClick: () => setInstallSettings(v => !v), 'aria-expanded': installSettings,
-          'aria-controls': 'comfy-install-' + clientId.current }, t('安装 ComfyUI')),
-        h('button', { type: 'button', onClick: () => setLaunchSettings(v => !v), 'aria-expanded': launchSettings || connection?.launcher?.connected === false }, t('启动设置')),
-        h('button', { type: 'button', onClick: () => { setSettings(v => !v); setCopied(false); }, 'aria-expanded': settings }, t('连接设置'))),
-      installSettings && connection ? h('div', { className: 'dsh-comfy-launch', id: 'comfy-install-' + clientId.current },
-        h(InstallControls, { connection, askAgent, sessionId })) : null,
-      connection?.launcher && (launchSettings || !connection.launcher.connected) ? h(LauncherControls, { connection,
-        onChange: launcher => setConnection(previous => ({ ...previous, launcher })) }) : null,
-      settings ? h('div', { className: 'dsh-comfy-settings', 'aria-label': t('连接设置') },
-        h('div', { className: 'dsh-comfy-settings-head' }, h('strong', null, t('连接与 AI 操作')),
-          h('label', { className: 'dsh-comfy-switch' }, h('input', { type: 'checkbox', role: 'switch', checked: mcpEnabled, disabled: !connection || switching,
-            onChange: e => toggleMcp(e.target.checked) }), switching ? t('保存中…') : t('允许 AI 操作'))),
-        h('p', null, mcpEnabled ? bridgeSeen ? t('AI 可读取、修改并运行当前工作流。') : t('连接后，AI 即可操作工作流。') : t('已关闭 AI 操作，仍可手动编辑和生成。')),
-        !bridgeSeen && installation?.status !== 'installed' ? h(React.Fragment, null,
-          h('p', null, t('请按照安装说明完成连接设置。'), ' ', setupLink()), diagnostics(installationHelp)) : null,
-        h('form', { onSubmit: connect },
-          h('label', { htmlFor: 'comfy-url-' + clientId.current }, t('ComfyUI 地址')),
-          h('input', { id: 'comfy-url-' + clientId.current, type: 'url', required: true, value: url, onChange: e => setUrl(e.target.value) }),
-          h('button', { type: 'submit', disabled: saving || !connection }, saving ? t('连接中…') : t('保存并连接'))),
-        connection?.mcp ? h('details', null, h('summary', null, t('连接其他 AI 应用')),
-            h('p', null, t('MCP 地址：'), h('code', null, connection.mcp.endpoint)),
-            h('textarea', { readOnly: true, rows: 7, value: JSON.stringify(connection.mcp.clientConfig, null, 2), 'aria-label': t('MCP 客户端配置') }),
-            h('button', { type: 'button', onClick: copyConfig }, copied ? t('已复制') : t('复制配置')),
-            h('p', null, t('dsh 已自动接入；这份配置可用于本机其他支持 MCP 的客户端。'))) : null) : null,
+        h('span', { className: 'dsh-comfy-state', role: 'status' },
+          h('i', { className: 'dsh-comfy-dot' + (!mcpEnabled ? ' off' : ready ? ' ready' : '') }), statusLabel),
+        // 共享算力的 ComfyUI 由共享算力插件托管：设置与安装都在那边。
+        h('button', { type: 'button', onClick: openLocalCompute, title: t('在本地算力中设置 ComfyUI') }, t('本地算力设置')),
+        h('button', { type: 'button', onClick: () => { void launch() }, disabled: busy || !connection, title: t('在 AWBotDSH 自带浏览器中打开 ComfyUI，可改节点、预览并让 AI 操作') }, busy ? t('正在处理…') : t('启动')),
+        h('button', { type: 'button', onClick: () => { setDrawer(null); setError(''); comfyApi(null, null).then(data => { setConnection(data); setUrl(data.url) }).catch(e => setError(e.message)); } }, t('刷新'))),
       error ? h('div', { className: 'dsh-comfy-note' }, h('p', { role: 'alert' }, userMessage(error)), diagnostics(error)) : null,
-      bridgeMissing && connection?.launcher?.connected !== false ? h('div', { className: 'dsh-comfy-note' },
-        h('p', { role: 'alert' }, t('AI 暂时无法操作，请刷新页面；仍未连接时查看连接设置。'), ' ', setupLink()), diagnostics(installationHelp)) : null,
-      src && (connection?.launcher?.connected !== false || loadedFrameUrl.current === connection.url) ? h('div', { className: 'dsh-comfy-viewport' }, h('iframe', { key: epoch, ref: frame, className: 'dsh-comfy-frame', src,
-        style: { width: (100 / zoom) + '%', height: (100 / zoom) + '%', transform: 'scale(' + zoom + ')' },
-        title: t('ComfyUI 节点编辑与实时生成预览'), allow: 'clipboard-read; clipboard-write; fullscreen', allowFullScreen: true,
-        onLoad: sendState, referrerPolicy: 'origin' })) : connection?.launcher?.connected === false ? null : h('div', { className: 'dsh-comfy-empty' }, t('正在连接本机 ComfyUI…')),
+      h('div', { className: 'dsh-comfy-hint' },
+        h('span', null, launcherConnected ? t('ComfyUI 已就绪') : t('ComfyUI 未运行'), ' · ', t('ComfyUI 在 AWBotDSH 自带浏览器中打开，本页只做状态、记录与设置。'))),
       h('div', { className: 'dsh-comfy-dock' },
         h('section', { id: 'comfy-history-' + clientId.current, className: 'dsh-comfy-drawer', hidden: drawer !== 'history', 'aria-label': t('改动历史') },
           drawer === 'history' && connection && sessionId && tab.visible ? h(EditHistory, { key: sessionId + ':' + connection.url, connection, sessionId, clientId: clientId.current, ready }) : null),
@@ -1108,6 +871,64 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
     useTranslations();
     return h(React.Fragment, null, h('style', null, CSS), h('button', { type: 'button', className: 'dsh-comfy-entry', onClick: open, title: t('在右侧打开 ComfyUI，可改节点、预览并让 AI 操作') },
       h('svg', { width: 15, height: 15, viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor', 'aria-hidden': true }, h('rect', { x: 2, y: 3, width: 5, height: 5, rx: 1 }), h('rect', { x: 13, y: 12, width: 5, height: 5, rx: 1 }), h('path', { d: 'M7 5.5h4v9h2' })), 'ComfyUI'));
+  }
+  function comfyOpenError(code, message) {
+    const error = new Error(message || code);
+    error.code = code;
+    return error;
+  }
+  function classifyComfyStartError(error) {
+    const message = error instanceof Error ? error.message : String(error || '');
+    if (/请先检测或选择启动路径|保存的启动路径已失效|所选启动入口不可用|启动路径|启动文件/.test(message)) return comfyOpenError('need-setup', message);
+    if (/不支持本机启动|仅支持 Windows/.test(message)) return comfyOpenError('unsupported', message);
+    return comfyOpenError('failed', message);
+  }
+  async function startComfyAndWait(settings, { signal, timeoutMs, pollingMs }) {
+    const launcher = settings.launcher;
+    try {
+      if (launcher.selected) await comfyApi({ op: 'launcherSelect', path: launcher.selected.path, kind: launcher.selected.kind }, settings.token, signal);
+      const started = await comfyApi({ op: 'launcherStart' }, settings.token, signal);
+      if (started?.connected === true) return settings;
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      throw classifyComfyStartError(error);
+    }
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      if (signal?.aborted) throw signal.reason ?? new Error('Aborted');
+      await new Promise(resolve => setTimeout(resolve, pollingMs));
+      let current = null;
+      try {
+        current = await comfyApi(null, null, signal);
+      } catch (error) {
+        if (signal?.aborted) throw error;
+      }
+      const status = current?.launcher;
+      if (status?.connected === true) return current;
+      if (status?.phase === 'failed') throw comfyOpenError('failed', typeof status.error === 'string' ? status.error : '');
+      if (Date.now() >= deadline) throw comfyOpenError('timeout', '');
+    }
+  }
+  /** 启动（如需）ComfyUI 并在浏览器中打开：未运行时先拉起，等就绪后再打开，过程中回报阶段。 */
+  export async function launchAndOpenComfyUI(options = {}) {
+    const { openUrl, onPhase, signal, timeoutMs = 120000, pollingMs = 1000 } = options;
+    const report = phase => { try { onPhase?.(phase); } catch {} };
+    report('opening');
+    let settings;
+    try {
+      settings = await comfyApi(null, null, signal);
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      throw comfyOpenError('connect-failed', error instanceof Error ? error.message : '');
+    }
+    const launcher = settings?.launcher;
+    if (launcher && launcher.connected !== true && launcher.supported) {
+      report('starting');
+      settings = await startComfyAndWait(settings, { signal, timeoutMs, pollingMs });
+    }
+    const url = typeof settings?.url === 'string' ? settings.url : '';
+    if (!url) throw comfyOpenError('connect-failed', '');
+    openUrl(url);
   }
   function apply(ctx) {
     installLocale(ctx);
@@ -1133,19 +954,22 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
     ctx.effect(() => ctx.sidebarRightTabs.register({ id: ID, kind: ID, keepMounted: true, title: () => 'ComfyUI',
       guide: [{ id: 'comfyui', order: 35, title: () => 'ComfyUI', description: () => t('节点编辑 · 实时预览 · AI 操作') }] }));
     ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({ name: 'sidebar.right.pane.tab', key: ID,
-      inject: () => ({ attachGalleryImage: ctx.conversation?.createDrafts && ctx.sessions?.binding
-        ? (sessionId, item, signal) => addGalleryImage(ctx, sessionId, item, signal) : null,
-        askAgent: ctx.sessions?.binding && ctx.conversation?.input?.for
-          ? (sessionId, text) => {
-              try {
-                const binding = ctx.sessions.binding(sessionId);
-                const input = binding && ctx.conversation.input.for(binding.ctx);
-                if (!input?.setDraft) return false;
-                input.setDraft(text);
-                return true;
-              } catch { return false; }
-            }
-          : null }) }, Body)));
+      inject: () => ({
+        attachGalleryImage: ctx.conversation?.createDrafts && ctx.sessions?.binding
+          ? (sessionId, item, signal) => addGalleryImage(ctx, sessionId, item, signal) : null,
+        // 启动后的 ComfyUI 页面在 AWBotDSH 自带的 Chromium 浏览器页签中打开，不在面板里渲染。
+        openUrl: url => {
+          try { ctx.sidebarRight.openTab('browser', { params: { url } }); } catch { window.open(url, '_blank', 'noopener'); }
+        },
+        // 设置统一在本地算力插件：优先切到它的主面板，装不到时退回设置页。
+        openLocalCompute: () => {
+          const layout = ctx.get('layout');
+          try {
+            if (layout) { layout.selectPanel(LOCAL_COMPUTE_PANEL_ID); return; }
+          } catch {}
+          window.open('/settings', '_blank', 'noopener');
+        },
+      }) }, Body)));
     ctx.effect(() => ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({ name: 'conversation.session.header.utilities', id: ID, order: 35,
       inject: () => ({ open: () => ctx.sidebarRight.openTab(ID) }) }, Entry)));
   }
@@ -1163,5 +987,9 @@ export function installLocale(ctx) {
 }
 
 export function ComfyUIPanel({ sessionId }) {
-  return h(Body, { sessionId, useTabInfo: () => ({ tab: { visible: true } }), attachGalleryImage: null, askAgent: null });
+  return h(Body, {
+    sessionId, useTabInfo: () => ({ tab: { visible: true } }), attachGalleryImage: null,
+    openUrl: url => { window.open(url, '_blank', 'noopener'); },
+    openLocalCompute: () => { window.open('/settings', '_blank', 'noopener'); },
+  });
 }

@@ -18,10 +18,17 @@ import {
 import {
   AI_EDIT_SIZES, AI_ERASE_SCOPES, AI_GENERATE_SIZES, AI_IMAGE_TOOLS, AI_RESTORE_SCALES,
   AI_RESTORE_STRENGTHS, AI_TOOL_DEFAULT_SETTINGS, AI_WATERMARK_TARGETS, aiImageTool,
-  aiResultPlacement, aiToolNeedsPrompt, buildAiToolInput, selectionRegion,
+  aiToolNeedsPrompt, buildAiToolInput,
   type AiEraseScope, type AiImageToolId, type AiRestoreStrength, type AiToolSettings,
   type AiWatermarkTarget,
 } from './ai-tools.js'
+import { cloudAssetAvailability, publishAiResult, type CloudAssetAvailability } from './ai-cloud.js'
+import {
+  aiOperationReadiness, aiRegionBox, aiRegionRect, aiRequestSize, aiSelectionMask, aiToolRule,
+  draftAiOperation, fitInto, planAiApply, replaceLayer, selectionRect,
+  type AiBlockerCode, type AiCandidate, type AiCandidateChoice, type AiOperationDraft,
+  type AiTargetPlacement, type AiTargetRegion, type AiTargetSource,
+} from './ai-operation.js'
 import {
   FIT_PADDING, ZOOM_MAX, ZOOM_MIN, ZOOM_PRESETS, fitZoom, formatPixels, formatZoom, parseZoomInput,
   selectionSummary, zoomPresetFor,
@@ -39,7 +46,7 @@ import {
 import {
   consumeImageEditorEntry, entryImportRelative, watchImageEditorEntry, type ImageEditorEntry,
 } from './entry-context.js'
-import { featherMask, maskBounds, rasterizeSelection, type MaskImage } from './selection-mask.js'
+import { maskBounds, rasterizeSelection, type MaskImage } from './selection-mask.js'
 import { refineMask } from './selection-edge.js'
 import { healPatch } from './spot-heal.js'
 import { inpaintMask } from './inpaint.js'
@@ -91,6 +98,8 @@ interface AiRequest {
   readonly prompt: string
   /** Localized tool title; names the result layer or document. */
   readonly label: string
+  /** Target snapshot taken when the request was proposed. */
+  readonly draft?: AiOperationDraft
 }
 
 type PanelKind = 'hue' | 'exposure' | 'levels' | 'curves' | 'effects' | 'balance'
@@ -195,8 +204,26 @@ function resizeMask(
   return canvas
 }
 
-export function canvasOffset(
-  anchor: CanvasAnchor,
+/**
+ * Decide whether an applied AI result is also published to the asset library.
+ *
+ * Publishing happens only when the user kept the opt-in checked and the
+ * channel probe said the platform is bound; every other case is explained in
+ * the panel instead of being silently dropped.
+ * @param checked - the 「同时保存到资产库」 checkbox state.
+ * @param availability - last probe result; null means the probe has not answered.
+ * @returns whether to publish, and the reason shown when it does not.
+ */
+export function cloudSaveDecision(
+  checked: boolean,
+  availability: { readonly available: boolean; readonly detail?: string } | null,
+): { readonly publish: boolean; readonly reason: string } {
+  if (!checked) return { publish: false, reason: 'unchecked' }
+  if (availability?.available !== true) return { publish: false, reason: availability?.detail || 'unavailable' }
+  return { publish: true, reason: '' }
+}
+
+export function canvasOffset(  anchor: CanvasAnchor,
   oldWidth: number,
   oldHeight: number,
   newWidth: number,
@@ -819,6 +846,25 @@ export function ImageEditor({ locale, onBack }: Props) {
   const [selectionContrast, setSelectionContrast] = useState(0)
   const [selectionDensity, setSelectionDensity] = useState(100)
   const [aiConfirm, setAiConfirm] = useState<AiRequest | null>(null)
+  // 目标轴：源 / 区域 / 输出。区域为 null 时跟随当前选区。
+  const [aiSource, setAiSource] = useState<AiTargetSource>('visible-composite')
+  const [aiPlacement, setAiPlacement] = useState<AiTargetPlacement>('new-layer')
+  const [aiRegionPick, setAiRegionPick] = useState<AiTargetRegion | null>(null)
+  // 参考图层：只传图层 id，文件仍留在项目里；按顺序排在源图之后。
+  const [aiReferenceIds, setAiReferenceIds] = useState<string[]>([])
+  // 候选结果：先预览，再由用户决定应用去向或丢弃，不直接提交。
+  const [aiCandidate, setAiCandidate] = useState<AiCandidate | null>(null)
+  const [aiCompare, setAiCompare] = useState(false)
+  // 云端资产保存：可用性探测（失败不阻塞编辑器）、用户勾选与面板内的保存状态行。
+  const [cloudAsset, setCloudAsset] = useState<CloudAssetAvailability | null>(null)
+  const [cloudAssetProbing, setCloudAssetProbing] = useState(false)
+  const [saveToCloudAsset, setSaveToCloudAsset] = useState(true)
+  const [cloudSaveState, setCloudSaveState] = useState<
+    | { phase: 'saving' }
+    | { phase: 'saved'; url: string }
+    | { phase: 'failed'; reason: string }
+    | { phase: 'skipped'; reason: string }
+  | null>(null)
   const [crop, setCrop] = useState<CropRect | null>(null)
   const [cropAspect, setCropAspect] = useState<CropAspect>('free')
   const [curveChannel, setCurveChannel] = useState<'rgb' | 'r' | 'g' | 'b'>('rgb')
@@ -942,6 +988,21 @@ export function ImageEditor({ locale, onBack }: Props) {
       })
     return () => { live = false }
   }, [])
+
+  /** 探测云端资产通道；失败只落到面板状态，不阻塞编辑器。 */
+  const probeCloudAsset = useCallback(async () => {
+    setCloudAssetProbing(true)
+    try {
+      setCloudAsset(await cloudAssetAvailability())
+    } finally {
+      setCloudAssetProbing(false)
+    }
+  }, [])
+
+  // 打开编辑器时探测一次；状态变化后可在面板内点「重新探测」。
+  useEffect(() => {
+    void probeCloudAsset()
+  }, [probeCloudAsset])
 
   // 画布入口：读取目标项目与可选图片；没有上下文时保持空编辑器。
   // 编辑器首次打开后会常驻，因此同时订阅 storage 事件，处理再次从画布打开。
@@ -4016,8 +4077,6 @@ export function ImageEditor({ locale, onBack }: Props) {
     count: recentAssetRows.length,
   })
   const aiToolDef = aiImageTool(aiTool)
-  // 确认框展示发起时的能力，而不是用户此刻切换到的能力。
-  const aiConfirmDef = aiConfirm ? aiImageTool(aiConfirm.tool) : null
   const aiModelInfo = useMemo(() => describeAiModel({
     explicit: aiModel,
     imageCatalog: aiModels,
@@ -4033,28 +4092,53 @@ export function ImageEditor({ locale, onBack }: Props) {
         : aiModelInfo.source === 'catalog'
           ? L('目录默认', 'Catalog default')
           : L('设置默认', 'Settings default')
-  /** Input scope line: what the selected tool sends (canvas, mask or region). */
+  // 操作草稿：工具先/选区先都收敛到这里；选区跨工具保持，不因切换工具清空。
+  const selectedBox = useMemo(() => selectionRect(selection), [selection])
+  const aiDraft = useMemo(() => draftAiOperation({
+    tool: aiTool,
+    prompt: aiPrompt,
+    settings: aiSettings,
+    source: aiSource,
+    placement: aiPlacement,
+    region: aiRegionPick,
+    selection,
+    doc: doc ? { width: doc.width, height: doc.height } : null,
+    box: selectedBox,
+    referenceLayerIds: aiReferenceIds,
+    model: aiModelInfo.model,
+    modelName: aiModelInfo.modelName,
+    provider: aiModelInfo.provider,
+  }), [aiModelInfo, aiPlacement, aiPrompt, aiReferenceIds, aiRegionPick, aiSettings, aiSource, aiTool, doc, selectedBox, selection])
+  const aiReadiness = aiOperationReadiness(aiDraft)
+  const aiRegion = aiRegionRect(aiDraft)
+  const aiRule = aiToolRule(aiTool)
+  const aiBlockerText = (code: AiBlockerCode): string => {
+    if (code === 'no-canvas') return L('先打开一张图片', 'Open an image first')
+    if (code === 'no-region') return L('该工具需要区域：请先建立选区或框选区域', 'This tool needs a region: make a selection or drag a box')
+    if (code === 'no-prompt') return L('请填写 AI 提示词', 'Enter an AI prompt')
+    return L('请先在 设置 → 模型 选择默认图像模型', 'Choose a default image model in Settings → Models first')
+  }
+  /** Region line: which region the draft resolves to and its pixel size. */
   const aiScopeLabel = (() => {
-    if (!aiToolDef.needsCanvas) return L('文生图：不需要画布', 'Text to image: no canvas needed')
+    if (!aiRule.needsSource && !doc) return L('文生图：不需要画布', 'Text to image: no canvas needed')
     if (!doc) return L('打开图片后可用', 'Open an image first')
-    const size = formatPixels(doc.width, doc.height)
-    if (aiToolDef.selectionMask) {
-      const summary = selectionSummary(selectionSize)
-      return summary
-        ? `${L('蒙版：当前选区', 'Mask: selection')} · ${summary} · ${L('羽化', 'Feather')} ${maskFeather}`
-        : `${L('蒙版：整图', 'Mask: whole image')} · ${size}`
+    if (!aiRegion) {
+      return aiDraft.region === 'selection' || aiDraft.region === 'box'
+        ? L('区域为空：请重新建立选区', 'Empty region: make a new selection')
+        : `${L('区域：整图', 'Region: whole image')} · ${formatPixels(doc.width, doc.height)}`
     }
-    if (aiToolDef.selectionBox) {
-      const summary = selectionSummary(selectionSize)
-      return summary
-        ? `${L('区域：当前选区', 'Region: selection')} · ${summary}`
-        : `${L('区域：整图', 'Region: whole image')} · ${size}`
-    }
-    return `${L('输入：当前画布', 'Input: current canvas')} · ${size}`
+    const size = formatPixels(aiRegion.width, aiRegion.height)
+    if (aiDraft.region === 'selection') return `${L('区域：当前选区', 'Region: selection')} · ${size}`
+    if (aiDraft.region === 'box') return `${L('区域：框选区域', 'Region: box region')} · ${size}`
+    return `${L('区域：整图', 'Region: whole image')} · ${size}`
   })()
   const aiModelReady = aiModelInfo.model !== ''
-  // 提交按钮：忙碌、无模型或所选工具需要画布但没有文档时都不可用。
-  const aiRunDisabled = aiBusy || !aiModelReady || (aiToolDef.needsCanvas && !doc)
+  // 提交按钮：忙碌，或草稿仍有缺项（缺区域/缺提示词/缺模型/缺画布）时不可用。
+  const aiRunDisabled = aiBusy || !aiReadiness.ready
+  // 工具需要区域而当前没有时，明确提示；有选区时草稿会自动带入。
+  const aiRegionHint = aiRule.needsSource && doc && !selection && !aiRegion
+    ? aiBlockerText('no-region')
+    : ''
   const exportTarget = doc ? resolveExportTarget(exportPreset, doc, assetFormat) : null
   const exportTargetLabel = exportTarget
     ? formatExportTarget(exportTarget, L('最终', 'Target'), L('原始', 'Original'))
@@ -4096,33 +4180,53 @@ export function ImageEditor({ locale, onBack }: Props) {
 
   const proposeAi = useCallback((tool: AiImageToolId) => {
     const def = aiImageTool(tool)
-    const current = editorStore.getDocument()
-    if (def.needsCanvas && !current) {
-      showToast(L('先打开一张图片', 'Open an image first'))
-      return
-    }
     if (aiBusy) return
-    const prompt = aiPrompt.trim()
-    if (aiToolNeedsPrompt(tool, aiSettings) && !prompt) {
-      showToast(L('请填写 AI 提示词', 'Enter an AI prompt'))
-      return
-    }
-    // 模型必须显式解析：没有默认就指引去设置，不静默使用目录首项。
-    if (!aiModelInfo.model) {
-      showToast(L('请先在 设置 → 模型 选择默认图像模型', 'Choose a default image model in Settings → Models first'))
+    // 草稿先收敛目标与动作，再判断缺项：缺区域/缺提示词/缺模型都在这里拦住。
+    const current = editorStore.getDocument()
+    const activeSelection = editorStore.getSelection()
+    const draft = draftAiOperation({
+      tool,
+      prompt: aiPrompt,
+      settings: aiSettings,
+      source: aiSource,
+      placement: aiPlacement,
+      region: aiRegionPick,
+      selection: activeSelection,
+      doc: current ? { width: current.width, height: current.height } : null,
+      box: selectionRect(activeSelection),
+      referenceLayerIds: aiReferenceIds,
+      model: aiModelInfo.model,
+      modelName: aiModelInfo.modelName,
+      provider: aiModelInfo.provider,
+    })
+    const readiness = aiOperationReadiness(draft)
+    const first = readiness.blockers[0]
+    if (first) {
+      const reason = first === 'no-canvas'
+        ? L('先打开一张图片', 'Open an image first')
+        : first === 'no-region'
+          ? L('该工具需要区域：请先建立选区或框选区域', 'This tool needs a region: make a selection or drag a box')
+          : first === 'no-prompt'
+            ? L('请填写 AI 提示词', 'Enter an AI prompt')
+            : L('请先在 设置 → 模型 选择默认图像模型', 'Choose a default image model in Settings → Models first')
+      showToast(reason)
       return
     }
     setAiError('')
-    const request: AiRequest = { tool, prompt, label: T(def.titleKey) }
+    const request: AiRequest = { tool, prompt: draft.prompt.trim(), label: T(def.titleKey), draft }
     setAiLast(request)
     setAiConfirm(request)
-  }, [aiBusy, aiModelInfo.model, aiPrompt, aiSettings, L, T, showToast])
+  }, [aiBusy, aiModelInfo, aiPlacement, aiPrompt, aiReferenceIds, aiRegionPick, aiSettings, aiSource, L, T, showToast])
 
   const runAi = useCallback(async (request: AiRequest) => {
-    const def = aiImageTool(request.tool)
     const current = editorStore.getDocument()
-    if ((def.needsCanvas && !current) || aiBusy) return
+    const draft = request.draft ?? aiDraft
+    const rule = aiToolRule(request.tool)
+    if ((rule.needsSource && !current) || aiBusy) return
     setAiConfirm(null)
+    setAiCandidate(null)
+    setAiCompare(false)
+    setCloudSaveState(null)
     setAiBusy(true)
     setAiCancelled(false)
     setAiError('')
@@ -4134,20 +4238,30 @@ export function ImageEditor({ locale, onBack }: Props) {
       let maskUpload: UploadedFile | null = null
       let box: { x: number; y: number; width: number; height: number } | null = null
       if (current) {
-        box = def.selectionBox ? selectionRegion(editorStore.getSelection(), current.width, current.height) : null
-        if (def.needsCanvas) {
+        box = rule.boxFromSelection ? aiRegionBox(draft) : null
+        if (rule.needsSource) {
           setAiStatus(L('正在合成画布…', 'Compositing canvas…'))
-          const blob = await new Promise<Blob | null>((resolve) =>{  compositeDoc(current).toBlob(resolve, 'image/png') })
+          // 源：当前图层只取活动图层，可见合成为整张文档。
+          const active = current.layers.find(layer => layer.id === current.activeLayerId)
+          const sourceCanvas = draft.source === 'active-layer' && active
+            ? (() => {
+              const canvas = document.createElement('canvas')
+              canvas.width = Math.max(1, Math.round(current.width))
+              canvas.height = Math.max(1, Math.round(current.height))
+              const ctx = canvas.getContext('2d')
+              if (ctx) drawDocumentLayers(ctx, { ...current, layers: [active], groups: [] })
+              return canvas
+            })()
+            : compositeDoc(current)
+          const blob = await new Promise<Blob | null>((resolve) =>{  sourceCanvas.toBlob(resolve, 'image/png') })
           if (!blob) throw new Error(L('画布合成失败', 'Canvas export failed'))
           setAiStatus(L('正在上传画布…', 'Uploading canvas…'))
           uploaded = await uploadCanvas(blob, `${current.name || 'canvas'}-${Date.now()}.png`)
           // 蒙版只由当前选区生成：用户不需要再上传同一张图。
-          const selected = def.selectionMask ? editorStore.getSelection() : null
-          if (selected) {
-            let mask = rasterizeSelection(selected, current.width, current.height)
+          const mask = aiSelectionMask(draft, maskFeather)
+          if (mask) {
             const bounds = maskBounds(mask)
             if (bounds.width > 0 && bounds.height > 0) {
-              if (maskFeather > 0) mask = featherMask(mask, maskFeather)
               const maskCanvas = document.createElement('canvas')
               maskCanvas.width = current.width
               maskCanvas.height = current.height
@@ -4172,8 +4286,26 @@ export function ImageEditor({ locale, onBack }: Props) {
       // 显式模型：无解析结果则停止，不静默取目录首项。
       const model = resolveImageModel(aiModel, aiModels, aiModelDefaults)
       if (!model) throw new Error(L('请先在 设置 → 模型 选择默认图像模型', 'Choose a default image model in Settings → Models first'))
-      const input = buildAiToolInput(request.tool, aiSettings, request.prompt, {
-        image: uploaded, mask: maskUpload, box, model,
+      // 参考图层：与源图一样上传成项目文件，按用户选择顺序排在源图之后（最多 3 张）。
+      const references: Array<{ relative: string; url: string; name: string; bytes: number }> = []
+      for (const layerId of draft.referenceLayerIds) {
+        const layer = current?.layers.find(item => item.id === layerId)
+        if (!layer || !layer.visible) continue
+        const canvas = document.createElement('canvas')
+        canvas.width = Math.max(1, Math.round(current?.width ?? 1))
+        canvas.height = Math.max(1, Math.round(current?.height ?? 1))
+        const context = canvas.getContext('2d')
+        if (!context || !current) continue
+        drawDocumentLayers(context, { ...current, layers: [layer], groups: [] })
+        const referenceBlob = await new Promise<Blob | null>((resolve) =>{  canvas.toBlob(resolve, 'image/png') })
+        if (!referenceBlob) continue
+        const uploadedReference = await uploadCanvas(referenceBlob, `reference-${layer.name || layer.id}-${Date.now()}.png`)
+        references.push(uploadedReference)
+      }
+      // 选区区域让模型按选区尺寸工作：尺寸字符串由草稿派生。
+      const settings: AiToolSettings = { ...aiSettings, size: aiRequestSize(draft) }
+      const input = buildAiToolInput(request.tool, settings, request.prompt, {
+        image: uploaded, ...(references.length === 0 ? {} : { references }), mask: maskUpload, box, model,
       })
       setAiStatus(L('正在生成…', 'Generating…'))
       // 上传期间已取消：不再向宿主提交新任务。
@@ -4192,16 +4324,36 @@ export function ImageEditor({ locale, onBack }: Props) {
       const image = await loadImageElement(src)
       const width = image.naturalWidth || image.width
       const height = image.naturalHeight || image.height
-      const placement = aiResultPlacement(editorStore.getDocument() ?? current, request.label, image, src, width, height)
-      if (placement.kind === 'document') {
-        openDocumentInTab(placement.doc)
-        showToast(L('AI 结果已打开为新文档', 'AI result opened as a new document'))
-      } else {
-        setDocument(placement.doc)
-        pushHistory(placement.doc)
-        setPaintRevision(value => value + 1)
-        showToast(L('AI 结果已作为新图层加入', 'AI result added as a new layer'))
-      }
+      const region = aiRegionRect(draft)
+      // 局部结果先按选区蒙版融合成烘焙画布：选区外像素保持透明，不覆盖原图。
+      const baked = region && current && maskUpload
+        ? bakeLocalResult(current, image, region, draft, maskFeather)
+        : null
+      // 候选态：只预览，等用户选择应用去向或丢弃；不直接提交。
+      setAiCandidate({
+        label: request.label,
+        src,
+        image,
+        width,
+        height,
+        region,
+        mask: null,
+        canvas: baked,
+        metadata: {
+          tool: request.tool,
+          prompt: request.prompt,
+          model,
+          modelName: draft.modelName,
+          provider: draft.provider,
+          source: draft.source,
+          sourceLayerId: current?.activeLayerId ?? null,
+          referenceLayerIds: draft.referenceLayerIds,
+          region: draft.region,
+          regionRect: region,
+          createdAt: new Date().toISOString(),
+        },
+      })
+      setAiStatus('')
     } catch (error) {
       // 用户主动取消沿用 waitAiTask 的取消结论：提示“已取消”，不当作失败。
       if (controller.signal.aborted) {
@@ -4217,7 +4369,7 @@ export function ImageEditor({ locale, onBack }: Props) {
       setAiBusy(false)
       setAiStatus('')
     }
-  }, [L, aiBusy, aiModel, aiModels, aiModelDefaults, aiSettings, maskFeather, openDocumentInTab, pushHistory, setDocument, showToast])
+  }, [L, aiBusy, aiDraft, aiModel, aiModels, aiModelDefaults, aiSettings, maskFeather, showToast])
 
   const cancelAi = useCallback(() => {
     const controller = aiAbortRef.current
@@ -4225,6 +4377,255 @@ export function ImageEditor({ locale, onBack }: Props) {
     setAiStatus(L('正在取消…', 'Cancelling…'))
     controller.abort()
   }, [L])
+
+  /**
+   * Fuse a local result with the selection mask: the result is contain-fitted
+   * into the region, clipped to the feathered mask, and returned as a
+   * document-sized canvas whose outside pixels stay transparent.
+   */
+  const bakeLocalResult = useCallback((
+    current: EditorDoc,
+    result: HTMLImageElement,
+    region: CropRect,
+    draft: AiOperationDraft,
+    feather: number,
+  ): HTMLCanvasElement | null => {
+    const mask = aiSelectionMask(draft, feather)
+    if (!mask) return null
+    const canvas = document.createElement('canvas')
+    canvas.width = current.width
+    canvas.height = current.height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return null
+    const fitted = fitInto({ width: result.naturalWidth || result.width, height: result.naturalHeight || result.height }, region)
+    ctx.drawImage(result, fitted.x, fitted.y, fitted.width, fitted.height)
+    // 选区外一律清零：用蒙版做 destination-in。
+    const maskCanvas = document.createElement('canvas')
+    maskCanvas.width = mask.width
+    maskCanvas.height = mask.height
+    const maskCtx = maskCanvas.getContext('2d')
+    if (!maskCtx) return null
+    const image = maskCtx.createImageData(mask.width, mask.height)
+    for (let index = 0; index < mask.alpha.length; index += 1) {
+      const alpha = mask.alpha[index] ?? 0
+      image.data[index * 4] = 255
+      image.data[index * 4 + 1] = 255
+      image.data[index * 4 + 2] = 255
+      image.data[index * 4 + 3] = alpha
+    }
+    maskCtx.putImageData(image, 0, 0)
+    ctx.globalCompositeOperation = 'destination-in'
+    ctx.drawImage(maskCanvas, 0, 0)
+    ctx.globalCompositeOperation = 'source-over'
+    return canvas
+  }, [])
+
+  /** Preview canvas for the candidate card: result, compared against the mask. */
+  const aiCandidatePreview = useMemo(() => {
+    const candidate = aiCandidate
+    if (!candidate) return null
+    const fitted = candidate.region
+      ? fitInto({ width: candidate.width, height: candidate.height }, candidate.region)
+      : { x: 0, y: 0, width: candidate.width, height: candidate.height, scale: 1 }
+    return {
+      src: candidate.src,
+      x: fitted.x,
+      y: fitted.y,
+      width: fitted.width,
+      height: fitted.height,
+      scale: fitted.scale,
+    }
+  }, [aiCandidate])
+
+  /** Thumbnail of the document before the candidate, for the compare toggle. */
+  const aiOriginalPreview = useMemo(() => {
+    if (!aiCompare || !doc) return ''
+    return compositeDoc(doc).toDataURL('image/png')
+  }, [aiCompare, doc])
+
+  /** Tool parameters as localized rows for the operation card. */
+  const aiParamLines = ((): string[] => {
+    if (aiTool === 'image-watermark') {
+      const option = AI_WATERMARK_TARGETS.find(item => item.value === aiSettings.target)
+      return [`${L('去除内容', 'Remove')}：${option ? T(option.labelKey) : aiSettings.target}`]
+    }
+    if (aiTool === 'image-restore') {
+      const option = AI_RESTORE_STRENGTHS.find(item => item.value === aiSettings.strength)
+      return [
+        `${L('修复侧重', 'Focus')}：${option ? T(option.labelKey) : aiSettings.strength}`,
+        `${L('输出尺寸', 'Output size')}：${aiSettings.scale || L('模型默认', 'Model default')}`,
+      ]
+    }
+    if (aiTool === 'image-smart-erase') {
+      const option = AI_ERASE_SCOPES.find(item => item.value === aiSettings.scope)
+      return [`${L('清理范围', 'Clean scope')}：${option ? T(option.labelKey) : aiSettings.scope}`]
+    }
+    return [`${L('输出尺寸', 'Output size')}：${aiRequestSize(aiDraft)}`]
+  })()
+
+  /**
+   * Blend a candidate into an existing layer inside the region only.
+   *
+   * The masked result is clipped to the region and the layer's own mask, then
+   * drawn over a copy of the layer; pixels outside the mask are untouched.
+   */
+  const blendResultIntoLayer = useCallback((
+    current: EditorDoc,
+    target: Layer,
+    candidate: AiCandidate,
+  ): Layer | null => {
+    const region = candidate.region ?? { x: 0, y: 0, width: current.width, height: current.height }
+    const resultCanvas = document.createElement('canvas')
+    resultCanvas.width = current.width
+    resultCanvas.height = current.height
+    const resultCtx = resultCanvas.getContext('2d')
+    if (!resultCtx) return null
+    const fitted = fitInto({ width: candidate.width, height: candidate.height }, region)
+    resultCtx.drawImage(candidate.image, fitted.x, fitted.y, fitted.width, fitted.height)
+    if (candidate.canvas) {
+      // 烘焙结果已带蒙版：只取选区内的像素。
+      resultCtx.globalCompositeOperation = 'destination-in'
+      resultCtx.drawImage(candidate.canvas, 0, 0)
+      resultCtx.globalCompositeOperation = 'source-over'
+    }
+    if (target.kind === 'paint') {
+      const ctx = target.canvas.getContext('2d')
+      if (!ctx) return null
+      ctx.drawImage(resultCanvas, 0, 0)
+      return { ...target, ai: candidate.metadata }
+    }
+    if (target.kind === 'image') {
+      const canvas = document.createElement('canvas')
+      canvas.width = current.width
+      canvas.height = current.height
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return null
+      drawLayerContent(ctx, { ...target, x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, flipX: false, flipY: false })
+      ctx.drawImage(resultCanvas, 0, 0)
+      const paint: PaintLayer = {
+        id: target.id,
+        kind: 'paint',
+        name: target.name,
+        canvas,
+        width: current.width,
+        height: current.height,
+        visible: target.visible,
+        opacity: target.opacity,
+        blendMode: target.blendMode,
+        x: 0,
+        y: 0,
+        adjustments: target.adjustments,
+        groupId: target.groupId ?? null,
+        ai: candidate.metadata,
+      }
+      return paint
+    }
+    return null
+  }, [])
+
+  /** 应用后把结果发布到项目/云端资产；失败只提示，不回滚已应用的编辑。 */
+  const saveAiResultToCloud = useCallback((candidate: AiCandidate) => {
+    setCloudSaveState({ phase: 'saving' })
+    const blobPromise: Promise<Blob | null> = candidate.canvas
+      ? new Promise((resolve) => { candidate.canvas?.toBlob(resolve, 'image/png') })
+      : loadImageElement(candidate.src)
+        .then((image) => {
+          const canvas = document.createElement('canvas')
+          canvas.width = image.naturalWidth || image.width
+          canvas.height = image.naturalHeight || image.height
+          canvas.getContext('2d')?.drawImage(image, 0, 0)
+          return new Promise<Blob | null>((resolve) => { canvas.toBlob(resolve, 'image/png') })
+        })
+        .catch(() => null)
+    void blobPromise.then(async (blob) => {
+      if (!blob) {
+        const reason = L('无法读取结果内容', 'the result content could not be read')
+        setCloudSaveState({ phase: 'failed', reason })
+        showToast(L(`AI 结果已应用；未保存到资产库：${reason}`, `AI result applied; not saved to the asset library: ${reason}`))
+        return
+      }
+      const result = await publishAiResult({
+        ...(assetProjectId ? { projectId: assetProjectId } : {}),
+        name: `${candidate.label}-${Date.now()}.png`,
+        mime: blob.type || 'image/png',
+        blob,
+        tool: candidate.metadata.tool,
+        prompt: candidate.metadata.prompt,
+        model: candidate.metadata.model,
+      })
+      if (result.saved) {
+        // 只回显同源项目内地址；签名 URL 既不保存也不展示。
+        setCloudSaveState({ phase: 'saved', url: result.url ?? '' })
+        showToast(L('AI 结果已保存到资产库', 'AI result saved to the asset library'))
+        return
+      }
+      const reason = result.reason ?? L('通道不可用', 'channel unavailable')
+      setCloudSaveState({ phase: 'failed', reason })
+      showToast(L(`AI 结果已应用；未保存到资产库：${reason}`, `AI result applied; not saved to the asset library: ${reason}`))
+    })
+  }, [L, assetProjectId, showToast])
+
+  /** Accept the candidate: one document replacement, one undo step. */
+  const applyAiCandidate = useCallback((choice: AiCandidateChoice) => {
+    const candidate = aiCandidate
+    if (!candidate) return
+    const current = editorStore.getDocument()
+    const plan = planAiApply(current, candidate, choice)
+    setAiCandidate(null)
+    setAiCompare(false)
+    if (plan.kind === 'discard' || !plan.doc) {
+      setCloudSaveState(null)
+      showToast(L('已丢弃 AI 结果', 'AI result discarded'))
+      return
+    }
+    // 只有勾选「同时保存到资产库」且通道可用时才发布；未勾选给出可见回显。
+    const decision = cloudSaveDecision(saveToCloudAsset, cloudAsset)
+    const publish = decision.publish
+    if (!publish) {
+      const noChannel = decision.reason === 'unavailable'
+      setCloudSaveState({
+        phase: 'skipped',
+        reason: noChannel
+          ? L('云端资产通道不可用', 'cloud asset channel unavailable')
+          : decision.reason === 'unchecked'
+            ? L('未勾选「同时保存到资产库」', '“Also save to the asset library” is unchecked')
+            : decision.reason,
+      })
+    }
+    if (plan.kind === 'replace' && current && plan.replaceLayerId) {
+      const target = current.layers.find(layer => layer.id === plan.replaceLayerId)
+      const blended = target ? blendResultIntoLayer(current, target, candidate) : null
+      if (!blended) {
+        // 应用失败：结果没有进入文档，因此不发布。
+        setCloudSaveState(null)
+        showToast(L('替换失败：该图层类型不支持就地替换', 'Replace failed: this layer type cannot be replaced in place'))
+        return
+      }
+      const next: EditorDoc = { ...current, layers: replaceLayer(current.layers, target ? target.id : plan.replaceLayerId, blended) }
+      setDocument(next)
+      pushHistory(next)
+      setPaintRevision(value => value + 1)
+      if (publish) saveAiResultToCloud(candidate)
+      showToast(L('已在当前图层应用 AI 结果', 'AI result applied to the current layer'))
+      return
+    }
+    if (plan.kind === 'document') {
+      openDocumentInTab(plan.doc)
+      if (publish) saveAiResultToCloud(candidate)
+      showToast(L('AI 结果已打开为新文档', 'AI result opened as a new document'))
+      return
+    }
+    setDocument(plan.doc)
+    pushHistory(plan.doc)
+    setPaintRevision(value => value + 1)
+    if (publish) saveAiResultToCloud(candidate)
+    showToast(L('AI 结果已作为新图层加入', 'AI result added as a new layer'))
+  }, [
+    L, aiCandidate, blendResultIntoLayer, cloudAsset, openDocumentInTab, pushHistory,
+    saveAiResultToCloud, saveToCloudAsset, setDocument, showToast,
+  ])
+
+
 
   const clearSelectionPixels = useCallback(() => {
     const current = editorStore.getDocument()
@@ -4373,6 +4774,16 @@ export function ImageEditor({ locale, onBack }: Props) {
     requestAnimationFrame(() =>{  fitView(next) })
   }, [canvasDialog, fitView, pushHistory, setCropState, setDocument, setSelectionState])
 
+  /**
+   * 菜单选中一个 AI 能力：打开右侧工具区；缺提示词时聚焦输入框，
+   * 已具备运行条件时走与右侧「生成」按钮相同的 proposeAi 确认。
+   */
+  const activateAiTool = useCallback((tool: AiImageToolId) => {
+    // 只切换动作：选区、区域与源/输出目标轴保持，草稿在渲染时重新收敛。
+    setAiTool(tool)
+    setAiToolsOpen(true)
+  }, [])
+
   const menus = [
     {
       id: 'file', label: L('文件', 'File'), items: [
@@ -4405,6 +4816,15 @@ export function ImageEditor({ locale, onBack }: Props) {
         { label: L('裁剪', 'Crop'), shortcut: 'C', run: () =>{  setTool('crop') } },
         { label: L('图像大小…', 'Image size…'), shortcut: '', run: openImageDialog },
         { label: L('画布大小…', 'Canvas size…'), shortcut: '', run: openCanvasDialog },
+      ],
+    },
+    {
+      id: 'ai', label: T('AI image creation'), items: [
+        ...(['image-generate', 'image-edit', 'image-watermark', 'image-restore', 'image-smart-erase'] as const).map(id => ({
+          label: T(aiImageTool(id).titleKey),
+          shortcut: '',
+          run: () => { activateAiTool(id) },
+        })),
       ],
     },
     {
@@ -4542,18 +4962,12 @@ export function ImageEditor({ locale, onBack }: Props) {
       )}
       <header className={styles.topbar}>
         <button type="button" className={styles.back} onClick={onBack} title={T('Close AI image creation')} aria-label={T('Close AI image creation')}>←</button>
-        <div className={styles.brand}>
-          <span className={styles.brandMark}>◧</span>
-          <div>
-            <strong>{T('AI image creation')}</strong>
-            <span>{doc?.name ?? L('新建画布', 'New canvas')}</span>
-          </div>
-        </div>
         <nav className={styles.menubar} data-editor-menu>
           {menus.map(item => (
             <div key={item.id} className={styles.menuWrap}>
               <button
                 type="button"
+                data-menu-id={item.id}
                 className={joinClasses(styles.menuButton, menu === item.id && styles.menuButtonOpen)}
                 onClick={(event) => {
                   if (menu === item.id) {
@@ -4600,9 +5014,6 @@ export function ImageEditor({ locale, onBack }: Props) {
             aria-haspopup="dialog"
           >
             ?
-          </button>
-          <button type="button" className={styles.primaryButton} onClick={() => { void exportImage('png') }}>
-            {L('导出 PNG', 'Export PNG')}
           </button>
           <button
             type="button"
@@ -6133,6 +6544,7 @@ export function ImageEditor({ locale, onBack }: Props) {
                   </label>
                 )}
                 <textarea
+                  id="ai-prompt"
                   className={styles.aiPrompt}
                   value={aiPrompt}
                   onChange={(event) =>{  setAiPrompt(event.target.value) }}
@@ -6140,13 +6552,82 @@ export function ImageEditor({ locale, onBack }: Props) {
                     ? L('描述要改什么、要保留什么', 'Describe what to change and keep')
                     : L('补充指令（可选）', 'Extra instruction (optional)')}
                 />
+                <div className={styles.aiTargetGrid} aria-label={L('目标', 'Target')}>
+                  <label className={styles.aiToolField}>
+                    <span>{L('源', 'Source')}</span>
+                    <select
+                      className={styles.aiModel}
+                      value={aiDraft.source}
+                      onChange={(event) =>{  setAiSource(event.target.value as AiTargetSource) }}
+                    >
+                      <option value="visible-composite">{L('可见合成', 'Visible composite')}</option>
+                      <option value="active-layer">{L('当前图层', 'Current layer')}</option>
+                    </select>
+                  </label>
+                  <label className={styles.aiToolField}>
+                    <span>{L('区域', 'Region')}</span>
+                    <select
+                      className={styles.aiModel}
+                      value={aiDraft.region}
+                      onChange={(event) =>{  setAiRegionPick(event.target.value as AiTargetRegion) }}
+                    >
+                      {aiRule.regions.includes('whole') && <option value="whole">{L('整图', 'Whole image')}</option>}
+                      {aiRule.regions.includes('selection') && (
+                        <option value="selection" disabled={!selection}>{L('选区', 'Selection')}</option>
+                      )}
+                      {aiRule.regions.includes('box') && (
+                        <option value="box" disabled={!aiDraft.box}>{L('框选区域', 'Box region')}</option>
+                      )}
+                    </select>
+                  </label>
+                  <label className={styles.aiToolField}>
+                    <span>{L('输出', 'Output')}</span>
+                    <select
+                      className={styles.aiModel}
+                      value={aiDraft.placement}
+                      onChange={(event) =>{  setAiPlacement(event.target.value as AiTargetPlacement) }}
+                    >
+                      <option value="new-layer">{L('新图层', 'New layer')}</option>
+                      <option value="replace-active" disabled={!activeLayer}>{L('替换当前', 'Replace current')}</option>
+                      <option value="new-document">{L('新文档', 'New document')}</option>
+                    </select>
+                  </label>
+                </div>
                 <p
                   className={styles.aiScope}
                   title={L('有选区时用当前选区作为蒙版或区域，没有选区时处理整张画布', 'The current selection becomes the mask or region; otherwise the whole canvas is used')}
                 >
                   {aiScopeLabel}
                 </p>
-                {aiToolDef.selectionMask && (
+                {aiRegionHint && <div className={styles.aiNotice} role="status">{aiRegionHint}</div>}
+                {doc && aiRule.needsSource && (
+                  <div className={styles.aiToolField} data-ai-references="true">
+                    <span>{L('参考图层', 'Reference layers')}</span>
+                    <div className={styles.aiToolTabs}>
+                      {orderedLayers.filter(layer => layer.kind !== 'adjustment').map((layer) => {
+                        const checked = aiReferenceIds.includes(layer.id)
+                        return (
+                          <button
+                            key={layer.id}
+                            type="button"
+                            className={checked ? styles.primaryButton : styles.ghostButton}
+                            data-ai-reference={layer.id}
+                            aria-pressed={checked}
+                            title={L('作为参考图随源图一起发送（最多 3 张）', 'Sent as reference images alongside the source (up to 3)')}
+                            onClick={() => {
+                              setAiReferenceIds(previous => checked
+                                ? previous.filter(id => id !== layer.id)
+                                : previous.length >= 3 ? previous : [...previous, layer.id])
+                            }}
+                          >
+                            {layer.name}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
+                {aiRule.maskFromSelection && (
                   <SliderRow label={L('选区羽化', 'Selection feather')} min={0} max={50} value={maskFeather} onChange={setMaskFeather} />
                 )}
                 <button
@@ -6154,14 +6635,85 @@ export function ImageEditor({ locale, onBack }: Props) {
                   className={styles.primaryButton}
                   data-ai-run={aiTool}
                   disabled={aiRunDisabled}
+                  title={aiReadiness.blockers.map(aiBlockerText).join(' · ')}
                   onClick={() =>{  proposeAi(aiTool) }}
                 >
                   {T(aiToolDef.titleKey)}
                 </button>
+                <div className={styles.aiOperationCard} data-ai-operation-card="true">
+                  <p><strong>{L('操作', 'Operation')}</strong>{`：${T(aiToolDef.titleKey)}`}</p>
+                  <p>{`${L('源', 'Source')}：${aiDraft.source === 'active-layer' ? L('当前图层', 'Current layer') : L('可见合成', 'Visible composite')}`}</p>
+                  <p>{`${L('区域', 'Region')}：${aiScopeLabel}`}</p>
+                  {aiDraft.referenceLayerIds.length > 0 && (
+                    <p>{`${L('参考图层', 'Reference layers')}：${aiDraft.referenceLayerIds
+                      .map(id => doc?.layers.find(layer => layer.id === id)?.name)
+                      .filter((name): name is string => Boolean(name)).join('、')}`}</p>
+                  )}
+                  <p>{`${L('输出', 'Output')}：${aiDraft.placement === 'new-layer' ? L('新图层', 'New layer') : aiDraft.placement === 'replace-active' ? L('替换当前', 'Replace current') : L('新文档', 'New document')}`}</p>
+                  <p>{`${L('模型', 'Model')}：${aiDraft.modelName || L('未选择', 'Not selected')}${aiDraft.provider ? ` · ${aiDraft.provider}` : ''}`}</p>
+                  <p>{`${L('提示词', 'Prompt')}：${aiDraft.prompt.trim() || L('（无）', '(none)')}`}</p>
+                  {aiParamLines.map(line => <p key={line}>{line}</p>)}
+                  {!aiReadiness.ready && (
+                    <p className={styles.aiBlocker}>
+                      {`${L('不可运行', 'Cannot run')}：${aiReadiness.blockers.map(aiBlockerText).join(' · ')}`}
+                    </p>
+                  )}
+                  <div className={styles.aiCloudSave} data-ai-cloud-save="true">
+                    <label className={styles.aiCloudSaveCheck}>
+                      <input
+                        type="checkbox"
+                        checked={saveToCloudAsset && cloudAsset?.available === true}
+                        disabled={cloudAsset?.available !== true}
+                        onChange={(event) => { setSaveToCloudAsset(event.target.checked) }}
+                      />
+                      {L('同时保存到资产库', 'Also save to the asset library')}
+                    </label>
+                    <button
+                      type="button"
+                      className={styles.ghostButton}
+                      disabled={cloudAssetProbing}
+                      onClick={() => void probeCloudAsset()}
+                    >
+                      {cloudAssetProbing ? L('探测中…', 'Checking…') : L('重新探测', 'Check again')}
+                    </button>
+                    {cloudAsset?.available === true
+                      ? (
+                        <span className={styles.aiCloudSaveOk}>
+                          {`${L('云端资产已绑定', 'Cloud assets bound')}${cloudAsset.channel ? ` · ${cloudAsset.channel}` : ''}`}
+                        </span>
+                      )
+                      : (
+                        <span className={styles.aiCloudSaveReason} data-ai-cloud-save-reason="true">
+                          {cloudAsset === null
+                            ? L('正在探测云端资产通道…', 'Checking the cloud asset channel…')
+                            : `${L('不可保存', 'Cannot save')}：${cloudAsset.detail || L('云端资产通道不可用', 'cloud asset channel unavailable')}`
+                              + ` · ${L('请到「创作 → 设置 → 资产库」配置资产通道', 'Open Create → Settings → Asset library to configure the channel')}`}
+                        </span>
+                      )}
+                    {cloudSaveState && (
+                      <span
+                        className={joinClasses(
+                          styles.aiCloudSaveStatus,
+                          cloudSaveState.phase === 'failed' && styles.aiCloudSaveReason,
+                        )}
+                        data-ai-cloud-save-status={cloudSaveState.phase}
+                        role="status"
+                      >
+                        {cloudSaveState.phase === 'saving'
+                          ? L('正在保存到资产库…', 'Saving to the asset library…')
+                          : cloudSaveState.phase === 'saved'
+                            ? `${L('已保存到资产库', 'Saved to the asset library')}${cloudSaveState.url ? ` · ${cloudSaveState.url}` : ''}`
+                            : cloudSaveState.phase === 'skipped'
+                              ? `${L('未保存', 'Not saved')}：${cloudSaveState.reason}`
+                              : `${L('保存失败', 'Save failed')}：${cloudSaveState.reason}`}
+                      </span>
+                    )}
+                  </div>
+                </div>
                 {aiConfirm && (
                   <div className={styles.aiConfirm}>
                     <p>
-                      {aiConfirmDef?.needsCanvas !== false
+                      {aiToolRule(aiConfirm.tool).needsSource
                         ? L('将把当前画布发送到 AWBotDSH 内置 AIPDD 网关，可能消耗 AIPDD 额度；有选区时只处理选区。', 'Sends the current canvas to the built-in AWBotDSH AIPDD gateway and may consume AIPDD quota; an active selection limits the edit.')
                         : L('将把提示词发送到 AWBotDSH 内置 AIPDD 网关，可能消耗 AIPDD 额度。', 'Sends the prompt to the built-in AWBotDSH AIPDD gateway and may consume AIPDD quota.')}
                     </p>
@@ -6173,6 +6725,53 @@ export function ImageEditor({ locale, onBack }: Props) {
                     <div className={styles.panelActions}>
                       <button type="button" className={styles.ghostButton} onClick={() =>{  setAiConfirm(null) }}>{L('取消', 'Cancel')}</button>
                       <button type="button" className={styles.primaryButton} onClick={() => void runAi(aiConfirm)}>{L('确认生成', 'Generate')}</button>
+                    </div>
+                  </div>
+                )}
+                {aiCandidate && (
+                  <div className={styles.aiCandidate} data-ai-candidate="true">
+                    <p><strong>{L('候选结果', 'Candidate')}</strong>{` · ${aiCandidate.label}`}</p>
+                    <div className={styles.aiCandidatePreview}>
+                      <img src={aiOriginalPreview || aiCandidatePreview?.src} alt={aiCandidate.label} />
+                      <span>
+                        {aiCompare
+                          ? `${L('原图', 'Original')} · ${doc ? formatPixels(doc.width, doc.height) : L('无', 'none')}`
+                          : aiCandidatePreview
+                            ? `${L('位置', 'At')} ${aiCandidatePreview.x},${aiCandidatePreview.y} · ${formatPixels(aiCandidatePreview.width, aiCandidatePreview.height)}`
+                            : `${L('结果', 'Result')} · ${formatPixels(aiCandidate.width, aiCandidate.height)}`}
+                        {' · '}
+                        {aiCandidatePreview && aiCandidatePreview.scale !== 1
+                          ? `${L('等比适配', 'Scaled')} ${Math.round(aiCandidatePreview.scale * 100)}%`
+                          : L('原始比例', 'Original scale')}
+                      </span>
+                    </div>
+                    <button type="button" className={styles.ghostButton} onClick={() =>{  setAiCompare(value => !value) }}>
+                      {aiCompare ? L('隐藏原图对比', 'Hide original') : L('对比原图', 'Compare with original')}
+                    </button>
+                    {aiCompare && (
+                      <p className={styles.aiCompareHint}>
+                        {`${L('原图', 'Original')}：${doc ? formatPixels(doc.width, doc.height) : L('无', 'none')}`}
+                        {' · '}
+                        {`${L('结果', 'Result')}：${formatPixels(aiCandidate.width, aiCandidate.height)}`}
+                      </p>
+                    )}
+                    <p className={styles.aiConfirmMeta}>
+                      {`${L('模型', 'Model')}：${aiCandidate.metadata.modelName || aiCandidate.metadata.model}`}
+                      {' · '}
+                      {`${L('区域', 'Region')}：${aiCandidate.region ? formatPixels(aiCandidate.region.width, aiCandidate.region.height) : L('整图', 'Whole image')}`}
+                    </p>
+                    <div className={styles.panelActions}>
+                      <button type="button" className={styles.primaryButton} onClick={() =>{  applyAiCandidate('new-layer') }}>{L('应用为新图层', 'Apply as new layer')}</button>
+                      <button
+                        type="button"
+                        className={styles.ghostButton}
+                        disabled={!activeLayer}
+                        onClick={() =>{  applyAiCandidate('replace-active') }}
+                      >
+                        {L('替换当前图层', 'Replace current layer')}
+                      </button>
+                      <button type="button" className={styles.ghostButton} onClick={() =>{  applyAiCandidate('new-document') }}>{L('新建文档', 'New document')}</button>
+                      <button type="button" className={styles.ghostButton} onClick={() =>{  applyAiCandidate('discard') }}>{L('丢弃', 'Discard')}</button>
                     </div>
                   </div>
                 )}

@@ -88,4 +88,36 @@ describe('我的任务', () => {
     expect(() => board.close('nope')).toThrow('任务不存在或已被删除')
     expect(() => board.update('nope', { title: 'x' })).toThrow('任务不存在或已被删除')
   })
+
+  it('本机/手机任务归个人任务，平台与系统执行归系统任务，分组计数只算未结束', async () => {
+    const board = await fresh()
+    board.create({ title: '我自己建的' })
+    board.create({ title: '发给手机', sourceLabel: '发给手机' })
+    board.syncPlatform({ commandCode: 'cmd-9', title: '平台指令', hostName: 'PC-1', status: 'running' })
+    board.registerSystem({ key: 'job:1', title: '后台作业', sourceLabel: '后台作业', status: 'running' })
+    board.registerSystem({ key: 'job:2', title: '已结束作业', sourceLabel: '后台作业', status: 'done' })
+    expect(board.listByGroup('personal').map(task => task.title).sort()).toEqual(['发给手机', '我自己建的'])
+    expect(board.listByGroup('system').map(task => task.title).sort()).toEqual(['后台作业', '已结束作业', '平台指令'])
+    expect(board.groupCounts()).toEqual({ personal: 2, system: 2 })
+  })
+
+  it('平台同步给我的任务可指定为个人任务，状态随同步前进', async () => {
+    const board = await fresh()
+    board.syncPlatform({ commandCode: 'mytask:42', title: '平台流转任务', hostName: '签约', status: 'queued', group: 'personal' })
+    expect(board.list()[0]).toMatchObject({ group: 'personal', source: 'platform', status: 'queued' })
+    board.syncPlatform({ commandCode: 'mytask:42', title: '平台流转任务', hostName: '签约', status: 'running', group: 'personal' })
+    expect(board.list().filter(task => task.commandCode === 'mytask:42')).toHaveLength(1)
+    expect(board.list()[0]?.status).toBe('running')
+  })
+
+  it('系统执行登记同键只保留一条，用户关掉后迟到的结果不改写', async () => {
+    const board = await fresh()
+    const first = board.registerSystem({ key: 'agent:s1', title: 'Agent 会话', sourceLabel: 'Agent 运行', status: 'running' })
+    board.registerSystem({ key: 'agent:s1', title: 'Agent 会话', sourceLabel: 'Agent 运行', status: 'running', progress: '写代码' })
+    expect(board.list().filter(task => task.commandCode === 'agent:s1')).toHaveLength(1)
+    expect(board.list()[0]?.progress).toBe('写代码')
+    board.close(first!.id)
+    board.registerSystem({ key: 'agent:s1', title: 'Agent 会话', sourceLabel: 'Agent 运行', status: 'done' })
+    expect(board.get(first!.id)?.status).toBe('canceled')
+  })
 })

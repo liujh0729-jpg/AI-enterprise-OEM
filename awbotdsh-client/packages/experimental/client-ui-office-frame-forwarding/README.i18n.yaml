@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/client-ui-office-frame-forwarding/README.md
 /:
-  en: d3b93f05f6d7d1b5
-  zh: 5c37bde73b233feb
+  en: 2d0452b22f90cdac
+  zh: 6c59180df7083ac4
 /deepseek-ai-dsh-client-ui-office-frame-forwarding:
   en: a45f08983e45d482
   zh: 5084ad1cd1baf20e
 /deepseek-ai-dsh-client-ui-office-frame-forwarding/summary:
-  en: 2c52aee931c23a36
-  zh: 58c210c597c8b24e
+  en: bf256c33cd20023b
+  zh: 577ff4eb02b25f1c
 /deepseek-ai-dsh-client-ui-office-frame-forwarding/table-of-contents:
   en: 76368b6b1da79c80
   zh: 7ed15dcf86e90183

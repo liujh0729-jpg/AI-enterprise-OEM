@@ -223,3 +223,17 @@ describe('compatibility warning', () => {
     )
   })
 })
+
+describe('admission policy', () => {
+  it('keeps version mismatches non-blocking unless the operator opts into strict admission', async () => {
+    vi.resetModules()
+    vi.stubEnv('AWBOTDSH_PLUGIN_COMPAT_ENFORCE', '')
+    const permissive = await import('../src/plugin-compatibility.ts')
+    expect(permissive.PLUGIN_COMPATIBILITY_ENFORCED).toBe(false)
+    vi.resetModules()
+    vi.stubEnv('AWBOTDSH_PLUGIN_COMPAT_ENFORCE', '1')
+    const strict = await import('../src/plugin-compatibility.ts')
+    expect(strict.PLUGIN_COMPATIBILITY_ENFORCED).toBe(true)
+    vi.unstubAllEnvs()
+  })
+})

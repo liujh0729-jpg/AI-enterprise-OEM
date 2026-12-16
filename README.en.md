@@ -641,7 +641,7 @@ Join the AI enterprise-service-system discussion group by scanning the QR code b
 
 Platform-side source (backend, frontend, contract packages and platform scripts) is released under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only);
 [`awbot-app/`](awbot-app/PROVENANCE.md) holds the AGPL corresponding source of the AWBot Android client;
-the AWBotDSH desktop client and its DSH plugin sources are included in this repository at [`awbotdsh-client/`](awbotdsh-client/PROVENANCE.md) under the upstream MIT license.
+the AWBotDSH desktop client and its DSH plugin sources are included in this repository at [`awbotdsh-client/`](awbotdsh-client/SOURCE.md) under the upstream MIT license.
 **The community and commercial editions are identical** — same features, same modules, same release cadence.
 You may download, deploy, modify and use it commercially without purchasing anything, provided you comply with the AGPL:
 when you offer the software to users over a network, you must offer those users the corresponding source code (section 13).

@@ -133,22 +133,23 @@ function click(selector: string): void {
 }
 
 describe('AI 剪映自动化面板', () => {
-  it('默认进入创作表单，模板库/预设库/草稿库是同级页签', () => {
+  it('默认进入模板库，只有模板库/预设库/草稿库三个页签，没有开始创作入口', () => {
     const dp = boot()
     seed(dp)
-    // 未指定页签时按默认值落在创作表单（与 open-vectcut-ai 的默认一致）。
     delete (dp.state.automation).tab
     dp.render()
     const body = html()
-    for (const id of ['vcai-brief', 'vcai-media', 'vcai-aspect', 'vcai-style', 'vcai-duration', 'vcai-preview', 'vcai-open']) {
-      expect(body).toContain(`id="${id}"`)
-    }
-    expect(body).toContain('data-act="vectcut-plan"')
-    expect(body).toContain('开始创作')
+    expect(body).toContain('模板库')
+    expect(body).toContain('预设库')
+    expect(body).toContain('草稿库')
     expect(body).toContain('data-act="vc-tab" data-tab="library"')
     expect(body).toContain('data-act="vc-tab" data-tab="presets"')
     expect(body).toContain('data-act="vc-tab" data-tab="drafts"')
-    expect(body).not.toContain('data-act="vc-template-create"')
+    expect(body).toContain('data-act="vc-template-create"')
+    expect(body).not.toContain('data-tab="create"')
+    expect(body).not.toContain('开始创作')
+    expect(body).not.toContain('data-act="vc-settings-open"')
+    expect(body).not.toContain('id="vcai-brief"')
   })
 
   it('切到模板库页签：精选与我的模板同网格，并有创建模板主按钮', () => {
@@ -169,6 +170,9 @@ describe('AI 剪映自动化面板', () => {
     expect(body).toContain('data-act="vc-template-use" data-template="koubo-three-act"')
     expect(body).toContain('data-act="vc-custom-use" data-template="custom-1"')
     expect(body).toContain('data-act="vc-custom-delete" data-template="custom-1"')
+    // 精选模板带自动播放的案例短片，自建模板没有随包短片。
+    expect(body).toContain('/api/drama/vectcut/template/preview?id=koubo-three-act')
+    expect(body.match(/vcai-cover-video/g)).toHaveLength(1)
     // 模板库里不再同时渲染创作表单。
     expect(body).not.toContain('id="vcai-brief"')
   })
@@ -177,6 +181,7 @@ describe('AI 剪映自动化面板', () => {
     const dp = boot()
     seed(dp)
     dp.render()
+    click('[data-act="vc-tab"][data-tab="library"]')
     click('[data-act="vc-library-filter"][data-filter="custom"]')
     const body = html()
     expect(body).toContain('门店口播')
@@ -191,6 +196,7 @@ describe('AI 剪映自动化面板', () => {
     library.templates = []
     library.customTemplates = []
     dp.render()
+    click('[data-act="vc-tab"][data-tab="library"]')
     const body = html()
     expect(body).toContain('创建模板')
     expect(body).toContain('内置精选模板')
@@ -201,7 +207,9 @@ describe('AI 剪映自动化面板', () => {
     const dp = boot()
     seed(dp)
     dp.render()
+    click('[data-act="vc-tab"][data-tab="library"]')
     click('[data-act="vc-template-create"]')
+    expect(dp.state.automation.tab).toBe('library')
     let body = html()
     expect(body).toContain('id="vcai-template-name"')
     expect(body).toContain('data-act="vc-template-type" data-type="voiceover"')
@@ -222,9 +230,11 @@ describe('AI 剪映自动化面板', () => {
     const dp = boot()
     seed(dp)
     dp.render()
+    click('[data-act="vc-tab"][data-tab="library"]')
     click('[data-act="vc-template-use"][data-template="koubo-three-act"]')
     const body = html()
     expect(dp.state.automation.mode).toBe('featured')
+    expect(dp.state.automation.tab).toBe('library')
     expect(dp.state.automation.templateId).toBe('koubo-three-act')
     expect(body).toContain('当前模板')
     expect(body).toContain('口播结构')
@@ -238,9 +248,11 @@ describe('AI 剪映自动化面板', () => {
     const dp = boot()
     seed(dp)
     dp.render()
+    click('[data-act="vc-tab"][data-tab="library"]')
     click('[data-act="vc-custom-use"][data-template="custom-1"]')
     const body = html()
     expect(dp.state.automation.mode).toBe('custom')
+    expect(dp.state.automation.tab).toBe('library')
     expect(dp.state.automation.customTemplateId).toBe('custom-1')
     expect(dp.state.automation.templateId).toBe('')
     expect(dp.state.automation.brief).toBe('介绍门店活动')
@@ -289,6 +301,26 @@ describe('AI 剪映自动化面板', () => {
     expect(body).not.toContain('id="vcai-preset-automation"')
   })
 
+  it('点套用后表单出现在预设库顶部，提交会调用 apply_draft', async () => {
+    const dp = boot()
+    seed(dp)
+    dp.state.automation.tab = 'presets'
+    dp.render()
+    click('[data-act="vc-preset-apply"][data-id="preset-builtin"]')
+    const body = html()
+    expect(body).toContain('id="vcai-preset-replacements"')
+    expect(body).toContain('data-act="vc-preset-run"')
+    // 表单排在预设网格之前，点击后无需滚到底部才能看到。
+    expect(body.indexOf('vcai-apply')).toBeLessThan(body.indexOf('vcai-grid'))
+    click('[data-act="vc-preset-run"]')
+    await vi.waitFor(() => {
+      expect(dp.api).toHaveBeenCalledWith('/vectcut/presets', expect.objectContaining({
+        action: 'apply_draft',
+        presetId: 'preset-builtin',
+      }))
+    })
+  })
+
   it('草稿库保留安装、重命名与删除', () => {
     const dp = boot()
     seed(dp)
@@ -301,19 +333,7 @@ describe('AI 剪映自动化面板', () => {
     expect(body).toContain('vc-draft-delete')
   })
 
-  it('页内设置包含剪辑草稿目录，保存与返回按钮复用现有动作', () => {
-    const dp = boot()
-    seed(dp)
-    dp.render()
-    click('[data-act="vc-settings-open"]')
-    const body = html()
-    expect(body).toContain('id="set-vectcut-dir"')
-    expect(body).toContain('data-act="save-settings"')
-    expect(body).toContain('data-act="vc-settings-close"')
-    expect(body).toContain('ffmpeg')
-  })
-
-  it('全局设置不再有影视资产卡片，目录独立成区后才承载工作区与产物同步', () => {
+  it('全局设置三分区：创作承载 AI 剪映自动化与目录同步，不再有页内设置入口', () => {
     const dp = boot()
     seed(dp)
     dp.state.view = 'settings'
@@ -321,23 +341,29 @@ describe('AI 剪映自动化面板', () => {
     dp.render()
     const body = html()
     expect(body).toContain('影视生产设置')
+    expect(body).toContain('AI 剪映自动化')
+    expect(body).toContain('id="set-vectcut-dir"')
+    expect(body).toContain('id="set-workspace"')
+    expect(body).toContain('id="set-sync-project"')
     expect(body).not.toContain('影视资产与目录')
-    expect(body).not.toContain('id="set-vectcut-dir"')
-    // 创作页不再承载目录与同步字段。
-    expect(body).not.toContain('id="set-workspace"')
-    expect(body).not.toContain('id="set-sync-project"')
-    expect(document.querySelectorAll('.settings-nav button')).toHaveLength(4)
+    expect(document.querySelectorAll('.settings-nav button')).toHaveLength(3)
+
+    dp.state.view = 'vectcut-ai'
+    dp.render()
+    expect(html()).not.toContain('data-act="vc-settings-open"')
+    expect(html()).not.toContain('data-act="vc-settings-close"')
   })
 
-  it('目录是独立分区，旧 directory id 直接落到该分区', () => {
+  it('旧 directory 分区 id 归到创作分区，剪辑草稿目录跟着落位', () => {
     const dp = boot()
     seed(dp)
     dp.state.settingsSection = 'directory'
     const section = dp.renderSettings()
+    expect(section).toContain('id="set-vectcut-dir"')
     expect(section).toContain('id="set-workspace"')
     expect(section).toContain('id="set-sync-project"')
     expect(section).toContain('id="set-sync-local"')
     expect(section).toContain('id="set-sync-cloud"')
-    expect(section).not.toContain('id="set-appearance"')
+    expect(section).toContain('id="set-appearance"')
   })
 })

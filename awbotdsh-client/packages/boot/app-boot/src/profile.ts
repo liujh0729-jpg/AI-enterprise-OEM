@@ -22,7 +22,7 @@
  */
 
 import { createRequire } from 'node:module'
-import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import semver from 'semver'
 import type { EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
@@ -31,7 +31,7 @@ import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import type { DshBundleManifest, DshPackageManifest } from '@deepseek-ai/dsh-package-manifest'
 import { INSTALLATION_OWNED_PROFILE_TUPLES, PROFILE_TEMPLATES, RETIRED_BUNDLES } from '@deepseek-ai/dsh-official-bundles'
 import { assertBundlePlatform } from './bundle-platform.ts'
-import { evaluatePluginCompatibility, pluginCompatibilityWarning } from './plugin-compatibility.ts'
+import { evaluatePluginCompatibility, pluginCompatibilityWarning, PLUGIN_COMPATIBILITY_ENFORCED } from './plugin-compatibility.ts'
 import { readProfileVersionExemptions } from './profile-compatibility.ts'
 import { loadOverlayPatches } from './index.ts'
 import { realModuleDirectory } from './profile-resolution/legacy-links.ts'
@@ -226,13 +226,13 @@ autoInstallPeers: false
  */
 export const DEFAULT_PROFILE_PLUGINS: Readonly<Record<string, string>> = {
   '@aipdd/dsh-awbotdsh-media': '0.6.0',
-  '@aipdd/dsh-awbotdsh-intelligent-ecosystem': '0.2.0',
+  '@aipdd/dsh-awbotdsh-intelligent-ecosystem': '0.2.1',
   '@aipdd/dsh-awbotdsh-market': '0.2.6',
-  '@aipdd/dsh-awbotdsh-browser': '0.4.0',
-  '@aipdd/dsh-awbotdsh-api-link': '0.2.8',
+  '@aipdd/dsh-awbotdsh-api-link': '0.3.0',
+  '@aipdd/dsh-awbotdsh-local-compute': '0.1.0',
   '@aipdd/aipdd-ds-harness-remote': '0.2.3',
   // Computer Use 属于默认桌面自动化面；权限仍按应用单独授予。
-  '@deepseek-ai/dsh-cua-bundle': '1.8.2',
+  '@deepseek-ai/dsh-cua-bundle': '1.8.4',
 }
 
 /** Default profile bundles, one per default plugin. */
@@ -245,6 +245,23 @@ export const DEFAULT_PROFILE_BUNDLES: readonly string[] = Object.keys(DEFAULT_PR
  * @param dir - the profile directory from {@link resolveProfileDir}.
  * @param bundles - the initial `dsh.profile.bundles` layer list.
  */
+/** Remove a stale profile-local copy of a default plugin older than the bundled version anchor. */
+function pruneStaleDefaultCopy(dir: string, name: string, expected: string): boolean {
+  const copy = join(dir, 'node_modules', name)
+  if (!existsSync(copy)) return false
+  const facts = readCopyFacts(copy)
+  if (facts === undefined || semver.valid(facts.version) === null || semver.valid(expected) === null) return false
+  if (!semver.lt(facts.version, expected)) return false
+  try {
+    if (lstatSync(copy).isSymbolicLink()) unlinkSync(copy)
+    else rmSync(copy, { recursive: true, force: true })
+    return true
+  } catch {
+    // 清理失败不阻断启动：旧副本仍会被版本检查跳过或由用户重装修复。
+    return false
+  }
+}
+
 export function initProfile(
   dir: string,
   bundles: readonly string[],
@@ -276,6 +293,9 @@ export function initProfile(
           dependencies[name] = version
           changed = true
         }
+        // 内置插件已升级时，profile/node_modules 里遗留的旧副本会按 Node 就近解析遮蔽安装包，
+        // 导致旧版插件代码继续运行（例如旧 api-link 不提供新并入的 aiSurface 服务）。
+        pruneStaleDefaultCopy(dir, name, version)
       }
       // 默认插件是 profile bundle：缺了它们，插件管理会显示“包不可用”且不会加载。
       const profile = manifest.dsh?.profile ?? {}
@@ -765,14 +785,24 @@ function normalizeShippedProfile(name: string, dir: string, manifest: ProfileMan
 }
 
 /**
- * Remove {@link RETIRED_BUNDLES} from a profile's bundle list, writing the
- * manifest back only when it listed one.
+ * Remove {@link RETIRED_BUNDLES} from a profile's bundle list and dependency
+ * anchors, writing the manifest back only when it listed one.
  */
 function dropRetiredBundles(dir: string, manifest: ProfileManifest): ProfileManifest {
   const bundles = manifest.dsh?.profile?.bundles ?? []
   const kept = bundles.filter(bundle => !RETIRED_BUNDLES.has(bundle))
-  if (kept.length === bundles.length) return manifest
-  const normalized = withBundles(manifest, kept)
+  const dependencies = manifest.dependencies
+  const keptDependencies = dependencies === undefined ? undefined : Object.fromEntries(
+    Object.entries(dependencies).filter(([name]) => !RETIRED_BUNDLES.has(name)),
+  )
+  const bundlesChanged = kept.length !== bundles.length
+  const dependenciesChanged = dependencies !== undefined
+    && (keptDependencies === undefined || Object.keys(keptDependencies).length !== Object.keys(dependencies).length)
+  if (!bundlesChanged && !dependenciesChanged) return manifest
+  const normalized: ProfileManifest = {
+    ...withBundles(manifest, kept),
+    ...(keptDependencies === undefined ? {} : { dependencies: keptDependencies }),
+  }
   writeProfileManifest(dir, normalized)
   return normalized
 }
@@ -891,7 +921,7 @@ export function loadProfileDirectory(
       assertBundlePlatform(bundle.platforms, process.platform)
       // A bundle is not a plugin row, so row admission never reads its own dsh requirements.
       const issue = evaluatePluginCompatibility(bundleManifest, exemptions)
-      if (issue !== undefined && !issue.exempted) throw new Error(pluginCompatibilityWarning(issue))
+      if (PLUGIN_COMPATIBILITY_ENFORCED && issue !== undefined && !issue.exempted) throw new Error(pluginCompatibilityWarning(issue))
       const patchPaths = bundlePatchPaths(packageDir, bundle)
       const patches = patchPaths.flatMap(patchPath => loadOverlayPatches(binName, patchPath))
       layers.push({ packageName, packageDir, patchPaths, patches })

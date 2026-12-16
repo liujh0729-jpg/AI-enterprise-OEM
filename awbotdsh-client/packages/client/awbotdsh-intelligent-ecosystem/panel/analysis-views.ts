@@ -64,6 +64,64 @@
       })
     }
 
+    // 一行提示词 + 提交：主入口，也是 FDE / 咨询页面最先看到的东西。
+    function promptBox (draft, placeholder, onSubmit) {
+      var area = h('textarea', { id: 'analysis-prompt', rows: 6, maxlength: 8000, placeholder: placeholder })
+      area.value = draft.prompt || ''
+      area.addEventListener('input', function () { draft.prompt = area.value })
+      return h('div', { class: 'panel' },
+        h('h3', null, t('analysis.promptTitle')),
+        h('p', { class: 'muted' }, t('analysis.promptHint')),
+        h('div', { class: 'field full' }, area),
+        h('div', { class: 'toolbar' },
+          h('button', { class: 'btn primary', disabled: kit.busy?.()?.(), onclick: onSubmit }, t('analysis.run'))))
+    }
+
+    // 模型选择：默认跟随设置里的模型；用户可在这里临时换一个。
+    function modelPicker (draft) {
+      var catalog = ((kit.state?.() || {}).modelCatalog) || { providers: [], defaultSelection: null }
+      var providers = catalog.providers || []
+      var selection = draft.parserSelection || catalog.defaultSelection || { provider: '', model: '' }
+      var models = (providers.filter(function (item) { return item.id === selection.provider })[0] || { models: [] }).models
+      return h('div', { class: 'panel' },
+        h('h3', null, t('analysis.model')),
+        providers.length ? null : h('div', { class: 'notice warn' }, t('analysis.noModel')),
+        h('div', { class: 'row' },
+          h('div', { class: 'field' },
+            h('label', null, t('settings.provider')),
+            h('select', { onchange: function (event) {
+              draft.parserSelection = { provider: event.target.value, model: '' }
+              render()
+            } }, h('option', { value: '' }, t('common.none')), providers.map(function (item) {
+              return h('option', { value: item.id, selected: item.id === selection.provider }, item.name)
+            }))),
+          h('div', { class: 'field' },
+            h('label', null, t('settings.modelName')),
+            h('select', { onchange: function (event) {
+              draft.parserSelection = { provider: selection.provider, model: event.target.value }
+            } }, h('option', { value: '' }, t('common.none')), models.map(function (item) {
+              return h('option', { value: item.id, selected: item.id === selection.model }, item.name)
+            })))))
+    }
+
+    // 专业字段收在折叠区里：不展开也不影响用提示词完成分析。
+    function detailFold (fields, groups, draft) {
+      return h('details', { class: 'panel analysis-details' },
+        h('summary', null, t('analysis.detailsTitle')),
+        h('p', { class: 'muted' }, t('analysis.detailsHint')),
+        groupedFields(fields, groups, draft))
+    }
+
+    function payloadOf (kind, draft) {
+      var body: any = Object.assign({}, draft)
+      if (!body.parserSelection || !body.parserSelection.provider || !body.parserSelection.model) delete body.parserSelection
+      if (kind === 'consulting') {
+        var keys = Object.keys(DRAFT.frameworks).filter(function (key) { return DRAFT.frameworks[key] })
+        if (keys.length) body.frameworks = keys
+      }
+      return body
+    }
+
     function statusBadge (status) {
       var tone = status === 'success' ? 'green' : status === 'failed' ? 'red' : 'sky'
       return h('span', { class: 'badge ' + tone }, t('analysis.status.' + status))
@@ -186,10 +244,10 @@
       return h('div', { class: 'page' },
         h('div', { class: 'panel' },
           h('h2', null, t('fde.title')),
-          h('p', { class: 'muted' }, t('fde.desc')),
-          groupedFields(meta.fdeFields || [], meta.fdeGroups || [], draft),
-          h('div', { class: 'toolbar' },
-            h('button', { class: 'btn primary', disabled: kit.busy?.()?.(), onclick: function () { submit('fde', Object.assign({}, draft), t('fde.submit')) } }, t('fde.submit')))),
+          h('p', { class: 'muted' }, t('fde.desc'))),
+        promptBox(draft, t('analysis.fdePlaceholder'), function () { submit('fde', payloadOf('fde', draft), t('fde.submit')) }),
+        modelPicker(draft),
+        detailFold(meta.fdeFields || [], meta.fdeGroups || [], draft),
         h('h3', { class: 'section-title' }, t('fde.history')),
         historyTable('fde', history))
     }
@@ -204,33 +262,29 @@
       var history = kit.history?.('consulting')
       var frameworks = meta.frameworks || []
       var groups = meta.frameworkGroups || []
-      var selected = Object.keys(DRAFT.frameworks).filter(function (key) { return DRAFT.frameworks[key] })
       return h('div', { class: 'page' },
         h('div', { class: 'panel' },
           h('h2', null, t('consulting.title')),
-          h('p', { class: 'muted' }, t('consulting.desc')),
-          groupedFields(meta.consultingFields || [], meta.consultingGroups || [], draft),
-          h('fieldset', { class: 'panel' },
-            h('legend', null, t('consulting.frameworks')),
-            groups.map(function (group) {
-              return h('div', { class: 'panel' },
-                h('h4', null, group.label),
-                h('p', { class: 'muted' }, group.desc),
-                frameworks.filter(function (item) { return item.group === group.key }).map(function (item) {
-                  var box = h('input', { type: 'checkbox', checked: !!DRAFT.frameworks[item.key], onchange: function (event) { toggleFramework(item.key, event.target.checked) } })
-                  return h('label', { class: 'check-row' }, box, h('span', null, item.label), h('span', { class: 'muted' }, ' ' + item.desc))
-                }))
-            })),
-          h('div', { class: 'toolbar' },
-            h('button', {
-              class: 'btn primary',
-              disabled: kit.busy?.()?.(),
-              onclick: function () {
-                var keys = Object.keys(DRAFT.frameworks).filter(function (key) { return DRAFT.frameworks[key] })
-                if (!keys.length) { toast(t('consulting.frameworks') + '：' + t('common.none'), 'error'); return }
-                submit('consulting', Object.assign({}, draft, { frameworks: keys }), t('consulting.submit'))
-              },
-            }, t('consulting.submit') + (selected.length ? '（' + selected.length + '）' : '')))),
+          h('p', { class: 'muted' }, t('consulting.desc'))),
+        promptBox(draft, t('analysis.consultingPlaceholder'), function () {
+          var keys = Object.keys(DRAFT.frameworks).filter(function (key) { return DRAFT.frameworks[key] })
+          if (!keys.length) { toast(t('consulting.frameworks') + '：' + t('common.none'), 'error'); return }
+          submit('consulting', payloadOf('consulting', draft), t('consulting.submit'))
+        }),
+        modelPicker(draft),
+        h('fieldset', { class: 'panel' },
+          h('legend', null, t('consulting.frameworks')),
+          h('p', { class: 'muted' }, t('analysis.frameworksHint')),
+          groups.map(function (group) {
+            return h('div', { class: 'panel' },
+              h('h4', null, group.label),
+              h('p', { class: 'muted' }, group.desc),
+              frameworks.filter(function (item) { return item.group === group.key }).map(function (item) {
+                var box = h('input', { type: 'checkbox', checked: !!DRAFT.frameworks[item.key], onchange: function (event) { toggleFramework(item.key, event.target.checked) } })
+                return h('label', { class: 'check-row' }, box, h('span', null, item.label), h('span', { class: 'muted' }, ' ' + item.desc))
+              }))
+          })),
+        detailFold(meta.consultingFields || [], meta.consultingGroups || [], draft),
         h('h3', { class: 'section-title' }, t('consulting.history')),
         historyTable('consulting', history))
     }

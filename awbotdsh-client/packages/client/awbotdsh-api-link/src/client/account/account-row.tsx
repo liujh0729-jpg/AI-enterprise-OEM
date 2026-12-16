@@ -1,8 +1,8 @@
 /**
  * 左下角账户行：以设备绑定的平台账户状态替换内核的 DeepSeek 登录入口
  * （single 槽位按最低 priority 渲染，本注册以 priority -1 覆盖账号菜单）。
- * 登录后显示用户名；右侧固定消息小铃铛与提建议灯泡，任意界面只有一份。
- * 折叠轨道里纵向堆叠，三个入口仍可达。
+ * 登录后显示用户名；右侧固定消息小铃铛，任意界面只有一份。
+ * 折叠轨道里纵向堆叠，两个入口仍可达。
  */
 import { useCallback, useRef, useState, type ReactNode } from 'react'
 import {
@@ -14,7 +14,6 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { LinkBrandSnapshot } from './brand.tsx'
 import type { MessageCenterSnapshot } from '../../inbox/types.ts'
 import { MessageCenterBell } from '../inbox/message-center.tsx'
-import { FeedbackButton } from '../settings/feedback.tsx'
 import css from './account-row.module.css'
 
 /** Read share of the account row: bound identity plus the message snapshot source. */
@@ -29,13 +28,12 @@ export type LinkAccountRowProps = PropsRuntime<'settings.launcher'>
 
 /**
  * @param props - launcher geometry, link account and message sources, and the locale seat.
- * @returns the bottom-left row: bound account with the bell and feedback trigger beside it.
+ * @returns the bottom-left row: bound account with the bell beside it.
  */
 export function LinkAccountRow({
-  wide, settingsShortcut, openSettings, useLinkBrand, useMessages, refresh, usePanelInfo, t,
+  wide, settingsShortcut, openSettings, useLinkBrand, useMessages, refresh, t,
 }: LinkAccountRowProps): ReactNode {
   const brand = useLinkBrand(value => value)
-  const panelId = usePanelInfo(info => info.activePanelId)
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<{ text: string; key: number } | null>(null)
@@ -90,7 +88,6 @@ export function LinkAccountRow({
         onSelect={selectMenuItem} />
       <div className={css.actions}>
         <MessageCenterBell useMessages={useMessages} refresh={refresh} t={t} floating />
-        <FeedbackButton t={t} initialModule={panelId ?? ''} />
       </div>
     </div>
   )

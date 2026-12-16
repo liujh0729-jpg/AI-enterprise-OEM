@@ -1,13 +1,20 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
+import { globalDefaultOf } from './toolbox/models.js'
 import type { DramaSettings, TextSelection } from './types.js'
-import { selectionOf } from './types.js'
+import { repairSelectionOf, selectionOf } from './types.js'
 
 export interface CompleteInput {
   system: string
   user: string
   maxTokens?: number
+  /** `repair` 用于分镜自检修复/单段重写：走 repairSelection（未配置时沿用主模型）。 */
+  purpose?: 'plan' | 'repair'
+  /** 随 user 消息发送的图片（原始字节）；宿主不支持多模态时自行忽略。 */
+  images?: readonly { data: Uint8Array; mediaType: 'image/png' | 'image/jpeg' | 'image/webp' }[]
   signal?: AbortSignal
+  /** 调用方已解析好的显式模型；省略时用创作/全局默认（selection()）。 */
+  selection?: { provider: string; model: string }
 }
 
 export interface LlmRunner {
@@ -36,6 +43,18 @@ function message(role: 'system' | 'user', text: string): StreamMessage {
     : { id: randomUUID() as StreamMessageId, role, content, source: { kind: 'user' as const } }
 }
 
+type ImageBlock = Extract<StreamMessage['content'][number], { type: 'image' }>
+
+/** 附件服务的最小面：保存一张图片并返回可直接放进消息的引用。 */
+interface ImageStore {
+  saveImage(input: { data: Uint8Array; mediaType: string }): Promise<ImageBlock['attachment']>
+}
+
+function imageStoreOf(ctx: Context): ImageStore | undefined {
+  const store = ctx.get('attachments') as { saveImage?: ImageStore['saveImage'] } | undefined
+  return store?.saveImage === undefined ? undefined : store as ImageStore
+}
+
 export function createLlmRunner(ctx: Context, readSettings: () => DramaSettings): LlmRunner {
   function selection(): TextSelection {
     const fallback = ctx.agentDefaultModel.currentSelection()
@@ -47,9 +66,39 @@ export function createLlmRunner(ctx: Context, readSettings: () => DramaSettings)
   }
 
   async function complete(input: CompleteInput): Promise<string> {
-    const picked = selection()
+    const main = input.selection ?? selection()
+    // 修复步骤：创作默认 → 全局分类默认（设置 → 模型的 repair，先于平台默认）→ 主模型。
+    const picked = input.purpose === 'repair' ? repairSelectionOf(readSettings(), main, globalDefaultOf(ctx, 'repair')) : main
+    try {
+      return await run(picked, input)
+    } catch (error) {
+      // 已开始流式输出后失败不重试，避免重复生成与重复计费；只有调用前失败才换宿主默认模型。
+      const defaults = ctx.agentDefaultModel.currentSelection()
+      if (input.signal?.aborted === true) throw error
+      if (!defaults.provider || !defaults.model || (defaults.provider === picked.provider && defaults.model === picked.model)) throw error
+      return await run({ provider: defaults.provider, model: defaults.model }, input)
+    }
+  }
+
+  async function run(picked: TextSelection, input: CompleteInput): Promise<string> {
     const signal = input.signal ?? new AbortController().signal
-    const messages = [message('system', input.system), message('user', input.user)]
+    const userMessage = message('user', input.user)
+    const images = input.images ?? []
+    const store = images.length === 0 ? undefined : imageStoreOf(ctx)
+    // 附件服务不可用时降级为纯文本，不让整次调用失败。
+    const userContent = store === undefined
+      ? userMessage
+      : {
+        ...userMessage,
+        content: [
+          ...userMessage.content,
+          ...await Promise.all(images.map(async image => ({
+            type: 'image' as const,
+            attachment: await store.saveImage({ data: image.data, mediaType: image.mediaType }),
+          }))),
+        ],
+      }
+    const messages = [message('system', input.system), userContent]
     const config: CallConfig = {
       provider: picked.provider,
       model: picked.model,

@@ -5,9 +5,11 @@
  * 的迁移函数），高于当前版本的数据直接拒绝，避免旧插件用默认值覆盖新文档。
  * 没有 `schemaVersion` 的历史文档一律视为版本 0（project 的 `version: 2` 时代、画布的裸坐标表、
  * 节点配置的裸三层表、设置的裸对象）；当前版本 1 与 `contract/project.ts#SCHEMA_VERSION` 对齐。
+ * 画布从 2 起在信封里带可选 `edges`（`[[from, to], ...]`）；版本 0/1 没有该字段，
+ * 读取时返回 `edges: null`，由面板沿用内置主链默认边。
  */
 export const PROJECT_SCHEMA_VERSION = 1
-export const CANVAS_SCHEMA_VERSION = 1
+export const CANVAS_SCHEMA_VERSION = 2
 export const CONFIGS_SCHEMA_VERSION = 1
 export const SETTINGS_SCHEMA_VERSION = 1
 
@@ -377,6 +379,8 @@ export interface DramaSettings {
   /** 剪辑项目与草稿的存储根；空串按 `$DSH_HOME/awbotdsh-vectcut`。 */
   vectcutDir: string
   textSelection: { provider: string; model: string } | null
+  /** 分镜自检/修复、单段重写用的可选文本模型；null 表示沿用 textSelection。 */
+  repairSelection: { provider: string; model: string } | null
   /** Vision-capable text model default; empty means fall back to the catalog. */
   visionSelection: { provider: string; model: string } | null
   /** Image-to-video/audio/music defaults beyond the image/video/TTS slots. */
@@ -394,6 +398,14 @@ export interface DramaSettings {
    * 管道不再代选档位：这里没有“未设置”，默认就是用户可见的 720p。
    */
   videoResolution: VideoResolution
+  /** 3D 导演台默认帧率（24/25/30）；新建导演台与新建镜头的时间轴初值。 */
+  stageFps: number
+  /** 3D 导演台默认时长（秒，1–60）。 */
+  stageDurationSeconds: number
+  /** 3D 导演台默认焦距（毫米，18–120）。 */
+  stageFocalLength: number
+  /** 3D 导演台默认画幅（`W:H` 或 `custom:W:H`）。 */
+  stageAspectRatio: string
   targetEpisodes: number
   targetBeats: number
   embedUrl: string
@@ -440,6 +452,12 @@ export interface CanvasPosition {
 
 export type CanvasLayout = Record<string, CanvasPosition>
 
+/** 画布连线：`[from, to]` 两个节点 id；持久化顺序即用户连线顺序。 */
+export type CanvasEdge = readonly [string, string]
+
+/** 边上限：超出部分在写入时丢弃，避免一条异常请求把文档撑爆。 */
+export const CANVAS_EDGE_LIMIT = 200
+
 export const PROJECT_STAGES: ReadonlyArray<keyof ProjectStages> = [
   'ingest',
   'episodes',
@@ -480,4 +498,25 @@ export function selectionOf(settings: DramaSettings, fallback: TextSelection | u
     }
   }
   return null
+}
+
+/**
+ * 修复/重写步骤的模型：优先创作设置里的 repairSelection，
+ * 其次是宿主/全局分类默认（`awbotdshModelDefaults` 的 repair，先于平台默认），
+ * 最后回落到主文本模型选择。
+ * @param settings - 创作设置。
+ * @param main - 已解析的主文本模型选择。
+ * @param global - 该分类的全局默认提交值；缺省表示没有全局默认。
+ * @returns 修复步骤使用的模型选择。
+ */
+export function repairSelectionOf(settings: DramaSettings, main: TextSelection, global?: string): TextSelection {
+  const repair = settings.repairSelection
+  if (repair?.provider && repair.model) return { provider: repair.provider, model: repair.model }
+  const inherited = (global ?? '').trim()
+  if (inherited) {
+    const bar = inherited.indexOf('|')
+    if (bar > 0 && bar < inherited.length - 1) return { provider: inherited.slice(0, bar), model: inherited.slice(bar + 1) }
+    return { provider: main.provider, model: inherited }
+  }
+  return main
 }

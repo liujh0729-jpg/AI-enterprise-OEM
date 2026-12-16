@@ -82,6 +82,11 @@ describe('image editor AI helpers', () => {
 })
 
 describe('image editor AI task polling', () => {
+  beforeEach(() => {
+    // 这组用例的前提是浏览器没有 EventSource：显式声明，不依赖测试运行时是否自带。
+    vi.stubGlobal('EventSource', undefined)
+  })
+
   it('reports every poll and returns the finished task', async () => {
     vi.useFakeTimers()
     const calls = stubTaskQueue([

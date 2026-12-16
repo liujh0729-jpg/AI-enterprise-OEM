@@ -663,7 +663,7 @@ AI 企業サービスシステムの討論グループへの参加は、下記�
 
 プラットフォーム側のソースコード（バックエンド、フロントエンド、契約パッケージ、プラットフォーム用スクリプト）は [GNU Affero General Public License v3.0](LICENSE)（AGPL-3.0-only）で公開されています。
 [`awbot-app/`](awbot-app/PROVENANCE.md) は AWBot Android クライアントの AGPL 対応ソースです。
-AWBotDSH デスクトップクライアントとその DSH プラグインのソースコードは、[`awbotdsh-client/`](awbotdsh-client/PROVENANCE.md) に収録し、上流の MIT ライセンスで提供しています。
+AWBotDSH デスクトップクライアントとその DSH プラグインのソースコードは、[`awbotdsh-client/`](awbotdsh-client/SOURCE.md) に収録し、上流の MIT ライセンスで提供しています。
 **コミュニティ版と商用版のコードは完全に同一**です。機能・モジュール・リリース頻度に違いはなく、
 何も購入しなくても自由にダウンロード・導入・改変・商用利用できますが、AGPL の遵守が必要です
 （ネットワーク経由でサービスを提供する場合、利用者への対応ソースの提供を含みます・第 13 条）。

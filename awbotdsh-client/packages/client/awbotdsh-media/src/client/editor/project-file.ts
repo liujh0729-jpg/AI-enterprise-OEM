@@ -1,6 +1,6 @@
 import {
   DEFAULT_ADJUSTMENTS, DEFAULT_LAYER_STYLE, loadImageElement,
-  type Adjustments, type EditorDoc, type ImageLayer, type Layer, type LayerStyle,
+  type Adjustments, type AiLayerMetadata, type EditorDoc, type ImageLayer, type Layer, type LayerStyle,
   type PaintLayer, type ShapeLayer, type TextLayer,
 } from './types.js'
 import type { GroupNode } from './layer-groups.js'
@@ -34,6 +34,22 @@ interface SerializedLayerBase {
   adjustments: Adjustments
   style?: LayerStyle
   mask?: SerializedAsset
+  /** AI provenance; absent in older project files. */
+  ai?: SerializedAiMetadata
+}
+
+/** Persisted provenance of an AI-generated layer. */
+interface SerializedAiMetadata {
+  tool: string
+  prompt: string
+  model: string
+  modelName: string
+  provider: string
+  source: string
+  sourceLayerId: string | null
+  region: string
+  regionRect: { x: number; y: number; width: number; height: number } | null
+  createdAt: string
 }
 
 interface SerializedImageLayer extends SerializedLayerBase {
@@ -158,6 +174,7 @@ function serializeBase(layer: Layer): SerializedLayerBase {
     adjustments: cloneJson(layer.adjustments),
     ...(layer.style ? { style: cloneJson(layer.style) } : {}),
     ...(layer.mask ? { mask: maskAsset(layer.mask) } : {}),
+    ...(layer.ai ? { ai: cloneJson(layer.ai) } : {}),
   }
 }
 
@@ -266,6 +283,27 @@ function mergeStyle(raw: Partial<LayerStyle>): LayerStyle {
   }
 }
 
+/** Read persisted AI provenance; unknown or malformed rows are dropped. */
+function mergeAiMetadata(raw: SerializedAiMetadata | undefined): AiLayerMetadata | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const text = (value: unknown): string => (typeof value === 'string' ? value : '')
+  const rect = raw.regionRect
+  return {
+    tool: text(raw.tool),
+    prompt: text(raw.prompt),
+    model: text(raw.model),
+    modelName: text(raw.modelName),
+    provider: text(raw.provider),
+    source: text(raw.source),
+    sourceLayerId: typeof raw.sourceLayerId === 'string' ? raw.sourceLayerId : null,
+    region: text(raw.region),
+    regionRect: rect && [rect.x, rect.y, rect.width, rect.height].every(Number.isFinite)
+      ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+      : null,
+    createdAt: text(raw.createdAt),
+  }
+}
+
 async function loadAssetCanvas(asset: SerializedAsset | undefined): Promise<HTMLCanvasElement | null> {
   if (!asset || typeof asset.src !== 'string' || !asset.src) return null
   const image = await loadImageElement(asset.src)
@@ -277,6 +315,7 @@ async function loadAssetCanvas(asset: SerializedAsset | undefined): Promise<HTML
 }
 
 async function deserializeLayer(raw: SerializedLayer): Promise<Layer | null> {
+  const ai = mergeAiMetadata(raw.ai)
   const base = {
     id: raw.id,
     name: (raw.name || 'Layer'),
@@ -294,6 +333,7 @@ async function deserializeLayer(raw: SerializedLayer): Promise<Layer | null> {
     flipY: raw.flipY === true,
     adjustments: mergeAdjustments(raw.adjustments),
     ...(raw.style ? { style: mergeStyle(raw.style) } : {}),
+    ...(ai ? { ai } : {}),
   }
   const mask = await loadAssetCanvas(raw.mask)
   let layer: Layer

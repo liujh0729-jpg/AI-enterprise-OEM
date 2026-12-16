@@ -189,6 +189,8 @@ export function selectionRegion(
 /** One uploaded canvas (and optional mask) plus the resolved model. */
 export interface AiToolSource {
   readonly image?: { relative: string; url: string; name: string; bytes: number } | null
+  /** Extra reference images, sent after the source in the same `images` list. */
+  readonly references?: readonly { relative: string; url: string; name: string; bytes: number }[]
   readonly mask?: { relative: string; url: string; name: string; bytes: number } | null
   readonly box?: { x: number; y: number; width: number; height: number } | null
   /** Resolved image model; empty means the panel must block the run. */
@@ -222,7 +224,7 @@ export function buildAiToolInput(
     return input
   }
   if (!source.image) throw new Error('AI tool needs a canvas image')
-  input.images = [source.image]
+  input.images = [source.image, ...(source.references ?? [])].slice(0, 4)
   if (tool === 'image-edit') {
     if (source.mask) input.mask = source.mask
     input.prompt = text

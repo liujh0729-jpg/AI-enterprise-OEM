@@ -7,11 +7,11 @@ describe('native toolbox registry', () => {
     const declared = TOOLS.map(tool => tool.kind).sort()
     const registered = Object.keys(EXECUTORS).sort()
     expect(registered).toEqual(declared)
-    expect(registered).toHaveLength(30)
+    expect(registered).toHaveLength(32)
   })
 
   it('derives menu entries from the tool list and keeps group members together', () => {
-    expect(TOOL_NAV).toHaveLength(28)
+    expect(TOOL_NAV).toHaveLength(30)
     const groups = TOOL_NAV.filter(entry => entry.type === 'group')
     expect(groups).toHaveLength(2)
     for (const group of groups) {

@@ -2,12 +2,12 @@
  * 原型卡片的 Agent 工具面：列表、读取、创建、导入、增量修改、文字补丁与导出。
  * 全部延迟加载；写入带版本保护；导出返回本机路径与下载地址。
  */
-import { basename } from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { PrototypeExportOptions, PrototypeFormat, PrototypeOp, TextChange } from './types.ts'
 import type { PrototypeService } from './service.ts'
+import type { PrototypeDesigner } from './designer.ts'
 
 function json(value: unknown): string {
   return JSON.stringify(value).replace(/[<>&]/gu, character => ({ '<': '\\u003c', '>': '\\u003e', '&': '\\u0026' })[character] ?? character)
@@ -65,7 +65,7 @@ function summaryOf(doc: Awaited<ReturnType<PrototypeService['get']>>): unknown {
   }
 }
 
-export function prototypeTools(service: PrototypeService): ToolDefinition[] {
+export function prototypeTools(service: PrototypeService, prototypeDesigner: PrototypeDesigner): ToolDefinition[] {
   return [
     defineTool({
       name: 'daily_prototype_list',
@@ -125,34 +125,54 @@ export function prototypeTools(service: PrototypeService): ToolDefinition[] {
     }),
     defineTool({
       name: 'daily_prototype_import',
-      description: '导入本机 Axure .rp 文件。中文：传 path 或 base64；默认只记录来源哈希，不复制原件。英文：Import a local Axure .rp file by path or base64.',
+      description: '导入 HTML 文件包（.zip：index.html + prototype.json + assets/）。中文：传 path 或 base64；导入后得到新的文档 id。英文：Import an HTML package (.zip) by path or base64 as a new document.',
       parameters: {
-        path: { type: 'string' as const, description: '本机 .rp 路径。' },
+        path: { type: 'string' as const, description: '本机 .zip 路径。' },
         base64: { type: 'string' as const, description: '文件字节的 base64；与 path 二选一。' },
-        title: { type: 'string' as const, description: '可选标题，默认取文件名。' },
-        keepSource: { type: 'boolean' as const, description: '是否在数据目录保留原始 .rp 副本。' },
+        title: { type: 'string' as const, description: '可选标题，默认沿用包内文档标题。' },
       },
       output,
       deferLoading: true,
       execute: async (args: Record<string, unknown>) => {
         const path = textOf(args.path)
         let bytes: Uint8Array
-        let fileName: string
-        if (path) {
-          fileName = basename(path)
-          bytes = new Uint8Array(await readFile(path))
-        } else if (textOf(args.base64)) {
-          bytes = new Uint8Array(Buffer.from(textOf(args.base64), 'base64'))
-          fileName = 'import.rp'
-        } else {
-          throw new Error('导入需要 path 或 base64')
-        }
-        const doc = await service.importRp(bytes, {
-          fileName,
+        if (path) bytes = new Uint8Array(await readFile(path))
+        else if (textOf(args.base64)) bytes = new Uint8Array(Buffer.from(textOf(args.base64), 'base64'))
+        else throw new Error('导入需要 path 或 base64')
+        const doc = await service.importPackage(bytes, {
           ...(textOf(args.title) ? { title: textOf(args.title) } : {}),
-          ...(args.keepSource === true ? { keepSource: true } : {}),
         })
-        return jsonValue({ id: doc.id, title: doc.title, revision: doc.revision, report: doc.importReport })
+        return jsonValue({
+          id: doc.id,
+          title: doc.title,
+          revision: doc.revision,
+          counts: doc.importReport?.counts ?? null,
+          pages: doc.pages.length,
+        })
+      },
+    }),
+    defineTool({
+      name: 'daily_prototype_design',
+      description: '用 AI 设计原型。中文：给一句需求（可选 pageId 与选中元素），模型会直接在文档里增改元素与交互，并返回一句说明；操作带 revision 保护。英文：Design a prototype from a prompt; the model applies node and interaction edits directly and returns a short reply.',
+      parameters: {
+        id: { type: 'string' as const, required: true, description: '文档 id。' },
+        prompt: { type: 'string' as const, required: true, description: '设计需求，例如「加一个登录表单，含标题、两个输入框和提交按钮」。' },
+        pageId: { type: 'string' as const, description: '目标页面 id，默认第一页。' },
+        selectedNodeId: { type: 'string' as const, description: '可选：当前选中的元素 id，作为上下文。' },
+        expectedRevision: { type: 'number' as const, description: '读取时拿到的 revision。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => {
+        const result = await prototypeDesigner.turn(await service.get(textOf(args.id)), {
+          prompt: textOf(args.prompt),
+          ...(textOf(args.pageId) ? { pageId: textOf(args.pageId) } : {}),
+          ...(textOf(args.selectedNodeId) ? { selectedNodeId: textOf(args.selectedNodeId) } : {}),
+        })
+        if (result.ops.length) {
+          await service.apply(textOf(args.id), result.ops, numOf(args.expectedRevision))
+        }
+        return jsonValue({ reply: result.reply, ops: result.ops.length })
       },
     }),
     defineTool({

@@ -18,13 +18,23 @@ export function registerVectcutRoutes(api: ApiContext): void {
     await api.serveStoredFile(req, res, file, 'private, max-age=60')
   })
   api.get('vectcut/library', async (_req, res) => { send(res, 200, await service.vectcutLibrary()) })
+  api.get('vectcut/template/preview', async (req, res, url) => {
+    const relative = service.vectcutTemplatePreviewRelative(url.searchParams.get('id') || '')
+    if (relative === null) {
+      send(res, 404, { error: '模板预览不存在' })
+      return
+    }
+    await api.servePackageFile(req, res, relative, 'public, max-age=86400')
+  })
   api.get('vectcut/draft/cover', async (req, res, url) => {
     const file = service.vectcutDraftCover(url.searchParams.get('id') || '')
     await api.serveStoredFile(req, res, file, 'private, max-age=300')
   })
 
   api.postJson('vectcut/automation/plan', async (_req, res, _url, body) => { send(res, 200, await service.planVectcutAutomation(body)) })
+  api.postJson('vectcut/automation/replan', async (_req, res, _url, body) => { send(res, 200, await service.replanVectcutSegment(body)) })
   api.postJson('vectcut/automation/run', async (_req, res, _url, body) => { send(res, 200, await service.startVectcutAutomation(body)) })
+  api.postJson('vectcut/automation/batch', async (_req, res, _url, body) => { send(res, 200, await service.batchVectcutAutomation(body)) })
   api.postJson('vectcut/automation/resume', async (_req, res, _url, body) => { send(res, 200, await service.resumeVectcutAutomation(text(body.id))) })
   api.postJson('vectcut/automation/open-editor', async (_req, res, _url, body) => { send(res, 200, await service.openVectcutEditor(text(body.editor))) })
   api.postJson('vectcut/automation/cancel', async (_req, res, _url, body) => { send(res, 200, await service.cancelVectcutAutomation(text(body.id))) })

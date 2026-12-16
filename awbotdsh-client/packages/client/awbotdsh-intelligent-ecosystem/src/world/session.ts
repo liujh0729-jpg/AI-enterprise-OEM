@@ -136,11 +136,31 @@ export interface WorldRuntime {
   room?: { status?: WorldLiveState }
 }
 
-/** runtime 的世界库读口：只声明这里用到的部分。 */
+/** runtime 的世界库读写口：只声明这里用到的部分。 */
 interface WorldStore {
   setting (key: string, fallback?: string): string | null
+  setSetting? (key: string, value: string): void
   list (kind: string): WorldContentRow[]
   db: { prepare (sql: string): { all (...params: unknown[]): unknown[] } }
+}
+
+/**
+ * 开放上线前把运行时探测到的全球单播 IPv6 写进运行时设置。
+ * 上游 `open()` 只信 `store.setting('ipv6')`，不会自己探测；并入前的桥接层
+ * 每次开放前都会做这一步，合并后漏接导致明明配好了 IPv6 仍报未检测到。
+ */
+export async function diagnoseRuntimeAddress (runtime: WorldRuntime): Promise<unknown> {
+  if (typeof runtime.network !== 'function') return {}
+  const report = recordOf(await runtime.network())
+  const addresses = arrayOf<unknown>(report.globalAddresses).filter((value): value is string => typeof value === 'string')
+  const store = runtime.store
+  const configured = store?.setting('ipv6')
+  if (configured && addresses.includes(configured)) return report
+  const preferred = report.preferredAddress
+  if (typeof preferred === 'string' && addresses.includes(preferred) && typeof store?.setSetting === 'function') {
+    store.setSetting('ipv6', preferred)
+  }
+  return report
 }
 
 /**
@@ -338,6 +358,7 @@ export class WorldSession implements WorldSessionLike {
    */
   async open (): Promise<unknown> {
     const runtime = await this.ready()
+    await diagnoseRuntimeAddress(runtime)
     const prototype = Object.getPrototypeOf(runtime) as { open?: (this: WorldRuntime) => Promise<unknown> } | null
     const open = prototype?.open
     if (typeof open === 'function') return await open.call(runtime)
@@ -367,7 +388,7 @@ export class WorldSession implements WorldSessionLike {
 
   async ipv6 (): Promise<unknown> {
     const runtime = await this.ready()
-    return runtime.network()
+    return diagnoseRuntimeAddress(runtime)
   }
 
   async backup (destination: string, password: string): Promise<unknown> {

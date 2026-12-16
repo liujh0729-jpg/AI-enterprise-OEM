@@ -7,8 +7,12 @@ import { createPanelHost, readJsonBody } from '@aipdd/dsh-awbotdsh-host-kit'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import type { MarketingService } from './service.ts'
+import { handleCreator } from './creatorhub/routes.ts'
+import { CreatorService } from './creatorhub/service.ts'
 
 const MAX_BODY = 2 * 1024 * 1024
+/** 自媒体素材上传包含 base64 原文件，单独放宽上限（素材本身仍按 materials.ts 的上限校验）。 */
+const MAX_CREATOR_BODY = 96 * 1024 * 1024
 type Handler = WebRoute['handler']
 
 /**
@@ -53,7 +57,9 @@ function num (value: string | null): number {
   return Number.isFinite(parsed) ? parsed : 0
 }
 
-export function registerRoutes (ctx: Context, service: MarketingService): void {
+export function registerRoutes (ctx: Context, service: MarketingService, creatorService?: CreatorService): void {
+  // 自媒体运营与营销工具共用数据目录与面板，但各自维护一份本地库。
+  const creator = creatorService ?? CreatorService.create(ctx, () => service.getSettings())
   const panel: Handler = async (req, res, peer) => {
     if (!host.isOwner(peer)) {
       send(res, 403, { error: '仅宿主所有者可访问「营销工具」' })
@@ -105,6 +111,21 @@ export function registerRoutes (ctx: Context, service: MarketingService): void {
         }
         const url = new URL(req.url ?? '/', 'http://local')
         const action = url.pathname.slice('/api/marketing'.length).replace(/^\/+/, '')
+        // 自媒体运营：creator/* 交给本域分发；素材上传的 body 上限单独放宽。
+        if (action.startsWith('creator/')) {
+          const handled = await handleCreator(
+            req,
+            res,
+            url,
+            action.slice('creator/'.length),
+            creator,
+            req2 => readJsonBody(req2, MAX_CREATOR_BODY),
+            (target, status, payload) => send(target, status, payload),
+          )
+          if (handled) return
+          reply(404, { error: '接口不存在' })
+          return
+        }
         if (req.method === 'GET') {
           if (action === '' || action === 'state') return reply(200, await service.state())
           if (action === 'models') return reply(200, await service.models())
@@ -132,6 +153,9 @@ export function registerRoutes (ctx: Context, service: MarketingService): void {
           if (action === 'articles') return reply(200, service.articleState())
           if (action === 'seo') return reply(200, await service.seoState())
           if (action === 'acq') return reply(200, service.acquisitionState())
+          if (action === 'acq/channels') return reply(200, service.acqChannelCatalog())
+          if (action === 'acq/tasks') return reply(200, service.acqTasks())
+          if (action === 'acq/task') return reply(200, service.acqTask(num(url.searchParams.get('id'))))
           if (action === 'scrm') return reply(200, service.scrmState())
           if (action === 'acq/lead') return reply(200, service.acqLeadDetail(num(url.searchParams.get('id'))))
           if (action === 'nav') return reply(200, service.navState())
@@ -261,6 +285,20 @@ export function registerRoutes (ctx: Context, service: MarketingService): void {
         if (action === 'scrm/check') return reply(200, service.checkScrmText(body))
         if (action === 'scrm/material') return reply(200, await service.saveScrmMaterial(body))
         if (action === 'acq/lead/import') return reply(200, await service.importAcqLeads(body))
+        if (action === 'acq/task/start') {
+          return reply(200, await service.startAcqTask(
+            body.kind === 'GOOGLE_PROSPECT' ? 'GOOGLE_PROSPECT' : 'LEAD_IMPORT',
+            body,
+          ))
+        }
+        if (action === 'acq/task/cancel') return reply(200, await service.cancelAcqTask(Number(body.id || 0)))
+        if (action === 'acq/task/import') return reply(200, await service.importAcqTask(Number(body.id || 0)))
+        if (action === 'acq/lead/import/ai') {
+          return reply(200, await service.importAcqLeadsByPrompt(
+            typeof body.prompt === 'string' ? body.prompt : '',
+            typeof body.model === 'string' ? body.model : undefined,
+          ))
+        }
         if (action === 'acq/lead/update') return reply(200, await service.updateAcqLead(Number(body.id || 0), body))
         if (action === 'acq/lead/score') {
           return reply(200, await service.scoreAcqLead(Number(body.id || 0), typeof body.model === 'string' ? body.model : undefined))

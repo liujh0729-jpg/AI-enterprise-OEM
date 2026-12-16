@@ -47,6 +47,7 @@ interface PanelRuntime {
 
 interface PanelWindow {
   DramaPanel?: PanelRuntime
+  innerWidth?: number
   addEventListener(type: string, listener: (event: MessageEvent) => void): void
   parent: { postMessage(data: unknown, origin: string): void }
   location: Location
@@ -54,10 +55,11 @@ interface PanelWindow {
 
 type Harness = { dp: PanelRuntime; api: Mock<PanelApi> }
 
-function boot(options: { configs?: NodeConfigs } = {}): Harness {
+function boot(options: { configs?: NodeConfigs; width?: number } = {}): Harness {
   document.body.innerHTML = '<div id="app"></div><div id="cv-world"></div><div id="config-layer" class="dp-config"></div>'
   const api = vi.fn<PanelApi>(async () => ({ ok: true }))
   const runtimeWindow: PanelWindow = {
+    innerWidth: options.width ?? 1024,
     addEventListener() {},
     parent: { postMessage() {} },
     location: window.location,
@@ -267,5 +269,142 @@ describe('画布配置层', () => {
     expect((dp.configLayer.querySelector('.dp-generate') as HTMLElement).dataset.kind).toBe('videos')
     expect(Array.from(dp.configLayer.querySelectorAll('.dp-target')).map(node => (node as HTMLElement).dataset.target))
       .toEqual(['frames', 'videos'])
+  })
+
+  it('每个字段都有可见标签与必填/可选标记，长说明走 hint', () => {
+    const { dp } = boot()
+    dp.renderConfig()
+    const labels = Array.from(dp.configLayer.querySelectorAll('.dp-field-label')).map(node => node.textContent)
+    expect(labels).toContain('提示词')
+    expect(labels).toContain('时长（秒）')
+    const promptField = dp.configLayer.querySelector('.dp-field-prompt') as HTMLElement
+    expect(promptField.querySelector('.dp-field-badge')?.classList.contains('is-required')).toBe(true)
+    expect(promptField.querySelector('.dp-field-hint')?.textContent).toBeTruthy()
+    const durationField = dp.configLayer.querySelector('.dp-field-durationSec') as HTMLElement
+    expect(durationField.querySelector('.dp-field-badge')?.classList.contains('is-optional')).toBe(true)
+  })
+
+  it('按节点类型分组：视频、图片、音频各有不同的组结构', () => {
+    const { dp } = boot()
+    const groupsOf = (nodeId: string): string[] => {
+      dp.state.selectedNode = nodeId
+      dp.renderConfig()
+      return Array.from(dp.configLayer.querySelectorAll('.dp-field-group')).map(node => (node as HTMLElement).dataset.group!)
+    }
+    expect(groupsOf('video')).toEqual(['generate', 'frame', 'output'])
+    expect(groupsOf('image')).toEqual(['generate', 'frame'])
+    expect(groupsOf('audio')).toEqual(['generate', 'audio'])
+    dp.state.selectedNode = 'video'
+    dp.renderConfig()
+    expect(Array.from(dp.configLayer.querySelectorAll('.dp-group-title')).map(node => node.className))
+      .toEqual(['dp-group-title', 'dp-group-title', 'dp-group-title'])
+  })
+
+  it('提交时校验必填并聚焦第一个错误字段，不发出请求', async () => {
+    const { dp, api } = boot()
+    dp.renderConfig()
+    api.mockClear()
+    const generate = dp.configLayer.querySelector('.dp-generate') as HTMLButtonElement
+    generate.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await Promise.resolve()
+    const promptField = dp.configLayer.querySelector('.dp-field-prompt') as HTMLElement
+    expect(promptField.classList.contains('has-error')).toBe(true)
+    expect(promptField.querySelector('.dp-field-error')?.textContent).toContain('提示词')
+    expect((dp.configLayer.querySelector('[data-key="prompt"]') as HTMLElement).getAttribute('aria-invalid')).toBe('true')
+    expect(document.activeElement).toBe(dp.configLayer.querySelector('[data-key="prompt"]'))
+    expect(dp.configLayer.querySelector('.dp-config-status')?.classList.contains('is-error')).toBe(true)
+    expect(api.mock.calls.filter(call => call[0] === '/media').length).toBe(0)
+  })
+
+  it('数字越界给出字段级错误区间文案', async () => {
+    const { dp } = boot({ configs: { video: { video: { durationSec: 1, prompt: '海边' } } } })
+    dp.renderConfig()
+    ;(dp.configLayer.querySelector('.dp-generate') as HTMLButtonElement).dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await Promise.resolve()
+    const field = dp.configLayer.querySelector('.dp-field-durationSec') as HTMLElement
+    expect(field.classList.contains('has-error')).toBe(true)
+    expect(field.querySelector('.dp-field-error')?.textContent).toContain('2')
+    expect(field.querySelector('.dp-field-error')?.textContent).toContain('30')
+  })
+
+  it('尺寸与路径形状校验：尺寸格式、路径含空格', async () => {
+    const { dp } = boot({ configs: { image: { image: { prompt: '猫', size: 'abc' } } } })
+    dp.state.selectedNode = 'image'
+    dp.renderConfig()
+    ;(dp.configLayer.querySelector('.dp-generate') as HTMLButtonElement).dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await Promise.resolve()
+    expect(dp.configLayer.querySelector('.dp-field-size')?.classList.contains('has-error')).toBe(true)
+
+    const second = boot({ configs: { 'video-breakdown': { 'video-breakdown': { source: 'a b.mp4', prompt: 'x' } } } })
+    second.dp.registerNode({
+      def: { id: 'video-breakdown', titleKey: 'node.videoBreakdown', x: 0, y: 0, w: 320, h: 240, generate: { kinds: ['frames'] } },
+      fields: [{ key: 'source', type: 'text', label: 'node.vbSource' }],
+    })
+    second.dp.state.selectedNode = 'video-breakdown'
+    second.dp.renderConfig()
+    ;(second.dp.configLayer.querySelector('.dp-generate') as HTMLButtonElement).dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await Promise.resolve()
+    expect(second.dp.configLayer.querySelector('.dp-field-source')?.classList.contains('has-error')).toBe(true)
+  })
+
+  it('生成失败时在配置层保留摘要、详情与 requestId', async () => {
+    const { dp, api } = boot({ configs: { video: { video: { prompt: '海边' } } } })
+    dp.renderConfig()
+    api.mockRejectedValueOnce(Object.assign(new Error('网关超时'), { status: 504, requestId: 'req-42' }))
+    ;(dp.configLayer.querySelector('.dp-generate') as HTMLButtonElement).dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const result = dp.configLayer.querySelector('.dp-config-result') as HTMLElement
+    expect(result.classList.contains('is-error')).toBe(true)
+    expect(result.textContent).toContain('网关超时')
+    expect(result.textContent).toContain('504')
+    expect(result.querySelector('.dp-result-request')?.textContent).toContain('req-42')
+    expect(result.querySelector('.dp-result-details')).not.toBeNull()
+    expect(result.querySelector('[data-copy-result]')).not.toBeNull()
+    expect(JSON.parse(result.dataset.report!)).toMatchObject({ kind: 'error', requestId: 'req-42' })
+  })
+
+  it('生成成功也在配置层显示状态', async () => {
+    const { dp } = boot({ configs: { video: { video: { prompt: '海边' } } } })
+    dp.renderConfig()
+    ;(dp.configLayer.querySelector('.dp-generate') as HTMLButtonElement).dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const result = dp.configLayer.querySelector('.dp-config-result') as HTMLElement
+    expect(result.classList.contains('is-ok')).toBe(true)
+    expect(result.textContent).toContain('已提交生成')
+  })
+
+  it('展开的宽屏配置层是居中模态，窄屏是抽屉，普通宽度保持浮层', () => {
+    const wide = boot({ width: 1200 })
+    wide.dp.renderConfig()
+    expect(wide.dp.configLayer.getAttribute('role')).toBe('complementary')
+    const expand = wide.dp.configLayer.querySelector('[data-expand]') as HTMLElement
+    expand.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(wide.dp.configLayer.getAttribute('role')).toBe('dialog')
+    expect(wide.dp.configLayer.getAttribute('aria-modal')).toBe('true')
+    expect(wide.dp.configLayer.classList.contains('is-modal')).toBe(true)
+    expect(expand.getAttribute('aria-expanded')).toBe('true')
+
+    const narrow = boot({ width: 480 })
+    narrow.dp.renderConfig()
+    expect(narrow.dp.configLayer.classList.contains('is-drawer')).toBe(true)
+    expect(narrow.dp.configLayer.getAttribute('role')).toBe('complementary')
+    expect(narrow.dp.configLayer.getAttribute('aria-modal')).toBeNull()
+  })
+
+  it('模态下 Tab 在配置层内循环，Esc 关闭', () => {
+    const { dp } = boot({ width: 1200 })
+    dp.renderConfig()
+    ;(dp.configLayer.querySelector('[data-expand]') as HTMLElement).dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    const focusable = Array.from(dp.configLayer.querySelectorAll<HTMLElement>('button, input, select, textarea'))
+      .filter(node => !node.hidden)
+    const first = focusable[0]!
+    const last = focusable[focusable.length - 1]!
+    last.focus()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+    expect(document.activeElement).toBe(first)
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(dp.state.selectedNode).toBe('')
+    expect(dp.configLayer.classList.contains('is-on')).toBe(false)
   })
 })

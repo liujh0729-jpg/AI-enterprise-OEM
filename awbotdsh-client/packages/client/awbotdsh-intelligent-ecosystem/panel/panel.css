@@ -386,7 +386,73 @@ table.tbl { width: 100%; border-collapse: collapse; min-width: 680px; }
 .mm-tree-row.active { background: color-mix(in srgb, var(--in-accent) 18%, transparent); color: var(--in-text); }
 .mm-tree-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 .mm-canvas-wrap { border: 1px solid var(--in-border); background: var(--in-card); border-radius: var(--in-radius-card); min-height: 420px; max-height: 70vh; overflow: auto; }
-.mm-canvas { padding: 12px; min-width: 100%; min-height: 400px; display: flex; align-items: flex-start; justify-content: center; }
+.mm-canvas { padding: 12px; min-width: 100%; min-height: 400px; display: flex; align-items: flex-start; justify-content: flex-start; position: relative; touch-action: none; user-select: none; }
+/* 导图画布的点阵底纹：后端 SVG 自带白底，这里只让 SVG 之外的空白区有内容感，不覆盖 SVG 背景。 */
+.mm-canvas.mm-mind-canvas {
+  background-color: var(--in-card);
+  background-image: radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--in-muted) 45%, transparent) 1px, transparent 0);
+  background-size: 16px 16px;
+}
+.mm-canvas > svg { flex: none; }
+.mm-canvas svg { transition: none; }
+.mm-canvas [data-id] { cursor: grab; }
+.mm-canvas [data-id]:active { cursor: grabbing; }
+/* 拖拽悬停目标：该节点将成为被拖节点的父级。 */
+.mm-canvas [data-drop-target] > rect,
+.mm-canvas [data-drop-target] > ellipse { stroke: #2f6fed; stroke-width: 2.6; }
+.mm-marquee { position: absolute; border: 1px dashed var(--in-primary); background: color-mix(in srgb, var(--in-primary) 10%, transparent); pointer-events: none; border-radius: 4px; }
+.mm-inline-input {
+  position: absolute; top: 6px; left: 6px; z-index: 5; min-width: 120px; max-width: 240px;
+  padding: 3px 6px; border: 1px solid var(--in-primary); border-radius: var(--in-radius-sm);
+  background: var(--in-field); color: var(--in-text); font: 12px/1.35 inherit;
+}
+.mm-inline-input:focus { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--in-primary) 35%, transparent); }
+.mm-inline-input:focus { outline: none; }
+.mm-search { height: 28px; padding: 0 8px; border: 1px solid var(--in-border); border-radius: var(--in-radius-sm); background: var(--in-field); color: var(--in-text); font-size: 12px; min-width: 140px; }
+.mm-context {
+  position: fixed; z-index: 40; display: flex; flex-direction: column; min-width: 150px; padding: 4px;
+  border: 1px solid var(--in-border); border-radius: var(--in-radius-control); background: var(--in-card);
+  box-shadow: 0 10px 30px rgba(0,0,0,.18);
+}
+.mm-ctx-item { text-align: left; padding: 7px 10px; border: 0; border-radius: var(--in-radius-sm); background: transparent; color: var(--in-text); font-size: 13px; cursor: pointer; }
+.mm-ctx-item:hover { background: var(--in-hover); }
+.fc-context { min-width: 132px; max-height: min(70vh, 420px); overflow: auto; }
+.option-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; max-height: 60vh; overflow: auto; }
+.option-tile {
+  position: relative;
+  display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px;
+  border: 1px solid var(--in-border); border-radius: var(--in-radius-control); background: var(--in-field);
+  color: var(--in-text); cursor: pointer; font-size: 12px;
+}
+.option-tile:hover { border-color: var(--in-border-strong); background: var(--in-hover); }
+.option-tile.active { border-color: var(--in-primary); box-shadow: 0 0 0 1px var(--in-primary) inset; }
+.option-preview {
+  display: block; line-height: 0; border-radius: var(--in-radius-sm); overflow: hidden;
+  transition: transform .15s ease;
+}
+.option-tile:hover .option-preview,
+.option-tile:focus-visible .option-preview { transform: scale(1.05); }
+.option-preview svg { max-width: 100%; height: auto; }
+.option-label { text-align: center; }
+.option-meta { display: flex; align-items: center; gap: 6px; color: var(--in-muted); font-size: 11px; }
+.option-swatch { width: 8px; height: 8px; flex: none; border-radius: 50%; border: 1px solid var(--in-border); }
+.option-hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.option-check {
+  position: absolute; top: 6px; right: 6px; width: 16px; height: 16px;
+  display: none; align-items: center; justify-content: center;
+  border-radius: 50%; background: var(--in-primary); color: #fff; font-size: 11px; line-height: 1;
+}
+.option-tile.active .option-check { display: flex; }
+.mm-style { border: 1px solid var(--in-border); border-radius: var(--in-radius-control); padding: 8px 10px; background: var(--in-field); }
+.mm-style > summary { cursor: pointer; font-size: 12px; color: var(--in-muted); text-transform: uppercase; letter-spacing: .06em; }
+.mm-style[open] > summary { margin-bottom: 8px; }
+.mm-image { border: 1px solid var(--in-border); border-radius: var(--in-radius-control); padding: 8px 10px; background: var(--in-field); }
+.mm-image > summary { cursor: pointer; font-size: 12px; color: var(--in-muted); text-transform: uppercase; letter-spacing: .06em; }
+.mm-image[open] > summary { margin-bottom: 8px; }
+.mm-image .field-row { align-items: center; }
+.mm-image-preview { max-width: 120px; max-height: 80px; border-radius: var(--in-radius-sm); border: 1px solid var(--in-border); object-fit: contain; }
+.fc-divider { width: 1px; height: 20px; background: var(--in-border); margin: 0 4px; align-self: center; }
+.fc-align, .fc-layer { height: 28px; border: 1px solid var(--in-border); border-radius: var(--in-radius-sm); background: var(--in-field); color: var(--in-text); font-size: 12px; }
 .mm-canvas svg { max-width: 100%; height: auto; }
 .mm-canvas [data-id] { cursor: pointer; }
 .mm-inspector { border: 1px solid var(--in-border); background: var(--in-card); border-radius: var(--in-radius-card); padding: 12px; display: grid; gap: 12px; max-height: 70vh; overflow: auto; }
@@ -425,13 +491,56 @@ table.tbl { width: 100%; border-collapse: collapse; min-width: 680px; }
 
 /* flowchart */
 .field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.fc-toolbar { align-items: flex-start; }
-.fc-palette { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px; border: 1px solid var(--in-border); border-radius: var(--in-radius-control); background: var(--in-field); }
+.fc-toolbar { display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
+.fc-toolrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.fc-toolrow .btn.small, .fc-toolrow .fc-align, .fc-toolrow .fc-layer { height: 28px; box-sizing: border-box; }
+.fc-export-group { display: inline-flex; align-items: center; gap: 6px; }
+.fc-group-label { font-size: 12px; color: var(--in-muted); font-weight: 500; margin-right: 2px; }
+.fc-palette { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px; border: 1px solid var(--in-border); border-radius: var(--in-radius-control); background: var(--in-field); }
+.fc-palette .btn.small { height: 26px; }
+.fc-port-handle {
+  position: absolute; z-index: 6; width: 18px; height: 18px; padding: 0; display: grid; place-items: center;
+  border: 1px solid var(--in-primary); border-radius: 50%; background: var(--in-card); color: var(--in-primary);
+  font-size: 9px; line-height: 1; cursor: crosshair;
+}
+.fc-port-handle:hover { background: var(--in-primary); color: var(--in-primary-text); }
+.fc-endpoint-handle {
+  position: absolute; z-index: 6; width: 16px; height: 16px; padding: 0; display: grid; place-items: center;
+  border: 1px solid #2f6fed; border-radius: 50%; background: var(--in-card); color: #2f6fed;
+  font-size: 9px; line-height: 1; cursor: crosshair;
+}
+.fc-endpoint-handle:hover { background: #2f6fed; color: #fff; }
+.fc-draw-line { position: absolute; height: 2px; background: var(--in-primary); transform-origin: 0 0; pointer-events: none; z-index: 7; border-radius: 1px; }
+.fc-zoombar {
+  position: sticky; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 8px;
+  padding: 6px 10px; margin-top: -1px; border-top: 1px solid var(--in-border);
+  background: color-mix(in srgb, var(--in-card) 92%, transparent); backdrop-filter: blur(4px);
+}
+.fc-zoombar input[type="range"] { flex: 1; min-width: 120px; max-width: 320px; }
+.fc-zoom-value { font-size: 12px; color: var(--in-muted); min-width: 42px; text-align: center; }
+.fc-style-panel { display: grid; gap: 14px; }
+.fc-style-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.fc-style-label { font-size: 12px; color: var(--in-muted); min-width: 64px; }
+.fc-style-row input[type="color"] { width: 32px; height: 28px; padding: 0; border: 1px solid var(--in-border); border-radius: var(--in-radius-sm); background: var(--in-field); }
+.fc-style-row input[type="number"] { width: 72px; height: 28px; padding: 0 8px; border: 1px solid var(--in-border); border-radius: var(--in-radius-sm); background: var(--in-field); color: var(--in-text); }
+.fc-swatches { display: flex; flex-wrap: wrap; gap: 4px; }
+.fc-swatch { width: 20px; height: 20px; padding: 0; border: 1px solid var(--in-border); border-radius: 4px; cursor: pointer; }
+.fc-swatch:hover { outline: 2px solid var(--in-primary); outline-offset: 1px; }
+.fc-shortcuts { display: grid; gap: 16px; }
+.fc-shortcuts h4 { margin: 0 0 6px; font-size: 13px; color: var(--in-muted); text-transform: uppercase; letter-spacing: .06em; }
+.fc-shortcuts dl { display: grid; grid-template-columns: minmax(120px, 1fr) auto; gap: 6px 16px; margin: 0; }
+.fc-shortcuts dt { color: var(--in-text); font-size: 13px; }
+.fc-shortcuts dd { margin: 0; text-align: right; }
+.fc-shortcuts kbd { display: inline-block; padding: 1px 6px; border: 1px solid var(--in-border); border-radius: 4px; background: var(--in-field); font: 12px var(--in-font-mono); color: var(--in-secondary); }
 .fc-editor { grid-template-columns: minmax(0, 1fr) 300px; }
-.fc-canvas-wrap { background-image: radial-gradient(var(--in-border) 1px, transparent 1px); background-size: 20px 20px; }
+.fc-canvas-wrap { background-image: radial-gradient(var(--in-border) 1px, transparent 1px); background-size: 20px 20px; display: flex; flex-direction: column; }
+.fc-canvas-wrap .fc-canvas { flex: 1; }
+.fc-canvas-wrap .fc-zoombar { position: sticky; bottom: 0; margin-top: auto; }
 .fc-canvas { min-height: 600px; align-items: flex-start; justify-content: flex-start; }
 .fc-canvas svg { max-width: none; height: auto; }
 .fc-canvas .fc-node { cursor: move; }
+/* 拐点拖动时的坐标提示：绝对定位的小浮层，跟随指针。 */
+.fc-waypoint-hint { position: absolute; z-index: 8; padding: 2px 6px; border-radius: 4px; background: var(--in-text); color: var(--in-bg); font-size: 11px; line-height: 16px; pointer-events: none; white-space: nowrap; }
 @media (max-width: 1100px) {
   .fc-editor { grid-template-columns: 1fr; }
 }
@@ -471,8 +580,11 @@ table.tbl { width: 100%; border-collapse: collapse; min-width: 680px; }
 .proto-tabs { display: flex; gap: 8px; overflow-x: auto; padding: 4px 0 8px; scrollbar-width: thin; }
 .proto-palette {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin-bottom: 12px;
   padding: 8px 12px; border: 1px solid var(--in-border-soft); border-radius: var(--in-radius-control); background: var(--in-card);
 }
+.proto-palette-spacer { flex: 1; }
+.proto-inspector-trigger { display: flex; gap: 6px; }
 .proto-palette .field-label { margin-right: 2px; }
 .proto-palette .muted { margin-left: 4px; }
 
@@ -511,6 +623,67 @@ table.tbl { width: 100%; border-collapse: collapse; min-width: 680px; }
 .proto-tab.active { background: var(--in-primary); border-color: transparent; color: var(--in-primary-text); }
 .proto-workspace { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
 .proto-workspace.has-source { grid-template-columns: minmax(0, 1fr) minmax(340px, 42%); }
+.proto-editor { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
+.proto-editor.with-design { grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); }
+.proto-design-chat {
+  display: flex; flex-direction: column; gap: 8px;
+  min-height: 320px; max-height: min(72vh, 720px);
+  padding: 10px;
+  border: 1px solid var(--in-border); border-radius: var(--in-radius-block); background: var(--in-card);
+}
+.proto-design-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.proto-design-context { color: var(--in-muted); font-size: 12px; }
+.proto-design-messages { display: flex; flex: 1; flex-direction: column; gap: 8px; overflow: auto; }
+.proto-design-msg { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: var(--in-radius-sm); font-size: 13px; }
+.proto-design-msg.user { background: var(--in-accent-soft); color: var(--in-text); align-self: flex-end; max-width: 92%; }
+.proto-design-msg.assistant { background: var(--in-field); color: var(--in-secondary); border: 1px solid var(--in-border-soft); }
+.proto-design-role { color: var(--in-muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.proto-design-text { white-space: pre-wrap; word-break: break-word; }
+.proto-design-ops { color: var(--in-ok); font-size: 12px; }
+.proto-design-composer { display: flex; flex-direction: column; gap: 8px; }
+.proto-design-composer .proto-textarea { min-height: 72px; resize: vertical; }
+.proto-inspector-pop {
+  position: absolute; top: 8px; right: 8px; z-index: 8;
+  display: flex; flex-direction: column; gap: 8px;
+  width: min(360px, calc(100% - 16px));
+  max-height: min(72vh, 720px); overflow: auto;
+  padding: 10px;
+  border: 1px solid var(--in-border-strong); border-radius: var(--in-radius-block);
+  background: var(--in-elevated);
+  box-shadow: var(--in-toast-shadow);
+}
+.proto-inspector-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.proto-inspector-body { display: flex; flex-direction: column; gap: 10px; }
+.proto-inspector-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.proto-inspector h4 { margin: 6px 0 0; font-size: 12px; color: var(--in-secondary); text-transform: uppercase; letter-spacing: .04em; }
+.proto-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.proto-grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.proto-inspector .proto-field input,
+.proto-inspector .proto-field select,
+.proto-inspector .proto-field textarea {
+  width: 100%; padding: 5px 7px; border: 1px solid var(--in-border); border-radius: var(--in-radius-sm);
+  background: var(--in-field); color: var(--in-text); font: inherit; font-size: 12px;
+}
+.proto-inspector .proto-field input:focus,
+.proto-inspector .proto-field select:focus,
+.proto-inspector .proto-field textarea:focus { outline: none; border-color: var(--in-primary); }
+.proto-inspector .proto-textarea { min-height: 64px; resize: vertical; }
+.proto-actions-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.proto-layer-list { display: flex; flex-direction: column; gap: 1px; max-height: 48vh; overflow: auto; }
+.proto-layer {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 5px 8px; border: 0; border-radius: var(--in-radius-sm);
+  background: transparent; color: var(--in-secondary); font-size: 12px; text-align: left; cursor: pointer;
+}
+.proto-layer:hover { background: var(--in-hover); color: var(--in-text); }
+.proto-layer.active { background: var(--in-accent-soft); color: var(--in-accent); }
+.proto-layer-type { flex: none; min-width: 44px; color: var(--in-muted); font-size: 11px; text-transform: uppercase; }
+.proto-layer-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proto-ix { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border: 1px solid var(--in-border-soft); border-radius: var(--in-radius-sm); background: var(--in-field); }
+.proto-ix-head { display: flex; align-items: center; justify-content: space-between; }
+.proto-ix-action { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; padding: 2px 0; }
+.proto-ix-action span:first-child { color: var(--in-accent); }
+.proto-ix-add { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--in-border-soft); }
 .proto-preview {
   position: relative;
   min-height: 320px;
@@ -519,7 +692,7 @@ table.tbl { width: 100%; border-collapse: collapse; min-width: 680px; }
   overflow: hidden;
   background: var(--in-preview-canvas);
 }
-.proto-preview iframe { display: block; width: 100%; height: 72vh; border: 0; background: var(--in-preview-canvas); }
+.proto-preview iframe { display: block; width: 100%; height: min(72vh, 720px); border: 0; background: var(--in-preview-canvas); }
 .proto-loading {
   position: absolute;
   inset: 0;
@@ -630,10 +803,12 @@ table.tbl { width: 100%; border-collapse: collapse; min-width: 680px; }
   font-size: 11px;
   white-space: pre-wrap;
 }
-@media (max-width: 1100px) {
+@media (max-width: 900px) {
   .proto-workspace.has-source { grid-template-columns: 1fr; }
+  .proto-editor.with-design { grid-template-columns: 1fr; }
   .proto-preview iframe { height: 60vh; }
   .proto-toolbar { position: static; }
+  .proto-inspector-pop { width: calc(100% - 16px); max-height: 60vh; }
 }
 
 .slide-card { display: flex; flex-direction: column; gap: 6px; }
@@ -747,10 +922,90 @@ table.tbl { width: 100%; border-collapse: collapse; min-width: 680px; }
 .code-pre.short { max-height: 180px; }
 .code-pre.tall { max-height: 280px; }
 .code-shot { max-width: 100%; max-height: 360px; border-radius: var(--in-radius-sm); border: 1px solid var(--in-border); }
+/* 运行状态徽标：颜色区分运行中 / 完成 / 失败 / 已停止 / 超时。 */
+.pill.status-running { color: var(--in-accent); border-color: color-mix(in srgb, var(--in-accent) 40%, transparent); }
+.pill.status-completed { color: var(--in-ok); border-color: color-mix(in srgb, var(--in-ok) 35%, transparent); }
+.pill.status-failed { color: var(--in-danger); border-color: color-mix(in srgb, var(--in-danger) 35%, transparent); }
+.pill.status-killed, .pill.status-timeout, .pill.status-warn { color: var(--in-warn); border-color: color-mix(in srgb, var(--in-warn) 35%, transparent); }
+/* 内嵌实时预览：只放本机端口，尺寸固定成可视区域，避免撑开面板。 */
+.code-preview-frame { width: 100%; height: 520px; border: 1px solid var(--in-border); border-radius: var(--in-radius-sm); background: var(--in-panel); }
+/* 日志块：过滤输入 + 跟随开关 + 等宽输出。 */
+.code-log .toolbar { flex-wrap: wrap; align-items: center; gap: 8px; }
+.code-log .code-pre { max-height: 320px; }
+/* 工作区浏览：面包屑与筛选。 */
+.code-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 4px 0 10px; font-size: 12px; }
+.crumb { border: 0; background: transparent; color: var(--in-muted); cursor: pointer; padding: 2px 4px; border-radius: var(--in-radius-sm); }
+.crumb:hover { color: var(--in-text); background: var(--in-hover); }
+.crumb-sep { color: var(--in-border-strong); }
+.code-session-filter { width: 100%; margin-bottom: 6px; padding: 6px 8px; border: 1px solid var(--in-border-soft); border-radius: var(--in-radius-sm); background: var(--in-panel); color: var(--in-text); font-size: 12px; }
+.code-session-pane { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+/* 编程工作台工具条：工程按钮（下拉）在左，工作区居中，环境监测在右。 */
+.code-topbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.code-topbar .spacer { flex: 1; }
+.code-project-anchor { position: relative; }
+.code-project-button { font-weight: 600; }
+.code-menu {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 20; min-width: 260px;
+  display: flex; flex-direction: column; gap: 2px; padding: 6px;
+  background: var(--in-modal); border: 1px solid var(--in-border); border-radius: var(--in-radius-block);
+  box-shadow: var(--in-toast-shadow);
+}
+.code-menu-item {
+  display: flex; flex-direction: column; gap: 2px; align-items: flex-start;
+  padding: 8px 10px; border: 0; border-radius: var(--in-radius-sm);
+  background: transparent; color: var(--in-text); text-align: left; cursor: pointer;
+}
+.code-menu-item:hover { background: var(--in-hover); }
+.code-menu-item strong { font-size: 13px; font-weight: 600; }
+.code-menu-item .muted { font-size: 11px; }
+.code-modal-form { display: flex; flex-direction: column; gap: 12px; }
+/* 输出区页签：运行 / 设备 / 脚本 / Git / 产物。 */
+.code-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; border-bottom: 1px solid var(--in-border-soft); padding-bottom: 6px; }
+.code-tab {
+  padding: 6px 12px; border: 1px solid transparent; border-radius: var(--in-radius-pill);
+  background: transparent; color: var(--in-muted); font-size: 12px; cursor: pointer;
+}
+.code-tab:hover { color: var(--in-text); background: var(--in-hover); }
+.code-tab.active { color: var(--in-accent); background: var(--in-accent-soft); border-color: color-mix(in srgb, var(--in-accent) 35%, transparent); }
+.code-tab-body { min-height: 120px; }
+/* 未选工程时的起始说明。 */
+.code-start { display: flex; flex-direction: column; gap: 8px; }
+.code-start h3 { margin: 0; }
+/* AI 编程入口。 */
+.code-ai-entry { margin-top: 12px; }
+.code-ai-button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; padding: 12px 16px; text-align: left; }
+.code-ai-button strong { font-size: 14px; }
+.code-ai-button .muted { font-size: 12px; }
+/* 空工作区提示。 */
+.code-ws-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 18px 0; }
+/* 编程工作台：参考 IDE 的布局——左右分栏（树 | 运行与脚本），下面功能卡片网格。 */
+.code-workbench { display: flex; flex-direction: column; gap: 12px; }
+.code-split-main {
+  display: grid;
+  grid-template-columns: minmax(240px, 340px) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+.code-split-main .code-workspace { margin: 0; }
+.code-col-tree, .code-col-output { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.code-col-output .code-output-card { margin: 0; }
+.code-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(380px, 100%), 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.code-grid-card { margin: 0; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.code-grid-title { margin: 0; font-size: 13px; font-weight: 600; color: var(--in-text); letter-spacing: .02em; }
+@media (max-width: 900px) {
+  .code-split-main { grid-template-columns: 1fr; }
+  .code-session-body { grid-template-columns: 1fr; }
+}
 @media (max-width: 760px) {
   .code-project-top, .code-project-row, .code-artifact-row { flex-direction: column; align-items: stretch; }
   .code-path { max-width: 100%; }
   .code-project-actions .btn, .code-primary-actions .btn { flex: 1; }
+  .code-preview-frame { height: 60vh; }
 }
 
 .fc-resize-handle { position: absolute; width: 12px; height: 12px; border-radius: 3px; background: var(--in-accent); border: 2px solid var(--in-media-label); cursor: nwse-resize; z-index: 5; box-shadow: 0 1px 4px rgba(0, 0, 0, .25); }
@@ -796,3 +1051,1244 @@ table.tbl { width: 100%; border-collapse: collapse; min-width: 680px; }
 .meeting-invite-text { white-space: pre-wrap; background: var(--in-field); border: 1px solid var(--in-border); border-radius: var(--in-radius-block); padding: 12px 16px; font: 13px/1.7 var(--in-font-mono); word-break: break-all; }
 .meeting-room-hero { padding: 16px 20px; margin-bottom: 12px; }
 .meeting-room-hero h2 { font-size: 20px; }
+
+/* Word 编辑器：列表页 + 标题栏 / 功能区 / 大纲 / A4 纸面 / AI 面板 / 状态栏。
+ * 纸面固定白底黑字（与文档预览画布同理），不随浅深主题反转。 */
+.wrd-page { max-width: none; }
+.wrd-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+.wrd-head-title { margin: 0; font-size: 22px; letter-spacing: -.01em; }
+.wrd-head-actions { display: flex; gap: 8px; }
+.wrd-row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.wrd-import { margin-bottom: 14px; }
+.wrd-import-text {
+  width: 100%; min-height: 110px; resize: vertical; padding: 10px 12px;
+  border: 1px solid var(--in-border); border-radius: var(--in-radius-control);
+  background: var(--in-field); color: var(--in-text); font: 13px/1.6 var(--in-font-mono);
+}
+.wrd-import-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+
+/* ================= Office 观感：三件套共用外壳 =================
+ * 目标是与桌面 Office 一致的信息层级：细标题栏 → 紧凑功能区 → 文档/画布/网格工作区 → 状态栏。
+ * 只改这部分前缀类，不影响面板其它页面。 */
+
+/* 列表页：Office 开始页的观感——品牌色标题、醒目主按钮。 */
+.wrd-head-title, .xls2-head-title, .pp2-head-title { display: flex; align-items: center; gap: 10px; }
+.wrd-head-title::before, .xls2-head-title::before, .pp2-head-title::before {
+  content: ""; width: 28px; height: 28px; border-radius: 6px; flex: none;
+  background: linear-gradient(135deg, #2b579a, #185abd);
+}
+.xls2-head-title::before { background: linear-gradient(135deg, #217346, #185c37); }
+.pp2-head-title::before { background: linear-gradient(135deg, #d24726, #b7472a); }
+.wrd-head-actions .btn.primary, .xls2-head-actions .btn.primary, .pp2-head-actions .btn.primary {
+  background: #2b579a; border-color: #2b579a; color: #ffffff;
+}
+.xls2-head-actions .btn.primary { background: #217346; border-color: #217346; }
+.pp2-head-actions .btn.primary { background: #d24726; border-color: #d24726; }
+
+/* 标题栏：像 Office 的文档标题行，低矮、左对齐、右侧状态。 */
+.wrd-titlebar, .xls2-titlebar, .pp2-titlebar {
+  display: flex; align-items: center; gap: 10px; margin-bottom: 6px;
+  padding: 4px 8px; border-radius: var(--in-radius-sm); background: var(--in-panel);
+}
+.wrd-titlebar .wrd-title-input, .xls2-title-input, .pp2-title-input {
+  font-size: 15px; font-weight: 600; padding: 4px 8px;
+}
+.wrd-titlebar .btn, .xls2-titlebar .btn, .pp2-titlebar .btn { padding: 3px 8px; font-size: 12px; }
+.wrd-save-state, .xls2-save-state, .pp2-save-state { margin-left: auto; }
+
+/* 顶层标签页：Office 的「开始 / 插入 / …」一行，当前页签带下划线。 */
+.wrd-ribbon-tabs, .xls2-ribbon-tabs, .pp2-ribbon-tabs {
+  display: flex; align-items: flex-end; gap: 2px; padding: 0 6px;
+  border: 1px solid var(--in-border); border-bottom: none;
+  border-radius: var(--in-radius-sm) var(--in-radius-sm) 0 0; background: var(--in-panel);
+}
+.wrd-ribbon-tab, .xls2-ribbon-tab, .pp2-ribbon-tab {
+  padding: 6px 12px; font-size: 12px; color: var(--in-secondary); cursor: default;
+  border-bottom: 2px solid transparent;
+}
+.wrd-ribbon-tab.active, .xls2-ribbon-tab.active, .pp2-ribbon-tab.active {
+  color: var(--in-text); border-bottom-color: var(--in-accent);
+}
+/* 功能区：Office 的 ribbon 是白底、细分组、组间隔线、小号分组名。 */
+.wrd-ribbon, .xls2-ribbon, .pp2-ribbon {
+  display: flex; flex-wrap: wrap; gap: 0; align-items: stretch;
+  padding: 4px 6px; border: 1px solid var(--in-border); border-radius: 0;
+  background: var(--in-panel); border-bottom: none;
+}
+/* 标签页下方的功能区：与页签连成一体的白条。 */
+.wrd-ribbon-box, .xls2-ribbon-box, .pp2-ribbon-box { display: flex; flex-direction: column; }
+.wrd-ribbon-group, .xls2-ribbon-group, .pp2-ribbon-group {
+  display: flex; flex-direction: column; gap: 2px; padding: 0 10px; border-right: 1px solid var(--in-border-soft);
+}
+.wrd-ribbon-group:last-child, .xls2-ribbon-group:last-child, .pp2-ribbon-group:last-child { border-right: none; }
+.wrd-ribbon-label, .xls2-ribbon-label, .pp2-ribbon-label {
+  order: 2; text-align: center; font-size: 10px; letter-spacing: 0; text-transform: none; color: var(--in-muted);
+}
+.wrd-ribbon-row, .xls2-ribbon-row, .pp2-ribbon-row { order: 1; display: flex; align-items: center; gap: 2px; flex-wrap: wrap; }
+.wrd-ribbon-btn, .xls2-ribbon-btn, .pp2-ribbon-btn {
+  min-width: 28px; height: 28px; padding: 0 7px; border: 1px solid transparent; border-radius: 4px;
+  background: transparent; color: var(--in-text); font-size: 12px; cursor: pointer;
+}
+.wrd-ribbon-btn:hover:not([disabled]), .xls2-ribbon-btn:hover:not([disabled]), .pp2-ribbon-btn:hover:not([disabled]) {
+  background: var(--in-hover); border-color: var(--in-border-soft); color: var(--in-text);
+}
+.wrd-ribbon-btn.active, .xls2-ribbon-btn.active, .pp2-ribbon-btn.active {
+  background: var(--in-accent-soft); border-color: transparent; color: var(--in-accent);
+}
+.wrd-ribbon-btn[disabled], .xls2-ribbon-btn[disabled], .pp2-ribbon-btn[disabled] { opacity: .4; cursor: not-allowed; }
+.wrd-ribbon-select, .xls2-ribbon select, .pp2-ribbon select {
+  height: 28px; border-radius: 4px; border: 1px solid var(--in-border-soft);
+  background: var(--in-field); color: var(--in-text); padding: 0 6px; font-size: 12px;
+}
+
+/* 工作区：功能区与内容连成一体，去掉卡片式浮层感。 */
+.wrd-main, .xls2-main, .pp2-main {
+  margin-top: 0; padding: 10px; border: 1px solid var(--in-border); border-top: none;
+  border-radius: 0 0 var(--in-radius-sm) var(--in-radius-sm); background: var(--in-bg);
+}
+.wrd-outline, .xls2-ai, .wrd-ai, .pp2-ai {
+  border-radius: var(--in-radius-sm); background: var(--in-panel);
+}
+
+/* 状态栏：Office 底部细条。 */
+.wrd-status, .xls2-status, .pp2-status {
+  display: flex; align-items: center; gap: 16px; margin-top: 0; padding: 4px 10px;
+  border: 1px solid var(--in-border); border-top: none; border-radius: 0 0 var(--in-radius-sm) var(--in-radius-sm);
+  background: var(--in-panel); color: var(--in-muted); font-size: 11px;
+}
+.wrd-status-spacer { flex: 1; }
+.wrd-zoom { display: inline-flex; align-items: center; gap: 4px; }
+.wrd-zoom .btn { padding: 0 6px; }
+
+.wrd-doc { padding-top: 12px; }
+.wrd-titlebar { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.wrd-title-input {
+  flex: 1; min-width: 0; padding: 8px 10px; font-size: 18px; font-weight: 600;
+  border: 1px solid transparent; border-radius: var(--in-radius-control); background: transparent; color: var(--in-text);
+}
+.wrd-title-input:hover { border-color: var(--in-border); }
+.wrd-title-input:focus { outline: none; border-color: var(--in-accent); background: var(--in-field); }
+.wrd-save-state { color: var(--in-muted); font-size: 12px; white-space: nowrap; }
+
+.wrd-ribbon {
+  display: flex; flex-wrap: wrap; gap: 10px; align-items: stretch;
+  padding: 8px 10px; border: 1px solid var(--in-border); border-radius: var(--in-radius-card);
+  background: var(--in-panel);
+}
+.wrd-ribbon-group { display: flex; flex-direction: column; gap: 4px; padding-right: 10px; border-right: 1px solid var(--in-border-soft); }
+.wrd-ribbon-group:last-child { border-right: none; padding-right: 0; }
+.wrd-ribbon-label { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: var(--in-muted); }
+.wrd-ribbon-row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.wrd-ribbon-btn {
+  min-width: 30px; height: 30px; padding: 0 8px; border-radius: var(--in-radius-sm); cursor: pointer;
+  border: 1px solid var(--in-border); background: var(--in-field); color: var(--in-text); font-size: 13px;
+}
+.wrd-ribbon-btn:hover:not([disabled]) { border-color: var(--in-accent); color: var(--in-accent); }
+.wrd-ribbon-btn.active { background: var(--in-accent-soft); border-color: var(--in-accent); color: var(--in-accent); }
+.wrd-ribbon-btn[disabled] { opacity: .45; cursor: not-allowed; }
+.wrd-ribbon-select {
+  height: 30px; border-radius: var(--in-radius-sm); border: 1px solid var(--in-border);
+  background: var(--in-field); color: var(--in-text); padding: 0 6px;
+}
+
+.wrd-main { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 14px; margin-top: 14px; align-items: start; }
+.wrd-main.ai-open { grid-template-columns: 200px minmax(0, 1fr) 300px; }
+.wrd-outline {
+  position: sticky; top: 12px; display: flex; flex-direction: column; gap: 2px;
+  padding: 10px; border: 1px solid var(--in-border); border-radius: var(--in-radius-card); background: var(--in-panel);
+  max-height: 70vh; overflow: auto;
+}
+.wrd-outline-title { font-size: 12px; font-weight: 600; color: var(--in-muted); margin-bottom: 4px; }
+.wrd-outline-item {
+  text-align: left; border: none; background: transparent; color: var(--in-secondary);
+  padding: 5px 8px; border-radius: var(--in-radius-sm); cursor: pointer; font-size: 13px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.wrd-outline-item:hover { background: var(--in-hover); color: var(--in-text); }
+.wrd-outline-empty { color: var(--in-muted); font-size: 12px; padding: 4px 8px; }
+
+.wrd-canvas { display: flex; justify-content: center; padding: 16px 0; }
+/* 纸面：Office 的白纸观感——固定白底、细边框、柔和阴影，不随主题反色。 */
+.wrd-paper {
+  width: 100%; min-height: 70vh; background: #ffffff; color: #111111;
+  border: 1px solid #d9d9d9; box-shadow: 0 2px 5px rgba(0, 0, 0, .16), 0 0 0 1px rgba(0, 0, 0, .03);
+  border-radius: 1px;
+  font: 14px/1.8 "Calibri", "Inter", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  counter-reset: wrd-num;
+}
+.wrd-paper .wrd-block:hover { background: rgba(0, 0, 0, .02); }
+.wrd-paper .wrd-block.active { background: rgba(37, 99, 235, .05); box-shadow: inset 2px 0 0 #2563eb; }
+.wrd-block { position: relative; border-radius: 4px; padding: 2px 6px; }
+.wrd-block:hover { background: rgba(0, 0, 0, .03); }
+.wrd-block.active { background: rgba(37, 99, 235, .06); box-shadow: inset 2px 0 0 #2563eb; }
+.wrd-block-text { min-height: 1.8em; outline: none; white-space: pre-wrap; word-break: break-word; }
+.wrd-block-text:focus { outline: none; }
+.wrd-block-text:empty::before { content: ""; }
+.wrd-style-h1 { font-size: 26px; font-weight: 700; line-height: 1.4; margin: 14px 0 8px; }
+.wrd-style-h2 { font-size: 22px; font-weight: 700; line-height: 1.4; margin: 12px 0 6px; }
+.wrd-style-h3 { font-size: 19px; font-weight: 700; line-height: 1.4; margin: 10px 0 6px; }
+.wrd-style-h4 { font-size: 17px; font-weight: 700; margin: 8px 0 4px; }
+.wrd-style-h5 { font-size: 15px; font-weight: 700; margin: 8px 0 4px; }
+.wrd-style-h6 { font-size: 14px; font-weight: 700; margin: 8px 0 4px; }
+.wrd-style-quote { border-left: 3px solid #999999; padding-left: 12px; color: #444444; font-style: italic; }
+.wrd-style-bullet { padding-left: 22px; position: relative; }
+.wrd-style-bullet::before { content: "•"; position: absolute; left: 8px; }
+.wrd-style-number { padding-left: 26px; position: relative; counter-increment: wrd-num; }
+.wrd-style-number::before { content: counter(wrd-num) "."; position: absolute; left: 8px; }
+.wrd-align-left { text-align: left; }
+.wrd-align-center { text-align: center; }
+.wrd-align-right { text-align: right; }
+.wrd-align-justify { text-align: justify; }
+
+.wrd-block-tools {
+  position: absolute; top: -12px; right: 4px; display: none; gap: 2px;
+  padding: 2px; border-radius: var(--in-radius-sm); background: var(--in-elevated);
+  border: 1px solid var(--in-border); box-shadow: var(--in-toast-shadow); z-index: 3;
+}
+.wrd-block:hover .wrd-block-tools, .wrd-block:focus-within .wrd-block-tools { display: flex; }
+.wrd-block-tool {
+  width: 24px; height: 24px; border-radius: 4px; cursor: pointer; border: none;
+  background: transparent; color: var(--in-secondary); font-size: 13px;
+}
+.wrd-block-tool:hover:not([disabled]) { background: var(--in-hover); color: var(--in-accent); }
+.wrd-block-tool.danger:hover { color: var(--in-danger); }
+.wrd-block-tool[disabled] { opacity: .35; cursor: not-allowed; }
+
+.wrd-table-wrap { overflow-x: auto; margin: 6px 0; }
+.wrd-table { border-collapse: collapse; width: 100%; }
+.wrd-table td { border: 1px solid #bbbbbb; padding: 0; }
+.wrd-table-cell {
+  width: 100%; border: none; outline: none; padding: 6px 8px; background: transparent;
+  color: #111111; font: inherit; min-width: 80px;
+}
+.wrd-table-cell:focus { background: rgba(37, 99, 235, .08); }
+.wrd-table-tools { display: flex; gap: 6px; margin-top: 4px; }
+.wrd-image { max-width: 100%; height: auto; display: block; margin: 6px 0; }
+.wrd-pagebreak {
+  display: flex; align-items: center; gap: 10px; margin: 14px 0; color: #777777; font-size: 12px;
+  border-top: 1px dashed #999999;
+}
+.wrd-pagebreak::before { content: ""; }
+
+.wrd-ai {
+  position: sticky; top: 12px; display: flex; flex-direction: column; gap: 8px;
+  padding: 12px; border: 1px solid var(--in-border); border-radius: var(--in-radius-card);
+  background: var(--in-panel); max-height: 80vh; overflow: auto;
+}
+.wrd-ai-head { font-size: 13px; font-weight: 600; }
+.wrd-ai-input {
+  width: 100%; min-height: 84px; resize: vertical; padding: 8px 10px;
+  border: 1px solid var(--in-border); border-radius: var(--in-radius-control);
+  background: var(--in-field); color: var(--in-text); font-size: 13px;
+}
+.wrd-ai-scope { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--in-muted); }
+.wrd-ai-scope select {
+  border-radius: var(--in-radius-sm); border: 1px solid var(--in-border);
+  background: var(--in-field); color: var(--in-text); padding: 2px 6px;
+}
+.wrd-ai-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.wrd-ai-summary, .wrd-ai-failures {
+  display: flex; flex-direction: column; gap: 4px; font-size: 12px; line-height: 1.5;
+  padding: 8px 10px; border-radius: var(--in-radius-sm); background: var(--in-field);
+  border: 1px solid var(--in-border);
+}
+.wrd-ai-summary strong { color: var(--in-accent); }
+.wrd-ai-failures { border-color: var(--in-warn); }
+.wrd-ai-failures strong { color: var(--in-warn); }
+
+.wrd-status {
+  display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-top: 12px;
+  padding: 6px 10px; border-top: 1px solid var(--in-border-soft);
+  color: var(--in-muted); font-size: 12px;
+}
+.wrd-busy { color: var(--in-accent); }
+.wrd-modal { display: flex; flex-direction: column; gap: 8px; min-width: min(560px, 80vw); }
+
+@media (max-width: 1080px) {
+  .wrd-main, .wrd-main.ai-open { grid-template-columns: minmax(0, 1fr); }
+  .wrd-outline, .wrd-ai { position: static; max-height: none; }
+}
+
+/* --------------------------------------------------------------- Excel */
+
+.xls2-page { max-width: none; }
+.xls2-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+.xls2-head-title { margin: 0; font-size: 22px; letter-spacing: -.01em; }
+.xls2-head-actions { display: flex; gap: 8px; align-items: center; }
+.xls2-row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+.xls2-doc { padding-top: 12px; }
+.xls2-titlebar { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.xls2-title-input {
+  flex: 1; min-width: 160px; max-width: 420px; padding: 6px 10px; border-radius: var(--in-radius-control);
+  border: 1px solid transparent; background: transparent; color: var(--in-text); font-size: 17px; font-weight: 600;
+}
+.xls2-title-input:hover { border-color: var(--in-border); }
+.xls2-title-input:focus { outline: none; border-color: var(--in-accent); background: var(--in-field); }
+.xls2-save-state { color: var(--in-muted); font-size: 12px; white-space: nowrap; }
+
+.xls2-ribbon {
+  display: flex; align-items: stretch; gap: 12px; flex-wrap: wrap; padding: 8px 10px;
+  border: 1px solid var(--in-border); border-radius: var(--in-radius-card); background: var(--in-panel);
+}
+.xls2-ribbon-group { display: flex; flex-direction: column; gap: 4px; padding-right: 10px; border-right: 1px solid var(--in-border-soft); }
+.xls2-ribbon-group:last-child { border-right: none; padding-right: 0; }
+.xls2-ribbon-label { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: var(--in-muted); }
+.xls2-ribbon-row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.xls2-ribbon-btn {
+  min-width: 30px; padding: 4px 8px; border-radius: var(--in-radius-sm); border: 1px solid var(--in-border);
+  background: var(--in-field); color: var(--in-text); font-size: 12px; cursor: pointer;
+}
+.xls2-ribbon-btn:hover:not([disabled]) { border-color: var(--in-accent); color: var(--in-accent); }
+.xls2-ribbon-btn.active { background: var(--in-accent-soft); border-color: var(--in-accent); color: var(--in-accent); }
+.xls2-ribbon-btn[disabled] { opacity: .45; cursor: not-allowed; }
+
+.xls2-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 14px; align-items: start; }
+.xls2-main.ai-open { grid-template-columns: minmax(0, 1fr) 300px; }
+.xls2-sheet-area { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+
+.xls2-formula-bar { display: flex; align-items: center; gap: 8px; }
+.xls2-name-box {
+  width: 90px; padding: 4px 8px; border-radius: var(--in-radius-sm); border: 1px solid var(--in-border);
+  background: var(--in-field); color: var(--in-text); font-size: 12px; text-align: center;
+}
+.xls2-fx { color: var(--in-muted); font-style: italic; font-size: 12px; }
+.xls2-formula-input {
+  flex: 1; padding: 5px 10px; border-radius: var(--in-radius-sm); border: 1px solid var(--in-border);
+  background: var(--in-field); color: var(--in-text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+}
+.xls2-name-box:focus, .xls2-formula-input:focus { outline: none; border-color: var(--in-accent); }
+
+.xls2-grid-wrap {
+  overflow: auto; max-height: 62vh; border: 1px solid var(--in-border);
+  border-radius: 0; background: var(--in-panel);
+}
+.xls2-grid-wrap:focus { outline: 2px solid var(--in-accent-soft); outline-offset: -2px; }
+.xls2-grid { border-collapse: collapse; width: max-content; min-width: 100%; font-size: 12px; }
+.xls2-grid th, .xls2-grid td { border: 1px solid var(--in-border-soft); padding: 0; }
+.xls2-grid thead th { position: sticky; top: 0; z-index: 2; }
+.xls2-grid tbody th { position: sticky; left: 0; z-index: 1; }
+.xls2-grid thead th.xls2-corner { position: sticky; left: 0; top: 0; z-index: 3; }
+.xls2-col-head, .xls2-row-head, .xls2-corner {
+  background: var(--in-hover); color: var(--in-muted); font-weight: 500; font-size: 11px;
+  min-width: 28px; height: 22px; text-align: center;
+}
+.xls2-row-head { min-width: 34px; }
+.xls2-cell {
+  min-width: 84px; max-width: 260px; height: 24px; padding: 2px 6px; cursor: cell;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--in-panel); color: var(--in-text);
+}
+.xls2-cell.formula { color: var(--in-accent); }
+.xls2-cell.in-range { background: var(--in-accent-soft); }
+/* 选中单元格：Office 使用绿色实线边框与右下角填充柄。 */
+.xls2-cell.selected {
+  outline: 2px solid #217346; outline-offset: -2px; position: relative; z-index: 1;
+}
+.xls2-cell.selected::after {
+  content: ""; position: absolute; right: -1px; bottom: -1px; width: 6px; height: 6px;
+  background: #217346; pointer-events: none;
+}
+.xls2-col-head, .xls2-row-head { background: #f3f4f6; color: #444444; }
+:root[data-theme="dark"] .xls2-col-head, :root[data-theme="dark"] .xls2-row-head { background: var(--in-elevated); color: var(--in-secondary); }
+.xls2-cell.style { text-align: inherit; }
+.xls2-cell.editing { padding: 0; }
+.xls2-cell-input {
+  width: 100%; min-width: 84px; height: 24px; padding: 2px 6px; border: none; outline: none;
+  background: var(--in-field); color: var(--in-text); font: inherit;
+}
+
+.xls2-tabs {
+  display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 6px 8px;
+  border: 1px solid var(--in-border); border-radius: var(--in-radius-card); background: var(--in-panel);
+}
+.xls2-tab {
+  padding: 4px 10px; border-radius: var(--in-radius-sm); border: 1px solid var(--in-border);
+  background: var(--in-field); color: var(--in-text); font-size: 12px; cursor: pointer; max-width: 180px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.xls2-tab.active { background: var(--in-accent-soft); border-color: var(--in-accent); color: var(--in-accent); font-weight: 600; }
+.xls2-tabs-actions { display: flex; gap: 4px; margin-left: auto; }
+
+.xls2-status {
+  display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-top: 12px;
+  padding: 6px 10px; border-top: 1px solid var(--in-border-soft); color: var(--in-muted); font-size: 12px;
+}
+.xls2-busy { color: var(--in-accent); }
+
+.xls2-ai {
+  position: sticky; top: 12px; display: flex; flex-direction: column; gap: 8px; padding: 12px;
+  border: 1px solid var(--in-border); border-radius: var(--in-radius-card); background: var(--in-panel);
+  max-height: 80vh; overflow: auto;
+}
+.xls2-ai-head { font-size: 13px; font-weight: 600; }
+.xls2-ai-input {
+  width: 100%; min-height: 84px; resize: vertical; padding: 8px 10px; border-radius: var(--in-radius-control);
+  border: 1px solid var(--in-border); background: var(--in-field); color: var(--in-text); font-size: 13px;
+}
+.xls2-ai-scope { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--in-muted); }
+.xls2-ai-scope select {
+  border-radius: var(--in-radius-sm); border: 1px solid var(--in-border);
+  background: var(--in-field); color: var(--in-text); padding: 2px 6px;
+}
+.xls2-ai-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.xls2-ai-summary {
+  display: flex; flex-direction: column; gap: 4px; font-size: 12px; line-height: 1.5; padding: 8px 10px;
+  border-radius: var(--in-radius-sm); background: var(--in-field); border: 1px solid var(--in-border);
+}
+.xls2-ai-summary strong { color: var(--in-accent); }
+
+.xls2-modal { display: flex; flex-direction: column; gap: 8px; min-width: min(420px, 80vw); }
+.xls2-modal-input {
+  width: 100%; padding: 6px 10px; border-radius: var(--in-radius-control); border: 1px solid var(--in-border);
+  background: var(--in-field); color: var(--in-text); font-size: 13px;
+}
+
+@media (max-width: 1080px) {
+  .xls2-main, .xls2-main.ai-open { grid-template-columns: minmax(0, 1fr); }
+  .xls2-ai { position: static; max-height: none; }
+}
+
+/* PPT 编辑器：列表页 + 演示页外壳（画布与 AI 面板在下一步实现）。 */
+.pp2-page { max-width: none; }
+.pp2-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+.pp2-head-title { margin: 0; font-size: 22px; letter-spacing: -.01em; }
+.pp2-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pp2-style { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--in-muted); }
+.pp2-style-select {
+  padding: 5px 8px; border-radius: var(--in-radius-control); border: 1px solid var(--in-border);
+  background: var(--in-field); color: var(--in-text); font-size: 13px;
+}
+.pp2-row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+.pp2-titlebar { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.pp2-title-input {
+  flex: 1; min-width: 0; padding: 6px 10px; border-radius: var(--in-radius-control);
+  border: 1px solid var(--in-border); background: var(--in-field); color: var(--in-text);
+  font-size: 16px; font-weight: 600;
+}
+.pp2-title-input:focus { outline: none; border-color: var(--in-accent); }
+
+.pp2-ribbon {
+  display: flex; flex-wrap: wrap; gap: 10px; align-items: stretch;
+  padding: 8px 10px; border: 1px solid var(--in-border); border-radius: var(--in-radius-card);
+  background: var(--in-panel); margin-bottom: 12px;
+}
+.pp2-ribbon-group { display: flex; flex-direction: column; gap: 4px; padding-right: 10px; border-right: 1px solid var(--in-border-soft); }
+.pp2-ribbon-group:last-child { border-right: none; padding-right: 0; }
+.pp2-ribbon-label { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: var(--in-muted); }
+.pp2-ribbon-row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.pp2-ribbon-btn {
+  min-height: 26px; padding: 3px 8px; border-radius: var(--in-radius-sm);
+  border: 1px solid var(--in-border); background: var(--in-field); color: var(--in-text);
+  font-size: 12px; cursor: pointer;
+}
+.pp2-ribbon-btn:hover:not(:disabled) { border-color: var(--in-accent); color: var(--in-accent); }
+.pp2-ribbon-btn:disabled { opacity: .45; cursor: not-allowed; }
+
+.pp2-main { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 10px; align-items: start; }
+/* 幻灯片缩略图条：Office 左侧的窄栏，选中项用蓝色边框。 */
+.pp2-strip {
+  display: flex; flex-direction: column; gap: 6px; max-height: 70vh; overflow-y: auto; padding: 6px;
+  border: 1px solid var(--in-border); border-radius: var(--in-radius-sm); background: var(--in-panel);
+}
+.pp2-strip-item {
+  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; cursor: pointer;
+  padding: 6px 8px; border-radius: var(--in-radius-sm); border: 1px solid var(--in-border-soft);
+  background: var(--in-field); color: var(--in-text); font-size: 12px;
+}
+.pp2-strip-item.active { border-color: var(--in-accent); color: var(--in-accent); }
+.pp2-strip-index { flex: none; min-width: 18px; color: var(--in-muted); font-variant-numeric: tabular-nums; }
+.pp2-strip-item.active .pp2-strip-index { color: var(--in-accent); }
+.pp2-strip-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 画布区：Office 的工作区是灰色底衬白色幻灯片的观感。 */
+.pp2-canvas-wrap {
+  display: flex; justify-content: center; padding: 16px;
+  border: 1px solid var(--in-border); border-radius: var(--in-radius-sm); background: var(--in-bg);
+}
+.pp2-canvas {
+  position: relative; width: 100%; max-width: 960px; aspect-ratio: 16 / 9;
+  overflow: hidden; border: 1px solid var(--in-border); border-radius: var(--in-radius-sm);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .12); container-type: inline-size;
+}
+.pp2-canvas-empty { padding: 24px; color: var(--in-muted); }
+.pp2-canvas-column { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.pp2-element { position: absolute; box-sizing: border-box; overflow: hidden; cursor: default; }
+.pp2-element-selected { outline: 2px solid var(--in-accent); outline-offset: 1px; }
+.pp2-element-edit { position: absolute; box-sizing: border-box; resize: none; border: 2px solid var(--in-accent); background: rgba(255, 255, 255, .92); padding: 0; }
+.pp2-element-toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.pp2-strip-tabs { display: flex; gap: 4px; margin-bottom: 6px; }
+.pp2-strip-tab {
+  flex: 1; padding: 4px 6px; font-size: 11px; cursor: pointer;
+  border: 1px solid var(--in-border-soft); border-radius: 4px; background: var(--in-field); color: var(--in-secondary);
+}
+.pp2-strip-tab.active { color: var(--in-accent); border-color: var(--in-accent); background: var(--in-accent-soft); }
+.pp2-outline-list { display: flex; flex-direction: column; gap: 2px; }
+.pp2-outline-item {
+  text-align: left; padding: 5px 6px; font-size: 12px; cursor: pointer;
+  border: none; border-radius: 4px; background: transparent; color: var(--in-secondary);
+}
+.pp2-outline-item:hover { background: var(--in-hover); color: var(--in-text); }
+.pp2-outline-item.active { background: var(--in-accent-soft); color: var(--in-accent); }
+.pp2-outline-item.level1 { padding-left: 18px; }
+.pp2-status-spacer { flex: 1; }
+.pp2-zoom { display: inline-flex; align-items: center; gap: 4px; }
+.pp2-present {
+  position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 10px; background: #000000; outline: none;
+}
+.pp2-present-slide { width: 92vw; max-width: 1400px; }
+.pp2-present-canvas {
+  position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden;
+  border-radius: 4px; box-shadow: 0 0 0 1px rgba(255, 255, 255, .1);
+  container-type: inline-size;
+}
+.pp2-present-hint { color: rgba(255, 255, 255, .6); font-size: 12px; }
+.pp2-inline-field { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--in-muted); }
+.pp2-resize-handle {
+  position: absolute; right: -5px; bottom: -5px; width: 10px; height: 10px; border-radius: 2px;
+  background: var(--in-accent); border: 1px solid #fff; cursor: nwse-resize;
+}
+.xls2-col-head { cursor: col-resize; user-select: none; }
+.pp2-notes { margin-top: 4px; }
+.pp2-ai {
+  width: 300px; flex: none; display: flex; flex-direction: column; gap: 10px;
+  padding: 12px; border: 1px solid var(--in-border); border-radius: var(--in-radius-card); background: var(--in-panel);
+}
+.pp2-ai h4 { margin: 0; font-size: 14px; }
+.pp2-ai-summary {
+  max-height: 160px; overflow: auto; padding: 8px 10px; border-radius: var(--in-radius-control);
+  background: var(--in-field); color: var(--in-secondary); font-size: 12px; line-height: 1.6;
+}
+.pp2-ai hr { border: none; border-top: 1px solid var(--in-border-soft); margin: 2px 0; }
+
+/* 查找栏与命中高亮。 */
+.wrd-find-bar {
+  display: flex; align-items: center; gap: 8px; padding: 6px 10px; margin-bottom: 6px;
+  border: 1px solid var(--in-border); border-radius: var(--in-radius-sm); background: var(--in-panel);
+}
+.wrd-find-bar input { flex: 1; min-width: 120px; padding: 4px 8px; border: 1px solid var(--in-border); border-radius: 4px; background: var(--in-field); color: var(--in-text); }
+.wrd-find-hit { background: #fde68a; color: inherit; border-radius: 2px; }
+:root[data-theme="dark"] .wrd-find-hit { background: #854d0e; color: #fff7ed; }
+/* 打印：只留纸面。 */
+@media print {
+  .wrd-titlebar, .wrd-ribbon-box, .wrd-ribbon, .wrd-ribbon-tabs, .wrd-status, .wrd-outline, .wrd-side,
+  .wrd-block-tools, .wrd-float-ai, .wrd-find-bar, .wrd-zoom, .wrd-ruler { display: none !important; }
+  .wrd-main { display: block !important; border: none !important; padding: 0 !important; }
+  .wrd-paper { box-shadow: none !important; border: none !important; }
+}
+
+/* Word 选区浮动 AI 工具条：挂在 body 上，不参与页面重绘。 */
+.wrd-float-ai {
+  position: fixed; z-index: 60; display: none; gap: 4px; padding: 4px;
+  border: 1px solid var(--in-border); border-radius: var(--in-radius-control);
+  background: var(--in-modal); box-shadow: var(--in-toast-shadow);
+}
+
+/* Word 标尺与样式库：模仿 Office 的页面标尺和样式预览卡。 */
+.wrd-page-column { width: 100%; margin: 0 auto; }
+.wrd-ruler {
+  position: relative; height: 20px; margin-bottom: 4px;
+  border: 1px solid var(--in-border); border-radius: 2px 2px 0 0; background: var(--in-panel);
+  font-size: 9px; color: var(--in-muted); overflow: hidden;
+}
+.wrd-ruler-mark { position: absolute; top: 3px; padding-left: 2px; border-left: 1px solid var(--in-border-soft); height: 14px; }
+.wrd-ruler-margin { position: absolute; top: 0; height: 100%; background: var(--in-hover); }
+.wrd-style-gallery { display: flex; gap: 4px; flex-wrap: wrap; max-width: 560px; }
+.wrd-style-card {
+  min-width: 64px; padding: 6px 8px; border: 1px solid var(--in-border-soft); border-radius: 4px;
+  background: var(--in-field); color: var(--in-text); cursor: pointer; text-align: left;
+}
+.wrd-style-card.active { border-color: var(--in-accent); box-shadow: inset 0 0 0 1px var(--in-accent); }
+.wrd-style-card:disabled { opacity: .45; cursor: not-allowed; }
+.wrd-style-card-h1 { font-size: 15px; font-weight: 700; }
+.wrd-style-card-h2 { font-size: 14px; font-weight: 700; }
+.wrd-style-card-h3 { font-size: 13px; font-weight: 700; }
+.wrd-style-card-h4, .wrd-style-card-h5, .wrd-style-card-h6 { font-size: 12px; font-weight: 700; }
+.wrd-style-card-quote { font-style: italic; }
+.wrd-style-card-bullet::before { content: "• "; }
+.wrd-style-card-number::before { content: "1. "; }
+.wrd-zoom-range { width: 140px; }
+
+/* Word 右侧栏：Office 式多页签面板。 */
+.wrd-side {
+  position: sticky; top: 12px; display: flex; flex-direction: column; min-width: 0;
+  border: 1px solid var(--in-border); border-radius: var(--in-radius-sm); background: var(--in-panel);
+  max-height: 80vh; overflow: auto;
+}
+.wrd-side-tabs { display: flex; gap: 2px; padding: 4px 6px 0; border-bottom: 1px solid var(--in-border-soft); }
+.wrd-side-tab {
+  padding: 6px 12px; border: none; background: transparent; color: var(--in-secondary);
+  font-size: 12px; cursor: pointer; border-bottom: 2px solid transparent;
+}
+.wrd-side-tab.active { color: var(--in-text); border-bottom-color: var(--in-accent); }
+.wrd-side .wrd-ai { border: none; border-radius: 0; max-height: none; }
+.wrd-props { display: flex; flex-direction: column; gap: 10px; padding: 10px; }
+.wrd-props h4 { margin: 0; font-size: 13px; }
+.wrd-props-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 4px; }
+.wrd-props-cell { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--in-muted); }
+.wrd-props-cell input { width: 100%; padding: 4px 6px; border: 1px solid var(--in-border); border-radius: 4px; background: var(--in-field); color: var(--in-text); }
+.wrd-props-block { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--in-border-soft); }
+
+/* AI 修订历史：三件套共用。 */
+.pp2-ai-history, .wrd-ai-history, .xls2-ai-history {
+  display: flex; flex-direction: column; gap: 6px; padding-top: 8px;
+  border-top: 1px solid var(--in-border-soft); font-size: 12px;
+}
+.pp2-ai-history-head, .wrd-ai-history-head, .xls2-ai-history-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pp2-ai-history-row, .wrd-ai-history-row, .xls2-ai-history-row { display: flex; align-items: center; gap: 8px; }
+.pp2-ai-history-row .ellipsis, .wrd-ai-history-row .ellipsis, .xls2-ai-history-row .ellipsis { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.pp2-status {
+  display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-top: 12px;
+  padding: 6px 10px; border-top: 1px solid var(--in-border-soft);
+  color: var(--in-muted); font-size: 12px;
+}
+.pp2-busy { color: var(--in-accent); }
+
+@media (max-width: 900px) {
+  .pp2-main { grid-template-columns: minmax(0, 1fr); }
+  .pp2-strip { flex-direction: row; flex-wrap: wrap; max-height: none; }
+  .pp2-strip-item { width: auto; }
+}
+
+/* AI 分析入口与结论：提示词框、素材芯片与长文结论共用。 */
+.asset-ai, .asset-network { display: flex; flex-direction: column; gap: 12px; }
+/* 面板内节奏只由 gap 控制：清零子元素自带外边距，避免标题/提示/工具栏叠出过大的空隙。 */
+.asset-ai > *, .asset-network > * { margin: 0; }
+.asset-ai + .tabs { margin-top: 16px; }
+.asset-ai .field textarea, .analysis-details textarea { min-height: 130px; }
+.analysis-details > summary { cursor: pointer; font-weight: 600; }
+.analysis-details[open] > summary { margin-bottom: 8px; }
+.asset-answer { white-space: pre-wrap; line-height: 1.7; color: var(--in-secondary); font-size: 13px; }
+
+/* 资产分析页头：类型选择与标题同行，右侧下拉固定宽度。 */
+.asset-hero-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.asset-hero-head h2 { margin: 0; }
+.asset-type { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--in-muted); white-space: nowrap; }
+.asset-type-select {
+  height: 32px; min-height: 32px; border: 1px solid var(--in-border); background: var(--in-field); color: var(--in-text);
+  border-radius: var(--in-radius-control); padding: 0 10px; font-size: 13px; outline: none; min-width: 220px;
+}
+.asset-type-select:focus { border-color: var(--in-accent); }
+.asset-hero-desc { margin: 10px 0 0; max-width: 840px; color: var(--in-secondary); }
+
+/* AI 分析控件行：提供方/模型并排，操作按钮靠右且与下拉底边对齐。 */
+.asset-ai-controls { align-items: flex-end; }
+.asset-ai-controls > .field { flex: 0 1 220px; min-width: 160px; }
+.asset-ai-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+
+/* 从网络下载：三个字段等宽铺满，按钮独占一行。 */
+.asset-network-fields > .field { flex: 1 1 200px; min-width: 160px; }
+@media (max-width: 620px) {
+  .asset-ai-actions { margin-left: 0; }
+  .asset-type-select { min-width: 0; width: 100%; }
+}
+
+/* PPT 编辑器补充：功能区提示、属性行、可折叠备注与放映切换动画。 */
+.pp2-ribbon-hint { font-size: 11px; color: var(--in-muted); max-width: 200px; }
+.pp2-ribbon-select {
+  min-height: 26px; padding: 2px 6px; font-size: 12px;
+  border-radius: var(--in-radius-sm); border: 1px solid var(--in-border);
+  background: var(--in-field); color: var(--in-text);
+}
+.pp2-ribbon-select:disabled { opacity: .45; cursor: not-allowed; }
+.pp2-props {
+  padding: 6px 8px; border: 1px solid var(--in-border-soft); border-radius: var(--in-radius-sm);
+  background: var(--in-panel);
+}
+.pp2-prop { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--in-muted); }
+.pp2-prop input {
+  width: 56px; padding: 3px 5px; font-size: 12px;
+  border: 1px solid var(--in-border); border-radius: 4px;
+  background: var(--in-field); color: var(--in-text);
+}
+.pp2-notes {
+  display: flex; flex-direction: column; gap: 4px; margin-top: 4px;
+  border: 1px solid var(--in-border-soft); border-radius: var(--in-radius-sm);
+  background: var(--in-panel);
+}
+.pp2-notes.open { padding-bottom: 6px; }
+.pp2-notes-head {
+  display: flex; align-items: center; gap: 6px; width: 100%;
+  padding: 5px 8px; font-size: 12px; text-align: left; cursor: pointer;
+  border: none; background: transparent; color: var(--in-secondary);
+}
+.pp2-notes-head:hover { color: var(--in-text); }
+.pp2-notes-chevron { width: 12px; color: var(--in-muted); }
+.pp2-notes-text {
+  margin: 0 8px; padding: 6px 8px; font-size: 12px;
+  border: 1px solid var(--in-border); border-radius: 4px;
+  background: var(--in-field); color: var(--in-text); resize: vertical;
+}
+.pp2-fade { animation: pp2-fade-in .32s ease; }
+@keyframes pp2-fade-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* Excel 编辑器补充：桌面表格的紧凑外观（只追加 xls2- 前缀的类）。 */
+.xls2-ribbon-tabs { border-bottom: 1px solid var(--in-border-soft); padding: 0 4px; }
+.xls2-ribbon-tab { border-radius: 4px 4px 0 0; border-bottom: none; }
+.xls2-ribbon-box { border: 1px solid var(--in-border); border-radius: var(--in-radius-card); background: var(--in-panel); overflow: hidden; }
+.xls2-ribbon-box .xls2-ribbon { border: none; border-radius: 0; background: transparent; }
+.xls2-ribbon-btn { min-width: 26px; line-height: 1.4; }
+.xls2-ribbon-select { padding: 3px 6px; border-radius: var(--in-radius-sm); border: 1px solid var(--in-border); background: var(--in-field); color: var(--in-text); font-size: 12px; }
+.xls2-ribbon input[type="color"] { width: 28px; height: 24px; padding: 0 2px; border: 1px solid var(--in-border); border-radius: var(--in-radius-sm); background: var(--in-field); }
+.xls2-formula-bar { padding: 4px 6px; border: 1px solid var(--in-border); border-radius: var(--in-radius-sm); background: var(--in-panel); }
+.xls2-name-box { text-align: left; }
+.xls2-grid-wrap { border-radius: var(--in-radius-sm); }
+.xls2-grid td.xls2-cell { line-height: 1.5; }
+.xls2-status { margin-top: 0; border: 1px solid var(--in-border-soft); border-radius: var(--in-radius-sm); }
+.xls2-tabs { border-radius: var(--in-radius-sm); }
+
+/* Word 多格式编辑器：格式切换、源码视图与多平台发送。 */
+.wrd-format-switch { display: inline-flex; gap: 2px; padding: 2px; margin-bottom: 10px; border: 1px solid var(--in-border); border-radius: var(--in-radius-control); background: var(--in-field); }
+.wrd-format-btn { padding: 4px 12px; border: none; border-radius: var(--in-radius-sm); background: transparent; color: var(--in-muted); font-size: 12px; cursor: pointer; }
+.wrd-format-btn:hover { color: var(--in-text); background: var(--in-hover); }
+.wrd-format-btn.active { background: var(--in-accent-soft); color: var(--in-accent); font-weight: 600; }
+
+.wrd-src-block { display: flex; align-items: flex-start; gap: 6px; }
+.wrd-src {
+  flex: 1; min-width: 0; resize: vertical; padding: 6px 8px; border: 1px solid transparent;
+  border-radius: var(--in-radius-sm); background: transparent; color: var(--in-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.7;
+}
+.wrd-src:hover { border-color: var(--in-border); }
+.wrd-src:focus { outline: none; border-color: var(--in-accent); background: var(--in-field); }
+.wrd-src.readonly { color: var(--in-muted); cursor: default; }
+
+.wrd-send-modal { min-width: min(620px, 84vw); }
+.wrd-send-title { width: 100%; padding: 6px 10px; border: 1px solid var(--in-border); border-radius: var(--in-radius-control); background: var(--in-field); color: var(--in-text); font-size: 13px; }
+.wrd-send-platforms { display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 1px solid var(--in-border); border-radius: var(--in-radius-sm); }
+.wrd-send-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.wrd-send-check { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.wrd-send-preview { width: 100%; min-height: 160px; resize: vertical; padding: 8px 10px; border: 1px solid var(--in-border); border-radius: var(--in-radius-control); background: var(--in-field); color: var(--in-text); font-size: 13px; }
+.wrd-send-status { font-size: 12px; }
+.wrd-send-hint { font-size: 12px; }
+
+/* Excel 网格：粘贴进度与自动列宽（xls2- 前缀）。 */
+.xls2-status .xls2-paste { color: var(--in-accent); }
+
+/* PPT 第二轮：真实缩略图预览、页面操作行、放映页码（pp2- 前缀）。 */
+.pp2-slide-actions {
+  display: flex; gap: 2px; margin-bottom: 6px; padding: 2px;
+  border: 1px solid var(--in-border-soft); border-radius: var(--in-radius-sm); background: var(--in-field);
+}
+.pp2-slide-action {
+  flex: 1; min-height: 24px; padding: 2px 0; cursor: pointer;
+  border: none; border-radius: 4px; background: transparent; color: var(--in-secondary); font-size: 12px; line-height: 1;
+}
+.pp2-slide-action:hover:not(:disabled) { background: var(--in-hover); color: var(--in-accent); }
+.pp2-slide-action:disabled { opacity: .4; cursor: not-allowed; }
+.pp2-strip-thumb {
+  position: relative; display: block; width: 100%; padding: 3px; cursor: pointer;
+  border: 1px solid var(--in-border-soft); border-radius: var(--in-radius-sm); background: var(--in-panel);
+}
+.pp2-strip-thumb:hover { border-color: var(--in-border); }
+.pp2-strip-thumb.active { border-color: var(--in-accent); box-shadow: 0 0 0 1px var(--in-accent); }
+.pp2-strip-thumb .pp2-strip-index {
+  position: absolute; left: 5px; top: 3px; z-index: 2; padding: 0 3px;
+  border-radius: 3px; background: var(--in-panel); font-size: 10px;
+}
+.pp2-thumb {
+  position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden;
+  border-radius: 2px; box-shadow: inset 0 0 0 1px var(--in-border-soft);
+}
+.pp2-present-footer { display: flex; align-items: center; gap: 16px; }
+.pp2-present-page { color: rgba(255, 255, 255, .8); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+/* Word 编辑器收口：紧凑平铺功能区、可折叠左侧大纲、多平台发送弹窗。 */
+.wrd-ribbon-tabs {
+  display: flex; align-items: flex-end; gap: 2px; padding: 0 4px;
+  border: 1px solid var(--in-border); border-bottom: none;
+  border-radius: var(--in-radius-sm) var(--in-radius-sm) 0 0; background: var(--in-panel);
+}
+.wrd-ribbon-tab {
+  padding: 5px 12px; border: 1px solid transparent; border-bottom: 2px solid transparent;
+  border-radius: 4px 4px 0 0; background: transparent; color: var(--in-secondary);
+  font: inherit; font-size: 12px; cursor: pointer;
+}
+.wrd-ribbon-tab:hover { color: var(--in-text); background: var(--in-hover); }
+.wrd-ribbon-tab.active {
+  color: var(--in-accent); border-bottom-color: var(--in-accent);
+  background: var(--in-accent-soft); font-weight: 600;
+}
+.wrd-ribbon-box { display: flex; flex-direction: column; }
+.wrd-ribbon {
+  display: flex; align-items: flex-start; flex-wrap: wrap; gap: 2px 4px;
+  padding: 3px 5px; border: 1px solid var(--in-border); border-radius: 0; background: var(--in-panel);
+}
+.wrd-ribbon-groups {
+  display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 2px;
+  flex: 1 1 auto; min-width: 0;
+}
+.wrd-ribbon-group {
+  display: flex; flex-direction: column; gap: 1px; padding: 0 5px;
+  border-right: 1px solid var(--in-border-soft);
+}
+.wrd-ribbon-group:last-child { border-right: none; padding-right: 0; }
+.wrd-ribbon-row { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; }
+.wrd-ribbon-label { order: 2; text-align: center; font-size: 9px; line-height: 1.1; color: var(--in-muted); }
+.wrd-ribbon-btn {
+  min-width: 24px; height: 24px; padding: 0 6px; border-radius: 4px; cursor: pointer;
+  border: 1px solid transparent; background: transparent; color: var(--in-text); font-size: 12px; line-height: 1;
+}
+.wrd-ribbon-btn:hover:not([disabled]) { background: var(--in-hover); border-color: var(--in-border-soft); color: var(--in-text); }
+.wrd-ribbon-btn.active { background: var(--in-accent-soft); border-color: var(--in-accent); color: var(--in-accent); }
+.wrd-ribbon-select { height: 24px; padding: 0 4px; font-size: 12px; border-radius: 4px; border: 1px solid var(--in-border); background: var(--in-field); color: var(--in-text); }
+.wrd-ribbon input[type="color"] { width: 26px; height: 22px; padding: 0 1px; border: 1px solid var(--in-border); border-radius: 4px; background: var(--in-field); }
+.wrd-ribbon input[type="number"] { height: 24px; padding: 0 4px; font-size: 12px; border: 1px solid var(--in-border); border-radius: 4px; background: var(--in-field); color: var(--in-text); }
+.wrd-style-gallery { display: flex; gap: 2px; flex-wrap: wrap; max-width: none; }
+.wrd-style-card { min-width: 46px; padding: 3px 6px; border-radius: 4px; font-size: 12px; line-height: 1.2; }
+.wrd-send-btn {
+  flex: 0 0 auto; height: 24px; padding: 0 10px; margin-left: auto;
+  background: #111827; border-color: #111827; color: #ffffff; font-weight: 600;
+}
+.wrd-send-btn:hover:not([disabled]) { background: #000000; border-color: #000000; color: #ffffff; }
+
+/* 左侧大纲：始终贴在左边框；收起时只剩一条窄边与展开按钮。 */
+.wrd-main { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; margin-top: 10px; align-items: start; }
+.wrd-main.ai-open { grid-template-columns: auto minmax(0, 1fr) 300px; }
+.wrd-outline {
+  width: 190px; position: sticky; top: 12px; display: flex; flex-direction: column; gap: 2px;
+  padding: 8px; border: 1px solid var(--in-border); border-radius: var(--in-radius-sm);
+  background: var(--in-panel); max-height: 72vh; overflow: auto;
+}
+.wrd-outline-collapsed { width: 32px; padding: 6px 3px; align-items: center; overflow: visible; }
+.wrd-outline-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-bottom: 4px; }
+.wrd-outline-title { font-size: 12px; font-weight: 600; color: var(--in-muted); }
+.wrd-outline-toggle {
+  width: 22px; height: 22px; padding: 0; border: 1px solid var(--in-border-soft); border-radius: 4px;
+  background: var(--in-field); color: var(--in-secondary); font-size: 12px; line-height: 1; cursor: pointer;
+}
+.wrd-outline-toggle:hover { color: var(--in-text); border-color: var(--in-accent); }
+
+/* 多平台发送：只保留标题、渠道与发送结果。 */
+.wrd-send-modal { min-width: min(520px, 84vw); }
+.wrd-send-platforms {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 10px;
+  padding: 8px; border: 1px solid var(--in-border); border-radius: var(--in-radius-sm);
+}
+.wrd-send-check { display: flex; align-items: center; gap: 5px; font-size: 12px; white-space: nowrap; }
+.wrd-send-status { font-size: 12px; }
+.wrd-send-status.ok { color: var(--in-accent); }
+.wrd-send-status.error { color: var(--in-danger); }
+.wrd-send-results { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow: auto; }
+.wrd-send-result {
+  display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 4px;
+  border: 1px solid var(--in-border-soft); background: var(--in-field); font-size: 12px;
+}
+.wrd-send-result.ok strong { color: var(--in-accent); }
+.wrd-send-result.error strong { color: var(--in-danger); }
+.wrd-send-result .muted { margin-left: auto; white-space: nowrap; }
+
+@media (max-width: 1080px) {
+  .wrd-main { grid-template-columns: auto minmax(0, 1fr); }
+  .wrd-main.ai-open { grid-template-columns: auto minmax(0, 1fr) 260px; }
+  .wrd-outline, .wrd-side, .wrd-ai { position: static; max-height: none; }
+}
+
+/* PPT 编辑器收口：统一 pp2- 页签 / 按钮 / 输入控件外观（只作用于 .pp2-page 内，不影响 Word / Excel）。 */
+.pp2-page {
+  --pp2-brand: #d24726;
+  --pp2-brand-hover: #b7472a;
+  --pp2-brand-soft: color-mix(in srgb, #d24726 10%, transparent);
+}
+.pp2-page .btn.small {
+  height: 28px; min-height: 28px; padding: 0 10px; margin: 0;
+  border-radius: var(--in-radius-sm); font-size: 12px; line-height: 1; white-space: nowrap;
+}
+.pp2-page .btn.primary { background: var(--pp2-brand); border-color: var(--pp2-brand); color: #ffffff; font-weight: 600; }
+.pp2-page .btn.primary:hover:not(:disabled) { background: var(--pp2-brand-hover); border-color: var(--pp2-brand-hover); color: #ffffff; }
+.pp2-page .btn.ghost { background: transparent; }
+.pp2-page .btn:focus-visible,
+.pp2-page .pp2-ribbon-tab:focus-visible,
+.pp2-page .pp2-ribbon-btn:focus-visible,
+.pp2-page .pp2-strip-tab:focus-visible,
+.pp2-page .pp2-slide-action:focus-visible,
+.pp2-page .pp2-strip-thumb:focus-visible,
+.pp2-page .pp2-outline-item:focus-visible,
+.pp2-page .pp2-notes-head:focus-visible {
+  outline: 2px solid var(--pp2-brand); outline-offset: 1px;
+}
+
+/* 顶部功能区页签：按钮重置 + 下划线激活态。 */
+.pp2-ribbon-tabs {
+  display: flex; align-items: flex-end; gap: 2px; padding: 4px 6px 0;
+  border: 1px solid var(--in-border); border-bottom: none;
+  border-radius: var(--in-radius-sm) var(--in-radius-sm) 0 0; background: var(--in-panel);
+}
+.pp2-ribbon-tab {
+  appearance: none; -webkit-appearance: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 28px; padding: 0 12px; margin: 0;
+  border: 1px solid transparent; border-bottom: 2px solid transparent;
+  border-radius: 4px 4px 0 0; background: transparent; color: var(--in-secondary);
+  font-size: 12px; line-height: 1; white-space: nowrap; cursor: pointer;
+}
+.pp2-ribbon-tab:hover:not(.active) { color: var(--in-text); background: var(--in-hover); }
+.pp2-ribbon-tab.active {
+  color: var(--pp2-brand); border-bottom-color: var(--pp2-brand);
+  background: var(--pp2-brand-soft); font-weight: 600;
+}
+
+/* 功能区盒：页签与 ribbon 连成一体，分组与按钮统一间距。 */
+.pp2-ribbon-box { display: flex; flex-direction: column; margin-bottom: 12px; }
+.pp2-ribbon {
+  display: flex; flex-wrap: wrap; align-items: stretch; gap: 6px;
+  margin-bottom: 0; padding: 6px 8px;
+  border: 1px solid var(--in-border); border-radius: 0 0 var(--in-radius-sm) var(--in-radius-sm);
+  background: var(--in-panel);
+}
+.pp2-ribbon-group {
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 0 8px 0 0; border-right: 1px solid var(--in-border-soft);
+}
+.pp2-ribbon-group:last-child { border-right: none; padding-right: 0; }
+.pp2-ribbon-row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.pp2-ribbon-label {
+  order: 2; text-align: center; font-size: 10px; line-height: 1.2;
+  letter-spacing: 0; text-transform: none; color: var(--in-muted);
+}
+.pp2-ribbon-btn {
+  appearance: none; -webkit-appearance: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 28px; height: 28px; min-height: 28px; padding: 0 8px; margin: 0;
+  border: 1px solid transparent; border-radius: 4px; background: transparent;
+  color: var(--in-text); font-size: 12px; line-height: 1; white-space: nowrap; cursor: pointer;
+}
+.pp2-ribbon-btn:hover:not(:disabled) {
+  background: var(--in-hover); border-color: var(--in-border-soft); color: var(--pp2-brand);
+}
+.pp2-ribbon-btn:active:not(:disabled) { background: var(--pp2-brand-soft); border-color: var(--pp2-brand); color: var(--pp2-brand); }
+.pp2-ribbon-btn.active { background: var(--pp2-brand-soft); border-color: var(--pp2-brand); color: var(--pp2-brand); }
+.pp2-ribbon-btn:disabled { opacity: .42; cursor: not-allowed; }
+.pp2-ribbon-hint { font-size: 11px; line-height: 1.4; color: var(--in-muted); max-width: 220px; }
+.pp2-ribbon-select, .pp2-style-select {
+  height: 28px; min-height: 28px; padding: 0 6px; margin: 0;
+  border: 1px solid var(--in-border); border-radius: 4px;
+  background: var(--in-field); color: var(--in-text); font-size: 12px; line-height: 1;
+}
+.pp2-ribbon-select:focus, .pp2-style-select:focus { outline: none; border-color: var(--pp2-brand); }
+.pp2-ribbon-select:disabled, .pp2-style-select:disabled { opacity: .45; cursor: not-allowed; }
+.pp2-ribbon input[type="color"] {
+  width: 32px; height: 28px; padding: 0 2px; margin: 0;
+  border: 1px solid var(--in-border); border-radius: 4px; background: var(--in-field); cursor: pointer;
+}
+
+/* 元素工具条与属性行：统一按钮尺寸 / 间距 / 激活态。 */
+.pp2-element-toolbars { display: flex; flex-direction: column; gap: 6px; }
+.pp2-element-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pp2-element-toolbar .btn.small {
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 28px; min-height: 28px; padding: 0 10px; margin: 0;
+  border: 1px solid var(--in-border); border-radius: var(--in-radius-sm);
+  background: var(--in-field); color: var(--in-text); font-size: 12px; line-height: 1; white-space: nowrap; cursor: pointer;
+}
+.pp2-element-toolbar .btn.small:hover:not(:disabled) {
+  border-color: var(--pp2-brand); color: var(--pp2-brand); background: var(--in-hover);
+}
+.pp2-element-toolbar .btn.small.active {
+  border-color: var(--pp2-brand); color: var(--pp2-brand); background: var(--pp2-brand-soft); font-weight: 600;
+}
+.pp2-element-toolbar .btn.small.primary { border-color: var(--pp2-brand); background: var(--pp2-brand); color: #ffffff; font-weight: 600; }
+.pp2-element-toolbar .btn.small.primary:hover:not(:disabled) { border-color: var(--pp2-brand-hover); background: var(--pp2-brand-hover); color: #ffffff; }
+.pp2-element-toolbar .btn.small.danger { color: var(--in-danger); border-color: color-mix(in srgb, var(--in-danger) 38%, transparent); }
+.pp2-element-toolbar .btn.small.danger:hover:not(:disabled) { color: var(--in-danger); border-color: var(--in-danger); background: color-mix(in srgb, var(--in-danger) 8%, transparent); }
+.pp2-element-toolbar .btn:disabled { opacity: .45; cursor: not-allowed; }
+.pp2-props { padding: 6px 8px; border: 1px solid var(--in-border-soft); border-radius: var(--in-radius-sm); background: var(--in-panel); gap: 6px 10px; }
+.pp2-prop { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--in-muted); white-space: nowrap; }
+.pp2-prop input, .pp2-inline-field input[type="number"] {
+  height: 26px; padding: 0 6px; margin: 0;
+  border: 1px solid var(--in-border); border-radius: 4px;
+  background: var(--in-field); color: var(--in-text); font-size: 12px; line-height: 1;
+}
+.pp2-prop input { width: 56px; }
+.pp2-inline-field { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--in-muted); white-space: nowrap; }
+.pp2-inline-field input[type="color"], .pp2-prop input[type="color"] {
+  width: 30px; height: 26px; padding: 0 2px;
+  border: 1px solid var(--in-border); border-radius: 4px; background: var(--in-field); cursor: pointer;
+}
+.pp2-prop input:focus, .pp2-inline-field input:focus { outline: none; border-color: var(--pp2-brand); }
+
+/* 左侧缩略图条：页签、页面操作行、缩略图与大纲项。 */
+.pp2-strip-tabs { display: flex; gap: 4px; margin-bottom: 6px; }
+.pp2-strip-tab {
+  appearance: none; -webkit-appearance: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: 1; min-width: 0; height: 26px; padding: 0 8px; margin: 0;
+  border: 1px solid var(--in-border-soft); border-radius: 4px;
+  background: var(--in-field); color: var(--in-secondary); font-size: 12px; line-height: 1; cursor: pointer;
+}
+.pp2-strip-tab:hover:not(.active) { color: var(--in-text); border-color: var(--in-border); }
+.pp2-strip-tab.active { color: var(--pp2-brand); border-color: var(--pp2-brand); background: var(--pp2-brand-soft); font-weight: 600; }
+.pp2-slide-actions {
+  display: flex; gap: 2px; margin-bottom: 6px; padding: 2px;
+  border: 1px solid var(--in-border-soft); border-radius: var(--in-radius-sm); background: var(--in-field);
+}
+.pp2-slide-action {
+  appearance: none; -webkit-appearance: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: 1; height: 24px; min-height: 24px; padding: 0; margin: 0;
+  border: none; border-radius: 4px; background: transparent;
+  color: var(--in-secondary); font-size: 12px; line-height: 1; cursor: pointer;
+}
+.pp2-slide-action:hover:not(:disabled) { background: var(--in-hover); color: var(--pp2-brand); }
+.pp2-slide-action:disabled { opacity: .4; cursor: not-allowed; }
+.pp2-strip-thumb {
+  appearance: none; -webkit-appearance: none;
+  display: block; width: 100%; padding: 3px; margin: 0; text-align: left; cursor: pointer;
+  border: 1px solid var(--in-border-soft); border-radius: var(--in-radius-sm); background: var(--in-panel);
+}
+.pp2-strip-thumb:hover { border-color: var(--in-border); }
+.pp2-strip-thumb.active { border-color: var(--pp2-brand); box-shadow: 0 0 0 1px var(--pp2-brand); }
+.pp2-outline-item {
+  appearance: none; -webkit-appearance: none;
+  display: block; width: 100%; padding: 5px 8px; margin: 0; text-align: left; cursor: pointer;
+  border: none; border-radius: 4px; background: transparent;
+  color: var(--in-secondary); font-size: 12px; line-height: 1.4;
+}
+.pp2-outline-item:hover { background: var(--in-hover); color: var(--in-text); }
+.pp2-outline-item.active { background: var(--pp2-brand-soft); color: var(--pp2-brand); font-weight: 600; }
+.pp2-outline-item.level1 { padding-left: 18px; }
+
+/* 画布内联编辑与备注 / 状态栏。 */
+.pp2-element { user-select: none; }
+.pp2-element-edit { outline: none; border: 2px solid var(--pp2-brand); border-radius: 0; line-height: 1.35; }
+.pp2-notes-head {
+  appearance: none; -webkit-appearance: none;
+  display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 8px; margin: 0;
+  border: none; border-radius: var(--in-radius-sm); background: transparent;
+  color: var(--in-secondary); font-size: 12px; text-align: left; cursor: pointer;
+}
+.pp2-notes-head:hover { color: var(--in-text); background: var(--in-hover); }
+.pp2-notes-text {
+  margin: 0 8px 6px; padding: 6px 8px; min-height: 64px; font-size: 12px;
+  border: 1px solid var(--in-border); border-radius: 4px;
+  background: var(--in-field); color: var(--in-text); resize: vertical;
+}
+.pp2-notes-text:focus { outline: none; border-color: var(--pp2-brand); }
+.pp2-zoom .btn.small { height: 22px; min-height: 22px; padding: 0 6px; border-color: var(--in-border-soft); background: var(--in-field); }
+
+/* AI 面板控件：输入框 / 下拉与按钮统一尺寸与品牌色主按钮。 */
+.pp2-ai .field textarea,
+.pp2-ai .field input,
+.pp2-ai .field select {
+  width: 100%; height: auto; min-height: 28px; padding: 5px 8px;
+  border: 1px solid var(--in-border); border-radius: 4px;
+  background: var(--in-field); color: var(--in-text); font-size: 12px; line-height: 1.5; outline: none;
+}
+.pp2-ai .field textarea { min-height: 72px; resize: vertical; }
+.pp2-ai .field input:focus,
+.pp2-ai .field textarea:focus,
+.pp2-ai .field select:focus { border-color: var(--pp2-brand); }
+.pp2-ai .toolbar { margin-bottom: 0; gap: 6px; }
+.pp2-ai .btn.small { height: 28px; min-height: 28px; padding: 0 10px; border-radius: var(--in-radius-sm); font-size: 12px; line-height: 1; }
+.pp2-ai .btn.small.primary { background: var(--pp2-brand); border-color: var(--pp2-brand); color: #ffffff; font-weight: 600; }
+.pp2-ai .btn.small.primary:hover:not(:disabled) { background: var(--pp2-brand-hover); border-color: var(--pp2-brand-hover); }
+.pp2-ai .btn:focus-visible { outline: 2px solid var(--pp2-brand); outline-offset: 1px; }
+
+/* Excel 编辑器收口：统一 xls2- 页签 / 功能区按钮 / 输入控件与工作表页签外观（只作用于 .xls2-page 内）。 */
+.xls2-page {
+  --xls2-brand: #217346;
+  --xls2-brand-hover: #1a5c38;
+  --xls2-brand-soft: rgba(33, 115, 70, .12);
+  max-width: none;
+}
+.xls2-page .btn.small {
+  height: 24px; min-height: 24px; padding: 0 8px; border-radius: 4px;
+  border: 1px solid var(--in-border); background: var(--in-field); color: var(--in-text);
+  font-size: 12px; line-height: 1; cursor: pointer;
+}
+.xls2-page .btn.small:hover:not(:disabled) { border-color: var(--xls2-brand); color: var(--xls2-brand); }
+.xls2-page .btn.small.primary { background: var(--xls2-brand); border-color: var(--xls2-brand); color: #ffffff; font-weight: 600; }
+.xls2-page .btn.small.primary:hover:not(:disabled) { background: var(--xls2-brand-hover); border-color: var(--xls2-brand-hover); color: #ffffff; }
+.xls2-page .btn:disabled { opacity: .45; cursor: not-allowed; }
+.xls2-page .btn.small.ghost { background: transparent; }
+.xls2-page .btn.small.danger { color: var(--in-danger); }
+.xls2-page .btn:focus-visible,
+.xls2-page .xls2-ribbon-tab:focus-visible,
+.xls2-page .xls2-ribbon-btn:focus-visible,
+.xls2-page .xls2-tab:focus-visible,
+.xls2-page .xls2-tabs-actions .btn:focus-visible {
+  outline: 2px solid var(--xls2-brand); outline-offset: 1px;
+}
+
+.xls2-ribbon-box {
+  display: flex; flex-direction: column; gap: 0;
+  border: 1px solid var(--in-border); border-radius: var(--in-radius-sm);
+  background: var(--in-panel); overflow: hidden;
+}
+.xls2-ribbon-tabs {
+  display: flex; align-items: flex-end; gap: 2px; padding: 0 6px;
+  border: none; border-bottom: 1px solid var(--in-border-soft); background: var(--in-panel);
+}
+.xls2-ribbon-tab {
+  padding: 6px 14px; border: 1px solid transparent; border-bottom: 2px solid transparent;
+  border-radius: 4px 4px 0 0; background: transparent; color: var(--in-secondary);
+  font: inherit; font-size: 12px; cursor: pointer;
+}
+.xls2-ribbon-tab:hover:not(.active) { color: var(--in-text); background: var(--in-hover); }
+.xls2-ribbon-tab.active {
+  color: var(--xls2-brand); border-bottom-color: var(--xls2-brand);
+  background: var(--xls2-brand-soft); font-weight: 600;
+}
+.xls2-ribbon-box .xls2-ribbon {
+  display: flex; align-items: flex-start; flex-wrap: wrap; gap: 2px 4px;
+  padding: 4px 6px; border: none; border-radius: 0; background: transparent;
+}
+.xls2-ribbon-group {
+  display: flex; flex-direction: column; gap: 2px; padding: 0 8px;
+  border-right: 1px solid var(--in-border-soft);
+}
+.xls2-ribbon-group:last-child { border-right: none; padding-right: 0; }
+.xls2-ribbon-row { display: flex; align-items: center; gap: 3px; flex-wrap: wrap; }
+.xls2-ribbon-label { order: 2; text-align: center; font-size: 9px; line-height: 1.2; color: var(--in-muted); }
+.xls2-ribbon-btn {
+  min-width: 26px; height: 24px; padding: 0 8px; border-radius: 4px;
+  border: 1px solid var(--in-border); background: var(--in-field); color: var(--in-text);
+  font-size: 12px; line-height: 1; cursor: pointer;
+}
+.xls2-ribbon-btn:hover:not([disabled]) { border-color: var(--xls2-brand); color: var(--xls2-brand); background: var(--xls2-brand-soft); }
+.xls2-ribbon-btn.active { background: var(--xls2-brand-soft); border-color: var(--xls2-brand); color: var(--xls2-brand); font-weight: 600; }
+.xls2-ribbon-btn[disabled] { opacity: .45; cursor: not-allowed; }
+.xls2-ribbon-select {
+  height: 24px; padding: 0 6px; font-size: 12px; border-radius: 4px;
+  border: 1px solid var(--in-border); background: var(--in-field); color: var(--in-text);
+}
+.xls2-ribbon input[type="color"] {
+  width: 28px; height: 24px; padding: 1px; border: 1px solid var(--in-border);
+  border-radius: 4px; background: var(--in-field);
+}
+
+.xls2-formula-bar {
+  display: flex; align-items: center; gap: 6px; padding: 5px 6px;
+  border: 1px solid var(--in-border); border-radius: var(--in-radius-sm); background: var(--in-panel);
+}
+.xls2-name-box {
+  width: 76px; height: 26px; padding: 0 8px; text-align: left; font-size: 12px;
+  border: 1px solid var(--in-border); border-radius: 4px; background: var(--in-field); color: var(--in-text);
+}
+.xls2-fx { color: var(--in-muted); font-style: italic; font-size: 12px; }
+.xls2-formula-input {
+  flex: 1; height: 26px; padding: 0 8px; font-size: 12px;
+  border: 1px solid var(--in-border); border-radius: 4px; background: var(--in-field); color: var(--in-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.xls2-name-box:focus, .xls2-formula-input:focus { outline: none; border-color: var(--xls2-brand); }
+.xls2-formula-bar .btn.small { height: 26px; min-height: 26px; }
+
+.xls2-tabs {
+  display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 5px 6px;
+  border: 1px solid var(--in-border); border-radius: var(--in-radius-sm); background: var(--in-panel);
+}
+.xls2-tab {
+  height: 24px; padding: 0 10px; font-size: 12px; border-radius: 4px;
+  border: 1px solid var(--in-border); background: var(--in-field); color: var(--in-text); cursor: pointer;
+}
+.xls2-tab:hover { border-color: var(--xls2-brand); color: var(--xls2-brand); }
+.xls2-tab.active { background: var(--xls2-brand-soft); border-color: var(--xls2-brand); color: var(--xls2-brand); font-weight: 600; }
+.xls2-tabs-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.xls2-tabs-actions .btn.small.ghost { border-color: var(--in-border-soft); color: var(--in-secondary); }
+.xls2-tabs-actions .btn.small.ghost:hover:not(:disabled) { border-color: var(--xls2-brand); color: var(--xls2-brand); background: var(--xls2-brand-soft); }
+.xls2-tabs-actions .btn.small.ghost.danger:hover:not(:disabled) { border-color: var(--in-danger); color: var(--in-danger); background: transparent; }
+
+.xls2-grid-wrap { border-radius: var(--in-radius-sm); }
+.xls2-grid-wrap:focus { outline: 2px solid var(--xls2-brand); outline-offset: -2px; }
+.xls2-cell.selected { outline: 2px solid var(--xls2-brand); outline-offset: -2px; }
+.xls2-cell.selected::after { background: var(--xls2-brand); }
+.xls2-cell.in-range { background: var(--xls2-brand-soft); }
+.xls2-cell-input { outline: 2px solid var(--xls2-brand); outline-offset: -2px; }
+
+.xls2-ai {
+  display: flex; flex-direction: column; gap: 8px; padding: 10px;
+  border: 1px solid var(--in-border); border-radius: var(--in-radius-sm); background: var(--in-panel);
+}
+.xls2-ai-head { font-size: 13px; font-weight: 600; }
+.xls2-ai-input {
+  width: 100%; min-height: 84px; resize: vertical; padding: 6px 8px; font-size: 12px; line-height: 1.5;
+  border: 1px solid var(--in-border); border-radius: 4px; background: var(--in-field); color: var(--in-text);
+}
+.xls2-ai-input:focus { outline: none; border-color: var(--xls2-brand); }
+.xls2-ai-scope { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--in-muted); }
+.xls2-ai-scope select { height: 24px; border-radius: 4px; border: 1px solid var(--in-border); background: var(--in-field); color: var(--in-text); font-size: 12px; }
+.xls2-ai-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.xls2-ai .btn.small.primary { background: var(--xls2-brand); border-color: var(--xls2-brand); color: #ffffff; font-weight: 600; }
+.xls2-ai .btn.small.primary:hover:not(:disabled) { background: var(--xls2-brand-hover); border-color: var(--xls2-brand-hover); }
+.xls2-ai-history { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--in-border-soft); font-size: 12px; }
+.xls2-ai-history-head, .xls2-ai-history-row { display: flex; align-items: center; gap: 8px; }
+.xls2-ai-history-head { justify-content: space-between; }
+.xls2-ai-history-row .ellipsis { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xls2-status .btn.small.ghost { height: 22px; min-height: 22px; padding: 0 6px; border-color: var(--in-border-soft); background: var(--in-field); }
+
+/* 共享图标与标题栏品牌徽标：三件套头部工具栏统一线性图标、按钮内间距与 hover。 */
+.ui-icon { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; flex: none; line-height: 0; }
+.ui-icon svg { display: block; width: 100%; height: 100%; }
+.wrd-ribbon-btn, .xls2-ribbon-btn, .pp2-ribbon-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+}
+.wrd-titlebar .btn, .xls2-titlebar .btn, .pp2-titlebar .btn,
+.xls2-tabs-actions .btn, .pp2-element-toolbar .btn, .wrd-ai-actions .btn, .xls2-ai-actions .btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+}
+.wrd-ribbon-btn .ui-icon, .xls2-ribbon-btn .ui-icon, .pp2-ribbon-btn .ui-icon { opacity: .9; }
+.wrd-ribbon-btn:hover .ui-icon, .xls2-ribbon-btn:hover .ui-icon, .pp2-ribbon-btn:hover .ui-icon { opacity: 1; }
+.wrd-ribbon-btn.active .ui-icon, .xls2-ribbon-btn.active .ui-icon, .pp2-ribbon-btn.active .ui-icon { opacity: 1; }
+
+.office-badge {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 26px; height: 26px; border-radius: 7px;
+  color: #ffffff; font-size: 13px; font-weight: 700; line-height: 1;
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, .16), 0 1px 2px rgba(0, 0, 0, .12);
+}
+.office-badge-word { background: linear-gradient(135deg, #3b7ddd, #2b579a); }
+.office-badge-excel { background: linear-gradient(135deg, #34a56c, #217346); }
+.office-badge-ppt { background: linear-gradient(135deg, #e46648, #d24726); }
+
+.wrd-outline-toggle .ui-icon, .pp2-slide-action .ui-icon { width: 14px; height: 14px; }
+
+/* 右栏 AI 表面（约 500-620px 宽）：收紧页面边距、单列卡组并让编辑器栅格自适应。 */
+.in-ai-side .page { padding: 12px 12px 40px; }
+.in-ai-side .topbar { padding: 10px 12px; gap: 8px; }
+.in-ai-side .brand p { display: none; }
+.in-ai-side .brand h1 { font-size: 16px; }
+.in-ai-side .hero { padding: 14px 16px; margin-bottom: 12px; border-radius: var(--in-radius-card); }
+.in-ai-side .hero h2 { font-size: 20px; }
+.in-ai-side .hero p { margin-top: 6px; }
+.in-ai-side .feature-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.in-ai-side .feature-card { padding: 14px; gap: 8px; }
+.in-ai-side .card-groups { gap: 12px; }
+.in-ai-side .panel { padding: 12px; }
+.in-ai-side .toolbar { gap: 6px; }
+
+.in-ai-side .wrd-doc, .in-ai-side .xls2-doc, .in-ai-side .pp2-deck { padding-top: 6px; }
+.in-ai-side .wrd-titlebar, .in-ai-side .xls2-titlebar, .in-ai-side .pp2-titlebar { gap: 6px; margin-bottom: 6px; }
+.in-ai-side .wrd-title-input, .in-ai-side .xls2-title-input, .in-ai-side .pp2-title-input { font-size: 14px; padding: 3px 6px; }
+.in-ai-side .wrd-main { gap: 8px; margin-top: 8px; grid-template-columns: auto minmax(0, 1fr); }
+.in-ai-side .wrd-main.ai-open { grid-template-columns: auto minmax(0, 1fr); }
+.in-ai-side .wrd-side { grid-column: 1 / -1; position: static; max-height: none; }
+.in-ai-side .wrd-outline { width: 158px; padding: 6px; max-height: 60vh; }
+.in-ai-side .wrd-outline-collapsed { width: 30px; }
+.in-ai-side .wrd-ribbon { padding: 2px 4px; gap: 1px 2px; }
+.in-ai-side .wrd-ribbon-group { padding: 0 4px; gap: 1px; }
+.in-ai-side .wrd-ribbon-row { gap: 1px; }
+.in-ai-side .wrd-ribbon-btn { height: 22px; min-width: 22px; padding: 0 5px; font-size: 11px; gap: 3px; }
+.in-ai-side .wrd-style-card { min-width: 40px; padding: 2px 4px; font-size: 11px; }
+.in-ai-side .wrd-canvas { padding: 8px 0; }
+.in-ai-side .wrd-titlebar .office-badge { width: 22px; height: 22px; font-size: 12px; }
+
+.in-ai-side .xls2-main, .in-ai-side .xls2-main.ai-open { grid-template-columns: minmax(0, 1fr); }
+.in-ai-side .xls2-ai { max-height: none; }
+.in-ai-side .xls2-ribbon { padding: 3px 4px; gap: 1px 2px; }
+.in-ai-side .xls2-ribbon-group { padding: 0 5px; gap: 1px; }
+.in-ai-side .xls2-ribbon-btn { height: 22px; min-width: 22px; padding: 0 5px; font-size: 11px; gap: 3px; }
+.in-ai-side .xls2-ribbon-tab { padding: 5px 10px; }
+.in-ai-side .xls2-grid-wrap { max-height: 52vh; }
+.in-ai-side .xls2-titlebar .office-badge { width: 22px; height: 22px; font-size: 12px; }
+
+.in-ai-side .pp2-main { grid-template-columns: minmax(0, 1fr); }
+.in-ai-side .pp2-strip { flex-direction: row; flex-wrap: wrap; max-height: none; }
+.in-ai-side .pp2-strip-item { width: auto; }
+.in-ai-side .pp2-ai { max-height: none; }
+.in-ai-side .pp2-ribbon { padding: 3px 4px; gap: 1px 2px; }
+.in-ai-side .pp2-ribbon-btn { height: 24px; min-height: 24px; padding: 0 6px; font-size: 11px; gap: 3px; }
+.in-ai-side .pp2-element-toolbar .btn.small { height: 24px; min-height: 24px; padding: 0 7px; font-size: 11px; }
+.in-ai-side .pp2-titlebar .office-badge { width: 22px; height: 22px; font-size: 12px; }

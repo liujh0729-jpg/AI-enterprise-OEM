@@ -28,6 +28,8 @@ export interface ToolTask {
 /** Per-task control surface handed to an executor. */
 export interface ToolTaskControls {
   signal: AbortSignal
+  /** 宿主任务中心的任务 id；未接入任务中心时缺省。产物 provenance 需要它。 */
+  jobId?: string
   progress(done: number, total: number, label: string): void
   log(line: string): void
 }
@@ -47,6 +49,7 @@ interface PendingStart {
 /** Where one execution reports progress/log and the second abort source it must honor. */
 interface ExecuteChannel {
   signal: AbortSignal
+  jobId?: string
   progress(done: number, total: number, label: string): void
   log(line: string): void
 }
@@ -308,8 +311,10 @@ export class ToolTaskManager {
     task.updatedAt = new Date().toISOString()
     task.progress = { done: 0, total: 1, label: '准备中' }
     void this.persist(true)
+    const jobId = channel.jobId ?? task.harnessJobId
     const controls: ToolTaskControls = {
       signal: AbortSignal.any([controller.signal, channel.signal]),
+      ...(jobId === undefined ? {} : { jobId }),
       progress: (done, total, label) => {
         task.progress = { done, total: Math.max(1, total), label }
         task.updatedAt = new Date().toISOString()

@@ -65,6 +65,187 @@
     audio: 'canvas.generateAudio'
   }
 
+  /** 缺文案时先显示中文兜底：locales 补齐后自动生效，不出现裸 key。 */
+  function tr(key, fallback, params) {
+    var text = DP.t(key, params)
+    if (text === key) text = String(fallback)
+    return text.replace(/\{([^{}]+)\}/g, function (match, name) {
+      return params && params[name] != null ? String(params[name]) : match
+    })
+  }
+
+  var GROUP_TITLES = {
+    generate: 'canvas.groupGenerate',
+    frame: 'canvas.groupFrame',
+    audio: 'canvas.groupAudio',
+    output: 'canvas.groupOutput',
+    content: 'canvas.groupContent',
+    source: 'canvas.groupSource',
+    advanced: 'canvas.groupAdvanced'
+  }
+  var GROUP_FALLBACKS = {
+    generate: '生成',
+    frame: '画面',
+    audio: '音频',
+    output: '输出',
+    content: '内容',
+    source: '素材',
+    advanced: '高级'
+  }
+
+  /**
+   * 节点类型 → 字段分组。分组是编辑器的一等结构：不同节点给不同分组，
+   * 没列出的字段按语义归组，扩展节点也不会退回一张平铺表。
+   */
+  var NODE_GROUPS = {
+    image: [
+      { id: 'generate', keys: ['prompt', 'imageModel'] },
+      { id: 'frame', keys: ['ratio', 'size'] }
+    ],
+    video: [
+      { id: 'generate', keys: ['prompt', 'videoModel'] },
+      { id: 'frame', keys: ['resolution', 'superResolution', 'ratio'] },
+      { id: 'output', keys: ['durationSec'] }
+    ],
+    audio: [
+      { id: 'generate', keys: ['ttsModel'] },
+      { id: 'audio', keys: ['voice'] }
+    ],
+    'ai-image': [
+      { id: 'generate', keys: ['prompt', 'model'] },
+      { id: 'frame', keys: ['ratio', 'size'] }
+    ],
+    'image-edit': [
+      { id: 'source', keys: ['source', 'mask'] },
+      { id: 'generate', keys: ['prompt', 'model', 'size'] }
+    ],
+    'storyboard-grid': [
+      { id: 'frame', keys: ['rows', 'cols', 'ratio', 'size'] },
+      { id: 'generate', keys: ['model'] },
+      { id: 'content', keys: ['style'] }
+    ],
+    'video-breakdown': [
+      { id: 'source', keys: ['source', 'model'] },
+      { id: 'content', keys: ['prompt', 'episode'] }
+    ],
+    'post-pack': [
+      { id: 'source', keys: ['source'] },
+      { id: 'content', keys: ['kind', 'box', 'scope', 'intervalSec', 'resolution', 'mode', 'prompt'] },
+      { id: 'advanced', keys: ['beat.episode', 'beat.beat'] }
+    ],
+    shot: [
+      { id: 'content', keys: ['episode', 'beat', 'scene', 'narration', 'dialogue'] },
+      { id: 'generate', keys: ['imagePrompt', 'imageModel', 'resolution'] },
+      { id: 'output', keys: ['videoPrompt', 'videoModel'] }
+    ],
+    'beat-context': [
+      { id: 'content', keys: ['episode', 'beat', 'title', 'scene', 'timeOfDay', 'durationSec'] },
+      { id: 'source', keys: ['characters', 'props'] },
+      { id: 'generate', keys: ['narration', 'dialogue', 'imagePrompt', 'videoPrompt'] }
+    ]
+  }
+
+  var REQUIRED_FIELDS = {
+    image: ['prompt'],
+    video: ['prompt'],
+    'ai-image': ['prompt'],
+    'image-edit': ['prompt'],
+    'video-breakdown': ['source'],
+    'post-pack': ['source']
+  }
+
+  /** 需要按 URL / 路径校验形状的字段。 */
+  var PATH_KEYS = { source: true, mask: true }
+
+  function guessGroup(field) {
+    var key = field.key
+    if (/^(prompt|ttsModel|imageModel|videoModel|model)$/.test(key)) return 'generate'
+    if (/^(ratio|size|resolution|superResolution|style|rows|cols)$/.test(key)) return 'frame'
+    if (/^(voice|audio|bgm)/.test(key)) return 'audio'
+    if (/^(durationSec|intervalSec|output|format|fps|bitrate)/.test(key)) return 'output'
+    if (/^(episode|beat|scene|narration|dialogue|title|characters|props|imagePrompt|videoPrompt)/.test(key)) return 'content'
+    if (/^(source|mask|reference|file|path|url)/.test(key)) return 'source'
+    return 'advanced'
+  }
+
+  function groupPlan(nodeId, fields) {
+    var declared = NODE_GROUPS[nodeId] || []
+    var used = {}
+    var groups = []
+    declared.forEach(function (group) {
+      var list = fields.filter(function (field) {
+        return group.keys.indexOf(field.key) >= 0 && !used[field.key]
+      })
+      if (!list.length) return
+      list.forEach(function (field) { used[field.key] = true })
+      groups.push({ id: group.id, fields: list })
+    })
+    fields.forEach(function (field) {
+      if (used[field.key]) return
+      var id = guessGroup(field)
+      var existing = groups.filter(function (group) { return group.id === id })[0]
+      if (existing) existing.fields.push(field)
+      else groups.push({ id: id, fields: [field] })
+    })
+    return groups
+  }
+
+  function isRequired(nodeId, field) {
+    if (field.required === true) return true
+    if (field.required === false) return false
+    return (REQUIRED_FIELDS[nodeId] || []).indexOf(field.key) >= 0
+  }
+
+  /** 字段级校验：必填、数字区间、URL/路径形状、尺寸格式；返回空串表示通过。 */
+  function validateField(nodeId, field, value) {
+    var required = isRequired(nodeId, field)
+    var text = value === undefined || value === null ? '' : String(value)
+    if (field.type === 'choice') {
+      return required && !text ? tr('canvas.fieldRequiredError', '请选择一项') : ''
+    }
+    if (!text.trim()) {
+      if (!required) return ''
+      return field.key === 'prompt'
+        ? tr('canvas.fieldPromptRequired', '请填写提示词')
+        : tr('canvas.fieldRequiredError', '此项不能为空')
+    }
+    if (field.type === 'number') {
+      var num = Number(text)
+      if (!isFinite(num)) return tr('canvas.fieldNumberInvalid', '请输入数字')
+      if (field.min !== undefined && num < field.min) {
+        return tr('canvas.fieldNumberRange', '需在 {min}–{max} 之间', {
+          min: field.min,
+          max: field.max === undefined ? '∞' : field.max
+        })
+      }
+      if (field.max !== undefined && num > field.max) {
+        return tr('canvas.fieldNumberRange', '需在 {min}–{max} 之间', {
+          min: field.min === undefined ? '0' : field.min,
+          max: field.max
+        })
+      }
+      return ''
+    }
+    if (field.key === 'size') {
+      return /^\d{1,5}\s*[x×]\s*\d{1,5}$/i.test(text)
+        ? ''
+        : tr('canvas.fieldSizeInvalid', '尺寸格式为 宽x高，例如 1024x1024')
+    }
+    if (PATH_KEYS[field.key]) {
+      if (/\s/.test(text)) return tr('canvas.fieldPathInvalid', '路径或链接不能包含空格')
+      var scheme = /^([a-z][a-z0-9+.-]*):/i.exec(text)
+      if (scheme && !/^https?$/i.test(scheme[1])) {
+        return tr('canvas.fieldPathScheme', '只支持 http(s) 链接或项目内路径')
+      }
+    }
+    return ''
+  }
+
+  function requestIdOf(text) {
+    var match = /(?:request[ _-]?id|请求\s*id)\s*[:=：]?\s*([A-Za-z0-9._:-]{4,})/i.exec(String(text || ''))
+    return match ? match[1] : ''
+  }
+
   /** 扩展节点优先用自己的字段；内置字段表仍是回退。 */
   function fieldsOf(nodeId) {
     var ext = DP.NODE_FIELDS_EXT && DP.NODE_FIELDS_EXT[nodeId]
@@ -169,11 +350,58 @@
     return ''
   }
 
-  function fieldNode(field, value) {
+  function fieldNode(field, value, options) {
+    var settings = options || {}
     var wrap = el('div', 'dp-field dp-field-' + field.key)
-    var name = el('div', 'dp-field-label')
+    wrap.dataset.field = field.key
+    var head = el('div', 'dp-field-head')
+    var name = el('label', 'dp-field-label')
     name.textContent = DP.t(field.label)
-    wrap.appendChild(name)
+    var controlId = 'dp-field-' + field.key
+    name.setAttribute('for', controlId)
+    head.appendChild(name)
+    var required = isRequired(settings.nodeId, field)
+    var badge = el('span', 'dp-field-badge' + (required ? ' is-required' : ' is-optional'))
+    badge.textContent = required
+      ? tr('canvas.fieldRequired', '必填')
+      : tr('canvas.fieldOptional', '可选')
+    head.appendChild(badge)
+    wrap.appendChild(head)
+    if (field.hint) {
+      var hintText = el('span', 'dp-field-hint')
+      hintText.textContent = DP.t(field.hint)
+      hintText.title = hintText.textContent
+      wrap.appendChild(hintText)
+    }
+    var errorText = ''
+    var errorNode = el('span', 'dp-field-error')
+    errorNode.hidden = true
+    errorNode.setAttribute('role', 'alert')
+
+    function paintError(message) {
+      errorText = message
+      errorNode.textContent = message
+      errorNode.hidden = !message
+      wrap.classList.toggle('has-error', Boolean(message))
+      var input = wrap.querySelector('[data-key]')
+      if (input) {
+        if (message) input.setAttribute('aria-invalid', 'true')
+        else input.removeAttribute('aria-invalid')
+      }
+    }
+    wrap.paintError = paintError
+    wrap.validate = function () {
+      var current = value
+      if (field.type === 'choice') {
+        var on = wrap.querySelector('.dp-choice.is-on')
+        current = on ? on.dataset.value : ''
+      } else {
+        var input = wrap.querySelector('[data-key]')
+        if (input) current = input.value
+      }
+      paintError(validateField(settings.nodeId, field, current))
+      return errorText
+    }
 
     if (field.type === 'choice') {
       var group = el('div', 'dp-field-choices')
@@ -195,12 +423,14 @@
         choiceNote.title = choiceNote.textContent
         wrap.appendChild(choiceNote)
       }
+      wrap.appendChild(errorNode)
       return wrap
     }
 
     if (field.type === 'model') {
       var select = el('select', 'dp-field-input')
       select.dataset.key = field.key
+      select.id = controlId
       select.setAttribute('aria-label', DP.t(field.label))
       var current = value === undefined || value === null ? '' : String(value)
       // 选项规则只有一份（canvas.js 的 DP.modelOptionsHtml）；配置层单测只装配
@@ -221,6 +451,7 @@
         modelRow.appendChild(source)
       }
       wrap.appendChild(modelRow)
+      wrap.appendChild(errorNode)
       return wrap
     }
 
@@ -243,15 +474,17 @@
     }
     input.value = value === undefined || value === null ? '' : String(value)
     input.dataset.key = field.key
+    input.id = controlId
     input.setAttribute('aria-label', DP.t(field.label))
     wrap.appendChild(input)
     if (field.note) {
       var note = el('span', 'dp-field-source')
-      var settings = (DP.state.data && DP.state.data.settings) || {}
-      note.textContent = DP.t(field.note, { voice: settings.ttsVoice || '' })
+      var liveSettings = (DP.state.data && DP.state.data.settings) || {}
+      note.textContent = DP.t(field.note, { voice: liveSettings.ttsVoice || '' })
       note.title = note.textContent
       wrap.appendChild(note)
     }
+    wrap.appendChild(errorNode)
     return wrap
   }
 
@@ -293,8 +526,13 @@
     layer.innerHTML = ''
     layer.className = 'dp-config dp-ops'
     layer.dataset.node = def.id
+    // 宽屏是居中模态，窄屏仍是贴着节点的抽屉：语义由 applyLayerSemantics 按宽度切换。
+    layer.tabIndex = -1
 
     var top = el('div', 'dp-ops-top')
+    var title = el('div', 'dp-ops-title')
+    title.textContent = DP.t(def.titleKey || def.id)
+    top.appendChild(title)
     var library = el('button', 'dp-chip')
     library.type = 'button'
     library.dataset.assetLibrary = '1'
@@ -314,6 +552,7 @@
     var expand = el('button', 'dp-icon-btn')
     expand.type = 'button'
     expand.dataset.expand = '1'
+    expand.setAttribute('aria-expanded', layer.classList.contains('is-wide') ? 'true' : 'false')
     expand.title = DP.t('canvas.expandPanel')
     expand.textContent = '⤢'
     top.appendChild(expand)
@@ -345,12 +584,27 @@
       })
       body.appendChild(refsRow)
     }
-    fields.forEach(function (field) {
-      body.appendChild(fieldNode(field, saved[field.key]))
+    // 按节点类型分组；组标题带语义 class，样式由后续统一补。
+    groupPlan(def.id, fields).forEach(function (group) {
+      var section = el('section', 'dp-field-group dp-group-' + group.id)
+      section.dataset.group = group.id
+      var heading = el('h3', 'dp-group-title')
+      var titleKey = GROUP_TITLES[group.id]
+      heading.textContent = titleKey ? tr(titleKey, GROUP_FALLBACKS[group.id]) : (GROUP_FALLBACKS[group.id] || group.id)
+      section.appendChild(heading)
+      group.fields.forEach(function (field) {
+        section.appendChild(fieldNode(field, saved[field.key], { nodeId: def.id }))
+      })
+      body.appendChild(section)
     })
     layer.appendChild(body)
 
     var foot = el('div', 'dp-ops-foot')
+    var status = el('div', 'dp-config-status')
+    status.hidden = true
+    status.setAttribute('role', 'status')
+    status.setAttribute('aria-live', 'polite')
+    foot.appendChild(status)
     var targets = el('div', 'dp-ops-targets')
     targets.innerHTML = targetRow(def)
     foot.appendChild(targets)
@@ -358,12 +612,179 @@
     if (generateOf(def)) {
       var generate = el('button', 'dp-generate')
       generate.type = 'button'
-      generate.dataset.act = 'media'
+      // 配置层自己处理提交（校验 + 结果回显），不带 data-act，避免与画布动作重复触发。
+      generate.dataset.generate = '1'
       generate.dataset.kind = targetOf(def)
       generate.textContent = DP.t('canvas.generate')
       foot.appendChild(generate)
     }
     layer.appendChild(foot)
+  }
+
+  /** 提交前校验：标记全部字段错误，并聚焦第一个出错控件。 */
+  function validateAll() {
+    var layer = DP.configLayer
+    if (!layer) return true
+    var fields = Array.prototype.slice.call(layer.querySelectorAll('.dp-field'))
+    var first = null
+    fields.forEach(function (field) {
+      if (typeof field.validate !== 'function') return
+      var message = field.validate()
+      if (message && !first) first = field
+    })
+    var summary = layer.querySelector('.dp-config-status')
+    if (summary) {
+      if (first) {
+        summary.hidden = false
+        summary.className = 'dp-config-status is-error'
+        summary.textContent = tr('canvas.fieldErrorsSummary', '有 {count} 个字段需要修正', { count: fields.filter(function (field) { return field.classList.contains('has-error') }).length })
+      } else {
+        summary.hidden = true
+        summary.textContent = ''
+      }
+    }
+    if (first) {
+      var target = first.querySelector('[data-key]')
+      if (target && target.focus) target.focus()
+      if (target && target.scrollIntoView) target.scrollIntoView({ block: 'nearest' })
+      return false
+    }
+    return true
+  }
+
+  /** 生成结果留在配置层：成功/失败、错误摘要、详情、requestId，可复制。 */
+  function showResult(kind, payload) {
+    var layer = DP.configLayer
+    if (!layer) return
+    var box = layer.querySelector('.dp-config-result')
+    if (!box) {
+      box = el('div', 'dp-config-result')
+      var body = layer.querySelector('.dp-ops-body')
+      if (body && body.parentNode) body.parentNode.insertBefore(box, body.nextSibling)
+      else layer.appendChild(box)
+    }
+    box.className = 'dp-config-result is-' + kind
+    box.innerHTML = ''
+    var head = el('div', 'dp-result-head')
+    var title = el('strong', 'dp-result-title')
+    title.textContent = kind === 'ok'
+      ? tr('canvas.resultOk', '已提交生成')
+      : tr('canvas.resultFailed', '生成失败')
+    head.appendChild(title)
+    if (payload && payload.requestId) {
+      var rid = el('span', 'dp-result-request')
+      rid.textContent = tr('canvas.resultRequestId', '请求 ID：{id}', { id: payload.requestId })
+      head.appendChild(rid)
+    }
+    var copy = el('button', 'dp-result-copy')
+    copy.type = 'button'
+    copy.dataset.copyResult = '1'
+    copy.textContent = tr('canvas.resultCopy', '复制')
+    head.appendChild(copy)
+    box.appendChild(head)
+    if (payload && payload.summary) {
+      var summary = el('p', 'dp-result-summary')
+      summary.textContent = payload.summary
+      box.appendChild(summary)
+    }
+    if (payload && payload.detail && payload.detail !== payload.summary) {
+      var details = el('details', 'dp-result-details')
+      var label = el('summary', 'dp-result-details-title')
+      label.textContent = tr('canvas.resultDetail', '详情')
+      details.appendChild(label)
+      var pre = el('pre', 'dp-result-detail')
+      pre.textContent = payload.detail
+      details.appendChild(pre)
+      box.appendChild(details)
+    }
+    box.dataset.report = JSON.stringify({ kind: kind, summary: (payload && payload.summary) || '', detail: (payload && payload.detail) || '', requestId: (payload && payload.requestId) || '' })
+    box.hidden = false
+  }
+
+  function resultReport() {
+    var box = DP.configLayer && DP.configLayer.querySelector('.dp-config-result')
+    return box && box.dataset.report ? box.dataset.report : ''
+  }
+
+  function copyText(text) {
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(text)
+    }
+    return new Promise(function (resolve, reject) {
+      var area = document.createElement('textarea')
+      area.value = text
+      area.setAttribute('readonly', 'readonly')
+      area.style.position = 'fixed'
+      area.style.opacity = '0'
+      document.body.appendChild(area)
+      area.select()
+      try {
+        var ok = document.execCommand('copy')
+        document.body.removeChild(area)
+        if (ok) resolve()
+        else reject(new Error('copy failed'))
+      } catch (error) {
+        document.body.removeChild(area)
+        reject(error)
+      }
+    })
+  }
+
+  /**
+   * 提交生成：先校验，再提交一次，并把整个作业生命周期写回配置层
+   * （成功 / 失败摘要、详情与 requestId），不只依赖顶部 toast。
+   */
+  function submitGenerate(button) {
+    var layer = DP.configLayer
+    var nodeId = layer ? (layer.getAttribute('data-node') || '') : ''
+    if (!nodeId || !DP.state.currentId) return
+    if (!validateAll()) return
+    var kind = (button && button.getAttribute('data-kind')) || ''
+    var nodeBag = (((DP.state.configs || {})[nodeId] || {})[nodeId]) || {}
+    if (button) button.disabled = true
+    showResult('pending', { summary: tr('canvas.resultPending', '正在提交…') })
+    DP.api('/media', {
+      projectId: DP.state.currentId,
+      kind: kind,
+      ...(Object.keys(nodeBag).length ? { params: nodeBag } : {})
+    }).then(function (data) {
+      if (button) button.disabled = false
+      var job = data && data.job
+      if (DP.refresh) DP.refresh()
+      if (!job || !job.id) {
+        showResult('ok', { summary: tr('canvas.resultOk', '已提交生成') })
+        return
+      }
+      showResult('pending', { summary: tr('canvas.resultRunning', '任务运行中：{id}', { id: job.id }) })
+      if (!DP.pollJob) return
+      DP.pollJob(job.id, {
+        delay: 1000,
+        interval: 1500,
+        shouldStop: function () { return DP.state.selectedNode !== nodeId },
+        onTask: function (task) {
+          if (task && task.status === 'running' && task.progress) {
+            showResult('pending', { summary: tr('canvas.resultRunning', '任务运行中：{id}', { id: job.id }) + ' · ' + task.progress })
+          }
+        },
+        onDone: function (task) {
+          if (task && task.status === 'failed') {
+            var detail = task.detail || ''
+            showResult('error', { summary: detail || tr('canvas.resultFailed', '生成失败'), detail: detail, requestId: requestIdOf(detail) })
+          } else {
+            showResult('ok', { summary: tr('canvas.resultDone', '生成完成') })
+          }
+          if (DP.refresh) DP.refresh()
+        }
+      })
+    }).catch(function (error) {
+      if (button) button.disabled = false
+      var status = error && error.status ? ' (HTTP ' + error.status + ')' : ''
+      var message = (error && error.message) || String(error)
+      var body = error && error.body
+      var detail = body ? JSON.stringify(body, null, 2) : message
+      var requestId = (error && error.requestId) || requestIdOf(message) || requestIdOf(detail)
+      showResult('error', { summary: message + status, detail: detail, requestId: requestId })
+    })
   }
 
   function placeLayer(def) {
@@ -372,6 +793,61 @@
     layer.style.left = (pos.x + pos.w / 2) + 'px'
     layer.style.top = (pos.y + pos.h + 12) + 'px'
     layer.style.width = (def.id === 'video' ? 400 : 380) + 'px'
+  }
+
+  /**
+   * 三种形态：展开的宽屏配置层是居中模态（dialog + aria-modal + 焦点陷阱），
+   * 窄屏是底部/侧边抽屉，其余宽度保持贴着节点的浮层（complementary）。
+   * 样式由 CSS 按 is-modal / is-drawer 补齐。
+   */
+  function layerMode() {
+    var layer = DP.configLayer
+    if (layer && layer.classList.contains('is-wide')) return 'modal'
+    var width = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 1024
+    return width < 720 ? 'drawer' : 'popover'
+  }
+
+  function applyLayerSemantics() {
+    var layer = DP.configLayer
+    if (!layer) return
+    var mode = layerMode()
+    layer.classList.toggle('is-modal', mode === 'modal')
+    layer.classList.toggle('is-drawer', mode === 'drawer')
+    if (mode === 'modal') {
+      layer.setAttribute('role', 'dialog')
+      layer.setAttribute('aria-modal', 'true')
+    } else {
+      layer.setAttribute('role', 'complementary')
+      layer.removeAttribute('aria-modal')
+    }
+    if (layer.dataset.node) {
+      var def = DP.NODE_MAP && DP.NODE_MAP[layer.dataset.node]
+      layer.setAttribute('aria-label', DP.t(def ? (def.titleKey || def.id) : 'canvas.configTitle'))
+    }
+  }
+
+  /** 模态时的焦点陷阱：Tab / Shift+Tab 只在配置层内循环。 */
+  function trapFocus(event) {
+    var layer = DP.configLayer
+    if (!layer || !layer.classList.contains('is-modal') || event.key !== 'Tab') return false
+    var focusable = Array.prototype.filter.call(
+      layer.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'),
+      function (node) { return !node.disabled && !node.hidden && node.getAttribute('aria-hidden') !== 'true' }
+    )
+    if (!focusable.length) { layer.focus(); return true }
+    var first = focusable[0]
+    var last = focusable[focusable.length - 1]
+    var active = document.activeElement
+    if (event.shiftKey) {
+      if (active === first || active === layer || !layer.contains(active)) {
+        event.preventDefault()
+        last.focus()
+      }
+    } else if (active === last || !layer.contains(active)) {
+      event.preventDefault()
+      first.focus()
+    }
+    return false
   }
 
   function ensureInWorld() {
@@ -387,7 +863,7 @@
     var def = selectedDef()
     var fields = def ? fieldsOf(def.id) : []
     if (!def || fields.length === 0 || DP.state.locked || !ensureInWorld()) {
-      layer.classList.remove('is-on')
+      layer.classList.remove('is-on', 'is-modal', 'is-drawer')
       layer.style.display = 'none'
       layer.innerHTML = ''
       mounted = null
@@ -404,6 +880,7 @@
       mounted = signature
     }
     placeLayer(def)
+    applyLayerSemantics()
     layer.style.display = 'flex'
     layer.classList.add('is-on')
   }
@@ -412,7 +889,7 @@
     mounted = null
     var layer = DP.configLayer
     if (!layer) return
-    layer.classList.remove('is-on')
+    layer.classList.remove('is-on', 'is-modal', 'is-drawer')
     layer.style.display = 'none'
     layer.innerHTML = ''
   }
@@ -817,6 +1294,8 @@
     if (layer && layer.contains(target)) {
       var key = target.dataset && target.dataset.key
       if (key) store(DP.state.selectedNode, key, target.value)
+      var field = target.closest ? target.closest('.dp-field') : null
+      if (field && typeof field.validate === 'function' && field.classList.contains('has-error')) field.validate()
       return
     }
     var modal = document.getElementById('drama-asset-modal')
@@ -833,6 +1312,8 @@
     if (layer && layer.contains(target) && target.tagName === 'SELECT') {
       var key = target.dataset && target.dataset.key
       if (key) store(DP.state.selectedNode, key, target.value)
+      var field = target.closest ? target.closest('.dp-field') : null
+      if (field && typeof field.validate === 'function' && field.classList.contains('has-error')) field.validate()
       return
     }
     var modal = document.getElementById('drama-asset-modal')
@@ -855,6 +1336,7 @@
   })
 
   document.addEventListener('keydown', function (event) {
+    if (trapFocus(event)) return
     if (event.key !== 'Escape') return
     if (document.getElementById('drama-asset-modal')) { closeAssetModal(); return }
     if (DP.state.selectedNode) {
@@ -877,6 +1359,27 @@
       }
       if (target.closest('[data-expand]')) {
         layer.classList.toggle('is-wide')
+        var expandButton = target.closest('[data-expand]')
+        expandButton.setAttribute('aria-expanded', layer.classList.contains('is-wide') ? 'true' : 'false')
+        applyLayerSemantics()
+        if (layer.classList.contains('is-modal')) layer.focus()
+        return
+      }
+      if (target.closest('[data-copy-result]')) {
+        var report = resultReport()
+        if (report) {
+          copyText(report).then(function () {
+            var copyButton = layer.querySelector('[data-copy-result]')
+            if (copyButton) copyButton.textContent = tr('canvas.resultCopied', '已复制')
+          }).catch(function () {
+            DP.setMessage('error', tr('canvas.resultCopyFailed', '复制失败，请手动选择错误文本'))
+          })
+        }
+        return
+      }
+      var generateButton = target.closest('.dp-generate')
+      if (generateButton) {
+        submitGenerate(generateButton)
         return
       }
       if (target.closest('[data-asset-library]')) {
@@ -899,8 +1402,8 @@
         Array.prototype.forEach.call(targetChip.parentNode.children, function (row) {
           row.classList.toggle('is-on', row === targetChip)
         })
-        var generateButton = layer.querySelector('.dp-generate')
-        if (generateButton) generateButton.dataset.kind = targetChip.dataset.target
+        var targetGenerate = layer.querySelector('.dp-generate')
+        if (targetGenerate) targetGenerate.dataset.kind = targetChip.dataset.target
         return
       }
       var chip = target.closest('.dp-choice')

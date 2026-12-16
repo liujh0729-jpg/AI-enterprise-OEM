@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createProject } from '../src/store.ts'
-import { createAssetToken, localAssetReachable, localAssetUrl, verifyAssetToken, LOCAL_PUBLIC_URL_REQUIRED } from '../src/assets/link.ts'
+import { createAssetToken, localAssetReachable, localAssetUrl, normalizeAssetPublicBaseUrl, verifyAssetToken, ASSET_PUBLIC_URL_INVALID, LOCAL_PUBLIC_URL_REQUIRED } from '../src/assets/link.ts'
 import { createFolder, deleteFolder, listLibrary, syncMainline, upsertEntry } from '../src/assets/library.ts'
 import { mediaParamsOf } from '../src/service.ts'
 
@@ -80,6 +80,26 @@ describe('本地资产库', () => {
     // 相对地址外部模型不可达：宁可报错，也不返回看似可用的 `/drama-asset/...`
     expect(() => localAssetUrl('', link.token)).toThrow(LOCAL_PUBLIC_URL_REQUIRED)
     expect(localAssetReachable('')).toBe(false)
+    expect(localAssetReachable('https://example.com')).toBe(true)
+  })
+
+  it('公开地址只接受 http/https、带主机、无查询/片段/凭据；IPv6 需方括号', () => {
+    // 合法：IPv6 字面量（带端口 / 不带端口）、域名、https、带路径。
+    expect(normalizeAssetPublicBaseUrl('http://[240e::1]:3080')).toBe('http://[240e::1]:3080')
+    expect(normalizeAssetPublicBaseUrl('http://[::1]')).toBe('http://[::1]')
+    expect(normalizeAssetPublicBaseUrl('https://assets.example.com/')).toBe('https://assets.example.com')
+    expect(normalizeAssetPublicBaseUrl('https://example.com/base/')).toBe('https://example.com/base')
+    expect(normalizeAssetPublicBaseUrl('  http://[240e::1]:3080/  ')).toBe('http://[240e::1]:3080')
+    // 空值：关闭直连，不是错误。
+    expect(normalizeAssetPublicBaseUrl('')).toBe('')
+    expect(normalizeAssetPublicBaseUrl('   ')).toBe('')
+    expect(normalizeAssetPublicBaseUrl(undefined)).toBe('')
+    // 非法：漏方括号的 IPv6、缺协议/主机、非 http(s)、查询、片段、凭据。
+    for (const bad of ['http://240e::1:3080', '240e::1', 'example.com', 'http://', 'ftp://example.com', 'http://example.com?x=1', 'http://example.com#top', 'http://user:pass@example.com', 'http://[240e::1']) {
+      expect(() => normalizeAssetPublicBaseUrl(bad), bad).toThrow(ASSET_PUBLIC_URL_INVALID)
+      expect(localAssetReachable(bad), bad).toBe(false)
+    }
+    expect(localAssetReachable('http://[240e::1]:3080')).toBe(true)
     expect(localAssetReachable('https://example.com')).toBe(true)
   })
 

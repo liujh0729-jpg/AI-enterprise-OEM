@@ -11,6 +11,8 @@
   "references": [
     { "path": "../../../vendor/cordis" },
     { "path": "../../core/tools" },
+    { "path": "../../core/scope" },
+    { "path": "../../core/agent" },
     { "path": "../../credentials/credentials" },
     { "path": "../../host/webserver" },
     { "path": "../../llm/llm" },
@@ -23,6 +25,10 @@
     { "path": "../../remote/webrtc" },
     { "path": "../../remote/protocol" },
     { "path": "../../remote/crypto" },
-    { "path": "../../host/awbotdsh-host-kit" }
+    { "path": "../../host/awbotdsh-host-kit" },
+    { "path": "../../jobs/jobs" },
+    { "path": "../../subagent/subagent" },
+    { "path": "../../workflow/workflow" },
+    { "path": "../../goal/goal" }
   ]
 }

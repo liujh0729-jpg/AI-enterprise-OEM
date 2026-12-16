@@ -428,6 +428,11 @@
     if (st.uploading) return
     pickFile(mediaAccept()).then(function (file) {
       if (!file) return null
+      if (unsupportedFile(file, 'video-or-image')) {
+        st.error = DP.t('node.seUnsupportedFile', { name: DP.fileNameOf(file.name) })
+        render()
+        return null
+      }
       st.uploading = 'source'
       st.error = ''
       st.note = ''
@@ -468,6 +473,24 @@
     if (!accept) return false
     if (accept === 'video-or-image') return material === 'video' || material === 'image'
     return accept === material
+  }
+
+  /** 文件是否不符合字段接受类型：只看 MIME 前缀与扩展名，不看本机路径。 */
+  function unsupportedFile(file, accept) {
+    if (!file) return false
+    var type = String(file.type || '')
+    var name = String(file.name || '')
+    var imageExt = /\.(png|jpe?g|webp|gif|bmp|avif)$/i
+    var videoExt = /\.(mp4|mov|webm|mkv|m4v)$/i
+    var audioExt = /\.(mp3|wav|m4a|aac|flac|ogg)$/i
+    if (accept === 'video-or-image') {
+      if (type) return type.indexOf('video/') !== 0 && type.indexOf('image/') !== 0
+      return !videoExt.test(name) && !imageExt.test(name)
+    }
+    if (accept === 'image') return type ? type.indexOf('image/') !== 0 : !imageExt.test(name)
+    if (accept === 'video') return type ? type.indexOf('video/') !== 0 : !videoExt.test(name)
+    if (accept === 'audio') return type ? type.indexOf('audio/') !== 0 : !audioExt.test(name)
+    return false
   }
 
   /** 主素材字段：第一个能接收当前素材类型的上传字段。 */
@@ -640,6 +663,13 @@
     var key = fieldKey(kind, field.key)
     pickFile(acceptOf(field.accept)).then(function (file) {
       if (!file) return null
+      // 只接受该字段声明的类型：不支持时内联报错，不发上传。
+      var wrong = unsupportedFile(file, field.accept)
+      if (wrong) {
+        st.error = DP.t('node.seUnsupportedFile', { name: DP.fileNameOf(file.name) })
+        render()
+        return null
+      }
       st.uploading = key
       st.error = ''
       render()
@@ -820,17 +850,19 @@
   function resultHtml(project) {
     var task = st.task
     if (!task) {
-      return '<div class="cv-hint is-sm">' + DP.esc(DP.t('node.seEmptyHint')) + '</div>'
+      return '<div class="cv-empty" data-se-empty>' +
+        '<div class="cv-hint is-sm">' + DP.esc(DP.t('node.seEmptyHint')) + '</div>' +
+        '<div class="actions"><button class="btn small" data-act="node:' + NODE + ':upload-source">' +
+        DP.esc(DP.t('node.seUploadSource')) + '</button></div></div>'
     }
     if (task.status === 'failed' || task.status === 'cancelled') {
       var failure = task.status === 'cancelled'
         ? DP.t('canvas.stateCancelled')
         : DP.runtimeText(task.error || DP.t('node.seTaskFailed'))
-      return '<div class="cv-preview is-text cv-hint-error" style="max-height:120px;overflow:auto">' +
-        '<div class="cv-pre">' + DP.esc(failure) + '</div></div>'
+      return DP.errorBlockHtml(failure, { title: DP.t('node.errorSummary'), requestId: task.requestId })
     }
     if (task.status !== 'done') {
-      return '<div class="cv-hint is-sm">' + DP.esc(DP.t('node.seRunningHint')) + '</div>'
+      return DP.stillRunningHtml({ cancelAct: 'node:' + NODE + ':cancel' })
     }
     var files = collectFiles(task.result, [], 0)
     if (!files.length) {
@@ -1074,6 +1106,7 @@
         'node.seCancel': '取消任务',
         'node.seReload': '刷新',
         'node.seTaskFailed': '任务失败',
+        'node.seUnsupportedFile': '不支持的文件类型：{name}',
         'node.seTaskMissing': '任务不存在，可能已被清理',
         'node.seProgress': '{done}/{total}',
         'node.seResult': '最近产物',
@@ -1132,6 +1165,7 @@
         'node.seCancel': 'Cancel',
         'node.seReload': 'Refresh',
         'node.seTaskFailed': 'Task failed',
+        'node.seUnsupportedFile': 'Unsupported file type: {name}',
         'node.seTaskMissing': 'Task not found; it may have been cleaned up',
         'node.seProgress': '{done}/{total}',
         'node.seResult': 'Latest output',

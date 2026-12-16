@@ -1629,7 +1629,7 @@ Minimum version required to store current data is: ` + bestVersion + `.
   var require_browser = __commonJS({
     "node_modules/qrcode/lib/browser.js"(exports) {
       init_page_globals();
-      var canPromise = require_can_promise(), QRCode3 = require_qrcode(), CanvasRenderer = require_canvas(), SvgRenderer = require_svg_tag();
+      var canPromise = require_can_promise(), QRCode4 = require_qrcode(), CanvasRenderer = require_canvas(), SvgRenderer = require_svg_tag();
       function renderCanvas(renderFunc, canvas, text, opts, cb) {
         let args = [].slice.call(arguments, 1), argsNum = args.length, isLastArgCb = typeof args[argsNum - 1] == "function";
         if (!isLastArgCb && !canPromise())
@@ -1643,7 +1643,7 @@ Minimum version required to store current data is: ` + bestVersion + `.
             throw new Error2("Too few arguments provided");
           return argsNum === 1 ? (text = canvas, canvas = opts = void 0) : argsNum === 2 && !canvas.getContext && (opts = text, text = canvas, canvas = void 0), new Promise(function(resolve, reject) {
             try {
-              let data = QRCode3.create(text, opts);
+              let data = QRCode4.create(text, opts);
               resolve(renderFunc(data, canvas, opts));
             } catch (e) {
               reject(e);
@@ -1651,13 +1651,13 @@ Minimum version required to store current data is: ` + bestVersion + `.
           });
         }
         try {
-          let data = QRCode3.create(text, opts);
+          let data = QRCode4.create(text, opts);
           cb(null, renderFunc(data, canvas, opts));
         } catch (e) {
           cb(e);
         }
       }
-      exports.create = QRCode3.create;
+      exports.create = QRCode4.create;
       exports.toCanvas = renderCanvas.bind(null, CanvasRenderer.render);
       exports.toDataURL = renderCanvas.bind(null, CanvasRenderer.renderToDataURL);
       exports.toString = renderCanvas.bind(null, function(data, _, opts) {
@@ -4007,9 +4007,10 @@ DSH Go \u626B\u7801\u6682\u4E0D\u652F\u6301\u591A\u53F0\u8BBE\u5907\u63A7\u5236\
 
   // packages/plugin/src/client/pairing.ts
   init_page_globals();
+  var import_qrcode = __toESM(require_browser(), 1);
   function createHostPairingPanel(React) {
     return function(props) {
-      let { t } = props, [view, setView] = React.useState(void 0), [now, setNow] = React.useState(Date.now()), [code, setCode] = React.useState(""), [busy, setBusy] = React.useState(!1), [locked, setLocked] = React.useState(!1), [error, setError] = React.useState(void 0), mounted = React.useRef(!1), flight = React.useRef(!1), epoch = React.useRef(0), hydratedServer = React.useRef(void 0), prevServerUrl = React.useRef(props.serverUrl), attempts = React.useRef(/* @__PURE__ */ new Set()), completed = React.useRef(void 0), completing = React.useRef(void 0), completion = React.useRef(props.onComplete);
+      let { t } = props, [view, setView] = React.useState(void 0), [image, setImage] = React.useState(void 0), [now, setNow] = React.useState(Date.now()), [code, setCode] = React.useState(""), [busy, setBusy] = React.useState(!1), [locked, setLocked] = React.useState(!1), [error, setError] = React.useState(void 0), mounted = React.useRef(!1), flight = React.useRef(!1), epoch = React.useRef(0), hydratedServer = React.useRef(void 0), prevServerUrl = React.useRef(props.serverUrl), attempts = React.useRef(/* @__PURE__ */ new Set()), completed = React.useRef(void 0), completing = React.useRef(void 0), completion = React.useRef(props.onComplete);
       completion.current = props.onComplete;
       let runComplete = async () => {
         let pending = completing.current ?? (async () => completion.current())();
@@ -4052,7 +4053,7 @@ DSH Go \u626B\u7801\u6682\u4E0D\u652F\u6301\u591A\u53F0\u8BBE\u5907\u63A7\u5236\
       }, [props.serverUrl, props.disabled]);
       let active = view !== void 0 && ["created", "claimed", "approved"].includes(view.state);
       React.useEffect(() => {
-        if (props.disabled || !props.serverUrl) return;
+        if (!active || props.disabled || !props.serverUrl) return;
         let cancelled = !1, timer, schedulePoll = () => {
           cancelled || !mounted.current || (timer = setTimeout(() => {
             poll();
@@ -4073,7 +4074,16 @@ DSH Go \u626B\u7801\u6682\u4E0D\u652F\u6301\u591A\u53F0\u8BBE\u5907\u63A7\u5236\
         return schedulePoll(), () => {
           cancelled = !0, timer !== void 0 && clearTimeout(timer);
         };
-      }, [active, props.serverUrl, props.disabled]);
+      }, [active, props.serverUrl, props.disabled]), React.useEffect(() => {
+        let current = !0;
+        return setImage(void 0), view?.qrPayload && import_qrcode.default.toDataURL(view.qrPayload, { width: 184, margin: 1, errorCorrectionLevel: "L" }).then((value) => {
+          current && setImage(value);
+        }).catch(() => {
+          current && setError(t("pairingError"));
+        }), () => {
+          current = !1;
+        };
+      }, [view?.qrPayload]);
       let run = async (action, retry2 = !1) => {
         if (flight.current) return;
         flight.current = !0;
@@ -4126,6 +4136,7 @@ DSH Go \u626B\u7801\u6682\u4E0D\u652F\u6301\u591A\u53F0\u8BBE\u5907\u63A7\u5236\
           active && view?.state !== "created" ? countdown : null
         ),
         props.disabled ? React.createElement("p", null, t("pairingSaveServer")) : null,
+        image === void 0 ? null : React.createElement("img", { src: image, width: 200, height: 200, alt: t("pairingQr"), className: "dshRemotePairingQr" }),
         view?.state !== "created" ? null : React.createElement(
           "div",
           { className: "dshRemotePairingQrActions" },
@@ -4175,14 +4186,19 @@ DSH Go \u626B\u7801\u6682\u4E0D\u652F\u6301\u591A\u53F0\u8BBE\u5907\u63A7\u5236\
             disabled: busy || props.disabled,
             onClick: () => void finish()
           }, t(busy ? "pairingBusy" : "pairingDone")) : null,
-          active && !retry ? React.createElement("button", { type: "button", className: "dshRemoteDiscard", disabled: busy || props.disabled, onClick: () => void run("cancel") }, t(busy ? "pairingBusy" : "pairingCancel")) : null
+          active || view?.state === "completed" ? null : React.createElement("button", {
+            type: "button",
+            className: "dshRemoteSave",
+            disabled: busy || props.disabled || !props.serverUrl,
+            onClick: () => void run(active ? "cancel" : "start")
+          }, t(busy ? "pairingBusy" : active ? "pairingCancel" : "pairingStart"))
         )
       );
     };
   }
 
   // packages/plugin/src/client/settings.ts
-  var import_qrcode = __toESM(require_browser(), 1);
+  var import_qrcode2 = __toESM(require_browser(), 1);
   var BUILTIN_ACP_LABELS = {
     codex: "CodeX",
     cursor: "Cursor",
@@ -4297,7 +4313,7 @@ DSH Go \u626B\u7801\u6682\u4E0D\u652F\u6301\u591A\u53F0\u8BBE\u5907\u63A7\u5236\
         let active = !0, run = ++qrFlowRun.current;
         return setQrBusy(!0), setQrFailed(!1), setError(void 0), setQrExpired(!1), props.control("client.account.qr.start", { provider: loginMethod.slice(6) }).then(async (session) => {
           if (!active || run !== qrFlowRun.current) return;
-          let image = await import_qrcode.default.toDataURL(session.scanUrl, {
+          let image = await import_qrcode2.default.toDataURL(session.scanUrl, {
             width: 184,
             margin: 1,
             errorCorrectionLevel: "L"
@@ -5656,7 +5672,7 @@ DSH Go \u626B\u7801\u6682\u4E0D\u652F\u6301\u591A\u53F0\u8BBE\u5907\u63A7\u5236\
   }
 
   // packages/plugin/src/client/workspaces.ts
-  var import_qrcode2 = __toESM(require_browser(), 1);
+  var import_qrcode3 = __toESM(require_browser(), 1);
 
   // packages/plugin/src/version-compare.ts
   init_page_globals();
@@ -5802,7 +5818,7 @@ DSH Go \u626B\u7801\u6682\u4E0D\u652F\u6301\u591A\u53F0\u8BBE\u5907\u63A7\u5236\
         let run = ++qrFlowRun.current;
         setBusy(!0), setError(void 0), setQrExpired(!1), setQrFailed(!1);
         try {
-          let session = await props.control("client.account.qr.start", { provider }), image = await import_qrcode2.default.toDataURL(session.scanUrl, {
+          let session = await props.control("client.account.qr.start", { provider }), image = await import_qrcode3.default.toDataURL(session.scanUrl, {
             width: 184,
             margin: 1,
             errorCorrectionLevel: "L"

@@ -9,6 +9,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { launchWebScaffold, watchConsole, type WebScaffold } from './scaffold.ts'
 import { ZH_BROWSER_LOCALE } from './support.ts'
 
+// 本机已集成的 Chromium 内核在仓库外；指定路径时复用它，不复制进源码仓库。
+const executablePath = process.env.DSH_PLAYWRIGHT_EXECUTABLE_PATH
+
 const DRAMA_TOOLS = [
   'drama_check', 'drama_projects', 'drama_ingest', 'drama_episodes', 'drama_script',
   'drama_media', 'drama_run', 'drama_models', 'drama_cancel',
@@ -46,7 +49,7 @@ describe('web e2e: AWBotDSH drama integration', () => {
         ],
       },
     })
-    browser = await chromium.launch()
+    browser = await chromium.launch(executablePath === undefined ? {} : { executablePath })
   }, 120_000)
 
   afterAll(async () => {
@@ -65,7 +68,7 @@ describe('web e2e: AWBotDSH drama integration', () => {
   it.each([
     { locale: 'zh', browserLocale: ZH_BROWSER_LOCALE, sidebar: '创作', settings: '设置', appSettings: '应用基础设置', title: '创作', panelTitle: '创作工作台', heading: '影视画布' },
     { locale: 'en', browserLocale: 'en-US', sidebar: 'Create', settings: 'Settings', appSettings: 'App basic settings', title: 'Create', panelTitle: 'Create workspace', heading: 'Canvas' },
-  ] as const)('renders the workspace and settings frame in $locale', async ({ locale, browserLocale, sidebar, settings, appSettings, title, panelTitle, heading }) => {
+  ] as const)('renders the workspace and settings frame in $locale', async ({ locale, browserLocale, sidebar, settings, appSettings, panelTitle, heading }) => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: browserLocale })
     await page.addInitScript(() => { localStorage.setItem('awbotdsh.welcome.seen.v1', '1') })
     const tripwire = watchConsole(page)
@@ -86,24 +89,24 @@ describe('web e2e: AWBotDSH drama integration', () => {
       await page.getByRole('menuitem', { name: settings, exact: true }).click()
       const dialog = page.getByRole('dialog', { name: settings, exact: true })
       await dialog.getByRole('button', { name: appSettings, exact: true }).click()
-      await dialog.getByRole('button', { name: title }).click()
+      await dialog.locator('[data-app-id="awbotdsh-media"]').click()
       const frame = page.frameLocator(`iframe[title="${locale === 'zh' ? '创作设置' : 'Create settings'}"]`)
       await frame.getByRole('heading', { name: locale === 'zh' ? '影视生产设置' : 'Film production settings', exact: true }).waitFor({ timeout: 30_000 })
-      // 模型分类设置：9 类 tab 全部在，且不预选默认（空目录时列表为空而不是空白页）。
+      // 模型分类设置：10 类 tab 全部在，且不预选默认（空目录时列表为空而不是空白页）。
       await frame.locator('.settings-nav button[data-section="models"]').click()
       await frame.locator('.model-tabs').waitFor()
       const modelTabs = frame.locator('.model-tabs button')
-      await expect.poll(() => modelTabs.count()).toBe(9)
+      await expect.poll(() => modelTabs.count()).toBe(10)
       expect((await modelTabs.allInnerTexts()).map(label => label.replace(' ✓', ''))).toEqual(
         locale === 'zh'
-          ? ['图片', '视频', '音频', '音乐', '文本', '视觉理解', '向量（Embedding）', '超清', '其它']
-          : ['Image', 'Video', 'Audio', 'Music', 'Text', 'Vision', 'Embedding', 'Super resolution', 'Other'],
+          ? ['图片', '视频', '音频', '音乐', '文本', '视觉理解', '分镜修复', '向量（Embedding）', '超清', '其它']
+          : ['Image', 'Video', 'Audio', 'Music', 'Text', 'Vision', 'Plan repair', 'Embedding', 'Super resolution', 'Other'],
       )
       await frame.locator('.model-list .hint, .model-list .empty, .model-list .model-row').first().waitFor()
       expect(await frame.locator('.model-tabs button.active').innerText()).toBe(locale === 'zh' ? '图片' : 'Image')
-      // 设置改成左目录 + 右内容后，资产（OSS）需要从目录切过去。
-      await frame.locator('.settings-nav button', { hasText: locale === 'zh' ? '资产（OSS）' : 'Assets (OSS)' }).click()
-      await frame.locator('#set-asset-channel').waitFor()
+      // 设置改成左目录 + 右内容后，数字资产需要从目录切过去；对象存储表单已从资产区移除。
+      await frame.locator('.settings-nav button', { hasText: locale === 'zh' ? '数字资产' : 'Digital assets' }).click()
+      await frame.locator('#set-asset-ipv6').waitFor()
       await expectFrameLocale(frame, locale)
       expect(tripwire.pageErrors).toEqual([])
     } finally {

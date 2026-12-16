@@ -15,7 +15,9 @@ import { MindMapService } from './mindmap/service.ts'
 import type { OfficeDocumentAdapter } from './office-adapter.ts'
 import { PptService } from './ppt-service.ts'
 import { PrototypeService } from './prototype/service.ts'
+import { PrototypeDesigner } from './prototype/designer.ts'
 import { WordService } from './word-service.ts'
+import { publishWordDoc, type BrowserPublishBridge, type WordPublishResponse } from './word-publish.ts'
 import { PlatformAccountError, refreshPlatformSession } from './platform-account.ts'
 import { readDeviceBinding } from '../shared/device-binding.ts'
 import { TENDER_FIELDS, TenderService, tenderRowData, type TenderWeb } from './tender-service.ts'
@@ -34,6 +36,8 @@ export interface DailyDeps {
   code?: { executor?: CodeExecutor; env?: CodeEnvProvider }
   /** 桌面端 Office 引擎；缺省时 Excel 只做模型内编辑与 xlsx 导出。 */
   office?: OfficeDocumentAdapter
+  /** 受管浏览器发布桥：Chrome 插件优先，CDP 兜底。 */
+  browser?: BrowserPublishBridge
 }
 
 export interface SaveRowsInput {
@@ -54,6 +58,7 @@ export class DailyService {
   readonly mindmap: MindMapService
   readonly flowchart: FlowchartService
   readonly prototype: PrototypeService
+  readonly prototypeDesigner: PrototypeDesigner
   readonly code: CodeService
   private readonly deps: DailyDeps
 
@@ -71,6 +76,7 @@ export class DailyService {
     this.mindmap = new MindMapService()
     this.flowchart = new FlowchartService()
     this.prototype = new PrototypeService()
+    this.prototypeDesigner = new PrototypeDesigner(deps.llm)
   }
 
   static async create(deps: DailyDeps): Promise<DailyService> {
@@ -89,6 +95,11 @@ export class DailyService {
 
   dispose(): void {
     this.code.dispose()
+  }
+
+  /** 多平台发送 Word 文档：Chrome 插件自动发布优先，失败或不可用时走 CDP 兜底。 */
+  sendWord(id: number, title: string, platforms: string[]): Promise<WordPublishResponse> {
+    return publishWordDoc(this.word.get(id), title, platforms, this.deps.browser)
   }
 
   /** 工作台总状态：账号、数据源、表格计数、标书项目数。 */

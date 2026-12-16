@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium, type Browser } from 'playwright'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { launchWebScaffold, type WebScaffold } from './scaffold.ts'
+import { openSidebarPanel } from './support.ts'
 
 const EXTENSIONS = [
   'ai-image', 'audio-studio', 'beat-context', 'image-edit', 'note', 'post-pack',
@@ -46,7 +47,7 @@ it('loads every manifest node and renders its body/config', async () => {
     await page.addInitScript(() => { localStorage.setItem('awbotdsh.welcome.seen.v1', '1') })
     await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
     await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
-    await page.getByRole('button', { name: '创作', exact: true }).click()
+    await openSidebarPanel(page, '创作')
     const frame = page.frameLocator('iframe[title="创作工作台"]')
     await frame.getByRole('heading', { name: '影视画布', exact: true }).waitFor({ timeout: 30_000 })
     await frame.locator('[data-act="open-canvas"]').click()

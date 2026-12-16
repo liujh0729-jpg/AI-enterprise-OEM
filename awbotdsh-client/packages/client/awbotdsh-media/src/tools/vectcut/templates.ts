@@ -15,6 +15,8 @@ export interface VectcutTemplate {
   readonly titleStyle: TemplateTitleStyle
   readonly structure: readonly string[]
   readonly tips: readonly string[]
+  /** 高质量示例分镜 JSON（可选）：只示范结构与粒度，拼进规划提示词。 */
+  readonly examplePlan?: string
   readonly placeholders: readonly string[]
   readonly exampleBrief: string
 }
@@ -38,6 +40,16 @@ export const VECTCUT_TEMPLATES: readonly VectcutTemplate[] = [
       '第 3 幕（约 20%）：行动号召，给一个具体下一步。',
     ],
     tips: ['每段 2-6 秒', '字幕每段不超过 16 字', '价格、优惠只写用户提供的事实'],
+    examplePlan: JSON.stringify({
+      title: '通勤浓缩咖啡三招',
+      segments: [
+        { narration: '早上只有五分钟？三招让你背着包也喝上现磨。', caption: '5 分钟喝上现磨', durationSec: 4, visualHint: '咖啡杯特写，手提出门', emphasis: [0, 6], transition: { type: 'dissolve', durationSec: 0.5 } },
+        { narration: '第一招，前一晚把豆磨好装进密封罐，早上直接倒。', caption: '豆子前晚磨好', durationSec: 6, visualHint: '磨豆与密封罐', emphasis: [3], keyframes: [{ atMs: 0, scale: 1 }, { atMs: 6000, scale: 1.15 }] },
+        { narration: '第二招，用预热杯，水温稳了风味才不苦。', caption: '杯子先预热', durationSec: 6, visualHint: '热水冲杯冒热气' },
+        { narration: '第三招，按压慢一点，十秒压到底，油脂更厚。', caption: '十秒慢慢压', durationSec: 6, visualHint: '压杆下压特写', transition: { type: 'fade', durationSec: 0.4 } },
+        { narration: '三招记住，明天早上就试；想学更多点个关注。', caption: '明天早上就试', durationSec: 4, visualHint: '成品咖啡与字幕条' },
+      ],
+    }),
     placeholders: ['主题', '目标人群', '核心卖点', '行动号召'],
     exampleBrief: '用 30 秒讲清这款保温杯的三大卖点：24 小时保温、单手开盖、不烫嘴。面向通勤上班族，最后引导点击下方链接。',
   },
@@ -60,6 +72,16 @@ export const VECTCUT_TEMPLATES: readonly VectcutTemplate[] = [
       '镜头 5（约 5 秒）：价格或权益 + 明确行动号召。',
     ],
     tips: ['一张图可重复使用，但每段文案必须不同', '不要虚构原价、库存和疗效', '字幕不超过 14 字'],
+    examplePlan: JSON.stringify({
+      title: '便携榨汁杯五镜',
+      segments: [
+        { narration: '出门也能喝鲜榨，这个杯子装得下你的早餐。', caption: '出门鲜榨一杯', durationSec: 3, visualHint: '商品主图居中' },
+        { narration: '六叶刀头，草莓整颗丢进去十秒就细。', caption: '六叶刀头十秒细', durationSec: 4, visualHint: '刀头细节特写' },
+        { narration: '办公室、健身房、露营地，拧紧盖子随手带走。', caption: '随手带走不洒', durationSec: 4, visualHint: '三种场景快切' },
+        { narration: '450 毫升刚好一杯，Type-C 充电，拆开就洗。', caption: '450ml 拆洗方便', durationSec: 6, visualHint: '容量与清洗字卡' },
+        { narration: '今天下单还有清洗刷，点下方链接带走。', caption: '下单送清洗刷', durationSec: 5, visualHint: '价格权益与 CTA' },
+      ],
+    }),
     placeholders: ['商品名', '卖点', '使用场景', '价格权益'],
     exampleBrief: '为一款便携榨汁杯做 25 秒带货视频：450ml、Type-C 充电、六叶刀头、可拆洗。卖点讲清便携和清洗，最后引导下单。',
   },
@@ -166,6 +188,17 @@ export const VECTCUT_TEMPLATES: readonly VectcutTemplate[] = [
       '镜头 6（约 3 秒）：留悬念，提示正片在合集或主页。',
     ],
     tips: ['台词短、情绪强，不写旁白解说', '不剧透结局，只给一个未解的钩子', '每镜都有信息增量，避免重复画面'],
+    examplePlan: JSON.stringify({
+      title: '她发现了那个电话',
+      segments: [
+        { narration: '晚饭桌上，他把辞职信压在碗底。', caption: '碗底的信', durationSec: 3, visualHint: '近景，手压信封' },
+        { narration: '她笑着说恭喜，眼睛却没离开他的手机。', caption: '笑着，却盯着手机', durationSec: 3, visualHint: '女主面部特写' },
+        { narration: '半夜，手机亮了：一个陌生号码，第三次来电。', caption: '第三次来电', durationSec: 3, visualHint: '手机屏幕亮起' },
+        { narration: '他躲进阳台，压低声音说“再给我一周”。', caption: '再给我一周', durationSec: 3, visualHint: '阳台背影，压低声音' },
+        { narration: '她翻开他的旧账本，最后一页写着她母亲的名字。', caption: '她母亲的名字', durationSec: 3, visualHint: '账本翻页特写' },
+        { narration: '他究竟瞒了她什么？正片在合集里。', caption: '正片在合集', durationSec: 3, visualHint: '定帧 + 悬念字幕' },
+      ],
+    }),
     placeholders: ['人物关系', '冲突点', '悬念'],
     exampleBrief: '为一部都市情感短剧做 20 秒预告：女主发现丈夫瞒着她辞职创业，冲突在晚饭桌上爆发，结尾停在丈夫接起一个陌生电话。',
   },
@@ -389,6 +422,7 @@ export function fromFeaturedTemplate(template: VectcutTemplate): AutomationTempl
     titleStyle: template.titleStyle,
     structure: template.structure,
     tips: template.tips,
+    ...(template.examplePlan === undefined ? {} : { examplePlan: template.examplePlan }),
   }
 }
 
@@ -466,4 +500,15 @@ export function templateGuidance(template: VectcutTemplate): string[] {
     '画面与字幕：',
     ...template.tips.map(line => `- ${line}`),
   ]
+}
+
+const FEATURED_IDS: ReadonlySet<string> = new Set(VECTCUT_TEMPLATES.map(template => template.id))
+
+/**
+ * 精选模板的案例短片相对路径（包内 assets/template-previews/<id>.mp4）。
+ * 只认精选模板 id；自建模板与未知 id 返回 null。
+ */
+export function featuredTemplatePreviewRelative(id: string): string | null {
+  const key = (id || '').trim()
+  return FEATURED_IDS.has(key) ? `assets/template-previews/${key}.mp4` : null
 }

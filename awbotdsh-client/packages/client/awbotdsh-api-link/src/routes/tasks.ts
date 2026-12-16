@@ -25,5 +25,11 @@ export function taskRoutes(deps: RouteDeps): RouteTable {
       deps.closeUserTask(strOf(body.id))
       return { closed: true }
     },
+    // 本地办结云端任务：回写平台状态后再更新本地镜像。
+    'tasks/settle': ({ body }) => {
+      const status = strOf(body.status) === 'failed' ? 'failed' : 'done'
+      deps.settleUserTask(strOf(body.id), status, strOf(body.text))
+      return { settled: true, status }
+    },
   }
 }

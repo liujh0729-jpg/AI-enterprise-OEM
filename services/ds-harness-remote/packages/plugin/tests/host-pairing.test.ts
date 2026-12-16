@@ -138,7 +138,8 @@ it('persists Host-only policy and authorization metadata through refresh and leg
     await restored.loadStoredPolicy();
     expect(restored.pairingHostOnly()).toBe(true);
     await assertOwnedRemoteStorage(f.directory);
-    await expect(restored.adoptPairing({ ...f.credentials, account: 'other' })).rejects.toMatchObject({ code: 'PAIRING_ACCOUNT_CONFLICT' });
+    await restored.adoptPairing({ ...f.credentials, account: 'other' });
+    expect(await store.load(api.baseUrl, f.identity.deviceId)).toMatchObject({ account: 'other' });
     await restored.clearAuthorization();
     await restored.loadStoredPolicy();
     expect(restored.pairingHostOnly()).toBe(true);

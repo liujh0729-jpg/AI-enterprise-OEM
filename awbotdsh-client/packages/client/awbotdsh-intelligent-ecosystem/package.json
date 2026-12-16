@@ -28,6 +28,7 @@
     "permissions": "在 $DSH_HOME/awbotdsh-ecosystem 保存本地分析数据、报告与共享队列（首次启动会把旧的 $DSH_HOME/awbotdsh-intelligent-work 与 $DSH_HOME/awbotdsh-insight 数据合并进来，不覆盖已有文件）；通过宿主已配置的网页搜索/抓取与文本模型处理公开页面；可选经接口能力插件按次计费调用小红书/抖音/微信公众号媒体接口；加入共享大数据网络后从官方 Origin 与成员节点下载/做种分片（可退出）；需要新鲜度时经官方通道调用平台营销数据接口；电商情报只基于本机采集与共享层同步的数据，不访问第三方数据站；知识库读写用户配置的本地知识目录，索引与导入缓存写在其中的 .awbotdsh-kb 子目录，按用户操作读取选定会话并调用宿主已配置模型整理知识与图谱，按用户点击打开本机知识目录；知识中心按用户点击连接平台账号、同步平台与内部共享知识库、从成员节点下载行业知识包；成员令牌、peer_key、配对密钥、平台账号与 AIPDD API Key 只存宿主凭据服务，不保存任何密钥明文到状态库。",
     "client": {
       "inject": [
+        "@aipdd/dsh-awbotdsh-api-link",
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-layout",
         "@deepseek-ai/dsh-client-ui-renderer",
@@ -66,6 +67,7 @@
     "@deepseek-ai/dsh-tools": "workspace:*"
   },
   "devDependencies": {
+    "@aipdd/dsh-awbotdsh-api-link": "workspace:~",
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-agent-default-model": "workspace:*",
     "@deepseek-ai/dsh-client-locale": "workspace:*",

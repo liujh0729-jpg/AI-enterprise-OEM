@@ -1,11 +1,12 @@
 /**
- * 「结果库」节点——按槽位汇总项目产物（Artifact/Group），素材只做上传入口。
+ * 「结果库」节点——按 Group 主选 Artifact 汇总项目产物，素材只做上传入口。
  *
- * 读接口：`GET /api/drama/project?id=`（项目、集数、分镜统计）与
- * `GET /api/drama/assets?id=` 中的 `artifacts` 分组（ArtifactStore/ArtifactGroup：
- * 槽位、主选、版本、像素/时长、项目相对路径与 URL）。用户素材（上传件/参考图）
- * 不进产物列表，只在概要里计数，并从素材库（资产库）上传与管理。
- * 旧项目没有产物分组时回退 `media`（Beat/角色/场景路径镜像），并标明「只读兼容」。
+ * 主来源：规范前缀 `GET /api/creation/v1/projects/{id}/artifacts`（ArtifactStore/ArtifactGroup：
+ * 分组、主选、版本、像素/时长、项目相对路径与同源 URL）。游标分页，`nextCursor` 非空时显示
+ * 「加载更多」。项目摘要仍读 `GET /api/drama/project?id=`。
+ * 兼容回退：v1 未就绪（404/405）或没有任何产物时，退回旧 `GET /api/drama/assets?id=` 的
+ * `artifacts` / `media` 分组，并在状态行明确标注来源，旧行只读。
+ * 用户素材（上传件/参考图）不进产物列表，只在兼容模式的概要里计数。
  * 写操作只有外链、同步两个已有接口；预览走 `/drama-media/<projectId>/<relative>`。
  * 节点由 `nodes-index` 按服务端清单加载，缺少注册框架时安全退出。
  */
@@ -25,6 +26,8 @@
   var VIDEO_EXT = ['mp4', 'mov', 'webm', 'mkv', 'm4v']
   var AUDIO_EXT = ['mp3', 'wav', 'm4a', 'aac', 'flac', 'ogg']
   var IMAGE_EXT = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif']
+  /** 一页的条数；服务端上限内，超出由服务端截断。 */
+  var PAGE_LIMIT = 60
 
   function nodeState() {
     var state = DP.state || (DP.state = {})
@@ -34,12 +37,16 @@
         loadedFor: '',
         loading: false,
         pending: null,
-        error: '',
+        error: null,
         detail: null,
-        assets: null,
+        artifacts: null,
+        legacy: null,
+        source: '',
         selected: '',
         linking: '',
-        syncing: false
+        syncing: false,
+        filter: '',
+        loadingMore: false
       }
     }
     return current
@@ -75,13 +82,20 @@
     return (DP.state.detail && DP.state.detail.detail) || null
   }
 
-  /** 接口失败时区分「接口未就绪」与后端真实原因，404/405 不抛 JS 异常。 */
-  function apiErrorText(error, interfacePath) {
+  /**
+   * 失败文案：先按契约错误码给可操作提示，再退回服务端消息并脱敏。
+   * 兼容旧接口的纯文案错误（没有 status/code）。
+   */
+  function apiErrorText(error) {
+    var status = Number(error && error.status ? error.status : error && error.status === 0 ? 0 : NaN)
+    var code = String((error && error.code) || '')
+    if (code === 'NOT_FOUND' || status === 404) return DP.t('node.results.errorNotFound')
+    if (code === 'FORBIDDEN' || status === 403) return DP.t('node.results.errorForbidden')
+    if (code === 'INVALID_REQUEST' || code === 'INVALID_ID' || status === 400) return DP.t('node.results.errorInvalid')
+    if (code === 'CONFLICT' || status === 409) return DP.t('node.results.errorConflict')
     var text = String(error && error.message ? error.message : error || '')
-    if (/HTTP 40[45]|not implemented|not found/i.test(text)) {
-      return DP.t('node.results.endpointMissing', { path: interfacePath || '/assets' })
-    }
-    return DP.runtimeText(text)
+    var retryable = error && error.retryable === true
+    return DP.runtimeText(text) + (retryable ? ' ' + DP.t('node.results.errorRetryable') : '')
   }
 
   /** 当前模式的筛选项：产物模式按槽位，兼容模式按旧 media 类型。 */
@@ -95,8 +109,127 @@
     return filterKeys(compat).indexOf(stored) >= 0 ? stored : 'all'
   }
 
-  /** 产物行：只来自 `artifacts`（槽位分组 + 未分组），素材永不混入。 */
-  function artifactRows(assets) {
+  /* ── v1 产物视图 ─────────────────────────────────────── */
+
+  /** 产物行标题用的文件名；只取项目相对路径的最后一段。 */
+  function nameOf(relative, fallback) {
+    var name = String(relative || '').split('/').pop()
+    return name || fallback || ''
+  }
+
+  /**
+   * 来源摘要：优先 `provenance` 对象，其次行上的扁平字段。
+   * 只读字符串，DTO 缺字段时返回空对象，不伪造来源。
+   */
+  function provenanceOf(row) {
+    var source = row && row.provenance && typeof row.provenance === 'object' ? row.provenance : {}
+    var pick = function (key) {
+      var value = source[key] !== undefined ? source[key] : (row ? row[key] : undefined)
+      return typeof value === 'string' && value ? value : ''
+    }
+    return { channel: pick('channel'), model: pick('model'), provider: pick('provider') }
+  }
+
+  /** 一页里的全部产物行：优先分页的 `items`，旧服务端没有时用槽位索引拼。 */
+  function allArtifactsOf(page) {
+    var rows = Array.isArray(page.items) && page.items.length ? page.items : []
+    if (rows.length) return rows
+    var bySlot = page.bySlot || {}
+    Object.keys(bySlot).forEach(function (slot) {
+      ;(bySlot[slot] || []).forEach(function (row) { rows.push(row) })
+    })
+    ;(page.ungrouped || []).forEach(function (row) { rows.push(row) })
+    return rows
+  }
+
+  /** 一个产物是否属于某个分组（行上的 groupId 或组成员列表）。 */
+  function groupOfArtifact(groups, row) {
+    if (row.groupId) {
+      for (var i = 0; i < groups.length; i += 1) if (groups[i].groupId === row.groupId) return groups[i]
+    }
+    for (var j = 0; j < groups.length; j += 1) {
+      if ((groups[j].artifactIds || []).indexOf(row.artifactId) >= 0) return groups[j]
+    }
+    return null
+  }
+
+  /** 组内主选：`primaryArtifactId` → 行上的 `primary` → 组内首个成员。 */
+  function isGroupPrimary(group, row) {
+    if (group.primaryArtifactId) return group.primaryArtifactId === row.artifactId
+    if (row.primary === true) return true
+    return (group.artifactIds || [])[0] === row.artifactId
+  }
+
+  /**
+   * 产物行：每个 Group 只留主选 Artifact（其余版本计入版本数），未进组的逐个列出。
+   * 缩略图、类型与名称都来自 Artifact 自身。
+   */
+  function artifactPageRows(page) {
+    var groups = Array.isArray(page.groups) ? page.groups : []
+    var rows = []
+    allArtifactsOf(page).forEach(function (row) {
+      if (!row || typeof row.relative !== 'string' || !row.relative) return
+      var group = groupOfArtifact(groups, row)
+      if (group && !isGroupPrimary(group, row)) return
+      var kind = group && group.slot ? group.slot : (row.slot || (group ? '' : 'ungrouped')) || 'ungrouped'
+      rows.push({
+        key: 'artifact|' + row.artifactId,
+        kind: kind,
+        artifactId: row.artifactId,
+        groupId: group ? group.groupId : '',
+        primary: group ? isGroupPrimary(group, row) : false,
+        version: Math.max(1, Number(row.version) || 1),
+        versions: group ? (group.artifactIds || []).length : 0,
+        width: Number(row.width) || 0,
+        height: Number(row.height) || 0,
+        durationMs: Number(row.durationMs) || 0,
+        mime: typeof row.mime === 'string' ? row.mime : '',
+        createdAt: typeof row.createdAt === 'string' ? row.createdAt : '',
+        relative: row.relative,
+        url: typeof row.url === 'string' ? row.url : '',
+        // 来源：产物行的 provenance 摘要（渠道/模型/provider），只保留字符串字段。
+        provenance: provenanceOf(row),
+        name: nameOf(row.relative, row.artifactId)
+      })
+    })
+    rows.sort(function (left, right) { return String(right.createdAt).localeCompare(String(left.createdAt)) })
+    return rows
+  }
+
+  /** 合并分页：分组按 id、槽位与未分组按 artifactId 去重，游标取最新一页。 */
+  function mergePage(previous, next) {
+    if (!previous) return next
+    var groups = (previous.groups || []).slice()
+    ;(next.groups || []).forEach(function (group) {
+      if (!groups.some(function (row) { return row.groupId === group.groupId })) groups.push(group)
+    })
+    var seen = {}
+    var items = []
+    ;(previous.items || []).concat(next.items || []).forEach(function (row) {
+      if (!row || seen[row.artifactId]) return
+      seen[row.artifactId] = true
+      items.push(row)
+    })
+    var bySlot = {}
+    Object.keys(previous.bySlot || {}).concat(Object.keys(next.bySlot || {})).forEach(function (slot) {
+      if (bySlot[slot]) return
+      bySlot[slot] = ((previous.bySlot && previous.bySlot[slot]) || []).concat((next.bySlot && next.bySlot[slot]) || [])
+    })
+    return {
+      projectId: next.projectId || previous.projectId,
+      groups: groups,
+      bySlot: bySlot,
+      ungrouped: (previous.ungrouped || []).concat(next.ungrouped || []),
+      bindings: next.bindings || previous.bindings || [],
+      items: items,
+      nextCursor: next.nextCursor === undefined ? null : next.nextCursor
+    }
+  }
+
+  /* ── 旧接口兼容 ─────────────────────────────────────── */
+
+  /** 旧 `artifacts` 分组：槽位分组 + 未分组，素材永不混入。 */
+  function legacyArtifactRows(assets) {
     var view = assets && assets.artifacts
     if (!view || typeof view !== 'object') return []
     var groups = {}
@@ -122,7 +255,9 @@
         mime: typeof row.mime === 'string' ? row.mime : '',
         createdAt: typeof row.createdAt === 'string' ? row.createdAt : '',
         relative: row.relative,
-        url: typeof row.url === 'string' ? row.url : ''
+        url: typeof row.url === 'string' ? row.url : '',
+        provenance: provenanceOf(row),
+        name: nameOf(row.relative, row.artifactId || row.relative)
       })
     }
     SLOTS.forEach(function (slot) {
@@ -135,7 +270,7 @@
   }
 
   /** 旧 media 分组：只读兼容行，来自 Beat 与人物/场景卡上的路径镜像。 */
-  function legacyRows(assets, detail) {
+  function legacyMediaRows(assets, detail) {
     var media = (assets && assets.media) || {}
     var rows = []
     function push(kind, row) {
@@ -171,14 +306,18 @@
   }
 
   /**
-   * 读取行：优先产物分组；没有任何产物时才回退旧 media，并标记只读兼容。
-   * @returns {{rows: object[], compat: boolean}}
+   * 读取行：优先 v1 产物分组；没有产物时回退旧接口，并标记只读兼容。
+   * @returns {{rows: object[], compat: boolean, source: string}}
    */
-  function rowsOf(assets, detail) {
-    var rows = artifactRows(assets)
-    if (rows.length > 0) return { rows: rows, compat: false }
-    var legacy = legacyRows(assets, detail)
-    return { rows: legacy, compat: legacy.length > 0 }
+  function rowsOf(state) {
+    var v1 = state.artifacts ? artifactPageRows(state.artifacts) : []
+    if (v1.length > 0) return { rows: v1, compat: false, source: 'v1' }
+    if (state.legacy) {
+      var legacy = legacyArtifactRows(state.legacy)
+      if (legacy.length === 0) legacy = legacyMediaRows(state.legacy, state.detail)
+      return { rows: legacy, compat: legacy.length > 0, source: 'legacy' }
+    }
+    return { rows: [], compat: false, source: state.artifacts ? 'v1' : '' }
   }
 
   /** 产物行标题：`v{version}`；旧行保留集数 / Beat / 名称。 */
@@ -188,13 +327,39 @@
     if (row.kind === 'enhanced') return DP.t('node.results.rowEnhanced', { episode: row.episode })
     if (row.episode && row.beat) return DP.t('node.results.rowBeat', { episode: row.episode, beat: row.beat })
     if (row.name) return row.name
-    return row.relative.split('/').pop() || row.relative
+    return nameOf(row.relative, row.relative)
   }
 
   function durationText(ms) {
     var seconds = ms / 1000
     var text = seconds >= 10 ? String(Math.round(seconds)) : seconds.toFixed(1).replace(/\.0$/, '')
     return DP.t('node.results.metaDuration', { seconds: text })
+  }
+
+  /** 主选产物的完整信息行：版本、类型、像素×画幅、时长。 */
+  function selectedMetaText(row) {
+    var parts = [DP.t('node.results.metaVersion', { version: row.version })]
+    var typeKey = 'node.results.type.' + row.kind
+    var typeText = DP.t(typeKey)
+    if (typeText !== typeKey) parts.push(typeText)
+    var pixels = DP.pixelText ? DP.pixelText(row.width, row.height) : ''
+    if (pixels) parts.push(pixels)
+    var aspect = DP.aspectOf ? DP.aspectOf(row.width, row.height) : ''
+    if (aspect) parts.push(aspect)
+    var duration = DP.durationText ? DP.durationText(row.durationMs) : ''
+    if (duration) parts.push(duration)
+    return parts.join(' · ')
+  }
+
+  /** 来源行：渠道 / 模型 / provider，只有真实字段才拼接。 */
+  function sourceText(row) {
+    var source = row && row.provenance ? row.provenance : {}
+    var parts = []
+    if (source.channel) parts.push(source.channel)
+    if (source.model) parts.push(source.model)
+    if (source.provider && source.provider !== source.channel) parts.push(source.provider)
+    if (!parts.length) return ''
+    return DP.t('node.results.selectedSource', { source: parts.join(' / ') })
   }
 
   /** 产物元信息：版本数、像素、时长；未分组产物显式标注。 */
@@ -219,8 +384,10 @@
     return 'file'
   }
 
+  /* ── 读取 ─────────────────────────────────────────────── */
+
   /**
-   * 两路读取：项目读模型给集数/分镜/成片统计，assets 给分类媒体行。
+   * 两路读取：项目读模型给集数/分镜/成片统计，v1 给产物分组。
    * 先占位 loadedFor，失败后不自动重试（避免渲染 ↔ 请求死循环），由「重试」显式恢复；
    * 在途时换项目用 token 判定，旧响应直接丢弃。
    */
@@ -228,38 +395,90 @@
     var state = nodeState()
     if (!projectId) return Promise.resolve()
     if (state.loading && state.pending && state.loadedFor === projectId) return state.pending
-    if (!force && state.loadedFor === projectId && state.assets) return Promise.resolve()
+    if (!force && state.loadedFor === projectId && (state.artifacts || state.legacy)) return Promise.resolve()
     var token = (state.token || 0) + 1
     state.token = token
     state.loading = true
-    state.error = ''
+    state.error = null
     if (state.loadedFor !== projectId) {
       state.detail = null
-      state.assets = null
+      state.artifacts = null
+      state.legacy = null
+      state.source = ''
       state.selected = ''
+      state.filter = ''
     }
     state.loadedFor = projectId
-    var pending = Promise.all([
-      DP.api('/project?id=' + encodeURIComponent(projectId)),
-      DP.api('/assets?id=' + encodeURIComponent(projectId))
-    ]).then(function (rows) {
-      if (state.token !== token) return
-      var project = rows[0]
-      state.detail = project && project.detail ? project.detail : null
-      state.assets = rows[1] && typeof rows[1] === 'object' ? rows[1] : null
-    }).catch(function (error) {
-      if (state.token !== token) return
-      state.detail = null
-      state.assets = null
-      state.error = error && error.message ? error.message : String(error)
-    }).then(function () {
-      if (state.token !== token) return
-      state.loading = false
-      state.pending = null
-      render()
-    })
+    var projectRequest = DP.api('/project?id=' + encodeURIComponent(projectId))
+    var artifactsRequest = DP.creationApi(DP.artifactsPath(projectId), 'limit=' + PAGE_LIMIT)
+    var pending = Promise.all([projectRequest.catch(function () { return null }), artifactsRequest])
+      .then(function (rows) {
+        if (state.token !== token) return null
+        var project = rows[0]
+        state.detail = project && project.detail ? project.detail : null
+        state.artifacts = rows[1] && typeof rows[1] === 'object' ? rows[1] : null
+        state.source = 'v1'
+        // 没有任何产物时回退旧接口（旧项目只有路径镜像），来源在 UI 标明。
+        if (artifactPageRows(state.artifacts).length === 0) return loadLegacy(projectId, token)
+        return null
+      })
+      .catch(function (error) {
+        if (state.token !== token) return null
+        // 接口未就绪（404/405）同样走兼容回退；其它错误如实展示。
+        if (Number(error && error.status) === 404 || Number(error && error.status) === 405) {
+          return loadLegacy(projectId, token)
+        }
+        state.artifacts = null
+        state.legacy = null
+        state.source = ''
+        state.error = error
+      })
+      .then(function () {
+        if (state.token !== token) return
+        state.loading = false
+        state.pending = null
+        render()
+      })
     state.pending = pending
     return pending
+  }
+
+  /** 兼容回退：旧 `/assets` 接口只读；失败时保留 v1 的错误（若有）。 */
+  function loadLegacy(projectId, token) {
+    var state = nodeState()
+    return DP.api('/assets?id=' + encodeURIComponent(projectId)).then(function (data) {
+      if (state.token !== token) return
+      state.legacy = data && typeof data === 'object' ? data : null
+      state.source = 'legacy'
+    }).catch(function () {
+      if (state.token !== token) return
+      state.legacy = null
+    })
+  }
+
+  /** 下一页：只在 v1 来源且 `nextCursor` 非空时可用，结果按 artifactId 合并。 */
+  function loadMore() {
+    var state = nodeState()
+    var projectId = state.loadedFor
+    var cursor = state.artifacts && state.artifacts.nextCursor
+    if (!projectId || !cursor || state.loadingMore || state.source !== 'v1') return Promise.resolve()
+    var token = state.token
+    state.loadingMore = true
+    render()
+    return DP.creationApi(DP.artifactsPath(projectId), 'limit=' + PAGE_LIMIT + '&cursor=' + encodeURIComponent(cursor))
+      .then(function (page) {
+        if (state.token !== token) return
+        state.artifacts = mergePage(state.artifacts, page && typeof page === 'object' ? page : {})
+      })
+      .catch(function (error) {
+        if (state.token !== token) return
+        state.error = error
+      })
+      .then(function () {
+        if (state.token !== token) return
+        state.loadingMore = false
+        render()
+      })
   }
 
   function chip(tone, text) {
@@ -281,10 +500,17 @@
     })
   }
 
+  /** 来源行：v1 产物接口或旧接口兼容，二者必须一眼可分；旧接口没有行时不标兼容。 */
+  function sourceChip(state, compat) {
+    if (compat) return chip('blocked', DP.t('node.results.compatChip'))
+    if (state.source === 'v1') return chip('', DP.t('node.results.sourceV1'))
+    return ''
+  }
+
   function statusOf(state, rows, compat) {
     if (state.loading) return chip('running', DP.t('node.results.loading'))
     if (state.error) return chip('failed', DP.t('node.results.failed'))
-    if (!state.assets) return chip('', DP.t('node.results.idle'))
+    if (!state.artifacts && !state.legacy) return chip('', DP.t('node.results.idle'))
     if (compat) return chip('blocked', DP.t('node.results.compatChip'))
     if (rows.length === 0) return chip('blocked', DP.t('node.results.emptyState'))
     return chip('ready', DP.t('node.results.ready', { count: rows.length }))
@@ -304,13 +530,21 @@
     return DP.t('node.results.assetsHint', { count: uploads + references, uploads: uploads, references: references })
   }
 
+  /** 产物概要：分组数与产物数；兼容模式改用素材计数。 */
+  function librarySummary(state, compat, rows) {
+    if (compat) return assetsSummary(state.legacy)
+    var groups = state.artifacts && Array.isArray(state.artifacts.groups) ? state.artifacts.groups.length : 0
+    return DP.t('node.results.groupCount', { groups: groups, artifacts: rows.length })
+  }
+
   function hintOf(state, rows, visible, compat) {
     if (state.loading) return { text: DP.t('node.results.loadingHint'), error: false }
     if (state.error) return { text: DP.t('node.results.loadFailed', { error: apiErrorText(state.error) }), error: true }
-    if (!state.assets) return { text: DP.t('node.results.idleHint'), error: false }
+    if (!state.artifacts && !state.legacy) return { text: DP.t('node.results.idleHint'), error: false }
     if (compat) return { text: DP.t('node.results.compatHint'), error: false }
     if (rows.length === 0) return { text: DP.t('node.results.emptyHint'), error: false }
     if (visible.length === 0) return { text: DP.t('node.results.filterEmpty'), error: true }
+    if (state.artifacts && state.artifacts.nextCursor) return { text: DP.t('node.results.moreHint'), error: false }
     return { text: DP.t('node.results.nextHint'), error: false }
   }
 
@@ -319,15 +553,25 @@
       DP.esc(kind) + '">' + DP.esc(DP.t(labelKey)) + ' · ' + DP.esc(count) + '</button>'
   }
 
-  function rowHtml(row, selected, compat) {
+  /** 行内缩略图：只有图片产物直接显示；其它类型由类型标签表达。 */
+  function thumbHtml(project, row) {
+    var tag = mediaTag(row)
+    if (tag !== 'image') return ''
+    var url = row.url || DP.mediaUrl(project.id, row.relative)
+    if (!url) return ''
+    return '<img src="' + DP.esc(url) + '" alt="" class="cv-thumb is-row-thumb" loading="lazy" />'
+  }
+
+  function rowHtml(project, row, selected, compat) {
     var active = selected ? ' style="border-color:rgba(103,232,249,.45);background:rgba(103,232,249,.1)"' : ''
     var label = DP.t('node.results.type.' + row.kind)
     var tone = !compat && row.primary ? ' cv-state-ready' : ''
     var chipText = !compat && row.primary ? label + ' · ' + DP.t('node.results.primary') : label
-    var middle = compat ? rowLabel(row) : rowLabel(row) + ' · ' + metaOf(row)
+    var middle = compat ? rowLabel(row) + ' · ' + row.name : rowLabel(row) + ' · ' + metaOf(row)
     return '<button class="btn small cv-result-row"' + active +
       ' data-act="node:' + NODE + ':pick" data-key="' + DP.esc(row.key) + '"' +
       ' title="' + DP.esc(row.relative) + '">' +
+      thumbHtml(project, row) +
       '<span class="cv-state' + tone + '">' + DP.esc(chipText) + '</span>' +
       '<span class="cv-grow cv-truncate is-sm">' +
       DP.esc(middle) + '</span>' +
@@ -354,6 +598,44 @@
     return '<div class="cv-hint is-block">' + DP.esc(DP.t('node.results.previewUnsupported')) + '</div>'
   }
 
+  /** 分页控件：v1 有下一页时可用，加载中禁用。 */
+  function moreButton(state) {
+    if (state.source !== 'v1' || !state.artifacts || !state.artifacts.nextCursor) return ''
+    return '<button class="btn small" data-act="node:' + NODE + ':more"' + (state.loadingMore ? ' disabled' : '') + '>' +
+      DP.esc(DP.t(state.loadingMore ? 'node.results.loadingMore' : 'node.results.more')) + '</button>'
+  }
+
+  /**
+   * 状态块：加载中 / 空 / 错误都给出可操作按钮。
+   * 错误时显示可复制的错误三段（摘要、详情、requestId）。
+   * @returns HTML 字符串；正常有产物时为空串。
+   */
+  function stateBlockHtml(state, rows) {
+    if (state.loading) {
+      return '<div class="cv-state-block" data-results-loading>' +
+        '<span class="cv-spinner" aria-hidden="true"></span>' +
+        '<span class="cv-grow">' + DP.esc(DP.t('node.results.loadingHint')) + '</span>' +
+        '<button class="btn small" data-act="node:' + NODE + ':refresh" disabled>' + DP.esc(DP.t('node.results.loading')) + '</button>' +
+        '</div>'
+    }
+    if (state.error) {
+      return DP.errorBlockHtml(state.error, { title: DP.t('node.results.failed') }) +
+        '<div class="actions">' +
+        '<button class="btn small primary" data-act="node:' + NODE + ':refresh">' + DP.esc(DP.t('node.results.retry')) + '</button>' +
+        '<button class="btn small" data-act="node:' + NODE + ':settings">' + DP.esc(DP.t('node.results.openSettings')) + '</button>' +
+        '</div>'
+    }
+    if ((state.artifacts || state.legacy) && rows.length === 0) {
+      return '<div class="cv-state-block" data-results-empty>' +
+        '<span class="cv-grow">' + DP.esc(DP.t('node.results.emptyHint')) + '</span>' +
+        '<button class="btn small" data-act="node:' + NODE + ':refresh">' + DP.esc(DP.t('node.results.refresh')) + '</button>' +
+        '<button class="btn small" data-act="node:' + NODE + ':library">' + DP.esc(DP.t('node.results.library')) + '</button>' +
+        '<button class="btn small" data-act="node:' + NODE + ':settings">' + DP.esc(DP.t('node.results.openSettings')) + '</button>' +
+        '</div>'
+    }
+    return ''
+  }
+
   function body(project) {
     if (!project || !project.id) {
       return chip('blocked', DP.t('node.results.needProject')) +
@@ -361,7 +643,7 @@
     }
     var state = nodeState()
     if (state.loadedFor !== project.id) load(project.id, false)
-    var view = rowsOf(state.assets, state.detail)
+    var view = rowsOf(state)
     var rows = view.rows
     var compat = view.compat
     var filter = filterOf(state, compat)
@@ -382,13 +664,19 @@
       }).join('')
     var listHtml = visible.length === 0
       ? '<div class="cv-hint">' + DP.esc(hint.text) + '</div>'
-      : visible.map(function (row) { return rowHtml(row, row.key === state.selected, compat) }).join('')
+      : visible.map(function (row) { return rowHtml(project, row, row.key === state.selected, compat) }).join('')
     var preview = selected
       ? previewHtml(project, selected)
       : '<div class="cv-hint is-block">' + DP.esc(DP.t('node.results.previewEmpty')) + '</div>'
     var selectedPath = selected ? (selected.url || DP.mediaUrl(project.id, selected.relative)) : ''
+    // 主选产物信息：版本、类型、像素、画幅、时长与来源（缺项逐项跳过）。
+    var selectedMeta = selected ? selectedMetaText(selected) : ''
+    var selectedSource = selected ? sourceText(selected) : ''
     var selectedHint = selected
-      ? '<div class="cv-hint" title="' + DP.esc(selected.relative) + '">' +
+      ? (selectedMeta ? '<div class="cv-hint" data-artifact-meta>' + DP.esc(selectedMeta) + '</div>' : '') +
+        (selectedSource ? '<div class="cv-hint" data-artifact-source title="' + DP.esc(selectedSource) + '">' +
+          DP.esc(selectedSource) + '</div>' : '') +
+        '<div class="cv-hint" title="' + DP.esc(selected.relative) + '">' +
         DP.esc(DP.t('node.results.selectedPath', { path: selected.relative })) + '</div>' +
         (selectedPath ? '<div class="cv-hint" title="' + DP.esc(selectedPath) + '">' +
           DP.esc(DP.t('node.results.selectedUrl', { url: selectedPath })) + '</div>' : '')
@@ -398,17 +686,20 @@
     var linkDisabled = !selected || compat ? ' disabled' : ''
     return '<div class="cv-row is-wrap">' +
       statusOf(state, rows, compat) +
+      sourceChip(state, compat) +
       '<span class="cv-hint cv-grow" title="' + DP.esc(summaryText(state.detail, rows)) + '">' +
       DP.esc(summaryText(state.detail, rows)) + '</span></div>' +
       '<div class="actions">' + filters + '</div>' +
       '<div class="actions">' +
       '<button class="btn small" data-act="node:' + NODE + ':refresh"' + (state.loading ? ' disabled' : '') + '>' +
       DP.esc(DP.t(state.error ? 'node.results.retry' : 'node.results.refresh')) + '</button>' +
+      moreButton(state) +
       '<button class="btn small" data-act="node:' + NODE + ':library">' + DP.esc(DP.t('node.results.library')) + '</button>' +
       '<button class="btn small" data-act="node:' + NODE + ':sync"' + (state.syncing ? ' disabled' : '') + '>' +
       DP.esc(DP.t(state.syncing ? 'node.results.syncing' : 'node.results.sync')) + '</button></div>' +
-      '<div class="cv-hint" title="' + DP.esc(assetsSummary(state.assets)) + '">' +
-      DP.esc(assetsSummary(state.assets)) + '</div>' +
+      '<div class="cv-hint" title="' + DP.esc(librarySummary(state, compat, rows)) + '">' +
+      DP.esc(librarySummary(state, compat, rows)) + '</div>' +
+      stateBlockHtml(state, rows) +
       '<div class="cv-split">' +
       '<div class="cv-pane-list">' + listHtml + '</div>' +
       '<div class="cv-pane-main">' +
@@ -513,7 +804,7 @@
       })
     }).catch(function (error) {
       state.linking = ''
-      DP.setMessage('error', DP.t('node.results.linkFailed', { error: apiErrorText(error, '/asset-link') }))
+      DP.setMessage('error', DP.t('node.results.linkFailed', { error: apiErrorText(error) }))
     })
   }
 
@@ -530,7 +821,7 @@
       return load(project.id, true)
     }).catch(function (error) {
       state.syncing = false
-      DP.setMessage('error', DP.t('node.results.syncFailed', { error: apiErrorText(error, '/asset-sync') }))
+      DP.setMessage('error', DP.t('node.results.syncFailed', { error: apiErrorText(error) }))
     })
   }
 
@@ -540,6 +831,20 @@
       return
     }
     DP.setMessage('error', DP.t('node.results.assetUnavailable'))
+  }
+
+  /** 打开设置并落到媒体目录分区（节点自己不改共享文件，只调 core 的导航辅助）。 */
+  function openSettings() {
+    if (typeof DP.openSettings === 'function') {
+      DP.openSettings('directory')
+      return
+    }
+    DP.state.view = 'settings'
+    DP.state.settingsSection = 'directory'
+    DP.state.currentId = ''
+    DP.state.detail = null
+    DP.state.selectedNode = ''
+    render()
   }
 
   DP.registerNode({
@@ -559,21 +864,23 @@
     fields: [],
     actions: {
       refresh: refresh,
+      more: loadMore,
       filter: filter,
       pick: pick,
       copy: copyRow,
       link: makeLink,
       sync: syncAssets,
-      library: openLibrary
+      library: openLibrary,
+      settings: openSettings
     },
     locales: {
       zh: {
         'node.results.title': '结果库',
         'node.results.needProject': '请先在画布选择项目',
-        'node.results.needProjectHint': '选择项目后，这里汇总产物（槽位、主选与版本），素材在素材库上传',
+        'node.results.needProjectHint': '选择项目后，这里按候选组汇总产物（主选、版本与槽位），素材在素材库上传',
         'node.results.loading': '读取中…',
         'node.results.idle': '未读取',
-        'node.results.idleHint': '点「刷新」读取项目与资产清单',
+        'node.results.idleHint': '点「刷新」读取项目与产物清单',
         'node.results.ready': '就绪 · {count} 项',
         'node.results.emptyState': '空',
         'node.results.failed': '读取失败',
@@ -597,9 +904,16 @@
         'node.results.metaUngrouped': '未分组',
         'node.results.metaPixel': '{width}×{height}',
         'node.results.metaDuration': '{seconds}s',
-        'node.results.compatChip': '旧数据兼容',
-        'node.results.compatHint': '未找到产物分组：本次按旧路径镜像只读列出；重新生成后自动切换为产物视图',
+        'node.results.sourceV1': '产物接口 v1',
+        'node.results.compatChip': '旧接口兼容 · 只读',
+        'node.results.compatHint': 'v1 产物接口不可用或没有产物：本次按旧接口只读列出；重新生成后自动切换为产物视图',
+        'node.results.groupCount': '{groups} 个候选组 · {artifacts} 个产物',
+        'node.results.more': '加载更多',
+        'node.results.loadingMore': '加载中…',
+        'node.results.moreHint': '还有更多产物：点「加载更多」继续读取',
         'node.results.selectedUrl': '项目地址：{url}',
+        'node.results.selectedSource': '来源：{source}',
+        'node.results.openSettings': '打开设置',
         'node.results.assetsEmpty': '还没有上传素材 · 在素材库上传素材或参考图',
         'node.results.assetsHint': '素材 {count} 件（上传 {uploads} · 参考 {references}）· 在素材库上传与管理',
         'node.results.rowBeat': 'E{episode} · Beat {beat}',
@@ -613,8 +927,13 @@
         'node.results.linking': '生成外链…',
         'node.results.copy': '复制路径',
         'node.results.link': '外链',
-        'node.results.loadingHint': '正在读取项目与素材…',
+        'node.results.loadingHint': '正在读取项目与产物…',
         'node.results.loadFailed': '读取失败：{error}',
+        'node.results.errorNotFound': '项目或产物接口不存在：先确认已在画布选中项目，再点「重试」',
+        'node.results.errorForbidden': '没有权限读取该项目的产物：本项目只允许宿主所有者访问',
+        'node.results.errorInvalid': '请求参数不合法：刷新后重试；仍失败请更新插件',
+        'node.results.errorConflict': '项目状态冲突：稍后重试',
+        'node.results.errorRetryable': '可重试',
         'node.results.emptyHint': '还没有产物：先在分镜板生成首帧与视频，再到配音与合成节点补齐',
         'node.results.filterEmpty': '该类型还没有素材，换个类型看看',
         'node.results.nextHint': '下一步：点产物行预览播放，复制项目相对路径或生成外链供外部使用',
@@ -630,16 +949,15 @@
         'node.results.linkFailed': '生成外链失败：{error}',
         'node.results.synced': '已同步资产记录：{count} 条',
         'node.results.syncFailed': '同步失败：{error}',
-        'node.results.endpointMissing': '服务端接口未就绪：{path} 暂不可用，请更新插件后重试',
         'node.results.assetUnavailable': '资产库不可用：当前面板没有提供资产库入口'
       },
       en: {
         'node.results.title': 'Results',
         'node.results.needProject': 'Select a project on the canvas first',
-        'node.results.needProjectHint': 'After picking a project, artifacts (slot, primary and versions) are collected here; upload assets in the asset library',
+        'node.results.needProjectHint': 'After picking a project, artifacts (primary, versions and slots) are grouped here; upload assets in the asset library',
         'node.results.loading': 'Loading…',
         'node.results.idle': 'Not loaded',
-        'node.results.idleHint': 'Click Refresh to load the project and its assets',
+        'node.results.idleHint': 'Click Refresh to load the project and its artifacts',
         'node.results.ready': 'Ready · {count} items',
         'node.results.emptyState': 'Empty',
         'node.results.failed': 'Load failed',
@@ -663,9 +981,16 @@
         'node.results.metaUngrouped': 'ungrouped',
         'node.results.metaPixel': '{width}×{height}',
         'node.results.metaDuration': '{seconds}s',
-        'node.results.compatChip': 'Legacy compatible',
-        'node.results.compatHint': 'No artifact groups found: legacy path mirrors are listed read-only; regenerate to switch to the artifact view',
+        'node.results.sourceV1': 'Artifacts API v1',
+        'node.results.compatChip': 'Legacy API · read-only',
+        'node.results.compatHint': 'The v1 artifacts API is unavailable or has no artifacts: legacy rows are listed read-only; regenerate to switch to the artifact view',
+        'node.results.groupCount': '{groups} groups · {artifacts} artifacts',
+        'node.results.more': 'Load more',
+        'node.results.loadingMore': 'Loading…',
+        'node.results.moreHint': 'More artifacts: click Load more to continue',
         'node.results.selectedUrl': 'Project URL: {url}',
+        'node.results.selectedSource': 'Source: {source}',
+        'node.results.openSettings': 'Open settings',
         'node.results.assetsEmpty': 'No uploaded assets yet · upload assets or reference images in the asset library',
         'node.results.assetsHint': 'Assets {count} (uploads {uploads} · references {references}) · upload and manage in the asset library',
         'node.results.rowBeat': 'E{episode} · Beat {beat}',
@@ -679,8 +1004,13 @@
         'node.results.linking': 'Creating link…',
         'node.results.copy': 'Copy path',
         'node.results.link': 'Link',
-        'node.results.loadingHint': 'Loading the project and its assets…',
+        'node.results.loadingHint': 'Loading the project and its artifacts…',
         'node.results.loadFailed': 'Load failed: {error}',
+        'node.results.errorNotFound': 'Project or artifacts endpoint not found: make sure a project is selected on the canvas, then Retry',
+        'node.results.errorForbidden': 'No permission to read this project’s artifacts: only the host owner may access it',
+        'node.results.errorInvalid': 'Invalid request: refresh and retry; if it persists, update the plugin',
+        'node.results.errorConflict': 'Project state conflict: retry later',
+        'node.results.errorRetryable': '(retryable)',
         'node.results.emptyHint': 'No artifacts yet: generate frames and videos on the storyboard, then voice and compose',
         'node.results.filterEmpty': 'No assets of this type yet; try another type',
         'node.results.nextHint': 'Next: click an artifact row to preview, copy its project-relative path or create an external link',
@@ -696,7 +1026,6 @@
         'node.results.linkFailed': 'Creating the link failed: {error}',
         'node.results.synced': 'Asset records synced: {count}',
         'node.results.syncFailed': 'Sync failed: {error}',
-        'node.results.endpointMissing': 'Server endpoint not ready: {path} is unavailable, update the plugin and retry',
         'node.results.assetUnavailable': 'Asset library unavailable: this panel exposes no asset library entry'
       }
     }

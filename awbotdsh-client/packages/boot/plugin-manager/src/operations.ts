@@ -10,7 +10,7 @@ import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import {
   assertBundlePlatform, UnsupportedBundlePlatformError, bundlePatchPaths, initProfile, readProfileManifest,
   resolveBundleDir, resolveProfileDir, loadOverlayPatches, composeEntries, readProfileVersionExemptions,
-  evaluatePluginCompatibility, pluginCompatibilityWarning, type ProfileManifest,
+  evaluatePluginCompatibility, pluginCompatibilityWarning, PLUGIN_COMPATIBILITY_ENFORCED, type ProfileManifest,
 } from '@deepseek-ai/dsh-app-boot'
 import { PROFILE_TEMPLATES, DEFAULT_PROFILE_BUNDLES } from '@deepseek-ai/dsh-official-bundles'
 import { scrubbedParentEnv } from '@deepseek-ai/dsh-subprocess'
@@ -630,7 +630,7 @@ export async function runProfilePnpm(
       const manifest = await namedSpecManifest(dir, anchorPathSpec(raw, context.cwd), options, environment, registryFlags)
       if (manifest === undefined) continue
       const issue = evaluatePluginCompatibility(manifest, exemptions)
-      if (issue !== undefined && !issue.exempted) {
+      if (PLUGIN_COMPATIBILITY_ENFORCED && issue !== undefined && !issue.exempted) {
         preflight.push(pluginCompatibilityWarning(issue))
         incompatible.push(incompatiblePlugin(issue))
       }
@@ -796,7 +796,7 @@ export async function runProfilePnpm(
           }
           for (const candidate of [manifest, ...bundleComponentManifests(manifest, packageDir, context.installAnchor)]) {
             const issue = evaluatePluginCompatibility(candidate, readProfileVersionExemptions(dir))
-            if (issue !== undefined && !issue.exempted) {
+            if (PLUGIN_COMPATIBILITY_ENFORCED && issue !== undefined && !issue.exempted) {
               found.push(pluginCompatibilityWarning(issue))
               issues.push(incompatiblePlugin(issue))
             }

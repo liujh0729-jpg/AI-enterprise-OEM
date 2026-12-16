@@ -63,6 +63,8 @@ interface TabProps {
   refresh: () => Promise<void>
   setMessage: (text: string) => void
   pickDirectory?: () => Promise<string | null>
+  /** 打开「设置 → 设备绑定」；宿主未接线时按钮不出现。 */
+  openBinding?: () => void
 }
 
 const ASSET_TYPE_TABS = ['all', 'image', 'video', 'audio', 'document', 'file'] as const
@@ -144,13 +146,15 @@ function CloudAssetCard(props: {
   busy: string
   t: T
   onCopy: (url: string | undefined) => void
+  onShare: (item: CloudRow) => void
   onRemove: (item: CloudRow) => void
 }): ReactNode {
-  const { item, busy, t, onCopy, onRemove } = props
+  const { item, busy, t, onCopy, onShare, onRemove } = props
   const openOriginal = useCallback((): void => {
     if (item.url) window.open(item.url, '_blank', 'noopener,noreferrer')
   }, [item.url])
   const copy = useCallback((): void => { onCopy(item.url) }, [item.url, onCopy])
+  const share = useCallback((): void => { onShare(item) }, [item, onShare])
   const remove = useCallback((): void => { onRemove(item) }, [item, onRemove])
   return <div style={assetTile}>
     <div style={assetPreview}>{previewOf(t, item.previewUrl || item.url || '', item.type)}</div>
@@ -166,22 +170,10 @@ function CloudAssetCard(props: {
     <div style={{ ...row, gap: 6 }}>
       {item.url ? <Button size="sm" variant="outline" onClick={openOriginal}>{t('assets.openOriginal')}</Button> : null}
       {item.url ? <Button size="sm" variant="outline" onClick={copy}>{t('assets.copyLink')}</Button> : null}
+      <Button size="sm" variant="outline" disabled={busy !== ''} onClick={share}>{t('assets.shareLink')}</Button>
       <Button size="sm" variant="outline" disabled={busy !== ''} onClick={remove}>{t('delete')}</Button>
     </div>
   </div>
-}
-
-/** OSS 来源按钮：点选即切换正在编辑的连接来源。 */
-function OssSourceButton(props: {
-  source: 'aliyun' | 'tencent' | 'volcengine'
-  active: boolean
-  disabled: boolean
-  label: string
-  onPick: (source: 'aliyun' | 'tencent' | 'volcengine') => void
-}): ReactNode {
-  const { source, active, disabled, label, onPick } = props
-  const pick = useCallback((): void => { onPick(source) }, [onPick, source])
-  return <Button size="sm" variant={active ? 'primary' : 'outline'} disabled={disabled} onClick={pick}>{label}</Button>
 }
 
 const card = { padding: 12, borderRadius: 'var(--dsw-radius-md,10px)', border: '1px solid var(--dsw-alias-border-l2,#e5e7eb)', background: 'var(--dsw-alias-bg-layer-2,#fff)', display: 'flex', flexDirection: 'column' as const, gap: 8 }
@@ -190,7 +182,10 @@ const hint = { margin: 0, fontSize: 12, color: 'var(--dsw-alias-label-tertiary,#
 const fieldLabel = { display: 'flex', flexDirection: 'column' as const, gap: 4, flex: 1, minWidth: 170 }
 
 /** 数字资产主面板：三个页签；状态在面板级加载，各页签共用。 */
-export function AssetsPanel(props: PropsLocale<typeof InsightNS> & { pickDirectory?: () => Promise<string | null> }): ReactNode {
+export function AssetsPanel(props: PropsLocale<typeof InsightNS> & {
+  pickDirectory?: () => Promise<string | null>
+  openBinding?: () => void
+}): ReactNode {
   const { t } = props
   const [tab, setTab] = useState<Tab>('local')
   const [status, setStatus] = useState<LinkStatus | null>(null)
@@ -207,6 +202,7 @@ export function AssetsPanel(props: PropsLocale<typeof InsightNS> & { pickDirecto
   const shared: TabProps = {
     t, status, message, refresh, setMessage,
     ...(props.pickDirectory ? { pickDirectory: props.pickDirectory } : {}),
+    ...(props.openBinding ? { openBinding: props.openBinding } : {}),
   }
   return <div style={{ flex: 1, height: '100%', minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12, padding: 16, maxWidth: 1080 }}>
     <div style={row}>
@@ -383,7 +379,7 @@ function P2PSearchSection({ t, status, refresh, setMessage }: TabProps): ReactNo
 }
 
 /** 云端资产：按来源查看列表；平台来源附 P2P 网络搜索。 */
-function CloudTab({ t, status, message, refresh, setMessage }: TabProps): ReactNode {
+function CloudTab({ t, status, message, refresh, setMessage, openBinding }: TabProps): ReactNode {
   const [view, setView] = useState<CloudSource>(status?.cloudSource ?? 'platform')
   const [items, setItems] = useState<CloudRow[]>([])
   const [total, setTotal] = useState(0)
@@ -458,6 +454,21 @@ function CloudTab({ t, status, message, refresh, setMessage }: TabProps): ReactN
     if (!url) return
     void navigator.clipboard.writeText(url).then(() =>{  setMessage(t('assets.copied')) }).catch(() =>{  setMessage(url) })
   }, [setMessage, t])
+  /** 生成分享链接：OSS 来源是带过期时间的预签名地址，平台来源是公开地址。 */
+  const shareItem = useCallback((item: CloudRow): void => {
+    const identity = view === 'platform' ? { id: item.id, source: view } : { key: item.key, source: view }
+    setBusy('share')
+    void link<{ url: string; expiresAt?: string }>('share', identity)
+      .then((result) => {
+        const expiry = result.expiresAt ? `（有效期至 ${result.expiresAt.slice(0, 16).replace('T', ' ')}）` : ''
+        void navigator.clipboard.writeText(result.url).then(
+          () => { setMessage(t('assets.shareCopied') + expiry) },
+          () => { setMessage(result.url + expiry) },
+        )
+      })
+      .catch((error: unknown) => { setMessage(error instanceof Error ? error.message : String(error)) })
+      .finally(() => { setBusy('') })
+  }, [setMessage, t, view])
 
   const testNow = useCallback((): void => { void testConnection() }, [testConnection])
   const activate = useCallback((): void => { void setActive() }, [setActive])
@@ -514,21 +525,32 @@ function CloudTab({ t, status, message, refresh, setMessage }: TabProps): ReactN
       {items.length
         ? <div style={assetGrid}>
           {items.map(item => <CloudAssetCard key={item.key || String(item.id)} item={item} busy={busy} t={t}
-            onCopy={copyLink} onRemove={removeItem} />)}
+            onCopy={copyLink} onShare={shareItem} onRemove={removeItem} />)}
         </div>
-        : <p style={hint}>
-          {busy === 'list'
-            ? t('assets.scanning')
-            : sourceLabel(t, view) + '：' + (type === 'all' ? t('assets.noAssets') : t('assets.noAssetsOfType')) + (view !== 'platform' && status?.platformReady ? ' ' + t('assets.tryPlatformSource') : '')}
-        </p>}
+        : busy === 'list'
+          ? <p style={hint}>{t('assets.scanning')}</p>
+          : view === 'platform' && !status?.platformReady
+            ? <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 10, padding: '24px 0' }}>
+              <p style={{ ...hint, margin: 0 }}>{t('assets.unboundHint')}</p>
+              <Button size="sm" variant="primary" onClick={openBinding}>{t('assets.bindCloud')}</Button>
+            </div>
+            : <p style={hint}>
+              {sourceLabel(t, view) + '：' + (type === 'all' ? t('assets.noAssets') : t('assets.noAssetsOfType'))}
+            </p>}
       {message ? <p style={{ ...hint, color: /失败|无法|错误|不能|请先|缺少|不是/.test(message) ? 'var(--dsw-alias-state-error-primary,#b91c1c)' : 'var(--dsw-alias-state-success-primary,#047857)' }} role="status">{message}</p> : null}
     </section>
   </div>
 }
 
-/** 云端来源与 OSS 连接设置卡：四选一生效源 + 三家 OSS 的连接表单。 */
-function CloudSourceCard({ t, status, refresh, setMessage }: TabProps): ReactNode {
+/**
+ * 云端来源设置卡：默认勾选「使用 AWBotDSH 数字资产管理」，需要自有存储时
+ * 取消勾选并配置 OSS；三家 OSS 的连接表单收在默认折叠的高级区里。
+ */
+function CloudSourceCard({ t, status, refresh, setMessage, openBinding }: TabProps): ReactNode {
   const [editing, setEditing] = useState<'aliyun' | 'tencent' | 'volcengine'>('aliyun')
+  const [managed, setManaged] = useState(true)
+  const [ipv6Direct, setIpv6Direct] = useState(true)
+  const [advancedOpen, setAdvancedOpen] = useState(false)
   const [drafts, setDrafts] = useState<Record<'aliyun' | 'tencent' | 'volcengine', OssFields & { secretAccessKey: string }>>({
     aliyun: { region: '', endpoint: '', bucket: '', prefix: '', accessKeyId: '', secretConfigured: false, secretAccessKey: '' },
     tencent: { region: '', endpoint: '', bucket: '', prefix: '', accessKeyId: '', secretConfigured: false, secretAccessKey: '' },
@@ -545,7 +567,7 @@ function CloudSourceCard({ t, status, refresh, setMessage }: TabProps): ReactNod
       }
       return merged
     })
-    if (status.cloudSource !== 'platform') setEditing(status.cloudSource)
+    if (status.cloudSource !== 'platform') { setEditing(status.cloudSource); setManaged(false) }
   }, [status])
   const setActive = useCallback(async (source: CloudSource): Promise<void> => {
     setBusy('source')
@@ -566,8 +588,22 @@ function CloudSourceCard({ t, status, refresh, setMessage }: TabProps): ReactNod
     finally { setBusy('') }
   }, [drafts, editing, refresh, setMessage, t])
   const saveNow = useCallback((): void => { void save() }, [save])
-  const activateEditing = useCallback((): void => { void setActive(editing) }, [editing, setActive])
-  const pickSource = useCallback((source: 'aliyun' | 'tencent' | 'volcengine'): void => { setEditing(source) }, [])
+  const chooseSource = useCallback((source: CloudSource): void => {
+    if (source === 'platform' && status !== null && !status.platformReady) {
+      setMessage(t('assets.platformNotReady'))
+      return
+    }
+    void setActive(source)
+  }, [setActive, setMessage, status, t])
+  /** 勾选数字资产管理即把生效来源保存为 platform；平台未绑定时只提示，不强行保存。 */
+  const onManagedChange = useCallback((event: ChangeEvent<HTMLInputElement>): void => {
+    if (!event.target.checked) { setManaged(false); return }
+    if (status !== null && !status.platformReady) { setMessage(t('assets.platformNotReady')); return }
+    setManaged(true)
+    chooseSource('platform')
+  }, [chooseSource, setMessage, status, t])
+  const onIpv6DirectChange = useCallback((event: ChangeEvent<HTMLInputElement>): void => { setIpv6Direct(event.target.checked) }, [])
+  const toggleAdvanced = useCallback((): void => { setAdvancedOpen(open => !open) }, [])
   const onRegionInput = useCallback((event: ChangeEvent<HTMLInputElement>): void => { edit('region', event.target.value) }, [edit])
   const onEndpointInput = useCallback((event: ChangeEvent<HTMLInputElement>): void => { edit('endpoint', event.target.value) }, [edit])
   const onBucketInput = useCallback((event: ChangeEvent<HTMLInputElement>): void => { edit('bucket', event.target.value) }, [edit])
@@ -578,25 +614,54 @@ function CloudSourceCard({ t, status, refresh, setMessage }: TabProps): ReactNod
   }, [edit])
   const draft = drafts[editing]
   const preset = status?.providers[editing]
+  const effective = status?.cloudSource ?? 'platform'
+  const ossReady = effective !== 'platform' && Boolean(status?.oss[effective]?.bucket)
+  const ready = effective === 'platform' ? status?.platformReady === true : ossReady
   return <section style={card}>
     <div style={row}>
       <strong style={{ fontSize: 14 }}>{t('assets.cloudSourceConfig')}</strong>
       <span style={{ ...hint, flex: 1 }}>{t('assets.cloudSourceHint')}</span>
     </div>
+    <label style={{ ...row, cursor: 'pointer' }}>
+      <input type="checkbox" checked={managed} disabled={!!busy} onChange={onManagedChange} />
+      <span style={{ fontSize: 13 }}>{t('assets.useDigitalAssets')}</span>
+    </label>
+    <label style={{ ...row, cursor: 'pointer' }}>
+      <input type="checkbox" checked={ipv6Direct} onChange={onIpv6DirectChange} />
+      <span style={{ fontSize: 13 }}>{t('assets.ipv6Direct')}</span>
+    </label>
+    <p style={hint}>{ipv6Direct ? t('assets.ipv6DirectHint') : t('assets.ipv6DirectOffHint')}</p>
     <div style={{ ...row, gap: 6 }}>
-      {CLOUD_SOURCES.map(source => <button key={source} type="button" disabled={!!busy || (source === 'platform' && status !== null && !status.platformReady)}
-        title={source === 'platform' && status !== null && !status.platformReady ? t('assets.platformNotReady') : undefined}
-        onClick={() => void setActive(source)}
-        style={{ padding: '5px 10px', borderRadius: 8, font: 'inherit', fontSize: 13, cursor: 'pointer', border: '1px solid var(--dsw-alias-border-l2,#d1d5db)', background: source === status?.cloudSource ? 'var(--dsw-alias-button-primary-fill,#111827)' : 'var(--dsw-alias-bg-layer-3,#fff)', color: source === status?.cloudSource ? 'var(--dsw-alias-label-primary-inverted,#fff)' : 'inherit' }}>
-        {`${sourceLabel(t, source)}${source === status?.cloudSource ? ` · ${t('assets.active')}` : ''}`}
-      </button>)}
+      <Tag tone={ready ? 'success' : 'warning'}>{ready ? t('assets.sourceReady') : t('assets.sourceNotReady')}</Tag>
+      <span style={hint}>{effective === 'platform' ? t('assets.digitalAssetsManaged') : sourceLabel(t, effective)}</span>
     </div>
-    {status?.cloudSource === 'platform'
-      ? <p style={hint}>{t('assets.ossOnlyWhenSelected')}</p>
-      : <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 10, borderRadius: 8, border: '1px solid var(--dsw-alias-border-l3,#e5e7eb)' }}>
+    {ready ? null : <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 8, padding: 10, borderRadius: 8, border: '1px solid var(--dsw-alias-border-l3,#e5e7eb)' }}>
+      <p style={{ ...hint, margin: 0 }}>{effective === 'platform' ? t('assets.platformNotReady') : t('assets.ossNotConfigured')}</p>
+      <p style={{ ...hint, margin: 0 }}>{t('assets.sourceNotReadyHint')}</p>
+      {effective === 'platform' && openBinding ? <Button size="sm" variant="primary" onClick={openBinding}>{t('assets.bindCloud')}</Button> : null}
+    </div>}
+    {managed && status?.cloudSource === 'platform'
+      ? <p style={hint}>{t('assets.digitalAssetsHint')}</p>
+      : <div style={{ ...row, gap: 6 }}>
+        {OSS_SOURCES.map(source => <button key={source} type="button" disabled={!!busy}
+          onClick={() => { setEditing(source); chooseSource(source) }}
+          style={{ padding: '5px 10px', borderRadius: 8, font: 'inherit', fontSize: 13, cursor: 'pointer', border: '1px solid var(--dsw-alias-border-l2,#d1d5db)', background: source === status?.cloudSource ? 'var(--dsw-alias-button-primary-fill,#111827)' : 'var(--dsw-alias-bg-layer-3,#fff)', color: source === status?.cloudSource ? 'var(--dsw-alias-label-primary-inverted,#fff)' : 'inherit' }}>
+          {`${sourceLabel(t, source)}${source === status?.cloudSource ? ` · ${t('assets.active')}` : ''}`}
+        </button>)}
+      </div>}
+    <div>
+      <Button size="sm" variant="outline" aria-expanded={advancedOpen} onClick={toggleAdvanced}>
+        {advancedOpen ? t('assets.advancedOssHide') : t('assets.advancedOss')}
+      </Button>
+    </div>
+    {advancedOpen
+      ? <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 10, borderRadius: 8, border: '1px solid var(--dsw-alias-border-l3,#e5e7eb)' }}>
         <div style={row}>
-          {OSS_SOURCES.map(source => <OssSourceButton key={source} source={source} active={source === editing}
-            disabled={busy !== ''} label={sourceLabel(t, source)} onPick={pickSource} />)}
+          {OSS_SOURCES.map(source => <button key={source} type="button" disabled={!!busy}
+            onClick={() => { setEditing(source) }}
+            style={{ padding: '5px 10px', borderRadius: 8, font: 'inherit', fontSize: 13, cursor: 'pointer', border: '1px solid var(--dsw-alias-border-l2,#d1d5db)', background: source === editing ? 'var(--dsw-alias-bg-layer-3,#f3f4f6)' : 'transparent', color: 'inherit' }}>
+            {sourceLabel(t, source)}
+          </button>)}
         </div>
         <div style={row}>
           <label style={fieldLabel}><span style={hint}>{t('assets.region')}</span>
@@ -625,10 +690,9 @@ function CloudSourceCard({ t, status, refresh, setMessage }: TabProps): ReactNod
         <p style={hint}>{t('assets.endpointHint')}</p>
         <div style={row}>
           <Button size="sm" variant="primary" disabled={busy !== ''} onClick={saveNow}>{t('assets.saveOss')}</Button>
-          {editing !== status?.cloudSource ? <Button size="sm" variant="outline" disabled={busy !== ''}
-            onClick={activateEditing}>{t('assets.useSource')}</Button> : null}
         </div>
-      </div>}
+      </div>
+      : null}
   </section>
 }
 
@@ -652,5 +716,31 @@ function SettingsTab(props: TabProps): ReactNode {
     <RootFolderCard {...props} />
     <CloudSourceCard {...props} />
     <P2PCard {...props} />
+  </div>
+}
+
+/**
+ * 应用基础设置里的数字资产卡：复用数字资产面板的同一套设置页签，
+ * 读写走 api-link 的共享数字资产服务。
+ */
+export function AssetsSettingsCard(props: PropsLocale<typeof InsightNS> & {
+  pickDirectory?: () => Promise<string | null>
+  openBinding?: () => void
+}): ReactNode {
+  const { t } = props
+  const [status, setStatus] = useState<LinkStatus | null>(null)
+  const [message, setMessage] = useState('')
+  const refresh = useCallback(async () => { setStatus(await link<LinkStatus>('status')) }, [])
+  useEffect(() => {
+    void refresh().catch((error: unknown) => { setMessage(error instanceof Error ? error.message : String(error)) })
+  }, [refresh])
+  const shared: TabProps = {
+    t, status, message, refresh, setMessage,
+    ...(props.pickDirectory ? { pickDirectory: props.pickDirectory } : {}),
+    ...(props.openBinding ? { openBinding: props.openBinding } : {}),
+  }
+  return <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <SettingsTab {...shared} />
+    {message ? <p style={hint}>{message}</p> : null}
   </div>
 }

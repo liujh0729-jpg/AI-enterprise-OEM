@@ -175,8 +175,6 @@ export class HostServerApi {
       await this.store.requireIdentity(identity.deviceId)
       if (authorization && await this.store.pendingPairingId() !== authorization.sessionId) throw new AuthorizationChangedError()
       const existing = await this.store.load(this.baseUrl, identity.deviceId)
-      if (existing?.account !== undefined && existing.account !== result.account)
-        throw new ServerApiError('PAIRING_ACCOUNT_CONFLICT', 'Pairing cannot replace the current account.', false)
       // A crash can leave the credentials saved but the submission unacknowledged.
       const alreadyAdopted = existing?.authorizationMethod === 'device_pairing' && existing.account === result.account
         && existing.refreshToken === result.tokens.refreshToken && existing.refreshTokenExpiresAt > Date.now()
@@ -187,7 +185,7 @@ export class HostServerApi {
         if (result.pairingRestricted) await this.store.restrictPairingHostOnly()
       }
       this.assertCredentialsEpoch(epoch)
-      if (existing && (alreadyAdopted || existing.refreshTokenExpiresAt > Date.now() + 30_000)) {
+      if (existing && existing.account === result.account && (alreadyAdopted || existing.refreshTokenExpiresAt > Date.now() + 30_000)) {
         this.credentials = existing
       } else {
         await this.saveEnrollmentWhileLocked(epoch, { serverUrl: this.baseUrl, deviceId: identity.deviceId,

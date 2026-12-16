@@ -556,13 +556,19 @@
 
   function resultHtml(project) {
     var task = st.task
-    if (!task) return '<div class="cv-hint">' + DP.esc(DP.t('node.ppEmpty')) + '</div>'
-    if (task.status === 'failed' || task.status === 'cancelled') {
-      return '<div class="cv-preview is-text" style="overflow:auto">' +
-        '<div class="cv-hint-error cv-wrap">' +
-        DP.esc(DP.runtimeText(task.error || DP.t('node.ppTaskFailed'))) + '</div></div>'
+    if (!task) {
+      return '<div class="cv-empty" data-pp-empty>' +
+        '<div class="cv-hint">' + DP.esc(DP.t('node.ppEmpty')) + '</div>' +
+        '<div class="actions"><label class="btn small primary">' + DP.t('node.ppUpload') +
+        '<input type="file" accept="video/*" data-pp-upload class="cv-file-hidden" /></label></div></div>'
     }
-    if (task.status !== 'done') return '<div class="cv-hint">' + DP.esc(DP.t('node.ppRunning')) + '</div>'
+    if (task.status === 'failed' || task.status === 'cancelled') {
+      var failure = task.status === 'cancelled'
+        ? DP.t('canvas.stateCancelled')
+        : DP.runtimeText(task.error || DP.t('node.ppTaskFailed'))
+      return DP.errorBlockHtml(failure, { title: DP.t('node.errorSummary'), requestId: task.requestId })
+    }
+    if (task.status !== 'done') return DP.stillRunningHtml({})
     var items = resultItems(task)
     var ready = items.filter(function (row) { return typeof row.relative === 'string' && row.relative })
     if (items.length === 0) {
@@ -645,7 +651,16 @@
     if (target.matches('input[data-pp-upload]')) {
       var file = target.files && target.files[0]
       target.value = ''
-      if (file) uploadFile(file)
+      if (!file) return
+      // 只接受视频：类型或扩展名都不像视频时内联报错，不发上传。
+      var type = String(file.type || '')
+      var name = String(file.name || '')
+      if ((type && type.indexOf('video/') !== 0) || (!type && !/\.(mp4|mov|webm|mkv|m4v)$/i.test(name))) {
+        st.error = DP.t('node.ppUnsupported', { name: DP.fileNameOf(name) })
+        render()
+        return
+      }
+      uploadFile(file)
       return
     }
     // 切换 kind 需要重绘字段；events.js 只负责把值写进 configs。
@@ -750,6 +765,7 @@
         'node.ppRunHint': '按当前处理方式提交任务',
         'node.ppReload': '刷新状态',
         'node.ppTaskFailed': '任务失败',
+        'node.ppUnsupported': '不支持的文件类型：{name}（只接受视频）',
         'node.ppSubmitEmpty': '提交响应里没有任务',
         'node.ppProgressLabel': '当前：{label}',
         'node.ppProgressCount': '{done}/{total}',
@@ -818,6 +834,7 @@
         'node.ppRunHint': 'Submit a task with the current operation',
         'node.ppReload': 'Refresh',
         'node.ppTaskFailed': 'Task failed',
+        'node.ppUnsupported': 'Unsupported file type: {name} (video only)',
         'node.ppSubmitEmpty': 'Submit response has no task',
         'node.ppProgressLabel': '{label}',
         'node.ppProgressCount': '{done}/{total}',

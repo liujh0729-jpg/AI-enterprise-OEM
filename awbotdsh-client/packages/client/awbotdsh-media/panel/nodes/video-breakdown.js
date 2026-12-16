@@ -254,8 +254,22 @@
     return { relative: rel, label: rel.split('/').pop() || rel }
   }
 
-  function run() {
-    var project = DP.projectOf ? DP.projectOf() : null
+  /** 取消运行中的任务：停掉本地轮询并请求服务端取消。 */
+  function cancel() {
+    var task = st.task
+    if (!task || !task.id) return
+    if (st.poller) { st.poller.stop(); st.poller = null }
+    st.polling = false
+    DP.cancelTool(task.id).then(function () {
+      st.note = DP.t('node.vbCancelled')
+      render()
+    }).catch(function (error) {
+      st.error = textOf(error)
+      render()
+    })
+  }
+
+  function run() {    var project = DP.projectOf ? DP.projectOf() : null
     st.error = ''
     st.note = ''
     if (!project) { st.error = DP.t('node.vbNeedProject'); render(); return Promise.resolve() }
@@ -363,6 +377,34 @@
     })
   }
 
+  /** 把拆解出的剧本交给 AI 剪映自动化：规划同款分镜，并跳到自动化页签。 */
+  function planSameStyle() {
+    var script = scriptText().trim()
+    if (!script) { st.error = DP.t('node.vbNoScript'); render(); return Promise.resolve() }
+    var auto = DP.state && DP.state.automation
+    if (!auto) { st.error = DP.t('node.vbNeedAutomation'); render(); return Promise.resolve() }
+    st.busy = true
+    st.error = ''
+    render()
+    return DP.api('/vectcut/automation/plan', { brief: script, style: 'montage' })
+      .then(function (data) {
+        st.busy = false
+        if (data && data.plan) auto.plan = data.plan
+        auto.brief = script
+        auto.style = 'montage'
+        // 进制作工作区并停在模板库页签，方案与输入都已带好。
+        auto.mode = auto.mode || 'create'
+        auto.tab = 'library'
+        st.note = DP.t('node.vbPlanDone')
+        render()
+      })
+      .catch(function (error) {
+        st.busy = false
+        st.error = textOf(error)
+        render()
+      })
+  }
+
   function reload() {
     var project = DP.projectOf ? DP.projectOf() : null
     if (!project) { st.error = DP.t('node.vbNeedProject'); render(); return Promise.resolve() }
@@ -453,14 +495,21 @@
   function resultHtml(project) {
     var task = st.task
     if (!task) {
-      return '<div class="cv-hint">' + DP.esc(DP.t('node.vbEmpty')) + '</div>'
+      return '<div class="cv-empty" data-vb-empty>' +
+        '<div class="cv-hint">' + DP.esc(DP.t('node.vbEmpty')) + '</div>' +
+        '<div class="actions"><label class="btn small primary">' + DP.t('node.vbUpload') +
+        '<input type="file" accept="video/*" data-vb-upload class="cv-file-hidden" /></label></div></div>'
     }
     if (task.status === 'failed' || task.status === 'cancelled') {
-      return '<div class="cv-preview is-text cv-hint-error">' +
-        '<div class="cv-wrap">' + DP.esc(DP.runtimeText(task.error || DP.t('node.vbTaskFailed'))) + '</div></div>'
+      var failure = task.status === 'cancelled'
+        ? DP.t('canvas.stateCancelled')
+        : DP.runtimeText(task.error || DP.t('node.vbTaskFailed'))
+      return DP.errorBlockHtml(failure, { title: DP.t('node.errorSummary'), requestId: task.requestId }) +
+        '<div class="actions"><button class="btn small" data-act="node:' + NODE + ':reload">' +
+        DP.t('node.vbReload') + '</button></div>'
     }
     if (task.status !== 'done') {
-      return '<div class="cv-hint">' + DP.esc(DP.t('node.vbRunning')) + '</div>'
+      return DP.stillRunningHtml({ cancelAct: 'node:' + NODE + ':cancel' })
     }
     var script = scriptText()
     var result = task.result || {}
@@ -504,6 +553,8 @@
           '<input id="vb-episode" class="dp-field-input" type="number" min="1" max="500" style="max-width:72px" data-node-config="' + NODE + '" data-key="episode" value="' + DP.esc(cfg('episode') || '1') + '" title="' + DP.esc(DP.t('node.vbEpisode')) + '" />' +
           '<button class="btn small" data-act="node:' + NODE + ':writeStory"' + (st.writing ? ' disabled' : '') + ' title="' + DP.esc(DP.t('node.vbWriteHint')) + '">' +
           DP.t('node.vbWriteStory') + '</button>' +
+          '<button class="btn small" data-act="node:' + NODE + ':planSameStyle"' + (st.busy ? ' disabled' : '') + ' title="' + DP.esc(DP.t('node.vbPlanSameHint')) + '">' +
+          DP.t('node.vbPlanSame') + '</button>' +
           '<span class="muted">' + DP.esc(DP.t('node.vbWriteNote')) + '</span></div>'
       } else {
         writeRow = '<div class="cv-hint">' + DP.esc(DP.t('node.vbWriteUnavailable')) + '</div>'
@@ -539,7 +590,16 @@
     if (!target || !target.matches || !target.matches('input[data-vb-upload]')) return
     var file = target.files && target.files[0]
     target.value = ''
-    if (file) uploadFile(file)
+    if (!file) return
+    // 只接受视频：类型或扩展名都不像视频时内联报错，不发上传。
+    var type = String(file.type || '')
+    var name = String(file.name || '')
+    if ((type && type.indexOf('video/') !== 0) || (!type && !/\.(mp4|mov|webm|mkv|m4v)$/i.test(name))) {
+      st.error = DP.t('node.vbUnsupported', { name: DP.fileNameOf(name) })
+      render()
+      return
+    }
+    uploadFile(file)
   })
 
   document.addEventListener('input', function (event) {
@@ -574,7 +634,9 @@
     actions: {
       run: run,
       reload: reload,
-      writeStory: writeStory
+      cancel: cancel,
+      writeStory: writeStory,
+      planSameStyle: planSameStyle
     },
     locales: {
       zh: {
@@ -599,6 +661,8 @@
         'node.vbRun': '解析',
         'node.vbRunHint': '抽取关键帧并调用视觉模型反推分镜剧本',
         'node.vbReload': '刷新状态',
+        'node.vbCancelled': '已请求取消任务',
+        'node.vbUnsupported': '不支持的文件类型：{name}（只接受视频）',
         'node.vbTaskFailed': '任务失败',
         'node.vbNoScript': '任务完成但没有返回剧本文本',
         'node.vbSubmitEmpty': '提交响应里没有任务',
@@ -610,6 +674,10 @@
         'node.vbDownloadTxt': '下载剧本 txt',
         'node.vbWriteStory': '写入故事',
         'node.vbWriteHint': '把拆解文本写进该集故事稿（会覆盖原故事）',
+        'node.vbPlanSame': '同款续写',
+        'node.vbPlanSameHint': '用拆解出的剧本让 AI 剪映自动化规划一条同款视频',
+        'node.vbPlanDone': '已生成同款分镜，可在「AI 剪映自动化」页签查看',
+        'node.vbNeedAutomation': '当前页面没有 AI 剪映自动化工作区',
         'node.vbWriteNote': '写回会覆盖该集故事',
         'node.vbWriteConfirm': '把拆解结果写入第 {episode} 集故事？该集原故事会被覆盖。',
         'node.vbWriteDone': '已写入第 {episode} 集故事',
@@ -637,6 +705,8 @@
         'node.vbRun': 'Analyze',
         'node.vbRunHint': 'Extract key frames and ask a vision model for a shot list',
         'node.vbReload': 'Refresh',
+        'node.vbCancelled': 'Cancellation requested',
+        'node.vbUnsupported': 'Unsupported file type: {name} (video only)',
         'node.vbTaskFailed': 'Task failed',
         'node.vbNoScript': 'Task finished without script text',
         'node.vbSubmitEmpty': 'Submit response has no task',

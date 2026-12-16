@@ -33,6 +33,7 @@ import {
   newDoc,
   newSheet,
   normalizeDoc,
+  sanitizeNodeStyle,
   walkSheetNodes,
 } from './validate.ts'
 import { exportXmind, importXmind } from './xmind/adapter.ts'
@@ -123,6 +124,70 @@ function safeFileName(value: string): string {
 function dataUrl(name: string, bytes: Uint8Array): string {
   const mime = MIME[extname(name).toLowerCase()] ?? 'application/octet-stream'
   return `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`
+}
+
+/** 支持的图片类型：按文件头识别，扩展名只由识别结果决定，不信任调用方。 */
+const IMAGE_TYPES: Array<{ ext: string; test: (bytes: Buffer) => boolean }> = [
+  { ext: 'png', test: bytes => bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 },
+  { ext: 'jpg', test: bytes => bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff },
+  { ext: 'gif', test: bytes => bytes.length > 6 && bytes.subarray(0, 4).toString('latin1') === 'GIF8' },
+  { ext: 'webp', test: bytes => bytes.length > 12 && bytes.subarray(0, 4).toString('latin1') === 'RIFF' && bytes.subarray(8, 12).toString('latin1') === 'WEBP' },
+  { ext: 'svg', test: bytes => /^\s*(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!DOCTYPE[^>]*>\s*)?<svg[\s>]/iu.test(bytes.subarray(0, 1024).toString('utf8')) },
+]
+
+function detectImageType(bytes: Buffer): { ext: string } | null {
+  return IMAGE_TYPES.find(item => item.test(bytes)) ?? null
+}
+
+/**
+ * 从文件头简单推断像素宽高：PNG / GIF / JPEG / WEBP 直接读头部，SVG 读 viewBox 或宽高属性。
+ * @param bytes - 图片字节。
+ * @returns 推断出的宽高；认不出时为空对象。
+ */
+export function imageSize(bytes: Buffer): { width?: number; height?: number } {
+  try {
+    if (bytes.length > 24 && bytes[0] === 0x89 && bytes[1] === 0x50) {
+      return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) }
+    }
+    if (bytes.length > 10 && bytes.subarray(0, 4).toString('latin1') === 'GIF8') {
+      return { width: bytes.readUInt16LE(6), height: bytes.readUInt16LE(8) }
+    }
+    if (bytes.length > 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+      let offset = 2
+      while (offset + 9 < bytes.length) {
+        if (bytes[offset] !== 0xff) { offset += 1; continue }
+        const marker = bytes[offset + 1] ?? 0
+        const length = bytes.readUInt16BE(offset + 2)
+        // SOF0-SOF15（去掉 DHT/JPG/DAC 三个非帧头）带宽高。
+        if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+          return { height: bytes.readUInt16BE(offset + 5), width: bytes.readUInt16BE(offset + 7) }
+        }
+        offset += 2 + length
+      }
+      return {}
+    }
+    if (bytes.length > 30 && bytes.subarray(0, 4).toString('latin1') === 'RIFF' && bytes.subarray(8, 12).toString('latin1') === 'WEBP') {
+      const chunk = bytes.subarray(12, 16).toString('latin1')
+      if (chunk === 'VP8 ') return { width: bytes.readUInt16LE(26) & 0x3fff, height: bytes.readUInt16LE(28) & 0x3fff }
+      if (chunk === 'VP8L') {
+        const bits = bytes.readUInt32LE(21)
+        return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 }
+      }
+      if (chunk === 'VP8X') return { width: bytes.readUIntLE(24, 3) + 1, height: bytes.readUIntLE(27, 3) + 1 }
+      return {}
+    }
+    const head = bytes.subarray(0, 2048).toString('utf8')
+    if (/<svg[\s>]/iu.test(head)) {
+      const viewBox = /viewBox\s*=\s*["']\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)/iu.exec(head)
+      if (viewBox) return { width: Math.round(Number(viewBox[1])), height: Math.round(Number(viewBox[2])) }
+      const width = /\bwidth\s*=\s*["']([\d.]+)(?:px)?["']/iu.exec(head)
+      const height = /\bheight\s*=\s*["']([\d.]+)(?:px)?["']/iu.exec(head)
+      if (width && height) return { width: Math.round(Number(width[1])), height: Math.round(Number(height[1])) }
+    }
+  } catch {
+    // 头部损坏时不给尺寸，布局回落到默认大小。
+  }
+  return {}
 }
 
 export interface MindMapServiceOptions {
@@ -315,6 +380,33 @@ export class MindMapService {
       if (!sheet.relationships.length) delete sheet.relationships
       return
     }
+    if (op.op === 'updateRelationship') {
+      const relation = (sheet.relationships ?? []).find(item => item.id === op.id)
+      if (!relation) throw new MindMapError('not_found', `关系线不存在：${op.id}`, path)
+      if (op.label !== undefined) {
+        if (op.label) relation.label = op.label.slice(0, 200)
+        else delete relation.label
+      }
+      return
+    }
+    if (op.op === 'removeBoundary') {
+      const owner = locate(sheet, op.ownerId)
+      const list = owner?.node.boundaries ?? []
+      const index = list.findIndex(item => item.id === op.id)
+      if (!owner || index < 0) throw new MindMapError('not_found', `外框不存在：${op.id}`, path)
+      list.splice(index, 1)
+      if (!list.length) delete owner.node.boundaries
+      return
+    }
+    if (op.op === 'removeSummary') {
+      const owner = locate(sheet, op.ownerId)
+      const list = owner?.node.summaries ?? []
+      const index = list.findIndex(item => item.id === op.id)
+      if (!owner || index < 0) throw new MindMapError('not_found', `概要不存在：${op.id}`, path)
+      list.splice(index, 1)
+      if (!list.length) delete owner.node.summaries
+      return
+    }
     if (op.op === 'add') {
       const parent = locate(sheet, op.parentId)
       if (!parent) throw new MindMapError('not_found', `父节点不存在：${op.parentId}`, path)
@@ -333,6 +425,21 @@ export class MindMapService {
     }
     const target = locate(sheet, op.id)
     if (!target) throw new MindMapError('not_found', `节点不存在：${op.id}`, path)
+    if (op.op === 'setPosition') {
+      // 自由主题的摆放坐标：限幅避免离画布太远；任一轴为 null 即清除，回到自动布局。
+      if (op.x === null || op.y === null) {
+        delete target.node.position
+        return
+      }
+      const x = Number(op.x)
+      const y = Number(op.y)
+      if (!Number.isFinite(x) || !Number.isFinite(y)) {
+        throw new MindMapError('invalid_position', '摆放坐标必须是有限数字', path)
+      }
+      const limit = (value: number): number => Math.max(-5000, Math.min(5000, value))
+      target.node.position = { x: limit(x), y: limit(y) }
+      return
+    }
     if (op.op === 'addBoundary') {
       target.node.boundaries = [...(target.node.boundaries ?? []), {
         id: randomUUID(),
@@ -379,6 +486,28 @@ export class MindMapService {
       if (patch.width !== undefined) {
         if (patch.width > 0) target.node.width = Math.min(MINDMAP_LIMITS.width, Math.max(60, patch.width))
         else delete target.node.width
+      }
+      if (patch.style !== undefined) {
+        if (patch.style === null) delete target.node.style
+        else target.node.style = sanitizeNodeStyle(patch.style)
+      }
+      if (patch.image !== undefined) {
+        // 只接受本机资源引用（awb-asset:）或 http(s)/data 图片；图片字节由 saveImage 落到资源目录。
+        const image = patch.image
+        if (image === null) delete target.node.image
+        else {
+          const src = typeof image.src === 'string' ? image.src.trim() : ''
+          if (!src || !(/^awb-asset:[a-zA-Z0-9._-]{1,120}$/u.test(src) || /^(?:https?:|data:image\/)/u.test(src))) {
+            throw new MindMapError('invalid_image', '图片地址必须是 awb-asset: 资源名、http(s) 链接或 data:image 数据', `${path}.patch.image.src`)
+          }
+          const width = Math.floor(Number(image.width) || 0)
+          const height = Math.floor(Number(image.height) || 0)
+          target.node.image = {
+            src: src.slice(0, 4000),
+            ...(width > 0 ? { width: Math.min(4000, width) } : {}),
+            ...(height > 0 ? { height: Math.min(4000, height) } : {}),
+          }
+        }
       }
       return
     }
@@ -503,6 +632,32 @@ export class MindMapService {
     const info = await stat(path).catch(() => null)
     if (!info || !info.isFile()) throw new MindMapError('not_found', '资源不存在', 'asset')
     return { path, type: MIME[extname(safe).toLowerCase()] ?? 'application/octet-stream' }
+  }
+
+  /**
+   * 保存一张插入节点的图片：校验 MIME 与大小，写入文档资源目录并返回安全文件名与宽高。
+   * @param id - 文档 id。
+   * @param base64 - 图片字节的 base64（可带 data: 前缀）。
+   * @param filename - 原始文件名，只用于取基名与提示。
+   * @returns 资源名（可直接拼成 `awb-asset:` 引用）与推断出的宽高。
+   */
+  async saveImage(id: string, base64: string, filename: string): Promise<{ name: string; width?: number; height?: number }> {
+    const raw = typeof base64 === 'string' ? base64.replace(/^data:[^,]*,/u, '').trim() : ''
+    if (!raw) throw new MindMapError('invalid_image', '缺少图片内容', 'base64')
+    const bytes = Buffer.from(raw, 'base64')
+    if (!bytes.byteLength) throw new MindMapError('invalid_image', '图片内容不是有效的 base64', 'base64')
+    if (bytes.byteLength > MINDMAP_LIMITS.imageBytes) {
+      throw new MindMapError('image_too_large', `图片超过 ${Math.round(MINDMAP_LIMITS.imageBytes / 1024 / 1024)}MB`, 'base64')
+    }
+    const detected = detectImageType(bytes)
+    if (!detected) throw new MindMapError('invalid_image_type', '只支持 png/jpg/jpeg/gif/webp/svg 图片', 'base64')
+    const base = basename(filename || 'image').replace(/\.[^.]*$/u, '').replace(/[^a-zA-Z0-9._-]+/gu, '-').replace(/^-+|-+$/gu, '') || 'image'
+    const name = safeAsset(`${base.slice(0, 80)}-${randomUUID().slice(0, 8)}.${detected.ext}`)
+    return this.enqueue(async () => {
+      await mkdir(this.assetDir(id), { recursive: true })
+      await writeFile(join(this.assetDir(id), name), bytes)
+      return { name, ...imageSize(bytes) }
+    })
   }
 
   private async imageData(doc: MindMapDoc): Promise<(src: string) => string | null> {

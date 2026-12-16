@@ -1,15 +1,15 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { ComfyRuntime } from '../src/comfyui/host/runtime.js'
-import { ComfyHttpGateway } from '../src/comfyui/host/gateway.js'
-import * as assets from '../src/comfyui/assets.js'
+import { ComfyRuntime } from '../src/tools/comfyui/host/runtime.js'
+import { ComfyHttpGateway } from '../src/tools/comfyui/host/gateway.js'
+import * as assets from '../src/tools/comfyui/assets.js'
 
 // The port boundary is a rule about imports, so it is asserted against the source: fs, fetch and
 // spawn live in io.ts (plus the adapters that consume it), and business modules reach the network
 // through the gateway and the disk through the settings/artifact adapters.
 
-const root = resolve(import.meta.dirname, '../src/comfyui')
+const root = resolve(import.meta.dirname, '../src/tools/comfyui')
 const ADAPTER = 'host/io.ts'
 
 async function sources(dir: string): Promise<string[]> {

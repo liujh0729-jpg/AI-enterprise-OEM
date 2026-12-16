@@ -126,7 +126,7 @@ describe('左下角账户行', () => {
 
   it('把账户行注册进 settings.launcher 并压过内核账号菜单，旧的独立挂载点已移除', async () => {
     const ctx = new Context()
-    const entries: Array<{ options: { name: string; priority?: number; inject?: () => unknown }; component: unknown }> = []
+    const entries: Array<{ options: { name: string; id?: string; order?: number; priority?: number; inject?: () => unknown }; component: unknown }> = []
     ctx.provide('locale', new LocaleRuntime(ctx))
     ctx.provide('uiWorkspace', { startSession: vi.fn() } as never)
     ctx.provide('slots', {
@@ -143,23 +143,25 @@ describe('左下角账户行', () => {
     expect(injected?.hooks?.linkBrand).toBeTruthy()
     expect(injected?.hooks?.messages).toBeTruthy()
     expect(typeof injected?.refresh).toBe('function')
+    // The feedback trigger rides the settings header action list after the
+    // open-configuration action (order 0), not the account row.
+    const feedback = entries.find(candidate => candidate.options.name === 'settings.action' && candidate.options.id === 'awbotdsh-feedback')
+    expect(feedback?.options.order).toBeGreaterThan(0)
     for (const gone of ['sidebar.footer.action', 'conversation.session.header.utilities']) {
       expect(entries.some(candidate => candidate.options.name === gone)).toBe(false)
     }
   })
 
-  it('已登录显示用户名，铃铛与灯泡排在其右侧', () => {
+  it('已登录显示用户名，铃铛排在其右侧且账号行不再含提建议按钮', () => {
     mount(BOUND)
     expect(screen.getByText('张三')).toBeTruthy()
     const bell = screen.getByRole('button', { name: zh['bell.open'] })
-    const feedback = screen.getByRole('button', { name: zh['feedback.open'] })
     const account = screen.getByRole('button', { name: zh['account.menu'] })
     const row = account.closest('div')
     expect(row?.contains(bell)).toBe(true)
-    expect(row?.contains(feedback)).toBe(true)
+    expect(screen.queryByRole('button', { name: zh['feedback.open'] })).toBeNull()
     const all: HTMLElement[] = Array.from(row?.querySelectorAll('button') ?? [])
     expect(all.indexOf(account)).toBeLessThan(all.indexOf(bell))
-    expect(all.indexOf(bell)).toBeLessThan(all.indexOf(feedback))
   })
 
   it('未绑定显示提示；菜单里可直达设备绑定页', () => {

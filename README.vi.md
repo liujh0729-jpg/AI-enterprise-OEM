@@ -660,7 +660,7 @@ Tham gia nhóm thảo luận hệ thống dịch vụ doanh nghiệp AI, quét m
 
 Mã nguồn phía nền tảng (backend, frontend, các gói hợp đồng và script nền tảng) được phát hành theo [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only);
 [`awbot-app/`](awbot-app/PROVENANCE.md) chứa mã nguồn tương ứng theo AGPL của ứng dụng AWBot trên Android;
-mã nguồn ứng dụng desktop AWBotDSH và các plugin DSH của ứng dụng được đưa vào kho lưu trữ này tại [`awbotdsh-client/`](awbotdsh-client/PROVENANCE.md) theo giấy phép MIT gốc.
+mã nguồn ứng dụng desktop AWBotDSH và các plugin DSH của ứng dụng được đưa vào kho lưu trữ này tại [`awbotdsh-client/`](awbotdsh-client/SOURCE.md) theo giấy phép MIT gốc.
 **Bản cộng đồng và bản thương mại có mã nguồn hoàn toàn giống nhau** — cùng tính năng, cùng mô-đun,
 cùng nhịp phát hành. Bạn có thể tải về, triển khai, sửa đổi và dùng cho mục đích thương mại mà không cần mua bất cứ thứ gì,
 với điều kiện tuân thủ AGPL: khi cung cấp dịch vụ cho người dùng qua mạng, phải cung cấp mã nguồn tương ứng cho họ (Điều 13).

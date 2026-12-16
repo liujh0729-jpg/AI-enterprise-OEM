@@ -42,7 +42,7 @@ interface OnlineState {
 }
 
 /** 宿主 ui-session 插件注入的上下文面；本包类型面未引用该插件，只声明用到的成员。 */
-interface InsightContext extends Context {
+interface InsightContext extends Omit<Context, 'uiSession'> {
   uiSession: { current: {
     subscribe: (listener: () => void) => () => void
     getSnapshot: () => SessionBinding | undefined
@@ -135,7 +135,7 @@ export function apply(ctx: Context): void {
   }
 
   function Frame({ t, compact = false, close }: { t: Translate; compact?: boolean; close?: () => void }) {
-    const session = (ctx as InsightContext).uiSession.current
+    const session = (ctx as unknown as InsightContext).uiSession.current
     const binding = useSyncExternalStore(session.subscribe, session.getSnapshot)
     const sessionId = binding?.props?.sessionId || binding?.key || ''
     return <div style={{ height: compact ? 'min(780px,85vh)' : '100%', width: '100%', minHeight: 0, display: 'flex', flexDirection: 'column' }}>

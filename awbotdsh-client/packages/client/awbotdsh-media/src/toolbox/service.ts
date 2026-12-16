@@ -11,6 +11,7 @@ import { toolboxModels } from '../models/model-catalog.js'
 import type { ToolTaskManager } from './tasks.js'
 import { saveUpload, importLocalFile } from './assets.js'
 import { ensureCloudAssets, syncToolArtifacts } from '../library/artifact-sync.js'
+import { toolboxProvenanceOf } from './artifact-provenance.js'
 
 const MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 
@@ -88,7 +89,20 @@ export class DramaToolbox {
         log: (line) => { controls.log(line) },
       })
       const result = await executor.run(payload, run)
-      const sync = await syncToolArtifacts(this.ctx, { workspaceDir: workspace, projectId, settings, result })
+      // 产物来源用本任务身份与本次实际模型：工具箱、画布、Agent 共用同一个产物库。
+      const provenance = toolboxProvenanceOf({
+        jobId: controls.jobId,
+        model: run.resolvedModels[0] ?? '',
+        prompt: typeof payload.prompt === 'string' ? payload.prompt : '',
+        params: payload,
+      })
+      const sync = await syncToolArtifacts(this.ctx, {
+        workspaceDir: workspace,
+        projectId,
+        settings,
+        result,
+        ...(provenance === undefined ? {} : { provenance }),
+      })
       // 本次运行实际解析出的模型随任务保留，工具结果裁剪时回填为 resolvedModel。
       const base = result && typeof result === 'object' && !Array.isArray(result)
         ? result as Record<string, unknown>

@@ -179,17 +179,22 @@ function profileValue(profile: Record<string, string>, key: string): string {
   return raw
 }
 
-/** 请求体 → 受控的企业现状文本：只保留清单内字段，长度封顶；必填与枚举在入口拦住。 */
+/**
+ * 请求体 → 受控的企业现状文本：只保留清单内字段，长度封顶；枚举在入口拦住。
+ * 给了一句话提示词（prompt）时，结构化字段全部可空，用户只需描述企业情况。
+ */
 export function normalizeFdeProfile(body: Record<string, unknown>): Record<string, string> {
+  const prompt = text(body.prompt).trim().slice(0, 8000)
   const profile: Record<string, string> = {}
   for (const field of FDE_PROFILE_FIELDS) {
     const value = text(body[field.key]).trim().slice(0, field.maxLength || 2000)
-    if (field.required && !value) throw new Error(`请填写「${field.label}」`)
+    if (field.required && !value && !prompt) throw new Error(`请填写「${field.label}」，或直接在提示词里描述企业情况`)
     if (field.control === 'select' && value && field.options.length && !field.options.some(item => item.value === value)) {
       throw new Error(`「${field.label}」取值不合法`)
     }
     profile[field.key] = value
   }
+  if (prompt) profile.prompt = prompt
   return profile
 }
 
@@ -264,7 +269,11 @@ export function buildFdeMessages(profile: Record<string, string>): { system: str
   ].join('\n')
 
   const refDoc = text(profile.referenceDoc).trim()
+  const freePrompt = text(profile.prompt).trim()
   const user = [
+    freePrompt
+      ? ['【用户的一句话需求】', freePrompt, '', '按上面这份描述分析企业；下面结构化字段已填的部分作为补充事实，未填的不要臆造。', ''].join('\n')
+      : '',
     '【企业画像】',
     `企业名称：${profileValue(profile, 'companyName')}`,
     `所属行业：${industryLabel}`,

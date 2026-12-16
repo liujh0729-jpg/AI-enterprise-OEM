@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 import { expect, it, onTestFinished } from 'vitest'
 import { launchWebScaffold, watchConsole } from './scaffold.ts'
-import { ZH_BROWSER_LOCALE } from './support.ts'
+import { openSidebarPanel, ZH_BROWSER_LOCALE } from './support.ts'
 
 const DRAMA = fileURLToPath(new URL('../../../packages/client/awbotdsh-media/package.json', import.meta.url))
 
@@ -29,7 +29,7 @@ it('serves the audio/video panel without the optional AIPDD media plugin', async
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: ZH_BROWSER_LOCALE })
   const browserConsole = watchConsole(page)
   await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
-  await page.getByRole('button', { name: '创作', exact: true }).first().click()
+  await openSidebarPanel(page, '创作')
   const frame = page.frameLocator('iframe[title="创作工作台"]')
   await frame.getByRole('heading', { name: '创作', exact: true }).waitFor()
   await expect.poll(() => frame.getByRole('button', { name: '打开', exact: true }).count(), { timeout: 15_000 }).toBeGreaterThan(0)

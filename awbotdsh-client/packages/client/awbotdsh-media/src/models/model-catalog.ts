@@ -15,10 +15,11 @@ import type { DramaSettings } from '../types.js'
 import {
   classifyCapabilities,
   creationDefaultOf,
+  globalDefaultOf,
   hostModelDefaults,
-  hostPlatformDefaults,
   MEDIA_KINDS,
   missingModelError,
+  MODEL_DEFAULT_CATEGORIES,
   modelRefOf,
   readModelDirectory,
   type CapabilityBasis,
@@ -134,8 +135,15 @@ export interface CapabilityCatalogPayload extends ModelCatalogPayload {
   readonly defaults: CatalogDefaults
 }
 
-/** 面板顺序的分类列表。 */
-const CATEGORIES: readonly ModelCategory[] = ['image', 'video', 'audio', 'music', 'text', 'vision', 'embedding', 'enhance']
+/**
+ * 面板顺序的分类列表，用于目录里的能力分组。
+ *
+ * 只取真正的能力分类：`repair` 是设置里的默认分类而不是目录能力，`asr` 在面板归入
+ * `other`（音频分类）展示，因此两者都不在这里出现。默认值的键见
+ * `MODEL_DEFAULT_CATEGORIES`。
+ */
+const CATEGORIES: readonly CatalogCapability[] = MODEL_DEFAULT_CATEGORIES
+  .filter((kind): kind is CatalogCapability => kind !== 'repair' && kind !== 'asr')
 
 /** 能力分类的中文标签。 */
 const CAPABILITY_LABEL: Record<CatalogCapability, string> = {
@@ -240,7 +248,7 @@ export async function buildModelCatalog(ctx: Context, settings?: DramaSettings):
     modelIds: models.filter(model => model.capabilities.includes(kind)).map(model => model.id),
   }))
   const creation = {} as Record<ModelCategory, string>
-  for (const category of CATEGORIES) {
+  for (const category of MODEL_DEFAULT_CATEGORIES) {
     creation[category] = settings === undefined ? '' : creationDefaultOf(settings, category)
   }
   const modelDefaults: CatalogDefaults = { global: hostModelDefaults(ctx), creation }
@@ -354,19 +362,18 @@ function textDefaultId(models: readonly ToolModelOption[], fallback: ModelRef | 
 /**
  * 工具页选模型目录：从统一目录投影 picker 列表与预选值。
  *
- * 预选只来自创作默认、平台默认与宿主文本默认；目录里列出的模型本身不构成默认，
- * 也不会把目录首项当成默认。
+ * 预选只来自创作默认、全局默认（`awbotdshModelDefaults` 分类默认先于平台默认）
+ * 与宿主文本默认；目录里列出的模型本身不构成默认，也不会把目录首项当成默认。
  * @param ctx - 宿主上下文。
- * @param settings - 创作设置；其分类默认先于平台默认。
+ * @param settings - 创作设置；其分类默认先于全局默认。
  * @returns 工具页目录响应。
  */
 export async function toolboxModels(ctx: Context, settings?: DramaSettings): Promise<ToolboxCatalogPayload> {
   const catalog = await buildModelCatalog(ctx, settings)
   const { defaults: _catalogDefaults, ...unified } = catalog
-  const platformDefaults = hostPlatformDefaults(ctx)
   const defaults: ToolboxCatalogPayload['defaults'] = {}
   const ownText = settings === undefined ? '' : creationDefaultOf(settings, 'text')
-  const textValue = textDefaultId(catalog.textModels, catalog.textSelection, ownText || platformDefaults.text)
+  const textValue = textDefaultId(catalog.textModels, catalog.textSelection, ownText || globalDefaultOf(ctx, 'text'))
   if (textValue) defaults.text = textValue
   const hasMedia = MEDIA_KINDS.some(kind => catalog.pickers[kind].length > 0)
   if (hasMedia) {
@@ -377,8 +384,8 @@ export async function toolboxModels(ctx: Context, settings?: DramaSettings): Pro
         defaults[kind] = own
         continue
       }
-      const inherited = platformDefaults[kind]
-      if (inherited !== undefined && inherited !== '' && options.some(option => option.id === inherited)) defaults[kind] = inherited
+      const inherited = globalDefaultOf(ctx, kind)
+      if (inherited !== '' && options.some(option => option.id === inherited)) defaults[kind] = inherited
     }
   }
   return {

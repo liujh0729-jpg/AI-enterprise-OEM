@@ -241,6 +241,46 @@ export function publicUrl(config: S3Config, key: string): string {
   return `https://${config.bucket}.${host}/${encodeKey(key)}`
 }
 
+/** 预签名分享链接的最长有效期：S3 兼容接口的上限是 7 天。 */
+export const S3_MAX_SHARE_EXPIRES = 7 * 24 * 60 * 60
+
+/**
+ * 生成带过期时间的只读分享链接（SigV4 预签名 GET）。
+ *
+ * 链接只在有效期内可用，任何拿到链接的人都能读取该对象，因此分享前要确认内容可以外传。
+ * @param config - 存储配置。
+ * @param key - 对象键（相对桶，含前缀）。
+ * @param expiresSeconds - 有效期（秒），缺省 1 小时，超过 7 天按 7 天处理。
+ * @param date - 签名时间，测试可注入。
+ * @returns 可直接发给别人的 HTTPS 链接。
+ */
+export function presignedGetUrl(config: S3Config, key: string, expiresSeconds: number = 3600, date: Date = new Date()): string {
+  const expires = Math.min(S3_MAX_SHARE_EXPIRES, Math.max(60, Math.floor(expiresSeconds) || 3600))
+  const { origin, host } = hostOf(config.endpoint)
+  const amzDate = date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')
+  const shortDate = amzDate.slice(0, 8)
+  const scope = `${shortDate}/${config.region}/s3/aws4_request`
+  const canonicalUri = '/' + encodeKey(key)
+  // 预签名把凭据与日期放进查询串，只签 host 头。
+  const query: Record<string, string> = {
+    'X-Amz-Algorithm': 'AWS4-HMAC-SHA256',
+    'X-Amz-Credential': `${config.accessKeyId}/${scope}`,
+    'X-Amz-Date': amzDate,
+    'X-Amz-Expires': String(expires),
+    'X-Amz-SignedHeaders': 'host',
+  }
+  const canonicalQuery = Object.entries(query)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([k, v]) => `${encodeSegment(k)}=${encodeSegment(v)}`)
+    .join('&')
+  const canonicalRequest = ['GET', canonicalUri, canonicalQuery, `host:${host}\n`, 'host', 'UNSIGNED-PAYLOAD'].join('\n')
+  const stringToSign = ['AWS4-HMAC-SHA256', amzDate, scope, sha256Hex(canonicalRequest)].join('\n')
+  const signingKey = hmac(hmac(hmac(hmac(`AWS4${config.secretAccessKey}`, shortDate), config.region), 's3'), 'aws4_request')
+  const signature = createHmac('sha256', signingKey).update(stringToSign).digest('hex')
+  const bucketHost = `${config.bucket}.${host}`
+  return `${origin.replace(host, bucketHost)}${canonicalUri}?${canonicalQuery}&X-Amz-Signature=${signature}`
+}
+
 /**
  * 上传一个对象：小于阈值单次 PUT，超过阈值走分片上传。
  * 分片上传在失败时尽力 abort，避免留下未完成的半成品。

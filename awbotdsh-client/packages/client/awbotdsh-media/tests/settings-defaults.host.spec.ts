@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { STAGE_DURATION_RANGE, STAGE_FOCAL_RANGE, STAGE_FPS_OPTIONS } from '../src/contract/stage.ts'
 import { defaultSettings, normalizeSettings } from '../src/settings.ts'
 
 describe('视频分辨率创作默认', () => {
@@ -23,12 +24,14 @@ describe('分类模型默认', () => {
     expect(settings.enhanceModel).toBe('')
     expect(settings.textSelection).toBeNull()
     expect(settings.visionSelection).toBeNull()
+    expect(settings.repairSelection).toBeNull()
   })
 
   it('保存用户选择的分类默认', () => {
     const settings = normalizeSettings({
       textSelection: { provider: 'deepseek-official', model: 'deepseek-v4' },
       visionSelection: { provider: 'deepseek-official', model: 'deepseek-v4-vision' },
+      repairSelection: { provider: 'deepseek-official', model: 'deepseek-v4' },
       imageModel: 'ap-seedream-5.0-pro',
       videoModel: 'ap-minimax-h3',
       ttsModel: 'ap-indextts-2',
@@ -39,6 +42,7 @@ describe('分类模型默认', () => {
     })
     expect(settings.textSelection).toEqual({ provider: 'deepseek-official', model: 'deepseek-v4' })
     expect(settings.visionSelection).toEqual({ provider: 'deepseek-official', model: 'deepseek-v4-vision' })
+    expect(settings.repairSelection).toEqual({ provider: 'deepseek-official', model: 'deepseek-v4' })
     expect(settings.imageModel).toBe('ap-seedream-5.0-pro')
     expect(settings.videoModel).toBe('ap-minimax-h3')
     expect(settings.ttsModel).toBe('ap-indextts-2')
@@ -48,11 +52,67 @@ describe('分类模型默认', () => {
     expect(settings.enhanceModel).toBe('ap-super-res-4k')
   })
 
+  it('修复选择缺 provider 或 model 时按未设置（继承全局）保存', () => {
+    expect(normalizeSettings({ repairSelection: { provider: '', model: 'deepseek-v4' } }).repairSelection).toBeNull()
+    expect(normalizeSettings({ repairSelection: { provider: 'p', model: '' } }).repairSelection).toBeNull()
+    expect(normalizeSettings({ repairSelection: null }).repairSelection).toBeNull()
+  })
+
   it('非法向量维度与未知超清模型回退，视觉默认允许空 provider', () => {
     const fallback = normalizeSettings({ embeddingDimension: -1 })
     expect(fallback.embeddingDimension).toBe(0)
 
     const vision = normalizeSettings({ visionSelection: { provider: '', model: 'ap-vision-1' } })
     expect(vision.visionSelection).toEqual({ provider: '', model: 'ap-vision-1' })
+  })
+})
+
+describe('3D 导演台默认设置', () => {
+  it('默认值与契约范围一致', () => {
+    const settings = defaultSettings()
+    expect(STAGE_FPS_OPTIONS).toContain(settings.stageFps)
+    expect(settings.stageDurationSeconds).toBeGreaterThanOrEqual(STAGE_DURATION_RANGE.min)
+    expect(settings.stageDurationSeconds).toBeLessThanOrEqual(STAGE_DURATION_RANGE.max)
+    expect(settings.stageFocalLength).toBeGreaterThanOrEqual(STAGE_FOCAL_RANGE.min)
+    expect(settings.stageFocalLength).toBeLessThanOrEqual(STAGE_FOCAL_RANGE.max)
+    expect(settings.stageAspectRatio).toMatch(/^\d+(?:\.\d+)?:\d+(?:\.\d+)?$/u)
+    expect(normalizeSettings({})).toEqual(settings)
+  })
+
+  it('接受合法值', () => {
+    const settings = normalizeSettings({
+      stageFps: 30,
+      stageDurationSeconds: 8,
+      stageFocalLength: 85,
+      stageAspectRatio: '9:16',
+    })
+    expect(settings.stageFps).toBe(30)
+    expect(settings.stageDurationSeconds).toBe(8)
+    expect(settings.stageFocalLength).toBe(85)
+    expect(settings.stageAspectRatio).toBe('9:16')
+    expect(normalizeSettings({ stageAspectRatio: 'custom:2.35:1' }).stageAspectRatio).toBe('custom:2.35:1')
+  })
+
+  it('非法值逐项回退默认，越界值钳制到契约范围', () => {
+    const fallback = defaultSettings()
+    const illegal = normalizeSettings({
+      stageFps: 29,
+      stageDurationSeconds: 'abc',
+      stageFocalLength: 'abc',
+      stageAspectRatio: 'wide',
+    })
+    expect(illegal.stageFps).toBe(fallback.stageFps)
+    expect(illegal.stageDurationSeconds).toBe(fallback.stageDurationSeconds)
+    expect(illegal.stageFocalLength).toBe(fallback.stageFocalLength)
+    expect(illegal.stageAspectRatio).toBe(fallback.stageAspectRatio)
+
+    const clamped = normalizeSettings({
+      stageDurationSeconds: 0,
+      stageFocalLength: 500,
+      stageAspectRatio: '0:9',
+    })
+    expect(clamped.stageDurationSeconds).toBe(STAGE_DURATION_RANGE.min)
+    expect(clamped.stageFocalLength).toBe(STAGE_FOCAL_RANGE.max)
+    expect(clamped.stageAspectRatio).toBe(fallback.stageAspectRatio)
   })
 })

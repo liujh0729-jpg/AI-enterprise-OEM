@@ -6,3 +6,8 @@
       config:
         path: /mcp
         consent: elicit
+# 本项目不使用 DeepSeek 账号：不挂载账号模型路由，模型由用户或平台绑定的渠道提供。
+- id: llm-deepseek-account
+  disabled: true
+- id: ui-account-notifications
+  disabled: true

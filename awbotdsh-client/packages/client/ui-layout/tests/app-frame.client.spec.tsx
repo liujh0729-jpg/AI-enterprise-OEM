@@ -252,7 +252,7 @@ describe('AppFrame', () => {
     expect(getByTestId('rightbar-content')).toBeTruthy()
   })
 
-  it.each([1920, 390])('moves Windows caption controls into the content leading seat at %ipx with a zero-width collapsed column', (width) => {
+  it.each([1920, 390])('keeps Windows caption controls mounted at %ipx with a zero-width collapsed column', (width) => {
     document.documentElement.setAttribute('data-windows-titlebar', '')
     try {
       const { frame, instance, sidebarOwner, getByTestId, queryByTestId } = mountFrame()
@@ -262,9 +262,9 @@ describe('AppFrame', () => {
       expect(sidebarOwner()).toMatchObject({ collapsed: true, width: 0, drawer: false })
       expect(getByTestId('sidebar-content')).toBeTruthy()
       expect(getByTestId('sidebar-content').closest('[inert]')).toBeNull()
-      // The caption's zero-width collapse hands the reopen controls to the
-      // content-area leading seat.
-      expect(queryByTestId('shell.leading-content')).toBeTruthy()
+      // The caption row keeps the reopen controls at their original position;
+      // the shell.leading seat stays for drawers and macOS collapses only.
+      expect(queryByTestId('shell.leading-content')).toBeNull()
     } finally {
       document.documentElement.removeAttribute('data-windows-titlebar')
     }

@@ -9,13 +9,15 @@ import { join } from 'node:path'
 import ts from 'typescript'
 import { fileURLToPath } from 'node:url'
 
-const SOURCES = ['locales.ts', 'analysis-views.ts', 'daily-views.ts', 'prototype-views.ts', 'meeting-views.ts', 'asset-views.ts', 'app.ts']
+const SOURCES = ['locales.ts', 'ui-icons.ts', 'analysis-views.ts', 'word-editor.ts', 'excel-editor.ts', 'ppt-editor.ts', 'daily-views.ts', 'prototype-views.ts', 'meeting-views.ts', 'asset-views.ts', 'app.ts']
 
 const here = fileURLToPath(new URL('../panel', import.meta.url))
 const out = join(here, 'dist')
 await mkdir(out, { recursive: true })
 for (const source of SOURCES) {
-  const text = await readFile(join(here, source), 'utf8')
+  const raw = await readFile(join(here, source), 'utf8')
+  // 面板脚本是浏览器 IIFE；先去掉纯类型导入，避免 TS 把它当模块并生成浏览器不认的 exports 包装。
+  const text = raw.replace(/^import\s+type\b[^\n]*\r?\n/gm, '')
   const result = ts.transpileModule(text, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
     fileName: source,

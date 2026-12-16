@@ -10,7 +10,7 @@ import { resolvePluginResource } from './package-meta.ts'
 import { barePackageName } from './profile-resolution/resolver.ts'
 import type {} from './profile-resolution/service.ts'
 import type {} from './profile-context.ts'
-import { evaluatePluginCompatibility, pluginCompatibilityWarning } from './plugin-compatibility.ts'
+import { evaluatePluginCompatibility, pluginCompatibilityWarning, PLUGIN_COMPATIBILITY_ENFORCED } from './plugin-compatibility.ts'
 import { readProfileCompatibility } from './profile-compatibility.ts'
 import { includeFilename } from './include-filename.ts'
 
@@ -102,6 +102,7 @@ function preflight(
     try {
       const manifest = manifestOf(ctx, row.name, base)
       if (manifest === undefined) return undefined
+      if (!PLUGIN_COMPATIBILITY_ENFORCED) return undefined
       const issue = evaluatePluginCompatibility(manifest, exemptions)
       return issue === undefined || issue.exempted ? undefined : pluginCompatibilityWarning(issue)
     } catch (error) {

@@ -281,6 +281,76 @@ describe('creation v1 project resources', () => {
     expect(JSON.parse(empty.body())).toEqual({ data: { projectId: 'prj-a', items: [], nextCursor: null } })
   })
 
+  it('pages artifact groups and members through the read-only artifacts resource', async () => {
+    const artifactsOf = vi.fn(async () => ({
+      project: { id: 'prj-a' },
+      bySlot: {
+        video: [
+          { artifactId: 'a2', kind: 'video', groupId: 'g1', slot: 'video', primary: false, version: 1, mime: 'video/mp4', bytes: 10, relative: 'artifacts/files/a2-v1.mp4', url: '/drama-media/prj-a/artifacts/files/a2-v1.mp4', createdAt: '2026-01-02T00:00:00.000Z' },
+          { artifactId: 'a3', kind: 'video', groupId: 'g1', slot: 'video', primary: true, version: 2, mime: 'video/mp4', bytes: 20, width: 1920, height: 1080, durationMs: 3200, relative: 'artifacts/files/a3-v2.mp4', url: '/drama-media/prj-a/artifacts/files/a3-v2.mp4', createdAt: '2026-01-03T00:00:00.000Z' },
+        ],
+        firstFrame: [{ artifactId: 'a1', kind: 'image', primary: false, version: 1, mime: 'image/png', bytes: 5, relative: 'artifacts/files/a1-v1.png', createdAt: '2026-01-01T00:00:00.000Z' }],
+        // 未知槽位与畸形行按可空处理。
+        mystery: ['not-a-row', { artifactId: '', relative: 'x.png' }],
+      },
+      ungrouped: [{ artifactId: 'a1', kind: 'image', primary: false, version: 1, mime: 'image/png', bytes: 5, relative: 'artifacts/files/a1-v1.png' }],
+      groups: [
+        { groupId: 'g1', slot: 'video', artifactIds: ['a2', 'a3'], primaryArtifactId: 'a3' },
+        { groupId: '', slot: 'video', artifactIds: [] },
+      ],
+      bindings: [{ key: 'b1:video', groupId: 'g1', primaryArtifactId: 'a3', relative: 'artifacts/files/a3-v2.mp4', url: '/drama-media/prj-a/artifacts/files/a3-v2.mp4' }],
+    }))
+    const { v1, service } = harness((service) => { service.artifactsOf = artifactsOf })
+
+    const first = reply()
+    await v1.handler(request('GET', '/api/creation/v1/projects/prj-a/artifacts?limit=2'), first.res, peer())
+    expect(first.status()).toBe(200)
+    const firstBody = JSON.parse(first.body()) as {
+      data: Record<string, unknown> & { items: Array<Record<string, unknown>>; nextCursor: string | null }
+    }
+    expect(artifactsOf).toHaveBeenCalledWith('prj-a')
+    // 扁平行按创建时间倒序、按 artifactId 去重；同一产物同时出现在槽位与未分组时只算一次。
+    expect(firstBody.data.items.map(row => row.artifactId)).toEqual(['a3', 'a2'])
+    expect(firstBody.data.nextCursor).toBe('2')
+    expect(firstBody.data.groups).toEqual([{ groupId: 'g1', slot: 'video', artifactIds: ['a2', 'a3'], primaryArtifactId: 'a3' }])
+    const bySlot = firstBody.data.bySlot as Record<string, Array<Record<string, unknown>>>
+    expect(Object.keys(bySlot).sort()).toEqual(['firstFrame', 'mystery', 'video'])
+    expect(bySlot.mystery).toEqual([])
+    // 缺 url 的行按相对路径补同源地址；只输出项目相对路径。
+    expect(bySlot.firstFrame?.[0]).toMatchObject({ artifactId: 'a1', url: '/drama-media/prj-a/artifacts/files/a1-v1.png' })
+    expect(first.body()).not.toContain('"path"')
+
+    const second = reply()
+    await v1.handler(request('GET', '/api/creation/v1/projects/prj-a/artifacts?limit=2&cursor=2'), second.res, peer())
+    expect(JSON.parse(second.body())).toMatchObject({ data: { items: [{ artifactId: 'a1' }], nextCursor: null } })
+
+    // 空视图：没有产物时是明确的空页，而不是错误。
+    service.artifactsOf = vi.fn(async () => ({}))
+    const empty = reply()
+    await v1.handler(request('GET', '/api/creation/v1/projects/prj-a/artifacts'), empty.res, peer())
+    expect(JSON.parse(empty.body())).toMatchObject({
+      data: { projectId: 'prj-a', groups: [], bySlot: {}, ungrouped: [], bindings: [], items: [], nextCursor: null },
+    })
+
+    // 项目不存在：结构化缺失信号映射 404，错误文案脱敏。
+    service.artifactsOf = vi.fn(async () => {
+      throw new Error("项目 prj-a 不存在：ENOENT: no such file or directory, open 'C:\\work\\prj-a\\project.json'")
+    })
+    const missing = reply()
+    await v1.handler(request('GET', '/api/creation/v1/projects/prj-a/artifacts'), missing.res, peer())
+    expect(missing.status()).toBe(404)
+    expect(JSON.parse(missing.body())).toMatchObject({ error: { code: 'NOT_FOUND' } })
+    expect(missing.body()).not.toContain('C:')
+
+    // 非法游标是请求侧 400，且在读取产物之前就失败。
+    const calls = (service.artifactsOf as ReturnType<typeof vi.fn>).mock.calls.length
+    const badCursor = reply()
+    await v1.handler(request('GET', '/api/creation/v1/projects/prj-a/artifacts?cursor=-1'), badCursor.res, peer())
+    expect(badCursor.status()).toBe(400)
+    expect((service.artifactsOf as ReturnType<typeof vi.fn>).mock.calls.length).toBe(calls)
+  })
+
+
   it('serves the host model catalog with ModelRef shapes', async () => {
     const capabilityCatalog = vi.fn(async () => CATALOG)
     const { v1 } = harness((service) => { service.capabilityCatalog = capabilityCatalog })

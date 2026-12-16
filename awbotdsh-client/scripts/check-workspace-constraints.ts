@@ -709,6 +709,9 @@ export function checkExperimentalDependencyIsolation(
 
 /**
  * Require exact DSH ranges, tilde vendor/native ranges, and the workspace protocol elsewhere.
+ * Peer dependencies are capabilities the host provides and are exempt: plugins must stay
+ * usable across DSH versions (including non-AWBotDSH distributions), so peers may use a
+ * permissive range instead of a version the workspace happens to carry.
  *
  * A hand-written range says nothing about the version the workspace actually
  * carries, and `pnpm pack` leaves it alone: `^0.0.1` published from version
@@ -725,6 +728,7 @@ export function checkWorkspaceProtocol(manifests: readonly WorkspaceManifest[]):
   const errors: string[] = []
   for (const { dir, manifest } of manifests) {
     for (const section of dependencySections) {
+      if (section === 'peerDependencies') continue
       for (const [name, range] of Object.entries(manifest[section] ?? {})) {
         if (!members.has(name)) continue
         const expected = name === '@deepseek-ai/dsh' || name.startsWith('@deepseek-ai/dsh-')

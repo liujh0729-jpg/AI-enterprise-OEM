@@ -5,6 +5,7 @@
 export * from './ids.js'
 export * from './errors.js'
 export * from './project.js'
+export * from './stage.js'
 export * from './artifact.js'
 export * from './job.js'
 export * from './model.js'

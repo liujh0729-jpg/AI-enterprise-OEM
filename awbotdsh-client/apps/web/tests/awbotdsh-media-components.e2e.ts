@@ -2,7 +2,7 @@
  * 创作插件逐组件验收 e2e（只读产品代码，不改 panel/** 与 src/**）。
  *
  * 覆盖：首页 6 卡片、AI图像创作入口（iframe → 父级编辑器）、AI 剪映自动化（默认模板库 →
- * 创建模板 → 制作表单）与无文本模型时的失败提示、画布 9 节点渲染与图片/视频/音频配置层字段、设置 9 类
+ * 创建模板 → 制作表单）与无文本模型时的失败提示、画布 9 节点渲染与图片/视频/音频配置层字段、设置 10 类
  * 模型分类与继承提示/恢复继承、环境监测页的 ffmpeg/ffprobe/剪映/CapCut/ComfyUI/
  * Blender 检测项与官方下载入口。
  *
@@ -18,7 +18,10 @@ import type { Browser, Page } from 'playwright'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { launchWebScaffold, watchConsole, type WebScaffold } from './scaffold.ts'
-import { ZH_BROWSER_LOCALE } from './support.ts'
+import { openSidebarPanel, ZH_BROWSER_LOCALE } from './support.ts'
+
+// 本机已集成的 Chromium 内核在仓库外；指定路径时复用它，不复制进源码仓库。
+const executablePath = process.env.DSH_PLAYWRIGHT_EXECUTABLE_PATH
 
 const MEDIA_DIR = fileURLToPath(new URL('../../../packages/client/awbotdsh-media/', import.meta.url))
 const API_LINK_DIR = fileURLToPath(new URL('../../../packages/client/awbotdsh-api-link/', import.meta.url))
@@ -26,9 +29,9 @@ const DIST_INDEX = fileURLToPath(new URL('../dist/index.html', import.meta.url))
 
 const NODE_IDS = ['upload', 'style', 'screenplay', 'script', 'storyboard', 'image', 'video', 'audio', 'compose'] as const
 const NODE_TITLES = ['小说/素材', '风格', '剧本', '分镜', '分镜板', '图片', '视频', '配音', '合成']
-const MODEL_TABS = ['图片', '视频', '音频', '音乐', '文本', '视觉理解', '向量（Embedding）', '超清', '其它']
+const MODEL_TABS = ['图片', '视频', '音频', '音乐', '文本', '视觉理解', '分镜修复', '向量（Embedding）', '超清', '其它']
 
-const HOME_CARDS = ['音视频工具', '影视画布', 'AI 剪映自动化', 'AI图像创作', '3D / 白模', 'ComfyUI']
+const HOME_CARDS = ['AI图像创作', '音视频工具', '影视画布', 'AI 剪映自动化', '3D 导演台', 'ComfyUI']
 
 interface PanelState {
   currentId: string
@@ -57,7 +60,7 @@ const ENV_REPORT = {
   ],
 }
 
-const available = existsSync(DIST_INDEX) && existsSync(chromium.executablePath())
+const available = existsSync(DIST_INDEX) && (executablePath !== undefined || existsSync(chromium.executablePath()))
 
 describe.skipIf(!available)('web e2e: 创作插件逐组件验收', () => {
   let scaffold: WebScaffold
@@ -77,7 +80,7 @@ describe.skipIf(!available)('web e2e: 创作插件逐组件验收', () => {
         ],
       },
     })
-    browser = await chromium.launch()
+    browser = await chromium.launch(executablePath === undefined ? {} : { executablePath })
   }, 180_000)
 
   afterAll(async () => {
@@ -130,6 +133,33 @@ describe.skipIf(!available)('web e2e: 创作插件逐组件验收', () => {
     }, null, 2), 'utf8')
   }
 
+  /** 写一个独立项目供导演台验收，避免与画布验收用的空项目互相影响。 */
+  async function seedStageProject(): Promise<void> {
+    const now = new Date().toISOString()
+    const dir = join(harnessHome, 'awbotdsh-media', 'projects', 'stage-e2e')
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'project.json'), JSON.stringify({
+      version: 2,
+      id: 'stage-e2e',
+      title: '导演台验收',
+      createdAt: now,
+      updatedAt: now,
+      sourceFile: 'source.md',
+      sourceChars: 0,
+      style: { aspectRatio: '9:16', targetEpisodes: 12, targetBeats: 18, genre: '', tone: '' },
+      stages: {},
+      bible: null,
+      chapters: [],
+      characters: [],
+      scenes: [],
+      props: [],
+      episodes: [],
+      prompts: {},
+      canvasLayoutVersion: 3,
+      whiteModels: [],
+    }, null, 2), 'utf8')
+  }
+
   /** 打开项目并等画布渲染（新项目是空画布，节点需要手动添加）。 */
   async function openSeededProject(page: Page): Promise<void> {
     await page.evaluate(async () => {
@@ -160,12 +190,12 @@ describe.skipIf(!available)('web e2e: 创作插件逐组件验收', () => {
     await page.getByRole('menuitem', { name: '设置', exact: true }).click()
   }
 
-  it('首页展示 6 个入口卡片，并覆盖 AI图像创作与剪映自动化入口', async () => {
+  it('首页展示图像与音视频、自媒体运营两个板块的 9 个入口卡片', async () => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: ZH_BROWSER_LOCALE })
     const tripwire = watchConsole(page)
     try {
       await openPanel(page, '/drama')
-      // 当前口径是 6 个入口：图像创作工具已并入编辑器，ComfyUI 依赖本机服务排在最后。
+      // 两个板块：图像与音视频 6 张，自媒体运营 3 张（营销面板聚合入口）。
       expect(await page.locator('#app .feature-card').count()).toBe(HOME_CARDS.length)
       const titles = await page.locator('#app .feature-card h3').allTextContents()
       expect(titles).toEqual(HOME_CARDS)
@@ -180,43 +210,65 @@ describe.skipIf(!available)('web e2e: 创作插件逐组件验收', () => {
     }
   }, 90_000)
 
-  it('ComfyUI 工作台外壳：共享头部有返回工作台与标题，安装入口（官方链接/目录/压缩包）可见', async () => {
+  it('ComfyUI 卡片：点击打开自动启动并在浏览器中加载页面，右侧提供设置入口', async () => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: ZH_BROWSER_LOCALE })
     const tripwire = watchConsole(page)
+    let settingsGets = 0
     try {
+      await page.route('**/dsh-comfyui/api', async (route) => {
+        const request = route.request()
+        if (request.method() === 'POST') {
+          const body = (request.postDataJSON() ?? {}) as { op?: string }
+          if (body.op === 'launcherStart') {
+            await new Promise(resolve => setTimeout(resolve, 800))
+            await route.fulfill({ json: { phase: 'starting', connected: false } })
+            return
+          }
+          await route.fulfill({ json: { phase: 'starting', connected: false } })
+          return
+        }
+        settingsGets += 1
+        const connected = settingsGets > 1
+        await route.fulfill({
+          json: {
+            url: 'http://127.0.0.1:8188',
+            token: 'tk',
+            protocol: 'MCP',
+            launcher: {
+              phase: connected ? 'ready' : 'starting',
+              connected,
+              supported: true,
+              selected: { path: 'C:\\AI\\ComfyUI', kind: 'comfyui' },
+              targets: [],
+            },
+            installer: { phase: 'idle' },
+            mcp: { enabled: true },
+          },
+        })
+      })
+      const context = page.context()
+      await context.route('http://127.0.0.1:8188/**', route => route.fulfill({
+        contentType: 'text/html; charset=utf-8',
+        body: '<!doctype html><h1>ComfyUI fixture</h1>',
+      }))
       await skipWelcome(page)
       await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
       await page.locator('[class*="frame"]').first().waitFor({ timeout: 30_000 })
-      const create = page.getByRole('button', { name: '创作', exact: true }).first()
-      await create.waitFor({ state: 'attached' })
-      await create.focus()
-      await page.keyboard.press('Enter')
+      await openSidebarPanel(page, '创作')
       const frame = page.frameLocator('iframe[title="创作工作台"]')
       await frame.locator('.feature-card').first().waitFor({ timeout: 30_000 })
-      // ComfyUI 卡片在首页最后一张，仍可正常打开工作台。
-      await frame.locator('.feature-card:has([data-act="open-comfyui"])')
-        .getByRole('button', { name: '打开', exact: true })
-        .click()
+      const card = frame.locator('.feature-card:has([data-act="open-comfyui"])')
+      // 卡片右侧的设置按钮直接进入共享算力（这里只验收入口存在）。
+      expect(await card.locator('[data-act="open-compute-settings"]').textContent()).toBe('设置')
 
-      // 外壳头部与「音视频工具」一致：清晰的返回按钮 + 标题。
-      const back = page.getByRole('button', { name: '返回工作台', exact: true })
-      await back.waitFor({ timeout: 30_000 })
-      expect(await page.getByText('ComfyUI 工作台', { exact: true }).count()).toBe(1)
-
-      // 安装入口独立于「启动设置」：工具栏按钮始终可见，展开后有官方发布页、目录选择与压缩包直链。
-      const install = page.getByRole('button', { name: '安装 ComfyUI', exact: true })
-      await install.waitFor({ timeout: 30_000 })
-      await install.click()
-      await page.getByRole('link', { name: '官方发布页', exact: true }).waitFor({ timeout: 30_000 })
-      expect(await page.getByRole('button', { name: '选择目录…', exact: true }).count()).toBe(1)
-      expect(await page.locator('input[type="url"]').count()).toBe(1)
-      // 用户没填目录与源码前不能开始安装（目录与来源由用户决定）。
-      expect(await page.getByRole('button', { name: '开始安装', exact: true }).isDisabled()).toBe(true)
-
-      // 返回工作台后首页完好。
-      await back.click()
-      await frame.getByRole('heading', { name: '影视画布', exact: true }).waitFor({ timeout: 15_000 })
-      expect(await frame.locator('.feature-card h3').allTextContents()).toEqual(HOME_CARDS)
+      const popupPromise = context.waitForEvent('page', { timeout: 30_000 })
+      await card.getByRole('button', { name: '打开', exact: true }).click()
+      // 本机未运行：按钮显示启动中，就绪后在浏览器中加载 ComfyUI。
+      await frame.getByRole('button', { name: '正在启动 ComfyUI…', exact: true }).waitFor({ timeout: 10_000 })
+      const popup = await popupPromise
+      await popup.waitForLoadState('domcontentloaded')
+      expect(popup.url()).toBe('http://127.0.0.1:8188/')
+      await popup.getByRole('heading', { name: 'ComfyUI fixture' }).waitFor({ timeout: 15_000 })
       expect(tripwire.pageErrors).toEqual([])
     } finally {
       await page.close()
@@ -231,23 +283,115 @@ describe.skipIf(!available)('web e2e: 创作插件逐组件验收', () => {
       await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
       await page.locator('[class*="frame"]').first().waitFor({ timeout: 30_000 })
       // 侧栏「创作」贴着固定页脚，用键盘激活以避免被浮层挡住命中测试。
-      const create = page.getByRole('button', { name: '创作', exact: true }).first()
-      await create.waitFor({ state: 'attached' })
-      await create.focus()
-      await page.keyboard.press('Enter')
+      await openSidebarPanel(page, '创作')
       const frame = page.frameLocator('iframe[title="创作工作台"]')
       await frame.locator('.feature-card').first().waitFor({ timeout: 30_000 })
       await frame.locator('.feature-card:has([data-act="open-image-editor"])')
         .getByRole('button', { name: '打开', exact: true })
         .click()
-      // 父级切到 image-editor 后，内置编辑器的顶栏与导出按钮应当出现。
-      await page.getByRole('button', { name: '导出 PNG', exact: true }).waitFor({ timeout: 30_000 })
+      // 父级切到 image-editor 后，内置编辑器的顶栏与菜单应当出现。
+      await page.locator('[data-editor-menu="true"]').waitFor({ timeout: 30_000 })
       expect(await page.getByTitle('关闭 AI 图像创作', { exact: true }).count()).toBe(1)
       expect(tripwire.pageErrors).toEqual([])
     } finally {
       await page.close()
     }
   }, 90_000)
+
+  it('3D 导演台：画布平铺、四块面板透明浮层，可旋转缩放并选中对象', async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: ZH_BROWSER_LOCALE })
+    const tripwire = watchConsole(page)
+    try {
+      await seedStageProject()
+      await skipWelcome(page)
+      await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+      await page.locator('[class*="frame"]').first().waitFor({ timeout: 30_000 })
+      await openSidebarPanel(page, '创作')
+      const frame = page.frameLocator('iframe[title="创作工作台"]')
+      await frame.locator('.feature-card').first().waitFor({ timeout: 30_000 })
+      await frame.locator('.feature-card:has([data-act="open-pro3d"])')
+        .getByRole('button', { name: '打开', exact: true })
+        .click()
+      await frame.getByRole('button', { name: '打开 3D 导演台', exact: true }).waitFor({ timeout: 15_000 })
+      // 白模与预演页签和导入区已移除。
+      expect(await frame.getByText('白模与预演', { exact: true }).count()).toBe(0)
+      expect(await frame.locator('[data-act="pro3d-import"]').count()).toBe(0)
+      const select = frame.locator('[data-pro3d-project]')
+      if (await select.count() > 0) await select.selectOption('stage-e2e')
+      await frame.getByRole('button', { name: '打开 3D 导演台', exact: true }).click()
+
+      await page.getByRole('button', { name: '新建导演台', exact: true }).waitFor({ timeout: 30_000 })
+      await page.getByRole('button', { name: '新建导演台', exact: true }).click()
+      await page.getByRole('button', { name: '导入模型', exact: true }).waitFor({ timeout: 30_000 })
+      await page.locator('[class*="stage-workspace"]').waitFor({ timeout: 15_000 })
+
+      const layout = await page.evaluate(() => {
+        const pick = (token: string): HTMLElement => {
+          const found = [...document.querySelectorAll<HTMLElement>('div,aside')].find(el => String(el.className).includes(token))
+          if (!found) throw new Error('missing ' + token)
+          return found
+        }
+        const rect = (el: HTMLElement) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } }
+        const info = (token: string) => {
+          const el = pick(token)
+          const style = getComputedStyle(el)
+          return { ...rect(el), position: style.position, zIndex: Number(style.zIndex) || 0 }
+        }
+        return {
+          workspace: rect(pick('stage-workspace')),
+          viewport: info('stage-viewport'),
+          side: info('stage-side'),
+          toolbar: info('stage-toolbar'),
+          inspector: info('stage-inspector'),
+          dock: info('stage-timeline-dock'),
+        }
+      })
+      // 画布平铺铺满工作区。
+      expect(Math.abs(layout.viewport.x - layout.workspace.x)).toBeLessThanOrEqual(2)
+      expect(Math.abs(layout.viewport.y - layout.workspace.y)).toBeLessThanOrEqual(2)
+      expect(Math.abs(layout.viewport.width - layout.workspace.width)).toBeLessThanOrEqual(2)
+      expect(Math.abs(layout.viewport.height - layout.workspace.height)).toBeLessThanOrEqual(2)
+      // 资源、工具条、属性与时间轴都是浮动在画布内部的绝对定位浮层。
+      for (const panel of [layout.side, layout.toolbar, layout.inspector, layout.dock]) {
+        expect(panel.position).toBe('absolute')
+        expect(panel.zIndex).toBeGreaterThan(0)
+        expect(panel.x).toBeGreaterThanOrEqual(layout.workspace.x - 1)
+        expect(panel.y).toBeGreaterThanOrEqual(layout.workspace.y - 1)
+        expect(panel.x + panel.width).toBeLessThanOrEqual(layout.workspace.x + layout.workspace.width + 1)
+        expect(panel.y + panel.height).toBeLessThanOrEqual(layout.workspace.y + layout.workspace.height + 1)
+      }
+
+      // 加一个物体，拖动视口旋转、滚轮缩放后画面应发生变化。
+      await page.getByRole('button', { name: '+ 物体', exact: true }).click()
+      const viewport = page.locator('[class*="stage-viewport"]')
+      await viewport.locator('canvas').waitFor({ timeout: 15_000 })
+      await page.waitForTimeout(400)
+      const before = await viewport.screenshot()
+      const box = await viewport.boundingBox()
+      if (!box) throw new Error('viewport has no box')
+      await viewport.locator('canvas').hover()
+      await page.mouse.wheel(0, 500)
+      await page.waitForTimeout(400)
+      const zoomed = await viewport.screenshot()
+      expect(Buffer.compare(before, zoomed)).not.toBe(0)
+      await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.55)
+      await page.mouse.down()
+      await page.mouse.move(box.x + box.width * 0.68, box.y + box.height * 0.45, { steps: 8 })
+      await page.mouse.up()
+      await page.waitForTimeout(250)
+      const rotated = await viewport.screenshot()
+      expect(Buffer.compare(zoomed, rotated)).not.toBe(0)
+
+      // 选中对象：点击资源列表里的物体，属性面板改为该对象属性。
+      await page.locator('[class*="stage-actor-name"]').first().click()
+      const nameInput = page.locator('[class*="stage-inspector"] input[type="text"]').first()
+      await nameInput.waitFor({ timeout: 5_000 })
+      expect(await nameInput.inputValue()).toBe('物体')
+      expect(tripwire.pageErrors).toEqual([])
+    } finally {
+      await page.close()
+    }
+  }, 120_000)
 
   it('AI图像创作编辑器：标题/开始文案、右侧 AI图像工具 5 个能力、无模型提示与返回', async () => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: ZH_BROWSER_LOCALE })
@@ -256,10 +400,7 @@ describe.skipIf(!available)('web e2e: 创作插件逐组件验收', () => {
       await skipWelcome(page)
       await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
       await page.locator('[class*="frame"]').first().waitFor({ timeout: 30_000 })
-      const create = page.getByRole('button', { name: '创作', exact: true }).first()
-      await create.waitFor({ state: 'attached' })
-      await create.focus()
-      await page.keyboard.press('Enter')
+      await openSidebarPanel(page, '创作')
       const frame = page.frameLocator('iframe[title="创作工作台"]')
       await frame.locator('.feature-card').first().waitFor({ timeout: 30_000 })
       // 首页只有「AI图像创作」；旧的「图像创作工具」卡片已并入编辑器。
@@ -269,7 +410,7 @@ describe.skipIf(!available)('web e2e: 创作插件逐组件验收', () => {
         .getByRole('button', { name: '打开', exact: true })
         .click()
       // 编辑器顶栏标题与空文档开始文案。
-      const editorHead = page.locator('header').filter({ has: page.getByRole('button', { name: '导出 PNG', exact: true }) })
+      const editorHead = page.locator('header').filter({ has: page.locator('[data-editor-menu="true"]') })
       await editorHead.waitFor({ timeout: 30_000 })
       expect(await editorHead.getByText('AI图像创作', { exact: true }).count()).toBe(1)
       await page.getByRole('heading', { name: '开始 AI 图像创作', exact: true }).waitFor()
@@ -293,7 +434,7 @@ describe.skipIf(!available)('web e2e: 创作插件逐组件验收', () => {
       await page.getByTitle('关闭 AI 图像创作', { exact: true }).click()
       await frame.getByRole('heading', { name: '影视画布', exact: true }).waitFor({ timeout: 15_000 })
       expect(await frame.locator('.feature-card').count()).toBe(HOME_CARDS.length)
-      expect(await page.getByRole('button', { name: '导出 PNG', exact: true }).count()).toBe(0)
+      expect(await page.locator('[data-editor-menu="true"]:visible').count()).toBe(0)
       expect(tripwire.pageErrors).toEqual([])
     } finally {
       await page.close()
@@ -307,7 +448,16 @@ describe.skipIf(!available)('web e2e: 创作插件逐组件验收', () => {
       await openPanel(page, '/drama')
       await page.locator('#app [data-act="open-vectcut-ai"]').click()
       await page.getByRole('heading', { name: 'AI 剪映自动化', exact: true }).waitFor({ timeout: 10_000 })
-      // 默认落在创作表单：主题/素材/画幅/风格/时长/预览/打开与「生成分镜方案」直接可见。
+      // 默认落在模板库：创建模板主按钮与 全部 / 精选 / 我的 筛选可见。
+      const createTemplate = page.locator('#app [data-act="vc-template-create"]')
+      await createTemplate.waitFor({ timeout: 10_000 })
+      expect(await createTemplate.innerText()).toContain('创建模板')
+      expect(await page.locator('#app [data-act="vc-library-filter"]').allTextContents())
+        .toEqual(['全部', '精选', '我的'])
+      expect(await page.locator('#app [data-act="vc-tab"][data-tab="create"]').count()).toBe(0)
+      // 编辑表单属于深度制作，默认模板库里不出现，点「创建模板」后才渲染。
+      expect(await page.locator('#vcai-brief').count()).toBe(0)
+      await createTemplate.click()
       await page.locator('#vcai-brief').waitFor({ timeout: 10_000 })
       for (const id of ['vcai-brief', 'vcai-media', 'vcai-aspect', 'vcai-style', 'vcai-duration', 'vcai-preview', 'vcai-open']) {
         expect(await page.locator(`#${id}`).count()).toBe(1)
@@ -318,18 +468,6 @@ describe.skipIf(!available)('web e2e: 创作插件逐组件验收', () => {
       expect(await page.locator('#app [data-act="vectcut-plan"]').count()).toBe(1)
       // 方案未生成前不出现「生成草稿」。
       expect(await page.locator('#app [data-act="vectcut-run"]').count()).toBe(0)
-      // 模板库是同级页签：切过去才显示创建模板主按钮与 全部 / 精选 / 我的 筛选。
-      await page.locator('#app [data-act="vc-tab"][data-tab="library"]').click()
-      const createTemplate = page.locator('#app [data-act="vc-template-create"]')
-      await createTemplate.waitFor({ timeout: 10_000 })
-      expect(await createTemplate.innerText()).toContain('创建模板')
-      expect(await page.locator('#app [data-act="vc-library-filter"]').allTextContents())
-        .toEqual(['全部', '精选', '我的'])
-      expect(await page.locator('#vcai-brief').count()).toBe(0)
-      // 「创建模板」回到创作页签并展开模板名称输入。
-      await createTemplate.click()
-      await page.locator('#vcai-template-name').waitFor({ timeout: 10_000 })
-      await page.locator('#vcai-brief').waitFor({ timeout: 10_000 })
       expect((await page.locator('.episode-wrap').first().innerText()).length).toBeGreaterThan(0)
       // 先填主题（面板会先校验必填），再验证无文本模型时的失败提示可见。
       await page.locator('#vcai-brief').fill('用 30 秒介绍这款保温杯的三大卖点')
@@ -363,7 +501,7 @@ describe.skipIf(!available)('web e2e: 创作插件逐组件验收', () => {
       expect(await page.locator('#config-layer .dp-field').count()).toBe(4)
       // 文本/模型/数字字段各一个元素；选项字段的每个选项都是一个带 data-key 的按钮。
       for (const [key, expected] of [['prompt', 1], ['imageModel', 1], ['ratio', 5], ['size', 1]]) {
-        expect(await page.locator(`#config-layer [data-key="${key}"]`).count(), key).toBe(expected)
+        expect(await page.locator(`#config-layer [data-key="${key}"]`).count(), String(key)).toBe(expected)
       }
       expect(await page.locator('#config-layer .dp-choice[data-key="ratio"]').allTextContents())
         .toEqual(['16:9', '9:16', '1:1', '4:3', '3:4'])
@@ -372,7 +510,7 @@ describe.skipIf(!available)('web e2e: 创作插件逐组件验收', () => {
       await page.locator('#config-layer[data-node="video"]').waitFor({ timeout: 10_000 })
       expect(await page.locator('#config-layer .dp-field').count()).toBe(6)
       for (const [key, expected] of [['prompt', 1], ['videoModel', 1], ['resolution', 2], ['superResolution', 2], ['ratio', 5], ['durationSec', 1]]) {
-        expect(await page.locator(`#config-layer [data-key="${key}"]`).count(), key).toBe(expected)
+        expect(await page.locator(`#config-layer [data-key="${key}"]`).count(), String(key)).toBe(expected)
       }
       expect(await page.locator('#config-layer .dp-choice[data-key="resolution"]').allTextContents()).toEqual(['720P', '1080P'])
       expect(await page.locator('#config-layer .dp-choice[data-key="superResolution"]').count()).toBe(2)
@@ -391,20 +529,19 @@ describe.skipIf(!available)('web e2e: 创作插件逐组件验收', () => {
     }
   }, 120_000)
 
-  it('设置列出 9 类模型分类、继承提示与恢复继承，且没有系统默认', async () => {
+  it('设置列出 10 类模型分类、继承提示与恢复继承，且没有系统默认', async () => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: ZH_BROWSER_LOCALE })
     const tripwire = watchConsole(page)
     try {
       await openPanel(page, '/drama/settings')
       await page.locator('.settings-shell').waitFor({ timeout: 30_000 })
-      // 左目录只有创作、模型、目录、资产（OSS）；网关/MediaKit/TOS 都不再独立成区。
+      // 左目录只有创作、模型、数字资产：目录并入创作，对象存储表单已从资产区移除。
       const sections = page.locator('.settings-nav button[data-act="settings-section"]')
-      expect(await sections.count()).toBe(4)
-      expect(await sections.allTextContents()).toEqual(['创作', '模型', '目录', '资产（OSS）'])
+      expect(await sections.count()).toBe(3)
+      expect(await sections.allTextContents()).toEqual(['创作', '模型', '数字资产'])
       await page.locator('.settings-nav button[data-section="models"]').click()
       await page.locator('.model-tabs').waitFor({ timeout: 10_000 })
-      // 文本模型 / 媒体网关状态并入模型页。
-      expect(await page.locator('.settings-body').innerText()).toContain('文本与媒体网关')
+      // 模型页按分类列出目录模型；未设默认时明确说明继承关系。
       expect(await page.locator('.model-tabs button').allTextContents()).toEqual(MODEL_TABS)
       // 图片分类未设置时：全局也没有默认 → 明确继承提示，而不是伪造默认。
       let inherit = page.locator('.model-inherit .hint')

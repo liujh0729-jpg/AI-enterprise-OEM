@@ -5,8 +5,11 @@ import { ERROR_CODES, isRetryableCode } from '../src/contract/errors.js'
 import {
   API_PATHS,
   ApiError,
+  fetchArtifactLibrary,
   fetchModelCatalog,
+  parseArtifactLibrary,
   pollTool,
+  primaryArtifactOf,
   submitTool,
   toApiError,
   type ToolTask,
@@ -207,6 +210,84 @@ describe('SDK model resolution', () => {
     // 目录有模型但没有显式默认：解析结果为空，由页面提示去设置选择。
     expect(resolveImageModel('', catalog, { creation: '', host: '' })).toBe('')
     expect(resolveImageModel('', null, { creation: '', host: '' })).toBe('')
+  })
+})
+
+describe('SDK artifact library', () => {
+  const page = {
+    projectId: 'p1',
+    groups: [
+      { groupId: 'g1', slot: 'video', artifactIds: ['a2', 'a3'], primaryArtifactId: 'a3' },
+      { groupId: '', slot: 'video', artifactIds: [] },
+      'not-a-group',
+    ],
+    bySlot: {
+      video: [
+        { artifactId: 'a2', kind: 'video', groupId: 'g1', version: 1, mime: 'video/mp4', bytes: 10, relative: 'artifacts/files/a2-v1.mp4', url: '/drama-media/p1/artifacts/files/a2-v1.mp4' },
+        { artifactId: 'a3', kind: 'video', groupId: 'g1', primary: true, version: '2', mime: 'video/mp4', width: 1920, relative: 'artifacts/files/a3-v2.mp4' },
+        { artifactId: '', relative: 'broken.mp4' },
+        'not-a-row',
+      ],
+      mystery: 'not-an-array',
+    },
+    ungrouped: [{ artifactId: 'a1', kind: 'image', version: 1, mime: 'image/png', relative: 'artifacts/files/a1-v1.png' }],
+    bindings: [{ key: 'b1:video', groupId: 'g1', primaryArtifactId: 'a3', relative: 'artifacts/files/a3-v2.mp4' }, {}],
+    items: [
+      { artifactId: 'a3', kind: 'video', groupId: 'g1', primary: true, version: 2, mime: 'video/mp4', relative: 'artifacts/files/a3-v2.mp4' },
+    ],
+    nextCursor: '3',
+  }
+
+  it('normalizes a page and treats unknown fields as absent', () => {
+    const parsed = parseArtifactLibrary({ data: page }, 'p1')
+    expect(parsed.projectId).toBe('p1')
+    expect(parsed.groups.map(group => group.groupId)).toEqual(['g1'])
+    expect(parsed.groups[0]?.primaryArtifactId).toBe('a3')
+    // 畸形产物行丢弃；版本被钳到正整数，缺省字段整字段省略。
+    const video = parsed.bySlot.video ?? []
+    expect(video.map(row => row.artifactId)).toEqual(['a2', 'a3'])
+    expect(video[1]?.version).toBe(2)
+    expect(video[1]?.height).toBeUndefined()
+    expect(video[0]?.url).toBe('/drama-media/p1/artifacts/files/a2-v1.mp4')
+    expect(parsed.bySlot.mystery).toEqual([])
+    expect(parsed.bindings.map(binding => binding.key)).toEqual(['b1:video'])
+    expect(parsed.nextCursor).toBe('3')
+    // 裸对象（没有 { data } 包络）同样接受。
+    expect(parseArtifactLibrary(page, 'p1').items).toHaveLength(1)
+    // 完全畸形的载荷是空页，而不是抛错。
+    expect(parseArtifactLibrary(null, 'p9')).toEqual({
+      projectId: 'p9', groups: [], bySlot: {}, ungrouped: [], bindings: [], items: [], nextCursor: null,
+    })
+  })
+
+  it('reads the v1 resource with cursor paging and maps failures to ApiError', async () => {
+    const calls = stubFetch(() => jsonResponse({ data: page }))
+    const result = await fetchArtifactLibrary('p 1', { cursor: '3', limit: 2 })
+    expect(calls[0]?.url).toBe('/api/creation/v1/projects/p%201/artifacts?cursor=3&limit=2')
+    expect(result.nextCursor).toBe('3')
+
+    stubFetch(() => jsonResponse({
+      error: { code: 'NOT_FOUND', message: '项目不存在', requestId: 'req-1', retryable: false },
+    }, 404))
+    const error = await fetchArtifactLibrary('p1').catch((failure: unknown) => failure)
+    expect(error).toBeInstanceOf(ApiError)
+    expect((error as ApiError).code).toBe('NOT_FOUND')
+
+    // 空项目 id 不发请求。
+    const before = calls.length
+    expect((await fetchArtifactLibrary('  ')).items).toEqual([])
+    expect(calls).toHaveLength(before)
+  })
+
+  it('picks the primary artifact of a group with explicit fallbacks', () => {
+    const parsed = parseArtifactLibrary(page, 'p1')
+    const group = parsed.groups[0]!
+    expect(primaryArtifactOf(parsed, group)?.artifactId).toBe('a3')
+    // 主选 id 不在页里时退回行上的 primary，再退回组内首个成员。
+    expect(primaryArtifactOf(parsed, { ...group, primaryArtifactId: 'missing' })?.artifactId).toBe('a3')
+    expect(primaryArtifactOf(parsed, { groupId: 'g1', slot: 'video', artifactIds: ['a2', 'a3'] })?.artifactId).toBe('a3')
+    expect(primaryArtifactOf(parsed, { groupId: 'g1', slot: 'video', artifactIds: ['a2'] })?.artifactId).toBe('a2')
+    expect(primaryArtifactOf(parsed, { groupId: 'g1', slot: 'video', artifactIds: [] })).toBeNull()
   })
 })
 

@@ -218,7 +218,11 @@
 
   function sizeValue() {
     var size = configValue('size').trim()
-    return size || SIZE_BY_RATIO[ratioValue()]
+    if (size) return size
+    // 目录声明了尺寸时优先用声明的首项，再退回比例映射。
+    var sizes = catalogSizes()
+    if (sizes.length) return sizes[0].id
+    return SIZE_BY_RATIO[ratioValue()]
   }
 
   function generate() {
@@ -243,12 +247,15 @@
     current.task = null
     current.taskId = ''
     render()
-    DP.submitTool(TOOL_KIND, {
+    var input = {
       prompt: prompt,
       model: configValue('model').trim(),
       size: sizeValue(),
       ratio: ratioValue()
-    }, project.id).then(function (payload) {
+    }
+    // 画质只在目录声明过时才提交；未声明的模型不传该参数。
+    if (catalogQualities().length && configValue('quality')) input.quality = configValue('quality')
+    DP.submitTool(TOOL_KIND, input, project.id).then(function (payload) {
       var task = payload && payload.task
       current.submitting = false
       if (!task || !task.id) {
@@ -332,6 +339,55 @@
     })
   }
 
+  /** 目录声明的尺寸/画质：未声明（空数组）时控件整段不出现。 */
+  function catalogSizes() {
+    return DP.catalogOptions ? DP.catalogOptions('imageSizeOptions') : []
+  }
+
+  function catalogQualities() {
+    return DP.catalogOptions ? DP.catalogOptions('qualityOptions') : []
+  }
+
+  /** 画幅网格：纯 DOM 分段控件，点击写 configs.ratio。 */
+  function ratioHtml() {
+    var current = ratioValue()
+    return DP.segmentedHtml({
+      label: 'node.aiImageRatio',
+      grid: true,
+      act: 'node:ai-image:ratio',
+      attr: 'data-ratio',
+      value: current,
+      options: RATIOS.map(function (ratio) {
+        return { value: ratio, label: ratio, title: 'node.aiImageRatio' }
+      })
+    })
+  }
+
+  /** 尺寸/画质分段：只在模型目录声明过时渲染。 */
+  function sizeHtml() {
+    var sizes = catalogSizes()
+    if (!sizes.length) return ''
+    return DP.segmentedHtml({
+      label: 'node.aiImageSize',
+      act: 'node:ai-image:size',
+      attr: 'data-size',
+      value: configValue('size') || sizes[0].id,
+      options: sizes
+    })
+  }
+
+  function qualityHtml() {
+    var qualities = catalogQualities()
+    if (!qualities.length) return ''
+    return DP.segmentedHtml({
+      label: 'node.aiImageQuality',
+      act: 'node:ai-image:quality',
+      attr: 'data-quality',
+      value: configValue('quality') || qualities[0].id,
+      options: qualities
+    })
+  }
+
   function chipTone(status) {
     if (status === 'done') return 'done'
     if (status === 'failed') return 'failed'
@@ -347,12 +403,15 @@
     return '<span class="chip' + (tone ? ' ' + tone : '') + '">' + DP.esc(text) + '</span>'
   }
 
+  /** 结果缩略图：图片加载后由 core 的 load 委托写入真实像素与画幅。 */
   function thumbsHtml(projectId, files) {
     return files.slice(0, 4).map(function (file) {
       var url = imageUrlOf(projectId, file)
       if (!url) return ''
-      return '<img src="' + DP.esc(url) + '" alt="' + DP.esc(file.name || '') + '" title="' + DP.esc(url) +
-        '" class="cv-thumb" />'
+      return '<figure class="cv-thumb-figure" data-metrics-scope>' +
+        '<img src="' + DP.esc(url) + '" alt="' + DP.esc(file.name || '') + '" title="' + DP.esc(url) +
+        '" class="cv-thumb" data-metrics />' +
+        '<figcaption class="cv-thumb-meta" data-metrics-text></figcaption></figure>'
     }).join('')
   }
 
@@ -376,20 +435,40 @@
       return '<button class="btn small" data-act="node:ai-image:ref" data-index="' + index + '">' +
         DP.t('node.aiImageRef') + '</button>'
     }).join('')
+    // 失败任务：错误三段（摘要 / 详情 / requestId）可一键复制；运行中另给「仍在运行」。
+    var failure = current.error || (task && task.status === 'failed' ? errorText(task.error) : '')
+    var failureHtml = task && task.status === 'failed'
+      ? DP.errorBlockHtml(failure, { title: DP.t('node.errorSummary'), requestId: task.requestId })
+      : ''
+    var runningHtml = active ? DP.stillRunningHtml({ cancelAct: isActive(task) ? 'node:ai-image:cancel' : '' }) : ''
+    var refChips = DP.referenceChipsHtml(configBag(), {
+      limit: MAX_REFERENCES,
+      nodeId: NODE,
+      preview: function (ref) {
+        if (ref.url) return ref.url
+        return DP.mediaUrl ? DP.mediaUrl(current.projectId || project.id, ref.relative) : ''
+      }
+    })
     return '<div class="chips">' + statusChip(status) +
-      '<span class="chip">' + DP.esc(ratioValue() + ' · ' + sizeValue()) + '</span></div>' +
+      '<span class="chip">' + DP.esc(ratioValue() + ' · ' + sizeValue()) + '</span>' +
+      (configValue('quality') ? '<span class="chip">' + DP.esc(configValue('quality')) + '</span>' : '') +
+      '</div>' +
       '<div class="cv-preview">' + (empty
         ? (prompt ? DP.t('node.aiImageReady') : DP.t('node.aiImageEmpty'))
         : '<div class="cv-thumb-grid">' + thumbs + '</div>') +
       '</div>' +
+      refChips +
       '<div class="actions">' +
       '<button class="btn small primary" data-act="node:ai-image:generate"' + (active ? ' disabled' : '') + '>' +
       DP.t(active ? 'node.aiImageGenerating' : 'node.aiImageGenerate') + '</button>' +
       (isActive(task) ? '<button class="btn small" data-act="node:ai-image:cancel">' + DP.t('node.aiImageCancel') + '</button>' : '') +
       refButtons +
       '</div>' +
+      ratioHtml() + sizeHtml() + qualityHtml() +
       '<div class="muted">' + DP.esc(DP.t('node.aiImageCountNote')) + '</div>' +
-      (note ? '<div class="cv-hint' + tone + '" title="' + DP.esc(note) + '">' + DP.esc(note) + '</div>' : '')
+      runningHtml +
+      failureHtml +
+      (note && !failureHtml ? '<div class="cv-hint' + tone + '" title="' + DP.esc(note) + '">' + DP.esc(note) + '</div>' : '')
   }
 
   DP.registerNode({
@@ -408,13 +487,38 @@
     body: body,
     fields: [
       { key: 'prompt', type: 'textarea', label: 'node.aiImagePrompt', placeholder: 'node.aiImagePromptHint' },
-      { key: 'model', type: 'model', modelKind: 'image', label: 'node.aiImageModel' },
-      { key: 'ratio', type: 'choice', label: 'node.aiImageRatio', options: RATIOS },
-      { key: 'size', type: 'text', label: 'node.aiImageSize', placeholder: 'node.aiImageSizeHint' }
+      { key: 'model', type: 'model', modelKind: 'image', label: 'node.aiImageModel' }
     ],
     actions: {
       generate: generate,
       cancel: cancel,
+      ratio: function (button) {
+        var ratio = button && button.getAttribute ? button.getAttribute('data-ratio') : ''
+        if (RATIOS.indexOf(ratio) < 0) return
+        store('ratio', ratio)
+        render()
+      },
+      size: function (button) {
+        var size = button && button.getAttribute ? button.getAttribute('data-size') : ''
+        if (!size) return
+        store('size', size)
+        render()
+      },
+      quality: function (button) {
+        var quality = button && button.getAttribute ? button.getAttribute('data-quality') : ''
+        if (!quality) return
+        store('quality', quality)
+        render()
+      },
+      unref: function (button) {
+        var index = Number(button && button.getAttribute ? button.getAttribute('data-index') : -1)
+        var fields = configBag()
+        var list = Array.isArray(fields.references) ? fields.references.slice() : []
+        if (index < 0 || index >= list.length) return
+        list.splice(index, 1)
+        store('references', list)
+        render()
+      },
       ref: function (button) {
         if (!button) return
         addReference(button.getAttribute('data-index') || '0')
@@ -429,6 +533,7 @@
         'node.aiImageModel': '图片模型',
         'node.aiImageRatio': '比例',
         'node.aiImageSize': '尺寸',
+        'node.aiImageQuality': '画质',
         'node.aiImageSizeHint': '留空按比例自动选择，例如 1024x1024',
         'node.aiImageGenerate': '生成',
         'node.aiImageGenerating': '生成中…',
@@ -453,6 +558,7 @@
         'node.aiImageModel': 'Image model',
         'node.aiImageRatio': 'Aspect ratio',
         'node.aiImageSize': 'Size',
+        'node.aiImageQuality': 'Quality',
         'node.aiImageSizeHint': 'Leave empty to derive from the ratio, e.g. 1024x1024',
         'node.aiImageGenerate': 'Generate',
         'node.aiImageGenerating': 'Generating…',

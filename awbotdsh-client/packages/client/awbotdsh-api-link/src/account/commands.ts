@@ -198,6 +198,32 @@ export class PlatformCommands {
     this.cancel([commandCode])
   }
 
+  /**
+   * 用户在本地面板把一条云端任务标记完成/失败时，把结论回写平台（/result 按 commandCode 幂等）。
+   * 与执行结束的 finish 走同一接口；正在本机执行的任务不回写，避免与执行结果互相覆盖。
+   * @param commandCode - 平台指令编号。
+   * @param status - 本地终态：done 或 failed。
+   * @param text - 可选说明。
+   */
+  async reportPlatformOutcome(commandCode: string, status: 'done' | 'failed', text = ''): Promise<void> {
+    const code = commandCode.trim()
+    if (!code || this.active.has(code) || this.queue.some(row => row.commandCode === code)) return
+    const session = this.options.account.session()
+    if (!session.hostToken) return
+    await this.options.account.call('/api/public/awbotdsh/result', {
+      method: 'POST',
+      headers: { 'x-bot-token': session.hostToken },
+      body: JSON.stringify({
+        commandCode: code,
+        ok: status === 'done',
+        canceled: false,
+        text: text.slice(0, 20_000),
+        errorMessage: status === 'failed' ? (text.slice(0, 500) || '本机标记失败') : '',
+        failReason: status === 'failed' ? 'LOCAL_MARK' : 'LOCAL_DONE',
+      }),
+    }, false).catch(() => undefined)
+  }
+
   private async drain(): Promise<void> {
     if (this.draining) return
     this.draining = true

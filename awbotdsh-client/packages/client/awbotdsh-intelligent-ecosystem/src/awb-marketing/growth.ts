@@ -2,7 +2,7 @@ import type { GrowthIntentLevel, GrowthLead, GrowthLeadStatus, GrowthLeadType } 
 
 export const GROWTH_TYPES: ReadonlyArray<{ value: GrowthLeadType; label: string }> = [
   { value: 'KOL', label: '达人建联' },
-  { value: 'GOOGLE', label: 'Google 潜客' },
+  { value: 'GOOGLE', label: 'AI Google 潜客' },
 ]
 
 export const LEAD_STATUSES: ReadonlyArray<{ value: GrowthLeadStatus; label: string }> = [
@@ -98,15 +98,56 @@ export function buildOutreachPrompt(lead: GrowthLead, channel: string, goal: str
   ].filter(Boolean).join('\n')
 }
 
-export function buildLeadExtractPrompt(query: string, sources: Array<{ title: string; url: string; snippet: string }>): string {
+/** 第一步：让模型把用户提示词改写成 1-3 条 Google 搜索词。 */
+export function buildSearchPlanPrompt(query: string, maxResults: number): string {
   return [
-    '你是潜客线索整理助手。下面是一组公开网页搜索结果，请筛出可能包含企业/品牌/机构联系人或合作入口的结果。',
-    `搜索意图：${query}`,
-    '结果：',
-    ...sources.map((item, index) => `${index + 1}. ${item.title}\n${item.url}\n${item.snippet}`),
-    '只输出 JSON 数组，每项：{"name":"名称","company":"公司/品牌","title":"联系人职位或空串","profileUrl":"网页地址","contact":"公开联系方式或空串","category":"类目或空串","notes":"为什么值得跟进（≤120字）"}。',
-    '不要编造结果里没有的信息；不确定的字段留空。',
+    '你是 B2B 潜客搜索规划助手：把用户的找客需求改写成 Google 搜索词。',
+    `用户提示词：${query}`,
+    `期望客户数：${maxResults}`,
+    '只输出 JSON 对象：{"queries":["搜索词1","搜索词2"]}，1-3 条，中文或英文均可，可带 site: 或引号等常见语法。',
+    '要求：每条搜索词聚焦一个角度（如品牌官网、联系方式、招商合作页）；不要写解释，不要编造不存在的公司名。',
   ].join('\n')
+}
+
+/** 搜索结果里已读页面的正文：标题、地址、正文摘录。 */
+export interface ReadPage {
+  title: string
+  url: string
+  text: string
+}
+
+/** 最后一步：把页面正文 + 用户提示词交给模型，整理候选客户。 */
+export function buildLeadExtractPrompt(query: string, pages: ReadPage[], maxResults: number): string {
+  return [
+    '你是潜客线索整理助手。下面是 Google 搜索结果页被逐个读取后的公开网页正文，请按用户提示词筛出潜在客户。',
+    `用户提示词：${query}`,
+    `最多整理 ${maxResults} 个候选客户，按匹配程度排序。`,
+    '已读网页：',
+    ...pages.map((item, index) => `### ${index + 1}. ${item.title}\n地址：${item.url}\n正文：${item.text}`),
+    '只输出 JSON 数组，每项：{"name":"名称","company":"公司/品牌","title":"联系人职位或空串","profileUrl":"网页地址","contact":"公开联系方式或空串","category":"类目或空串","notes":"为什么值得跟进（≤120字）"}。',
+    '不要编造网页里没有的信息；不确定的字段留空；没有符合的客户就输出 []。',
+  ].join('\n')
+}
+
+/** 解析第一步的搜索词规划：容忍数组或 {queries: []}，去重、限长，最多 3 条。 */
+export function normalizeSearchPlan(raw: unknown): string[] {
+  const list = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === 'object'
+      ? (raw as Record<string, unknown>).queries
+      : null
+  if (!Array.isArray(list)) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const item of list) {
+    const value = typeof item === 'string' ? item.trim().replace(/\s+/g, ' ').slice(0, 120) : ''
+    const key = value.toLowerCase()
+    if (!value || seen.has(key)) continue
+    seen.add(key)
+    out.push(value)
+    if (out.length >= 3) break
+  }
+  return out
 }
 
 export function normalizeExtractedLeads(raw: unknown): Array<Record<string, string>> {

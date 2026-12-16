@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/client/awbotdsh-secret-realm/README.md
+/secret-realm-awbotdsh-secret-realm:
+  en: 5afdfed83c2e9322
+  zh: a4396f1cf949612e
+/secret-realm-awbotdsh-secret-realm/summary:
+  en: a81d1ac1c415251f
+  zh: a9989ce7a630268d
+/secret-realm-awbotdsh-secret-realm/what-it-does:
+  en: 90f8da0d05572ad8
+  zh: c5732fcb5573231a
+/secret-realm-awbotdsh-secret-realm/install:
+  en: d2351c74984fe3de
+  zh: c4f830ef5d4101c5
+/secret-realm-awbotdsh-secret-realm/dependency:
+  en: 6f0af125ec50d9f9
+  zh: 439690e12afd9272
+/secret-realm-awbotdsh-secret-realm/data-and-safety:
+  en: 883ca6d2339cbb5a
+  zh: d4322e8a064e4ed7
+/secret-realm-awbotdsh-secret-realm/commands:
+  en: 36cd3f2bb454f575
+  zh: a7897921911d1d21
+/secret-realm-awbotdsh-secret-realm/current-limits:
+  en: eac20d148aeab282
+  zh: 9faea529efa237d8

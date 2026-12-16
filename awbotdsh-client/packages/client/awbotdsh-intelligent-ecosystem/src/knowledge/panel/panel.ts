@@ -166,6 +166,8 @@ async function pollImports(){
     const jobs=await api<ImportJobRow[]>('imports')
     importBusy=jobs.some(j=>['queued','running'].includes(j.status));importIdle=0
     const signature=JSON.stringify(jobs)
+    // 首次轮询只登记历史任务：它们早已结束，不是本次会话的新结果，不再重复弹提示。
+    if(!importSignature)for(const j of jobs)if(j.finishedAt)finishedImports.add(`${j.id}:${j.finishedAt}`)
     if(signature!==importSignature){importSignature=signature;if(dialog.open&&dialog.querySelector('#wx-import-drop'))await importUI.show();const completed=jobs.filter(j=>j.finishedAt&&!['queued','running'].includes(j.status)&&!finishedImports.has(`${j.id}:${j.finishedAt}`));if(completed.length){for(const j of completed)finishedImports.add(`${j.id}:${j.finishedAt}`);await refresh();const j=completed[0];toast(j.status==='success'?`导入完成：新增 ${j.entryIds.length} 条，检索和图谱已更新`:j.error||j.stage,j.status!=='success')}}
   }catch(error){/* 宿主暂不可用或请求失败：保留签名，下一轮再取。 */void error}
 }

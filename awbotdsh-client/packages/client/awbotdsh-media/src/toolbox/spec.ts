@@ -33,6 +33,8 @@ export type ToolKind =
   | 'viral-template'
   | 'video-smart-erase'
   | 'video-subtitle-erase'
+  | 'caption-polish'
+  | 'voiceover-edit'
 
 /** Model catalog a tool form reads its picker from. */
 export type ToolModelKind = 'video' | 'image' | 'audio' | 'music' | 'vision' | 'asr'
@@ -119,6 +121,8 @@ export const TOOLS: readonly ToolDef[] = [
   { kind: 'whiteboard-animation', titleKey: 'toolbox.tool.whiteboard-animation.title', descKey: 'toolbox.tool.whiteboard-animation.desc', modelKind: 'audio', accept: null, taskTypes: ['freezone_whiteboard_animation'], group: 'explainer-class' },
   { kind: 'explainer-video', titleKey: 'toolbox.tool.explainer-video.title', descKey: 'toolbox.tool.explainer-video.desc', modelKind: 'audio', accept: null, taskTypes: ['freezone_explainer_video'], group: 'explainer-class' },
   { kind: 'music-create', titleKey: 'toolbox.tool.music-create.title', descKey: 'toolbox.tool.music-create.desc', modelKind: 'music', accept: null, taskTypes: ['freezone_music_generate'] },
+  { kind: 'caption-polish', titleKey: 'toolbox.tool.caption-polish.title', descKey: 'toolbox.tool.caption-polish.desc', modelKind: 'asr', accept: 'video', taskTypes: ['freezone_video_gen'] },
+  { kind: 'voiceover-edit', titleKey: 'toolbox.tool.voiceover-edit.title', descKey: 'toolbox.tool.voiceover-edit.desc', modelKind: 'audio', accept: 'video', taskTypes: ['freezone_audio_speech'] },
 ]
 
 function buildToolNav(tools: readonly ToolDef[]): ToolNavEntry[] {
@@ -167,6 +171,7 @@ export type CreationToolContext =
   | 'creation_job'
   | 'creation_library'
   | 'creation_models'
+  | 'creation_stage'
   | 'creation_tools'
 
 /** 按上下文暴露的别名工具名；路由与执行仍在 tools.ts，旧 `drama_*` 名不变。 */
@@ -215,6 +220,7 @@ export const TOOL_CONTEXTS: Readonly<Record<string, CreationToolContext>> = {
   [MODEL_TOOL_ALIAS]: 'creation_models',
   [TOOL_GROUP_ALIAS]: 'creation_tools',
   ...Object.fromEntries(CONTEXT_TOOL_ALIASES.map(name => [name, name])),
+  creation_stage: 'creation_stage',
 }
 
 /**

@@ -463,7 +463,10 @@ describe('loadProfile', () => {
     })
     const dir = join(tmp(), 'app-profile')
     initProfile(dir, ['@deepseek-ai/dsh-base', retired, 'custom-bundle'])
-    writeProfileManifest(dir, { ...readProfileManifest('t', dir), dependencies: { 'custom-bundle': '^1.0.0' } })
+    writeProfileManifest(dir, {
+      ...readProfileManifest('t', dir),
+      dependencies: { 'custom-bundle': '^1.0.0', [retired]: '0.4.0' },
+    })
     const profile = loadProfileDirectory('t', dir, anchor)
     expect(profile.skippedBundles).toEqual([])
     expect(profile.layers.map(layer => layer.packageName)).toEqual(['@deepseek-ai/dsh-base', 'custom-bundle'])
@@ -471,6 +474,30 @@ describe('loadProfile', () => {
       dependencies: { 'custom-bundle': '^1.0.0' },
       dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', 'custom-bundle'] } },
     })
+  })
+
+  it('prunes a stale profile-local copy of a bundled default plugin', () => {
+    const dir = join(tmp(), 'desktop')
+    const stale = join(dir, 'node_modules', '@aipdd', 'dsh-awbotdsh-api-link')
+    mkdirSync(stale, { recursive: true })
+    writeFileSync(join(stale, 'package.json'), JSON.stringify({
+      name: '@aipdd/dsh-awbotdsh-api-link', version: '0.2.8', dsh: { version: '0.2.8' },
+    }))
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({
+      name: 'dsh-profile-desktop',
+      private: true,
+      dependencies: { '@aipdd/dsh-awbotdsh-api-link': '0.2.8' },
+      dsh: { profile: { bundles: ['@aipdd/dsh-awbotdsh-api-link'] } },
+    }))
+    initProfile(dir, [])
+    expect(existsSync(stale)).toBe(false)
+    const manifest = readProfileManifest('t', dir)
+    expect(manifest.dependencies?.['@aipdd/dsh-awbotdsh-api-link'])
+      .toBe(DEFAULT_PROFILE_PLUGINS['@aipdd/dsh-awbotdsh-api-link'])
+    expect(manifest.dsh?.profile?.bundles).toEqual([
+      '@aipdd/dsh-awbotdsh-api-link',
+      ...DEFAULT_PROFILE_BUNDLES.filter(name => name !== '@aipdd/dsh-awbotdsh-api-link'),
+    ])
   })
 
   it.each(['missing package', 'invalid manifest', 'not a bundle', 'missing patch', 'invalid patch'])(

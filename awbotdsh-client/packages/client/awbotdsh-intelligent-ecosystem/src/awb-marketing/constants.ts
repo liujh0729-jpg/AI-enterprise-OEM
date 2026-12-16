@@ -60,6 +60,19 @@ export const MARKETING_GROUPS: ReadonlyArray<{ key: MarketingGroupKey; label: st
 ]
 
 /**
+ * 营销面板主页的自媒体运营分组：紧跟「内容与搜索增长」显示，把内容分发、
+ * 公众号长文与社媒帖文收在一起。面板按此把卡片从原分组移出显示，
+ * 功能仍按 MARKETING_FEATURES 的 group 存储，数据归属不变。
+ */
+export const SELF_MEDIA_GROUP_AFTER: MarketingGroupKey = 'content'
+
+/** 自媒体运营分组收录的功能 id：多平台内容分发与公众号内容（长文/公众号两个入口）。 */
+export const SELF_MEDIA_FEATURE_IDS = ['distribution', 'wechat-mp'] as const
+
+/** 自媒体运营分组收录的技能 key：长文创作与社媒多平台帖文。 */
+export const SELF_MEDIA_SKILL_KEYS = ['content-blog', 'social-post'] as const
+
+/**
  * 营销功能目录：与平台营销工具页的四个分组对齐。
  * 只登记插件能独立运行的工具；依赖平台后端代理或外部企业账号直连的
  * 问卷、活码、国际独立站、SalesBuddy 不纳入（见 README「营销工具插件化范围」）。
@@ -74,9 +87,10 @@ export const MARKETING_FEATURES: readonly MarketingFeature[] = [
     group: 'content',
   },
   {
+    // 入口卡：技能库的卡片（技能、文章、内容资产、品牌上下文、渠道连接、循环）都在营销技能详情页内。
     id: 'skills',
-    name: '营销技能库',
-    description: '内容、社媒、邮件、SEO、广告、调研与销售七类营销技能与长文创作；填参数即用宿主模型生成，结果沉淀为内容资产与文章。',
+    name: '营销技能',
+    description: '内容、社媒、邮件、SEO、广告、调研与销售七类营销技能，含长文创作、文章、内容资产、品牌上下文、渠道连接与定时任务；填参数即用宿主模型生成。',
     status: 'ready',
     tags: ['内容生产', '品牌上下文', '长文创作'],
     group: 'content',
@@ -122,6 +136,14 @@ export const MARKETING_FEATURES: readonly MarketingFeature[] = [
     group: 'acquisition',
   },
   {
+    id: 'google-leads',
+    name: 'AI Google 潜客数据挖掘',
+    description: 'AI 先规划 Google 搜索词，再逐个读取公开结果页正文，按提示词整理潜客候选并沉淀为线索交给 AI 评分。',
+    status: 'ready',
+    tags: ['SerpAPI', 'AI 读网页', '线索沉淀'],
+    group: 'acquisition',
+  },
+  {
     id: 'acq',
     name: 'AI 获客',
     description: '线索雷达、触达编排、客户档案、销售剧本、跟进计划与质检看板；采集与私信/评论触达为半自动，服务端做评分、风控与回执。',
@@ -144,13 +166,5 @@ export const MARKETING_FEATURES: readonly MarketingFeature[] = [
     status: 'ready',
     tags: ['销售赋能', '异议诊断', '信息库'],
     group: 'acquisition',
-  },
-  {
-    id: 'google-leads',
-    name: 'Google 潜客数据挖掘',
-    description: '配置 SerpAPI Key 后按关键词/场景检索 Google 公开网页，挑选结果沉淀为潜客线索并交给 AI 评分。',
-    status: 'ready',
-    tags: ['SerpAPI', '网页搜索', '线索沉淀'],
-    group: 'data',
   },
 ]

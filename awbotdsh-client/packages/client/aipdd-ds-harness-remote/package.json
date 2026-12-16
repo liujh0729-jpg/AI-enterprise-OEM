@@ -68,8 +68,8 @@
     "@xterm/addon-serialize": "0.14.0"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "workspace:~",
-    "@dsh-remote/client-core": "workspace:~"
+    "@deepseek-ai/cordis": "*",
+    "@dsh-remote/client-core": "*"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",

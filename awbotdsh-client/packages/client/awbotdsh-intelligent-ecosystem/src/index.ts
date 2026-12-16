@@ -11,6 +11,7 @@ import { MeetingService } from './meeting/service.ts'
 import { AssetsService } from './assets-service.ts'
 import { assetNetworkDownloadTools } from './assets-tools.ts'
 import { registerAssetsRoutes } from './assets-routes.ts'
+import { createAssetAssist } from './asset-analysis/assist.ts'
 import { registerBigdataMcp } from './bigdata/mcp.ts'
 import { registerBigdataRoutes } from './bigdata/routes.ts'
 import { BigDataService } from './bigdata/service.ts'
@@ -236,6 +237,22 @@ export async function apply(ctx: Context): Promise<void> {
       ...(codeEnv ? { env: codeEnv } : {}),
     },
     office,
+    browser: {
+      distribute: async (input) => {
+        const facade = ctx.get('awbotdshBrowser') as {
+          distribute?: (args: Record<string, unknown>) => Promise<Record<string, unknown>>
+        } | undefined
+        if (!facade?.distribute) throw new Error('Chrome 插件发布不可用：请启用 awbotdsh-api-link 插件')
+        return await facade.distribute({ ...input }) as Awaited<ReturnType<NonNullable<typeof facade.distribute>>>
+      },
+      cdpPublish: async (input) => {
+        const facade = ctx.get('awbotdshBrowser') as {
+          cdpPublish?: (args: Record<string, unknown>) => Promise<Record<string, unknown>>
+        } | undefined
+        if (!facade?.cdpPublish) throw new Error('Chrome CDP 发布不可用：请启用 awbotdsh-api-link 插件')
+        return await facade.cdpPublish({ ...input }) as Awaited<ReturnType<NonNullable<typeof facade.cdpPublish>>>
+      },
+    },
   })
   ctx.effect(() => () => { daily.dispose() }, 'awbotdsh-intelligent-ecosystem: 编程卡片进程回收')
   for (const definition of dailyTools(daily, ctx)) {
@@ -247,7 +264,7 @@ export async function apply(ctx: Context): Promise<void> {
   for (const definition of flowchartTools(daily.flowchart)) {
     ctx.effect(() => ctx.tools.register(definition))
   }
-  for (const definition of prototypeTools(daily.prototype)) {
+  for (const definition of prototypeTools(daily.prototype, daily.prototypeDesigner)) {
     ctx.effect(() => ctx.tools.register(definition))
   }
   for (const definition of codeTools(daily.code)) {
@@ -279,7 +296,9 @@ export async function apply(ctx: Context): Promise<void> {
     baseUrl: () => `${ctx.webServer.protocol}//${ctx.webServer.host}:${ctx.webServer.port ?? ''}`,
   })
   ctx.effect(() => () =>{  meeting.dispose() })
-  registerRoutes(ctx, service, intel, corpus, prospect, analyses, daily, mail, meeting)
+  // 资产 AI 分析：同一模型网关，把提示词与上传素材交给模型；数值计算仍走确定性接口。
+  const assetAssist = createAssetAssist(createLlmRunner(ctx, () => service.getSettings()))
+  registerRoutes(ctx, service, intel, corpus, prospect, analyses, daily, mail, meeting, assetAssist)
   registerAppCenterRoutes(ctx)
 
   // 小世界 Host 业务：沿用 /api/awbotdsh/small-world 路径，客户端无需改协议。

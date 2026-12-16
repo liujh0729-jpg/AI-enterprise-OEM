@@ -1,5 +1,6 @@
 import type { ToolExecutor } from './fields.js'
 import { articleVideoExecutor } from './impl/article-video.js'
+import { captionPolishExecutor, voiceoverEditExecutor } from './impl/caption-polish.js'
 import { dynamicCaptionsExecutor } from './impl/dynamic-captions.js'
 import { channelShortVideoExecutor } from './impl/channel-short-video.js'
 import { explainerVideoExecutor } from './impl/explainer-video.js'
@@ -61,4 +62,6 @@ export const EXECUTORS: Partial<Record<ToolKind, ToolExecutor>> = {
   'article-video': articleVideoExecutor,
   'channel-short-video': channelShortVideoExecutor,
   'face-swap-live': faceSwapLiveExecutor,
+  'caption-polish': captionPolishExecutor,
+  'voiceover-edit': voiceoverEditExecutor,
 }

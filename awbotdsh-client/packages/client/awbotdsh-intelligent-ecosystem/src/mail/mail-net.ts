@@ -18,19 +18,29 @@ export interface ReceivedMail {
   fromAddress: string
   fromName: string
   text: string
+  /** HTML 正文；没有 HTML 部分时为空串。 */
+  html: string
+  /** 原邮件抄送人（全部回复用）。 */
+  cc?: string
   receivedAt: string
   unread: boolean
+  /** IMAP `\Flagged`：星标。 */
+  starred: boolean
   hasAttachments: boolean
+  /** 发件人请求了阅读收条（MDN）。 */
+  readReceiptRequested?: boolean
   /** 自动邮件（no-reply、邮件列表、批量通知）：自动回复必须跳过。 */
   autoMail: boolean
 }
 
-/** 解析后的一封邮件：只需要头字段与纯文本。 */
+/** 解析后的一封邮件：头字段、纯文本与 HTML 正文。 */
 export interface ParsedMessage {
   messageId?: string | null
   subject?: string | null
   date?: Date | string | null
   text?: string
+  /** HTML 正文；只在面板渲染富文本邮件时读取。 */
+  html?: string | false | null
   from?: { value?: Array<{ address?: string | undefined; name?: string | undefined }> } | null
   /** 只保留判断自动邮件所需的头字段（小写键）。 */
   headers?: Record<string, string>
@@ -86,6 +96,10 @@ export interface ImapClientLike {
   /** 往文件夹追加原始报文（服务器草稿箱）与下载附件也是可选能力。 */
   append?(path: string, content: string | Uint8Array, flags?: string[]): Promise<unknown>
   download?(uid: number, part: string): Promise<{ content: Uint8Array }>
+  /** 永久删除已打 `\Deleted` 标记的邮件；不支持时由服务端在关闭文件夹时清除。 */
+  expunge?(uids?: number[]): Promise<unknown>
+  /** 文件夹状态（未读/总数）；服务端或客户端不支持时为 undefined。 */
+  status?(path: string, query: { unseen?: boolean; messages?: boolean }): Promise<{ unseen?: number; messages?: number } | false>
 }
 
 /** POP3 会话的逐行通道，由 TLS socket 适配。 */
@@ -143,6 +157,11 @@ export function firstSender(
 /** 正文只保留纯文本，并按草稿上限截断。 */
 export function plainBody(parsed: ParsedMessage): string {
   return clip(parsed.text, MAIL_LIMITS.draftBodyChars)
+}
+
+/** HTML 正文：没有 HTML 部分时返回空串，由面板决定回退到纯文本。 */
+export function htmlBody(parsed: ParsedMessage): string {
+  return typeof parsed.html === 'string' ? parsed.html.slice(0, MAIL_LIMITS.htmlBodyChars) : ''
 }
 
 /** BODYSTRUCTURE 里任意叶子带附件标记或文件名即视为有附件。 */
@@ -265,11 +284,13 @@ export async function receiveImap(
     let messageId = ''
     let received = ''
     let unread = true
+    let starred = false
     let hasAttachments = false
     let lastParsed: ParsedMessage = {}
     for await (const item of client.fetch(String(uid), { uid: true, envelope: true, flags: true, source: true, bodyStructure: true })) {
       const flags = item.flags instanceof Set ? [...item.flags] : item.flags ?? []
       unread = !flags.includes('\\Seen')
+      starred = flags.includes('\\Flagged')
       subject = clip(item.envelope?.subject, MAIL_LIMITS.subjectChars)
       from = firstSender(item.envelope?.from)
       received = stamp(item.envelope?.date)
@@ -283,8 +304,8 @@ export async function receiveImap(
     const key = messageId === '' ? `uid:${folder}:${uid}` : `mid:${messageId}`
     if (options.seen.has(key)) continue
     mails.push({
-      key, uid: String(uid), subject, fromAddress: from.address, fromName: from.name, text,
-      receivedAt: received, unread, hasAttachments, autoMail: autoMailFromHeaders(lastParsed),
+      key, uid: String(uid), subject, fromAddress: from.address, fromName: from.name, text, html: htmlBody(lastParsed),
+      receivedAt: received, unread, starred, hasAttachments, autoMail: autoMailFromHeaders(lastParsed),
     })
     const seenWanted = options.markSeen === undefined
       ? options.autoRead
@@ -347,9 +368,11 @@ export async function receivePop3(
       fromAddress: from.address,
       fromName: from.name,
       text: plainBody(parsed),
+      html: htmlBody(parsed),
       receivedAt: stamp(parsed.date),
       unread: true,
-      // POP3 不解析 MIME 结构，附件信息不承诺。
+      // POP3 没有星标与已读标记，也解析不出 MIME 结构。
+      starred: false,
       hasAttachments: false,
       autoMail: autoMailFromHeaders(parsed),
     })
@@ -367,12 +390,18 @@ export async function receivePop3(
 /** 用 SMTP 发出一封草稿；调用方必须已经拿到用户的明确确认。 */
 export async function sendViaSmtp(
   transport: SmtpTransportLike, account: MailAccount,
-  draft: { toAddress: string; cc?: string; bcc?: string; subject: string; body: string }, secret: string,
-): Promise<void> {
+  draft: {
+    toAddress: string; cc?: string; bcc?: string; subject: string; body: string
+    html?: boolean; readReceipt?: boolean; importance?: 'high' | 'normal' | 'low'
+    attachments?: Array<{ path: string; name: string; type?: string }>
+  }, secret: string,
+): Promise<unknown> {
   if (account.smtpHost === null) throw new Error('该账号没有配置发信服务器')
   if (draft.toAddress === '') throw new Error('收件人为空')
   if (secret === '') throw new Error('缺少发信口令')
-  await transport.sendMail({
+  const importance = draft.importance ?? 'normal'
+  const priority = importance === 'high' ? '1' : importance === 'low' ? '5' : '3'
+  return await transport.sendMail({
     host: account.smtpHost,
     port: account.smtpPort ?? (account.encryption === 'SSL' ? MAIL_PORTS.smtpSsl : MAIL_PORTS.smtpTls),
     secure: account.encryption === 'SSL',
@@ -383,7 +412,18 @@ export async function sendViaSmtp(
     cc: draft.cc?.trim() ? draft.cc.trim() : undefined,
     bcc: draft.bcc?.trim() ? draft.bcc.trim() : undefined,
     subject: draft.subject,
-    text: draft.body,
+    ...(draft.html === true ? { html: draft.body } : { text: draft.body }),
+    ...(draft.attachments !== undefined && draft.attachments.length > 0
+      ? { attachments: draft.attachments.map(file => ({ path: file.path, filename: file.name, contentType: file.type })) }
+      : {}),
+    // 优先级用三组邮件头，Outlook/Thunderbird 等服务端各认其中一组。
+    headers: {
+      'X-Priority': priority,
+      'X-MSMail-Priority': importance === 'high' ? 'High' : importance === 'low' ? 'Low' : 'Normal',
+      Importance: importance === 'high' ? 'High' : importance === 'low' ? 'Low' : 'Normal',
+      // MDN 阅读收条：请求对方客户端在打开邮件时确认。
+      ...(draft.readReceipt === true ? { 'Disposition-Notification-To': account.email } : {}),
+    },
   })
 }
 
@@ -408,9 +448,13 @@ export async function readByKey(
       fromAddress: from.address,
       fromName: from.name,
       text: plainBody(parsed),
+      html: htmlBody(parsed),
+      cc: headerOf(parsed, 'cc'),
       receivedAt: stamp(parsed.date ?? item.envelope?.date),
       unread: !flags.includes('\\Seen'),
+      starred: flags.includes('\\Flagged'),
       hasAttachments: hasAttachmentParts(item.bodyStructure),
+      readReceiptRequested: headerOf(parsed, 'disposition-notification-to').trim() !== '',
       autoMail: autoMailFromHeaders(parsed),
     }
   }
@@ -435,27 +479,80 @@ export interface MailFolder {
   path: string
   name: string
   specialUse?: string
+  /** 服务器报告的未读封数；不支持 STATUS 时缺省。 */
+  unseen?: number
 }
 
 /** 列出服务端文件夹；客户端不支持时抛中文原因。 */
 export async function listFolders(client: ImapClientLike): Promise<MailFolder[]> {
   if (client.list === undefined) throw new Error('当前邮箱不支持文件夹列表')
   const rows = await client.list()
-  return rows.flatMap((row) => {
+  const folders = rows.flatMap((row) => {
     if (typeof row.path !== 'string' || row.path === '') return []
     const folder: MailFolder = { path: row.path, name: row.name || row.path }
     if (row.specialUse !== undefined) folder.specialUse = row.specialUse
     return [folder]
   })
+  // 未读数是增值信息：STATUS 失败（部分服务器禁止）就保持缺省，不影响文件夹列表。
+  if (client.status !== undefined) {
+    await Promise.all(folders.map(async (folder) => {
+      try {
+        const status = await client.status?.(folder.path, { unseen: true, messages: true })
+        if (status && typeof status.unseen === 'number') folder.unseen = status.unseen
+      } catch {
+        // 单个文件夹查询失败就跳过。
+      }
+    }))
+  }
+  return folders
 }
 
-/** 把一封邮件移到目标文件夹；需要服务端支持 MOVE。 */
+/** 把一封邮件移到目标文件夹；服务端不支持 MOVE 时按复制并标删降级。 */
 export async function moveByKey(client: ImapClientLike, key: string, from: string, to: string): Promise<void> {
   if (client.messageMove === undefined) throw new Error('当前邮箱不支持移动邮件')
   await client.mailboxOpen(from)
   const uids = await resolveUids(client, key, from)
   if (uids.length === 0) throw new Error('邮件不存在或已被删除')
   await client.messageMove(String(uids[0]), to)
+}
+
+/**
+ * 设置一封邮件的一个 IMAP 标记（`\Seen` 已读、`\Flagged` 星标）。
+ * @param client - IMAP 客户端。
+ * @param key - 去重键。
+ * @param folder - 邮件所在文件夹。
+ * @param flag - IMAP 标记名。
+ * @param on - true 添加，false 移除。
+ */
+export async function setFlagByKey(
+  client: ImapClientLike, key: string, folder: string, flag: '\\Seen' | '\\Flagged', on: boolean,
+): Promise<void> {
+  await client.mailboxOpen(folder)
+  const uids = await resolveUids(client, key, folder)
+  if (uids.length === 0) throw new Error('邮件不存在或已被删除')
+  await client.messageFlags(uids, on ? '+' : '-', [flag])
+}
+
+/**
+ * 删除一封邮件：有回收站就移进去，否则打 `\Deleted` 标记并清除。
+ * @param client - IMAP 客户端。
+ * @param key - 去重键。
+ * @param folder - 邮件所在文件夹。
+ * @param trash - 回收站路径；空串表示服务器没有回收站。
+ */
+export async function deleteByKey(
+  client: ImapClientLike, key: string, folder: string, trash: string,
+): Promise<'moved' | 'expunged'> {
+  await client.mailboxOpen(folder)
+  const uids = await resolveUids(client, key, folder)
+  if (uids.length === 0) throw new Error('邮件不存在或已被删除')
+  if (trash !== '' && trash !== folder && client.messageMove !== undefined) {
+    await client.messageMove(String(uids[0]), trash)
+    return 'moved'
+  }
+  await client.messageFlags(uids, '+', ['\\Deleted'])
+  await client.expunge?.(uids)
+  return 'expunged'
 }
 
 /** 列出任意文件夹最近的消息（只读，不标记已读）。 */
@@ -480,8 +577,10 @@ export async function listFolderMessages(
         fromAddress: from.address,
         fromName: from.name,
         text: clip(parsed.text, 300),
+        html: htmlBody(parsed),
         receivedAt: stamp(parsed.date ?? item.envelope?.date),
         unread: !flags.includes('\\Seen'),
+        starred: flags.includes('\\Flagged'),
         hasAttachments: hasAttachmentParts(item.bodyStructure),
         autoMail: autoMailFromHeaders(parsed),
       })
@@ -503,6 +602,42 @@ export async function listAttachments(client: ImapClientLike, key: string, folde
   return []
 }
 
+/** HTML 正文里的内嵌图片：按 cid 找 part，返回可直接进 src 的 data URL。 */
+export async function inlineImages(
+  client: ImapClientLike, key: string, folder: string, cids: string[],
+): Promise<Record<string, string>> {
+  if (client.download === undefined || cids.length === 0) return {}
+  await client.mailboxOpen(folder, { readOnly: true })
+  const [uid] = await resolveUids(client, key, folder)
+  if (uid === undefined) return {}
+  const wanted = new Set(cids.map(cid => cid.replace(/^<|>$/g, '').toLowerCase()))
+  const out: Record<string, string> = {}
+  for await (const item of client.fetch(String(uid), {
+    uid: true, envelope: false, flags: false, source: false, bodyStructure: true,
+  })) {
+    const walk = (node: BodyPartLike | null | undefined): void => {
+      if (node === null || node === undefined) return
+      if (Array.isArray(node.childNodes) && node.childNodes.length > 0) {
+        for (const child of node.childNodes) walk(child)
+        return
+      }
+      const cid = (node.parameters?.name ?? '').trim()
+      const part = typeof node.part === 'string' ? node.part : ''
+      const type = `${node.type ?? ''}/${node.subtype ?? ''}`.toLowerCase()
+      if (part === '' || cid === '' || !wanted.has(cid.toLowerCase()) || !type.startsWith('image/')) return
+      wanted.delete(cid.toLowerCase())
+      pending.push({ cid, part, type })
+    }
+    const pending: Array<{ cid: string; part: string; type: string }> = []
+    walk(item.bodyStructure)
+    for (const entry of pending) {
+      const { content } = await client.download(uid, entry.part)
+      out[entry.cid] = `data:${entry.type};base64,${Buffer.from(content).toString('base64')}`
+    }
+  }
+  return out
+}
+
 /** 下载一个附件片段；需要客户端支持 download。 */
 export async function downloadAttachmentPart(
   client: ImapClientLike, key: string, folder: string, part: string,
@@ -519,6 +654,12 @@ export async function downloadAttachmentPart(
 export function findDraftsFolder(folders: MailFolder[]): MailFolder | undefined {
   return folders.find(folder => (/^drafts?$/i).test((folder.specialUse ?? '').replace(/^\\/, '')))
     ?? folders.find(folder => /draft|草稿/i.test(`${folder.specialUse ?? ''} ${folder.name} ${folder.path}`))
+}
+
+/** 在文件夹列表里找已发送文件夹：优先 specialUse，其次名称/路径关键词。 */
+export function findSentFolder(folders: MailFolder[]): MailFolder | undefined {
+  return folders.find(folder => (/^sent$/i).test((folder.specialUse ?? '').replace(/^\\/, '')))
+    ?? folders.find(folder => /sent|已发送|已发件/i.test(`${folder.specialUse ?? ''} ${folder.name} ${folder.path}`))
 }
 
 /** 往服务器草稿箱追加一封原始报文。 */

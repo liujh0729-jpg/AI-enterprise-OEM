@@ -666,7 +666,7 @@ Pour rejoindre le groupe de discussion du système de services d'entreprise IA, 
 
 Le code source côté plateforme (backend, frontend, paquets de contrats et scripts de plateforme) est publié sous [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only) ;
 [`awbot-app/`](awbot-app/PROVENANCE.md) contient le code source correspondant de l'AGPL du client Android AWBot ;
-le code source du client de bureau AWBotDSH et de ses plugins DSH est inclus dans ce dépôt dans [`awbotdsh-client/`](awbotdsh-client/PROVENANCE.md), sous la licence MIT d'origine.
+le code source du client de bureau AWBotDSH et de ses plugins DSH est inclus dans ce dépôt dans [`awbotdsh-client/`](awbotdsh-client/SOURCE.md), sous la licence MIT d'origine.
 **Les éditions communautaire et commerciale sont identiques** — mêmes fonctionnalités, mêmes modules,
 même rythme de publication. Vous pouvez le télécharger, le déployer, le modifier et l'exploiter commercialement sans rien acheter,
 à condition de respecter l'AGPL : lors d'une mise à disposition par réseau, vous devez fournir le code source correspondant aux utilisateurs (article 13).

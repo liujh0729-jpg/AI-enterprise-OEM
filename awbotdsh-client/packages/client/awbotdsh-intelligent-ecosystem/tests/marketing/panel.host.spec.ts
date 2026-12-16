@@ -489,7 +489,7 @@ describe('marketing panel', () => {
     if (!googleNav) throw new Error('settings nav for google leads is missing')
     googleNav.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     await flush()
-    expect(document.body.textContent).toContain('Google 潜客（SerpAPI）')
+    expect(document.body.textContent).toContain('AI Google 潜客数据挖掘（SerpAPI）')
     // 外观主题在「通用」分区。
     const generalNav = Array.from(document.querySelectorAll('button.settings-nav-item')).find(button => button.textContent === '通用')
     if (!generalNav) throw new Error('settings nav for general is missing')
@@ -509,22 +509,24 @@ describe('marketing panel', () => {
     appearance!.dispatchEvent(new Event('change', { bubbles: true }))
     expect(document.documentElement.dataset.theme).toBe('dark')
 
-    await openTool('营销技能库')
-    expect(document.body.textContent).toContain('长文创作')
-    expect(document.body.textContent).toContain('内容资产')
+    // 技能已平铺到主页：技能库周边入口（内容资产 / 品牌上下文 / 渠道连接 / 定时任务）都在主页；
+    // 长文创作与社媒多平台帖文已迁入 AI Word 编辑器，不再作为技能卡出现。
+    await backToOverview()
+    const overviewText = document.body.textContent ?? ''
+    expect(overviewText).not.toContain('长文创作')
+    expect(overviewText).not.toContain('社媒多平台帖文')
+    await openTool('内容资产')
+    expect(document.body.textContent).toContain('每次运行成功都会写入内容资产')
 
-    // 文章页签：列表显示已有文章，编辑打开富文本工具栏。
-    const articlesTab = Array.from(document.querySelectorAll('button.tab')).find(button => button.textContent === '文章')
-    if (!articlesTab) throw new Error('articles tab is missing')
-    articlesTab.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    // 文章工作台已迁往创作工作台（Word 编辑器）：面板里只保留迁移提示。
+    window.dispatchEvent(new MessageEvent('message', {
+      data: { type: 'awbotdsh-media:open-marketing-view', view: 'distribution' },
+      origin: window.location.origin,
+      source: window.parent,
+    }))
     await flush()
-    expect(document.body.textContent).toContain('年度内容规划')
-    const editArticle = Array.from(document.querySelectorAll('button')).find(button => button.textContent === '编辑')
-    if (!editArticle) throw new Error('article edit button is missing')
-    editArticle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    await flush()
-    expect(document.querySelector('.rt-toolbar')).toBeTruthy()
-    expect(document.querySelector('.rt-editor')).toBeTruthy()
+    expect(document.body.textContent).toContain('已迁移到创作工作台')
+    expect(document.body.textContent).toContain('打开创作工作台')
 
     await openTool('SEO 优化')
     expect(document.body.textContent).toContain('上手清单')
@@ -542,23 +544,11 @@ describe('marketing panel', () => {
     expect(document.body.textContent).toContain('Cloudflare')
     expect(document.body.textContent).toContain('网络与基础设施')
 
-    await openTool('多平台内容分发')
-    expect(document.body.textContent).toContain('测试内容')
-    expect(document.body.textContent).toContain('微博')
-
-    const addContent = Array.from(document.querySelectorAll('button')).find(button => button.textContent === '＋ 新建内容')
-    if (!addContent) throw new Error('distribution add button is missing')
-    addContent.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    await flush()
-    expect(document.querySelectorAll('.check-list input[type=checkbox]').length).toBeGreaterThan(1)
-    const cancelForm = Array.from(document.querySelectorAll('button')).find(button => button.textContent === '取消')
-    cancelForm?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    await flush()
-
-    await openTool('公众号内容')
-    expect(document.body.textContent).toContain('发送配置')
-    expect(document.body.textContent).toContain('公众号标题')
-    expect(document.body.textContent).toContain('发送草稿')
+    // 多平台内容分发与公众号内容已迁往创作工作台：主页不再出现这两张卡。
+    await backToOverview()
+    const cardNames = Array.from(document.querySelectorAll('article.feature-card h3')).map(node => node.textContent)
+    expect(cardNames).not.toContain('多平台内容分发')
+    expect(cardNames).not.toContain('公众号内容')
 
     await openTool('达人建联')
     expect(document.body.textContent).toContain('达人建联（AIworkin 建联资源）')
@@ -566,6 +556,6 @@ describe('marketing panel', () => {
     expect(document.body.textContent).toContain('新增达人')
 
     await openTool('Google 潜客数据挖掘')
-    expect(document.body.textContent).toContain('搜索关键词')
+    expect(document.body.textContent).toContain('找客提示词')
   }, 15_000)
 })

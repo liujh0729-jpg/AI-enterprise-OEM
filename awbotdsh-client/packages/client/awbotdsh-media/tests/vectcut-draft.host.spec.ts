@@ -9,7 +9,7 @@ import { bindRoot, defaultRoot, rootDir } from '../src/tools/vectcut/paths.js'
 import { VECTCUT_SKILL_NAME } from '../src/tools/vectcut/skill.js'
 import { vectcutTools } from '../src/tools/vectcut/tools.js'
 import { parseSubtitleText, probeMedia } from '../src/tools/vectcut/media.js'
-import { addClip, addText, createProject, importSubtitles, loadProject, removeItem, updateClip } from '../src/tools/vectcut/project.js'
+import { addClip, addEffect, addSticker, addText, createProject, importSubtitles, loadProject, removeItem, updateClip } from '../src/tools/vectcut/project.js'
 
 let home = ''
 
@@ -160,6 +160,56 @@ describe('local timeline and draft generation', () => {
     await expect(saveProjectDraft(current, { outputDir: join(home, 'drafts'), name: 'demo' })).rejects.toThrow('已存在')
   })
 
+  it('writes keyframes, transitions and text stroke into the draft', async () => {
+    const video = join(home, 'kf.mp4')
+    await writeFile(video, mp4())
+    const project = await createProject({ name: '关键帧片' })
+    await addClip(project.id, {
+      path: video,
+      durationMs: 2000,
+      keyframes: [{ atMs: 0, scale: 1 }, { atMs: 2000, scale: 1.3 }, { atMs: 9999, scale: 2 }],
+      transition: { type: 'fade', durationMs: 400 },
+    })
+    await addClip(project.id, { path: video, startMs: 2000, durationMs: 1000 })
+    await addText(project.id, { text: '描边字幕', durationMs: 1000, strokeColor: '#000000', strokeWidth: 0.1 })
+    const saved = await saveProjectDraft(await loadProject(project.id), { outputDir: join(home, 'drafts'), name: 'kf' })
+    const content = recordOf(JSON.parse(await readFile(join(saved.draftDir, 'draft_content.json'), 'utf8')))
+    // 越界的第三个关键帧被丢弃，只留段内两个。
+    const tracks = (content.tracks as unknown[]).map(recordOf)
+    const videoTrack = tracks.find(track => track.type === 'video')
+    const firstSegment = recordOf((videoTrack?.segments as unknown[])[0])
+    expect((firstSegment.common_keyframes as unknown[]).length).toBeGreaterThan(0)
+    // 转场素材挂在下一段上。
+    expect(draftRows(content, 'transitions')).toHaveLength(1)
+    expect(draftRows(content, 'transitions')[0]?.effect_id).toBe('fade')
+    const textStyle = recordOf((recordOf(JSON.parse(firstText(draftRows(content, 'texts'), 'content'))).styles as unknown[])[0])
+    expect((textStyle.strokes as unknown[]).length).toBe(1)
+  })
+
+  it('writes text animation, mask, effect and sticker into the draft', async () => {
+    const video = join(home, 'native.mp4')
+    await writeFile(video, mp4())
+    const project = await createProject({ name: '原生资源片' })
+    await addClip(project.id, {
+      path: video,
+      durationMs: 1000,
+      mask: { effectId: 'e-mask', resourceId: 'r-mask', name: '圆形', shape: 'circle', centerX: 0, centerY: 0, width: 0.5, height: 0.5, feather: 0 },
+    })
+    await addText(project.id, {
+      text: '动画字幕',
+      durationMs: 1000,
+      animationIn: { effectId: 'e-in', resourceId: 'r-in', name: '弹入', durationMs: 500 },
+    })
+    await addEffect(project.id, { effectId: 'e-fx', resourceId: 'r-fx', name: '光效', durationMs: 800 })
+    await addSticker(project.id, { effectId: 'e-st', resourceId: 'r-st', name: '点赞贴纸', durationMs: 800 })
+    const saved = await saveProjectDraft(await loadProject(project.id), { outputDir: join(home, 'drafts'), name: 'native' })
+    const content = recordOf(JSON.parse(await readFile(join(saved.draftDir, 'draft_content.json'), 'utf8')))
+    expect(draftRows(content, 'material_animations').map(row => row.resource_id)).toEqual(['r-in'])
+    expect(draftRows(content, 'masks').map(row => row.resource_id)).toEqual(['r-mask'])
+    expect(draftRows(content, 'effects').map(row => row.resource_id)).toEqual(['r-fx'])
+    expect(draftRows(content, 'stickers').map(row => row.resource_id)).toEqual(['r-st'])
+  })
+
   it.skipIf(process.platform !== 'win32')('installs a saved draft into the local Jianying directory', async () => {
     const editorHome = join(home, 'editor-local')
     const editorDraftDir = join(editorHome, 'JianyingPro', 'User Data', 'Projects', 'com.lveditor.draft')
@@ -213,8 +263,7 @@ describe('local timeline and draft generation', () => {
     }
   })
 
-  it('imports subtitles, edits clips and removes items', async () => {
-    const video = join(home, 'clip.mp4')
+  it('imports subtitles, edits clips and removes items', async () => {    const video = join(home, 'clip.mp4')
     const subtitles = join(home, 'captions.srt')
     await writeFile(video, mp4())
     await writeFile(subtitles, '1\n00:00:00,000 --> 00:00:01,000\n第一句\n\n2\n00:00:01,500 --> 00:00:02,500\n第二句\n')

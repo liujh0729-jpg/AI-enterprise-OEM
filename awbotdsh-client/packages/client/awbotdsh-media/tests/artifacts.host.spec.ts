@@ -2,15 +2,33 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ensureCloudAssets, syncArtifact, syncToolArtifacts } from '../src/library/artifact-sync.ts'
-import { listLibrary } from '../src/assets/library.ts'
+import { listLibrary, upsertEntry } from '../src/assets/library.ts'
 import { defaultSettings, normalizeSettings } from '../src/settings.ts'
+
+/** 注入台账写回失败：其余台账函数保持真实实现。 */
+const ledgerGate = vi.hoisted(() => ({ failWrites: 0 }))
+
+vi.mock('../src/assets/library.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/assets/library.ts')>()
+  return {
+    ...actual,
+    attachExternal: async (...args: Parameters<typeof actual.attachExternal>) => {
+      if (ledgerGate.failWrites > 0) {
+        ledgerGate.failWrites -= 1
+        throw new Error('EIO: 注入的台账写入失败')
+      }
+      return actual.attachExternal(...args)
+    },
+  }
+})
 
 let workspace = ''
 
 beforeEach(async () => {
   workspace = await mkdtemp(join(tmpdir(), 'drama-artifacts-'))
+  ledgerGate.failWrites = 0
 })
 afterEach(async () => {
   await rm(workspace, { recursive: true, force: true })
@@ -42,11 +60,15 @@ describe('产物同步', () => {
     expect(normalizeSettings({ artifactSync: { project: 'no' } }).artifactSync).toEqual({ project: true, local: true, cloud: true })
   })
 
-  it('云资产未就绪时阻断，并给出配置入口', async () => {
+  it('云资产未就绪时阻断，并给出数字资产配置入口', async () => {
     const notReady = fakeCtx({ status: async () => ({ storageReady: false, detail: '存储未配置' }) })
-    await expect(ensureCloudAssets(notReady)).rejects.toThrow(/存储未配置.*平台管理后台/)
+    await expect(ensureCloudAssets(notReady)).rejects.toThrow(/存储未配置.*设置 → 应用设置 → 数字资产/)
     const ready = fakeCtx({ status: async () => ({ storageReady: true, detail: '' }) })
     await expect(ensureCloudAssets(ready)).resolves.toBeUndefined()
+  })
+
+  it('数字资产服务未启用时阻断并提示启用 awbotdsh-api-link', async () => {
+    await expect(ensureCloudAssets(fakeCtx())).rejects.toThrow(/数字资产服务不可用：请在插件管理中启用 awbotdsh-api-link/)
   })
 
   it('生成产物不写素材台账：项目目标缺 provenance 时跳过，本地与云端照常', async () => {
@@ -70,7 +92,7 @@ describe('产物同步', () => {
 
   it('单个目标失败不影响其它目标', async () => {
     const path = await artifact('clip.mp4')
-    const ctx = fakeCtx({ upload: async () => { throw new Error('网络失败') } })
+    const ctx = fakeCtx({ status: async () => ({ storageReady: true, detail: '' }), upload: async () => { throw new Error('网络失败') } })
     const outcome = await syncArtifact(ctx, {
       workspaceDir: workspace,
       projectId: 'p1',
@@ -80,6 +102,47 @@ describe('产物同步', () => {
     })
     expect(outcome).toMatchObject({ project: 'skipped', local: 'done', cloud: 'failed' })
     expect(outcome.messages.join('')).toContain('网络失败')
+  })
+
+  it('平台未绑定时云目标跳过，不报错也不上传', async () => {
+    const path = await artifact('local-only.mp4')
+    const uploaded: string[] = []
+    const ctx = fakeCtx({
+      status: async () => ({ storageReady: false, detail: '还没有绑定平台' }),
+      upload: async (input) => { uploaded.push(input.path); return { id: 1, url: 'https://cdn.example.com/x' } },
+    })
+    const outcome = await syncArtifact(ctx, {
+      workspaceDir: workspace,
+      projectId: 'p1',
+      filePath: path,
+      relative: 'toolbox/assets/local-only.mp4',
+      targets: { project: false, local: true, cloud: true },
+    })
+    expect(outcome).toMatchObject({ local: 'done', cloud: 'skipped' })
+    expect(uploaded).toEqual([])
+  })
+
+  it('对象已上传但台账写回失败：标 pending 待重试，如实报告 failed', async () => {
+    const path = await artifact('cloud-lost.png')
+    await upsertEntry(workspace, 'p1', { name: 'cloud-lost.png', relative: 'toolbox/assets/cloud-lost.png', kind: 'uploads' })
+    const ctx = fakeCtx({ status: async () => ({ storageReady: true, detail: '' }), upload: async () => ({ id: 42, url: 'https://cdn.example.com/42.png' }) })
+    ledgerGate.failWrites = 1
+
+    const outcome = await syncArtifact(ctx, {
+      workspaceDir: workspace,
+      projectId: 'p1',
+      filePath: path,
+      relative: 'toolbox/assets/cloud-lost.png',
+      targets: { project: false, local: false, cloud: true },
+    })
+
+    expect(outcome.cloud).toBe('failed')
+    expect(outcome.messages.join('')).toMatch(/资产 42.*待重试/)
+    // 对象已上传：台账只留 pending 与对象 key，不留看似可用的外链。
+    const entry = (await listLibrary(workspace, 'p1')).entries[0]
+    expect(entry?.externalPending).toBe(true)
+    expect(entry?.externalKey).toBe('42')
+    expect(entry?.externalUrl).toBeUndefined()
   })
 
   it('从工具结果里收集落盘文件并逐个同步', async () => {

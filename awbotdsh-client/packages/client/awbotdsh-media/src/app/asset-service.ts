@@ -2,22 +2,21 @@ import { unlink } from 'node:fs/promises'
 import type { IncomingMessage } from 'node:http'
 import { join } from 'node:path'
 import type { DramaSettings, WhiteModelAsset } from '../types.js'
-import { attachExternalOrRollback, signEntryExternal, signedLibrary } from '../assets/external.js'
+import { attachExternalOrRollback, ExternalAttachError, signedLibrary } from '../assets/external.js'
 import { projectArtifacts, projectMediaUrl } from '../assets/artifact-bindings.js'
 import { saveUploadStream } from '../assets/files.js'
-import { createAssetToken, localAssetReachable, localAssetUrl, LOCAL_PUBLIC_URL_REQUIRED } from '../assets/link.js'
+import { createAssetToken, localAssetReachable, localAssetUrl, normalizeAssetPublicBaseUrl, LOCAL_PUBLIC_URL_REQUIRED } from '../assets/link.js'
 import {
   createFolder,
   deleteFolder,
   isAssetLedgerKind,
-  isPresignedChannel,
   listLibrary,
   removeEntry,
   syncMainline,
   upsertEntry,
   type AssetEntry,
 } from '../assets/library.js'
-import { assetChannelStatus as assetChannelStatusOf, saveAssetChannelCredentials, uploadAssetExternal } from '../media/asset-oss.js'
+import { assetChannelStatus as assetChannelStatusOf, platformAssetsReady, requirePlatformAssets, saveAssetChannelCredentials, uploadAssetExternal } from '../media/asset-oss.js'
 import { pluginRoot } from '../settings.js'
 import { loadProject, projectDir, projectSummary } from '../store.js'
 import {
@@ -131,11 +130,34 @@ export class AssetService extends AppService {
     return assetChannelStatusOf(this.ctx, this.currentSettings())
   }
 
+  /**
+   * 产物与分组（Artifact/ArtifactGroup）的只读视图，供 `/api/creation/v1` 的
+   * `/projects/{id}/artifacts` 使用。项目不存在时由 `loadProject` 抛结构化缺失错误。
+   * @param id - 项目 id。
+   */
+  async artifactsOf(id: string): Promise<Record<string, unknown>> {
+    const project = await loadProject(this.workspaceDir, id)
+    return { project: projectSummary(project), ...await projectArtifacts(this.workspaceDir, id) }
+  }
+
+  /**
+   * 保存资产通道设置。
+   *
+   * IPv6 直连就是 `assetPublicBaseUrl`：非空时必须是合法的公开地址（非法直接拒绝，
+   * 不静默落一个不可达配置）；显式提交空串表示关闭直连。数字资产管理的优先级不变。
+   * @param input - 请求体：assetChannel / assetPublicBaseUrl 与对象存储凭据字段。
+   */
   async saveAssetChannel(input: Record<string, unknown>): Promise<Record<string, unknown>> {
     const patch: Partial<DramaSettings> = {}
     if (input.assetChannel === 'local' || input.assetChannel === 'aliyun' || input.assetChannel === 'tencent' || input.assetChannel === 'tos') patch.assetChannel = input.assetChannel
-    if (typeof input.assetPublicBaseUrl === 'string') patch.assetPublicBaseUrl = input.assetPublicBaseUrl
-    if (typeof input.aliyunOssRegion === 'string') patch.aliyunOssRegion = input.aliyunOssRegion
+    if (typeof input.assetPublicBaseUrl === 'string') {
+      try {
+        patch.assetPublicBaseUrl = normalizeAssetPublicBaseUrl(input.assetPublicBaseUrl)
+      } catch (error) {
+        // 地址非法时不写任何设置：保留旧配置，并说明怎么改。
+        throw new Error(`${error instanceof Error ? error.message : String(error)}（本次未保存）`)
+      }
+    }    if (typeof input.aliyunOssRegion === 'string') patch.aliyunOssRegion = input.aliyunOssRegion
     if (typeof input.aliyunOssBucket === 'string') patch.aliyunOssBucket = input.aliyunOssBucket
     if (typeof input.aliyunOssEndpoint === 'string') patch.aliyunOssEndpoint = input.aliyunOssEndpoint
     if (typeof input.aliyunOssPrefix === 'string') patch.aliyunOssPrefix = input.aliyunOssPrefix
@@ -152,6 +174,10 @@ export class AssetService extends AppService {
     if (!id) throw new Error('请先选择项目')
     await loadProject(this.workspaceDir, id)
     const settings = this.currentSettings()
+    // 先确定资产去向再落文件：两者都不可用时直接给出可操作错误，不留半文件。
+    const platformReady = await platformAssetsReady(this.ctx)
+    const localReady = !platformReady && localAssetReachable(settings.assetPublicBaseUrl)
+    if (!platformReady && !localReady) await requirePlatformAssets(this.ctx)
     const dir = join(projectDir(this.workspaceDir, id), 'assets', 'uploads')
     const saved = await saveUploadStream(req, dir, 'assets/uploads', rawName, 200 * 1024 * 1024)
     let entry: AssetEntry
@@ -161,7 +187,8 @@ export class AssetService extends AppService {
       await unlink(saved.path).catch(() => undefined)
       throw error
     }
-    if (settings.assetChannel !== 'local') {
+    // 数字资产管理是资产主通道；平台未就绪时已配置的 IPv6 直连仍可用。
+    if (platformReady) {
       // 外链失败时回滚本次新建的文件与台账条目，避免「台账有、外链无」。
       const attached = await attachExternalOrRollback({
         ctx: this.ctx,
@@ -173,9 +200,15 @@ export class AssetService extends AppService {
         createdFile: true,
         createdEntry: true,
       })
-      return { entry: attached.entry, bytes: saved.bytes, channel: settings.assetChannel }
+      return { entry: attached.entry, bytes: saved.bytes, channel: attached.external.channel }
     }
-    return { entry, bytes: saved.bytes, channel: 'local' }
+    const link = await createAssetToken(id, saved.relative)
+    return {
+      entry,
+      bytes: saved.bytes,
+      url: localAssetUrl(settings.assetPublicBaseUrl, link.token),
+      channel: 'local',
+    }
   }
 
   async uploadReference(req: IncomingMessage, projectId: string, rawName: string): Promise<Record<string, unknown>> {
@@ -183,7 +216,9 @@ export class AssetService extends AppService {
     if (!id) throw new Error('请先选择项目')
     await loadProject(this.workspaceDir, id)
     const settings = this.currentSettings()
-    const local = settings.assetChannel === 'local'
+    // 数字资产就绪时参考图交给它；否则已配置的 IPv6 直连仍可用。
+    const platform = await platformAssetsReady(this.ctx)
+    const local = !platform
     // 参考图要交给外部模型读取：本地通道没有公开地址时提前失败，不落半文件。
     if (local && !localAssetReachable(settings.assetPublicBaseUrl)) throw new Error(LOCAL_PUBLIC_URL_REQUIRED)
     const dir = join(projectDir(this.workspaceDir, id), 'references')
@@ -209,7 +244,7 @@ export class AssetService extends AppService {
       createdFile: true,
       createdEntry: true,
     })
-    return { entry: attached.entry, bytes: saved.bytes, url: attached.external.url, channel: settings.assetChannel }
+    return { entry: attached.entry, bytes: saved.bytes, url: attached.external.url, channel: attached.external.channel }
   }
 
   async createAssetFolder(projectId: string, name: string): Promise<Record<string, unknown>> {
@@ -284,7 +319,8 @@ export class AssetService extends AppService {
       })
       created = true
     }
-    if (settings.assetChannel === 'local') {
+    // 数字资产就绪时走它；否则已配置的 IPv6 直连仍可用。
+    if (!await platformAssetsReady(this.ctx)) {
       if (!localAssetReachable(settings.assetPublicBaseUrl)) {
         if (created) await removeEntry(this.workspaceDir, projectId, entry.id).catch(() => undefined)
         throw new Error(LOCAL_PUBLIC_URL_REQUIRED)
@@ -292,28 +328,39 @@ export class AssetService extends AppService {
       const link = await createAssetToken(projectId, relative)
       return { url: localAssetUrl(settings.assetPublicBaseUrl, link.token), expiresAt: link.expiresAt, channel: 'local', entry }
     }
-    if (!isPresignedChannel(entry.externalChannel) || !entry.externalKey) {
+    // 数字资产管理是主通道：没有平台外链事实（或待重试）时上传一次，之后只读台账。
+    if (entry.externalChannel !== 'platform' || !entry.externalKey || entry.externalPending === true) {
       const filePath = await this.deps.host.mediaFilePath(projectId, relative)
-      // 文件是既有资产，失败只回滚本次新建的台账条目。
-      const attached = await attachExternalOrRollback({
-        ctx: this.ctx,
-        settings,
-        workspaceDir: this.workspaceDir,
-        projectId,
-        entry,
-        filePath,
-        createdEntry: created,
-      })
-      entry = attached.entry
+      try {
+        const attached = await attachExternalOrRollback({
+          ctx: this.ctx,
+          settings,
+          workspaceDir: this.workspaceDir,
+          projectId,
+          entry,
+          filePath,
+          createdEntry: created,
+        })
+        entry = attached.entry
+      } catch (error) {
+        // 对象已上传、台账没写回：条目已标 pending（只留 key）或已回滚；如实返回待重试，而不是已有外链。
+        if (!(error instanceof ExternalAttachError) || error.pendingEntry === null) throw error
+        const pendingEntry = error.pendingEntry
+        return { url: undefined, channel: pendingEntry.externalChannel, entry: pendingEntry, pending: true }
+      }
     }
-    const signed = await signEntryExternal(this.ctx, settings, entry)
-    if (!signed) throw new Error('无法为当前资产生成外链：请到「设置 → 创作 → 资产外链」检查通道配置')
-    return { url: signed.url, expiresAt: signed.expiresAt, channel: entry.externalChannel, entry: { ...entry, externalUrl: signed.url } }
+    return {
+      url: entry.externalUrl,
+      channel: entry.externalChannel,
+      entry,
+      ...(entry.externalPending === true ? { pending: true } : {}),
+    }
   }
 
   async assetChannelTest(): Promise<Record<string, unknown>> {
     const settings = this.currentSettings()
-    if (settings.assetChannel === 'local') {
+    // 数字资产未就绪时测本地直连；对象存储字段不再作为资产去向。
+    if (!await platformAssetsReady(this.ctx)) {
       if (!localAssetReachable(settings.assetPublicBaseUrl)) {
         // 没有公开地址时明确返回不可达，而不是给出看似可用的相对地址。
         return { ok: false, channel: 'local', reachable: false, detail: LOCAL_PUBLIC_URL_REQUIRED }
@@ -326,7 +373,7 @@ export class AssetService extends AppService {
     await mkdir(dir, { recursive: true })
     const filePath = join(dir, 'healthcheck.txt')
     await writeFile(filePath, 'AWBotDSH drama asset channel healthcheck\n', 'utf8')
-    const external = await uploadAssetExternal(this.ctx, settings, { filePath, projectId: '_asset-channel-test', relative: 'healthcheck.txt' })
+    const external = await uploadAssetExternal(this.ctx, { filePath, projectId: '_asset-channel-test', relative: 'healthcheck.txt' })
     return { ok: true, channel: external.channel, url: external.url, key: external.key }
   }
 }

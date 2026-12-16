@@ -108,6 +108,34 @@ const THEMES: Record<MindMapTheme, RenderTheme> = {
   },
 }
 
+/**
+ * 选择器预览用的最小色表：id -> 背景 / 根节点 / 普通节点 / 文字 / 调色板。
+ *
+ * 面板（`panel/daily-views.ts`）是独立浏览器脚本，拿不到本模块，所以那里有一份镜像
+ * `MAP_THEME_SWATCHES`；`tests/panel-canvas-e2e.host.spec.ts` 会比对两份表。改这里时必须
+ * 同步改面板里的镜像，否则测试失败。
+ */
+export interface ThemeSwatch {
+  background: string
+  rootFill: string
+  nodeFill: string
+  text: string
+  palette: readonly string[]
+}
+
+export const THEME_SWATCHES: Record<MindMapTheme, ThemeSwatch> = Object.fromEntries(
+  (Object.keys(THEMES) as MindMapTheme[]).map((id) => {
+    const theme = THEMES[id]
+    return [id, {
+      background: theme.background,
+      rootFill: theme.rootFill,
+      nodeFill: theme.nodeFill,
+      text: theme.text,
+      palette: theme.palette,
+    }]
+  }),
+) as unknown as Record<MindMapTheme, ThemeSwatch>
+
 export function themeOf(value: string | undefined): RenderTheme {
   const theme = value === undefined ? undefined : THEMES[(value as MindMapTheme)]
   return theme ?? THEMES.dawn

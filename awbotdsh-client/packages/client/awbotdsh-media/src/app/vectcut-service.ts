@@ -19,7 +19,7 @@ import {
   runDraftAction,
   type DraftActionInput,
 } from '../tools/vectcut/library.js'
-import { listTemplates } from '../tools/vectcut/templates.js'
+import { featuredTemplatePreviewRelative, listTemplates } from '../tools/vectcut/templates.js'
 import type { VectcutToolBridge } from '../tools/vectcut/tools.js'
 import { saveProjectDraft } from '../tools/vectcut/draft.js'
 import { loadProject as loadVectcutProject } from '../tools/vectcut/project.js'
@@ -38,10 +38,15 @@ import {
   previewFileOf,
   probeAutomationAssets,
   renderAutomationPreview,
+  replanSegment,
   resumeAutomation,
+  reviewAutomationPreview,
   saveAutomationRecord,
 } from '../tools/vectcut/automation.js'
 import type { AutomationRecord } from '../tools/vectcut/automation-types.js'
+import type { PlanAutomationOptions } from '../tools/vectcut/automation.js'
+import { extractVideoFrame, readImageBytes } from '../tools/vectcut/asset-vision.js'
+import { ffmpegCommand } from '../tools/vectcut/process.js'
 import { AUTOMATION_CANCELLED_ERROR, applyJobTerminal } from '../tools/vectcut/job-state.js'
 import type { DetectedEditor } from '../tools/vectcut/editor.js'
 import { AppService, asText } from './deps.js'
@@ -93,10 +98,61 @@ export class VectcutService extends AppService {
     return record
   }
 
+  /**
+   * 素材看图理解：配置了视觉模型时，图片直接读取、视频抽中间帧，
+   * 交给视觉模型描述画面。未配置或宿主不可用时返回 undefined，规划退回纯文本。
+   */
+  private assetDescriber(): PlanAutomationOptions['describeAssets'] {
+    const vision = this.currentSettings().visionSelection
+    if (!vision?.provider || !vision.model) return undefined
+    return async (asset, signal) => {
+      const image = asset.kind === 'image'
+        ? await readImageBytes(asset.path)
+        : await extractVideoFrame(asset.path, asset.durationMs, signal ?? new AbortController().signal, ffmpegCommand())
+      return await this.llm.complete({
+        system: '你是视频素材分析助手。用一句中文（不超过 40 字）描述画面主体、场景和可用于哪类镜头；不要猜测画面外信息。',
+        user: `素材文件：${asset.name}（${asset.kind}）。请看图描述。`,
+        images: [image],
+        maxTokens: 300,
+        ...(signal === undefined ? {} : { signal }),
+      })
+    }
+  }
+
   /** 让 AWBotDSH 文本模型把主题拆成分镜；只读本机素材，不生成媒体。 */
   async planVectcutAutomation(body: Record<string, unknown>): Promise<Record<string, unknown>> {
     const input = normalizeAutomationInput(body, this.currentSettings())
-    return { plan: await planAutomation(this.llm, input) }
+    return { plan: await planAutomation(this.llm, input, undefined, { describeAssets: this.assetDescriber() }) }
+  }
+
+  /** 只重写方案里的一段；返回新方案，可再交给运行/生成草稿。 */
+  async replanVectcutSegment(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const input = normalizeAutomationInput(body, this.currentSettings())
+    const plan = normalizePlan(body.plan, input, [])
+    const index = Number(body.segmentIndex)
+    const instruction = typeof body.instruction === 'string' ? body.instruction : ''
+    return { plan: await replanSegment(this.llm, input, plan, index, instruction) }
+  }
+
+  /**
+   * 批量矩阵出片：同一模板/设置下，每个主题各起一条自动化。
+   * 每条独立记录、独立 job，单条失败不影响其余；逐条串行启动避免同时压满本机。
+   * @param body - `{ briefs: string[], mediaPaths?, templateId?, ... }`，其余字段同单条运行。
+   */
+  async batchVectcutAutomation(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const briefs = (Array.isArray(body.briefs) ? body.briefs : [])
+      .map(item => (typeof item === 'string' ? item.trim() : ''))
+      .filter(item => item !== '')
+      .slice(0, 50)
+    if (briefs.length === 0) throw new Error('批量出片至少需要一个主题')
+    const mediaPaths = body.mediaPaths
+    const ids: string[] = []
+    for (const brief of briefs) {
+      const started = await this.startVectcutAutomation({ ...body, brief, mediaPaths, plan: undefined })
+      const id = asText(started.automationId)
+      if (id !== '') ids.push(id)
+    }
+    return { count: ids.length, automationIds: ids }
   }
 
   /** 纯本地一键：模型规划分镜 → 组装草稿 → 安装到剪映 → 可选预览与拉起编辑器。 */
@@ -131,7 +187,7 @@ export class VectcutService extends AppService {
             const adopted = normalizePlan(body.plan, input, probed.assets)
             return { ...adopted, warnings: [...probed.warnings, ...adopted.warnings] }
           })()
-          : await planAutomation(this.llm, input, signal)
+          : await planAutomation(this.llm, input, signal, { describeAssets: this.assetDescriber() })
         signal.throwIfAborted()
         await update({ plan, phase: 'assembling' })
         controls.progress(1, 4, '生成草稿')
@@ -156,6 +212,16 @@ export class VectcutService extends AppService {
           if (preview.warnings.length > 0) await update({ warnings: [...record.warnings, ...preview.warnings] })
           if (preview.path !== '') await update({ previewPath: preview.path })
           signal.throwIfAborted()
+          // 预览回看自评：只在配置了视觉模型时进行，失败只记警告。
+          if (preview.path !== '' && this.currentSettings().visionSelection?.model) {
+            try {
+              const review = await reviewAutomationPreview(this.llm, preview.path, plan, signal)
+              for (const line of review) await note(`审片建议：${line}`)
+            } catch (error) {
+              if (signal.aborted) throw error
+              await note(`审片自评失败：${error instanceof Error ? error.message : String(error)}`)
+            }
+          }
         }
         let editorLaunch: DetectedEditor | null = null
         if (input.openEditor) {
@@ -266,7 +332,7 @@ export class VectcutService extends AppService {
     const ready = new Promise<void>((resolve) => { release = resolve })
     const job = this.submit('', '恢复 AI 剪映自动化', async (controls) => {
       await ready
-      return resumeAutomation(id, { llm: this.llm, signal: controls.signal })
+      return resumeAutomation(id, { llm: this.llm, signal: controls.signal, describeAssets: this.assetDescriber() })
     })
     const jobId = asText((job as { id?: unknown }).id)
     if (jobId) {
@@ -294,6 +360,11 @@ export class VectcutService extends AppService {
 
   async openVectcutEditor(editor: string): Promise<DetectedEditor> {
     return openAutomationEditor(editor === 'jianying' || editor === 'capcut' ? editor : 'auto')
+  }
+
+  /** 精选模板案例短片的包内相对路径；自建或未知模板没有随包短片。 */
+  vectcutTemplatePreviewRelative(id: string): string | null {
+    return featuredTemplatePreviewRelative(id)
   }
 
   /**
@@ -454,6 +525,7 @@ export class VectcutService extends AppService {
     return {
       llm: this.llm,
       aspectRatio: () => this.currentSettings().aspectRatio,
+      describeAssets: this.assetDescriber(),
     }
   }
 }

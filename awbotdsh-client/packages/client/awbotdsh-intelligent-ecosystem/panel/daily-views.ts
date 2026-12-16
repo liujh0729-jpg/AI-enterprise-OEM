@@ -6,6 +6,8 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
   function install (kit: import('./types/kit.ts').PanelKit) {
     var h = kit.h
     var t = kit.t
+    // 画布内容区左上内边距，与 panel.css 里 .mm-canvas 的 padding 保持一致。
+    var FLOW_CANVAS_PAD = 12
     // 本域接口全部挂在 /api/intelligent-work/daily/* 下：统一补前缀，调用点只写动作名。
     var dailyPath = function (action: string) { return action.indexOf('daily/') === 0 ? action : 'daily/' + action }
     var api = function (action: string, body?: unknown) { return kit.api(dailyPath(action), body) }
@@ -24,9 +26,75 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       window.parent.postMessage({ type: 'awbotdsh-intelligent-work:open-office', what: what, id: id }, window.location.origin)
     }
 
+    /** 平台绑定状态：宿主通过消息回填；未收到前按未绑定处理（不臆造账号）。 */
+    var linkStatus = { bound: false, baseUrl: '', username: '' }
+    window.addEventListener('message', function (event) {
+      if (event.origin !== window.location.origin) return
+      var data = event.data
+      if (!data || typeof data !== 'object') return
+      if (data.type === 'awbotdsh-intelligent-work:link-status') {
+        linkStatus = { bound: data.bound === true, baseUrl: String(data.baseUrl || ''), username: String(data.username || '') }
+        render()
+        return
+      }
+      // Agent 产物默认打开：宿主带着文件路径请求在对应编辑器里打开。
+      if (data.type === 'awbotdsh-intelligent-work:open-document') {
+        var what = data.what === 'ppt' ? 'ppt' : data.what === 'excel' ? 'excel' : 'word'
+        var editor = what === 'ppt' ? pptEditor : what === 'excel' ? excelEditor : wordEditor
+        if (!editor || typeof editor.openFile !== 'function') {
+          D.error = t('daily.openUnsupported')
+          D.page = what === 'ppt' ? 'ppt' : what === 'excel' ? 'excel' : 'word'
+          render()
+          return
+        }
+        D.page = what === 'ppt' ? 'ppt-project' : what === 'excel' ? 'excel-project' : 'word-project'
+        render()
+        editor.openFile({ path: String(data.path || ''), sessionId: String(data.sessionId || '') })
+      }
+    })
+
+    function requestLinkStatus () {
+      try {
+        if (window.parent && window.parent !== window) window.parent.postMessage({ type: 'awbotdsh-intelligent-work:need-link-status' }, window.location.origin)
+      } catch (error) { /* 独立打开面板时没有宿主。 */ }
+    }
+
+    /** 打开「设置 → 设备绑定」：宿主把设置面板切到 account 分区。 */
+    function openDeviceBinding () {
+      window.parent.postMessage({ type: 'awbotdsh-intelligent-work:open-settings', sectionId: 'account' }, window.location.origin)
+    }
+
+    /** 同步当前文档到平台数字资产：先写会话工作区，再由平台上传接口入库。 */
+    function syncDocumentAsset (what, id) {
+      if (!linkStatus.bound) {
+        openDeviceBinding()
+        return
+      }
+      if (!D.sessionId) {
+        requestSession()
+        D.error = t('daily.syncNeedSession')
+        render()
+        return
+      }
+      D.busy = true
+      renderKeepScroll()
+      kit.api('sync-asset', { sessionId: D.sessionId, what: what, id: id }).then(function (result) {
+        var url = result && result.url ? String(result.url) : ''
+        toast(url ? t('daily.syncDone') + ' ' + url : t('daily.syncDone'), 'ok')
+      }).catch(function (error) {
+        D.error = error && error.message ? error.message : String(error)
+      }).finally(function () {
+        D.busy = false
+        renderKeepScroll()
+      })
+    }
+
     // 编程工作台的会话工作区：宿主把当前 Agent 会话 id 通过 postMessage 下发。
     var WS_SESSION_MESSAGE = 'awbotdsh-intelligent-work:session'
     var WS_NEED_SESSION_MESSAGE = 'awbotdsh-intelligent-work:need-session'
+    var INSERT_MESSAGE = 'awbotdsh-intelligent-work:insert-reference'
+    /** 上一次收到的会话 id：三栏工作台每次请求会先清空再回填，只有真正变化时才重载。 */
+    var lastSessionId = ''
     function requestSession () {
       try {
         if (window.parent && window.parent !== window) window.parent.postMessage({ type: WS_NEED_SESSION_MESSAGE }, window.location.origin)
@@ -35,13 +103,32 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
     window.addEventListener('message', function (event) {
       if (event.origin !== window.location.origin) return
       var data = event.data
+      if (data && data.type === 'awbotdsh-intelligent-work:open-page') {
+        // 三栏工作台的中栏要直接落到「编程」页。
+        go(data.page === 'code' ? 'code' : 'home')
+        return
+      }
       if (!data || data.type !== WS_SESSION_MESSAGE) return
       D.sessionId = typeof data.sessionId === 'string' ? data.sessionId : ''
-      if (D.page === 'code') {
-        void loadWorkspace(D.wsPath)
-        if (D.wsFile) void loadWorkspaceFile(D.wsFile)
+      // 会话 id 变了（含三栏工作台每次请求时清空再回填）就重新加载工作区。
+      if (D.sessionId && D.sessionId !== lastSessionId) {
+        lastSessionId = D.sessionId
+        if (D.page === 'code') {
+          void loadWorkspace(D.wsPath)
+          if (D.wsFile) void loadWorkspaceFile(D.wsFile)
+        }
       }
     })
+
+    /** 联动：把点中的文件告诉宿主（三栏工作台会把它作为 @引用 插进对话输入框）。 */
+    function notifyFilePicked (path) {
+      try {
+        var target = D.codeProject && D.codeProject.path ? D.codeProject.path.replace(/\\/g, '/') + '/' + path : path
+        window.parent.postMessage({ type: INSERT_MESSAGE, path: target }, window.location.origin)
+      } catch (error) {
+        // 独立打开面板时没有宿主。
+      }
+    }
     requestSession()
 
     /** 生成状态的中文标签；未知状态按待生成显示。 */
@@ -74,6 +161,16 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
     var meetingViews = (window as any).AwbotdshInsightMeetingViews
       ? (window as any).AwbotdshInsightMeetingViews.install(kit)
       : null
+    // 三件套编辑器：各自成脚本，任何一个缺失只影响它自己，旧的表单页兜底。
+    var wordEditor = (window as any).AwbotdshInsightWordEditor
+      ? (window as any).AwbotdshInsightWordEditor.install(kit)
+      : null
+    var excelEditor = (window as any).AwbotdshInsightExcelEditor
+      ? (window as any).AwbotdshInsightExcelEditor.install(kit)
+      : null
+    var pptEditor = (window as any).AwbotdshInsightPptEditor
+      ? (window as any).AwbotdshInsightPptEditor.install(kit)
+      : null
 
     var D: any = {
       page: 'home',
@@ -93,23 +190,6 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       projects: null,
       project: null,
       sectionPrompt: {},
-      pptProjects: null,
-      pptProject: null,
-      pptStyles: null,
-      pptPrompt: {},
-      wordProjects: null,
-      wordProject: null,
-      wordPrompt: {},
-      wordContent: {},
-      wordOpen: {},
-      wordNewTitle: '',
-      excelProjects: null,
-      excelProject: null,
-      excelSheet: '',
-      excelInstruction: '',
-      excelSummary: null,
-      excelCell: '',
-      pptOpen: {},
       tableTab: 'cloud',
       cloudTables: null,
       localTables: null,
@@ -155,6 +235,19 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       codeTaskDetail: '',
       codeApkPath: '',
       codeMessage: '',
+      codeOpen: {},
+      codeMenuOpen: false,
+      codeOutputTab: 'runs',
+      codeEnvOpen: false,
+      codeProjectPath: '',
+      codeProjectName: '',
+      codeIos: null,
+      codeLogFilter: '',
+      codeLogFollow: true,
+      codePreviewRunId: 0,
+      codePreviewUrl: '',
+      codeAutoPreview: true,
+      wsFileFilter: '',
       sessionId: '',
       wsPath: '',
       wsEntries: null,
@@ -166,6 +259,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       mapDoc: null,
       mapSheetId: '',
       mapSelected: '',
+      mapSelectedIds: [],
       mapSvg: '',
       mapSvgKey: '',
       mapSourceMode: 'outline',
@@ -179,6 +273,11 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       mapSaving: false,
       mapSaveTimer: null,
       mapSaveStatus: '',
+      mapSearch: '',
+      mapPanX: 0,
+      mapPanY: 0,
+      mapRenameId: '',
+      mapRenameText: '',
       flowcharts: null,
       flowDoc: null,
       flowSelected: '',
@@ -196,6 +295,18 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       flowSaving: false,
       flowSaveTimer: null,
       flowSaveStatus: '',
+      flowSelectedIds: [],
+      flowPanX: 0,
+      flowPanY: 0,
+      flowRenameId: '',
+      flowRenameText: '',
+      flowRenameKind: '',
+      flowDrawFrom: null,
+      // 流程图画布的剪贴板：只存节点副本，粘贴时偏移并重新生成 id。
+      flowClipboard: [],
+      flowSearchQuery: '',
+      flowSearchIndex: 0,
+      flowSearchMatches: [],
     }
     var codePollTimer: any = null
     var wsPollTimer: any = null
@@ -243,14 +354,13 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       }
       D.page = page
       D.error = ''
+      // 进入文档 / 表格 / 演示页时刷新一次平台绑定摘要，编辑器据此决定是否引导绑定。
+      if (page === 'word' || page === 'excel' || page === 'ppt') requestLinkStatus()
       if (page !== 'code') { stopCodePoll(); stopWorkspacePoll() }
       render()
       if (page === 'home') void loadMeta().then(function () { render() })
       if (page === 'bid-suite') void (D.suiteTab === 'bid' ? loadProjects() : loadTender())
       if (page === 'tables') void loadTables()
-      if (page === 'ppt') void loadPpt()
-      if (page === 'word') void loadWord()
-      if (page === 'excel') void loadExcel()
       if (page === 'mindmap') void loadMindmaps()
       if (page === 'flowchart') void loadFlowcharts()
       if (page === 'code') {
@@ -327,12 +437,9 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
     function workbench () {
       // 按用途分组：专业类 / 文档表格 / 开发 / 图示 / 沟通，卡片顺序与分组标题保持一致。
       var groups = [
-        { title: t('daily.groupProfessional'), cards: [
-          { tag: 'BID', title: t('daily.bidSuiteTitle'), desc: t('daily.bidSuiteDesc'), id: 'bid-suite' },
-        ] },
         { title: t('daily.groupDocuments'), cards: [
-          { tag: 'PPT', title: t('daily.pptTitle'), desc: t('daily.pptDesc'), id: 'ppt' },
           { tag: 'WORD', title: t('daily.wordTitle'), desc: t('daily.wordDesc'), id: 'word' },
+          { tag: 'PPT', title: t('daily.pptTitle'), desc: t('daily.pptDesc'), id: 'ppt' },
           { tag: 'XLS', title: t('daily.excelTitle'), desc: t('daily.excelDesc'), id: 'excel' },
           { tag: 'TABLE', title: t('daily.tableTitle'), desc: t('daily.tableDesc'), id: 'tables' },
         ] },
@@ -341,7 +448,8 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         ] },
         { title: t('daily.groupDesign'), cards: [
           { tag: 'PROTO', title: t('daily.protoTitle'), desc: t('daily.protoDesc'), id: 'prototype' },
-          { tag: 'MAP', title: t('daily.diagramsTitle'), desc: t('daily.diagramsDesc'), id: 'diagrams' },
+          { tag: 'MIND', title: t('daily.mindmapTitle'), desc: t('daily.mindmapDesc'), id: 'mindmap' },
+          { tag: 'FLOW', title: t('daily.flowchartTitle'), desc: t('daily.flowchartDesc'), id: 'flowchart' },
         ] },
         { title: t('daily.groupCommunication'), cards: (function () {
           var cards: any[] = []
@@ -350,6 +458,10 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
           if (meetingViews) cards.push({ tag: 'MEET', title: t('daily.meetingCardTitle'), desc: t('daily.meetingCardDesc'), id: 'meeting' })
           return cards
         })() },
+        // 专业类（招投标 / 标书）放在最后：它是低频的重头业务，先给常用工具让位。
+        { title: t('daily.groupProfessional'), cards: [
+          { tag: 'BID', title: t('daily.bidSuiteTitle'), desc: t('daily.bidSuiteDesc'), id: 'bid-suite' },
+        ] },
       ]
       return h('div', { class: 'page' },
         h('section', { class: 'hero' },
@@ -889,24 +1001,49 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
     }
 
     function wsJoin (base, name) {
-      return base ? base + '/' + name : name
+      return base && base !== '.' ? base + '/' + name : name
     }
 
     function wsParent (path) {
-      var index = (path || '').lastIndexOf('/')
-      return index < 0 ? '' : path.slice(0, index)
+      // 工作区根用 '.' 表示：上卷到根仍回到根，而不是空串。
+      if (!path || path === '.') return '.'
+      var index = path.lastIndexOf('/')
+      return index < 0 ? '.' : path.slice(0, index)
     }
 
-    /** 会话工作区的目录列表；sessionId 由宿主 postMessage 下发。 */
+    /**
+     * 会话工作区的目录列表：有绑定的工程时浏览工程目录，否则浏览当前 Agent 会话工作区。
+     * sessionId 由宿主 postMessage 下发；空路径表示根目录，宿主不接受空串，用 '.' 指代。
+     */
     function loadWorkspace (path) {
+      var project = D.codeProject
+      if (project && project.path) {
+        D.wsBusy = true
+        D.wsError = ''
+        var base = path || '.'
+        var target = base === '.' ? project.path : project.path.replace(/\\/g, '/') + '/' + base
+        return api('workspace/list', { sessionId: D.sessionId || '', path: target }).then(function (result) {
+          D.wsPath = result && typeof result.path === 'string' ? stripProjectPrefix(result.path) : base
+          D.wsEntries = result && result.entries ? result.entries : []
+          D.wsBusy = false
+          renderKeepScroll()
+        }).catch(function (error) {
+          D.wsBusy = false
+          D.wsError = error && error.message ? error.message : String(error)
+          renderKeepScroll()
+        })
+      }
       if (!D.sessionId) {
+        D.wsEntries = []
+        D.wsText = ''
+        D.wsFile = ''
         requestSession()
         return Promise.resolve()
       }
       D.wsBusy = true
       D.wsError = ''
-      return api('workspace/list', { sessionId: D.sessionId, path: path || '' }).then(function (result) {
-        D.wsPath = result && typeof result.path === 'string' ? result.path : (path || '')
+      return api('workspace/list', { sessionId: D.sessionId, path: path || '.' }).then(function (result) {
+        D.wsPath = result && typeof result.path === 'string' ? result.path : (path || '.')
         D.wsEntries = result && result.entries ? result.entries : []
         D.wsBusy = false
         renderKeepScroll()
@@ -917,18 +1054,34 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       })
     }
 
-    /** 读取选中文件的一页文本；silent 刷新时只更新预览，不重建整页。 */
+    /** 工程目录的绝对路径回显时去掉前缀，树里只显示相对路径。 */
+    function stripProjectPrefix (value) {
+      var project = D.codeProject
+      if (!project || !project.path) return value
+      var root = project.path.replace(/\\/g, '/').replace(/\/+$/, '')
+      var path = String(value).replace(/\\/g, '/')
+      if (path === root) return '.'
+      return path.indexOf(root + '/') === 0 ? path.slice(root.length + 1) : path
+    }
+
+    /** 选中文件的一页文本；silent 刷新时只更新预览，不重建整页。右上角可按行过滤。 */
     function loadWorkspaceFile (path, silent?) {
-      if (!D.sessionId || !path) return Promise.resolve()
+      if (!path) return Promise.resolve()
+      var project = D.codeProject
+      // 工程目录浏览不依赖 Agent 会话；会话工作区仍需 sessionId。
+      if (!project && !D.sessionId) return Promise.resolve()
       D.wsFile = path
-      return api('workspace/read', { sessionId: D.sessionId, path: path, limit: 400 }).then(function (result) {
+      var target = project && project.path
+        ? (path === '.' ? project.path : project.path.replace(/\\/g, '/') + '/' + path)
+        : path
+      return api('workspace/read', { sessionId: D.sessionId || '', path: target, limit: 400 }).then(function (result) {
         var text = result && typeof result.text === 'string' ? result.text : ''
         var changed = text !== D.wsText
         D.wsText = text
         D.wsError = ''
         if (silent && !changed) return
         var preview = document.getElementById('code-ws-preview')
-        if (silent && preview) { preview.textContent = text; return }
+        if (silent && preview) { paintWorkspaceText(preview); return }
         renderKeepScroll()
       }).catch(function (error) {
         D.wsError = error && error.message ? error.message : String(error)
@@ -936,36 +1089,158 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       })
     }
 
+    /** 预览文本：按过滤词筛选行；过滤时禁用轮询刷新，避免把用户正在看的行冲掉。 */
+    function paintWorkspaceText (node) {
+      var filter = String(D.wsLogFilter || '').trim().toLowerCase()
+      var text = D.wsText || ''
+      if (filter) {
+        var rows = text.split('\n').filter(function (line) { return line.toLowerCase().indexOf(filter) >= 0 })
+        text = rows.join('\n')
+        if (!text) text = t('daily.codeLogNoMatch') + '「' + D.wsLogFilter + '」'
+      }
+      node.textContent = text
+      node.scrollTop = node.scrollHeight
+    }
+
+    /** 把一个运行暴露的本机端口放进内嵌预览（只允许 127.0.0.1）。 */
+    function previewRun (run) {
+      if (!run || !run.port) { toast(t('daily.codePreviewNoPort'), 'error'); return }
+      D.codePreviewRunId = run.id
+      D.codePreviewUrl = 'http://127.0.0.1:' + run.port + '/'
+      renderKeepScroll()
+    }
+
+    /**
+     * 自动预览：开启后，工程里最近一个带端口的运行（开发服务器）直接内嵌显示。
+     * Agent 跑起 dev 服务、面板轮询刷新时，效果就自动出现在面板里。
+     */
+    function autoPreview (project) {
+      if (!D.codeAutoPreview) return
+      var runs = (D.codeRuns || []).filter(function (run) { return run.projectId === project.id && run.port })
+      // 优先仍在运行的服务；都已结束时退回最近一次带端口的运行。
+      var latest = runs.filter(function (run) { return run.status === 'running' })[0] || runs[0]
+      if (!latest) return
+      var url = 'http://127.0.0.1:' + latest.port + '/'
+      if (D.codePreviewUrl === url) return
+      D.codePreviewRunId = latest.id
+      D.codePreviewUrl = url
+    }
+
+    function reloadPreview () {
+      var frame = document.getElementById('code-preview-frame') as HTMLIFrameElement | null
+      if (frame && D.codePreviewUrl) frame.src = D.codePreviewUrl
+    }
+
+    function clearPreview () {
+      D.codePreviewRunId = 0
+      D.codePreviewUrl = ''
+      renderKeepScroll()
+    }
+
+    /**
+     * 运行日志：按行过滤，可跟随最新输出；过滤词变化只重绘日志块，不重建整页。
+     */
+    function codeLogText () {
+      var text = D.codeLog || ''
+      var filter = String(D.codeLogFilter || '').trim().toLowerCase()
+      if (!filter) return text
+      var rows = text.split('\n').filter(function (line) { return line.toLowerCase().indexOf(filter) >= 0 })
+      return rows.length ? rows.join('\n') : t('daily.codeLogNoMatch') + '「' + D.codeLogFilter + '」'
+    }
+
+    function paintCodeLog () {
+      var node = document.getElementById('code-log-pre')
+      if (!node) return
+      node.textContent = codeLogText()
+      if (D.codeLogFollow) node.scrollTop = node.scrollHeight
+    }
+
+    /** 详情区开合状态记在 D.codeOpen 里，重渲染后仍保留用户展开的面板。 */
+    function codeDetails (title, content, open, key?) {
+      var id = key || title
+      if (D.codeOpen[id] === undefined) D.codeOpen[id] = Boolean(open)
+      var attrs: Record<string, unknown> = { class: 'code-section' }
+      if (D.codeOpen[id]) attrs.open = true
+      attrs.ontoggle = function (event) { D.codeOpen[id] = Boolean(event.target && event.target.open) }
+      return h('details', attrs, h('summary', null, title), h('div', { class: 'code-section-body' }, content))
+    }
+
+    /** 工作区路径面包屑：点某一段直接跳到那层目录。 */
+    function wsBreadcrumb () {
+      var path = D.wsPath && D.wsPath !== '.' ? D.wsPath : ''
+      var parts = path ? path.split('/') : []
+      var crumbs = [h('button', { class: 'crumb', onclick: function () { void loadWorkspace('.') } }, t('daily.codeSessionRoot'))]
+      var acc = ''
+      parts.forEach(function (part) {
+        acc = acc ? acc + '/' + part : part
+        var target = acc
+        crumbs.push(h('span', { class: 'crumb-sep' }, '/'))
+        crumbs.push(h('button', { class: 'crumb', onclick: function () { void loadWorkspace(target) } }, part))
+      })
+      return h('div', { class: 'code-crumbs' }, crumbs)
+    }
+
+    /** 空工作区：没有任何会话、也没有绑定工程时只显示一句说明和操作，不渲染树和预览。 */
+    function workspaceEmpty () {
+      return h('div', { class: 'code-ws-empty' },
+        h('p', { class: 'muted' }, t('daily.codeSessionEmptyHint')),
+        h('div', { class: 'toolbar' },
+          h('button', { class: 'btn small primary', onclick: function () { D.codeMenuOpen = true; renderKeepScroll() } }, t('daily.codeProjectButton')),
+          h('button', { class: 'btn small', onclick: function () { requestSession(); renderKeepScroll() } }, t('daily.codeSessionRefresh'))))
+    }
+
     function workspacePanel () {
       var entries = D.wsEntries || []
+      var filter = String(D.wsFileFilter || '').trim().toLowerCase()
+      var shown = filter
+        ? entries.filter(function (entry) { return String(entry.name).toLowerCase().indexOf(filter) >= 0 })
+        : entries
+      // 打开时是空的：没有会话也没有工程，就不显示树。
+      var empty = !D.sessionId && !D.codeProject && !entries.length && !D.wsError
       return h('div', { class: 'panel code-workspace' },
         h('div', { class: 'toolbar' },
           h('h3', null, t('daily.codeSessionTitle')),
-          h('span', { class: 'muted' }, D.wsPath || '/'),
+          h('span', { class: 'muted code-path' }, D.codeProject ? D.codeProject.path : ''),
           h('span', { class: 'spacer' }),
           D.wsPath ? h('button', { class: 'btn small', onclick: function () { void loadWorkspace(wsParent(D.wsPath)) } }, t('daily.codeSessionUp')) : null,
           h('button', { class: 'btn small', disabled: D.wsBusy, onclick: function () { void loadWorkspace(D.wsPath) } }, t('daily.codeSessionRefresh'))),
-        !D.sessionId
-          ? h('p', { class: 'muted' }, t('daily.codeSessionNoSession'))
-          : D.wsError
-            ? h('div', { class: 'notice error' }, D.wsError)
-            : h('div', { class: 'code-session-body' },
-              h('div', { class: 'code-session-tree' },
-                entries.length
-                  ? entries.map(function (entry) {
-                    var path = wsJoin(D.wsPath, entry.name)
-                    return h('button', {
-                      class: 'code-session-row' + (entry.type === 'directory' ? ' dir' : '') + (D.wsFile === path ? ' active' : ''),
-                      onclick: function () {
-                        if (entry.type === 'directory') void loadWorkspace(path)
-                        else void loadWorkspaceFile(path)
+        empty
+          ? (D.sessionId ? workspaceEmpty() : h('p', { class: 'muted' }, t('daily.codeSessionNoSession')))
+          : h('div', null,
+            wsBreadcrumb(),
+            D.wsError
+              ? h('div', { class: 'notice error' }, D.wsError)
+              : h('div', { class: 'code-session-body' },
+                h('div', { class: 'code-session-tree' },
+                  h('input', {
+                    type: 'search',
+                    class: 'code-session-filter',
+                    placeholder: t('daily.codeSessionFilter'),
+                    value: D.wsFileFilter,
+                    oninput: function (event) { D.wsFileFilter = event.target.value; renderKeepScroll() },
+                  }),
+                  shown.length
+                    ? shown.map(function (entry) {
+                      var path = wsJoin(D.wsPath, entry.name)
+                      return h('button', {
+                        class: 'code-session-row' + (entry.type === 'directory' ? ' dir' : '') + (D.wsFile === path ? ' active' : ''),
+                        onclick: function () {
+                          if (entry.type === 'directory') { void loadWorkspace(path); return }
+                          notifyFilePicked(path)
+                          void loadWorkspaceFile(path)
+                        },
                       },
-                    },
-                    h('span', null, (entry.type === 'directory' ? '▸ ' : '') + entry.name),
-                    entry.size ? h('span', { class: 'muted' }, String(entry.size)) : null)
-                  })
-                  : h('p', { class: 'muted' }, t('daily.codeSessionEmpty'))),
-              h('pre', { class: 'code-session-preview', id: 'code-ws-preview' }, D.wsText || (D.wsFile ? t('common.loading') : t('daily.codeSessionPick')))))
+                      h('span', null, (entry.type === 'directory' ? '▸ ' : '') + entry.name),
+                      entry.size ? h('span', { class: 'muted' }, String(entry.size)) : null)
+                    })
+                    : h('p', { class: 'muted' }, filter ? t('daily.codeSessionNoMatch') : t('daily.codeSessionEmpty'))),
+                h('div', { class: 'code-session-pane' },
+                  h('div', { class: 'toolbar' },
+                    h('span', { class: 'muted code-path ellipsis' }, D.wsFile || t('daily.codeSessionPick')),
+                    h('span', { class: 'spacer' }),
+                    D.wsFile ? h('button', { class: 'btn small', onclick: function () { copyText(D.wsText) } }, t('daily.codeCopyPath')) : null,
+                    D.wsFile ? h('button', { class: 'btn small ghost', onclick: function () { D.wsFile = ''; D.wsText = ''; renderKeepScroll() }, 'aria-label': t('common.close') }, '×') : null),
+                  h('pre', { class: 'code-session-preview', id: 'code-ws-preview' }, D.wsText || (D.wsFile ? t('common.loading') : t('daily.codeSessionPick')))))))
     }
 
     function scheduleWorkspacePoll () {
@@ -1004,6 +1279,20 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       })
     }
 
+    /** 轮询刷新（每 2 秒）：更新运行状态并驱动自动预览，不重建正在进行的状态输入。 */
+    function applyCodeState (state) {
+      D.codeProjects = (state && state.projects) || []
+      D.codeRuns = (state && state.runs) || []
+      D.codeEnv = (state && state.env) || []
+      D.codeCapabilities = (state && state.capabilities) || null
+      if (D.codeProject) {
+        var found = D.codeProjects.filter(function (project) { return project.id === D.codeProject.id })[0]
+        if (found) D.codeProject = found
+      }
+      autoPreview(D.codeProject)
+      renderKeepScroll()
+    }
+
     function loadTemplates () {
       if (D.codeTemplates) return
       apiGet('code/templates').then(function (items) {
@@ -1021,11 +1310,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       if (!running) return
       codePollTimer = setTimeout(function () {
         apiGet('code/state').then(function (state) {
-          D.codeProjects = (state && state.projects) || []
-          D.codeRuns = (state && state.runs) || []
-          D.codeEnv = (state && state.env) || []
-          D.codeCapabilities = (state && state.capabilities) || null
-          render()
+          applyCodeState(state)
           scheduleCodePoll()
         }).catch(function () { scheduleCodePoll() })
       }, 2000)
@@ -1037,17 +1322,23 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
     }
 
     function openCodeProject () {
-      var input = document.getElementById('code-path') as HTMLInputElement | null
-      var path = input && input.value ? input.value.trim() : D.codePath
+      var path = String(D.codeProjectPath || '').trim()
       if (!path) { toast(t('daily.codePathRequired'), 'error'); return }
       D.codeBusy = true
       D.codeMessage = ''
       render()
-      api('code/project/open', { path: path }).then(function (project) {
+      var name = String(D.codeProjectName || '').trim()
+      api('code/project/open', name ? { path: path, name: name } : { path: path }).then(function (project) {
         D.codeProject = project
-        D.codePath = ''
+        D.codeProjectPath = ''
+        D.codeProjectName = ''
+        D.codeMenuOpen = false
         D.codeLog = ''
+        D.wsPath = '.'
+        D.wsFile = ''
+        D.wsText = ''
         toast(t('daily.codeOpened'), 'ok')
+        void loadWorkspace('.')
         return loadCode()
       }).catch(function (error) {
         D.codeMessage = error && error.message ? error.message : String(error)
@@ -1070,7 +1361,12 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       D.codeScripts = null
       D.codeScript = ''
       D.codeMessage = ''
+      D.wsPath = '.'
+      D.wsFile = ''
+      D.wsText = ''
+      D.wsEntries = null
       render()
+      void loadWorkspace('.')
       loadArtifacts(project)
       loadGit(project)
       loadScripts(project)
@@ -1347,7 +1643,10 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         D.codeProject = result && result.project ? result.project : null
         D.codeNewPath = ''
         D.codeNewName = ''
+        D.codeMenuOpen = false
+        D.wsPath = '.'
         toast(t('daily.codeCreated'), 'ok')
+        if (D.codeProject) void loadWorkspace('.')
         return loadCode()
       }).catch(function (error) {
         D.codeMessage = error && error.message ? error.message : String(error)
@@ -1370,7 +1669,10 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         D.codeCloneUrl = ''
         D.codeClonePath = ''
         D.codeCloneName = ''
+        D.codeMenuOpen = false
+        D.wsPath = '.'
         toast(t('daily.codeCloned'), 'ok')
+        if (D.codeProject) void loadWorkspace('.')
         return loadCode()
       }).catch(function (error) {
         D.codeMessage = error && error.message ? error.message : String(error)
@@ -1523,12 +1825,74 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       })
     }
 
+    /** iOS 设备操作共用的调用壳：成功把结果写回 D.codeIos，失败只提示不抛。 */
+    function iosAction (project, action: string, body?, message?) {
+      D.codeBusy = true
+      D.codeMessage = message || ''
+      render()
+      var payload: Record<string, unknown> = { projectId: project.id }
+      Object.keys(body || {}).forEach(function (key) { payload[key] = body[key] })
+      api('code/ios/' + action, payload).then(function (result) {
+        D.codeIos = result || null
+      }).catch(function (error) {
+        D.codeMessage = error && error.message ? error.message : String(error)
+      }).finally(function () {
+        D.codeBusy = false
+        render()
+      })
+    }
+
+    function lookIos (project) { iosAction(project, 'look', {}, t('daily.codeIosLooking')) }
+    function bootIos (project) { iosAction(project, 'boot', {}, t('daily.codeIosBooting')) }
+    function installIos (project) { iosAction(project, 'open', { apkPath: '' }, t('daily.codeIosInstalling')) }
+    function tapIos (project) {
+      var x = Number(D.codeTapX)
+      var y = Number(D.codeTapY)
+      if (!Number.isFinite(x) || !Number.isFinite(y)) { toast(t('daily.codeAndroidCoords'), 'error'); return }
+      iosAction(project, 'tap', { x: x, y: y })
+    }
+    function typeIos (project) {
+      var text = D.codeTypeText.trim()
+      if (!text) { toast(t('daily.codeAndroidTypeHint'), 'error'); return }
+      iosAction(project, 'type', { text: text })
+    }
+    function keyIos (project, key) { iosAction(project, 'key', { key: key }) }
+    function scrollIos (project, direction) { iosAction(project, 'scroll', { direction: direction }) }
+
     function refreshCodeEnv () {
       D.codeBusy = true
       render()
       api('code/toolchain/scan').then(function (items) {
         D.codeEnv = items || []
         toast(t('daily.codeEnvRefreshed'), 'ok')
+      }).catch(function (error) {
+        D.codeMessage = error && error.message ? error.message : String(error)
+      }).finally(function () {
+        D.codeBusy = false
+        render()
+      })
+    }
+
+    /** 一键装齐编程工具链：按环境缺项逐个安装，任一失败即停并保留已完成的部分。 */
+    function installAllCodeEnv () {
+      var missing = (D.codeEnv || []).filter(function (item) { return item.installable && item.status !== 'ok' })
+      if (!missing.length) { toast(t('daily.codeInstallAllNothing'), 'ok'); return }
+      var names = missing.map(function (item) { return codeEnvLabel(item.id) }).join('、')
+      if (!window.confirm(t('daily.codeInstallAllConfirm', { names: names }))) return
+      D.codeBusy = true
+      D.codeMessage = t('daily.codeInstalling', { name: missing[0] ? codeEnvLabel(missing[0].id) : '' })
+      render()
+      var chain = Promise.resolve()
+      missing.forEach(function (item) {
+        chain = chain.then(function () {
+          D.codeMessage = t('daily.codeInstalling', { name: codeEnvLabel(item.id) })
+          render()
+          return api('code/toolchain/install', { id: item.installable, confirm: true })
+        })
+      })
+      chain.then(function () {
+        toast(t('daily.codeInstallAllDone'), 'ok')
+        return loadCode()
       }).catch(function (error) {
         D.codeMessage = error && error.message ? error.message : String(error)
       }).finally(function () {
@@ -1566,12 +1930,6 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       } else {
         toast(prompt, 'ok')
       }
-    }
-
-    function codeDetails (title, content, open) {
-      var attrs: Record<string, unknown> = { class: 'code-section' }
-      if (open) attrs.open = true
-      return h('details', attrs, h('summary', null, title), h('div', { class: 'code-section-body' }, content))
     }
 
     function codeProjectRow (project) {
@@ -1800,9 +2158,50 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
           : h('div', { class: 'muted' }, t('daily.codeNoArtifacts')))
     }
 
+    function codeIosPanel (project) {
+      return h('div', { class: 'code-device-block' },
+        h('div', { class: 'code-device-group' },
+          h('div', { class: 'code-device-title' }, t('daily.codeIosGroupDevice')),
+          h('div', { class: 'toolbar' },
+            h('button', { class: 'btn', disabled: D.codeBusy, onclick: function () { lookIos(project) } }, t('daily.codeIosLook')),
+            h('button', { class: 'btn', disabled: D.codeBusy, onclick: function () { bootIos(project) } }, t('daily.codeIosBoot')),
+            h('button', { class: 'btn', disabled: D.codeBusy, onclick: function () { installIos(project) } }, t('daily.codeIosInstall')))),
+        h('div', { class: 'muted mt-6' }, t('daily.codeIosHint')),
+        D.codeIos ? h('div', { class: 'code-result' },
+          h('div', { class: 'muted' }, t('daily.codeIosDevice', { device: D.codeIos.device || '-' }) + (D.codeIos.app ? ' · ' + D.codeIos.app : '')),
+          D.codeIos.screenshot ? h('img', { src: artifactUrl(D.codeIos.screenshot), alt: t('daily.codeIosShotAlt'), class: 'code-shot' }) : null,
+          (D.codeIos.ui && D.codeIos.ui.length)
+            ? h('pre', { class: 'code-pre tall' }, D.codeIos.ui.join('\n'))
+            : h('div', { class: 'muted' }, t('daily.codeIosNoUi')),
+          h('div', { class: 'code-device-group' },
+            h('div', { class: 'code-device-title' }, t('daily.codeIosGroupTap')),
+            h('div', { class: 'toolbar' },
+              h('input', { type: 'number', id: 'code-ios-tap-x', placeholder: 'x', 'aria-label': t('daily.codeAndroidX'), value: D.codeTapX, class: 'w-80', onchange: function (event) { D.codeTapX = event.target.value } }),
+              h('input', { type: 'number', id: 'code-ios-tap-y', placeholder: 'y', 'aria-label': t('daily.codeAndroidY'), value: D.codeTapY, class: 'w-80', onchange: function (event) { D.codeTapY = event.target.value } }),
+              h('button', { class: 'btn small', disabled: D.codeBusy, onclick: function () { tapIos(project) } }, t('daily.codeAndroidTap')),
+              h('input', {
+                type: 'text',
+                id: 'code-ios-type-text',
+                placeholder: t('daily.codeAndroidTypeHint'),
+                'aria-label': t('daily.codeAndroidTypeHint'),
+                value: D.codeTypeText,
+                class: 'grow-input',
+                onchange: function (event) { D.codeTypeText = event.target.value },
+              }),
+              h('button', { class: 'btn small', disabled: D.codeBusy, onclick: function () { typeIos(project) } }, t('daily.codeAndroidType')))),
+          h('div', { class: 'code-device-group' },
+            h('div', { class: 'code-device-title' }, t('daily.codeIosGroupKeys')),
+            h('div', { class: 'toolbar' },
+              h('button', { class: 'btn small', disabled: D.codeBusy, onclick: function () { keyIos(project, 'home') } }, t('daily.codeAndroidHome')),
+              h('button', { class: 'btn small', disabled: D.codeBusy, onclick: function () { keyIos(project, 'back') } }, t('daily.codeAndroidBack')),
+              h('button', { class: 'btn small', disabled: D.codeBusy, onclick: function () { scrollIos(project, 'up') } }, t('daily.codeAndroidScrollUp')),
+              h('button', { class: 'btn small', disabled: D.codeBusy, onclick: function () { scrollIos(project, 'down') } }, t('daily.codeAndroidScrollDown'))))) : null)
+    }
+
     function codeDevicePanel (project) {
       if (project.kind === 'miniprogram') return codeWechatPanel(project)
       if (project.kind === 'android' || project.kind === 'flutter') return codeAndroidPanel(project)
+      if (project.kind === 'ios') return codeIosPanel(project)
       return null
     }
 
@@ -1816,7 +2215,11 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         }, t('daily.codeRun' + kind.charAt(0).toUpperCase() + kind.slice(1)))
       })
       var device = codeDevicePanel(project)
-      return h('div', null,
+      var running = (D.codeRuns || []).filter(function (run) { return run.projectId === project.id && run.status === 'running' })
+      var git = D.codeGit || null
+      // 参考 Qoder 的 IDE 式布局：上方工程头 + 主操作，中间左侧工作区 / 右侧运行、预览、日志，
+      // 下方脚本、设备、Git、产物、工具链并排成卡片网格，而不是一长列折叠框。
+      return h('div', { class: 'code-workbench' },
         h('div', { class: 'panel code-project-head' },
           h('div', { class: 'code-project-top' },
             h('div', { class: 'code-project-title' },
@@ -1825,7 +2228,8 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
               h('div', { class: 'meta' },
                 h('span', { class: 'pill' }, project.kind),
                 project.packageManager ? h('span', { class: 'pill' }, project.packageManager) : null,
-                (D.codeGit && D.codeGit.repo && D.codeGit.branch) ? h('span', { class: 'pill' }, D.codeGit.branch) : null)),
+                (git && git.repo && git.branch) ? h('span', { class: 'pill' }, git.branch) : null,
+                running.length ? h('span', { class: 'pill status-running' }, t('daily.codeRunningCount', { count: running.length })) : null)),
             h('div', { class: 'toolbar code-project-actions' },
               h('button', { class: 'btn small', disabled: D.codeBusy, onclick: function () { D.codeProject = null; render() } }, t('daily.codeBackProjects')),
               h('button', { class: 'btn small', disabled: D.codeBusy, onclick: function () { openProjectFolder(project) } }, t('daily.codeOpenFolder')),
@@ -1833,12 +2237,16 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
               h('button', { class: 'btn small danger', disabled: D.codeBusy, onclick: function () { removeCodeProject(project) } }, t('common.delete')))),
           primary.length ? h('div', { class: 'toolbar code-primary-actions' }, primary) : null),
         codeTaskPanel(project),
-        codeDetails(t('daily.codeRuns'), codeRunsPanel(project), true),
-        codeDetails(t('daily.codeScriptsSection'), codeScriptsPanel(project), false),
-        device ? codeDetails(t('daily.codeDevices'), device, true) : null,
-        codeDetails(t('daily.codeGit'), codeGitPanel(project), false),
-        codeDetails(t('daily.codeArtifactsSection'), codeArtifactsPanel(project), false),
-        codeDetails(t('daily.codeEnv'), codeEnvPanel(), false))
+        h('div', { class: 'code-split-main' },
+          h('div', { class: 'code-col-tree' }, workspacePanel()),
+          h('div', { class: 'code-col-output' },
+            h('div', { class: 'panel code-output-card' }, codeRunsPanel(project)),
+            h('div', { class: 'panel code-output-card' }, codeScriptsPanel(project)))),
+        h('div', { class: 'code-grid' },
+          device ? h('div', { class: 'panel code-grid-card' }, h('h4', { class: 'code-grid-title' }, t('daily.codeDevices')), device) : null,
+          h('div', { class: 'panel code-grid-card' }, h('h4', { class: 'code-grid-title' }, t('daily.codeGit')), codeGitPanel(project)),
+          h('div', { class: 'panel code-grid-card' }, h('h4', { class: 'code-grid-title' }, t('daily.codeArtifactsSection')), codeArtifactsPanel(project)),
+          h('div', { class: 'panel code-grid-card' }, h('h4', { class: 'code-grid-title' }, t('daily.codeEnv')), codeEnvPanel())))
     }
 
     function codeRunsPanel (project) {
@@ -1851,27 +2259,80 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
               h('strong', null, '#' + run.id + ' ' + run.kind),
               h('div', { class: 'muted' }, run.command)),
             h('div', { class: 'toolbar' },
-              h('span', { class: 'pill' }, t('daily.codeRunStatus' + run.status.charAt(0).toUpperCase() + run.status.slice(1))),
+              h('span', { class: 'pill status-' + run.status }, t('daily.codeRunStatus' + run.status.charAt(0).toUpperCase() + run.status.slice(1))),
               port,
+              run.port ? h('button', { class: 'btn small' + (D.codePreviewRunId === run.id ? ' primary' : ''), disabled: D.codeBusy, onclick: function () { previewRun(run) } }, t('daily.codePreviewOpen')) : null,
               run.port ? h('button', { class: 'btn small', disabled: D.codeBusy, onclick: function () { screenshotRun(run) } }, t('daily.codeWebScreenshot')) : null,
               h('button', { class: 'btn small', onclick: function () { showCodeLog(run) } }, t('daily.codeLog')),
               run.status === 'running' ? h('button', { class: 'btn small danger', disabled: D.codeBusy, onclick: function () { stopCodeRun(run) } }, t('daily.codeStop')) : null))
         })) : h('p', { class: 'muted' }, t('daily.codeNoRuns')),
+        D.codePreviewUrl ? h('div', { class: 'panel code-preview mt-10' },
+          h('div', { class: 'toolbar' },
+            h('strong', null, t('daily.codePreviewTitle')),
+            h('span', { class: 'muted code-path' }, D.codePreviewUrl),
+            h('span', { class: 'spacer' }),
+            h('label', { class: 'check' },
+              h('input', {
+                type: 'checkbox',
+                checked: D.codeAutoPreview,
+                onchange: function (event) {
+                  D.codeAutoPreview = Boolean(event.target.checked)
+                  if (!D.codeAutoPreview) { D.codePreviewUrl = ''; D.codePreviewRunId = 0 }
+                  renderKeepScroll()
+                },
+              }), t('daily.codeAutoPreview')),
+            h('a', { class: 'link', href: D.codePreviewUrl, target: '_blank', rel: 'noreferrer' }, t('daily.codePreviewExternal')),
+            h('button', { class: 'btn small', onclick: reloadPreview }, t('daily.codePreviewReload')),
+            h('button', { class: 'btn small ghost', onclick: clearPreview, 'aria-label': t('common.close') }, '×')),
+          h('iframe', {
+            id: 'code-preview-frame',
+            class: 'code-preview-frame',
+            src: D.codePreviewUrl,
+            title: t('daily.codePreviewTitle'),
+            sandbox: 'allow-scripts allow-same-origin allow-forms allow-popups allow-modals',
+            referrerpolicy: 'no-referrer',
+          })) : null,
         D.codeWebShot ? h('div', { class: 'panel mt-10' },
           h('div', { class: 'muted' }, D.codeWebShot.url || ''),
           h('img', { src: artifactUrl(D.codeWebShot.screenshot), alt: t('daily.codeWebShotAlt'), class: 'code-shot' })) : null,
-        D.codeLog ? h('div', null,
+        D.codeLog ? h('div', { class: 'panel code-log mt-10' },
           h('div', { class: 'toolbar' },
-            h('button', { class: 'btn small', onclick: function () { copyText(D.codeLog) } }, t('daily.codeCopyLog'))),
-          h('pre', { class: 'code-pre tall' }, D.codeLog)) : null)
+            h('strong', null, t('daily.codeLogTitle') + ' #' + D.codeLogRunId),
+            field(t('daily.codeLogFilter'), 'code-log-filter', h('input', {
+              type: 'search',
+              id: 'code-log-filter',
+              class: 'grow-input',
+              placeholder: t('daily.codeLogFilterPlaceholder'),
+              value: D.codeLogFilter,
+              oninput: function (event) {
+                D.codeLogFilter = event.target.value
+                // 过滤时停止跟随，避免用户正在读的行被新输出冲掉。
+                if (String(D.codeLogFilter).trim()) D.codeLogFollow = false
+                paintCodeLog()
+              },
+            })),
+            h('label', { class: 'check' },
+              h('input', {
+                type: 'checkbox',
+                checked: D.codeLogFollow,
+                onchange: function (event) { D.codeLogFollow = Boolean(event.target.checked); paintCodeLog() },
+              }), t('daily.codeLogFollow')),
+            h('span', { class: 'spacer' }),
+            h('button', { class: 'btn small', onclick: function () { copyText(D.codeLog) } }, t('daily.codeCopyLog')),
+            h('button', { class: 'btn small ghost', onclick: function () { D.codeLog = ''; D.codeLogRunId = 0; renderKeepScroll() }, 'aria-label': t('common.close') }, '×')),
+          h('pre', { class: 'code-pre tall', id: 'code-log-pre' }, codeLogText())) : null)
     }
 
     function codeEnvPanel () {
       var items = D.codeEnv || []
+      var missing = items.filter(function (item) { return item.status === 'missing' || item.status === 'warn' })
+      var installable = missing.filter(function (item) { return item.installable })
       return h('div', null,
         h('p', { class: 'muted' }, t('daily.codeEnvHint')),
         h('div', { class: 'toolbar' },
-          h('button', { class: 'btn small', disabled: D.codeBusy, onclick: refreshCodeEnv }, t('daily.codeEnvRefresh'))),
+          h('span', { class: 'pill status-' + (missing.length ? 'warn' : 'completed') }, t('daily.codeEnvSummary', { ok: items.length - missing.length, total: items.length })),
+          h('button', { class: 'btn small', disabled: D.codeBusy, onclick: refreshCodeEnv }, t('daily.codeEnvRefresh')),
+          installable.length ? h('button', { class: 'btn small primary', disabled: D.codeBusy, onclick: installAllCodeEnv }, t('daily.codeInstallAll', { count: installable.length })) : null),
         items.length ? h('div', null, items.map(function (item) {
           var label = codeEnvLabel(item.id)
           var actions: any[] = []
@@ -1898,6 +2359,10 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         controls)
     }
 
+    /**
+     * 未绑定工程时的入口：打开已有 / 新建 / 克隆三块内联表单 + 工程列表。
+     * 入口页直接把表单摊开，比藏在按钮下拉里少一次点击；弹层版本留给三栏工作台复用。
+     */
     function codeProjectHub () {
       var projects = D.codeProjects || []
       var templates = D.codeTemplates || []
@@ -1908,36 +2373,39 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
               type: 'text',
               id: 'code-path',
               placeholder: t('daily.codePathPlaceholder'),
-              value: D.codePath,
+              value: D.codeProjectPath,
               class: 'grow-input',
-              onchange: function (event) { D.codePath = event.target.value },
+              onchange: function (event) { D.codeProjectPath = event.target.value },
             })),
             h('button', { class: 'btn primary', disabled: D.codeBusy, onclick: openCodeProject }, t('daily.codeOpen')),
-            h('button', { class: 'btn', disabled: D.codeBusy, onclick: function () { D.codePath = ''; loadCode() } }, t('daily.codeRefresh'))),
+            h('button', { class: 'btn', disabled: D.codeBusy, onclick: function () { D.codeProjectPath = ''; loadCode() } }, t('daily.codeRefresh'))),
           t('daily.codeOpenExistingHint')),
-        templates.length ? codeHubBlock(t('daily.codeNewProjectTitle'),
-          h('div', { class: 'toolbar' },
-            field(t('daily.codeTemplate'), 'code-new-template', h('select', { id: 'code-new-template', onchange: function (event) { D.codeNewTemplate = event.target.value } },
-              templates.map(function (item) {
-                return h('option', { value: item.id, selected: D.codeNewTemplate === item.id }, item.name)
-              }))),
-            field(t('daily.codeNewPath'), 'code-new-path', h('input', {
-              type: 'text',
-              id: 'code-new-path',
-              placeholder: t('daily.codeNewPath'),
-              value: D.codeNewPath,
-              class: 'grow-input',
-              onchange: function (event) { D.codeNewPath = event.target.value },
-            })),
-            field(t('daily.codeNewName'), 'code-new-name', h('input', {
-              type: 'text',
-              id: 'code-new-name',
-              placeholder: t('daily.codeNewName'),
-              value: D.codeNewName,
-              onchange: function (event) { D.codeNewName = event.target.value },
-            })),
-            h('button', { class: 'btn primary', disabled: D.codeBusy, onclick: createCodeProject }, t('daily.codeCreate'))),
-          t('daily.codeNewHint')) : null,
+        templates.length
+          ? codeHubBlock(t('daily.codeNewProjectTitle'),
+            h('div', { class: 'toolbar' },
+              field(t('daily.codeTemplate'), 'code-new-template', h('select', { id: 'code-new-template', onchange: function (event) { D.codeNewTemplate = event.target.value } },
+                templates.map(function (item) {
+                  return h('option', { value: item.id, selected: D.codeNewTemplate === item.id }, item.name)
+                }))),
+              field(t('daily.codeNewPath'), 'code-new-path', h('input', {
+                type: 'text',
+                id: 'code-new-path',
+                placeholder: t('daily.codeNewPath'),
+                value: D.codeNewPath,
+                class: 'grow-input',
+                onchange: function (event) { D.codeNewPath = event.target.value },
+              })),
+              field(t('daily.codeNewName'), 'code-new-name', h('input', {
+                type: 'text',
+                id: 'code-new-name',
+                placeholder: t('daily.codeNewName'),
+                value: D.codeNewName,
+                class: 'grow-input',
+                onchange: function (event) { D.codeNewName = event.target.value },
+              })),
+              h('button', { class: 'btn primary', disabled: D.codeBusy, onclick: createCodeProject }, t('daily.codeCreate'))),
+            t('daily.codeNewHint'))
+          : null,
         codeHubBlock(t('daily.codeClone'),
           h('div', { class: 'toolbar' },
             field(t('daily.codeCloneUrl'), 'code-clone-url', h('input', {
@@ -1961,12 +2429,185 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
               id: 'code-clone-name',
               placeholder: t('daily.codeNewName'),
               value: D.codeCloneName,
+              class: 'grow-input',
               onchange: function (event) { D.codeCloneName = event.target.value },
             })),
             h('button', { class: 'btn', disabled: D.codeBusy, onclick: cloneCodeProject }, t('daily.codeClone'))),
           t('daily.codeCloneHint')),
         h('div', { class: 'code-list-title' }, t('daily.codeProjects')),
-        projects.length ? h('div', { class: 'code-project-list' }, projects.map(codeProjectRow)) : h('p', { class: 'muted' }, t('daily.codeNoProjects')))
+        projects.length
+          ? h('div', { class: 'code-project-list' }, projects.map(codeProjectRow))
+          : h('p', { class: 'muted' }, t('daily.codeNoProjects')))
+    }
+
+    /** 工程按钮的下拉菜单：打开已有工程 / 新建工程 / 克隆仓库；点一项打开对应弹层。 */
+    function codeProjectMenu () {
+      if (!D.codeMenuOpen) return null
+      var item = function (id, label, hint?) {
+        return h('button', {
+          class: 'code-menu-item',
+          onclick: function () {
+            D.codeMenuOpen = false
+            if (id === 'open') openCodeProjectModal()
+            else if (id === 'create') createCodeProjectModal()
+            else cloneCodeProjectModal()
+          },
+        }, h('strong', null, label), hint ? h('span', { class: 'muted' }, hint) : null)
+      }
+      return h('div', { class: 'code-menu', role: 'menu' },
+        item('open', t('daily.codeOpenExisting'), t('daily.codeOpenExistingHint')),
+        item('create', t('daily.codeNewProjectTitle')),
+        item('clone', t('daily.codeClone'), t('daily.codeCloneHint')))
+    }
+
+    /** 打开已有工程：填本机目录，可直接绑定。 */
+    function openCodeProjectModal () {
+      kit.showModal(t('daily.codeOpenExisting'),
+        h('div', { class: 'code-modal-form' },
+          field(t('daily.codePath'), 'code-path', h('input', {
+            type: 'text',
+            id: 'code-path',
+            placeholder: t('daily.codePathPlaceholder'),
+            value: D.codeProjectPath,
+            class: 'grow-input',
+            onchange: function (event) { D.codeProjectPath = event.target.value },
+          }), { hint: t('daily.codeOpenExistingHint') }),
+          field(t('daily.codeNewName'), 'code-project-name', h('input', {
+            type: 'text',
+            id: 'code-project-name',
+            placeholder: t('daily.codeNewName'),
+            value: D.codeProjectName,
+            class: 'grow-input',
+            onchange: function (event) { D.codeProjectName = event.target.value },
+          }))),
+        [
+          { label: t('daily.codeOpen'), kind: 'primary', onClick: function (close) { close(); openCodeProject() } },
+        ])
+    }
+
+    /** 新建工程：按模板建到指定目录。 */
+    function createCodeProjectModal () {
+      var templates = D.codeTemplates || []
+      if (!D.codeNewTemplate && templates.length) D.codeNewTemplate = templates[0].id
+      kit.showModal(t('daily.codeNewProjectTitle'),
+        h('div', { class: 'code-modal-form' },
+          field(t('daily.codeTemplate'), 'code-new-template', h('select', { id: 'code-new-template', onchange: function (event) { D.codeNewTemplate = event.target.value } },
+            templates.map(function (item) {
+              return h('option', { value: item.id, selected: D.codeNewTemplate === item.id }, item.name)
+            }))),
+          // 模板目录用 datalist 提示，仍可直接输入任意绝对路径。
+          field(t('daily.codeNewPath'), 'code-new-path', h('input', {
+            type: 'text',
+            id: 'code-new-path',
+            placeholder: t('daily.codeNewPath'),
+            value: D.codeNewPath,
+            class: 'grow-input',
+            list: 'code-new-path-options',
+            onchange: function (event) { D.codeNewPath = event.target.value },
+          })),
+          h('datalist', { id: 'code-new-path-options' }, templates.map(function (item) {
+            return h('option', { value: 'D:/code/' + String(item.id || 'project') })
+          })),
+          field(t('daily.codeNewName'), 'code-new-name', h('input', {
+            type: 'text',
+            id: 'code-new-name',
+            placeholder: t('daily.codeNewName'),
+            value: D.codeNewName,
+            class: 'grow-input',
+            onchange: function (event) { D.codeNewName = event.target.value },
+          }))),
+        [
+          { label: t('daily.codeCreate'), kind: 'primary', onClick: function (close) { close(); createCodeProject() } },
+        ])
+    }
+
+    /** 克隆仓库：填仓库地址和目标目录。 */
+    function cloneCodeProjectModal () {
+      kit.showModal(t('daily.codeClone'),
+        h('div', { class: 'code-modal-form' },
+          field(t('daily.codeCloneUrl'), 'code-clone-url', h('input', {
+            type: 'text',
+            id: 'code-clone-url',
+            placeholder: 'https://github.com/owner/repo.git',
+            value: D.codeCloneUrl,
+            class: 'grow-input',
+            onchange: function (event) { D.codeCloneUrl = event.target.value },
+          })),
+          field(t('daily.codeClonePath'), 'code-clone-path', h('input', {
+            type: 'text',
+            id: 'code-clone-path',
+            placeholder: t('daily.codeNewPath'),
+            value: D.codeClonePath,
+            class: 'grow-input',
+            onchange: function (event) { D.codeClonePath = event.target.value },
+          })),
+          field(t('daily.codeNewName'), 'code-clone-name', h('input', {
+            type: 'text',
+            id: 'code-clone-name',
+            placeholder: t('daily.codeNewName'),
+            value: D.codeCloneName,
+            class: 'grow-input',
+            onchange: function (event) { D.codeCloneName = event.target.value },
+          }))),
+        [
+          { label: t('daily.codeClone'), kind: 'primary', onClick: function (close) { close(); cloneCodeProject() } },
+        ])
+    }
+
+    /** 已绑定工程列表；放在弹层里，避免入口页过长。 */
+    function codeProjectsModal () {
+      var projects = D.codeProjects || []
+      kit.showModal(t('daily.codeProjects'),
+        projects.length
+          ? h('div', { class: 'code-project-list' }, projects.map(codeProjectRow))
+          : h('p', { class: 'muted' }, t('daily.codeNoProjects')))
+    }
+
+    /** 工具链弹层：环境监测在工程右边，点开才显示明细。 */
+    function codeEnvModal () {
+      kit.showModal(t('daily.codeEnv'), codeEnvPanel(), [
+        { label: t('daily.codeEnvRefresh'), onClick: function (close) { close(); refreshCodeEnv() } },
+      ], true)
+    }
+
+    /** 三栏工作台用的子视图参数；普通打开时为空。 */
+    function viewParam () {
+      try {
+        return new URLSearchParams(window.location.search).get('view') || ''
+      } catch (error) {
+        return ''
+      }
+    }
+
+    /** 只渲染工作区块（右栏）：工作区树 + 文件预览。 */
+    function workspaceOnly () {
+      return workspacePanel()
+    }
+
+    /** 只渲染工程区（中栏）：工程按钮条 + 输出页签 / 起始说明。 */
+    function projectOnly () {
+      return h('div', null,
+        h('div', { class: 'code-topbar' },
+          h('div', { class: 'code-project-anchor' },
+            h('button', {
+              class: 'btn code-project-button',
+              'aria-haspopup': 'menu',
+              'aria-expanded': D.codeMenuOpen ? 'true' : 'false',
+              onclick: function (event) { event.stopPropagation(); D.codeMenuOpen = !D.codeMenuOpen; renderKeepScroll() },
+            }, '▦ ' + (D.codeProject ? D.codeProject.name : t('daily.codeProjectButton')) + ' ▾'),
+            codeProjectMenu()),
+          D.codeProject ? h('button', { class: 'btn small', onclick: function () { D.codeProject = null; D.wsEntries = null; D.wsFile = ''; D.wsText = ''; render() } }, t('daily.codeBackProjects')) : null,
+          h('span', { class: 'spacer' }),
+          h('button', { class: 'btn small', onclick: codeEnvModal }, '⚙ ' + t('daily.codeEnv'))),
+        projectOutput())
+    }
+
+    /** 工程区主体：有工程时是输出页签，否则是起始说明。 */
+    /** 工程区主体：有工程时是输出页签，否则留空。 */
+    function projectOutput () {
+      return D.codeProject
+        ? h('div', { class: 'panel code-output-card' }, codeOutputPanel(D.codeProject))
+        : null
     }
 
     function codePage () {
@@ -1981,12 +2622,54 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         D.codeMessage ? h('div', { class: 'notice warn code-notice' }, D.codeMessage,
           h('button', { class: 'btn small', onclick: function () { D.codeMessage = ''; render() } }, '×')) : null,
         D.codeBusy ? h('div', { class: 'notice code-busy' }, t('daily.codeWorking')) : null,
-        workspacePanel(),
-        D.codeProject
-          ? codeProjectPanel(D.codeProject)
-          : h('div', null,
-            codeProjectHub(),
-            codeDetails(t('daily.codeEnv'), codeEnvPanel(), false)))
+        D.codeProject ? codeProjectPanel(D.codeProject) : codeHubView())
+    }
+
+    /** 未绑定工程时的编程页：左工作区，右工程入口（打开 / 新建 / 克隆 + 工程列表），下方工具链与 AI 编程。 */
+    function codeHubView () {
+      return h('div', null,
+        h('div', { class: 'code-split-main' },
+          h('div', { class: 'code-col-tree' }, workspacePanel()),
+          h('div', { class: 'code-col-output' }, codeProjectHub())),
+        codeDetails(t('daily.codeEnv'), codeEnvPanel(), true),
+        h('div', { class: 'code-ai-entry' },
+          h('button', { class: 'btn code-ai-button', onclick: openAiCoding },
+            h('strong', null, '✦ ' + t('daily.codeAiCoding')),
+            h('span', { class: 'muted' }, t('daily.codeAiCodingHint')))))
+    }
+
+    /** 「AI 编程」：在右侧栏打开三栏工作台（对话 | 工程运行 | 工作区），由宿主注册的页签渲染。 */
+    function openAiCoding () {
+      try {
+        lastSessionId = ''
+        window.parent.postMessage({ type: 'awbotdsh-intelligent-work:open-ai-coding' }, window.location.origin)
+      } catch (error) {
+        // 独立打开面板时没有宿主，忽略。
+      }
+    }
+
+    /** 工程输出区：运行、预览、日志与设备调试各是一个页签，避免一长列折叠。 */
+    function codeOutputPanel (project) {
+      var tabs = [['runs', t('daily.codeRuns')], ['scripts', t('daily.codeScriptsSection')], ['git', t('daily.codeGit')], ['artifacts', t('daily.codeArtifactsSection')]]
+      if (codeDevicePanel(project)) tabs.splice(1, 0, ['devices', t('daily.codeDevices')])
+      var current = D.codeOutputTab
+      if (!tabs.some(function (tab) { return tab[0] === current })) current = 'runs'
+      var body = current === 'scripts' ? codeScriptsPanel(project)
+        : current === 'git' ? codeGitPanel(project)
+          : current === 'artifacts' ? codeArtifactsPanel(project)
+            : current === 'devices' ? codeDevicePanel(project)
+              : codeRunsPanel(project)
+      return h('div', null,
+        h('div', { class: 'code-tabs', role: 'tablist' },
+          tabs.map(function (tab) {
+            return h('button', {
+              class: 'code-tab' + (tab[0] === current ? ' active' : ''),
+              role: 'tab',
+              'aria-selected': tab[0] === current ? 'true' : 'false',
+              onclick: function () { D.codeOutputTab = tab[0]; renderKeepScroll() },
+            }, tab[1])
+          })),
+        h('div', { class: 'code-tab-body' }, body))
     }
 
     /* ------------------------------------------------ 思维导图 */
@@ -2005,6 +2688,49 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       ['fishbone-left', 'daily.mindmapStructure.fishbone'],
       ['unbalanced', 'daily.mindmapStructure.unbalanced'],
     ]
+    // 选择器图块下方的节点数示例（根 + 各层分支），帮助区分相近结构。
+    var MAP_STRUCTURE_NODES = {
+      mindmap: 7,
+      'logic-right': 5,
+      'logic-left': 5,
+      'org-down': 6,
+      'org-up': 6,
+      'tree-right': 5,
+      'tree-left': 5,
+      'brace-right': 5,
+      'timeline-vertical': 5,
+      'timeline-horizontal': 5,
+      'fishbone-left': 6,
+      unbalanced: 6,
+    }
+    // 主题色表镜像：面板是独立浏览器脚本，拿不到 src/daily/mindmap/theme.ts。
+    // 与 theme.ts 的 THEME_SWATCHES 一一对应，改一处必须同步另一处（host 测试会逐色比对）。
+    var MAP_THEME_SWATCHES = {
+      dawn: {
+        background: '#ffffff', rootFill: '#2f6fed', nodeFill: '#f2f5fb', text: '#1f2329',
+        palette: ['#ff6b6b', '#ff9f69', '#4fb286', '#3fa9c9', '#6f8ef2', '#b07be0'],
+      },
+      classic: {
+        background: '#ffffff', rootFill: '#3c3c3c', nodeFill: '#f6f1e8', text: '#2b2b2b',
+        palette: ['#b5651d', '#6b8e23', '#4682b4', '#8b5a9e', '#c0392b', '#2e8b57'],
+      },
+      forest: {
+        background: '#fbfdf9', rootFill: '#2f7d4f', nodeFill: '#eef6ea', text: '#1f2a1c',
+        palette: ['#2f7d4f', '#7aa63b', '#3f8f7a', '#a3b545', '#558b2f', '#8bc34a'],
+      },
+      ocean: {
+        background: '#f8fbfe', rootFill: '#0f6b8f', nodeFill: '#eaf4fa', text: '#17232e',
+        palette: ['#0f6b8f', '#2e93b5', '#46b3a9', '#3f7fbf', '#6aa7d8', '#7fc8c0'],
+      },
+      mono: {
+        background: '#ffffff', rootFill: '#333333', nodeFill: '#f1f1f1', text: '#202020',
+        palette: ['#4a4a4a', '#6a6a6a', '#8a8a8a', '#a5a5a5', '#bfbfbf', '#d5d5d5'],
+      },
+      dark: {
+        background: '#16181d', rootFill: '#5b8def', nodeFill: '#232833', text: '#e7e9ee',
+        palette: ['#ff7a7a', '#ffb36b', '#5fd1a0', '#62c8e8', '#8d9cf5', '#c58cf0'],
+      },
+    }
     var MAP_THEMES = ['dawn', 'classic', 'forest', 'ocean', 'mono', 'dark']
 
     function structureLabel (value) {
@@ -2067,6 +2793,12 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       }).catch(reportError)
     }
 
+    function bindMapCanvasOnce (box) {
+      if (box.getAttribute('data-bound') === '1') return
+      box.setAttribute('data-bound', '1')
+      bindMapCanvas(box)
+    }
+
     function paintMapSvg () {
       var box = document.getElementById('mm-canvas')
       if (!box) return
@@ -2079,13 +2811,433 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
           svg.style.maxWidth = 'none'
           svg.style.height = 'auto'
         }
+        svg.style.transform = 'translate(' + D.mapPanX + 'px,' + D.mapPanY + 'px)'
+        svg.style.transformOrigin = '0 0'
       }
+      bindMapCanvasOnce(box)
+      highlightMapSelection()
+    }
+
+    /** 导图选中集合：主选中 + 多选补充，去重后返回。 */
+    function mapSelection () {
+      var list = [D.mapSelected].concat(D.mapSelectedIds || []).filter(Boolean)
+      return list.filter(function (id, index) { return list.indexOf(id) === index })
+    }
+
+    function mapSetSelection (ids) {
+      var unique = ids.filter(function (id, index) { return id && ids.indexOf(id) === index })
+      D.mapSelected = unique[0] || ''
+      D.mapSelectedIds = unique.slice(1)
+    }
+
+    /** 高亮当前选中节点：SVG 是后端渲染的静态图，这里只加描边不改结构。 */
+    function highlightMapSelection () {
+      var box = document.getElementById('mm-canvas')
+      if (!box) return
+      var ids = mapSelection()
+      Array.prototype.forEach.call(box.querySelectorAll('[data-id]'), function (el) {
+        var active = ids.indexOf(el.getAttribute('data-id')) >= 0
+        var rect = el.querySelector('rect, ellipse')
+        if (!rect) return
+        if (active) {
+          if (!rect.getAttribute('data-old-stroke')) {
+            rect.setAttribute('data-old-stroke', rect.getAttribute('stroke') || '')
+            rect.setAttribute('data-old-width', rect.getAttribute('stroke-width') || '')
+          }
+          rect.setAttribute('stroke', '#2f6fed')
+          rect.setAttribute('stroke-width', '2.4')
+        } else if (rect.getAttribute('data-old-stroke') !== null) {
+          rect.setAttribute('stroke', rect.getAttribute('data-old-stroke') || '')
+          rect.setAttribute('stroke-width', rect.getAttribute('data-old-width') || '')
+          rect.removeAttribute('data-old-stroke')
+          rect.removeAttribute('data-old-width')
+        }
+      })
+    }
+
+    // 自适应缩放的夹取范围：缩得太小看不清文字，放得太大又失去「一屏看全」的意义。
+    var MAP_FIT_MIN = 0.4
+    var MAP_FIT_MAX = 1.5
+
+    /**
+     * 自适应缩放：按画布可视区宽度与 SVG 自然宽度计算，夹在 [MAP_FIT_MIN, MAP_FIT_MAX]。
+     * 容器还没布局（宽度为 0）或 SVG 没有自然宽度时回退为 1，避免除零。
+     */
+    function mapFitZoom () {
+      var box = document.getElementById('mm-canvas')
+      var svg = box ? box.querySelector('svg') : null
+      var svgWidth = svg ? Number(svg.getAttribute('width')) || 0 : 0
+      // .mm-canvas 自身带 12px 内边距，可视区取外层 wrap 的客户宽度。
+      var wrap = box ? box.parentElement : null
+      var viewWidth = wrap ? wrap.clientWidth : 0
+      if (!(svgWidth > 0) || !(viewWidth > 0)) return 1
+      return Math.min(MAP_FIT_MAX, Math.max(MAP_FIT_MIN, viewWidth / svgWidth))
+    }
+
+    /** 「适配」：按容器宽度重新计算缩放，并把平移归零。 */
+    function fitMap () {
+      D.mapZoom = mapFitZoom()
+      D.mapPanX = 0
+      D.mapPanY = 0
+      paintMapSvg()
+    }
+
+    /**
+     * 以画布视口中心为锚点缩放：中心下的内容保持不动（工具栏 +/- 用）。
+     * 锚点与 mapLocalPoint 同一坐标系（画布边框盒），并已扣除滚动，缩放前后视口中心不变。
+     */
+    function mapZoomCenter (factor) {
+      var box = document.getElementById('mm-canvas')
+      if (!box) { mapZoomAt(factor, 0, 0); return }
+      var wrap = box.parentElement
+      var boxRect = box.getBoundingClientRect()
+      if (!wrap) { mapZoomAt(factor, boxRect.width / 2, boxRect.height / 2); return }
+      var wrapRect = wrap.getBoundingClientRect()
+      mapZoomAt(factor, wrapRect.left + wrap.clientWidth / 2 - boxRect.left, wrapRect.top + wrap.clientHeight / 2 - boxRect.top)
+    }
+
+    /** 以画布内某点为中心缩放，保持该点下的内容不动。 */
+    function mapZoomAt (factor, localX, localY) {
+      var next = Math.min(3, Math.max(0.3, D.mapZoom * factor))
+      var ratio = next / D.mapZoom
+      D.mapPanX = localX - (localX - D.mapPanX) * ratio
+      D.mapPanY = localY - (localY - D.mapPanY) * ratio
+      D.mapZoom = next
+      var box = document.getElementById('mm-canvas')
+      var svg = box ? box.querySelector('svg') : null
+      if (svg) {
+        var width = Number(svg.getAttribute('width')) || 0
+        if (width > 0) svg.style.width = (width * D.mapZoom) + 'px'
+        svg.style.transform = 'translate(' + D.mapPanX + 'px,' + D.mapPanY + 'px)'
+      } else {
+        paintMapSvg()
+      }
+    }
+
+    function mapLocalPoint (event, box) {
+      var rect = box.getBoundingClientRect()
+      return { x: event.clientX - rect.left, y: event.clientY - rect.top }
+    }
+
+    /**
+     * 屏幕坐标 → SVG 用户坐标：走 getScreenCTM，自动包含 viewBox、尺寸缩放与 CSS 变换。
+     * 不支持 SVGPoint 的运行时退回「减去画布包围盒」的近似换算。
+     */
+    function mapSvgPoint (event, box) {
+      var svg = box.querySelector('svg') as any
+      if (svg && typeof svg.createSVGPoint === 'function' && typeof svg.getScreenCTM === 'function') {
+        var point = svg.createSVGPoint()
+        point.x = event.clientX
+        point.y = event.clientY
+        var matrix = svg.getScreenCTM()
+        if (matrix) {
+          var mapped = point.matrixTransform(matrix.inverse())
+          return { x: mapped.x, y: mapped.y }
+        }
+      }
+      var rect = box.getBoundingClientRect()
+      return { x: event.clientX - rect.left, y: event.clientY - rect.top }
+    }
+
+    function mapNodeRects (box) {
+      // 节点 data-x/y 是 SVG 组内局部坐标；外层 <g> 有 translate(offsetX offsetY)，
+      // 换算成 SVG 根坐标（与 mapSvgPoint 同一坐标系）才能正确命中。
+      var wrapper = box.querySelector('[data-mm-offset-x]')
+      var offX = wrapper ? Number(wrapper.getAttribute('data-mm-offset-x')) || 0 : 0
+      var offY = wrapper ? Number(wrapper.getAttribute('data-mm-offset-y')) || 0 : 0
+      var rows: any[] = []
+      Array.prototype.forEach.call(box.querySelectorAll('[data-id]'), function (el) {
+        rows.push({
+          id: el.getAttribute('data-id'),
+          x: (Number(el.getAttribute('data-x')) || 0) + offX,
+          y: (Number(el.getAttribute('data-y')) || 0) + offY,
+          w: Number(el.getAttribute('data-w')) || 0,
+          h: Number(el.getAttribute('data-h')) || 0,
+        })
+      })
+      return rows
+    }
+
+    function mapHitTest (box, svgX, svgY, excludeId?) {
+      var rows = mapNodeRects(box)
+      for (var i = rows.length - 1; i >= 0; i -= 1) {
+        var r = rows[i]
+        if (excludeId && r.id === excludeId) continue
+        if (svgX >= r.x && svgX <= r.x + r.w && svgY >= r.y && svgY <= r.y + r.h) return r
+      }
+      return null
+    }
+
+    /** 自由主题（根节点的 detached 子项）才支持自由摆放：布局只对它们读取 position。 */
+    function isDetachedTopic (id) {
+      var sheet = currentSheet()
+      if (!sheet || !sheet.root) return false
+      return (sheet.root.detached || []).some(function (node) { return node && node.id === id })
+    }
+
+    function inlineRenameMap (id, text) {
+      D.mapRenameId = id
+      D.mapRenameText = text || ''
+      render()
+      var input = document.getElementById('mm-inline-input') as HTMLInputElement | null
+      if (input) { input.focus(); input.select() }
+    }
+
+    function commitMapRename () {
+      if (!D.mapRenameId) return
+      var id = D.mapRenameId
+      var text = D.mapRenameText
+      D.mapRenameId = ''
+      D.mapRenameText = ''
+      void applyMapOps([{ op: 'update', id: id, patch: { text: text } }], t('daily.mindmapUpdated'))
+    }
+
+    function bindMapCanvas (box) {
+      var drag: any = null
+      var marquee: any = null
+      var panning: any = null
+      box.addEventListener('click', function (event) {
+        if (box.getAttribute('data-suppress') === '1') { box.setAttribute('data-suppress', '0'); return }
+        var target = event.target as any
+        var holder = target && target.closest ? target.closest('[data-id]') : null
+        if (!holder) {
+          // 空白处双击：在最接近的节点下新增子节点；单击只做取消选择。
+          if (event.detail >= 2 && D.mapDoc) {
+            var svg = box.querySelector('svg')
+            if (svg) {
+              var svgPoint = mapSvgPoint(event, box)
+              var nearest = mapHitTest(box, svgPoint.x, svgPoint.y) || mapNodeRects(box)[0]
+              if (nearest) {
+                mapSetSelection([nearest.id])
+                void applyMapOps([{ op: 'add', parentId: nearest.id, node: { text: t('daily.mindmapNewNode') } }], t('msg.saved'))
+                return
+              }
+            }
+          }
+          // 点空白：退出连线等待并清空选择，随时能回到中性状态。
+          if (D.mapTool === 'connect' || mapSelection().length) {
+            D.mapTool = 'select'
+            D.mapConnectFrom = ''
+            mapSetSelection([])
+            render()
+          }
+          return
+        }
+        var id = holder.getAttribute('data-id')
+        if (D.mapTool === 'connect') { mapConnect(id); return }
+        if (event.detail >= 2) {
+          var node = D.mapDoc ? findMapNode(D.mapDoc, id) : null
+          inlineRenameMap(id, node ? node.text : '')
+          return
+        }
+        D.mapTool = 'select'
+        D.mapConnectFrom = ''
+        if (event.shiftKey || event.ctrlKey || event.metaKey) {
+          var list = mapSelection()
+          var atIndex = list.indexOf(id)
+          if (atIndex >= 0) list.splice(atIndex, 1)
+          else list.push(id)
+          mapSetSelection(list)
+        } else {
+          mapSetSelection([id])
+        }
+        render()
+      })
+      box.addEventListener('pointerdown', function (event) {
+        var svg = box.querySelector('svg')
+        if (!svg) return
+        if ((event.target as any).closest && (event.target as any).closest('[data-id]')) {
+          if (event.button !== 0) return
+          var holder = (event.target as any).closest('[data-id]')
+          var id = holder.getAttribute('data-id')
+          var node = D.mapDoc ? findMapNode(D.mapDoc, id) : null
+          var parent = D.mapDoc ? findMapParent(D.mapDoc, id) : null
+          drag = {
+            id: id,
+            node: node,
+            parent: parent,
+            start: mapLocalPoint(event, box),
+            startSvg: mapSvgPoint(event, box),
+            rect: { x: Number(holder.getAttribute('data-x')) || 0, y: Number(holder.getAttribute('data-y')) || 0 },
+            moved: false,
+          }
+          return
+        }
+        // 空白处：默认拖动=平移；按住 Alt 或 Shift 拖动=框选。
+        if (event.button === 0 && (event.altKey || event.shiftKey)) {
+          marquee = {
+            start: mapLocalPoint(event, box), startSvg: mapSvgPoint(event, box), current: mapLocalPoint(event, box),
+            moved: false, space: true,
+          }
+          return
+        }
+        if (event.button === 0 || event.button === 1) {
+          panning = { start: mapLocalPoint(event, box), panX: D.mapPanX, panY: D.mapPanY }
+          event.preventDefault()
+        }
+      })
+      box.addEventListener('pointermove', function (event) {
+        if (!drag && !marquee && !panning) return
+        var point = mapLocalPoint(event, box)
+        if (panning) {
+          D.mapPanX = panning.panX + (point.x - panning.start.x)
+          D.mapPanY = panning.panY + (point.y - panning.start.y)
+          Array.prototype.forEach.call(box.querySelectorAll('svg'), function (live) {
+            live.style.transform = 'translate(' + D.mapPanX + 'px,' + D.mapPanY + 'px)'
+          })
+          return
+        }
+        if (drag) {
+          var dx = point.x - drag.start.x
+          var dy = point.y - drag.start.y
+          if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+            drag.moved = true
+            box.setAttribute('data-suppress', '1')
+            var group = box.querySelector('[data-id="' + drag.id + '"]')
+            if (group) group.setAttribute('transform', 'translate(' + dx + ' ' + dy + ')')
+            // 悬停目标高亮：拖到另一节点上时标出来，松开即成为它的下级。
+            Array.prototype.forEach.call(box.querySelectorAll('[data-drop-target]'), function (el) { el.removeAttribute('data-drop-target') })
+            var overPt = mapSvgPoint(event, box)
+            var over = mapHitTest(box, overPt.x, overPt.y, drag.id)
+            if (over && over.id !== drag.id && drag.parent && drag.parent.id !== over.id) {
+              var overEl = box.querySelector('[data-id="' + over.id + '"]')
+              if (overEl) overEl.setAttribute('data-drop-target', '1')
+            }
+          }
+          return
+        }
+        marquee.current = point
+        if (Math.abs(point.x - marquee.start.x) > 3 || Math.abs(point.y - marquee.start.y) > 3) marquee.moved = true
+        var overlay = box.querySelector('.mm-marquee') as HTMLElement | null
+        if (!overlay) {
+          overlay = document.createElement('div')
+          overlay.className = 'mm-marquee'
+          box.appendChild(overlay)
+        }
+        var x = Math.min(marquee.start.x, point.x)
+        var y = Math.min(marquee.start.y, point.y)
+        overlay.style.left = x + 'px'
+        overlay.style.top = y + 'px'
+        overlay.style.width = Math.abs(point.x - marquee.start.x) + 'px'
+        overlay.style.height = Math.abs(point.y - marquee.start.y) + 'px'
+      })
+      box.addEventListener('pointerup', function (event) {
+        if (panning) { panning = null; return }
+        if (drag) {
+          var moved = drag
+          drag = null
+          if (!moved.moved || !moved.parent) return
+          var hit = mapSvgPoint(event, box)
+          var target = mapHitTest(box, hit.x, hit.y, moved.id)
+          if (target && target.id !== moved.id && moved.parent.id !== target.id) {
+            void applyMapOps([{ op: 'move', id: moved.id, parentId: target.id }], t('daily.mindmapUpdated'))
+          } else if (event.altKey && isDetachedTopic(moved.id)) {
+            // Alt + 拖动 = 自由摆放：按 SVG 坐标增量写回 position，仅对自由主题生效。
+            // data-x/data-y 是不含画布平移偏移的布局坐标，用指针位移做增量换算才和 position 同一坐标系。
+            var nextX = Math.round(moved.rect.x + (hit.x - moved.startSvg.x))
+            var nextY = Math.round(moved.rect.y + (hit.y - moved.startSvg.y))
+            void applyMapOps(
+              [{ op: 'setPosition', id: moved.id, x: nextX, y: nextY }],
+              t('daily.mindmapUpdated'),
+            )
+          } else {
+            paintMapSvg()
+          }
+          return
+        }
+        if (marquee) {
+          var box2 = marquee
+          marquee = null
+          var overlay = box.querySelector('.mm-marquee')
+          if (overlay) overlay.remove()
+          if (!box2.moved) { paintMapSvg(); return }
+          // 框选两端都换算成 SVG 用户坐标，与节点坐标同一坐标系。
+          var end = mapSvgPoint(event, box)
+          var rect = {
+            x: Math.min(box2.startSvg.x, end.x), y: Math.min(box2.startSvg.y, end.y),
+            w: Math.abs(end.x - box2.startSvg.x), h: Math.abs(end.y - box2.startSvg.y),
+          }
+          var selected: any[] = []
+          mapNodeRects(box).forEach(function (r) {
+            if (rect.x < r.x + r.w && r.x < rect.x + rect.w && rect.y < r.y + r.h && r.y < rect.y + rect.h) selected.push(r.id)
+          })
+          if (selected.length) {
+            mapSetSelection(selected)
+            render()
+          }
+        }
+      })
+      box.addEventListener('wheel', function (event) {
+        // 只在 Ctrl/⌘ + 滚轮时缩放；普通滚轮留给容器滚动，避免误缩放。
+        if (!event.ctrlKey && !event.metaKey) return
+        event.preventDefault()
+        var point = mapLocalPoint(event, box)
+        mapZoomAt(event.deltaY < 0 ? 1.1 : 1 / 1.1, point.x, point.y)
+      }, { passive: false })
+      box.addEventListener('contextmenu', function (event) {
+        var target = event.target as any
+        var holder = target && target.closest ? target.closest('[data-id]') : null
+        if (!holder) return
+        event.preventDefault()
+        var id = holder.getAttribute('data-id')
+        D.mapSelected = id
+        showMapContextMenu(event.clientX, event.clientY)
+      })
+    }
+
+    /** 右键菜单：常用节点操作收进一个浮层，点击空白处关闭。 */
+    function showMapContextMenu (clientX, clientY) {
+      var old = document.getElementById('mm-context')
+      if (old) old.remove()
+      var node = D.mapDoc ? findMapNode(D.mapDoc, D.mapSelected) : null
+      if (!node) return
+      var close = function () { var menu = document.getElementById('mm-context'); if (menu) menu.remove() }
+      var item = function (label, action) {
+        return h('button', { class: 'mm-ctx-item', onclick: function () { close(); action() } }, label)
+      }
+      var menu = h('div', { id: 'mm-context', class: 'mm-context', style: 'left:' + clientX + 'px;top:' + clientY + 'px' },
+        item(t('daily.mindmapText'), function () { inlineRenameMap(node.id, node.text) }),
+        item(t('daily.mindmapAddChild'), function () { void addMapChild() }),
+        item(t('daily.mindmapAddSibling'), function () { void addMapSibling() }),
+        item(t('daily.mindmapCollapse'), function () { void toggleMapCollapse() }),
+        item(t('daily.mindmapBoundary'), function () { void addMapBoundary() }),
+        item(t('daily.mindmapSummary'), function () { void addMapSummary() }),
+        // 只有自由主题能被布局按 position 摆放，菜单也只对它们出现，避免夸大能力。
+        isDetachedTopic(node.id)
+          ? (node.position
+            ? item(t('daily.mindmapPositionClear'), function () { void clearMapPosition() })
+            : item(t('daily.mindmapPositionFree'), function () { void freeMapPosition() }))
+          : null,
+        item(t('daily.mindmapConnect'), function () { D.mapTool = 'connect'; D.mapConnectFrom = ''; render() }),
+        item(t('daily.mindmapDelete'), function () { void removeMapNode() }))
+      document.body.appendChild(menu)
+      // 只有点到菜单外部才关闭。不能用无条件的 document pointerdown 一次性监听：
+      // 点菜单项时 pointerdown 会先把菜单摘掉，按钮的 click 就永远不会触发。
+      setTimeout(function () {
+        var onDown = function (event) {
+          var current = document.getElementById('mm-context')
+          if (!current) {
+            document.removeEventListener('pointerdown', onDown, true)
+            return
+          }
+          if (current.contains(event.target as Node)) return
+          close()
+          document.removeEventListener('pointerdown', onDown, true)
+        }
+        document.addEventListener('pointerdown', onDown, true)
+      }, 0)
+      menu.setAttribute('tabindex', '-1')
+      menu.focus()
+      menu.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape') { event.preventDefault(); close() }
+      })
     }
 
     function loadMapSvg (force) {
       if (!D.mapDoc) return Promise.resolve()
       var key = D.mapDoc.id + ':' + D.mapSheetId + ':' + D.mapDoc.revision
       if (!force && D.mapSvg && D.mapSvgKey === key) { paintMapSvg(); return Promise.resolve() }
+      // mindmap/svg 会把 awb-asset: 图片解析成 data URL（见 MindMapService.imageData），面板 CSP 允许 data: 图片。
       return apiGet('mindmap/svg', { id: D.mapDoc.id, sheet: D.mapSheetId }).then(function (res) {
         D.mapSvg = (res && res.svg) || ''
         D.mapSvgKey = key
@@ -2119,8 +3271,13 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       if (push) pushMapHistory(doc)
       var sheet = currentSheet()
       if (!sheet) { D.mapSheetId = doc.sheets[0] ? doc.sheets[0].id : ''; sheet = currentSheet() }
-      if (selectId) D.mapSelected = selectId
-      else if (sheet && !findMapNode(doc, D.mapSelected)) D.mapSelected = sheet.root.id
+      if (selectId) { D.mapSelected = selectId; D.mapSelectedIds = [] }
+      else if (sheet && !findMapNode(doc, D.mapSelected)) {
+        D.mapSelected = sheet.root.id
+        D.mapSelectedIds = []
+      } else {
+        D.mapSelectedIds = (D.mapSelectedIds || []).filter(function (id) { return !!findMapNode(doc, id) })
+      }
       render()
       return loadMapSvg(true).then(function () { return syncMapSource() })
     }
@@ -2149,7 +3306,8 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         D.page = 'mindmap-editor'
         D.mapBusy = false
         render()
-        return loadMapSvg(true)
+        // 打开后按画布容器宽度自适应缩放：图很小时不再被大片空白包围（容器未布局时回退 1）。
+        return loadMapSvg(true).then(function () { fitMap() })
       }).catch(function (error) {
         D.mapBusy = false
         reportError(error)
@@ -2214,10 +3372,50 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       })
     }
 
+    /** 节点图片：读本地文件为 base64，交给服务落盘到文档资源目录，再用 update 操作写回节点。 */
+    function insertMapImage (input) {
+      var file = input && input.files && input.files[0]
+      if (input) input.value = ''
+      if (!file || !D.mapDoc || !D.mapSelected) return
+      if (file.size > 5 * 1024 * 1024) { toast(t('daily.mindmapImageFailed'), 'error'); return }
+      var reader = new FileReader()
+      reader.onload = function () {
+        var data = String(reader.result || '')
+        var comma = data.indexOf(',')
+        var base64 = comma >= 0 ? data.slice(comma + 1) : data
+        api('mindmap/image', { id: D.mapDoc.id, base64: base64, filename: file.name }).then(function (saved) {
+          var src = 'awb-asset:' + saved.name
+          return applyMapOps([{ op: 'update', id: D.mapSelected, patch: { image: {
+            src: src,
+            ...(saved.width ? { width: saved.width } : {}),
+            ...(saved.height ? { height: saved.height } : {}),
+          } } }], t('daily.mindmapUpdated'))
+        }).catch(function (error) {
+          toast(t('daily.mindmapImageFailed') + ': ' + (error && error.message ? error.message : String(error)), 'error')
+        })
+      }
+      reader.readAsDataURL(file)
+    }
+
+    function removeMapImage () {
+      if (!D.mapDoc || !D.mapSelected) return
+      return applyMapOps([{ op: 'update', id: D.mapSelected, patch: { image: null } }], t('daily.mindmapUpdated'))
+    }
+
     function applyInspector (silent?) {
       if (!D.mapDoc || !D.mapSelected) return
       var value = function (id) { var el = document.getElementById(id); return el ? (el as any).value : '' }
       var checked = function (id) { var el = document.getElementById(id); return el ? !!(el as any).checked : false }
+      var style = {
+        fill: value('mm-style-fill') || undefined,
+        textColor: value('mm-style-text') || undefined,
+        borderColor: value('mm-style-border') || undefined,
+        fontSize: Number(value('mm-style-size')) || undefined,
+        bold: checked('mm-style-bold') || undefined,
+        italic: checked('mm-style-italic') || undefined,
+        shape: value('mm-style-shape') || undefined,
+      }
+      var hasStyle = Object.keys(style).some(function (key) { return (style as any)[key] !== undefined })
       var patch = {
         text: value('mm-text'),
         note: value('mm-note'),
@@ -2226,8 +3424,31 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         markers: String(value('mm-markers')).split(',').map(function (item) { return item.trim() }).filter(Boolean),
         width: Number(value('mm-width')) || 0,
         collapsed: checked('mm-collapsed'),
+        ...(hasStyle ? { style: style } : {}),
       }
       return applyMapOps([{ op: 'update', id: D.mapSelected, patch: patch }], t('daily.mindmapUpdated'), { silent: !!silent })
+    }
+
+    /** 清除节点样式覆写：回到主题默认外观。 */
+    function clearMapNodeStyle () {
+      if (!D.mapDoc || !D.mapSelected) return
+      return applyMapOps([{ op: 'update', id: D.mapSelected, patch: { style: null } }], t('daily.mindmapUpdated'))
+    }
+
+    /** 右键菜单「自由摆放」：把选中的自由主题固定在它当前画布坐标上。 */
+    function freeMapPosition () {
+      if (!D.mapDoc || !D.mapSelected) return
+      var box = document.getElementById('mm-canvas')
+      var holder = box ? box.querySelector('[data-id="' + D.mapSelected + '"]') : null
+      var x = holder ? Number(holder.getAttribute('data-x')) || 0 : 0
+      var y = holder ? Number(holder.getAttribute('data-y')) || 0 : 0
+      return applyMapOps([{ op: 'setPosition', id: D.mapSelected, x: x, y: y }], t('daily.mindmapUpdated'))
+    }
+
+    /** 右键菜单「取消自由摆放」：清掉 position，回到自动布局。 */
+    function clearMapPosition () {
+      if (!D.mapDoc || !D.mapSelected) return
+      return applyMapOps([{ op: 'setPosition', id: D.mapSelected, x: null, y: null }], t('daily.mindmapUpdated'))
     }
 
     function addMapChild () {
@@ -2242,18 +3463,32 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       return applyMapOps([{ op: 'add', parentId: parent.id, node: { text: t('daily.mindmapNewNode') } }], t('msg.saved'))
     }
 
+    /** 批量删除：自底向上，跳过根节点与仍有子节点的节点，避免一次请求里互相依赖。 */
     function removeMapNode () {
       if (!D.mapDoc || !D.mapSelected) return
       var sheet = currentSheet()
-      if (sheet && sheet.root.id === D.mapSelected) { toast(t('daily.mindmapNoSelection'), 'warn'); return }
-      return applyMapOps([{ op: 'remove', id: D.mapSelected }], t('msg.saved'))
+      var ids = mapSelection()
+      var ops: any[] = []
+      ids.forEach(function (id) {
+        if (sheet && sheet.root.id === id) return
+        var node = findMapNode(D.mapDoc, id)
+        if (!node) return
+        if (node.children && node.children.length) return
+        ops.push({ op: 'remove', id: id })
+      })
+      if (!ops.length) { toast(t('daily.mindmapNoSelection'), 'warn'); return }
+      mapSetSelection([])
+      return applyMapOps(ops, t('msg.saved'))
     }
 
+    /** 批量折叠：以主选中节点的当前状态为基准，统一翻转到相反状态。 */
     function toggleMapCollapse () {
       if (!D.mapDoc || !D.mapSelected) return
-      var node = findMapNode(D.mapDoc, D.mapSelected)
-      if (!node) return
-      return applyMapOps([{ op: 'update', id: node.id, patch: { collapsed: !node.collapsed } }], t('daily.mindmapUpdated'))
+      var base = findMapNode(D.mapDoc, D.mapSelected)
+      if (!base) return
+      var next = !base.collapsed
+      var ops = mapSelection().map(function (id) { return { op: 'update', id: id, patch: { collapsed: next } } })
+      return applyMapOps(ops, t('daily.mindmapUpdated'))
     }
 
     function undoMap () {
@@ -2346,15 +3581,16 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
     /** 导出格式收进弹窗：画布工具栏只留一个入口。 */
     function exportMapDialog () {
       if (!D.mapDoc) return
-      var format = 'md'
       var formats = ['md', 'svg', 'png', 'jpg', 'pdf', 'xmind']
+      // 记住上次格式：下次打开默认选中它，减少重复选择。
+      var format = D.mapExportFormat && formats.indexOf(D.mapExportFormat) >= 0 ? D.mapExportFormat : 'md'
       showModal(t('daily.mindmapExport'), h('div', { class: 'panel' },
         field(t('daily.mindmapExportFormat'), 'mm-export-format',
-          h('select', { id: 'mm-export-format', onchange: function (event) { format = event.target.value } },
-            formats.map(function (item) { return h('option', { value: item }, t('daily.mindmapExport.' + item)) }))),
+          h('select', { id: 'mm-export-format', onchange: function (event) { format = event.target.value; D.mapExportFormat = format } },
+            formats.map(function (item) { return h('option', { value: item, selected: item === format }, t('daily.mindmapExport.' + item)) }))),
       ), [
         { label: t('common.cancel'), kind: 'ghost' },
-        { label: t('daily.mindmapExport'), kind: 'primary', onClick: function (close) { close(); exportMap(format) } },
+        { label: t('daily.mindmapExport'), kind: 'primary', onClick: function (close) { D.mapExportFormat = format; close(); exportMap(format) } },
       ])
     }
 
@@ -2417,6 +3653,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
     function mapTreeRows (doc, node, depth, rows) {
       rows.push(h('button', {
         class: 'mm-tree-row' + (node.id === D.mapSelected ? ' active' : ''),
+        'data-mm-text': String(node.text || '').toLowerCase(),
         style: 'padding-left:' + (6 + depth * 14) + 'px',
         onclick: function () {
           if (D.mapTool === 'connect') { mapConnect(node.id); return }
@@ -2429,6 +3666,214 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       h('span', { class: 'mm-tree-text' }, node.text || t('daily.mindmapUntitled')),
       (node.children && node.children.length) ? h('span', { class: 'muted' }, String(node.children.length)) : null))
       ;(node.children || []).forEach(function (child) { mapTreeRows(doc, child, depth + 1, rows) })
+    }
+
+    /** 搜索只过滤大纲树（画布是静态 SVG，不改结构）；空串恢复全部。 */
+    function filterMapTree () {
+      var query = String(D.mapSearch || '').trim().toLowerCase()
+      var rows = document.querySelectorAll('.mm-tree-row')
+      Array.prototype.forEach.call(rows, function (row) {
+        var text = row.getAttribute('data-mm-text') || ''
+        ;(row as HTMLElement).style.display = !query || text.indexOf(query) >= 0 ? '' : 'none'
+      })
+    }
+
+    /**
+     * 结构/主题选择器的预览：统一 120x64 的纯 SVG，按每种结构的真实布局画线稿
+     * （方向、连线形态与层级都不同），比下拉更直观。
+     */
+    var MAP_PREVIEW_WIDTH = 120
+    var MAP_PREVIEW_HEIGHT = 64
+    var MAP_PREVIEW_ROOT = '#2f6fed'
+    var MAP_PREVIEW_NODE = '#f2f5fb'
+    var MAP_PREVIEW_STROKE = '#dce3f2'
+    var MAP_PREVIEW_LINE = '#c9ced8'
+
+    function previewBox (x, y, w?, h?, root?) {
+      var width = w || 20
+      var height = h || 9
+      return `<rect x="${x}" y="${y}" width="${width}" height="${height}" rx="3" fill="${root ? MAP_PREVIEW_ROOT : MAP_PREVIEW_NODE}" stroke="${root ? MAP_PREVIEW_ROOT : MAP_PREVIEW_STROKE}"/>`
+    }
+
+    function previewLine (d, color?) {
+      return `<path d="${d}" fill="none" stroke="${color || MAP_PREVIEW_LINE}" stroke-width="1.2"/>`
+    }
+
+    /** 一列兄弟节点：centers 是每个节点的纵向中心。 */
+    function previewStack (centers, x, w?) {
+      return centers.map(function (cy) { return previewBox(x, cy - 4, w || 20, 9) }).join('')
+    }
+
+    function structurePreview (structure) {
+      var parts = [`<svg viewBox="0 0 ${MAP_PREVIEW_WIDTH} ${MAP_PREVIEW_HEIGHT}" width="${MAP_PREVIEW_WIDTH}" height="${MAP_PREVIEW_HEIGHT}" xmlns="http://www.w3.org/2000/svg">`]
+      var add = function (markup) { parts.push(markup) }
+      if (structure === 'mindmap') {
+        // 中心根节点，两侧都有分支。
+        add(previewLine('M 60 32 C 70 32, 70 12, 78 12'))
+        add(previewLine('M 60 32 C 70 32, 70 32, 78 32'))
+        add(previewLine('M 60 32 C 70 32, 70 52, 78 52'))
+        add(previewLine('M 60 32 C 50 32, 50 18, 42 18'))
+        add(previewLine('M 60 32 C 50 32, 50 46, 42 46'))
+        add(previewBox(50, 27, 20, 10, true))
+        add(previewStack([12, 32, 52], 78) + previewStack([18, 46], 22))
+      } else if (structure === 'unbalanced') {
+        // 双向但两侧不平衡：右侧一长一短，左侧只有一层。
+        add(previewLine('M 50 32 H 58'))
+        add(previewLine('M 58 32 V 12 H 66'))
+        add(previewLine('M 66 12 H 92'))
+        add(previewLine('M 58 32 V 50 H 84'))
+        add(previewLine('M 30 32 H 28'))
+        add(previewBox(30, 27, 20, 10, true))
+        add(previewBox(66, 8) + previewBox(92, 8))
+        add(previewBox(84, 46) + previewBox(8, 28))
+      } else if (structure === 'logic-right' || structure === 'logic-left') {
+        // 逻辑图：每个分支各自从根节点拐出，单侧展开。
+        var right = structure === 'logic-right'
+        var rootX = right ? 8 : 92
+        var midX = right ? 44 : 76
+        var leafX = right ? 60 : 16
+        var fromX = right ? 28 : 92
+        var toX = 60
+        add(previewLine('M ' + fromX + ' 32 H ' + midX))
+        ;[12, 32, 52].forEach(function (cy) { add(previewLine('M ' + midX + ' 32 V ' + cy + ' H ' + toX)) })
+        add(previewBox(rootX, 27, 20, 10, true))
+        add(previewStack([12, 32, 52], leafX, 44))
+      } else if (structure === 'tree-right' || structure === 'tree-left') {
+        // 树形图：共享一根主干，再从主干分叉。
+        var treeRight = structure === 'tree-right'
+        var treeRootX = treeRight ? 8 : 92
+        var trunkX = treeRight ? 40 : 80
+        var treeLeafX = treeRight ? 64 : 16
+        var treeFromX = treeRight ? 28 : 92
+        var treeToX = treeRight ? 64 : 56
+        add(previewLine('M ' + treeFromX + ' 32 H ' + trunkX))
+        add(previewLine('M ' + trunkX + ' 12 V 52'))
+        ;[12, 32, 52].forEach(function (cy) { add(previewLine('M ' + trunkX + ' ' + cy + ' H ' + treeToX)) })
+        add(previewBox(treeRootX, 27, 20, 10, true))
+        add(previewStack([12, 32, 52], treeLeafX, 40))
+      } else if (structure === 'org-down' || structure === 'org-up') {
+        // 组织结构：根在上/下，子节点同一水平排开，走直角总线。
+        var down = structure === 'org-down'
+        var orgRootY = down ? 4 : 50
+        var orgBusY = down ? 26 : 38
+        var orgLeafY = down ? 44 : 10
+        add(previewLine('M 60 ' + (down ? 14 : 50) + ' V ' + orgBusY))
+        add(previewLine('M 16 ' + orgBusY + ' H 104'))
+        ;[16, 60, 104].forEach(function (cx) { add(previewLine('M ' + cx + ' ' + orgBusY + ' V ' + (down ? 44 : 19))) })
+        add(previewBox(50, orgRootY, 20, 10, true))
+        ;[6, 50, 94].forEach(function (x) { add(previewBox(x, orgLeafY, 20, 9)) })
+      } else if (structure === 'brace-right') {
+        // 括号图：根节点经一个花括号汇总所有分支。
+        add(previewLine('M 26 32 H 32'))
+        add(previewLine('M 34 8 Q 40 8 40 16 V 26 Q 40 32 34 32 Q 40 32 40 38 V 48 Q 40 56 34 56'))
+        add(previewLine('M 40 8 H 56') + previewLine('M 40 32 H 56') + previewLine('M 40 56 H 56'))
+        add(previewBox(6, 27, 20, 10, true))
+        add(previewStack([8, 32, 56], 56, 44))
+      } else if (structure === 'timeline-vertical') {
+        // 纵向时间轴：中轴竖线，事件左右交替。
+        add(previewLine('M 60 4 V 60', MAP_PREVIEW_STROKE))
+        add(`<circle cx="60" cy="14" r="2.2" fill="${MAP_PREVIEW_LINE}"/>`)
+        add(`<circle cx="60" cy="32" r="2.2" fill="${MAP_PREVIEW_LINE}"/>`)
+        add(`<circle cx="60" cy="50" r="2.2" fill="${MAP_PREVIEW_LINE}"/>`)
+        add(previewLine('M 60 14 H 82') + previewLine('M 60 32 H 38') + previewLine('M 60 50 H 82'))
+        add(previewBox(82, 10, 30, 9) + previewBox(8, 28, 30, 9) + previewBox(82, 46, 30, 9))
+      } else if (structure === 'timeline-horizontal') {
+        // 横向时间轴：中轴横线，事件上下交替。
+        add(previewLine('M 6 32 H 114', MAP_PREVIEW_STROKE))
+        add(`<circle cx="33" cy="32" r="2.2" fill="${MAP_PREVIEW_LINE}"/>`)
+        add(`<circle cx="63" cy="32" r="2.2" fill="${MAP_PREVIEW_LINE}"/>`)
+        add(`<circle cx="93" cy="32" r="2.2" fill="${MAP_PREVIEW_LINE}"/>`)
+        add(previewLine('M 33 32 V 15') + previewLine('M 63 32 V 41') + previewLine('M 93 32 V 15'))
+        add(previewBox(18, 6, 30, 9) + previewBox(48, 41, 30, 9) + previewBox(78, 6, 30, 9))
+      } else if (structure === 'fishbone-left') {
+        // 鱼骨图：鱼头在左，脊柱向右，斜骨上下交替挂原因。
+        add(previewLine('M 26 32 H 114'))
+        add(previewLine('M 62 32 L 44 12') + previewLine('M 98 32 L 80 12'))
+        add(previewLine('M 80 32 L 62 52') + previewLine('M 112 32 L 94 52'))
+        add(previewBox(6, 26, 20, 12, true))
+        add(previewBox(30, 8, 14, 7) + previewBox(66, 8, 14, 7))
+        add(previewBox(48, 49, 14, 7) + previewBox(80, 49, 14, 7))
+      } else {
+        add(previewLine('M 26 32 H 40'))
+        ;[12, 32, 52].forEach(function (cy) { add(previewLine('M 40 32 V ' + cy + ' H 60')) })
+        add(previewBox(6, 27, 20, 10, true))
+        add(previewStack([12, 32, 52], 60, 44))
+      }
+      parts.push('</svg>')
+      return parts.join('')
+    }
+
+    function themePreview (themeId) {
+      var c = MAP_THEME_SWATCHES[themeId] || MAP_THEME_SWATCHES.dawn
+      var node = function (y) {
+        return `<rect x="56" y="${y}" width="30" height="12" rx="3" fill="${c.nodeFill}" stroke="${c.rootFill}"/>`
+      }
+      return `<svg viewBox="0 0 ${MAP_PREVIEW_WIDTH} ${MAP_PREVIEW_HEIGHT}" width="${MAP_PREVIEW_WIDTH}" height="${MAP_PREVIEW_HEIGHT}" xmlns="http://www.w3.org/2000/svg"><rect width="120" height="64" fill="${c.background}"/><rect x="10" y="24" width="30" height="16" rx="4" fill="${c.rootFill}"/><path d="M 40 32 H 56" stroke="${c.text}" opacity=".4"/>` + node(14) + node(38) + `<path d="M 86 20 H 100" stroke="${c.palette[0]}" opacity=".8"/><path d="M 86 44 H 100" stroke="${c.palette[1]}" opacity=".8"/></svg>`
+    }
+
+    /**
+     * 结构/主题选择弹窗。item 字段：
+     * value/label/preview/active，可选 hint（图块下方小字）与 swatch（主色点）。
+     * 当前项带 ✓ 角标；点选后立刻高亮再执行并关闭，避免“点了没反应”的错觉。
+     */
+    function pickOptionDialog (title, items, onPick) {
+      var root = document.getElementById('modal-root') as HTMLElement
+      var close = function () { if (root) root.innerHTML = '' }
+      var current = items.filter(function (item) { return item.active })[0]
+      var tiles: any[] = []
+      var grid = h('div', { class: 'option-grid' }, items.map(function (item, index) {
+        var selected = !!(current && current.value === item.value)
+        var preview = h('span', { class: 'option-preview' })
+        preview.innerHTML = item.preview
+        var meta = h('span', { class: 'option-meta' },
+          item.swatch ? h('span', { class: 'option-swatch', style: 'background:' + item.swatch }) : null,
+          item.hint ? h('span', { class: 'option-hint' }, item.hint) : null)
+        var tile = h('button', {
+          class: 'option-tile' + (selected ? ' active' : ''),
+          'aria-pressed': selected ? 'true' : 'false',
+          onclick: function () {
+            tiles.forEach(function (el) { el.classList.remove('active'); el.setAttribute('aria-pressed', 'false') })
+            tile.classList.add('active')
+            tile.setAttribute('aria-pressed', 'true')
+            onPick(item.value)
+            close()
+          },
+        }, preview, h('span', { class: 'option-label' }, item.label), meta,
+        h('span', { class: 'option-check', 'aria-hidden': 'true' }, '✓'))
+        tiles[index] = tile
+        return tile
+      }))
+      return showModal(title, grid, [{ label: t('common.close'), kind: 'ghost' }], true)
+    }
+
+    function pickMapStructure () {
+      var sheet = currentSheet()
+      if (!sheet) return
+      pickOptionDialog(t('daily.mindmapStructure'), MAP_STRUCTURES.map(function (item) {
+        return {
+          value: item[0],
+          label: t(item[1]),
+          hint: t('daily.mindmapNodeCountLabel', { count: MAP_STRUCTURE_NODES[item[0]] }),
+          preview: structurePreview(item[0]),
+          active: sheet.structure === item[0],
+        }
+      }), function (value) { void applyMapOps([{ op: 'setStructure', structure: value }], t('daily.mindmapUpdated')) })
+    }
+
+    function pickMapTheme () {
+      var sheet = currentSheet()
+      if (!sheet) return
+      pickOptionDialog(t('daily.mindmapTheme'), MAP_THEMES.map(function (item) {
+        var swatch = MAP_THEME_SWATCHES[item] || MAP_THEME_SWATCHES.dawn
+        return {
+          value: item,
+          label: t('daily.mindmapTheme.' + item),
+          swatch: swatch.rootFill,
+          hint: swatch.palette[0],
+          preview: themePreview(item),
+          active: sheet.theme === item,
+        }
+      }), function (value) { void applyMapOps([{ op: 'setTheme', theme: value }], t('daily.mindmapUpdated')) })
     }
 
     function mindmapPage () {
@@ -2633,7 +4078,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       var node = D.mapSelected ? findMapNode(doc, D.mapSelected) : null
       var treeRows: any[] = []
       if (sheet) mapTreeRows(doc, sheet.root, 0, treeRows)
-      var canvas = h('div', { class: 'mm-canvas', id: 'mm-canvas' })
+      var canvas = h('div', { class: 'mm-canvas mm-mind-canvas', id: 'mm-canvas' })
       canvas.innerHTML = D.mapSvg || ''
       var canvasSvg = canvas.querySelector('svg')
       if (canvasSvg) {
@@ -2643,19 +4088,30 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
           canvasSvg.style.maxWidth = 'none'
           canvasSvg.style.height = 'auto'
         }
+        canvasSvg.style.transform = 'translate(' + D.mapPanX + 'px,' + D.mapPanY + 'px)'
+        canvasSvg.style.transformOrigin = '0 0'
       }
-      canvas.addEventListener('click', function (event) {
-        var target = event.target as any
-        var holder = target && target.closest ? target.closest('[data-id]') : null
-        if (holder) {
-          var id = holder.getAttribute('data-id')
-          if (D.mapTool === 'connect') { mapConnect(id); return }
-          D.mapSelected = id
-          D.mapTool = 'select'
-          D.mapConnectFrom = ''
-          render()
-        }
-      })
+      bindMapCanvasOnce(canvas)
+      highlightMapSelection()
+      if (D.mapRenameId) {
+        // 就地输入框贴着被改名的节点显示（按缩放换算），而不是固定盖在画布左上角。
+        var renameRect = mapNodeRects(canvas).filter(function (row) { return row.id === D.mapRenameId })[0]
+        var posStyle = renameRect
+          ? 'left:' + Math.max(4, renameRect.x * D.mapZoom + D.mapPanX) + 'px;top:' + Math.max(4, renameRect.y * D.mapZoom + D.mapPanY - 30) + 'px'
+          : 'left:6px;top:6px'
+        canvas.appendChild(h('input', {
+          id: 'mm-inline-input',
+          class: 'mm-inline-input',
+          style: posStyle,
+          value: D.mapRenameText,
+          oninput: function (event) { D.mapRenameText = event.target.value },
+          onkeydown: function (event) {
+            if (event.key === 'Enter') { event.preventDefault(); commitMapRename() }
+            else if (event.key === 'Escape') { event.preventDefault(); D.mapRenameId = ''; D.mapRenameText = ''; render() }
+          },
+          onblur: function () { commitMapRename() },
+        }))
+      }
       var inspector = node ? h('div', { class: 'mm-inspector' },
         h('h3', null, t('daily.mindmapNode')),
         h('label', { class: 'field' }, h('span', null, t('daily.mindmapText')), h('textarea', { id: 'mm-text', rows: 3, oninput: scheduleMapAutosave }, node.text || '')),
@@ -2665,6 +4121,44 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         h('label', { class: 'field' }, h('span', null, t('daily.mindmapMarkers')), h('input', { id: 'mm-markers', type: 'text', value: (node.markers || []).join(', '), oninput: scheduleMapAutosave })),
         h('label', { class: 'field' }, h('span', null, t('daily.mindmapWidth')), h('input', { id: 'mm-width', type: 'number', value: node.width || '', oninput: scheduleMapAutosave })),
         h('label', { class: 'row' }, h('input', { id: 'mm-collapsed', type: 'checkbox', checked: !!node.collapsed, onchange: scheduleMapAutosave }), h('span', null, t('daily.mindmapCollapse'))),
+        h('details', { class: 'mm-style' },
+          h('summary', null, t('daily.mindmapNodeStyle')),
+          h('div', { class: 'field-row' },
+            h('label', { class: 'field' }, h('span', null, t('daily.mindmapStyleFill')), h('input', { id: 'mm-style-fill', type: 'color', value: (node.style && node.style.fill) || '#f2f5fb', oninput: scheduleMapAutosave })),
+            h('label', { class: 'field' }, h('span', null, t('daily.mindmapStyleText')), h('input', { id: 'mm-style-text', type: 'color', value: (node.style && node.style.textColor) || '#1f2329', oninput: scheduleMapAutosave })),
+            h('label', { class: 'field' }, h('span', null, t('daily.mindmapStyleBorder')), h('input', { id: 'mm-style-border', type: 'color', value: (node.style && node.style.borderColor) || '#dce3f2', oninput: scheduleMapAutosave }))),
+          h('div', { class: 'field-row' },
+            h('label', { class: 'field' }, h('span', null, t('daily.mindmapStyleSize')), h('input', { id: 'mm-style-size', type: 'number', min: 8, max: 96, value: (node.style && node.style.fontSize) || '', oninput: scheduleMapAutosave })),
+            h('label', { class: 'field' }, h('span', null, t('daily.mindmapStyleShape')), h('select', { id: 'mm-style-shape', onchange: scheduleMapAutosave },
+              [['', 'daily.mindmapShapeDefault'], ['rounded', 'daily.mindmapShapeRounded'], ['rect', 'daily.mindmapShapeRect'], ['underline', 'daily.mindmapShapeUnderline'], ['ellipse', 'daily.mindmapShapeEllipse']].map(function (item) {
+                return h('option', { value: item[0], selected: ((node.style && node.style.shape) || '') === item[0] }, t(item[1]))
+              })))),
+          h('div', { class: 'field-row' },
+            h('label', { class: 'row' }, h('input', { id: 'mm-style-bold', type: 'checkbox', checked: !!(node.style && node.style.bold), onchange: scheduleMapAutosave }), h('span', null, t('daily.mindmapStyleBold'))),
+            h('label', { class: 'row' }, h('input', { id: 'mm-style-italic', type: 'checkbox', checked: !!(node.style && node.style.italic), onchange: scheduleMapAutosave }), h('span', null, t('daily.mindmapStyleItalic'))),
+            h('button', { class: 'btn small', onclick: clearMapNodeStyle }, t('daily.mindmapStyleClear')))),
+        h('details', { class: 'mm-image' },
+          h('summary', null, t('daily.mindmapImage')),
+          node.image
+            ? h('div', { class: 'field-row' },
+              h('img', {
+                class: 'mm-image-preview',
+                src: node.image.src.indexOf('awb-asset:') === 0
+                  ? '/api/intelligent-work/daily/mindmap/asset?id=' + encodeURIComponent(D.mapDoc.id) + '&name=' + encodeURIComponent(node.image.src.slice('awb-asset:'.length))
+                  : node.image.src,
+                alt: t('daily.mindmapImage'),
+              }),
+              h('button', { class: 'btn small danger', onclick: removeMapImage }, t('daily.mindmapImageRemove')))
+            : h('div', { class: 'field-row' },
+              h('label', { class: 'btn small' },
+                t('daily.mindmapImageInsert'),
+                h('input', {
+                  type: 'file',
+                  accept: 'image/*',
+                  class: 'file-input-hidden',
+                  'aria-label': t('daily.mindmapImageInsert'),
+                  onchange: function (event) { insertMapImage(event.target) },
+                })))),
         h('div', { class: 'toolbar' },
           h('button', { class: 'btn primary', disabled: D.mapBusy, onclick: function () { void applyInspector(false) } }, t('daily.mindmapApply')),
           h('button', { class: 'btn small', onclick: addMapChild }, t('daily.mindmapAddChild')),
@@ -2681,6 +4175,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
           h('p', null, structureLabel(sheet ? sheet.structure : 'logic-right') + ' · ' + t('daily.mindmapNodeCountLabel', { count: mapNodeCount({ sheets: sheet ? [sheet] : doc.sheets }) }) + ' · rev ' + doc.revision),
           h('div', { class: 'meta' },
             h('span', { class: 'pill' }, t('daily.mindmapSheets', { count: doc.sheets.length })),
+            mapSelection().length > 1 ? h('span', { class: 'pill' }, t('daily.mindmapMultiSelected', { count: mapSelection().length })) : null,
             h('span', { class: 'pill', id: 'mm-save-status' }, D.mapSaveStatus || t('daily.saveSaved'))),
           h('div', { class: 'toolbar mm-sheet-tabs' }, doc.sheets.map(function (item) {
             return h('button', {
@@ -2693,21 +4188,19 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
           h('div', { class: 'toolbar' },
             h('button', { class: 'btn small', disabled: D.mapBusy || D.mapHistoryIndex <= 0, onclick: undoMap }, t('daily.mindmapUndo')),
             h('button', { class: 'btn small', disabled: D.mapBusy || D.mapHistoryIndex >= D.mapHistory.length - 1, onclick: redoMap }, t('daily.mindmapRedo')),
-            h('select', {
-              id: 'mm-structure',
-              'aria-label': t('daily.mindmapStructure'),
-              value: sheet ? sheet.structure : 'logic-right',
-              onchange: function (event) { void applyMapOps([{ op: 'setStructure', structure: event.target.value }]) },
-            }, MAP_STRUCTURES.map(function (item) { return h('option', { value: item[0], selected: sheet && sheet.structure === item[0] }, t(item[1])) })),
-            h('select', {
-              id: 'mm-theme',
-              'aria-label': t('daily.mindmapTheme'),
-              value: sheet ? sheet.theme : 'dawn',
-              onchange: function (event) { void applyMapOps([{ op: 'setTheme', theme: event.target.value }]) },
-            }, MAP_THEMES.map(function (item) { return h('option', { value: item, selected: sheet && sheet.theme === item }, t('daily.mindmapTheme.' + item)) })),
-            h('button', { class: 'btn small', onclick: function () { D.mapZoom = Math.min(3, D.mapZoom + 0.2); paintMapSvg() } }, '+'),
-            h('button', { class: 'btn small', onclick: function () { D.mapZoom = Math.max(0.4, D.mapZoom - 0.2); paintMapSvg() } }, '-'),
-            h('button', { class: 'btn small', onclick: function () { D.mapZoom = 1; paintMapSvg() } }, t('daily.flowchartZoomFit')),
+            h('button', { class: 'btn small', onclick: pickMapStructure, title: t('daily.mindmapStructure') }, t('daily.mindmapStructure') + '：' + structureLabel(sheet ? sheet.structure : 'logic-right')),
+            h('button', { class: 'btn small', onclick: pickMapTheme, title: t('daily.mindmapTheme') }, t('daily.mindmapTheme') + '：' + t('daily.mindmapTheme.' + (sheet ? sheet.theme : 'dawn'))),
+            h('button', { class: 'btn small', onclick: function () { mapZoomCenter(1.2) } }, '+'),
+            h('button', { class: 'btn small', onclick: function () { mapZoomCenter(1 / 1.2) } }, '-'),
+            h('button', { class: 'btn small', onclick: fitMap }, t('daily.flowchartZoomFit')),
+            h('input', {
+              class: 'mm-search',
+              type: 'search',
+              placeholder: t('daily.mindmapSearch'),
+              value: D.mapSearch,
+              oninput: function (event) { D.mapSearch = event.target.value; filterMapTree() },
+            }),
+            h('button', { class: 'btn small', disabled: !doc, onclick: function () { addMapBoundary() } }, t('daily.mindmapBoundary')),
             h('button', { class: 'btn small', disabled: !doc, onclick: exportMapDialog }, t('daily.mindmapExport')))),
         notice(),
         D.mapTool === 'connect' ? h('p', { class: 'muted' }, t('daily.mindmapConnectHint')) : null,
@@ -2738,6 +4231,16 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       ['connector', 'daily.flowShape.connector'],
       ['note', 'daily.flowShape.note'],
       ['text', 'daily.flowShape.text'],
+      ['manual', 'daily.flowShape.manual'],
+      ['preparation', 'daily.flowShape.preparation'],
+      ['delay', 'daily.flowShape.delay'],
+      ['display', 'daily.flowShape.display'],
+      ['off-page', 'daily.flowShape.off-page'],
+      ['merge', 'daily.flowShape.merge'],
+      ['or', 'daily.flowShape.or'],
+      ['data-storage', 'daily.flowShape.data-storage'],
+      ['manual-input', 'daily.flowShape.manual-input'],
+      ['lane', 'daily.flowShape.lane'],
     ]
 
     function flowShapeLabel (shape) {
@@ -2763,25 +4266,6 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       return null
     }
 
-    function diagramsPage () {
-      var cards = [
-        { tag: 'MIND', title: t('daily.mindmapTitle'), desc: t('daily.mindmapDesc'), id: 'mindmap' },
-        { tag: 'FLOW', title: t('daily.flowchartTitle'), desc: t('daily.flowchartDesc'), id: 'flowchart' },
-      ]
-      return h('div', { class: 'page' },
-        h('section', { class: 'hero' },
-          h('h2', null, t('daily.diagramsTitle')),
-          h('p', null, t('daily.diagramsHubDesc'))),
-        h('div', { class: 'feature-grid' }, cards.map(function (card) {
-          return h('article', { class: 'feature-card' },
-            h('div', { class: 'tagline' }, card.tag),
-            h('h3', null, card.title),
-            h('p', null, card.desc),
-            h('div', { class: 'actions' },
-              h('button', { class: 'btn primary', onclick: function () { go(card.id) } }, t('home.open'))))
-        })))
-    }
-
     function loadFlowcharts () {
       return apiGet('flowchart/list').then(function (list) {
         D.flowcharts = list || []
@@ -2800,17 +4284,54 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
           svg.style.width = (width * D.flowZoom) + 'px'
           svg.style.height = 'auto'
         }
+        svg.style.transform = 'translate(' + D.flowPanX + 'px,' + D.flowPanY + 'px)'
+        svg.style.transformOrigin = '0 0'
       }
       attachFlowResizeHandle(box)
+      attachFlowPortHandles(box)
+      overlayFlowSelection()
+    }
+
+    /** 选中高亮：在静态 SVG 上就地加描边，不重取后端图。 */
+    function overlayFlowSelection () {
+      var box = document.getElementById('fc-canvas')
+      if (!box) return
+      var ids = flowSelection()
+      Array.prototype.forEach.call(box.querySelectorAll('[data-flow-node]'), function (el) {
+        var id = el.getAttribute('data-flow-node')
+        var active = ids.indexOf(id) >= 0
+        var shape = el.querySelector('rect, path, circle, ellipse')
+        if (!shape) return
+        if (active) {
+          if (!shape.getAttribute('data-base-stroke')) {
+            shape.setAttribute('data-base-stroke', shape.getAttribute('stroke') || '')
+            shape.setAttribute('data-base-width', shape.getAttribute('stroke-width') || '')
+          }
+          shape.setAttribute('stroke', '#2f6fed')
+          shape.setAttribute('stroke-width', '2.6')
+        } else if (shape.getAttribute('data-base-stroke') !== null) {
+          shape.setAttribute('stroke', shape.getAttribute('data-base-stroke') || '')
+          shape.setAttribute('stroke-width', shape.getAttribute('data-base-width') || '')
+          shape.removeAttribute('data-base-stroke')
+          shape.removeAttribute('data-base-width')
+        }
+      })
+      Array.prototype.forEach.call(box.querySelectorAll('[data-flow-edge]'), function (el) {
+        var active = el.getAttribute('data-flow-edge') === D.flowSelectedEdge
+        el.setAttribute('stroke', active ? '#2f6fed' : '#5b6475')
+        el.setAttribute('stroke-width', active ? '2.6' : '1.8')
+      })
     }
 
     function loadFlowSvg (force) {
       if (!D.flowDoc) return Promise.resolve()
       var key = D.flowDoc.id + ':' + D.flowDoc.revision
-      if (!force && D.flowSvg && D.flowSvgKey === key) { paintFlowSvg(); return Promise.resolve() }
+      // 基础 SVG 只按文档版本取一次；选中高亮在客户端就地叠加，不必每次重取。
+      if (!force && D.flowBaseSvg && D.flowSvgKey === key) { D.flowSvg = D.flowBaseSvg; paintFlowSvg(); return Promise.resolve() }
       return apiGet('flowchart/svg', { id: D.flowDoc.id }).then(function (res) {
-        D.flowSvg = (res && res.svg) || ''
+        D.flowBaseSvg = (res && res.svg) || ''
         D.flowSvgKey = key
+        D.flowSvg = D.flowBaseSvg
         paintFlowSvg()
       }).catch(reportError)
     }
@@ -2830,10 +4351,13 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
     function adoptFlowDoc (doc, push?, selectId?) {
       D.flowDoc = doc
       if (push) pushFlowHistory(doc)
-      if (selectId) D.flowSelected = selectId
+      if (selectId) { D.flowSelected = selectId; D.flowSelectedIds = [] }
       else if (!flowNodeOf(doc, D.flowSelected) && !flowEdgeOf(doc, D.flowSelectedEdge)) {
         D.flowSelected = doc.nodes[0] ? doc.nodes[0].id : ''
+        D.flowSelectedIds = []
         D.flowSelectedEdge = ''
+      } else {
+        D.flowSelectedIds = (D.flowSelectedIds || []).filter(function (id) { return !!flowNodeOf(doc, id) })
       }
       render()
       return loadFlowSvg(true).then(function () { syncFlowSource() })
@@ -2938,7 +4462,8 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
           h('h2', null, t('daily.flowchartTitle')),
           h('p', null, t('daily.flowchartDesc')),
           h('div', { class: 'toolbar', style: 'margin-top:16px' },
-            h('button', { class: 'btn primary', onclick: newFlowDialog }, t('daily.flowchartNew')))),
+            h('button', { class: 'btn primary', onclick: newFlowDialog }, t('daily.flowchartNew')),
+            h('button', { class: 'btn', onclick: flowTemplateLibrary }, t('daily.flowchartTemplateLibrary')))),
         notice(),
         list === null
           ? h('div', { class: 'panel' }, t('common.loading'))
@@ -2949,12 +4474,16 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
             ] }))))
     }
 
-    function newFlowDialog () {
+    function newFlowDialog (templateId?) {
       var titleInput = h('input', { type: 'text', placeholder: t('daily.flowchartNewTitle'), value: t('daily.flowchartTitle') })
       var template = h('select', null,
         h('option', { value: 'basic' }, t('daily.flowchartTemplateBasic')),
         h('option', { value: 'blank' }, t('daily.flowchartTemplateBlank')),
-        h('option', { value: 'approval' }, t('daily.flowchartTemplateApproval')))
+        h('option', { value: 'approval' }, t('daily.flowchartTemplateApproval')),
+        h('option', { value: 'swimlane', selected: templateId === 'swimlane' }, t('daily.flowchartTemplateSwimlane')),
+        h('option', { value: 'sequence', selected: templateId === 'sequence' }, t('daily.flowchartTemplateSequence')),
+        h('option', { value: 'system', selected: templateId === 'system' }, t('daily.flowchartTemplateSystem')))
+      if (templateId) template.value = templateId
       return showModal(t('daily.flowchartNew'), h('div', { class: 'panel' },
         h('label', { class: 'field' }, h('span', null, t('daily.flowchartNewTitle')), titleInput),
         h('label', { class: 'field' }, h('span', null, t('daily.flowchartShape')), template),
@@ -2970,8 +4499,40 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       }])
     }
 
+    /** 模板库：卡片式预览，选中后以该模板新建。 */
+    var FLOW_TEMPLATE_CARDS = [
+      { id: 'basic', name: 'daily.flowchartTemplateBasic', desc: 'daily.flowchartTemplateBasicDesc', tag: 'START' },
+      { id: 'approval', name: 'daily.flowchartTemplateApproval', desc: 'daily.flowchartTemplateApprovalDesc', tag: 'CHECK' },
+      { id: 'swimlane', name: 'daily.flowchartTemplateSwimlane', desc: 'daily.flowchartTemplateSwimlaneDesc', tag: 'LANES' },
+      { id: 'sequence', name: 'daily.flowchartTemplateSequence', desc: 'daily.flowchartTemplateSequenceDesc', tag: 'STEPS' },
+      { id: 'system', name: 'daily.flowchartTemplateSystem', desc: 'daily.flowchartTemplateSystemDesc', tag: 'API' },
+      { id: 'blank', name: 'daily.flowchartTemplateBlank', desc: 'daily.flowchartTemplateBlankDesc', tag: 'EMPTY' },
+    ]
+
+    function flowTemplateLibrary () {
+      return showModal(t('daily.flowchartTemplateLibrary'), h('div', { class: 'feature-grid' }, FLOW_TEMPLATE_CARDS.map(function (card) {
+        return h('article', { class: 'feature-card' },
+          h('div', { class: 'tagline' }, card.tag),
+          h('h3', null, t(card.name)),
+          h('p', { class: 'muted' }, t(card.desc)),
+          h('div', { class: 'actions' }, h('button', {
+            class: 'btn primary',
+            onclick: function () {
+              var root = document.getElementById('modal-root')
+              if (root) root.innerHTML = ''
+              newFlowDialog(card.id)
+            },
+          }, t('daily.flowchartUseTemplate'))))
+      })), [{ label: t('common.close'), kind: 'ghost' }], true)
+    }
+
     function flowCanvasPoint (event, svg) {
       if (!svg) return { x: 0, y: 0 }
+      // 无 SVGPoint 运行时（部分内嵌浏览器/测试环境）退回画布包围盒坐标。
+      if (typeof svg.createSVGPoint !== 'function') {
+        var box = svg.getBoundingClientRect()
+        return { x: event.clientX - box.left, y: event.clientY - box.top }
+      }
       var point = svg.createSVGPoint()
       point.x = event.clientX
       point.y = event.clientY
@@ -2982,13 +4543,12 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
     }
 
     function flowDefaultSize (shape) {
-      if (shape === 'start' || shape === 'end') return [160, 56]
-      if (shape === 'decision') return [180, 110]
+      // 与后端默认尺寸保持一致：多数形状统一 160 宽，只有圆点与文字本质不同。
       if (shape === 'connector') return [64, 64]
-      if (shape === 'text') return [200, 48]
-      if (shape === 'note') return [180, 100]
-      if (shape === 'database') return [150, 100]
-      return [170, 76]
+      if (shape === 'text') return [160, 40]
+      if (shape === 'decision') return [160, 96]
+      if (shape === 'start' || shape === 'end') return [160, 56]
+      return [160, 72]
     }
 
     function flowAddNodeAt (x, y, shape) {
@@ -3008,9 +4568,20 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
     }
 
     function flowConnect (id) {
+      // 只有显式进入重连模式（flowConnectFrom 为 'from'/'to'）时，点节点才改已有连线的端点。
+      if (D.flowSelectedEdge && (D.flowConnectFrom === 'from' || D.flowConnectFrom === 'to')) {
+        var target = flowEdgeOf(D.flowDoc, D.flowSelectedEdge)
+        if (target) {
+          var patch = D.flowConnectFrom === 'from' ? { from: id } : { to: id }
+          D.flowConnectFrom = ''
+          D.flowTool = 'select'
+          return applyFlowOps([{ op: 'updateEdge', id: target.id, patch: patch }], t('daily.flowchartUpdated'))
+        }
+      }
       if (!D.flowConnectFrom) {
         D.flowConnectFrom = id
         D.flowSelected = id
+        D.flowSelectedIds = []
         D.flowSelectedEdge = ''
         toast(t('daily.flowchartConnectHint'), 'ok')
         render()
@@ -3030,32 +4601,249 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       }], t('daily.flowchartUpdated'))
     }
 
+    /** 缩放条拖动：就地更新 SVG 尺寸、手柄与百分比，不重建整页。 */
+    function setFlowZoomInPlace (zoom) {
+      D.flowZoom = Math.min(3, Math.max(0.3, zoom))
+      var canvas = document.getElementById('fc-canvas')
+      var svg = canvas ? canvas.querySelector('svg') : null
+      if (svg) {
+        var natural = Number(svg.getAttribute('width')) || 0
+        if (natural > 0) svg.style.width = (natural * D.flowZoom) + 'px'
+        svg.style.transform = 'translate(' + D.flowPanX + 'px,' + D.flowPanY + 'px)'
+      }
+      var label = document.querySelector('.fc-zoom-value')
+      if (label) label.textContent = Math.round(D.flowZoom * 100) + '%'
+      if (canvas) { attachFlowResizeHandle(canvas); attachFlowPortHandles(canvas) }
+    }
+
+    /** 给选中连线添加一个拐点（放在两端中点），之后可在画布上拖动它。 */
+    function flowAddWaypoint () {
+      if (!D.flowDoc || !D.flowSelectedEdge) return
+      var edge = flowEdgeOf(D.flowDoc, D.flowSelectedEdge)
+      if (!edge) return
+      var from = flowNodeOf(D.flowDoc, edge.from)
+      var to = flowNodeOf(D.flowDoc, edge.to)
+      if (!from || !to) return
+      var mid = { x: Math.round((from.x + from.w / 2 + to.x + to.w / 2) / 2), y: Math.round((from.y + from.h / 2 + to.y + to.h / 2) / 2) }
+      var points = (edge.points ?? []).concat([mid])
+      void applyFlowOps([{ op: 'updateEdge', id: edge.id, patch: { points: points } }], t('daily.flowchartUpdated'))
+    }
+
+    /** 把拐点数组写回连线：至少保留 0 个点时发送空数组，后端归一化会去掉 points 字段。 */
+    function flowSetEdgePoints (edge, points) {
+      if (!edge) return Promise.resolve()
+      var clean = (points || []).map(function (item) {
+        return { x: Math.round(item.x), y: Math.round(item.y) }
+      })
+      return applyFlowOps([{ op: 'updateEdge', id: edge.id, patch: { points: clean } }], t('daily.flowchartUpdated'))
+    }
+
+    /** 双击拐点：删除该点并写回；最后一个点被删掉时 points 字段整体去掉。 */
+    function flowRemoveWaypoint (edgeId, index) {
+      var edge = flowEdgeOf(D.flowDoc, edgeId)
+      if (!edge) return
+      var points = (edge.points ?? []).filter(function (item, at) { return at !== index })
+      void flowSetEdgePoints(edge, points)
+    }
+
+    /** 从已渲染路径的 d 属性解析折线顶点；曲线段按端点近似。 */
+    function flowPathVertices (pathEl) {
+      var d = pathEl && pathEl.getAttribute ? pathEl.getAttribute('d') || '' : ''
+      var vertices: any[] = []
+      var tokens = d.match(/[MLC]|-?\d+(?:\.\d+)?/g) || []
+      var pending: number[] = []
+      tokens.forEach(function (token) {
+        if (token === 'M' || token === 'L' || token === 'C') {
+          pending = []
+          return
+        }
+        pending.push(Number(token))
+        // M/L 一次两点；C 一次六点，只取终点。
+        var need = token === 'C' ? 6 : 2
+        if (pending.length === need) {
+          vertices.push({ x: pending[need - 2], y: pending[need - 1] })
+          pending = []
+        }
+      })
+      return vertices
+    }
+
+    /** 双击连线路径：在点击位置插入拐点，排在最近线段之后。 */
+    function flowInsertWaypointAt (edge, at, pathEl?) {
+      if (!edge) return
+      var vertices = flowPathVertices(pathEl)
+      if (vertices.length < 2) {
+        var from = flowNodeOf(D.flowDoc, edge.from)
+        var to = flowNodeOf(D.flowDoc, edge.to)
+        if (!from || !to) return
+        vertices = [
+          { x: from.x + from.w / 2, y: from.y + from.h / 2 },
+          { x: to.x + to.w / 2, y: to.y + to.h / 2 },
+        ]
+      }
+      var bestIndex = 0
+      var bestDistance = Infinity
+      for (var i = 0; i < vertices.length - 1; i += 1) {
+        var distance = flowPointSegmentDistance(at, vertices[i], vertices[i + 1])
+        if (distance < bestDistance) { bestDistance = distance; bestIndex = i }
+      }
+      var points = (edge.points ?? []).slice()
+      // 自动折线的顶点比手动拐点多：插入位置夹在已有拐点范围内。
+      points.splice(Math.min(bestIndex, points.length), 0, { x: Math.round(at.x), y: Math.round(at.y) })
+      void flowSetEdgePoints(edge, points)
+    }
+
+    /** 点到线段的距离：用来判断双击落在哪一段折线上。 */
+    function flowPointSegmentDistance (point, a, b) {
+      var dx = b.x - a.x
+      var dy = b.y - a.y
+      var length = dx * dx + dy * dy
+      var ratio = length ? Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / length)) : 0
+      var px = a.x + dx * ratio
+      var py = a.y + dy * ratio
+      return Math.sqrt((point.x - px) * (point.x - px) + (point.y - py) * (point.y - py))
+    }
+
+    /** 清空选中连线的全部拐点。 */
+    function flowClearWaypoints () {
+      if (!D.flowDoc || !D.flowSelectedEdge) return
+      var edge = flowEdgeOf(D.flowDoc, D.flowSelectedEdge)
+      if (!edge || !(edge.points ?? []).length) return
+      void flowSetEdgePoints(edge, [])
+    }
+
+    /** 拐点拖动时的坐标提示浮层：跟随指针，松手即移除。 */
+    function flowWaypointHint (box, x, y, point) {
+      var hint = box.querySelector('.fc-waypoint-hint') as HTMLElement | null
+      if (!hint) {
+        hint = document.createElement('div')
+        hint.className = 'fc-waypoint-hint'
+        box.appendChild(hint)
+      }
+      hint.textContent = '(' + Math.round(point.x) + ', ' + Math.round(point.y) + ')'
+      hint.style.left = (x + 12) + 'px'
+      hint.style.top = (y + 12) + 'px'
+    }
+
+    function flowRemoveWaypointHint (box) {
+      var hint = box.querySelector('.fc-waypoint-hint')
+      if (hint) hint.remove()
+    }
+
+    function flowReconnect (endpoint) {
+      if (!D.flowSelectedEdge) return
+      var edge = flowEdgeOf(D.flowDoc, D.flowSelectedEdge)
+      if (!edge) return
+      D.flowTool = 'connect'
+      D.flowConnectFrom = endpoint
+      toast(t(endpoint === 'from' ? 'daily.flowchartReconnectFrom' : 'daily.flowchartReconnectTo'), 'ok')
+      render()
+    }
+
     function flowRemoveSelected () {
       if (!D.flowDoc) return
       if (D.flowSelectedEdge) return applyFlowOps([{ op: 'removeEdge', id: D.flowSelectedEdge }], t('daily.flowchartUpdated'))
-      if (!D.flowSelected) return
-      return applyFlowOps([{ op: 'removeNode', id: D.flowSelected }], t('daily.flowchartUpdated'))
+      var ids = flowSelection()
+      if (!ids.length) return
+      return applyFlowOps(ids.map(function (id) { return { op: 'removeNode', id: id } }), t('daily.flowchartUpdated'))
     }
 
     function flowDuplicateSelected () {
       if (!D.flowDoc || !D.flowSelected) return
-      var node = flowNodeOf(D.flowDoc, D.flowSelected)
-      if (!node) return
-      return applyFlowOps([{
-        op: 'addNode',
-        node: {
-          shape: node.shape,
-          x: node.x + 28,
-          y: node.y + 28,
-          w: node.w,
-          h: node.h,
-          text: node.text,
-          ...(node.fill ? { fill: node.fill } : {}),
-          ...(node.stroke ? { stroke: node.stroke } : {}),
-          ...(node.textColor ? { textColor: node.textColor } : {}),
-          ...(node.fontSize ? { fontSize: node.fontSize } : {}),
-        },
-      }], t('daily.flowchartUpdated'))
+      var ids = flowSelection()
+      var ops: any[] = []
+      ids.forEach(function (id) {
+        var node = flowNodeOf(D.flowDoc, id)
+        if (!node) return
+        ops.push({
+          op: 'addNode',
+          node: {
+            shape: node.shape,
+            x: node.x + 28,
+            y: node.y + 28,
+            w: node.w,
+            h: node.h,
+            text: node.text,
+            ...(node.fill ? { fill: node.fill } : {}),
+            ...(node.stroke ? { stroke: node.stroke } : {}),
+            ...(node.textColor ? { textColor: node.textColor } : {}),
+            ...(node.fontSize ? { fontSize: node.fontSize } : {}),
+          },
+        })
+      })
+      if (ops.length) return applyFlowOps(ops, t('daily.flowchartUpdated'))
+    }
+
+    function flowGroupSelected () {
+      var ids = flowSelection()
+      if (ids.length < 2) { toast(t('daily.flowchartNeedMulti'), 'warn'); return }
+      return applyFlowOps([{ op: 'groupNodes', ids: ids }], t('daily.flowchartUpdated'))
+    }
+
+    function flowUngroupSelected () {
+      var ids = flowSelection()
+      if (!ids.length) return
+      return applyFlowOps([{ op: 'ungroupNodes', ids: ids }], t('daily.flowchartUpdated'))
+    }
+
+    function flowAlign (mode) {
+      var ids = flowSelection()
+      if (ids.length < 2) { toast(t('daily.flowchartNeedMulti'), 'warn'); return }
+      return applyFlowOps([{ op: 'alignNodes', ids: ids, mode: mode }], t('daily.flowchartUpdated'))
+    }
+
+    function flowZ (mode) {
+      if (!D.flowSelected) return
+      return applyFlowOps([{ op: 'setZ', id: D.flowSelected, mode: mode }], t('daily.flowchartUpdated'))
+    }
+
+    /** 粘贴用的新节点 id：后端只在 id 缺失或重复时才另生成，这里保证同批粘贴内不重复。 */
+    function flowNewId () {
+      return 'n-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1679616).toString(36)
+    }
+
+    /** 复制选中节点到内存剪贴板（深拷贝，之后改原节点不影响已复制内容）。 */
+    function flowCopySelected () {
+      if (!D.flowDoc) return
+      var nodes = flowSelection().map(function (id) { return flowNodeOf(D.flowDoc, id) }).filter(Boolean)
+      if (!nodes.length) return
+      D.flowClipboard = nodes.map(function (node) { return JSON.parse(JSON.stringify(node)) })
+      toast(t('daily.flowchartCopied'), 'ok')
+    }
+
+    /** 粘贴剪贴板：每个节点偏移 28,28、重新生成 id，走 addNode 正常落盘。 */
+    function flowPasteClipboard () {
+      var items = D.flowClipboard || []
+      if (!D.flowDoc || !items.length) return
+      var ops = items.map(function (node) {
+        return {
+          op: 'addNode',
+          node: {
+            id: flowNewId(),
+            shape: node.shape,
+            x: Math.round(node.x + 28),
+            y: Math.round(node.y + 28),
+            w: node.w,
+            h: node.h,
+            text: node.text,
+            ...(node.fill ? { fill: node.fill } : {}),
+            ...(node.stroke ? { stroke: node.stroke } : {}),
+            ...(node.textColor ? { textColor: node.textColor } : {}),
+            ...(node.fontSize ? { fontSize: node.fontSize } : {}),
+            ...(node.note ? { note: node.note } : {}),
+            ...(node.link ? { link: node.link } : {}),
+            ...(node.align ? { align: node.align } : {}),
+          },
+        }
+      })
+      return applyFlowOps(ops, t('daily.flowchartUpdated'))
+    }
+
+    /** 全选画布上的节点（连线不参与多选集合）。 */
+    function flowSelectAll () {
+      if (!D.flowDoc) return
+      flowSetSelection(D.flowDoc.nodes.map(function (item) { return item.id }))
+      render()
     }
 
     function flowApplyNodeInspector (silent?) {
@@ -3178,28 +4966,176 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       anchor.remove()
     }
 
+    /** 选中集合：主选中 + 多选补充；始终去重。 */
+    function flowSelection (): string[] {
+      var list = [D.flowSelected].concat(D.flowSelectedIds || []).filter(Boolean)
+      return list.filter(function (id, index) { return list.indexOf(id) === index })
+    }
+
+    function flowSetSelection (ids) {
+      var unique = ids.filter(function (id, index) { return id && ids.indexOf(id) === index })
+      D.flowSelected = unique[0] || ''
+      D.flowSelectedIds = unique.slice(1)
+      D.flowSelectedEdge = ''
+    }
+
+    function flowLocalPoint (event, box) {
+      var rect = box.getBoundingClientRect()
+      return { x: event.clientX - rect.left, y: event.clientY - rect.top }
+    }
+
+    function flowZoomAt (factor, localX, localY) {
+      var next = Math.min(3, Math.max(0.3, D.flowZoom * factor))
+      var ratio = next / D.flowZoom
+      D.flowPanX = localX - (localX - D.flowPanX) * ratio
+      D.flowPanY = localY - (localY - D.flowPanY) * ratio
+      D.flowZoom = next
+      render()
+    }
+
+    function inlineRenameFlow (id, text, kind?) {
+      D.flowRenameId = id
+      D.flowRenameText = text || ''
+      D.flowRenameKind = kind || 'node'
+      render()
+      var input = document.getElementById('fc-inline-input') as HTMLInputElement | null
+      if (input) { input.focus(); input.select() }
+    }
+
+    function commitFlowRename () {
+      if (!D.flowRenameId) return
+      var id = D.flowRenameId
+      var text = D.flowRenameText
+      var kind = D.flowRenameKind
+      D.flowRenameId = ''
+      D.flowRenameText = ''
+      D.flowRenameKind = ''
+      if (kind === 'edge') void applyFlowOps([{ op: 'updateEdge', id: id, patch: { label: text } }], t('daily.flowchartUpdated'))
+      else void applyFlowOps([{ op: 'updateNode', id: id, patch: { text: text } }], t('daily.flowchartUpdated'))
+    }
+
+    /**
+     * 拖动吸附：把拖动组的包围盒边/中线与其它节点的边/中线比对，
+     * 在阈值内取最近的偏移作为磁吸量，并返回对齐参考线。
+     */
+    function flowSnap (group, dx, dy) {
+      var threshold = 6 / Math.max(0.2, D.flowZoom)
+      if (!group.length) return { dx: dx, dy: dy, guideX: null, guideY: null }
+      var groupIds = group.map(function (item) { return item.id })
+      var others = (D.flowDoc ? D.flowDoc.nodes : []).filter(function (item) { return item && groupIds.indexOf(item.id) < 0 })
+      var gMinX = Math.min.apply(null, group.map(function (item) { return item.x + dx }))
+      var gMaxX = Math.max.apply(null, group.map(function (item) { return item.x + item.w + dx }))
+      var gMinY = Math.min.apply(null, group.map(function (item) { return item.y + dy }))
+      var gMaxY = Math.max.apply(null, group.map(function (item) { return item.y + item.h + dy }))
+      var gMidX = (gMinX + gMaxX) / 2
+      var gMidY = (gMinY + gMaxY) / 2
+      var bestX: any = null
+      var bestY: any = null
+      others.forEach(function (item) {
+        ;[item.x, item.x + item.w / 2, item.x + item.w].forEach(function (line) {
+          ;[[gMinX, line], [gMidX, line], [gMaxX, line]].forEach(function (pair) {
+            var diff = pair[1] - pair[0]
+            if (Math.abs(diff) <= threshold && (!bestX || Math.abs(diff) < Math.abs(bestX.diff))) bestX = { diff: diff, line: line }
+          })
+        })
+        ;[item.y, item.y + item.h / 2, item.y + item.h].forEach(function (line) {
+          ;[[gMinY, line], [gMidY, line], [gMaxY, line]].forEach(function (pair) {
+            var diff = pair[1] - pair[0]
+            if (Math.abs(diff) <= threshold && (!bestY || Math.abs(diff) < Math.abs(bestY.diff))) bestY = { diff: diff, line: line }
+          })
+        })
+      })
+      return {
+        dx: dx + (bestX ? bestX.diff : 0),
+        dy: dy + (bestY ? bestY.diff : 0),
+        guideX: bestX ? bestX.line : null,
+        guideY: bestY ? bestY.line : null,
+      }
+    }
+
+    /** 参考线画在 SVG 之上、画布之内，跟着吸附结果实时移动。 */
+    function paintFlowGuides (box, guideX, guideY) {
+      var old = box.querySelectorAll('.fc-guide')
+      Array.prototype.forEach.call(old, function (el) { el.remove() })
+      var svg = box.querySelector('svg')
+      if (!svg) return
+      var height = Number(svg.getAttribute('height')) || 0
+      var width = Number(svg.getAttribute('width')) || 0
+      if (guideX !== null) {
+        var v = document.createElementNS('http://www.w3.org/2000/svg', 'line')
+        v.setAttribute('x1', String(guideX)); v.setAttribute('x2', String(guideX))
+        v.setAttribute('y1', '0'); v.setAttribute('y2', String(height))
+        v.setAttribute('stroke', '#e5484d'); v.setAttribute('stroke-dasharray', '4 4'); v.setAttribute('class', 'fc-guide')
+        svg.appendChild(v)
+      }
+      if (guideY !== null) {
+        var hl = document.createElementNS('http://www.w3.org/2000/svg', 'line')
+        hl.setAttribute('y1', String(guideY)); hl.setAttribute('y2', String(guideY))
+        hl.setAttribute('x1', '0'); hl.setAttribute('x2', String(width))
+        hl.setAttribute('stroke', '#e5484d'); hl.setAttribute('stroke-dasharray', '4 4'); hl.setAttribute('class', 'fc-guide')
+        svg.appendChild(hl)
+      }
+    }
+
     function bindFlowCanvas (box) {
+      if (box.getAttribute('data-bound') === '1') return
+      box.setAttribute('data-bound', '1')
       var suppressClick = false
       var drag: any = null
+      var marquee: any = null
+      var panning: any = null
       box.addEventListener('click', function (event) {
         if (suppressClick) { suppressClick = false; return }
         var svg = box.querySelector('svg')
         if (!svg) return
         var target = event.target as any
+        // 双击拐点 = 删除该拐点；先于连线判断，拐点画在连线之上。
+        var waypointEl = target && target.closest ? target.closest('[data-flow-waypoint]') : null
+        if (waypointEl && event.detail >= 2) {
+          event.preventDefault()
+          flowRemoveWaypoint(waypointEl.getAttribute('data-flow-waypoint'), Number(waypointEl.getAttribute('data-waypoint-index')))
+          return
+        }
         var nodeEl = target && target.closest ? target.closest('[data-flow-node]') : null
         if (nodeEl) {
           var id = nodeEl.getAttribute('data-flow-node')
           if (D.flowTool === 'connect') { void flowConnect(id); return }
-          D.flowSelected = id
-          D.flowSelectedEdge = ''
+          if (event.detail >= 2) {
+            var node = flowNodeOf(D.flowDoc, id)
+            inlineRenameFlow(id, node ? node.text : '')
+            return
+          }
+          if (event.shiftKey || event.ctrlKey || event.metaKey) {
+            var list = flowSelection()
+            var at = list.indexOf(id)
+            if (at >= 0) list.splice(at, 1)
+            else list.push(id)
+            flowSetSelection(list)
+          } else if (flowSelection().indexOf(id) < 0) {
+            flowSetSelection([id])
+          }
           D.flowTool = 'select'
           render()
           return
         }
-        var edgeEl = target && target.closest ? target.closest('[data-flow-edge]') : null
+        var edgeEl = target && target.closest ? target.closest('[data-flow-edge-hit], [data-flow-edge], [data-flow-edge-label]') : null
         if (edgeEl) {
-          D.flowSelectedEdge = edgeEl.getAttribute('data-flow-edge')
+          var edgeId = edgeEl.getAttribute('data-flow-edge') || edgeEl.getAttribute('data-flow-edge-hit') || edgeEl.getAttribute('data-flow-edge-label')
+          var edgeAt = flowEdgeOf(D.flowDoc, edgeId)
+          // 双击连线标签 = 就地改标签文字。
+          if (event.detail >= 2 && edgeAt && edgeEl.getAttribute('data-flow-edge-label') !== null) {
+            inlineRenameFlow(edgeId, edgeAt.label || '', 'edge')
+            return
+          }
+          // 双击连线路径（非标签、非拐点）= 在点击处插入一个拐点。
+          if (event.detail >= 2 && edgeAt) {
+            flowInsertWaypointAt(edgeAt, flowCanvasPoint(event, svg), edgeEl)
+            return
+          }
+          D.flowSelectedEdge = edgeId
           D.flowSelected = ''
+          D.flowSelectedIds = []
+          // 保留画布：清空 D.flowSvg 会让重渲染后 SVG 消失，连线和重连就都点不到了。
           render()
           return
         }
@@ -3208,48 +5144,619 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
           void flowAddNodeAt(point.x, point.y, D.flowTool)
           return
         }
-        D.flowSelected = ''
-        D.flowSelectedEdge = ''
+        if (!event.shiftKey) flowSetSelection([])
         render()
       })
+      var waypoint: any = null
+      var labelDrag: any = null
       box.addEventListener('pointerdown', function (event) {
         var target = event.target as any
+        // 连线标签：拖动即平移标签，松手写回 labelOffset（相对 mid 的偏移）。
+        var labelEl = target && target.closest ? target.closest('[data-flow-edge-label]') : null
+        if (labelEl && event.button === 0 && D.flowDoc) {
+          var labelEdge = flowEdgeOf(D.flowDoc, labelEl.getAttribute('data-flow-edge-label'))
+          var labelSvg = box.querySelector('svg')
+          if (labelEdge && labelSvg) {
+            event.preventDefault()
+            labelDrag = {
+              edge: labelEdge,
+              el: labelEl,
+              start: flowCanvasPoint(event, labelSvg),
+              base: { x: Number(labelEl.getAttribute('data-label-dx')) || 0, y: Number(labelEl.getAttribute('data-label-dy')) || 0 },
+              next: null,
+              moved: false,
+            }
+            try { labelEl.setPointerCapture(event.pointerId) } catch (error) {}
+            return
+          }
+        }
+        // 拐点操作点：拖动即改写该连线的 points 坐标。
+        var waypointEl = target && target.closest ? target.closest('[data-flow-waypoint]') : null
+        if (waypointEl && event.button === 0) {
+          var edgeId = waypointEl.getAttribute('data-flow-waypoint')
+          var edgeIndex = Number(waypointEl.getAttribute('data-waypoint-index'))
+          var edge = flowEdgeOf(D.flowDoc, edgeId)
+          if (edge) {
+            event.preventDefault()
+            waypoint = { edge: edge, index: edgeIndex, start: flowCanvasPoint(event, box), moved: false }
+            try { waypointEl.setPointerCapture(event.pointerId) } catch (error) {}
+            return
+          }
+        }
         var nodeEl = target && target.closest ? target.closest('[data-flow-node]') : null
-        if (!nodeEl || D.flowBusy) return
+        if (!nodeEl || D.flowBusy) {
+          // 空白处：默认拖动=平移；按住 Alt（或中键）=框选，Shift 亦可平移。
+          if (event.button === 0 && event.altKey) marquee = { start: flowLocalPoint(event, box), moved: false }
+          else if (event.button === 0 || event.button === 1) {
+            panning = { start: flowLocalPoint(event, box), panX: D.flowPanX, panY: D.flowPanY }
+            event.preventDefault()
+          }
+          return
+        }
+        if (event.button !== 0) return
         var svg = box.querySelector('svg')
         var id = nodeEl.getAttribute('data-flow-node')
         var node = flowNodeOf(D.flowDoc, id)
         if (!svg || !node) return
-        drag = { id: id, node: node, group: nodeEl, start: flowCanvasPoint(event, svg), moved: false }
+        // 连线模式只记录拖拽起点，不改选中集合（选中会清掉等待中的连线起点）。
+        if (D.flowTool !== 'connect' && flowSelection().indexOf(id) < 0) flowSetSelection([id])
+        // 拖动组 = 当前多选（去重后）；若按下节点不在多选里，按它的分组或它自己。
+        var selectedIds = flowSelection()
+        var group = selectedIds.length > 1 && selectedIds.indexOf(id) >= 0
+          ? selectedIds.map(function (selectedId) { return flowNodeOf(D.flowDoc, selectedId) }).filter(Boolean)
+          : node.group ? D.flowDoc.nodes.filter(function (item) { return item && item.group === node.group }) : [node]
+        drag = { id: id, node: node, group: group, start: flowCanvasPoint(event, svg), moved: false }
         try { nodeEl.setPointerCapture(event.pointerId) } catch (error) {}
       })
       box.addEventListener('pointermove', function (event) {
-        if (!drag) return
-        var svg = box.querySelector('svg')
-        if (!svg) return
-        var point = flowCanvasPoint(event, svg)
-        var dx = point.x - drag.start.x
-        var dy = point.y - drag.start.y
-        if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
-          drag.moved = true
-          suppressClick = true
+        if (labelDrag) {
+          var labelSvg = box.querySelector('svg')
+          if (labelSvg) {
+            var labelAt = flowCanvasPoint(event, labelSvg)
+            var ldx = Math.round(labelDrag.base.x + labelAt.x - labelDrag.start.x)
+            var ldy = Math.round(labelDrag.base.y + labelAt.y - labelDrag.start.y)
+            if (Math.abs(ldx - labelDrag.base.x) > 2 || Math.abs(ldy - labelDrag.base.y) > 2) {
+              labelDrag.moved = true
+              suppressClick = true
+            }
+            labelDrag.next = { x: ldx, y: ldy }
+            labelDrag.el.setAttribute('transform', 'translate(' + ldx + ' ' + ldy + ')')
+            labelDrag.el.setAttribute('data-label-dx', String(ldx))
+            labelDrag.el.setAttribute('data-label-dy', String(ldy))
+          }
+          return
         }
-        if (drag.moved) drag.group.setAttribute('transform', 'translate(' + dx + ' ' + dy + ')')
+        if (waypoint) {
+          var svg = box.querySelector('svg')
+          if (svg) {
+            var at = flowCanvasPoint(event, svg)
+            if (Math.abs(at.x - waypoint.start.x) > 2 || Math.abs(at.y - waypoint.start.y) > 2) waypoint.moved = true
+            var dot = box.querySelector('[data-flow-waypoint="' + waypoint.edge.id + '"][data-waypoint-index="' + waypoint.index + '"]')
+            if (dot) {
+              dot.setAttribute('cx', String(at.x))
+              dot.setAttribute('cy', String(at.y))
+              // 拖动中给出坐标提示：浮层跟随指针，同时把坐标写进 title 以便悬停查看。
+              var title = dot.querySelector('title')
+              if (!title) { title = document.createElementNS('http://www.w3.org/2000/svg', 'title'); dot.appendChild(title) }
+              title.textContent = '(' + Math.round(at.x) + ', ' + Math.round(at.y) + ')'
+            }
+            var local = flowLocalPoint(event, box)
+            flowWaypointHint(box, local.x, local.y, at)
+          }
+          return
+        }
+        if (panning) {
+          var p = flowLocalPoint(event, box)
+          D.flowPanX = panning.panX + (p.x - panning.start.x)
+          D.flowPanY = panning.panY + (p.y - panning.start.y)
+          Array.prototype.forEach.call(box.querySelectorAll('svg'), function (live) {
+            live.style.transform = 'translate(' + D.flowPanX + 'px,' + D.flowPanY + 'px)'
+          })
+          return
+        }
+        if (drag) {
+          var svg = box.querySelector('svg')
+          if (!svg) return
+          var point = flowCanvasPoint(event, svg)
+          var dx = point.x - drag.start.x
+          var dy = point.y - drag.start.y
+          if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
+            drag.moved = true
+            suppressClick = true
+          }
+          if (!drag.moved) return
+          var snapped = flowSnap(drag.group, dx, dy)
+          drag.snap = snapped
+          drag.group.forEach(function (item) {
+            var el = box.querySelector('[data-flow-node="' + item.id + '"]')
+            if (el) el.setAttribute('transform', 'translate(' + snapped.dx + ' ' + snapped.dy + ')')
+          })
+          paintFlowGuides(box, snapped.guideX, snapped.guideY)
+          return
+        }
+        if (!marquee) return
+        var local = flowLocalPoint(event, box)
+        if (Math.abs(local.x - marquee.start.x) > 3 || Math.abs(local.y - marquee.start.y) > 3) marquee.moved = true
+        var overlay = box.querySelector('.mm-marquee') as HTMLElement | null
+        if (!overlay) {
+          overlay = document.createElement('div')
+          overlay.className = 'mm-marquee'
+          box.appendChild(overlay)
+        }
+        overlay.style.left = Math.min(marquee.start.x, local.x) + 'px'
+        overlay.style.top = Math.min(marquee.start.y, local.y) + 'px'
+        overlay.style.width = Math.abs(local.x - marquee.start.x) + 'px'
+        overlay.style.height = Math.abs(local.y - marquee.start.y) + 'px'
       })
       box.addEventListener('pointerup', function (event) {
-        if (!drag) return
-        var moved = drag
-        drag = null
-        if (!moved.moved) return
-        var svg = box.querySelector('svg')
-        if (!svg) return
-        var point = flowCanvasPoint(event, svg)
-        var x = Math.max(0, Math.round(moved.node.x + point.x - moved.start.x))
-        var y = Math.max(0, Math.round(moved.node.y + point.y - moved.start.y))
-        D.flowSelected = moved.id
-        D.flowSelectedEdge = ''
-        void applyFlowOps([{ op: 'moveNode', id: moved.id, x: x, y: y }], t('daily.flowchartUpdated'))
+        if (labelDrag) {
+          var ld = labelDrag
+          labelDrag = null
+          if (ld.moved) {
+            var offset = ld.next || ld.base
+            void applyFlowOps([{ op: 'updateEdge', id: ld.edge.id, patch: { labelOffset: { x: offset.x, y: offset.y } } }], t('daily.flowchartUpdated'))
+          }
+          return
+        }
+        if (waypoint) {
+          var wp = waypoint
+          waypoint = null
+          flowRemoveWaypointHint(box)
+          // 只是点了一下没拖动：不改坐标，也不发请求。
+          if (!wp.moved) return
+          var wpSvg = box.querySelector('svg')
+          if (!wpSvg) return
+          var wpPoint = flowCanvasPoint(event, wpSvg)
+          var wpPoints = (wp.edge.points ?? []).slice()
+          wpPoints[wp.index] = { x: Math.round(wpPoint.x), y: Math.round(wpPoint.y) }
+          void flowSetEdgePoints(wp.edge, wpPoints)
+          return
+        }
+        if (panning) {
+          panning = null
+          // 平移结束后手柄要按新视口重排。
+          attachFlowPortHandles(box)
+          attachFlowResizeHandle(box)
+          return
+        }
+        if (drag) {
+          var moved = drag
+          drag = null
+          Array.prototype.forEach.call(box.querySelectorAll('.fc-guide'), function (el) { el.remove() })
+          // 未拖动就不重渲染：否则节点被卸载，随后的 click 收不到（连线模式点节点会失效）。
+          if (!moved.moved) return
+          var svg = box.querySelector('svg')
+          if (!svg) return
+          var point = flowCanvasPoint(event, svg)
+          // 以松开点的实际位置重算偏移，保证落点与参考线一致（快速甩动时不会用旧的 snap）。
+          var fresh = flowSnap(moved.group, point.x - moved.start.x, point.y - moved.start.y)
+          var dx = Math.round(fresh.dx)
+          var dy = Math.round(fresh.dy)
+          var ops = moved.group.map(function (item) {
+            return { op: 'moveNode', id: item.id, x: Math.max(0, Math.round(item.x + dx)), y: Math.max(0, Math.round(item.y + dy)) }
+          })
+          void applyFlowOps(ops, t('daily.flowchartUpdated'))
+          return
+        }
+        if (marquee) {
+          var box2 = marquee
+          marquee = null
+          var overlay = box.querySelector('.mm-marquee')
+          if (overlay) overlay.remove()
+          if (!box2.moved) return
+          var local = flowLocalPoint(event, box)
+          var rect = {
+            x: (Math.min(box2.start.x, local.x) - FLOW_CANVAS_PAD - D.flowPanX) / D.flowZoom,
+            y: (Math.min(box2.start.y, local.y) - FLOW_CANVAS_PAD - D.flowPanY) / D.flowZoom,
+            w: Math.abs(local.x - box2.start.x) / D.flowZoom,
+            h: Math.abs(local.y - box2.start.y) / D.flowZoom,
+          }
+          var hits = D.flowDoc ? D.flowDoc.nodes.filter(function (item) {
+            return rect.x < item.x + item.w && item.x < rect.x + rect.w && rect.y < item.y + item.h && item.y < rect.y + rect.h
+          }).map(function (item) { return item.id }) : []
+          flowSetSelection(hits)
+          render()
+        }
       })
+      box.addEventListener('pointercancel', function () {
+        // 取消拖动：丢弃未提交的偏移并恢复标签原位，避免残留状态。
+        if (labelDrag) {
+          var cancelled = labelDrag
+          labelDrag = null
+          cancelled.el.setAttribute('transform', 'translate(' + cancelled.base.x + ' ' + cancelled.base.y + ')')
+          cancelled.el.setAttribute('data-label-dx', String(cancelled.base.x))
+          cancelled.el.setAttribute('data-label-dy', String(cancelled.base.y))
+        }
+        waypoint = null
+        flowRemoveWaypointHint(box)
+        drag = null
+        marquee = null
+        panning = null
+      })
+      box.addEventListener('wheel', function (event) {
+        event.preventDefault()
+        var local = flowLocalPoint(event, box)
+        flowZoomAt(event.deltaY < 0 ? 1.1 : 1 / 1.1, local.x, local.y)
+      }, { passive: false })
+      box.addEventListener('contextmenu', function (event) {
+        event.preventDefault()
+        var target = event.target as any
+        var nodeEl = target && target.closest ? target.closest('[data-flow-node]') : null
+        if (nodeEl) {
+          var nodeId = nodeEl.getAttribute('data-flow-node')
+          // 右键点未选中的节点：先让它成为主选中。保留已选中的连线，
+          // 这样节点菜单里的「加拐点」仍可作用于那条连线。
+          if (flowSelection().indexOf(nodeId) < 0) {
+            D.flowSelected = nodeId
+            D.flowSelectedIds = []
+          }
+          D.flowTool = 'select'
+          render()
+          showFlowContextMenu('node', event.clientX, event.clientY)
+          return
+        }
+        var edgeEl = target && target.closest ? target.closest('[data-flow-edge-hit], [data-flow-edge], [data-flow-edge-label]') : null
+        if (edgeEl) {
+          D.flowSelectedEdge = edgeEl.getAttribute('data-flow-edge') || edgeEl.getAttribute('data-flow-edge-hit') || edgeEl.getAttribute('data-flow-edge-label')
+          D.flowSelected = ''
+          D.flowSelectedIds = []
+          render()
+          showFlowContextMenu('edge', event.clientX, event.clientY)
+          return
+        }
+        showFlowContextMenu('blank', event.clientX, event.clientY)
+      })
+    }
+
+    /**
+     * 流程图右键菜单：按右键落点分节点 / 连线 / 空白三套动作。
+     * 浮层挂在 body 上，点外部或按 Escape 关闭；位置贴光标，越界时向内收。
+     */
+    function showFlowContextMenu (kind, clientX, clientY) {
+      flowCloseContextMenu()
+      var close = flowCloseContextMenu
+      var item = function (label, action) {
+        return h('button', { class: 'mm-ctx-item', onclick: function () { close(); action() } }, label)
+      }
+      var items: any[] = []
+      if (kind === 'node') {
+        var node = flowNodeOf(D.flowDoc, D.flowSelected)
+        // 节点菜单的「删除」只删节点：flowRemoveSelected 在选中连线时会优先删线。
+        var removeNodes = function () {
+          var ids = flowSelection()
+          if (ids.length) void applyFlowOps(ids.map(function (id) { return { op: 'removeNode', id: id } }), t('daily.flowchartUpdated'))
+        }
+        items = [
+          item(t('daily.flowchartRename'), function () { if (node) inlineRenameFlow(node.id, node.text || '') }),
+          item(t('daily.flowchartCopy'), flowCopySelected),
+          item(t('daily.flowchartDelete'), removeNodes),
+          item(t('daily.flowchartGroup'), flowGroupSelected),
+          item(t('daily.flowchartUngroup'), flowUngroupSelected),
+          item(t('daily.layerFront'), function () { flowZ('front') }),
+          item(t('daily.layerBack'), function () { flowZ('back') }),
+        ]
+        // 加拐点只对连线有意义：连同线一起选中的场合才出现。
+        if (D.flowSelectedEdge) items.push(item(t('daily.flowchartAddWaypoint'), flowAddWaypoint))
+        items.push(item(t('daily.flowchartStyleBtn'), flowStylePanel))
+      } else if (kind === 'edge') {
+        items = [
+          item(t('daily.flowchartReconnectFromBtn'), function () { flowReconnect('from') }),
+          item(t('daily.flowchartReconnectToBtn'), function () { flowReconnect('to') }),
+          item(t('daily.flowchartAddWaypoint'), flowAddWaypoint),
+          item(t('daily.flowchartClearWaypoints'), flowClearWaypoints),
+          item(t('daily.flowchartStyleBtn'), flowStylePanel),
+          item(t('daily.flowchartDelete'), flowRemoveSelected),
+        ]
+      } else {
+        items = [
+          D.flowClipboard && D.flowClipboard.length ? item(t('daily.flowchartPaste'), flowPasteClipboard) : null,
+          item(t('daily.flowchartSelectAll'), flowSelectAll),
+        ].filter(Boolean)
+      }
+      var menu = h('div', { id: 'fc-context', class: 'mm-context fc-context', style: 'left:' + clientX + 'px;top:' + clientY + 'px' }, items)
+      document.body.appendChild(menu)
+      // 先量尺寸再夹到视口内：右下角右键时菜单整体上移/左移。
+      var rect = menu.getBoundingClientRect()
+      var maxX = (window.innerWidth || 0) - rect.width - 4
+      var maxY = (window.innerHeight || 0) - rect.height - 4
+      menu.style.left = Math.max(4, Math.min(clientX, maxX > 0 ? maxX : clientX)) + 'px'
+      menu.style.top = Math.max(4, Math.min(clientY, maxY > 0 ? maxY : clientY)) + 'px'
+      // 外部点击或 Escape 关闭；菜单项点击后同样走 close。
+      var detach = function () {
+        document.removeEventListener('pointerdown', onPointerDown)
+        document.removeEventListener('keydown', onKey)
+      }
+      var close = function () { flowCloseContextMenu() }
+      document.addEventListener('pointerdown', onPointerDown)
+      document.addEventListener('keydown', onKey)
+      function onPointerDown (event) {
+        if (menu.contains(event.target as any)) return
+        close()
+      }
+      function onKey (event) {
+        if (event.key !== 'Escape') return
+        event.preventDefault()
+        close()
+      }
+      menu._detach = detach
+    }
+
+    function flowCloseContextMenu () {
+      var menu: any = document.getElementById('fc-context')
+      if (!menu) return
+      var detach = menu._detach
+      menu.remove()
+      if (detach) detach()
+    }
+
+    /**
+     * 选中节点的四周箭头：按下任意箭头即从该端口拉线，松开在另一节点上完成连线。
+     * 箭头是画布上的绝对定位按钮，随缩放同步位置。
+     */
+    function attachFlowPortHandles (canvas) {
+      if (!canvas) return
+      Array.prototype.forEach.call(canvas.querySelectorAll('.fc-port-handle, .fc-draw-line, .fc-endpoint-handle'), function (el) { el.remove() })
+      if (!D.flowDoc) return
+      canvas.style.position = 'relative'
+      var zoom = Math.max(0.1, D.flowZoom)
+      // 选中连线：在两端画可拖拽的端点手柄，拖到别的节点即重接该端点。
+      if (D.flowSelectedEdge) {
+        var edge = flowEdgeOf(D.flowDoc, D.flowSelectedEdge)
+        var fromNode = edge ? flowNodeOf(D.flowDoc, edge.from) : null
+        var toNode = edge ? flowNodeOf(D.flowDoc, edge.to) : null
+        if (!edge || !fromNode || !toNode) return
+        var endpoint = function (side, node) {
+          var x = FLOW_CANVAS_PAD + D.flowPanX + (node.x + node.w / 2) * zoom
+          var y = FLOW_CANVAS_PAD + D.flowPanY + (node.y + node.h / 2) * zoom
+          var el = kit.h('button', {
+            class: 'fc-endpoint-handle',
+            title: t(side === 'from' ? 'daily.flowchartReconnectFromBtn' : 'daily.flowchartReconnectToBtn'),
+            style: 'left:' + (x - 8) + 'px;top:' + (y - 8) + 'px',
+            onclick: function (event) { event.stopPropagation() },
+          }, side === 'from' ? '◉' : '◎')
+          var start = function (event) {
+            event.preventDefault()
+            event.stopPropagation()
+            var ghost = kit.h('div', { class: 'fc-draw-line' })
+            canvas.appendChild(ghost)
+            var origin = { x: event.clientX, y: event.clientY }
+            var onMove = function (moveEvent) {
+              var dx = moveEvent.clientX - origin.x
+              var dy = moveEvent.clientY - origin.y
+              var box = canvas.getBoundingClientRect()
+              ghost.style.left = (origin.x - box.left) + 'px'
+              ghost.style.top = (origin.y - box.top) + 'px'
+              ghost.style.width = Math.sqrt(dx * dx + dy * dy) + 'px'
+              ghost.style.transform = 'rotate(' + (Math.atan2(dy, dx) * 180 / Math.PI) + 'deg)'
+            }
+            var finish = function (upEvent, cancelled) {
+              document.removeEventListener('pointermove', onMove)
+              document.removeEventListener('pointerup', onUp)
+              document.removeEventListener('pointercancel', onCancel)
+              ghost.remove()
+              if (cancelled) { render(); return }
+              var hit = document.elementFromPoint(upEvent.clientX, upEvent.clientY) as any
+              var nodeEl = hit && hit.closest ? hit.closest('[data-flow-node]') : null
+              var targetId = nodeEl ? nodeEl.getAttribute('data-flow-node') : ''
+              if (targetId) {
+                var patch = {}
+                patch[side] = targetId
+                void applyFlowOps([{ op: 'updateEdge', id: edge.id, patch: patch }], t('daily.flowchartUpdated'))
+              } else {
+                render()
+              }
+            }
+            var onUp = function (upEvent) { finish(upEvent, false) }
+            var onCancel = function (cancelEvent) { finish(cancelEvent, true) }
+            document.addEventListener('pointermove', onMove)
+            document.addEventListener('pointerup', onUp)
+            document.addEventListener('pointercancel', onCancel)
+          }
+          el.addEventListener('pointerdown', start)
+          canvas.appendChild(el)
+        }
+        endpoint('from', fromNode)
+        endpoint('to', toNode)
+        return
+      }
+      var ids = flowSelection()
+      if (ids.length !== 1) return
+      var node = flowNodeOf(D.flowDoc, ids[0])
+      if (!node) return
+      // pan 是屏幕像素（不再乘 zoom）：手柄位置 = 内边距 + 平移 + 节点坐标 × 缩放。
+      var left = FLOW_CANVAS_PAD + D.flowPanX + node.x * zoom
+      var top = FLOW_CANVAS_PAD + D.flowPanY + node.y * zoom
+      var w = node.w * zoom
+      var h = node.h * zoom
+      var ports = [
+        { port: 'top', x: left + w / 2, y: top, arrow: '▲' },
+        { port: 'right', x: left + w, y: top + h / 2, arrow: '▶' },
+        { port: 'bottom', x: left + w / 2, y: top + h, arrow: '▼' },
+        { port: 'left', x: left, y: top + h / 2, arrow: '◀' },
+      ]
+      var startDrag = function (event, port) {
+        event.preventDefault()
+        event.stopPropagation()
+        D.flowDrawFrom = { id: node.id, port: port }
+        var ghost = kit.h('div', { class: 'fc-draw-line' })
+        canvas.appendChild(ghost)
+        var origin = { x: event.clientX, y: event.clientY }
+        var onMove = function (moveEvent) {
+          var dx = moveEvent.clientX - origin.x
+          var dy = moveEvent.clientY - origin.y
+          var length = Math.sqrt(dx * dx + dy * dy)
+          var angle = Math.atan2(dy, dx) * 180 / Math.PI
+          ghost.style.left = (origin.x - canvas.getBoundingClientRect().left) + 'px'
+          ghost.style.top = (origin.y - canvas.getBoundingClientRect().top) + 'px'
+          ghost.style.width = length + 'px'
+          ghost.style.transform = 'rotate(' + angle + 'deg)'
+        }
+        var finish = function (upEvent, cancelled) {
+          document.removeEventListener('pointermove', onMove)
+          document.removeEventListener('pointerup', onUp)
+          document.removeEventListener('pointercancel', onCancel)
+          ghost.remove()
+          D.flowDrawFrom = null
+          if (cancelled) { render(); return }
+          var target = document.elementFromPoint(upEvent.clientX, upEvent.clientY) as any
+          var nodeEl = target && target.closest ? target.closest('[data-flow-node]') : null
+          var targetId = nodeEl ? nodeEl.getAttribute('data-flow-node') : ''
+          // 命中兜底：落在文字/标签/缩放条上时，按松开点的画布坐标做包围盒命中。
+          if (!targetId) {
+            var svg = canvas.querySelector('svg')
+            if (svg) {
+              var at = flowCanvasPoint(upEvent, svg)
+              var hit = (D.flowDoc ? D.flowDoc.nodes : []).filter(function (item) {
+                return at.x >= item.x && at.x <= item.x + item.w && at.y >= item.y && at.y <= item.y + item.h
+              })[0]
+              if (hit) targetId = hit.id
+            }
+          }
+          if (targetId && targetId !== node.id) {
+            void applyFlowOps([{
+              op: 'addEdge',
+              edge: { from: node.id, to: targetId, fromPort: port, router: 'orthogonal', arrowEnd: true },
+            }], t('daily.flowchartUpdated'))
+          } else {
+            render()
+          }
+        }
+        var onUp = function (upEvent) { finish(upEvent, false) }
+        var onCancel = function (cancelEvent) { finish(cancelEvent, true) }
+        document.addEventListener('pointermove', onMove)
+        document.addEventListener('pointerup', onUp)
+        document.addEventListener('pointercancel', onCancel)
+      }
+      ports.forEach(function (item) {
+        canvas.appendChild(kit.h('button', {
+          class: 'fc-port-handle',
+          title: t('daily.flowchartDragConnect'),
+          style: 'left:' + (item.x - 9) + 'px;top:' + (item.y - 9) + 'px',
+          onpointerdown: function (event) { startDrag(event, item.port) },
+          onclick: function (event) { event.stopPropagation() },
+        }, item.arrow))
+      })
+    }
+
+    /**
+     * 样式面板：选中元素后打开，批量改颜色、字号、文字对齐，并可对多选做对齐/分布。
+     */
+    function flowStylePanel () {
+      var ids = flowSelection()
+      if (!ids.length) { toast(t('daily.flowchartNoSelection'), 'warn'); return }
+      var first = ids.map(function (id) { return flowNodeOf(D.flowDoc, id) }).filter(Boolean)[0] || {}
+      var value = function (prop, fallback) { return first[prop] !== undefined ? first[prop] : fallback }
+      var applyStyle = function (patch) {
+        void applyFlowOps(ids.map(function (id) { return { op: 'updateNode', id: id, patch: patch } }), t('daily.flowchartUpdated'))
+      }
+      var swatches = ['#ffffff', '#e8f7ee', '#fff7e6', '#eef5ff', '#f7f2ff', '#e9f7fb', '#f2f5fb', '#fffbe6', '#ffe3e3', '#e6f4ea', '#1f2329', '#2f6fed', '#d98b00', '#2f9e5f']
+      var colorRow = function (label, key, current) {
+        return h('div', { class: 'fc-style-row' },
+          h('span', { class: 'fc-style-label' }, label),
+          h('input', {
+            type: 'color',
+            value: current || '#ffffff',
+            onchange: function (event) { var patch = {}; patch[key] = event.target.value; applyStyle(patch) },
+          }),
+          h('div', { class: 'fc-swatches' }, swatches.map(function (color) {
+            return h('button', {
+              class: 'fc-swatch',
+              title: color,
+              style: 'background:' + color,
+              onclick: function () { var patch = {}; patch[key] = color; applyStyle(patch) },
+            })
+          })))
+      }
+      return showModal(t('daily.flowchartStyle'), h('div', { class: 'fc-style-panel' },
+        h('p', { class: 'muted' }, t('daily.flowchartStyleHint', { count: ids.length })),
+        colorRow(t('daily.flowchartFill'), 'fill', value('fill', '')),
+        colorRow(t('daily.flowchartStroke'), 'stroke', value('stroke', '')),
+        colorRow(t('daily.flowchartTextColor'), 'textColor', value('textColor', '')),
+        h('div', { class: 'fc-style-row' },
+          h('span', { class: 'fc-style-label' }, t('daily.flowchartFontSize')),
+          h('input', { type: 'number', min: 8, max: 48, value: value('fontSize', 14), onchange: function (event) { applyStyle({ fontSize: Number(event.target.value) || 14 }) } })),
+        h('div', { class: 'fc-style-row' },
+          h('span', { class: 'fc-style-label' }, t('daily.flowchartTextAlign')),
+          ['left', 'center', 'right'].map(function (align) {
+            return h('button', { class: 'btn small' + (value('align', 'center') === align ? ' primary' : ''), onclick: function () { applyStyle({ align: align }) } }, t('daily.flowAlign.' + align))
+          })),
+        ids.length > 1 ? h('div', { class: 'fc-style-row' },
+          h('span', { class: 'fc-style-label' }, t('daily.flowchartAlign')),
+          [['left', 'daily.alignLeft'], ['centerX', 'daily.alignCenterX'], ['right', 'daily.alignRight'], ['top', 'daily.alignTop'], ['centerY', 'daily.alignCenterY'], ['bottom', 'daily.alignBottom'], ['distributeX', 'daily.distributeX'], ['distributeY', 'daily.distributeY']].map(function (item) {
+            return h('button', { class: 'btn small', onclick: function () { flowAlign(item[0]) } }, t(item[1]))
+          })) : null,
+      ), [{ label: t('common.close'), kind: 'ghost' }], true)
+    }
+
+    /** 快捷键帮助：列出的都是代码里真正支持的组合。 */
+    function flowShortcutsHelp () {
+      var groups = [
+        { title: t('daily.shortcutGroupCanvas'), items: [
+          [t('daily.flowchartConnect'), 'C'],
+          [t('daily.shortcutSelect'), 'Esc'],
+          [t('daily.flowchartDelete'), 'Delete'],
+          [t('daily.shortcutRename'), 'F2 / 双击'],
+          [t('daily.shortcutNudge'), '方向键 / Shift+方向键'],
+        ] },
+        { title: t('daily.shortcutGroupEdit'), items: [
+          [t('daily.flowchartUndo'), 'Ctrl+Z'],
+          [t('daily.flowchartRedo'), 'Ctrl+Y / Ctrl+Shift+Z'],
+          [t('daily.flowchartDuplicate'), 'Ctrl+D'],
+          [t('daily.flowchartGroup') + ' / ' + t('daily.flowchartUngroup'), 'Ctrl+G / Ctrl+Shift+G'],
+          [t('daily.flowchartApply'), 'Ctrl+S'],
+        ] },
+        { title: t('daily.shortcutGroupView'), items: [
+          [t('daily.flowchartZoomFit'), 'Ctrl+0'],
+          [t('daily.shortcutZoom'), 'Ctrl+滚轮'],
+          [t('daily.shortcutPan'), '拖动空白处'],
+          [t('daily.shortcutMarquee'), 'Alt 拖动'],
+        ] },
+      ]
+      return showModal(t('daily.flowchartShortcuts'), h('div', { class: 'fc-shortcuts' }, groups.map(function (group) {
+        return h('section', null,
+          h('h4', null, group.title),
+          h('dl', null, group.items.map(function (item) { return [h('dt', null, item[0]), h('dd', null, h('kbd', null, item[1]))] })))
+      })), [{ label: t('common.close'), kind: 'ghost' }])
+    }
+
+    /** 画布搜索：匹配节点就地高亮，回车跳到下一个。 */
+    function applyFlowSearch (query) {
+      D.flowSearchQuery = query || ''
+      D.flowSearchIndex = 0
+      var box = document.getElementById('fc-canvas')
+      if (!box || !D.flowDoc) return
+      var q = String(query || '').trim().toLowerCase()
+      var matches = q ? D.flowDoc.nodes.filter(function (item) { return String(item.text || '').toLowerCase().indexOf(q) >= 0 }) : []
+      D.flowSearchMatches = matches.map(function (item) { return item.id })
+      Array.prototype.forEach.call(box.querySelectorAll('[data-flow-node]'), function (el) {
+        var hit = matches.some(function (item) { return item.id === el.getAttribute('data-flow-node') })
+        Array.prototype.forEach.call(el.querySelectorAll('rect, path, circle, ellipse'), function (shape) {
+          if (hit) {
+            if (!shape.getAttribute('data-search-base')) {
+              shape.setAttribute('data-search-base', shape.getAttribute('stroke') || '')
+              shape.setAttribute('data-search-width', shape.getAttribute('stroke-width') || '')
+            }
+            shape.setAttribute('stroke', '#f2a900')
+            shape.setAttribute('stroke-width', '3')
+          } else if (shape.getAttribute('data-search-base') !== null) {
+            shape.setAttribute('stroke', shape.getAttribute('data-search-base') || '')
+            shape.setAttribute('stroke-width', shape.getAttribute('data-search-width') || '')
+            shape.removeAttribute('data-search-base')
+            shape.removeAttribute('data-search-width')
+          }
+        })
+      })
+      var label = document.getElementById('fc-search-count')
+      if (label) label.textContent = q ? t('daily.searchMatches', { count: matches.length }) : ''
+    }
+
+    function flowSearchNext () {
+      var ids = D.flowSearchMatches || []
+      if (!ids.length) return
+      var index = (D.flowSearchIndex || 0) % ids.length
+      D.flowSearchIndex = index + 1
+      flowSetSelection([ids[index]])
+      render()
     }
 
     function attachFlowResizeHandle (canvas) {
@@ -3263,8 +5770,8 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       var zoom = Math.max(0.1, D.flowZoom)
       var handle = h('div', { class: 'fc-resize-handle', title: t('daily.flowchartResize') })
       var placeHandle = function (w, h) {
-        handle.style.left = (12 + (node.x + w) * zoom - 6) + 'px'
-        handle.style.top = (12 + (node.y + h) * zoom - 6) + 'px'
+        handle.style.left = (FLOW_CANVAS_PAD + D.flowPanX + (node.x + w) * zoom - 6) + 'px'
+        handle.style.top = (FLOW_CANVAS_PAD + D.flowPanY + (node.y + h) * zoom - 6) + 'px'
       }
       placeHandle(node.w, node.h)
       var resizeState: any = null
@@ -3304,9 +5811,41 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       if (svg) {
         var natural = Number(svg.getAttribute('width')) || 0
         if (natural > 0) { svg.style.width = (natural * D.flowZoom) + 'px'; svg.style.height = 'auto' }
+        svg.style.transform = 'translate(' + D.flowPanX + 'px,' + D.flowPanY + 'px)'
+        svg.style.transformOrigin = '0 0'
       }
       bindFlowCanvas(canvas)
       attachFlowResizeHandle(canvas)
+      attachFlowPortHandles(canvas)
+      var zoomBar = h('div', { class: 'fc-zoombar' },
+        h('button', { class: 'btn small', title: t('daily.flowchartZoomOut'), onclick: function () { flowZoomAt(1 / 1.2, 0, 0) } }, '−'),
+        h('input', {
+          type: 'range',
+          id: 'fc-zoom-range',
+          min: '30',
+          max: '300',
+          step: '10',
+          value: String(Math.round(D.flowZoom * 100)),
+          'aria-label': t('daily.flowchartZoom'),
+          // 拖动中只就地更新画布与手柄，不整页重建（否则滑杆被卸载、拖动被打断）。
+          oninput: function (event) { setFlowZoomInPlace(Number(event.target.value) / 100) },
+        }),
+        h('button', { class: 'btn small', title: t('daily.flowchartZoomIn'), onclick: function () { flowZoomAt(1.2, 0, 0) } }, '+'),
+        h('span', { class: 'fc-zoom-value' }, Math.round(D.flowZoom * 100) + '%'),
+        h('button', { class: 'btn small', onclick: function () { D.flowZoom = 1; D.flowPanX = 0; D.flowPanY = 0; render() } }, t('daily.flowchartZoomFit')))
+      if (D.flowRenameId) {
+        canvas.appendChild(h('input', {
+          id: 'fc-inline-input',
+          class: 'mm-inline-input',
+          value: D.flowRenameText,
+          oninput: function (event) { D.flowRenameText = event.target.value },
+          onkeydown: function (event) {
+            if (event.key === 'Enter') { event.preventDefault(); commitFlowRename() }
+            else if (event.key === 'Escape') { event.preventDefault(); D.flowRenameId = ''; D.flowRenameText = ''; D.flowRenameKind = ''; render() }
+          },
+          onblur: function () { commitFlowRename() },
+        }))
+      }
       var inspector = node ? h('div', { class: 'mm-inspector' },
         h('h3', null, t('daily.flowchartNode')),
         h('label', { class: 'field' }, h('span', null, t('daily.flowchartText')), h('textarea', { id: 'fc-text', rows: 3, oninput: scheduleFlowAutosave }, node.text || '')),
@@ -3343,8 +5882,13 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
           h('label', { class: 'row' }, h('input', { id: 'fc-dashed', type: 'checkbox', checked: !!edge.dashed, onchange: scheduleFlowAutosave }), h('span', null, t('daily.flowchartDashed'))),
           h('label', { class: 'row' }, h('input', { id: 'fc-arrow-start', type: 'checkbox', checked: !!edge.arrowStart, onchange: scheduleFlowAutosave }), h('span', null, t('daily.flowchartArrowStart'))),
           h('label', { class: 'row' }, h('input', { id: 'fc-arrow-end', type: 'checkbox', checked: edge.arrowEnd !== false, onchange: scheduleFlowAutosave }), h('span', null, t('daily.flowchartArrowEnd'))),
+          h('p', { class: 'muted', id: 'fc-waypoint-count' }, t('daily.flowchartWaypointCount', { count: (edge.points ?? []).length })),
           h('div', { class: 'toolbar' },
             h('button', { class: 'btn primary', disabled: D.flowBusy, onclick: function () { void flowApplyEdgeInspector(false) } }, t('daily.flowchartApply')),
+            h('button', { class: 'btn small', onclick: function () { flowReconnect('from') } }, t('daily.flowchartReconnectFromBtn')),
+            h('button', { class: 'btn small', onclick: function () { flowReconnect('to') } }, t('daily.flowchartReconnectToBtn')),
+            h('button', { class: 'btn small', onclick: flowAddWaypoint }, t('daily.flowchartAddWaypoint')),
+            h('button', { class: 'btn small', disabled: !(edge.points ?? []).length, onclick: flowClearWaypoints }, t('daily.flowchartClearWaypoints')),
             h('button', { class: 'btn small danger', onclick: flowRemoveSelected }, t('daily.flowchartDelete'))))
           : h('div', { class: 'mm-inspector muted' }, t('daily.flowchartNoSelection'))
       var source = h('textarea', { id: 'fc-source', rows: 12, spellcheck: 'false' }, D.flowSourceText || JSON.stringify(doc, null, 2))
@@ -3353,30 +5897,75 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
           h('h2', null, doc.title),
           h('p', null, t('daily.flowchartNodeCount', { count: doc.nodes.length }) + ' · ' + t('daily.flowchartEdgeCount', { count: doc.edges.length }) + ' · rev ' + doc.revision),
           h('div', { class: 'meta' }, h('span', { class: 'pill', id: 'fc-save-status' }, D.flowSaveStatus)),
-          h('div', { class: 'toolbar fc-toolbar' },
-            h('button', { class: 'btn small' + (D.flowTool === 'select' ? ' primary' : ''), onclick: function () { D.flowTool = 'select'; D.flowConnectFrom = ''; render() } }, t('daily.flowchartSelect')),
-            h('button', { class: 'btn small' + (D.flowTool === 'connect' ? ' primary' : ''), onclick: function () { D.flowTool = 'connect'; D.flowConnectFrom = ''; render() } }, t('daily.flowchartConnect')),
-            h('span', { class: 'fc-palette' }, FLOW_SHAPES.map(function (item) {
-              return h('button', {
-                class: 'btn small' + (D.flowTool === item[0] ? ' primary' : ''),
-                onclick: function () { D.flowTool = item[0]; D.flowConnectFrom = ''; render() },
-              }, t(item[1]))
-            })),
-            h('button', { class: 'btn small', disabled: D.flowBusy || D.flowHistoryIndex <= 0, onclick: flowUndo }, t('daily.flowchartUndo')),
-            h('button', { class: 'btn small', disabled: D.flowBusy || D.flowHistoryIndex >= D.flowHistory.length - 1, onclick: flowRedo }, t('daily.flowchartRedo')),
-            h('button', { class: 'btn small', onclick: function () { D.flowZoom = Math.min(3, D.flowZoom + 0.2); render() } }, '+'),
-            h('button', { class: 'btn small', onclick: function () { D.flowZoom = Math.max(0.4, D.flowZoom - 0.2); render() } }, '-'),
-            h('button', { class: 'btn small', onclick: function () { D.flowZoom = 1; render() } }, t('daily.flowchartZoomFit')),
-            h('button', { class: 'btn small danger', onclick: flowRemoveSelected }, t('daily.flowchartDelete')),
-            h('button', { class: 'btn small', onclick: function () { exportFlow(doc.id, 'json') } }, 'JSON'),
-            h('button', { class: 'btn small', onclick: function () { exportFlow(doc.id, 'svg') } }, 'SVG'),
-            h('button', { class: 'btn small', onclick: function () { exportFlow(doc.id, 'png') } }, 'PNG'),
-            h('button', { class: 'btn small', onclick: function () { exportFlow(doc.id, 'jpg') } }, 'JPG'),
-            h('button', { class: 'btn small', onclick: function () { exportFlow(doc.id, 'pdf') } }, 'PDF'))),
+          // 工具栏按用途分行：模式与形状 / 编辑 / 对齐层级 / 导出，每行按钮同一高度。
+          h('div', { class: 'fc-toolbar' },
+            h('div', { class: 'fc-toolrow' },
+              h('button', { class: 'btn small' + (D.flowTool === 'select' ? ' primary' : ''), onclick: function () { D.flowTool = 'select'; D.flowConnectFrom = ''; render() } }, t('daily.flowchartSelect')),
+              h('button', { class: 'btn small' + (D.flowTool === 'connect' ? ' primary' : ''), onclick: function () { D.flowTool = 'connect'; D.flowConnectFrom = ''; D.flowSelectedEdge = ''; render() } }, t('daily.flowchartConnect')),
+              h('span', { class: 'fc-divider' }),
+              h('span', { class: 'fc-palette' }, FLOW_SHAPES.map(function (item) {
+                return h('button', {
+                  class: 'btn small' + (D.flowTool === item[0] ? ' primary' : ''),
+                  onclick: function () { D.flowTool = item[0]; D.flowConnectFrom = ''; render() },
+                }, t(item[1]))
+              }))),
+            h('div', { class: 'fc-toolrow' },
+              h('button', { class: 'btn small', disabled: D.flowBusy || D.flowHistoryIndex <= 0, onclick: flowUndo }, t('daily.flowchartUndo')),
+              h('button', { class: 'btn small', disabled: D.flowBusy || D.flowHistoryIndex >= D.flowHistory.length - 1, onclick: flowRedo }, t('daily.flowchartRedo')),
+              h('span', { class: 'fc-divider' }),
+              h('button', { class: 'btn small', onclick: flowStylePanel }, t('daily.flowchartStyleBtn')),
+              h('button', { class: 'btn small', onclick: flowGroupSelected }, t('daily.flowchartGroup')),
+              h('button', { class: 'btn small', onclick: flowUngroupSelected }, t('daily.flowchartUngroup')),
+              h('button', { class: 'btn small danger', onclick: flowRemoveSelected }, t('daily.flowchartDelete'))),
+            h('div', { class: 'fc-toolrow' },
+              h('select', {
+                class: 'fc-align',
+                'aria-label': t('daily.flowchartAlign'),
+                onchange: function (event) { if (event.target.value) flowAlign(event.target.value); event.target.value = '' },
+              }, [
+                h('option', { value: '' }, t('daily.flowchartAlign')),
+                h('option', { value: 'left' }, t('daily.alignLeft')),
+                h('option', { value: 'right' }, t('daily.alignRight')),
+                h('option', { value: 'top' }, t('daily.alignTop')),
+                h('option', { value: 'bottom' }, t('daily.alignBottom')),
+                h('option', { value: 'centerX' }, t('daily.alignCenterX')),
+                h('option', { value: 'centerY' }, t('daily.alignCenterY')),
+                h('option', { value: 'distributeX' }, t('daily.distributeX')),
+                h('option', { value: 'distributeY' }, t('daily.distributeY')),
+              ]),
+              h('select', {
+                class: 'fc-layer',
+                'aria-label': t('daily.flowchartLayer'),
+                onchange: function (event) { if (event.target.value) flowZ(event.target.value); event.target.value = '' },
+              }, [
+                h('option', { value: '' }, t('daily.flowchartLayer')),
+                h('option', { value: 'front' }, t('daily.layerFront')),
+                h('option', { value: 'forward' }, t('daily.layerForward')),
+                h('option', { value: 'backward' }, t('daily.layerBackward')),
+                h('option', { value: 'back' }, t('daily.layerBack')),
+              ]),
+              h('span', { class: 'fc-divider' }),
+              h('span', { class: 'fc-export-group' },
+                h('strong', { class: 'fc-group-label' }, t('daily.flowchartExport')),
+                ['json', 'svg', 'png', 'jpg', 'pdf'].map(function (format) {
+                  return h('button', { class: 'btn small', onclick: function () { exportFlow(doc.id, format) } }, format.toUpperCase())
+                })))),
+          h('div', { class: 'fc-toolrow' },
+            h('input', {
+              class: 'mm-search',
+              type: 'search',
+              placeholder: t('daily.flowchartSearch'),
+              value: D.flowSearchQuery || '',
+              oninput: function (event) { applyFlowSearch(event.target.value) },
+              onkeydown: function (event) { if (event.key === 'Enter') { event.preventDefault(); flowSearchNext() } },
+            }),
+            h('span', { class: 'muted', id: 'fc-search-count' }, D.flowSearchQuery ? t('daily.searchMatches', { count: (D.flowSearchMatches || []).length }) : ''),
+            h('button', { class: 'btn small', onclick: function () { flowSearchNext() } }, t('daily.searchNext')),
+            h('button', { class: 'btn small', onclick: flowShortcutsHelp }, t('daily.flowchartShortcuts')))),
         notice(),
         D.flowTool === 'connect' ? h('p', { class: 'muted' }, t('daily.flowchartConnectHint')) : null,
         h('div', { class: 'mm-editor fc-editor' },
-          h('div', { class: 'mm-canvas-wrap fc-canvas-wrap' }, canvas),
+          h('div', { class: 'mm-canvas-wrap fc-canvas-wrap' }, canvas, zoomBar),
           inspector),
         h('section', { class: 'panel mm-source-panel' },
           h('div', { class: 'toolbar' },
@@ -3387,19 +5976,20 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
     }
 
     function page () {
+      // 三栏工作台的子视图：?view=workspace 只渲染工作区块，?view=project 只渲染工程区。
+      var view = viewParam()
+      if (view === 'workspace') return h('div', { class: 'page code-page code-embed' }, workspaceOnly())
+      if (view === 'project') return h('div', { class: 'page code-page code-embed' }, projectOnly())
       if (D.page === 'meeting' && meetingViews) return meetingViews.page()
+      // 文档 / 表格 / 演示三件套只由独立编辑器脚本渲染；旧表单页已移除。
+      if (D.page === 'word' || D.page === 'word-project') return wordEditor ? wordEditor.page() : editorMissing('word')
+      if (D.page === 'excel' || D.page === 'excel-project') return excelEditor ? excelEditor.page() : editorMissing('excel')
+      if (D.page === 'ppt' || D.page === 'ppt-project') return pptEditor ? pptEditor.page() : editorMissing('ppt')
       if (D.page === 'prototype') return prototypeViews ? prototypeViews.page() : h('div', { class: 'notice error' }, t('daily.protoScriptMissing'))
       if (D.page === 'bid-suite') return bidSuitePage()
       if (D.page === 'tables') return tablesPage()
       if (D.page === 'bid-project') return bidProjectPage()
-      if (D.page === 'ppt') return pptPage()
-      if (D.page === 'ppt-project') return pptProjectPage()
-      if (D.page === 'word') return wordPage()
-      if (D.page === 'word-project') return wordProjectPage()
-      if (D.page === 'excel') return excelPage()
-      if (D.page === 'excel-project') return excelProjectPage()
       if (D.page === 'code') return codePage()
-      if (D.page === 'diagrams') return diagramsPage()
       if (D.page === 'mindmap') return mindmapPage()
       if (D.page === 'mindmap-editor') return mindmapEditorPage()
       if (D.page === 'flowchart') return flowchartPage()
@@ -3407,959 +5997,19 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       return workbench()
     }
 
-    /* ------------------------------------------------ AI Word */
-
-    function loadWord () {
-      return apiGet('daily/word/projects').then(function (rows) {
-        D.wordProjects = Array.isArray(rows) ? rows : []
-      }).catch(function (error) {
-        D.wordProjects = []
-        D.error = error && error.message ? error.message : String(error)
-      }).then(render)
-    }
-
-    function openWordProject (id) {
-      D.page = 'word-project'
-      D.wordProject = null
-      D.error = ''
-      render()
-      apiGet('daily/word/project', { id: id }).then(function (project) {
-        D.wordProject = project
-        render()
-      }).catch(function (error) {
-        D.error = error && error.message ? error.message : String(error)
-        render()
-      })
-    }
-
-    function wordPage () {
-      var rows = D.wordProjects || []
-      var columns = [
-        { title: t('daily.projectTitle'), render: function (row) { return h('a', { class: 'link', href: '#', onclick: function (event) { event.preventDefault(); openWordProject(row.id) } }, row.title) } },
-        { title: t('daily.wordProgress'), render: function (row) { return (row.doneCount || 0) + ' / ' + (row.sectionCount || 0) } },
-        { title: t('daily.confirmed'), render: function (row) { return row.outlineConfirmed ? t('daily.yes') : t('daily.no') } },
-        { title: t('daily.updated'), render: function (row) { return formatTime(row.updatedAt) } },
-        { title: t('common.actions'), render: function (row) {
-          return h('button', { class: 'btn small danger', onclick: function () {
-            if (!window.confirm(t('daily.wordDeleteConfirm'))) return
-            api('word/project/remove', { id: row.id }).then(loadWord).catch(reportError)
-          } }, t('common.delete'))
-        } },
-      ]
+    /** 独立编辑器脚本缺失时的提示页（不再回退到旧表单页）。 */
+    function editorMissing (what: string): any {
       return h('div', { class: 'page' },
-        h('section', { class: 'hero' }, h('h2', null, t('daily.wordTitle')), h('p', null, t('daily.wordDesc'))),
-        notice(),
-        h('div', { class: 'panel' },
-          h('h3', null, t('daily.wordNew')),
-          field(t('daily.projectTitle'), 'word-new-title', h('input', { id: 'word-new-title', type: 'text' })),
-          h('label', { class: 'field' }, h('span', { class: 'field-label' }, t('daily.wordSource')),
-            h('textarea', { id: 'word-new-source', rows: 6, placeholder: t('daily.wordSourceHint') })),
-          h('div', { class: 'row' },
-            field(t('daily.targetMin'), 'word-new-min', h('input', { id: 'word-new-min', type: 'number', class: 'w-140' })),
-            field(t('daily.targetMax'), 'word-new-max', h('input', { id: 'word-new-max', type: 'number', class: 'w-140' })),
-            h('button', { class: 'btn primary', onclick: createWordProject }, t('daily.createProject')))),
-        h('div', { class: 'panel' },
-          h('h3', null, t('daily.wordMyProjects')),
-          table(columns, rows, t('daily.wordNoProjects'))))
+        h('div', { class: 'notice error has-actions', role: 'alert' },
+          h('div', { class: 'notice-text' }, t('daily.editorMissing', { editor: what })),
+          h('div', { class: 'notice-actions' },
+            h('button', { class: 'btn small', onclick: function () { window.location.reload() } }, t('common.retry')))))
     }
 
-    function createWordProject () {
-      api('word/project/create', {
-        title: (document.getElementById('word-new-title') as any).value,
-        sourceText: (document.getElementById('word-new-source') as any).value,
-        targetMin: Number((document.getElementById('word-new-min') as any).value) || 0,
-        targetMax: Number((document.getElementById('word-new-max') as any).value) || 0,
-      }).then(function (project) {
-        toast(t('msg.saved'), 'ok')
-        openWordProject(project.id)
-      }).catch(reportError)
-    }
-
-    function wordProjectPage () {
-      if (!D.wordProject) return h('div', { class: 'page' }, notice(), h('div', { class: 'panel' }, t('common.loading')))
-      var project = D.wordProject
-      var totalChars = project.sections.reduce(function (sum, section) { return sum + (section.content || '').length }, 0)
-      return h('div', { class: 'page' },
-        h('section', { class: 'hero' },
-          h('h2', null, project.title),
-          h('p', null, t('daily.projectMeta', { min: project.targetMin || '?', max: project.targetMax || '?', chars: totalChars })),
-          h('div', { class: 'meta' },
-            h('span', { class: 'pill' }, project.outlineSource === 'extracted' ? t('daily.outlineFromSource') : project.outlineSource ? t('daily.outlineGenerated') : t('daily.outlineNone')),
-            h('span', { class: 'pill' }, project.outlineConfirmed ? t('daily.confirmed') : t('daily.unconfirmed')))),
-        notice(),
-        busyNotice(),
-        h('div', { class: 'muted', style: 'margin-bottom:8px' }, t('daily.manualAiHint')),
-        h('div', { class: 'panel' },
-          h('h3', null, t('daily.wordStep1')),
-          h('div', { class: 'row' },
-            field(t('daily.targetMin'), 'word-outline-min', h('input', { id: 'word-outline-min', type: 'number', value: project.targetMin || '', class: 'w-140' })),
-            field(t('daily.targetMax'), 'word-outline-max', h('input', { id: 'word-outline-max', type: 'number', value: project.targetMax || '', class: 'w-140' })),
-            h('button', { class: 'btn primary', disabled: D.busy, onclick: function () { runWordOutline(false) } }, t('daily.readSourceOutline')),
-            h('button', { class: 'btn', disabled: D.busy, onclick: function () { runWordOutline(true) } }, t('daily.genOutline')))),
-        project.requirements ? h('div', { class: 'panel' }, h('h3', null, t('daily.requirements')), h('div', { class: 'excerpt' }, project.requirements)) : null,
-        project.sections.length ? wordSectionList(project) : null)
-    }
-
-    function runWordOutline (forceGenerate) {
-      D.busy = true
-      D.error = ''
-      renderKeepScroll()
-      api('word/outline', {
-        id: D.wordProject.id,
-        targetMin: Number((document.getElementById('word-outline-min') as any).value) || 0,
-        targetMax: Number((document.getElementById('word-outline-max') as any).value) || 0,
-        forceGenerate: forceGenerate,
-      }).then(function (project) {
-        D.wordProject = project
-        D.wordContent = {}
-        D.wordOpen = {}
-        toast(t('daily.outlineReady'), 'ok')
-      }).catch(function (error) {
-        D.error = error && error.message ? error.message : String(error)
-      }).finally(function () {
-        D.busy = false
-        renderKeepScroll()
-      })
-    }
-
-    function wordSectionList (project) {
-      var locked = project.outlineConfirmed
-      var done = project.sections.filter(function (section) { return section.status === 'done' }).length
-      var allOpen = project.sections.length > 0 && project.sections.every(function (section) { return D.wordOpen[section.id] === true })
-      return h('div', { class: 'panel' },
-        h('div', { class: 'toolbar' },
-          h('h3', { style: 'margin:0;flex:1' }, t('daily.wordStep2')),
-          h('span', { class: 'muted' }, done + ' / ' + project.sections.length),
-          h('button', {
-            class: 'btn small',
-            onclick: function () {
-              project.sections.forEach(function (section) { D.wordOpen[section.id] = !allOpen })
-              renderKeepScroll()
-            },
-          }, allOpen ? t('common.collapseAll') : t('common.expandAll'))),
-        h('div', { class: 'muted' }, t('daily.wordOutlineHint')),
-        project.sections.map(function (section) { return wordSectionRow(project, section) }),
-        h('div', { class: 'toolbar sticky-actions' },
-          h('input', {
-            type: 'text', id: 'word-new-section', value: D.wordNewTitle,
-            placeholder: t('daily.wordNewSectionPlaceholder'), style: 'width:200px',
-            onchange: function (event) { D.wordNewTitle = event.target.value },
-          }),
-          h('button', { class: 'btn', onclick: addWordSection }, t('daily.wordAddSection')),
-          h('button', { class: 'btn primary', onclick: function () { saveWordOutline(project, !locked) } }, locked ? t('common.save') : t('daily.confirmOutline')),
-          locked ? h('button', { class: 'btn primary', disabled: D.busy, onclick: generateAllWord }, t('daily.genAll')) : null,
-          locked ? h('button', { class: 'btn', onclick: function () { downloadWord('markdown') } }, t('daily.exportMd')) : null,
-          locked ? h('button', { class: 'btn', onclick: function () { downloadWord('word') } }, t('daily.exportWord')) : null,
-          locked ? h('button', { class: 'btn', onclick: function () { openNativeOffice('word', project.id) } }, t('daily.nativeOpen')) : null,
-          D.busy ? h('span', { class: 'muted' }, t('common.working')) : null),
-        locked ? h('div', { class: 'muted' }, t('daily.nativeHint')) : null)
-    }
-
-    function wordSectionRow (project, section) {
-      var open = D.wordOpen[section.id] === true
-      var promptValue = D.wordPrompt[section.id] === undefined ? section.prompt : D.wordPrompt[section.id]
-      var contentValue = D.wordContent[section.id] === undefined ? section.content : D.wordContent[section.id]
-      return h('div', { class: 'panel slide-card', style: 'margin-top:10px' },
-        h('div', { class: 'row slide-head' },
-          h('span', { class: 'badge ' + statusBadgeClass(section.status) }, statusLabel(section.status)),
-          h('input', { type: 'text', value: section.title, style: 'flex:1', 'aria-label': t('daily.sectionTitle'), onchange: function (event) { section.title = event.target.value } }),
-          section.content ? h('span', { class: 'muted' }, t('daily.chars', { count: section.content.length })) : null,
-          h('button', {
-            class: 'btn small primary',
-            title: project.outlineConfirmed ? '' : t('daily.confirmFirst'),
-            disabled: !project.outlineConfirmed || D.busy,
-            onclick: function () { generateWordSection(section.id) },
-          }, section.content ? t('daily.regen') : t('daily.generate')),
-          h('button', { class: 'btn small', onclick: function () { D.wordOpen[section.id] = !open; renderKeepScroll() } }, open ? t('common.collapse') : t('common.expand')),
-          h('button', { class: 'btn small danger', onclick: function () { removeWordSection(section.id) } }, t('common.delete'))),
-        open ? h('div', { class: 'slide-detail' },
-          h('div', { class: 'row' },
-            h('input', { type: 'number', value: section.level, title: 'level', style: 'width:64px', onchange: function (event) { section.level = Number(event.target.value) || 1 } }),
-            h('input', { type: 'number', value: section.targetChars || '', title: t('daily.targetChars'), style: 'width:110px', onchange: function (event) { section.targetChars = Number(event.target.value) || 0 } }),
-            h('button', { class: 'btn small', title: t('daily.moveUp'), 'aria-label': t('daily.moveUp'), onclick: function () { moveWordSection(section.id, 'up') } }, '↑'),
-            h('button', { class: 'btn small', title: t('daily.moveDown'), 'aria-label': t('daily.moveDown'), onclick: function () { moveWordSection(section.id, 'down') } }, '↓')),
-          h('label', { class: 'field mt-8' }, h('span', { class: 'field-label' }, t('daily.prompt')),
-            h('textarea', { rows: 3, onchange: function (event) { D.wordPrompt[section.id] = event.target.value } }, promptValue)),
-          h('div', { class: 'row' },
-            h('label', { class: 'field flex-1' }, h('span', { class: 'field-label' }, t('daily.bindSkills')),
-              h('select', { multiple: true, size: 3, onchange: function (event) { section.skills = Array.from((event.target as HTMLSelectElement).selectedOptions).map(function (option) { return option.value }) } }, skillOptions(section.skills))),
-            h('label', { class: 'field flex-1' }, h('span', { class: 'field-label' }, t('daily.bindKnowledge')),
-              h('select', { multiple: true, size: 3, onchange: function (event) { section.knowledge = Array.from((event.target as HTMLSelectElement).selectedOptions).map(function (option) { return option.value }) } }, projectOptions(section.knowledge)))),
-          section.error ? h('div', { class: 'badge red mt-8' }, section.error) : null,
-          h('label', { class: 'field mt-8' }, h('span', { class: 'field-label' }, t('daily.wordSectionContent')),
-            h('textarea', { rows: 8, onchange: function (event) { D.wordContent[section.id] = event.target.value } }, contentValue)),
-          h('div', { class: 'toolbar' },
-            h('button', { class: 'btn small', onclick: function () { saveWordSection(section) } }, t('daily.wordSaveContent')))) : null)
-    }
-
-    function saveWordOutline (project, confirm) {
-      var sections = project.sections.map(function (section) {
-        return Object.assign({}, section, { prompt: D.wordPrompt[section.id] === undefined ? section.prompt : D.wordPrompt[section.id] })
-      })
-      var pending = project.sections.filter(function (section) { return D.wordContent[section.id] !== undefined })
-      var chain = pending.reduce(function (promise, section) {
-        return promise.then(function () {
-          return api('word/section/update', { id: project.id, sectionId: section.id, content: D.wordContent[section.id] })
-        })
-      }, Promise.resolve())
-      chain.then(function () {
-        return api('word/outline/save', { id: project.id, sections: sections, confirm: confirm })
-      }).then(function (saved) {
-        D.wordProject = saved
-        D.wordContent = {}
-        toast(confirm ? t('daily.confirmed') : t('msg.saved'), 'ok')
-        renderKeepScroll()
-      }).catch(reportError)
-    }
-
-    function generateWordSection (sectionId) {
-      D.busy = true
-      renderKeepScroll()
-      api('word/section/generate', { id: D.wordProject.id, sectionId: sectionId, prompt: D.wordPrompt[sectionId] }).then(function (project) {
-        D.wordProject = project
-        D.wordOpen[sectionId] = true
-        delete D.wordContent[sectionId]
-      }).catch(function (error) {
-        toast(t('common.labelValue', { label: t('common.error'), value: error && error.message ? error.message : String(error) }), 'error')
-      }).finally(function () {
-        D.busy = false
-        renderKeepScroll()
-      })
-    }
-
-    function generateAllWord () {
-      D.busy = true
-      renderKeepScroll()
-      api('word/generate-all', { id: D.wordProject.id }).then(function (result) {
-        D.wordProject = result.project || D.wordProject
-        D.wordContent = {}
-        var first = D.wordProject.sections[0]
-        if (first) D.wordOpen[first.id] = true
-        var failures = (result && result.failures) || []
-        toast(failures.length ? t('daily.genAllPartial', { count: failures.length }) : t('daily.genAllDone'), failures.length ? 'error' : 'ok')
-      }).catch(function (error) {
-        toast(t('common.labelValue', { label: t('common.error'), value: error && error.message ? error.message : String(error) }), 'error')
-      }).finally(function () {
-        D.busy = false
-        renderKeepScroll()
-      })
-    }
-
-    function saveWordSection (section) {
-      var content = D.wordContent[section.id] === undefined ? section.content : D.wordContent[section.id]
-      api('word/section/update', { id: D.wordProject.id, sectionId: section.id, content: content }).then(function (project) {
-        D.wordProject = project
-        delete D.wordContent[section.id]
-        toast(t('daily.wordContentSaved'), 'ok')
-        renderKeepScroll()
-      }).catch(reportError)
-    }
-
-    function addWordSection () {
-      var input = document.getElementById('word-new-section') as any
-      var title = String((input && input.value) || D.wordNewTitle || '').trim()
-      if (!title) {
-        if (input) input.focus()
-        return
-      }
-      D.wordNewTitle = ''
-      api('word/section/add', { id: D.wordProject.id, title: title }).then(function (project) {
-        D.wordProject = project
-        var last = project.sections[project.sections.length - 1]
-        if (last) D.wordOpen[last.id] = true
-        renderKeepScroll()
-      }).catch(reportError)
-    }
-
-    function removeWordSection (sectionId) {
-      api('word/section/remove', { id: D.wordProject.id, sectionId: sectionId }).then(function (project) {
-        D.wordProject = project
-        renderKeepScroll()
-      }).catch(reportError)
-    }
-
-    function moveWordSection (sectionId, direction) {
-      api('word/section/move', { id: D.wordProject.id, sectionId: sectionId, direction: direction }).then(function (project) {
-        D.wordProject = project
-        renderKeepScroll()
-      }).catch(reportError)
-    }
-
-    function downloadWord (format) {
-      window.location.href = '/api/intelligent-work/daily/download?what=word&id=' + D.wordProject.id + '&format=' + format
-    }
-
-    /* ------------------------------------------------ AI Excel */
-
-    function loadExcel () {
-      return apiGet('daily/excel/projects').then(function (rows) {
-        D.excelProjects = Array.isArray(rows) ? rows : []
-      }).catch(function (error) {
-        D.excelProjects = []
-        D.error = error && error.message ? error.message : String(error)
-      }).then(render)
-    }
-
-    function openExcelProject (id) {
-      D.page = 'excel-project'
-      D.excelProject = null
-      D.excelSheet = ''
-      D.excelInstruction = ''
-      D.excelSummary = null
-      D.excelCell = ''
-      D.error = ''
-      render()
-      apiGet('daily/excel/project', { id: id }).then(function (project) {
-        D.excelProject = project
-        D.excelSheet = project.sheets.length ? project.sheets[0].name : ''
-        render()
-      }).catch(function (error) {
-        D.error = error && error.message ? error.message : String(error)
-        render()
-      })
-    }
-
-    function excelPage () {
-      var rows = D.excelProjects || []
-      var columns = [
-        { title: t('daily.projectTitle'), render: function (row) { return h('a', { class: 'link', href: '#', onclick: function (event) { event.preventDefault(); openExcelProject(row.id) } }, row.title) } },
-        { title: t('daily.excelSheet'), render: function (row) { return String(row.sheetCount || 0) } },
-        { title: t('daily.rowCount'), render: function (row) { return String(row.rowCount || 0) } },
-        { title: t('daily.updated'), render: function (row) { return formatTime(row.updatedAt) } },
-        { title: t('common.actions'), render: function (row) {
-          return h('button', { class: 'btn small danger', onclick: function () {
-            if (!window.confirm(t('daily.excelDeleteConfirm'))) return
-            api('excel/project/remove', { id: row.id }).then(loadExcel).catch(reportError)
-          } }, t('common.delete'))
-        } },
-      ]
-      return h('div', { class: 'page' },
-        h('section', { class: 'hero' }, h('h2', null, t('daily.excelTitle')), h('p', null, t('daily.excelDesc'))),
-        notice(),
-        h('div', { class: 'panel' },
-          h('h3', null, t('daily.excelImport')),
-          h('div', { class: 'muted' }, t('daily.excelImportHint')),
-          h('div', { class: 'row', style: 'margin-top:8px' },
-            h('input', { type: 'file', accept: '.xlsx,.xls', class: 'file-input-hidden', id: 'excel-file', 'aria-label': t('daily.excelImport'), onchange: uploadExcel }))),
-        h('div', { class: 'panel' },
-          h('h3', null, t('daily.excelMyProjects')),
-          table(columns, rows, t('daily.excelNoProjects'))))
-    }
-
-    function uploadExcel (event) {
-      var input = event.target as HTMLInputElement
-      var file = input.files && input.files[0]
-      if (!file) return
-      D.busy = true
-      D.error = ''
-      render()
-      fetch('/api/intelligent-work/daily/excel/import-upload?filename=' + encodeURIComponent(file.name), {
-        method: 'POST',
-        headers: { 'content-type': 'application/octet-stream' },
-        body: file,
-      }).then(function (response) {
-        return response.json().then(function (data) {
-          if (!response.ok) throw new Error(data && data.error ? String(data.error) : 'HTTP ' + response.status)
-          return data
-        })
-      }).then(function (project) {
-        D.busy = false
-        toast(t('msg.saved'), 'ok')
-        openExcelProject(project.id)
-      }).catch(function (error) {
-        D.busy = false
-        D.error = error && error.message ? error.message : String(error)
-        render()
-      })
-    }
-
-    function excelProjectPage () {
-      if (!D.excelProject) return h('div', { class: 'page' }, notice(), h('div', { class: 'panel' }, t('common.loading')))
-      var project = D.excelProject
-      var sheetName = D.excelSheet || (project.sheets[0] && project.sheets[0].name) || ''
-      return h('div', { class: 'page' },
-        h('section', { class: 'hero' },
-          h('h2', null, project.title),
-          h('p', null, project.sourceName || ''),
-          h('div', { class: 'meta' }, h('span', { class: 'pill' }, t('daily.excelSheet') + ' ' + project.sheets.length))),
-        notice(),
-        busyNotice(),
-        h('div', { class: 'panel' },
-          h('div', { class: 'toolbar' },
-            project.sheets.map(function (sheet) {
-              return h('button', { class: 'btn small' + (sheet.name === sheetName ? ' primary' : ''), onclick: function () { D.excelSheet = sheet.name; D.excelCell = ''; render() } }, sheet.name)
-            })),
-          excelCellBar(project, sheetName),
-          excelGrid(project),
-          h('div', { class: 'muted', style: 'margin-top:6px' }, t('daily.excelManualHint')),
-          h('div', { class: 'muted' }, t('daily.excelGridHint'))),
-        h('div', { class: 'panel' },
-          h('h3', null, t('daily.excelInstruction')),
-          h('div', { class: 'muted' }, t('daily.excelInstructionHint')),
-          h('textarea', { rows: 3, id: 'excel-instruction', value: D.excelInstruction, onchange: function (event) { D.excelInstruction = event.target.value } }),
-          h('div', { class: 'toolbar' },
-            h('button', { class: 'btn', disabled: D.busy, onclick: function () { applyExcel(true) } }, t('daily.excelPreview')),
-            h('button', { class: 'btn primary', disabled: D.busy, onclick: function () { applyExcel(false) } }, t('daily.excelApply')))),
-        D.excelSummary && D.excelSummary.length ? h('div', { class: 'panel' },
-          h('h3', null, t('daily.excelSummary')),
-          h('div', { class: 'excerpt' }, D.excelSummary.join('\n'))) : null,
-        h('div', { class: 'toolbar' },
-          h('button', { class: 'btn', onclick: function () { recalculateExcel() } }, t('daily.excelRecalc')),
-          h('button', { class: 'btn', onclick: function () { downloadExcel('xlsx') } }, t('daily.excelExport')),
-          h('button', { class: 'btn', onclick: function () { downloadExcel('csv') } }, t('daily.excelExportCsv')),
-          h('button', { class: 'btn primary', onclick: function () { openNativeOffice('excel', project.id) } }, t('daily.nativeOpen')),
-          D.busy ? h('span', { class: 'muted' }, t('common.working')) : null),
-        h('div', { class: 'muted' }, t('daily.nativeHint')))
-    }
-
-    function excelCellAt (sheet, ref) {
-      var match = /^([A-Z]+)([0-9]+)$/.exec(String(ref || '').toUpperCase())
-      if (!match || !sheet) return null
-      var column = 0
-      for (var index = 0; index < match[1].length; index += 1) column = column * 26 + (match[1].charCodeAt(index) - 64)
-      var row = Number(match[2])
-      if (column < 1 || row < 1) return null
-      return (sheet.rows[row - 1] || [])[column - 1] || null
-    }
-
-    function excelCellValue (cell) {
-      if (!cell) return ''
-      if (cell.formula) return '=' + cell.formula
-      if (cell.value === null || cell.value === undefined) return ''
-      return String(cell.value)
-    }
-
-    function excelCellBar (project, sheetName) {
-      var sheet = project.sheets.filter(function (item) { return item.name === sheetName })[0] || project.sheets[0]
-      var ref = D.excelCell || ''
-      var value = excelCellValue(ref ? excelCellAt(sheet, ref) : null)
-      return h('div', { class: 'row', style: 'margin:8px 0' },
-        h('input', { type: 'text', id: 'excel-cell-ref', value: ref, placeholder: 'A1', style: 'width:84px', onchange: function (event) { D.excelCell = String(event.target.value || '').toUpperCase() } }),
-        h('input', {
-          type: 'text', id: 'excel-cell-value', value: value, placeholder: t('daily.excelCellHint'), style: 'flex:1',
-          onkeydown: function (event) { if (event.key === 'Enter') { event.preventDefault(); saveExcelCell() } },
-        }),
-        h('button', { class: 'btn primary', onclick: saveExcelCell }, t('daily.excelCellApply')))
-    }
-
-    function saveExcelCell () {
-      var ref = String((document.getElementById('excel-cell-ref') as any).value || '').trim().toUpperCase()
-      var value = (document.getElementById('excel-cell-value') as any).value
-      if (!ref) return
-      D.excelCell = ref
-      api('excel/project/cell', { id: D.excelProject.id, sheet: D.excelSheet, cell: ref, value: value }).then(function (project) {
-        D.excelProject = project
-        D.excelCell = excelMoveDown(ref)
-        toast(t('daily.excelCellSaved'), 'ok')
-        rerenderExcelSelection()
-      }).catch(reportError)
-    }
-
-    /** 写入后回到下一行，保持连续录入节奏。 */
-    function excelMoveDown (ref) {
-      var match = /^([A-Z]+)([0-9]+)$/.exec(String(ref || '').toUpperCase())
-      if (!match) return ref
-      var column = 0
-      for (var index = 0; index < match[1].length; index += 1) column = column * 26 + (match[1].charCodeAt(index) - 64)
-      return excelColumnName(column) + String(Number(match[2]) + 1)
-    }
-
-    function excelColumnName (index) {
-      var name = ''
-      while (index > 0) {
-        var remainder = (index - 1) % 26
-        name = String.fromCharCode(65 + remainder) + name
-        index = Math.floor((index - 1) / 26)
-      }
-      return name
-    }
-
-    function excelGrid (project) {
-      var sheet = project.sheets.filter(function (item) { return item.name === D.excelSheet })[0] || project.sheets[0]
-      if (!sheet) return h('div', { class: 'empty' }, t('daily.noFields'))
-      var columns = Math.min(26, Math.max(1, sheet.rows.reduce(function (max, row) { return Math.max(max, row.length) }, 0)))
-      var rows = Math.min(200, Math.max(1, sheet.rows.length))
-      var header = [h('th', null, '')]
-      for (var column = 1; column <= columns; column += 1) header.push(h('th', null, excelColumnName(column)))
-      var body: any[] = []
-      for (var index = 0; index < rows; index += 1) {
-        var cells = [h('th', null, String(index + 1))]
-        for (var columnIndex = 0; columnIndex < columns; columnIndex += 1) {
-          var cell = (sheet.rows[index] || [])[columnIndex]
-          var text = ''
-          if (cell) {
-            if (cell.formula && (cell.value === null || cell.value === undefined || cell.value === '')) text = '=' + cell.formula
-            else if (cell.value !== null && cell.value !== undefined) text = String(cell.value)
-          }
-          var ref = excelColumnName(columnIndex + 1) + String(index + 1)
-          var selected = ref === D.excelCell
-          cells.push(h('td', {
-            class: (cell && cell.formula ? 'formula ' : '') + (selected ? 'selected' : ''),
-            title: cell && cell.formula ? '=' + cell.formula : '',
-            onclick: (function (target) {
-              return function () {
-                D.excelCell = target
-                rerenderExcelSelection()
-              }
-            })(ref),
-          }, text))
-        }
-        body.push(h('tr', null, cells))
-      }
-      return h('div', { class: 'excel-grid-wrap', id: 'excel-grid', tabindex: 0, onkeydown: excelGridKeydown },
-        h('table', { class: 'excel-grid' },
-          h('thead', null, h('tr', null, header)),
-          h('tbody', null, body)))
-    }
-
-    /** 方向键移动选中单元格；Enter 下移，Tab 右移，F2 聚焦公式栏。 */
-    function excelGridKeydown (event) {
-      var match = /^([A-Z]+)([0-9]+)$/.exec(String(D.excelCell || 'A1').toUpperCase())
-      if (!match) return
-      var column = 0
-      for (var index = 0; index < match[1].length; index += 1) column = column * 26 + (match[1].charCodeAt(index) - 64)
-      var row = Number(match[2])
-      var moved = false
-      if (event.key === 'F2') {
-        event.preventDefault()
-        var input = document.getElementById('excel-cell-value') as any
-        if (input) input.focus()
-        return
-      }
-      if (event.key === 'ArrowUp') { row = Math.max(1, row - 1); moved = true }
-      else if (event.key === 'ArrowDown' || event.key === 'Enter') { row += 1; moved = true }
-      else if (event.key === 'ArrowLeft') { column = Math.max(1, column - 1); moved = true }
-      else if (event.key === 'ArrowRight' || (event.key === 'Tab' && !event.shiftKey)) { column += 1; moved = true }
-      else if (event.key === 'Tab' && event.shiftKey) { column = Math.max(1, column - 1); moved = true }
-      if (!moved) return
-      event.preventDefault()
-      D.excelCell = excelColumnName(column) + String(row)
-      rerenderExcelSelection()
-    }
-
-    /** 重新渲染表格但保留滚动位置和网格焦点，避免选单元格时跳回顶部。 */
-    function rerenderExcelSelection () {
-      var grid = document.getElementById('excel-grid') as any
-      var top = grid ? grid.scrollTop : 0
-      var left = grid ? grid.scrollLeft : 0
-      var app = document.getElementById('app')
-      var pageTop = app ? app.scrollTop : 0
-      render()
-      requestAnimationFrame(function () {
-        if (app) app.scrollTop = pageTop
-        var next = document.getElementById('excel-grid') as any
-        if (!next) return
-        next.scrollTop = top
-        next.scrollLeft = left
-        next.focus()
-      })
-    }
-
-    function applyExcel (dryRun) {
-      var instruction = (document.getElementById('excel-instruction') as any).value
-      if (!instruction || !String(instruction).trim()) return
-      D.busy = true
-      D.error = ''
-      renderKeepScroll()
-      api('excel/project/apply', { id: D.excelProject.id, instruction: instruction, sheet: D.excelSheet, dryRun: dryRun }).then(function (result) {
-        if (!dryRun) D.excelProject = result.project
-        D.excelSummary = Array.isArray(result.summary) ? result.summary : []
-        toast(dryRun ? t('daily.excelPreviewDone') : t('daily.excelApplied'), 'ok')
-      }).catch(function (error) {
-        D.error = error && error.message ? error.message : String(error)
-      }).finally(function () {
-        D.busy = false
-        renderKeepScroll()
-      })
-    }
-
-    function downloadExcel (format) {
-      var query = '/api/intelligent-work/daily/download?what=excel&id=' + D.excelProject.id + '&format=' + format
-      if (format === 'csv' && D.excelSheet) query += '&sheet=' + encodeURIComponent(D.excelSheet)
-      window.location.href = query
-    }
-
-    function recalculateExcel () {
-      D.busy = true
-      D.error = ''
-      renderKeepScroll()
-      api('excel/project/recalculate', { id: D.excelProject.id }).then(function (project) {
-        D.excelProject = project
-        toast(t('daily.excelRecalcDone'), 'ok')
-      }).catch(function (error) {
-        D.error = error && error.message ? error.message : String(error)
-      }).finally(function () {
-        D.busy = false
-        renderKeepScroll()
-      })
-    }
-
-    /* ------------------------------------------------ AI PPT */
-
-    function loadPpt () {
-      var tasks = [
-        apiGet('daily/ppt/projects').then(function (rows) { D.pptProjects = Array.isArray(rows) ? rows : [] }).catch(function (error) {
-          D.pptProjects = []
-          D.error = error && error.message ? error.message : String(error)
-        }),
-      ]
-      if (!D.pptStyles) {
-        tasks.push(apiGet('daily/ppt/styles').then(function (rows) { D.pptStyles = Array.isArray(rows) ? rows : [] }).catch(function () {}))
-      }
-      return Promise.all(tasks).then(function () { render() })
-    }
-
-    function openPptProject (id) {
-      D.page = 'ppt-project'
-      D.pptProject = null
-      D.error = ''
-      render()
-      apiGet('daily/ppt/project', { id: id }).then(function (project) {
-        D.pptProject = project
-        render()
-      }).catch(function (error) {
-        D.error = error && error.message ? error.message : String(error)
-        render()
-      })
-    }
-
-    function pptPage () {
-      var rows = D.pptProjects || []
-      var styles = D.pptStyles || []
-      var columns = [
-        { title: t('daily.pptProjectTitle'), render: function (row) { return h('a', { class: 'link', href: '#', onclick: function (event) { event.preventDefault(); openPptProject(row.id) } }, row.title) } },
-        { title: t('daily.pptStyle'), render: function (row) { return row.styleName || row.styleId } },
-        { title: t('daily.progress'), render: function (row) { return (row.doneCount || 0) + ' / ' + (row.slideCount || 0) } },
-        { title: t('daily.confirmed'), render: function (row) { return row.outlineConfirmed ? t('daily.yes') : t('daily.no') } },
-        { title: t('daily.updated'), render: function (row) { return formatTime(row.updatedAt) } },
-        { title: t('common.actions'), render: function (row) {
-          return h('button', { class: 'btn small danger', onclick: function () {
-            if (!window.confirm(t('daily.pptDeleteConfirm'))) return
-            api('ppt/project/remove', { id: row.id }).then(loadPpt).catch(reportError)
-          } }, t('common.delete'))
-        } },
-      ]
-      return h('div', { class: 'page' },
-        h('section', { class: 'hero' }, h('h2', null, t('daily.pptTitle')), h('p', null, t('daily.pptDesc'))),
-        notice(),
-        h('div', { class: 'panel' },
-          h('h3', null, t('daily.pptNewProject')),
-          field(t('daily.pptProjectTitle'), 'ppt-new-title', h('input', { id: 'ppt-new-title', type: 'text' })),
-          h('label', { class: 'field' }, h('span', { class: 'field-label' }, t('daily.pptSource')),
-            h('textarea', { id: 'ppt-new-source', rows: 6, placeholder: t('daily.pptSourceHint') })),
-          h('div', { class: 'row' },
-            h('label', { class: 'field' }, h('span', { class: 'field-label' }, t('daily.pptStyle')),
-              h('select', { id: 'ppt-new-style' }, styles.map(function (styleItem) {
-                return h('option', { value: styleItem.id }, styleItem.name + ' · ' + styleItem.desc)
-              }))),
-            field(t('daily.pptPages'), 'ppt-new-pages', h('input', { id: 'ppt-new-pages', type: 'number', class: 'w-130' })),
-            h('button', { class: 'btn primary', onclick: createPptProject }, t('daily.createProject')))),
-        h('div', { class: 'panel' },
-          h('h3', null, t('daily.pptMyProjects')),
-          table(columns, rows, t('daily.pptNoProjects'))))
-    }
-
-    function createPptProject () {
-      api('ppt/project/create', {
-        title: (document.getElementById('ppt-new-title') as any).value,
-        sourceText: (document.getElementById('ppt-new-source') as any).value,
-        styleId: (document.getElementById('ppt-new-style') as any).value,
-        pageTarget: Number((document.getElementById('ppt-new-pages') as any).value) || 0,
-      }).then(function (project) {
-        toast(t('msg.saved'), 'ok')
-        openPptProject(project.id)
-      }).catch(reportError)
-    }
-
-    function pptProjectPage () {
-      if (!D.pptProject) return h('div', { class: 'page' }, notice(), h('div', { class: 'panel' }, t('common.loading')))
-      var project = D.pptProject
-      return h('div', { class: 'page' },
-        h('section', { class: 'hero' },
-          h('h2', null, project.title),
-          h('p', null, t('daily.pptMeta', { pages: project.slides.length, audience: project.audience || t('common.none') })),
-          h('div', { class: 'meta' },
-            h('span', { class: 'pill' }, pptStyleName(project.styleId)),
-            h('span', { class: 'pill' }, project.outlineConfirmed ? t('daily.confirmed') : t('daily.unconfirmed')))),
-        notice(),
-        busyNotice(),
-        h('div', { class: 'muted', style: 'margin-bottom:8px' }, t('daily.manualAiHint')),
-        h('div', { class: 'panel' },
-          h('h3', null, t('daily.pptStep1')),
-          h('div', { class: 'row' },
-            field(t('daily.pptPages'), 'ppt-outline-pages', h('input', { id: 'ppt-outline-pages', type: 'number', value: project.pageTarget || '', class: 'w-130' })),
-            h('button', { class: 'btn primary', disabled: D.busy, onclick: function () { runPptOutline() } }, t('daily.readSourceOutline')))),
-        project.slides.length ? pptOutlinePanel(project) : null)
-    }
-
-    function pptStyleName (id) {
-      var found = (D.pptStyles || []).filter(function (styleItem) { return styleItem.id === id })[0]
-      return found ? found.name : id
-    }
-
-    function runPptOutline () {
-      D.busy = true
-      D.error = ''
-      render()
-      api('ppt/outline', { id: D.pptProject.id, pageTarget: Number((document.getElementById('ppt-outline-pages') as any).value) || 0 }).then(function (project) {
-        D.pptProject = project
-        toast(t('daily.outlineReady'), 'ok')
-      }).catch(function (error) {
-        D.error = error && error.message ? error.message : String(error)
-      }).finally(function () {
-        D.busy = false
-        render()
-      })
-    }
-
-    function pptBulletItems (bullets) {
-      return (bullets || []).map(function (bullet) {
-        return typeof bullet === 'string' ? { text: bullet, level: 0 } : { text: bullet.text, level: bullet.level === 1 ? 1 : 0 }
-      })
-    }
-
-    function pptPreviewColumn (column) {
-      var items = pptBulletItems(column && column.bullets)
-      return h('div', { class: 'ppt-slide-column' },
-        column && column.heading ? h('div', { class: 'ppt-slide-column-heading' }, column.heading) : null,
-        h('ul', { class: 'ppt-slide-bullets' }, items.map(function (item) {
-          return h('li', { class: item.level ? 'level1' : '' }, item.text)
-        })))
-    }
-
-    function pptSlidePreview (project, slide, index) {
-      var styles = D.pptStyles || []
-      var style = styles.filter(function (item) { return item.id === project.styleId })[0] || styles[0] || {}
-      var colors = style.colors || {}
-      var fonts = style.fonts || {}
-      var content = slide.content || { title: slide.title, subtitle: slide.intent }
-      var bullets = pptBulletItems(content.bullets)
-      var kind = slide.kind || (content.left || content.right ? 'two-column' : bullets.length ? 'content' : 'cover')
-      var accent = colors.accent || colors.primary || '#5ba0ff'
-      var body = null
-      if (kind === 'two-column') body = h('div', { class: 'ppt-slide-columns' }, pptPreviewColumn(content.left), pptPreviewColumn(content.right))
-      else if (bullets.length) body = h('ul', { class: 'ppt-slide-bullets' }, bullets.map(function (item) {
-        return h('li', { class: item.level ? 'level1' : '' }, item.text)
-      }))
-      var subtitle = content.subtitle || (kind === 'cover' || kind === 'section' ? (slide.intent || '') : '')
-      return h('div', {
-        class: 'ppt-slide-preview ' + kind,
-        style: 'background:' + (colors.background || '#14151d') + ';color:' + (colors.text || '#e8eaf0') + ';',
-      },
-      h('div', { class: 'ppt-slide-inner' },
-        h('div', { class: 'ppt-slide-kicker', style: 'color:' + accent },
-          String(index + 1).padStart(2, '0') + ' · ' + (style.name || kind)),
-        h('div', { class: 'ppt-slide-accent', style: 'background:' + accent }),
-        h('div', { class: 'ppt-slide-title', style: 'font-family:' + (fonts.heading || 'inherit') }, content.title || slide.title),
-        subtitle ? h('div', { class: 'ppt-slide-subtitle' }, subtitle) : null,
-        body))
-    }
-
-    function pptOutlinePanel (project) {
-      var locked = project.outlineConfirmed
-      var done = project.slides.filter(function (slide) { return slide.status === 'done' }).length
-      var allOpen = project.slides.length > 0 && project.slides.every(function (slide) { return D.pptOpen[slide.id] === true })
-      return h('div', { class: 'panel' },
-        h('div', { class: 'toolbar' },
-          h('h3', { style: 'margin:0;flex:1' }, t('daily.pptStep2')),
-          h('span', { class: 'muted' }, done + ' / ' + project.slides.length),
-          h('button', {
-            class: 'btn small',
-            onclick: function () {
-              project.slides.forEach(function (slide) { D.pptOpen[slide.id] = !allOpen })
-              renderKeepScroll()
-            },
-          }, allOpen ? t('common.collapseAll') : t('common.expandAll'))),
-        h('div', { class: 'muted' }, t('daily.pptOutlineHint')),
-        project.slides.map(function (slide, index) { return pptSlideRow(project, slide, index, locked) }),
-        h('div', { class: 'toolbar sticky-actions' },
-          h('button', { class: 'btn', onclick: addPptSlide }, t('daily.pptAddSlide')),
-          locked
-            ? h('button', { class: 'btn primary', disabled: D.busy, onclick: generateAllPpt }, t('daily.pptGenAll'))
-            : h('button', { class: 'btn primary', onclick: function () { confirmPptOutline(project) } }, t('daily.confirmOutline')),
-          locked ? h('button', { class: 'btn', onclick: function () { downloadPpt('pptx') } }, t('daily.exportPptx')) : null,
-          locked ? h('button', { class: 'btn', onclick: function () { downloadPpt('markdown') } }, t('daily.exportMd')) : null,
-          locked ? h('button', { class: 'btn', onclick: function () { openNativeOffice('ppt', project.id) } }, t('daily.nativeOpen')) : null,
-          D.busy ? h('span', { class: 'muted' }, t('common.working')) : null),
-        locked ? h('div', { class: 'muted' }, t('daily.nativeHint')) : null)
-    }
-
-    function pptSlideRow (project, slide, index, locked) {
-      var open = D.pptOpen[slide.id] === true
-      var promptValue = D.pptPrompt[slide.id] === undefined ? slide.prompt : D.pptPrompt[slide.id]
-      var bulletCount = slide.content ? pptBulletItems(slide.content.bullets).length : 0
-      return h('div', { class: 'panel slide-card', style: 'margin-top:10px' },
-        h('div', { class: 'row slide-head' },
-          h('span', { class: 'badge gray' }, String(index + 1)),
-          h('div', { class: 'slide-head-main' },
-            h('strong', { class: 'ellipsis' }, slide.title, null),
-            h('span', { class: 'muted' },
-              t('daily.kind.' + slide.kind) + ' · ' + statusLabel(slide.status) + (bulletCount ? ' · ' + t('daily.bulletCount', { count: bulletCount }) : ''))),
-          h('button', {
-            class: 'btn small primary',
-            title: locked ? '' : t('daily.confirmFirst'),
-            disabled: !locked || D.busy,
-            onclick: function () { generatePptSlide(slide.id) },
-          }, slide.content ? t('daily.regen') : t('daily.generate')),
-          h('button', { class: 'btn small', title: t('daily.moveUp'), 'aria-label': t('daily.moveUp'), onclick: function () { movePptSlide(slide.id, 'up') } }, '↑'),
-          h('button', { class: 'btn small', title: t('daily.moveDown'), 'aria-label': t('daily.moveDown'), onclick: function () { movePptSlide(slide.id, 'down') } }, '↓'),
-          h('button', { class: 'btn small', onclick: function () { D.pptOpen[slide.id] = !open; renderKeepScroll() } }, open ? t('common.collapse') : t('common.expand')),
-          h('button', { class: 'btn small danger', onclick: function () { removePptSlide(slide.id) } }, t('common.delete'))),
-        open ? h('div', { class: 'slide-detail' },
-          pptSlidePreview(project, slide, index),
-          h('div', { class: 'row' },
-            h('input', { type: 'text', value: slide.title, style: 'flex:1', disabled: locked, onchange: function (event) { slide.title = event.target.value } }),
-            h('select', { disabled: locked, onchange: function (event) { slide.kind = event.target.value } },
-              ['cover', 'section', 'content', 'two-column'].map(function (kind) {
-                return h('option', { value: kind, selected: slide.kind === kind }, t('daily.kind.' + kind))
-              })),
-            h('span', { class: 'badge ' + statusBadgeClass(slide.status) }, statusLabel(slide.status))),
-          h('label', { class: 'field mt-8' }, h('span', { class: 'field-label' }, t('daily.slideIntent')),
-            h('input', { type: 'text', value: slide.intent, disabled: locked, onchange: function (event) { slide.intent = event.target.value } })),
-          h('label', { class: 'field mt-8' }, h('span', { class: 'field-label' }, t('daily.prompt')),
-            h('textarea', { rows: 2, onchange: function (event) { D.pptPrompt[slide.id] = event.target.value } }, promptValue)),
-          h('div', { class: 'row' },
-            h('label', { class: 'field flex-1' }, h('span', { class: 'field-label' }, t('daily.bindSkills')),
-              h('select', { multiple: true, size: 3, onchange: function (event) { slide.skills = Array.from((event.target as HTMLSelectElement).selectedOptions).map(function (option) { return option.value }) } }, skillOptions(slide.skills))),
-            h('label', { class: 'field flex-1' }, h('span', { class: 'field-label' }, t('daily.bindKnowledge')),
-              h('select', { multiple: true, size: 3, onchange: function (event) { slide.knowledge = Array.from((event.target as HTMLSelectElement).selectedOptions).map(function (option) { return option.value }) } }, projectOptions(slide.knowledge)))),
-          slide.error ? h('div', { class: 'badge red mt-8' }, slide.error) : null,
-          slide.content ? pptContentEditor(slide) : null) : null)
-    }
-
-    function confirmPptOutline (project) {
-      var slides = project.slides.map(function (slide) {
-        return D.pptPrompt[slide.id] === undefined ? slide : Object.assign({}, slide, { prompt: D.pptPrompt[slide.id] })
-      })
-      api('ppt/outline/save', { id: project.id, slides: slides, confirm: true }).then(function (saved) {
-        D.pptProject = saved
-        toast(t('daily.confirmed'), 'ok')
-        render()
-      }).catch(reportError)
-    }
-
-    function generatePptSlide (slideId) {
-      D.busy = true
-      renderKeepScroll()
-      api('ppt/slide/generate', { id: D.pptProject.id, slideId: slideId, prompt: D.pptPrompt[slideId] }).then(function (project) {
-        D.pptProject = project
-        D.pptOpen[slideId] = true
-      }).catch(function (error) {
-        toast(t('common.labelValue', { label: t('common.error'), value: error && error.message ? error.message : String(error) }), 'error')
-      }).finally(function () {
-        D.busy = false
-        renderKeepScroll()
-      })
-    }
-
-    function generateAllPpt () {
-      D.busy = true
-      renderKeepScroll()
-      api('ppt/generate-all', { id: D.pptProject.id }).then(function (result) {
-        D.pptProject = result.project || D.pptProject
-        var first = D.pptProject.slides[0]
-        if (first) D.pptOpen[first.id] = true
-        var failures = (result && result.failures) || []
-        toast(failures.length ? t('daily.genAllPartial', { count: failures.length }) : t('daily.genAllDone'), failures.length ? 'error' : 'ok')
-      }).catch(function (error) {
-        toast(t('common.labelValue', { label: t('common.error'), value: error && error.message ? error.message : String(error) }), 'error')
-      }).finally(function () {
-        D.busy = false
-        renderKeepScroll()
-      })
-    }
-
-    function addPptSlide () {
-      api('ppt/slide/add', { id: D.pptProject.id }).then(function (project) {
-        D.pptProject = project
-        var last = project.slides[project.slides.length - 1]
-        if (last) D.pptOpen[last.id] = true
-        renderKeepScroll()
-      }).catch(reportError)
-    }
-
-    function removePptSlide (slideId) {
-      api('ppt/slide/remove', { id: D.pptProject.id, slideId: slideId }).then(function (project) {
-        D.pptProject = project
-        renderKeepScroll()
-      }).catch(reportError)
-    }
-
-    function movePptSlide (slideId, direction) {
-      api('ppt/slide/move', { id: D.pptProject.id, slideId: slideId, direction: direction }).then(function (project) {
-        D.pptProject = project
-        renderKeepScroll()
-      }).catch(reportError)
-    }
-
-    function pptBulletText (bullets) {
-      return (bullets || []).map(function (bullet) {
-        return typeof bullet === 'string' ? bullet : (bullet.level ? '  ' + bullet.text : bullet.text)
-      }).join('\n')
-    }
-
-    function parsePptBullets (text) {
-      return String(text || '').split('\n').map(function (line) { return line.replace(/\s+$/, '') }).filter(function (line) { return line.trim() }).map(function (line) {
-        var match = /^(\s+)(.*)$/.exec(line)
-        return match ? { text: match[2], level: 1 } : line.trim()
-      })
-    }
-
-    function pptContentEditor (slide) {
-      var content = slide.content || { title: slide.title }
-      var left = content.left || {}
-      var right = content.right || {}
-      var isTwo = slide.kind === 'two-column' || content.left || content.right
-      return h('div', { class: 'panel', style: 'margin-top:8px' },
-        h('h4', null, t('daily.pptEditPage')),
-        h('label', { class: 'field' }, h('span', { class: 'field-label' }, t('daily.projectTitle')),
-          h('input', { type: 'text', id: 'ppt-edit-title-' + slide.id, value: content.title || slide.title })),
-        h('label', { class: 'field' }, h('span', { class: 'field-label' }, t('daily.pptSubtitle')),
-          h('input', { type: 'text', id: 'ppt-edit-subtitle-' + slide.id, value: content.subtitle || '' })),
-        h('label', { class: 'field' }, h('span', { class: 'field-label' }, t('daily.pptBullets')),
-          h('textarea', { rows: 5, id: 'ppt-edit-bullets-' + slide.id }, pptBulletText(content.bullets))),
-        isTwo ? h('div', { class: 'row' },
-          h('label', { class: 'field flex-1' }, h('span', { class: 'field-label' }, t('daily.pptLeft')),
-            h('input', { type: 'text', id: 'ppt-edit-left-h-' + slide.id, value: left.heading || '', placeholder: t('daily.pptLeftHeading') }),
-            h('textarea', { rows: 4, id: 'ppt-edit-left-' + slide.id }, pptBulletText(left.bullets))),
-          h('label', { class: 'field flex-1' }, h('span', { class: 'field-label' }, t('daily.pptRight')),
-            h('input', { type: 'text', id: 'ppt-edit-right-h-' + slide.id, value: right.heading || '', placeholder: t('daily.pptRightHeading') }),
-            h('textarea', { rows: 4, id: 'ppt-edit-right-' + slide.id }, pptBulletText(right.bullets)))) : null,
-        h('label', { class: 'field' }, h('span', { class: 'field-label' }, t('daily.pptNotes')),
-          h('textarea', { rows: 3, id: 'ppt-edit-notes-' + slide.id }, content.notes || '')),
-        h('div', { class: 'toolbar' },
-          h('button', { class: 'btn small primary', disabled: D.busy, onclick: function () { savePptSlideContent(slide) } }, t('daily.pptSavePage'))))
-    }
-
-    function savePptSlideContent (slide) {
-      var read = function (id) { return (document.getElementById(id) as any).value }
-      var content = slide.content || {}
-      var isTwo = slide.kind === 'two-column' || content.left || content.right
-      var patch: any = {
-        title: read('ppt-edit-title-' + slide.id),
-        subtitle: read('ppt-edit-subtitle-' + slide.id),
-        bullets: parsePptBullets(read('ppt-edit-bullets-' + slide.id)),
-        notes: read('ppt-edit-notes-' + slide.id),
-      }
-      if (isTwo) {
-        patch.left = { heading: read('ppt-edit-left-h-' + slide.id), bullets: parsePptBullets(read('ppt-edit-left-' + slide.id)) }
-        patch.right = { heading: read('ppt-edit-right-h-' + slide.id), bullets: parsePptBullets(read('ppt-edit-right-' + slide.id)) }
-      }
-      D.busy = true
-      renderKeepScroll()
-      api('ppt/slide/update', Object.assign({ id: D.pptProject.id, slideId: slide.id }, patch)).then(function (project) {
-        D.pptProject = project
-        toast(t('daily.pptPageSaved'), 'ok')
-      }).catch(function (error) {
-        toast(t('common.labelValue', { label: t('common.error'), value: error && error.message ? error.message : String(error) }), 'error')
-      }).finally(function () {
-        D.busy = false
-        renderKeepScroll()
-      })
-    }
-
-    function downloadPpt (format) {
-      window.location.href = '/api/intelligent-work/daily/download?what=ppt&id=' + D.pptProject.id + '&format=' + format
+    /** 流程图选中变化后按需重取带高亮的 SVG；其它页面保持原样。 */
+    function afterRender () {
+      if (D.page === 'flowchart-editor' && D.flowDoc) { overlayFlowSelection(); attachFlowResizeHandle(document.getElementById('fc-canvas')) }
+      if (D.page === 'mindmap-editor') filterMapTree()
     }
 
     /** 二级页先退回本域首页；已在本域一级页时返回 false，交给 app 回工具首页。 */
@@ -4377,16 +6027,50 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         return true
       }
       if (D.page === 'bid-project') { D.project = null; D.suiteTab = 'bid'; go('bid-suite'); return true }
-      if (D.page === 'ppt-project') { D.pptProject = null; go('ppt'); return true }
-      if (D.page === 'word-project') { D.wordProject = null; go('word'); return true }
-      if (D.page === 'excel-project') { D.excelProject = null; go('excel'); return true }
+      if (D.page === 'ppt-project') {
+        if (pptEditor && pptEditor.back()) return true
+        go('ppt'); return true
+      }
+      if (D.page === 'word-project') {
+        if (wordEditor && wordEditor.back()) return true
+        go('word'); return true
+      }
+      if (D.page === 'excel-project') {
+        if (excelEditor && excelEditor.back()) return true
+        go('excel'); return true
+      }
       if (D.page === 'mindmap-editor') { D.mapDoc = null; D.mapSvg = ''; D.page = 'mindmap'; void loadMindmaps(); return true }
       if (D.page === 'flowchart-editor') { D.flowDoc = null; D.flowSvg = ''; D.page = 'flowchart'; void loadFlowcharts(); return true }
-      if (D.page === 'mindmap' || D.page === 'flowchart') { D.page = 'diagrams'; render(); return true }
+      if (D.page === 'mindmap' || D.page === 'flowchart') { D.page = 'home'; render(); return true }
       if (D.page === 'tables' && D.tableId) { D.tableId = 0; D.tableRows = null; render(); return true }
       if (D.page === 'code') { D.page = 'home'; stopCodePoll(); stopWorkspacePoll(); render(); return true }
       if (D.page === 'bid-suite' || D.page === 'tables' || D.page === 'ppt' || D.page === 'word' || D.page === 'excel' || D.page === 'mindmap') { D.page = 'home'; render(); return true }
       return false
+    }
+
+    /**
+     * 方向键导航：上/下按结构在父、首个子、兄弟间移动；左/右在水平方向时选兄弟。
+     * 画布是静态 SVG，这里只根据文档树推算邻接节点。
+     */
+    function navigateMapNode (key) {
+      if (!D.mapDoc || !D.mapSelected) return
+      var sheet = currentSheet()
+      if (!sheet) return
+      var node = findMapNode(D.mapDoc, D.mapSelected)
+      if (!node) return
+      var parent = findMapParent(D.mapDoc, D.mapSelected)
+      var siblings = parent ? (parent.children || []) : [sheet.root]
+      var index = siblings.indexOf(node)
+      var vertical = sheet.structure !== 'org-down' && sheet.structure !== 'org-up'
+      var target: any = null
+      if (key === 'ArrowUp') target = vertical ? (index > 0 ? siblings[index - 1] : parent) : parent
+      else if (key === 'ArrowDown') target = node.children && node.children[0]
+      else if (key === 'ArrowLeft') target = vertical ? parent : (index > 0 ? siblings[index - 1] : parent)
+      else if (key === 'ArrowRight') target = vertical ? (node.children && node.children[0]) : (index < siblings.length - 1 ? siblings[index + 1] : node.children && node.children[0])
+      if (target && target.id) {
+        D.mapSelected = target.id
+        render()
+      }
     }
 
     function isEditingTarget (target) {
@@ -4400,6 +6084,9 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       window.addEventListener('keydown', function (event) {
         var editing = isEditingTarget(event.target)
         var meta = event.ctrlKey || event.metaKey
+        // 弹窗打开时快捷键不应再操作底层画布（否则会误删/误改背后的节点）。
+        var modalRoot = document.getElementById('modal-root')
+        if (modalRoot && modalRoot.children.length && !editing) return
         if (D.page === 'mindmap-editor') {
           if (meta && event.key.toLowerCase() === 's') {
             event.preventDefault()
@@ -4411,14 +6098,19 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
           if (editing) return
           if (meta && event.key.toLowerCase() === 'z') { event.preventDefault(); void (event.shiftKey ? redoMap() : undoMap()); return }
           if (meta && event.key.toLowerCase() === 'y') { event.preventDefault(); void redoMap(); return }
-          if (meta && event.key === '0') { event.preventDefault(); D.mapZoom = 1; paintMapSvg(); return }
+          if (meta && event.key === '0') { event.preventDefault(); fitMap(); return }
           if (event.key === 'Tab') { event.preventDefault(); void addMapChild(); return }
           if (event.key === 'Enter') { event.preventDefault(); void addMapSibling(); return }
           if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); void removeMapNode(); return }
           if (event.key === 'F2') {
             event.preventDefault()
-            var text = document.getElementById('mm-text') as HTMLInputElement | null
-            if (text) { text.focus(); text.select() }
+            var selected = D.mapDoc ? findMapNode(D.mapDoc, D.mapSelected) : null
+            if (selected) inlineRenameMap(selected.id, selected.text)
+            return
+          }
+          if (event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+            event.preventDefault()
+            navigateMapNode(event.key)
             return
           }
           if (event.key === ' ') { event.preventDefault(); void toggleMapCollapse(); return }
@@ -4434,17 +6126,39 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
           if (editing) return
           if (meta && event.key.toLowerCase() === 'z') { event.preventDefault(); void (event.shiftKey ? flowRedo() : flowUndo()); return }
           if (meta && event.key.toLowerCase() === 'y') { event.preventDefault(); void flowRedo(); return }
+          if (meta && event.key.toLowerCase() === 'd') { event.preventDefault(); void flowDuplicateSelected(); return }
+          if (meta && event.key.toLowerCase() === 'g') { event.preventDefault(); void (event.shiftKey ? flowUngroupSelected() : flowGroupSelected()); return }
+          if (meta && event.key === '0') { event.preventDefault(); D.flowZoom = 1; D.flowPanX = 0; D.flowPanY = 0; render(); return }
           if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); void flowRemoveSelected(); return }
+          if (event.key === 'F2' && D.flowSelected) {
+            event.preventDefault()
+            var flowNode = flowNodeOf(D.flowDoc, D.flowSelected)
+            if (flowNode) inlineRenameFlow(flowNode.id, flowNode.text)
+            return
+          }
+          if (event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+            var step = event.shiftKey ? 10 : 1
+            var delta = { ArrowUp: [0, -step], ArrowDown: [0, step], ArrowLeft: [-step, 0], ArrowRight: [step, 0] }[event.key]
+            var moving = D.flowDoc ? flowSelection().map(function (id) { return flowNodeOf(D.flowDoc, id) }).filter(Boolean) : []
+            if (moving.length) {
+              event.preventDefault()
+              void applyFlowOps(moving.map(function (item) {
+                return { op: 'moveNode', id: item.id, x: Math.max(0, item.x + delta[0]), y: Math.max(0, item.y + delta[1]) }
+              }), t('daily.flowchartUpdated'))
+            }
+            return
+          }
           if (event.key === 'Escape') {
             D.flowTool = 'select'
             D.flowConnectFrom = ''
+            flowSetSelection([])
             render()
           }
         }
       })
     }
 
-    return { page: page, go: go, back: back, atHome: function () { return D.page === 'home' }, loadMeta: loadMeta }
+    return { page: page, go: go, back: back, atHome: function () { return D.page === 'home' }, currentPage: function () { return D.page }, loadMeta: loadMeta, afterRender: afterRender }
   }
 
   ;(window as any).AwbotdshInsightDailyViews = { install: install }

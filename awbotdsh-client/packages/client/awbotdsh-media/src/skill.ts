@@ -48,7 +48,7 @@ drama_media(kind=enhance)：成片画质增强，需要已有 finalFile。默认
 
 ## 原生工具箱
 
-「创作」项目页的「工具」入口是插件内置的原生工具箱（不依赖 Python 后端或外部项目），提供口播稿、公众号文章、渠道短视频、音视频提取文案、视频复刻、混剪、口播智能剪辑、一句话生成、人声复刻、视频配音、对口型、换人/换产品、去水印、视频反推剧本、换脸直播控制、动效大片、白板动画、讲解视频、音乐创作。文本走 DSH 模型网关；图片、视频、语音、ASR 与音乐走 AIPDD 多模态/算力网关；本地成片用 ffmpeg 与随包 Chromium。Agent 可直接调用同名能力工具「aipdd_drama_<kind>」（如 aipdd_drama_oral_script、aipdd_drama_video_mix），参数里的上传字段传本机文件绝对路径；projectId 必填。
+「创作」项目页的「工具」入口是插件内置的原生工具箱（不依赖 Python 后端或外部项目），提供口播稿、公众号文章、渠道短视频、音视频提取文案、视频复刻、混剪、口播智能剪辑、一句话生成、人声复刻、视频配音、对口型、换人/换产品、去水印、视频反推剧本、换脸直播控制、动效大片、白板动画、讲解视频、音乐创作。文本走 DSH 模型网关；图片、视频、语音、ASR 与音乐走 AIPDD 多模态/算力网关；本地成片用 ffmpeg 与随包 Chromium。Agent 可直接调用同名能力工具「aipdd_drama_<kind>」（如 aipdd_drama_oral_script、aipdd_drama_video_mix），参数里的上传字段传本机文件绝对路径；projectId 必填。5 个图像能力（aipdd_drama_image_generate / image_edit / image_watermark / image_restore / image_smart_erase）与图片编辑器「AI图像工具」、画布图片节点是同一实现：源图与蒙版传项目内相对路径，model 必填且没有默认模型。
 
 ## 剪辑与成片：本插件内置的 VectCut 草稿面
 
@@ -67,4 +67,25 @@ drama_media(kind=enhance)：成片画质增强，需要已有 finalFile。默认
 - 需要公网 URL 的场景（如视频首帧）可在设置页启用火山 TOS；drama_tos(upload) 可把本地产物上传后返回 URL。
 - 删除项目必须显式确认。
 - 汇报时说清阶段：空项目、设定集、分集、剧本、图片、视频、配音、成片/仅清单。
+
+## 3D导演台（Stage）
+
+3D导演台是白模预演：搭场景、摆带骨骼的人物、设机位和关键帧，渲染出运镜参考视频，再交给 AI 视频生成。文档保存在项目目录 stage/<stageId>.json，一个文档最多 30 个镜头。
+
+工具 creation_stage（别名 aipdd_drama_stage）：
+- list：列项目的导演台；get 传 stageId 读完整文档。
+- create {projectId, title?}：新建（一个默认镜头）。
+- save {document}：保存整份文档；服务端会规范化并写 schemaVersion，客户端传值不被信任。
+- addShot / duplicateShot / deleteShot：镜头管理（上限 30，至少保留 1 个）。
+- addActor {actorType: humanoid|primitive}：往活动镜头加白模人物或几何体。
+- cameraKey {frame}：按活动镜头当前相机记录一帧相机关键帧。
+- setTimeline {fps, durationSeconds}：修改时间轴；缩短到容不下最后关键帧会被拒绝并返回所需时长。
+
+文档结构（DSL 要点）：
+- shots[]：每个镜头有 timeline{fps(24/25/30), durationSeconds(1-60), loopPlayback}、camera{position, rotation, focalLength(18-120), aspectRatio}、lighting、actors[]、cameraTrack[]、actorTracks{}。
+- 关键帧：{frame, interpolation: smooth|linear|hold, ...}；smooth 是 smoothstep，角度按最短弧插值，插值属性属于区间左关键帧。
+- 人形 actor 带 pose{clip, phase, continuousMotion, rigRoot, joints}；角色关键帧保存完整姿态快照，同动作状态的连续关键帧构成动作段，循环动作在段内按相位连续推进。
+- 坐标为米，y 向上，人物脚底在 y=0。
+
+导出的白模视频会登记为项目白模素材，可在「影视画布 → 白模素材」节点预览，并作为后续视频生成的参考。
 `

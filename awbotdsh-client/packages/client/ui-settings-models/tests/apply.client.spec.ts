@@ -15,6 +15,8 @@ import {
   WELCOME_NOTICE_ACK_FIELD, WELCOME_NOTICE_SETTINGS_NAMESPACE, WELCOME_NOTICE_VERSION,
 } from '../src/onboarding-copy.ts'
 import { ModelsSection } from '../src/client/ModelsSection.tsx'
+import { CategoryDefaultsSection } from '../src/client/CategoryDefaultsSection.tsx'
+import type { CategoryDefaultsSectionInjected } from '../src/client/CategoryDefaultsSection.tsx'
 import { DeepSeekOnboardingDialog } from '../src/client/DeepSeekOnboardingDialog.tsx'
 import { WelcomeNotice } from '../src/client/WelcomeNotice.tsx'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -152,6 +154,12 @@ describe('ui-settings-models apply', () => {
     const injected = (entry.inject as unknown as () => import('../src/client/ModelsSection.tsx').ModelsSectionInjected)()
     expect(injected.t('nav')).toBe('模型')
     expect(injected.t('deleteTitle')).toBe('删除 {provider}？')
+    const platformPolicy = injected.hooks.platformPolicy!
+    // The shared api-link form decides platform-only compute; nothing is set yet.
+    expect(platformPolicy.getSnapshot()).toBe(false)
+    const listener = vi.fn()
+    const unsubscribe = platformPolicy.subscribe(listener)
+    unsubscribe()
     expect(typeof injected.controller.load).toBe('function')
     expect(injected.hooks.snapshot).toBe(injected.controller.store)
     expect(typeof injected.operations.writeSettings).toBe('function')
@@ -242,7 +250,9 @@ describe('ui-settings-models apply', () => {
     )
     b.slots.register({ name: 'settings.models.footer', id: 'extra', order: 0 } as never, () => null)
     expect(b.slots.entries('settings.models.provider-card')).toHaveLength(1)
-    expect(b.slots.entries('settings.models.footer')).toHaveLength(1)
+    // The plugin's own category-defaults entry occupies the footer seat too.
+    expect(b.slots.entries('settings.models.footer').map(entry => entry.options.id).sort())
+      .toEqual(['category-defaults', 'extra'])
     // Extension-side HMR safety: its own disposer removes the entry.
     disposeCard()
     expect(b.slots.entries('settings.models.provider-card')).toHaveLength(0)
@@ -263,6 +273,32 @@ describe('ui-settings-models apply', () => {
     // The (ns, locale) seats are free again — the dictionary disposers ran.
     expect(() => b.locale.register('settings.models', 'zh', {})).not.toThrow()
     expect(() => b.locale.register('settings.models', 'en', {})).not.toThrow()
+    expect(() => b.locale.register('settings.model-defaults', 'zh', {})).not.toThrow()
+    expect(() => b.locale.register('settings.model-defaults', 'en', {})).not.toThrow()
+  })
+
+  it('registers the category defaults editor in the footer with the api-link form', async () => {
+    const b = await bench()
+    declare(b.slots)
+    const fiber = b.ctx.plugin({ inject: [...inject], apply }, syncedConfig({}))
+    await fiber.await()
+    const entry = b.slots.entries('settings.models.footer').find(candidate => candidate.options.id === 'category-defaults')!
+    expect(entry.component).toBe(CategoryDefaultsSection)
+    expect(entry.options).toMatchObject({ id: 'category-defaults', order: 0 })
+    const injected = (
+      entry.inject as unknown as () => CategoryDefaultsSectionInjected
+    )()
+    const form = b.ctx.configForms.get('awbotdsh-api-link')
+    // The same shared form the platform policy reads: one write queue per namespace.
+    expect(injected.hooks.defaults).toBe(form)
+    expect(injected.settings).toBe(form)
+    const sectionInjected = (
+      b.slots.entries('settings.section')[0]!.inject as unknown as () => import('../src/client/ModelsSection.tsx').ModelsSectionInjected
+    )()
+    expect(injected.hooks.models).toBe(sectionInjected.hooks.snapshot)
+    expect(b.locale.bind('settings.model-defaults')('kindText')).toBe('文本')
+    await fiber.dispose()
+    expect(b.slots.entries('settings.models.footer')).toHaveLength(0)
   })
 })
 

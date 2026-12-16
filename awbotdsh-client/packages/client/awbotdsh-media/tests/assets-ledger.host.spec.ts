@@ -231,6 +231,32 @@ describe('旧台账兼容', () => {
   })
 })
 
+describe('pending 条目读盘清理', () => {
+  it('pending 行即使带 URL/过期策略，读取时也一律丢弃并回写', async () => {
+    await mkdir(join(workspace, 'p1', 'assets'), { recursive: true })
+    await writeFile(ledgerFile(), JSON.stringify({
+      revision: 2,
+      entries: [row('p', 'assets/uploads/p.png', {
+        externalKey: 'drama-assets/p1/hash.png',
+        externalChannel: 'aliyun',
+        externalUrl: 'https://demo.oss-cn-hangzhou.aliyuncs.com/x.png?Signature=QUJDRA%3D%3D',
+        externalUrlTtl: 3600,
+        externalPending: true,
+      })],
+      folders: [],
+    }))
+
+    const entry = (await listLibrary(workspace, 'p1')).entries[0]
+    expect(entry?.externalPending).toBe(true)
+    expect(entry?.externalKey).toBe('drama-assets/p1/hash.png')
+    expect(entry?.externalUrl).toBeUndefined()
+    expect(entry?.externalUrlTtl).toBeUndefined()
+    const raw = await readFile(ledgerFile(), 'utf8')
+    expect(raw).not.toContain('Signature=')
+    expect(raw).not.toContain('externalUrl')
+  })
+})
+
 describe('删条目与文件一致', () => {
   it('只删本次条目独占的文件，其他条目与项目引用的文件保留', async () => {
     const project = await createProject(workspace, {
@@ -290,25 +316,31 @@ describe('删条目与文件一致', () => {
 })
 
 describe('外链失败补偿（台账兼容）', () => {
-  function fakeCtx(): Context {
+  function fakeCtx(platform?: { upload: () => Promise<{ id: number; url: string }>; status?: () => Promise<{ storageReady: boolean; detail: string }> }): Context {
+    const services: Record<string, unknown> = {}
+    if (platform !== undefined) services.awbotdshPlatformAssets = platform
     return {
       credentials: { resolve: async () => null },
-      get: () => undefined,
+      get: (name: string) => services[name],
     } as unknown as Context
   }
 
   it('上传期间条目被并发删除时明确报错，不回退成已失效的旧条目', async () => {
-    process.env.ALIYUN_OSS_ACCESS_KEY_ID = 'AKID'
-    process.env.ALIYUN_OSS_ACCESS_KEY_SECRET = 'SECRET'
-    vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 200 })))
     await mkdir(uploadsDir(), { recursive: true })
     await writeFile(join(uploadsDir(), 'lost.png'), 'bytes')
     const stale = row('lost', 'assets/uploads/lost.png')
-    const settings = { ...defaultSettings(), assetChannel: 'aliyun' as const, aliyunOssBucket: 'demo' }
+    // 平台上传成功，但条目在上传期间被并发删除：写回时找不到条目。
+    const ctx = fakeCtx({
+      upload: async () => {
+        await removeEntry(workspace, 'p1', stale.id, { deleteFile: false })
+        return { id: 9, url: 'https://cdn.example.com/9.png' }
+      },
+      status: async () => ({ storageReady: true, detail: '' }),
+    })
 
     await expect(attachExternalOrRollback({
-      ctx: fakeCtx(),
-      settings,
+      ctx,
+      settings: defaultSettings(),
       workspaceDir: workspace,
       projectId: 'p1',
       entry: stale,
@@ -335,18 +367,21 @@ describe('外链失败补偿（台账兼容）', () => {
       scenes: [{ name: '雨巷', imageFile: 'assets/uploads/keeper.png' }],
     })
     const entry = await upsertEntry(workspace, 'p1', { name: 'keeper.png', relative: 'assets/uploads/keeper.png', kind: 'uploads' })
-    // TOS 已启用但缺少 AK/SK：上传在读取凭据后立即失败，不触网。
-    const settings = { ...defaultSettings(), assetChannel: 'tos' as const, tosEnabled: true, tosBucket: 'demo' }
+    // 平台上传失败：回滚本次新建的台账条目，文件不属于本次流程。
+    const ctx = fakeCtx({
+      upload: async () => { throw new Error('平台上传失败') },
+      status: async () => ({ storageReady: true, detail: '' }),
+    })
 
     await expect(attachExternalOrRollback({
-      ctx: fakeCtx(),
-      settings,
+      ctx,
+      settings: defaultSettings(),
       workspaceDir: workspace,
       projectId: 'p1',
       entry,
       filePath: join(uploadsDir(), 'keeper.png'),
       createdEntry: true,
-    })).rejects.toThrow(/TOS/)
+    })).rejects.toThrow(/平台上传失败/)
 
     expect((await listLibrary(workspace, 'p1')).entries).toHaveLength(0)
     expect(await readdir(uploadsDir())).toEqual(['keeper.png'])
@@ -360,18 +395,21 @@ describe('外链失败补偿（台账兼容）', () => {
       entries: [row('x1', 'assets/uploads/both.png'), row('x2', 'assets/uploads/both.png')],
       folders: [],
     })
-    const settings = { ...defaultSettings(), assetChannel: 'tos' as const, tosEnabled: true, tosBucket: 'demo' }
+    const ctx = fakeCtx({
+      upload: async () => { throw new Error('平台上传失败') },
+      status: async () => ({ storageReady: true, detail: '' }),
+    })
 
     await expect(attachExternalOrRollback({
-      ctx: fakeCtx(),
-      settings,
+      ctx,
+      settings: defaultSettings(),
       workspaceDir: workspace,
       projectId: 'p4',
       entry: row('x1', 'assets/uploads/both.png'),
       filePath: join(uploadsDir('p4'), 'both.png'),
       createdFile: true,
       createdEntry: true,
-    })).rejects.toThrow(/TOS/)
+    })).rejects.toThrow(/平台上传失败/)
 
     expect((await listLibrary(workspace, 'p4')).entries.map(entry => entry.id)).toEqual(['x2'])
     expect(await readdir(uploadsDir('p4'))).toEqual(['both.png'])

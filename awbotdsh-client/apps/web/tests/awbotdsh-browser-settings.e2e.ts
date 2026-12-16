@@ -47,7 +47,7 @@ describe('web e2e: AWBotDSH browser settings', () => {
       developerTools: false,
       profile: {
         packages: [{
-          dir: fileURLToPath(new URL('../../../packages/client/awbotdsh-browser/', import.meta.url)),
+          dir: fileURLToPath(new URL('../../../packages/client/awbotdsh-api-link/', import.meta.url)),
           enabled: true,
         }],
       },
@@ -72,7 +72,7 @@ describe('web e2e: AWBotDSH browser settings', () => {
       agents: { list(): unknown[] }
       tools: { getAll(agent: unknown): NamedTool[] }
     }
-    const entry = [...ctx.loader.entries()].find(candidate => candidate.options.id === 'awbotdsh-browser')
+    const entry = [...ctx.loader.entries()].find(candidate => candidate.options.id === 'awbotdsh-api-link')
     expect(entry, [...ctx.loader.entries()].map(candidate => candidate.options.id).join(', ')).toBeDefined()
     expect(entry?.fiber?.state).toBe(FiberState.ACTIVE)
     const agent = ctx.agents.list()[0]
@@ -114,7 +114,9 @@ describe('web e2e: AWBotDSH browser settings', () => {
       await root.getByRole('tab', { name: tabs[3], exact: true }).click()
       await root.getByText(/A long RPA task title for constrained layouts/).waitFor()
       await assertNoHorizontalOverflow(page)
-      await root.getByRole('tab', { name: tabs[4], exact: true }).click()
+      const lastTab = tabs[tabs.length - 1]
+      if (!lastTab) throw new Error('browser settings tab missing')
+      await root.getByRole('tab', { name: lastTab, exact: true }).click()
       await assertNoHorizontalOverflow(page)
       expect(tripwire.pageErrors).toEqual([])
     } finally {

@@ -3,9 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import type { LlmRunner } from '../../src/llm.ts'
-import { DEFAULT_SLIDE_PROMPT, PptService, parsePptOutline, parseSlideContent } from '../../src/daily/ppt-service.ts'
-import { PPT_STYLES } from '../../src/daily/ppt-styles.ts'
-import { buildPptx } from '../../src/daily/pptx.ts'
+import { PptService } from '../../src/daily/ppt-service.ts'
 
 let dir = ''
 let llm: LlmRunner
@@ -46,104 +44,68 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-describe('ppt service', () => {
-  it('creates a project and parses the outline from the model reply', async () => {
-    const project = await service.create({ title: '季度汇报', sourceText: '营收增长，毛利稳定', styleId: 'editorial', pageTarget: 8 })
-    expect(project.styleId).toBe('editorial')
-    const outlined = await service.outline(project.id, {})
-    expect(outlined.title).toBe('季度经营汇报')
-    expect(outlined.audience).toBe('管理层')
-    expect(outlined.slides.map(slide => slide.kind)).toEqual(['cover', 'content'])
-    expect(outlined.slides[0]?.prompt).toBe(DEFAULT_SLIDE_PROMPT)
-    expect(outlined.outlineConfirmed).toBe(false)
+describe('ppt service v2', () => {
+  it('creates a blank deck with one cover slide', async () => {
+    const deck = await service.create({ title: '季度汇报', styleId: 'editorial' })
+    expect(deck.title).toBe('季度汇报')
+    expect(deck.slides).toHaveLength(1)
+    expect(deck.slides[0]?.kind).toBe('cover')
+    expect(service.list()[0]).toMatchObject({ id: deck.id, slideCount: 1 })
   })
 
-  it('falls back to a cover slide when the model returns no outline', async () => {
-    service = new PptService({ llm: makeLlm(['不是 JSON']), knowledge: () => '', skill: async () => '' }, join(dir, 'ppt.json'))
-    await service.init()
-    const project = await service.create({ title: '兜底', sourceText: '素材' })
-    const outlined = await service.outline(project.id, {})
-    expect(outlined.slides).toHaveLength(1)
-    expect(outlined.slides[0]?.kind).toBe('cover')
+  it('edits slide elements directly without the model', async () => {
+    const deck = await service.create({ title: '手改' })
+    const slideId = deck.slides[0]?.id ?? ''
+    // 增量补丁：新增一个文本框。
+    const addElements = [{ id: 'e1', type: 'text', x: 40, y: 40, w: 300, h: 60, rotation: 0, z: 9, text: '标题',
+      style: { fontFamily: 'inherit', fontSize: 28, bold: true, italic: false, underline: false, align: 'left', color: '#111111' } }]
+    const saved = await service.updateSlide(deck.id, slideId, { addElements })
+    // 新元素写入，封面原有元素保留。
+    expect(saved.slides[0]?.elements.some((element: any) => element.id === 'e1' && element.text === '标题')).toBe(true)
+    expect(saved.slides[0]?.elements.length).toBeGreaterThanOrEqual(deck.slides[0]?.elements.length ?? 0)
   })
 
-  it('requires confirmation and injects bound skill and knowledge on generation', async () => {
-    const project = await service.create({ sourceText: '素材' })
-    const outlined = await service.outline(project.id, {})
-    const slide = outlined.slides[1]
-    if (!slide) throw new Error('slide missing')
-    await expect(service.generateSlide(project.id, slide.id)).rejects.toThrow('确认大纲')
-
-    await service.saveOutline(project.id, {
-      slides: outlined.slides.map(item => (item.id === slide.id ? { ...item, skills: ['deck-writer'], knowledge: ['经营库'] } : item)),
-      confirm: true,
+  it('applies an AI instruction with a dry run and records a revision', async () => {
+    const deck = await service.create({ title: 'AI 改稿' })
+    const slideId = deck.slides[0]?.id ?? ''
+    const aiReply = JSON.stringify({
+      operations: [{ op: 'addText', slideId, text: 'AI 补充的结论', x: 60, y: 300, w: 400, h: 60 }],
     })
-    const generated = await service.generateSlide(project.id, slide.id)
-    expect(generated.slides[1]?.status).toBe('done')
-    expect(generated.slides[1]?.content?.bullets).toHaveLength(3)
-    const call = completeMock.mock.calls.at(-1)?.[0]
-    expect(call?.system).toContain('技能：数字先行')
-    expect(call?.system).toContain('知识：上季度营收 1016 万')
+    completeMock.mockImplementationOnce(async () => aiReply)
+    const preview = await service.applyInstruction(deck.id, { slideId, instruction: '加一条结论', dryRun: true })
+    expect(preview.dryRun).toBe(true)
+    expect(service.get(deck.id).slides[0]?.elements).toHaveLength(deck.slides[0]?.elements.length ?? 0)
+    completeMock.mockImplementationOnce(async () => aiReply)
+    const applied = await service.applyInstruction(deck.id, { slideId, instruction: '加一条结论' })
+    expect(applied.dryRun).toBe(false)
+    expect(applied.deck.slides[0]?.elements.some((element: any) => element.text === 'AI 补充的结论')).toBe(true)
+    expect(service.revisions(deck.id)).toHaveLength(1)
+    await service.undo(deck.id)
+    expect(service.revisions(deck.id)).toHaveLength(0)
   })
 
-  it('records a failed slide without losing the project', async () => {
-    const project = await service.create({ sourceText: '素材' })
-    const outlined = await service.outline(project.id, {})
-    await service.saveOutline(project.id, { slides: outlined.slides, confirm: true })
-    const slide = outlined.slides[1]
-    if (!slide) throw new Error('slide missing')
-    completeMock.mockRejectedValueOnce(new Error('模型超时'))
-    await expect(service.generateSlide(project.id, slide.id)).rejects.toThrow('模型超时')
-    expect(service.get(project.id).slides[1]?.status).toBe('failed')
+  it('rejects off-whitelist AI operations without writing', async () => {
+    const deck = await service.create({ title: '拒绝' })
+    completeMock.mockImplementationOnce(async () => JSON.stringify({ operations: [{ op: 'deleteDeck' }] }))
+    await expect(service.applyInstruction(deck.id, { instruction: '删掉' })).rejects.toThrow()
+    expect(service.get(deck.id).slides).toHaveLength(1)
   })
 
   it('exports PPTX bytes and Markdown', async () => {
-    const project = await service.create({ title: '导出演示', sourceText: '素材' })
-    const outlined = await service.outline(project.id, {})
-    await service.saveOutline(project.id, { slides: outlined.slides, confirm: true })
-    const slide = service.get(project.id).slides[1]
-    if (!slide) throw new Error('slide missing')
-    await service.generateSlide(project.id, slide.id)
-    const pptx = service.export(project.id, 'pptx')
-    // 大纲采纳模型给出的演示标题
-    expect(pptx.filename).toBe('季度经营汇报.pptx')
-    expect([...(pptx.body as Uint8Array).slice(0, 4)]).toEqual([0x50, 0x4B, 0x03, 0x04])
-    const md = service.export(project.id, 'markdown')
-    expect(String(md.body)).toContain('营收 1200 万')
+    const deck = await service.create({ title: '导出' })
+    const pptx = service.export(deck.id, 'pptx')
+    expect(pptx.body).toBeInstanceOf(Uint8Array)
+    expect((pptx.body as Uint8Array).length).toBeGreaterThan(100)
+    const markdown = service.export(deck.id, 'markdown')
+    expect(String(markdown.body)).toContain('导出')
   })
 
-  it('keeps generated content when the outline is edited', async () => {
-    const project = await service.create({ sourceText: '素材' })
-    const outlined = await service.outline(project.id, {})
-    await service.saveOutline(project.id, { slides: outlined.slides, confirm: true })
-    const slide = outlined.slides[1]
-    if (!slide) throw new Error('slide missing')
-    await service.generateSlide(project.id, slide.id)
-    const current = service.get(project.id)
-    const edited = await service.saveOutline(project.id, { slides: current.slides.map(item => ({ ...item, title: item.title + '（改）' })) })
-    expect(edited.slides[1]?.title).toContain('（改）')
-    expect(edited.slides[1]?.content?.bullets).toHaveLength(3)
-  })
-
-  it('builds a valid PPTX package for every style', () => {
-    for (const style of PPT_STYLES) {
-      const bytes = buildPptx([{ kind: 'cover', title: 'A' }, { kind: 'content', title: 'B', bullets: ['x'] }], style)
-      const text = Buffer.from(bytes).toString('latin1')
-      expect(text).toContain('ppt/presentation.xml')
-      expect(text).toContain('ppt/slides/slide2.xml')
-    }
-  })
-
-  it('parses slide content tolerantly', () => {
-    expect(parseSlideContent('```json\n{"title":"T","bullets":["a","",3],"left":{"heading":"L","bullets":["l1"]}}\n```')).toEqual({
-      title: 'T',
-      bullets: ['a'],
-      left: { heading: 'L', bullets: ['l1'] },
-    })
-    expect(parseOutlineLike('无 JSON')).toEqual({ title: '', audience: '', slides: [] })
+  it('keeps undo/redo bounded and clears redo on a new edit', async () => {
+    const deck = await service.create({ title: '历史' })
+    const slideId = deck.slides[0]?.id ?? ''
+    await service.updateSlide(deck.id, slideId, { speakerNotes: '备注一' })
+    await service.undo(deck.id)
+    await service.updateSlide(deck.id, slideId, { speakerNotes: '新分支' })
+    expect(service.history(deck.id).redo).toBe(0)
   })
 })
-
-function parseOutlineLike(reply: string) {
-  return parsePptOutline(reply)
-}

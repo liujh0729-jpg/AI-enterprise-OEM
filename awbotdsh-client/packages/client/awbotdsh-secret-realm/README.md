@@ -1,6 +1,12 @@
 # Secret Realm (`awbotdsh-secret-realm`)
 
+English | [中文](README.zh.md)
+
 Secret Realm is an independent DSH plugin that grows on the AWBotDSH intelligent ecosystem. It does not start without the ecosystem: P2P identity, signed records, tickets, reciprocity, the ledger, and the Small World social surface are consumed through the ecosystem contract, never by importing ecosystem internals.
+
+## Summary
+
+Secret Realm is a local-first adventure game: a deterministic spirit calendar, seeded expeditions, co-op rooms with host-authoritative settlement, envoy trips and a public world directory. The local rules engine decides every outcome; the host model gateway only narrates. Online features use the AWBotDSH intelligent ecosystem's P2P, ticket, reciprocity and ledger services, so a missing or too-old contract blocks the panel instead of starting network, timer or model work. Saves stay on this machine, and you can still play offline when P2P is off.
 
 ## What it does
 

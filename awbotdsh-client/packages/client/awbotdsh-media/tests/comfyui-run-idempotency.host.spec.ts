@@ -2,9 +2,9 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { GenerationMonitor } from '../src/comfyui/host/generation.js'
-import { callComfyTool } from '../src/comfyui/host/mcp.js'
-import { FileArtifactStore } from '../src/comfyui/host/artifacts.js'
+import { GenerationMonitor } from '../src/tools/comfyui/host/generation.js'
+import { callComfyTool } from '../src/tools/comfyui/host/mcp.js'
+import { FileArtifactStore } from '../src/tools/comfyui/host/artifacts.js'
 
 // Run idempotency, cancel isolation and provenance. The page is faked at the command seam — the
 // same seam the runtime uses — so the identity/lease guards above it and the digest logic below it

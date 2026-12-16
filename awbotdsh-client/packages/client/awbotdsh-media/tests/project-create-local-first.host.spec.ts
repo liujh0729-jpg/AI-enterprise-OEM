@@ -91,7 +91,8 @@ describe('建项目不被云端资产硬拦', () => {
     expect((await loadProject(workspace, created.id)).id).toBe(created.id)
     expect(warnings).toHaveLength(1)
     expect(warnings[0]).toContain('项目已建在本地')
-    expect(warnings[0]).toContain('对象存储通道')
+    expect(warnings[0]).toContain('数字资产管理未配置云端资产来源')
+    expect(warnings[0]).toContain('设置 → 应用设置 → 数字资产')
     // 提示不含本机工作区路径。
     expect(warnings[0]).not.toContain(workspace)
   })

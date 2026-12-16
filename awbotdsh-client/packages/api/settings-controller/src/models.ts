@@ -1,10 +1,7 @@
 /** Shared projection of the live LLM registry into the browser model catalog. */
 
-import { brandString } from '@deepseek-ai/dsh-brand'
-import type { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
-import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import { credentialRef } from '@deepseek-ai/dsh-credentials'
+import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-settings'
 import type { Context } from '@deepseek-ai/cordis'
 import type {
@@ -71,32 +68,6 @@ async function buildModelCatalog(ctx: Context): Promise<ModelCatalog> {
   }
 }
 
-/**
- * Check configured provider API-key references independently of model availability.
- * @param ctx - Host registry, settings, and credential services.
- * @returns whether any API-key provider has a configured credential.
- */
-async function hasProviderApiKey(ctx: Context): Promise<boolean> {
-  const settings = ctx.get('settings')
-  const credentials = ctx.get('credentials')
-  if (settings === undefined || credentials === undefined) {
-    throw new RemoteError('models/provider-credentials-unavailable', 'provider credentials are unavailable', {})
-  }
-  const namespaces = settings.describe({ redactSecrets: true })
-  for (const provider of ctx.llm.listConfigurableProviders()) {
-    if (provider.provider === 'deepseek-account') continue
-    let profile = namespaces.find(namespace => namespace.ns === provider.settingsNs)?.value
-    for (const key of provider.settingsPath) {
-      profile = typeof profile === 'object' && profile !== null ? Reflect.get(profile, key) : undefined
-    }
-    if (typeof profile !== 'object' || profile === null) continue
-    const ref: unknown = Reflect.get(profile, 'apiKeyEnv')
-    if (typeof ref === 'string' && ref.length > 0
-      && (await credentials.describe(credentialRef(ref))).configured) return true
-  }
-  return false
-}
-
 declare module '@deepseek-ai/cordis' {
   interface Context {
     /** Host model catalog and default-selection commands. */
@@ -114,27 +85,11 @@ export class ModelController extends TypertRemoteService {
   }
 
   /**
-   * Make the default an account model after login when no provider API key is configured.
-   * A saved default naming a listed account model is retained with its reasoning effort.
-   * @returns after saving the first available model or retaining the existing default.
+   * 保留远端方法签名兼容旧客户端；本项目不绑定 DeepSeek 账号，也不自动改写默认模型。
+   * 默认模型由用户在「设置 → 模型」选择，或由平台渠道同步逻辑迁移。
    */
   @Remote
-  async initializeDefaultModel(): Promise<void> {
-    const provider = 'deepseek-account'
-    if (await hasProviderApiKey(this.ctx)) return
-    const catalog = await buildModelCatalog(this.ctx)
-    const models = catalog.groups.find(group => group.id === provider)?.models ?? []
-    const model = models[0]
-    if (model === undefined) throw new RemoteError('models/provider-models-unavailable',
-      `provider "${provider}" has no available models`, { provider })
-    const saved = this.ctx.agentDefaultModel.currentSelection()
-    if (saved.provider === provider && models.some(listed => listed.id === saved.model)) return
-    const selection = { provider, model: model.id,
-      ...model.reasoning?.defaultEffort === undefined ? {}
-        : { reasoningEffort: brandString<ReasoningEffortId>(model.reasoning.defaultEffort) },
-    }
-    await this.ctx.agentDefaultModel.saveSelection(selection)
-  }
+  async initializeDefaultModel(): Promise<void> {}
 
   /**
    * Describe every currently routable model for Host-generation selectors.

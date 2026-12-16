@@ -20,7 +20,49 @@ export type TemplateTitleStyle = 'band' | 'big' | 'minimal'
 
 export type ClipKind = 'video' | 'image' | 'audio'
 
-export type ItemKind = ClipKind | 'text'
+export type ItemKind = ClipKind | 'text' | 'effect' | 'sticker'
+
+/** 关键帧属性：值是相对基准的倍率/偏移，时间相对片段起点。 */
+export interface Keyframe {
+  readonly atMs: number
+  readonly scale?: number
+  readonly x?: number
+  readonly y?: number
+  readonly opacity?: number
+}
+
+/** 段间转场；挂在本片段上，作用于它与下一段之间。 */
+export interface Transition {
+  readonly type: 'dissolve' | 'fade' | 'wipe' | 'slide'
+  readonly durationMs: number
+}
+
+/** 剪映原生资源的身份三件套，由剪映资源库提供。 */
+export interface NativeResource {
+  readonly effectId: string
+  readonly resourceId: string
+  readonly name: string
+}
+
+/** 文字入场/出场动画（引用剪映自带动画资源）。 */
+export interface TextAnimation extends NativeResource {
+  readonly durationMs: number
+}
+
+/** 独立轨道上的特效或贴纸。 */
+export interface OverlayEffect extends NativeResource {
+  readonly kind: 'effect' | 'sticker'
+}
+
+/** 片段蒙版。 */
+export interface Mask extends NativeResource {
+  readonly shape: 'linear' | 'mirror' | 'circle' | 'rectangle'
+  readonly centerX: number
+  readonly centerY: number
+  readonly width: number
+  readonly height: number
+  readonly feather: number
+}
 
 interface BaseItem {
   readonly id: string
@@ -47,6 +89,12 @@ export interface ClipItem extends BaseItem {
   readonly transformX: number
   readonly transformY: number
   readonly rotation: number
+  /** 关键帧动画（缩放/位移/不透明度），为空表示静态。 */
+  readonly keyframes?: readonly Keyframe[]
+  /** 与下一段之间的转场。 */
+  readonly transition?: Transition
+  /** 蒙版（引用剪映自带蒙版资源）。 */
+  readonly mask?: Mask
 }
 
 export interface TextItem extends BaseItem {
@@ -60,9 +108,26 @@ export interface TextItem extends BaseItem {
   readonly transformX: number
   readonly transformY: number
   readonly scale: number
+  /** 描边颜色（空串表示无描边）。 */
+  readonly strokeColor?: string
+  readonly strokeWidth?: number
+  /** 阴影颜色与透明度（空串表示无阴影）。 */
+  readonly shadowColor?: string
+  readonly shadowAlpha?: number
+  /** 入场/出场动画（引用剪映自带动画资源）。 */
+  readonly animationIn?: TextAnimation
+  readonly animationOut?: TextAnimation
 }
 
-export type ProjectItem = ClipItem | TextItem
+/** 独立特效/贴纸元素：只引用剪映资源，不携带素材文件。 */
+export interface OverlayItem extends BaseItem {
+  readonly kind: 'effect' | 'sticker'
+  readonly effectId: string
+  readonly resourceId: string
+  readonly name: string
+}
+
+export type ProjectItem = ClipItem | TextItem | OverlayItem
 
 export interface Project {
   readonly schemaVersion: 1
@@ -116,11 +181,15 @@ export interface InstalledDraft {
 }
 
 export function isClipItem(item: ProjectItem): item is ClipItem {
-  return item.kind !== 'text'
+  return item.kind !== 'text' && item.kind !== 'effect' && item.kind !== 'sticker'
 }
 
 export function isTextItem(item: ProjectItem): item is TextItem {
   return item.kind === 'text'
+}
+
+export function isOverlayItem(item: ProjectItem): item is OverlayItem {
+  return item.kind === 'effect' || item.kind === 'sticker'
 }
 
 /** 外部 JSON（草稿、预设、库）的统一对象形态。 */

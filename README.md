@@ -30,7 +30,7 @@
 | 界面语言 | 8（含阿拉伯语整站 RTL） |
 | 数据库 | MySQL 8 或 PostgreSQL（安装时二选一） |
 
-> 当前版本 **v1.8.0**（[Release 说明](https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/tag/v1.8.0)）：「商务人脉」整组替换为「AI社交」——入口与 AIworkin 的 DSH 社交插件一致（聊天 / 分身 / 人脉 / 小组 / 招聘 / 撮合 / 技能市场 / 应用市场 / 好友 / 私信 / 通知 / 开发者），社交数据全部落在 AIworkin，绑定 AIPDD API Key 后进入；一个账号可绑定多把 Key，插件通知按 Key 所属账号聚合进本站铃铛。AWBot 安卓客户端与 AWBotDSH PC 客户端随本 Release 提供（安装包可下载）；AWBotDSH 桌面端与 DSH 插件源码同在本仓库 [`awbotdsh-client/`](awbotdsh-client/PROVENANCE.md)（上游 MIT，含 AIPDD / VectCut / Drama 等插件与打包说明）。
+> 当前版本 **v1.8.0**（[Release 说明](https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/tag/v1.8.0)）：「商务人脉」整组替换为「AI社交」——入口与 AIworkin 的 DSH 社交插件一致（聊天 / 分身 / 人脉 / 小组 / 招聘 / 撮合 / 技能市场 / 应用市场 / 好友 / 私信 / 通知 / 开发者），社交数据全部落在 AIworkin，绑定 AIPDD API Key 后进入；一个账号可绑定多把 Key，插件通知按 Key 所属账号聚合进本站铃铛。AWBot 安卓客户端与 AWBotDSH PC 客户端随本 Release 提供（安装包可下载）；AWBotDSH 桌面端与 DSH 插件源码同在本仓库 [`awbotdsh-client/`](awbotdsh-client/SOURCE.md)（上游 MIT，含 AIPDD / VectCut / Drama 等插件与打包说明）。
 
 ---
 
@@ -73,7 +73,7 @@
 2. 在这台电脑安装 AWBotDSH，填一个模型渠道（OpenAI 兼容 / Anthropic）并选工作区，把连接码填回平台完成配对；
 3. 在平台主机对话里直接派活，或建定时任务；其余 N 台重复第 1–2 步，即可在同一平台统一调度。
 
-> 技术方案、协议与安全红线见 [`docs/Agent-Bot方案.md`](docs/Agent-Bot方案.md)；AWBotDSH 客户端安装包随 Release 下载，客户端与 DSH 插件源码同在本仓库 [`awbotdsh-client/`](awbotdsh-client/PROVENANCE.md)（上游 MIT，含打包与自证说明）。客户端与手机端都会检查本仓库的最新 Release 提醒新版本，发布时的资产命名与覆盖步骤见 [`docs/客户端发布与升级提醒约定.md`](docs/客户端发布与升级提醒约定.md)。
+> 技术方案、协议与安全红线见 [`docs/Agent-Bot方案.md`](docs/Agent-Bot方案.md)；AWBotDSH 客户端安装包随 Release 下载，客户端与 DSH 插件源码同在本仓库 [`awbotdsh-client/`](awbotdsh-client/SOURCE.md)（上游 MIT，含打包与自证说明）。客户端与手机端都会检查本仓库的最新 Release 提醒新版本，发布时的资产命名与覆盖步骤见 [`docs/客户端发布与升级提醒约定.md`](docs/客户端发布与升级提醒约定.md)。
 
 ### 指纹浏览器矩阵：一个 Agent-Bot 最多 100 个独立窗口
 
@@ -744,7 +744,7 @@ pwsh scripts/smoke-aipdd-platform-key.ps1  # 平台 AIPDD Key：密文不外泄 
 
 平台侧源码（后端、前端、契约包与平台脚本）以 [GNU Affero General Public License v3.0](LICENSE)（AGPL-3.0-only）开源；
 [`awbot-app/`](awbot-app/PROVENANCE.md) 收录的是 AWBot 安卓客户端的 AGPL 对应源码；
-AWBotDSH 桌面客户端与 DSH 插件源码收录在 [`awbotdsh-client/`](awbotdsh-client/PROVENANCE.md)，按上游 MIT 许可提供。
+AWBotDSH 桌面客户端与 DSH 插件源码收录在 [`awbotdsh-client/`](awbotdsh-client/SOURCE.md)，按上游 MIT 许可提供。
 **社区版与商业版的代码完全一致**——功能、模块、更新节奏没有任何差别，不购买任何授权也可以自由下载、
 部署、修改和商用，但须遵守 AGPL：通过网络向用户提供服务时，须向这些用户提供对应源码（第 13 条）。
 

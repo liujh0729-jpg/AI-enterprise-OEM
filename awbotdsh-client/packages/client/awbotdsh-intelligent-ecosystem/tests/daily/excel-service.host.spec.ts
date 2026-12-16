@@ -22,6 +22,7 @@ const encoder = new TextEncoder()
 function fixture(): ExcelSheet[] {
   return [
     {
+      id: 'sheet-orders',
       name: '订单',
       merges: ['A1:D1'],
       rows: [
@@ -30,7 +31,7 @@ function fixture(): ExcelSheet[] {
         [{ value: '钢笔' }, { value: 10 }, { value: 5 }, { value: null }],
       ],
     },
-    { name: '价格表', merges: [], rows: [[{ value: '产品' }, { value: '单价' }], [{ value: '笔记本' }, { value: 50 }]] },
+    { id: 'sheet-prices', name: '价格表', merges: [], rows: [[{ value: '产品' }, { value: '单价' }], [{ value: '笔记本' }, { value: 50 }]] },
   ]
 }
 
@@ -72,7 +73,6 @@ describe('excel service storage', () => {
   it('imports an xlsx into a project and summarises it in the list', async () => {
     const project = await service.importXlsx({ bytes: source, filename: '销售明细.xlsx' })
     expect(project.title).toBe('销售明细')
-    expect(project.sourceName).toBe('销售明细.xlsx')
     expect(project.sheets.map(sheet => sheet.name)).toEqual(['订单', '价格表'])
     expect(project.revision).toBe(0)
     const list = service.list()
@@ -122,17 +122,17 @@ describe('excel service AI operations', () => {
 
     expect(result.dryRun).toBe(false)
     expect(result.operations).toHaveLength(6)
-    const order = result.project.sheets.find(sheet => sheet.name === '订单')
+    const order = result.workbook.sheets.find(sheet => sheet.name === '订单')
     expect(order?.rows[1]?.[3]).toEqual({ value: null, formula: 'B2*C2' })
     // fillRange 的模板公式按相对引用平移
     expect(order?.rows[2]?.[3]).toEqual({ value: null, formula: 'B3*C3' })
     expect(order?.rows[3]?.[0]).toEqual({ value: '合计' })
     expect(order?.rows[3]?.[3]).toEqual({ value: null, formula: 'SUM(D2:D3)' })
-    expect(result.project.sheets.map(sheet => sheet.name)).toEqual(['订单', '价格表', '操作说明'])
-    expect(result.project.revision).toBe(1)
-    expect(result.project.model).toBe('p/m')
-    expect(result.changed).toBe(6)
-    expect(result.summary.join('\n')).toContain('订单：6 个单元格变更')
+    expect(result.workbook.sheets.map(sheet => sheet.name)).toEqual(['订单', '价格表', '操作说明'])
+    expect(result.workbook.revision).toBe(1)
+    // changed 只统计真正发生变化的单元格：D2/D3/D4/A4 四个；加表与改名不算单元格变更。
+    expect(result.changed).toBe(4)
+    expect(result.summary.join('\n')).toContain('订单：4 个单元格变更')
 
     const prompt = completeMock.mock.calls.at(-1)?.[0]
     expect(prompt?.system).toContain('VLOOKUP')
@@ -163,7 +163,7 @@ describe('excel service AI operations', () => {
       ],
     }))
     const result = await service.applyInstruction(id, { instruction: '插入一行一列' })
-    const order = result.project.sheets.find(sheet => sheet.name === '订单')
+    const order = result.workbook.sheets.find(sheet => sheet.name === '订单')
     expect(order?.rows).toHaveLength(4)
     // 原第 2 行下移到第 3 行，并在 B 列前插了一列
     expect(order?.rows[2]?.slice(0, 5)).toEqual([{ value: '笔记本' }, { value: null }, { value: 50 }, { value: 2 }, { value: 100, formula: 'B2*C2' }])
@@ -279,7 +279,7 @@ describe('excel office adapter', () => {
   })
 
   it('recalculates formulas through the host adapter and bumps the revision', async () => {
-    const recalculated = buildXlsx([{ name: '订单', merges: [], rows: [[{ value: 2, formula: '1+1' }]] }])
+    const recalculated = buildXlsx([{ id: 'sheet-recalc', name: '订单', merges: [], rows: [[{ value: 2, formula: '1+1' }]] }])
     const office = { convertToXlsx: vi.fn(async () => source), recalculateXlsx: vi.fn(async () => recalculated) }
     const withOffice = new ExcelService({ llm, office }, join(dir, 'office.recalc.json'))
     await withOffice.init()

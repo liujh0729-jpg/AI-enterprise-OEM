@@ -47,7 +47,7 @@ describe('workspace dependency ranges', () => {
     'apps/desktop', 'apps/desktop-host', 'benchmarks', 'website', 'python/sdk-runtime', 'tools/probe',
     'vendor/loader', 'native/system', 'native/system/packages/entry',
   ])('consumer %s', (dir) => {
-    it.each(['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'] as const)(
+    it.each(['dependencies', 'devDependencies', 'optionalDependencies'] as const)(
       'requires exact DSH and tilde vendor/native %s independently of the consumer name',
       (section) => {
         const consumer = (name: string, range: string): WorkspaceManifest => ({
@@ -80,6 +80,23 @@ describe('workspace dependency ranges', () => {
         expect(check('external', '^1.2.3')).toEqual([])
       },
     )
+
+    it('accepts permissive peer ranges so plugins stay usable across DSH versions', () => {
+      const consumer: WorkspaceManifest = {
+        dir,
+        manifest: {
+          name: 'consumer',
+          peerDependencies: {
+            '@deepseek-ai/dsh': '*',
+            '@deepseek-ai/dsh-tools': '*',
+            '@deepseek-ai/cordis': '*',
+            '@deepseek-ai/node-addon-system': '*',
+            '@other/helper': '*',
+          },
+        },
+      }
+      expect(checkWorkspaceProtocol([dependency, cli, vendor, native, platform, unrelated, consumer])).toEqual([])
+    })
   })
 })
 

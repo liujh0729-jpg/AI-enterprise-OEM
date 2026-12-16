@@ -2,8 +2,8 @@ import http from 'node:http'
 import type { IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { ComfyRuntime, EVENTS_COOKIE, EXTERNAL_SESSION } from '../src/comfyui/host/runtime.js'
-import { VideoMedia } from '../src/comfyui/host/media.js'
+import { ComfyRuntime, EVENTS_COOKIE, EXTERNAL_SESSION } from '../src/tools/comfyui/host/runtime.js'
+import { VideoMedia } from '../src/tools/comfyui/host/media.js'
 
 // An EventSource cannot send a header, so the task-event stream used to carry the master token in
 // its URL — where browser history, proxy logs and Referer keep it. These specs pin the replacement:

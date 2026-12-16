@@ -146,6 +146,7 @@ function setValue(root: HTMLElement, id: string, value: string): void {
   const node = root.querySelector('#' + id) as HTMLInputElement | HTMLSelectElement | null
   if (!node) throw new Error('missing #' + id)
   node.value = value
+  node.dispatchEvent(new window.Event('input', { bubbles: true }))
 }
 
 const CATALOG = {
@@ -170,96 +171,159 @@ function modelRoot(dp: SettingsRuntime, tab: string): HTMLElement {
 }
 
 describe('设置 → 分区与模型分类', () => {
-  it('左侧只有创作、模型、目录、资产（OSS）四个分区', () => {
+  it('左侧只有创作、模型、数字资产三个分区', () => {
     const { dp } = boot({ mediaModels: CATALOG })
     const root = rootOf(dp.renderSettings())
     const buttons = [...root.querySelectorAll('.settings-nav button')] as HTMLElement[]
-    expect(buttons.map(button => button.textContent)).toEqual(['创作', '模型', '目录', '资产（OSS）'])
-    expect(buttons.map(button => button.getAttribute('data-section'))).toEqual(['production', 'models', 'directory', 'assets'])
+    expect(buttons.map(button => button.textContent)).toEqual(['创作', '模型', '数字资产'])
+    expect(buttons.map(button => button.getAttribute('data-section'))).toEqual(['production', 'models', 'assets'])
     expect(root.querySelectorAll('.settings-body > .panel').length).toBe(1)
     expect(root.querySelector('#set-appearance')).not.toBeNull()
-    // 目录与同步是独立分区，不再并进创作页。
-    expect(root.querySelector('#set-workspace')).toBeNull()
-    expect(root.querySelector('#set-sync-project')).toBeNull()
+    // AI 剪映自动化、目录与同步都并入创作页。
+    expect(root.querySelector('#set-vectcut-dir')).not.toBeNull()
+    expect(root.querySelector('#set-workspace')).not.toBeNull()
+    expect(root.querySelector('#set-sync-project')).not.toBeNull()
     // 独立网关 / MediaKit / TOS 分区与入口都不再存在。
     expect(root.querySelector('.settings-note')).toBeNull()
     expect(root.querySelector('[data-act="save-mediakit"]')).toBeNull()
     expect(root.querySelector('[data-act="clear-mediakit"]')).toBeNull()
   })
 
-  it('目录分区承载工作区目录与产物同步，独立于创作页', () => {
+  it('创作分区承载 AI 剪映自动化、工作区目录与产物同步', () => {
     const { dp } = boot({ mediaModels: CATALOG })
-    const directory = sectionOf(dp, 'directory')
-    expect(directory.querySelector('h2')?.textContent).toBe('目录')
-    expect(directory.querySelector('#set-workspace')).not.toBeNull()
+    const production = sectionOf(dp, 'production')
+    expect(production.querySelector('h2')?.textContent).toBe('影视生产设置')
+    expect(production.querySelector('#set-vectcut-dir')).not.toBeNull()
+    expect(production.querySelector('#set-workspace')).not.toBeNull()
     for (const id of ['set-sync-project', 'set-sync-local', 'set-sync-cloud']) {
-      expect(directory.querySelector(`#${id}`), id).not.toBeNull()
+      expect(production.querySelector(`#${id}`), id).not.toBeNull()
     }
   })
 
-  it('模型页包含文本模型与媒体网关的只读状态，并提供 MediaKit 的设置入口说明', () => {
+  it('模型页不再展示文本与媒体网关的只读状态块', () => {
     const { dp } = boot({ mediaModels: CATALOG })
     ;(dp.state.data.settings as Record<string, unknown>).textSelection = { provider: 'DeepSeek', model: 'V4' }
     const models = modelRoot(dp, 'image')
-    expect(models.textContent).toContain('文本与媒体网关')
-    expect(models.textContent).toContain('DeepSeek / V4')
-    expect(models.textContent).toContain('媒体网关')
-    expect(models.textContent).toContain('已接入')
-    expect(models.textContent).toContain('火山 AI MediaKit 请在「设置 → 模型 → 第三方模型提供商 → 火山引擎 AI MediaKit」中选择添加')
+    expect(models.textContent).not.toContain('文本与媒体网关')
+    expect(models.textContent).not.toContain('网关归属')
+    expect(models.textContent).not.toContain('数据目录')
+    expect(models.textContent).not.toContain('火山 AI MediaKit 请在')
     // 不再是独立的「模型与媒体网关」分区。
     expect(models.textContent).not.toContain('模型与媒体网关')
     expect(models.querySelector('[data-act="save-mediakit"]')).toBeNull()
   })
 
-  it('资产（OSS）面板合并本地/Aliyun/Tencent/TOS，切到 TOS 时才显示 TOS 字段', () => {
-    const { dp } = boot({ mediaModels: CATALOG, tos: { hasAccessKey: true, hasSecretKey: false }, withEvents: true })
+  it('资产面板只留 IPv6 直连与数字资产管理两个默认勾选的开关，不再渲染对象存储表单', () => {
+    const { dp } = boot({ mediaModels: CATALOG, withEvents: true })
     dp.state.settingsSection = 'assets'
     const app = document.getElementById('app') as HTMLElement
     app.innerHTML = dp.renderSettings()
-    expect(app.querySelector('h2')?.textContent).toBe('资产（OSS）')
-    expect(app.querySelector('#set-asset-channel')).not.toBeNull()
-    expect(app.querySelector('#set-asset-public')).not.toBeNull()
-    expect(app.querySelector('#set-aliyun-bucket')).not.toBeNull()
-    expect(app.querySelector('#set-tencent-bucket')).not.toBeNull()
-    const tosBox = app.querySelector('[data-asset-tos]') as HTMLElement
-    expect(tosBox).not.toBeNull()
-    // 默认本地通道：TOS 字段在 DOM 里但收起。
-    expect(tosBox.hidden).toBe(true)
-    expect(tosBox.querySelector('#set-tos-bucket')).not.toBeNull()
-    expect(tosBox.querySelector('[data-act="save-tos"]')).not.toBeNull()
-    expect(tosBox.querySelector('[data-act="test-tos"]')).not.toBeNull()
-    expect(tosBox.querySelector('[data-act="clear-tos"]')).not.toBeNull()
+    expect(app.querySelector('h2')?.textContent).toBe('数字资产')
+    // 两个开关默认都勾选。
+    const ipv6 = app.querySelector('#set-asset-ipv6') as HTMLInputElement
+    const platform = app.querySelector('#set-asset-platform') as HTMLInputElement
+    expect(ipv6.checked).toBe(true)
+    expect(platform.checked).toBe(true)
+    // IPv6 地址字段随勾选显示，placeholder 保留。
+    const field = app.querySelector('[data-asset-ipv6-field]') as HTMLElement
+    expect(field.hidden).toBe(false)
+    expect((app.querySelector('#set-asset-public') as HTMLInputElement).placeholder).toBe('http://[240e::1]:3080')
+    // 对象存储的桶与密钥表单整体不再渲染。
+    for (const id of ['set-asset-channel', 'set-aliyun-bucket', 'set-tencent-bucket', 'set-tos-bucket']) {
+      expect(app.querySelector(`#${id}`), id).toBeNull()
+    }
+    expect(app.querySelector('[data-asset-tos]')).toBeNull()
+    expect(app.querySelector('[data-act="save-tos"]')).toBeNull()
+    expect(app.querySelector('[data-act="test-tos"]')).toBeNull()
+    expect(app.querySelector('[data-act="clear-tos"]')).toBeNull()
+    // 保存与测试按钮保留。
+    expect(app.querySelector('[data-act="save-asset-channel"]')).not.toBeNull()
+    expect(app.querySelector('[data-act="test-asset-channel"]')).not.toBeNull()
+  })
 
-    // 选到 TOS 通道：整页重绘后 TOS 字段展开，敏感字段只显示已保存/未保存。
-    dp.state.data.assetChannel = { channel: 'tos' }
+  it('取消 IPv6 隐藏地址输入；只勾数字资产时保存地址为空；都不勾禁用保存', () => {
+    const { dp, calls } = boot({ mediaModels: CATALOG, assetChannel: { ready: true, channel: 'platform' }, withEvents: true })
+    dp.state.settingsSection = 'assets'
+    const app = document.getElementById('app') as HTMLElement
     app.innerHTML = dp.renderSettings()
-    const visible = app.querySelector('[data-asset-tos]') as HTMLElement
-    expect(visible.hidden).toBe(false)
-    expect((visible.querySelector('#set-tos-ak') as HTMLInputElement).placeholder).toBe('已保存（留空不改）')
-    expect((visible.querySelector('#set-tos-sk') as HTMLInputElement).placeholder).toBe('未保存')
-    // 通道选择切换时只切显隐，不重绘。
-    const select = app.querySelector('#set-asset-channel') as HTMLSelectElement
-    select.value = 'local'
-    select.dispatchEvent(new window.Event('change', { bubbles: true }))
-    expect(visible.hidden).toBe(true)
+    // 保存会触发重绘，每次操作前重新取节点。
+    const toggle = (id: string, checked: boolean): void => {
+      const box = app.querySelector('#' + id) as HTMLInputElement
+      box.checked = checked
+      box.dispatchEvent(new window.Event('change', { bubbles: true }))
+    }
+    const field = (): HTMLElement => app.querySelector('[data-asset-ipv6-field]') as HTMLElement
+    const save = (): HTMLButtonElement => app.querySelector('[data-act="save-asset-channel"]') as HTMLButtonElement
+
+    // 取消 IPv6：只切显隐，不重绘。
+    toggle('set-asset-ipv6', false)
+    expect(field().hidden).toBe(true)
+    expect(save().disabled).toBe(false)
+    setValue(app, 'set-asset-public', 'http://[240e::1]:3080')
+    click(app, 'save-asset-channel')
+    expect(calls).toEqual([{ path: '/asset-channel', body: { assetChannel: 'local', assetPublicBaseUrl: '' } }])
+
+    // 只勾 IPv6：提交本地地址。
+    calls.length = 0
+    toggle('set-asset-ipv6', true)
+    expect(field().hidden).toBe(false)
+    click(app, 'save-asset-channel')
+    expect(calls).toEqual([{ path: '/asset-channel', body: { assetChannel: 'local', assetPublicBaseUrl: 'http://[240e::1]:3080' } }])
+
+    // 两项都勾：仍然是本地通道 + IPv6 地址（数字资产优先由宿主判定）。
+    calls.length = 0
+    click(app, 'save-asset-channel')
+    expect(calls).toEqual([{ path: '/asset-channel', body: { assetChannel: 'local', assetPublicBaseUrl: 'http://[240e::1]:3080' } }])
+
+    // 都不勾：保存禁用并提示至少选一项。
+    toggle('set-asset-ipv6', false)
+    toggle('set-asset-platform', false)
+    expect(save().disabled).toBe(true)
+    const none = app.querySelector('[data-asset-none]') as HTMLElement
+    expect(none.hidden).toBe(false)
+    expect(none.textContent).toContain('至少选择一项')
+    calls.length = 0
+    save().click()
+    expect(calls).toEqual([])
+  })
+
+  it('数字资产未配置好云端资产来源时在开关旁给出提示与去配置指引', () => {
+    const { dp } = boot({
+      mediaModels: CATALOG,
+      assetChannel: { channel: 'local', ready: false, detail: '本地直连缺少公开地址' },
+    })
+    const app = sectionOf(dp, 'assets')
+    const hint = app.querySelector('[data-asset-platform-hint]')
+    expect(hint).not.toBeNull()
+    expect(hint?.textContent).toContain('设置 → 应用设置 → 数字资产')
+    // 状态行显示未就绪详情。
+    expect(app.querySelector('[data-asset-status]')?.textContent).toContain('未就绪')
+    expect(app.querySelector('[data-asset-status]')?.textContent).toContain('本地直连缺少公开地址')
+
+    // 已就绪时：显示当前来源，不再出现去配置提示。
+    dp.state.data.assetChannel = { channel: 'platform', ready: true }
+    const ready = sectionOf(dp, 'assets')
+    expect(ready.querySelector('[data-asset-platform-hint]')).toBeNull()
+    expect(ready.querySelector('[data-asset-status]')?.textContent).toContain('AWBotDSH 数字资产管理')
   })
 
   it('旧分区 id 归到新分区，不会停在不存在的页签', () => {
     const { dp } = boot({ mediaModels: CATALOG })
-    expect(sectionOf(dp, 'tos').querySelector('#set-asset-channel')).not.toBeNull()
-    expect(sectionOf(dp, 'assetChannel').querySelector('#set-asset-channel')).not.toBeNull()
-    expect(sectionOf(dp, 'gateway').querySelectorAll('.model-tabs button').length).toBe(9)
-    expect(sectionOf(dp, 'mediakit').querySelectorAll('.model-tabs button').length).toBe(9)
-    // directory 已是独立分区，不再归到创作页。
+    expect(sectionOf(dp, 'tos').querySelector('#set-asset-ipv6')).not.toBeNull()
+    expect(sectionOf(dp, 'assetChannel').querySelector('#set-asset-platform')).not.toBeNull()
+    expect(sectionOf(dp, 'gateway').querySelectorAll('.model-tabs button').length).toBe(10)
+    expect(sectionOf(dp, 'mediakit').querySelectorAll('.model-tabs button').length).toBe(10)
+    // directory 归到创作页，剪辑草稿目录与工作区字段一起出现。
     const directory = sectionOf(dp, 'directory')
     expect(directory.querySelector('#set-workspace')).not.toBeNull()
-    expect(directory.querySelector('#set-appearance')).toBeNull()
+    expect(directory.querySelector('#set-vectcut-dir')).not.toBeNull()
+    expect(directory.querySelector('#set-appearance')).not.toBeNull()
   })
 
-  it('按分类列出模型：图片、视频、音频、音乐、文本、视觉、向量、超清、其它，由用户自己设默认', () => {
+  it('按分类列出模型：图片、视频、音频、音乐、文本、视觉、分镜修复、向量、超清、其它，由用户自己设默认', () => {
     const { dp } = boot({ mediaModels: CATALOG })
     const image = modelRoot(dp, 'image')
-    expect(image.querySelectorAll('.model-tabs button').length).toBe(9)
+    expect(image.querySelectorAll('.model-tabs button').length).toBe(10)
     const rows = Array.from(image.querySelectorAll('.model-row')) as HTMLElement[]
     expect(rows.length).toBe(2)
     expect(rows[0]?.textContent).toContain('ap-seedream-5.0-pro')
@@ -274,6 +338,9 @@ describe('设置 → 分区与模型分类', () => {
 
     const audio = modelRoot(dp, 'audio')
     expect(audio.textContent).toContain('ap-indextts-2')
+    // 字幕识别归音频分类展示，不单独设页签。
+    expect(audio.textContent).toContain('ap-asr-1')
+    expect(audio.querySelectorAll('.model-tabs button').length).toBe(10)
 
     const music = modelRoot(dp, 'music')
     expect(music.textContent).toContain('ap-music-1')
@@ -299,7 +366,7 @@ describe('设置 → 分区与模型分类', () => {
     expect(enhance.querySelector('[data-act="set-default-model"]')?.getAttribute('data-category')).toBe('enhance')
 
     const other = modelRoot(dp, 'other')
-    expect(other.textContent).toContain('ap-asr-1')
+    // 「其它」只展示，不设默认：字幕识别已归音频分类，不再出现在这里。
     expect(other.querySelector('[data-act="set-default-model"]')).toBeNull()
     expect(other.textContent).toContain('不设默认')
   })
@@ -326,84 +393,33 @@ describe('设置 → 分区与模型分类', () => {
     expect(enhance.querySelectorAll('.model-row').length).toBe(0)
   })
 
-  it('保存与测试仍走原接口，请求体字段不变', () => {
+  it('保存与测试仍走原接口，测试结果回到状态行', async () => {
     const { dp, calls } = boot({ mediaModels: CATALOG, withEvents: true })
     dp.state.settingsSection = 'assets'
     document.getElementById('app')!.innerHTML = dp.renderSettings()
     const page = document.getElementById('app') as unknown as HTMLElement
 
-    setValue(page, 'set-asset-channel', 'tos')
     setValue(page, 'set-asset-public', 'http://[240e::1]:3080')
-    setValue(page, 'set-aliyun-region', 'cn-shanghai')
-    setValue(page, 'set-aliyun-bucket', 'ali-bucket')
-    setValue(page, 'set-aliyun-endpoint', 'https://oss.example.com')
-    setValue(page, 'set-aliyun-prefix', 'ali/')
-    setValue(page, 'set-aliyun-ak', 'ali-ak')
-    setValue(page, 'set-aliyun-sk', 'ali-sk')
-    setValue(page, 'set-aliyun-token', 'ali-token')
-    setValue(page, 'set-tencent-region', 'ap-shanghai')
-    setValue(page, 'set-tencent-bucket', 'cos-bucket')
-    setValue(page, 'set-tencent-prefix', 'cos/')
-    setValue(page, 'set-tencent-id', 'cos-id')
-    setValue(page, 'set-tencent-key', 'cos-key')
-    setValue(page, 'set-tencent-token', 'cos-token')
     click(page, 'save-asset-channel')
     expect(calls).toEqual([{
       path: '/asset-channel',
-      body: {
-        assetChannel: 'tos',
-        assetPublicBaseUrl: 'http://[240e::1]:3080',
-        aliyunOssRegion: 'cn-shanghai',
-        aliyunOssBucket: 'ali-bucket',
-        aliyunOssEndpoint: 'https://oss.example.com',
-        aliyunOssPrefix: 'ali/',
-        aliyunAccessKeyId: 'ali-ak',
-        aliyunAccessKeySecret: 'ali-sk',
-        aliyunSecurityToken: 'ali-token',
-        tencentCosRegion: 'ap-shanghai',
-        tencentCosBucket: 'cos-bucket',
-        tencentCosPrefix: 'cos/',
-        tencentSecretId: 'cos-id',
-        tencentSecretKey: 'cos-key',
-        tencentSessionToken: 'cos-token',
-      },
+      body: { assetChannel: 'local', assetPublicBaseUrl: 'http://[240e::1]:3080' },
     }])
 
+    // 测试按钮仍打原接口，结果写回资产区状态行而不是弹窗。
     calls.length = 0
-    setValue(page, 'set-tos-enabled', '1')
-    setValue(page, 'set-tos-region', 'cn-shanghai')
-    setValue(page, 'set-tos-bucket', 'tos-bucket')
-    setValue(page, 'set-tos-endpoint', 'https://tos.example.com')
-    setValue(page, 'set-tos-prefix', 'tos/')
-    setValue(page, 'set-tos-public', 'https://cdn.example.com')
-    setValue(page, 'set-tos-frame', '0')
-    setValue(page, 'set-tos-ak', 'tos-ak')
-    setValue(page, 'set-tos-sk', 'tos-sk')
-    setValue(page, 'set-tos-token', 'tos-token')
-    click(page, 'save-tos')
-    expect(calls).toEqual([{
-      path: '/tos',
-      body: {
-        tosEnabled: true,
-        tosRegion: 'cn-shanghai',
-        tosBucket: 'tos-bucket',
-        tosEndpoint: 'https://tos.example.com',
-        tosPrefix: 'tos/',
-        tosPublicBaseUrl: 'https://cdn.example.com',
-        tosUseForVideoFrame: false,
-        accessKeyId: 'tos-ak',
-        secretAccessKey: 'tos-sk',
-        sessionToken: 'tos-token',
-      },
-    }])
-
-    calls.length = 0
+    // oxlint-disable-next-line typescript/no-misused-promises -- 被测代码等待的是 api 返回的 Promise，桩必须返回 Promise
+    ;(dp.api as unknown as ReturnType<typeof vi.fn>).mockImplementation((path: string, body?: unknown) => {
+      calls.push(body === undefined ? { path } : { path, body })
+      return Promise.resolve({ ok: true, channel: 'platform', url: 'https://cdn.example.com/a.png' })
+    })
     click(page, 'test-asset-channel')
-    click(page, 'test-tos')
-    expect(calls).toEqual([
-      { path: '/asset-channel-test', body: {} },
-      { path: '/tos-test', body: {} },
-    ])
+    expect(calls).toEqual([{ path: '/asset-channel-test', body: {} }])
+    await Promise.resolve()
+    await Promise.resolve()
+    const testLine = page.querySelector('[data-asset-test]')
+    expect(testLine?.textContent).toContain('platform')
+    expect(testLine?.textContent).toContain('https://cdn.example.com/a.png')
   })
 
   it('外观主题由插件设置三态控制，跟随客户端时取宿主主题', () => {

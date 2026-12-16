@@ -1,7 +1,7 @@
 # 创作插件组件验收（v1）
 
 - 标尺：[ARCHITECTURE.md](ARCHITECTURE.md)（冻结 v1.0）、[CONTRACT.md](CONTRACT.md)
-- 写法：每条写「期望」（用户/模型可见结果）+「证据」（命令或测试文件）。**没有实跑过的项一律记入 §8，不写「已通过」。**
+- 写法：每条写「期望」（用户/模型可见结果）+「证据」（命令或测试文件）。**没有实跑过的项一律记入 §9，不写「已通过」。**
 - 通用命令（仓库根目录）：
 
 ```bash
@@ -9,20 +9,21 @@ pnpm install
 pnpm --filter @aipdd/dsh-awbotdsh-media check
 pnpm --filter @aipdd/dsh-awbotdsh-media bundle
 pnpm exec vitest run packages/client/awbotdsh-media/tests
-pnpm --filter @aipdd/dsh-awbotdsh-media smoke   # 见 §7，无密钥时媒体阶段自动跳过
+pnpm --filter @aipdd/dsh-awbotdsh-media smoke   # 见 §8，无密钥时媒体阶段自动跳过
 ```
 
 ## 1. 首页入口卡片
 
-首页是卡片式入口：**5 个主入口**，另加 1 张「3D / 白模」素材卡，卡片总数 6。ComfyUI 依赖本机服务与可选安装，固定为最后一张卡，不挡开箱即用的入口。
+首页只有一个板块。**图像与音视频** 6 张卡（AI图像创作 → 音视频工具 → 影视画布 → AI 剪映自动化 → 3D导演台 → ComfyUI，ComfyUI 依赖本机服务与可选安装，固定为最后一张）；原「自媒体运营」三张卡已下线并并入智慧生态插件的 AI Word 编辑器。
 
 | # | 验收项 | 期望 | 证据 |
 | --- | --- | --- | --- |
-| 1.1 | 卡片集合与顺序 | 固定 6 张：音视频工具 → 影视画布 → AI 剪映自动化 → AI图像创作 → 3D / 白模（素材卡）→ ComfyUI（最后一张）；两次渲染顺序一致 | `panel/app.js` `renderHome()` 的 `cards`；`panel/locales.js` `home.*` 中英成对；`tests/panel-home.client.spec.ts`（顺序稳定） |
-| 1.2 | 旧卡移除 | 首页不再出现「图像创作工具」卡片，图像能力只在编辑器右侧面板 | `tests/image-editor-card.client.spec.ts`（`#app .feature-card` 为 6、不存在 `[data-act="open-image-tools"]`、页面不含「图像创作工具」） |
-| 1.3 | AI图像创作卡片 | 点「打开」向宿主发 `awbotdsh-media:open-image-editor`（同源）；编辑器以全屏 workbench 打开 | 同上（断言 postMessage 载荷 + origin）；`src/client/index.ts` `openImageEditor` |
-| 1.4 | 旧深链兼容 | 旧 action `open-image-tools` 仍转发为 `open-tools` + `category=image`，不报错、不残留卡片 | 同上第二个用例 |
-| 1.5 | 旧岗位引导已移除 | 首页没有岗位引导、工作方式徽章、下一步与切换入口；旧的 persona 存储键不再重排卡片；文案里没有 `persona.*` 键 | `tests/panel-home.client.spec.ts`（无 `[data-act^="persona-"]`、旧键失效、locale 无 `persona.*`） |
+| 1.1 | 一个板块 | 首页只有 `#app .card-group` 一区，标题为「图像与音视频」；有说明文字、非空卡片网格，`h3` 带 id 且 section 的 `aria-labelledby` 指向它 | `panel/app.js` `renderHome()`；`panel/locales.js` `home.section*`；`tests/panel-home.client.spec.ts` |
+| 1.2 | 图像与音视频卡片与顺序 | 固定 6 张，动作依次 `open-image-editor` → `open-tools` → `open-canvas` → `open-vectcut-ai` → `open-pro3d` → `open-comfyui`；两次渲染顺序一致 | 同上 |
+| 1.3 | 自媒体运营三张卡已移除 | 首页不再出现「多平台内容分发 / 公众号长文创作 / 社媒多平台帖文」，文案中无 `selfmedia.*` 与 `open-selfmedia` | `tests/panel-home.client.spec.ts` |
+| 1.4 | AI图像创作卡片 | 点「打开」向宿主发 `awbotdsh-media:open-image-editor`（同源）；编辑器以全屏 workbench 打开 | `tests/image-editor-card.client.spec.ts`；`src/client/index.ts` `openImageEditor` |
+| 1.5 | 旧深链兼容 | 旧 action `open-image-tools` 仍转发为 `open-tools` + `category=image`，不报错、不残留卡片 | `tests/image-editor-card.client.spec.ts` |
+| 1.6 | 旧岗位引导已移除 | 首页没有岗位引导、工作方式徽章、下一步与切换入口；旧的 persona 存储键不再重排卡片；文案里没有 `persona.*` 键 | `tests/panel-home.client.spec.ts` |
 
 ## 2. 「图片编辑」更名「AI图像创作」
 
@@ -68,22 +69,38 @@ pnpm --filter @aipdd/dsh-awbotdsh-media smoke   # 见 §7，无密钥时媒体�
 - Job 状态机：`queued → running → succeeded|failed|cancelled`（`queued` 可直接 `cancelled`），终态不可回退，非法迁移抛错；事件先落盘再 SSE，`Last-Event-ID` 可重放。
 - 证据：`tests/v1-routes.host.spec.ts`、`tests/contract-job.host.spec.ts`、`tests/contract-ids.host.spec.ts`、`tests/job-event-log.host.spec.ts`、`tests/library-artifact-store.host.spec.ts`、`tests/library-artifact-library.host.spec.ts`、`tests/beats-bindings.host.spec.ts`。
 
-## 6. AI 剪映自动化：模板库 / 预设库 / 草稿库 / 设置
+## 6. AI 剪映自动化：模板库 / 预设库 / 草稿库
 
-页签结构为「模板库（默认）/ 预设库 / 草稿库」+ 右上页内「设置」。「精选模板」不是独立页签：12 个精选模板与「我的」自建模板在同一网格混排，另有 全部/精选/我的 与品类筛选。
+页签结构为「模板库（默认）/ 预设库 / 草稿库」，没有「开始创作」页签，也没有页内设置按钮。「精选模板」不是独立页签：12 个精选模板与「我的」自建模板在同一网格混排，另有 全部/精选/我的 与品类筛选。
 
 | # | 验收项 | 期望 | 证据 |
 | --- | --- | --- | --- |
-| 6.1 | 模板库默认与混排 | 进入「AI 剪映自动化」默认是模板库；精选与「我的」同一网格，有 全部/精选/我的 + 品类筛选；顶部「创建模板」；创建类型 voiceover/storyboard/montage，选类型后风格跟随，模板名可回填 | `tests/panel-vectcut.client.spec.ts`（默认模板库、筛选、空库文案、创建模式与类型、使用精选/自建模板进入深度制作） |
+| 6.1 | 模板库默认与混排 | 进入「AI 剪映自动化」默认是模板库；精选与「我的」同一网格，有 全部/精选/我的 + 品类筛选；顶部「创建模板」；创建类型 voiceover/storyboard/montage，选类型后风格跟随，模板名可回填；没有「开始创作」页签或按钮 | `tests/panel-vectcut.client.spec.ts`（默认模板库、筛选、空库文案、创建模式与类型、使用精选/自建模板进入深度制作、无 create 页签） |
 | 6.2 | 内置预设 | 8 个内置预设排在磁盘预设之前，列表投影带 `builtin: true`；删除/改名被拒绝；`inspect`/`apply` 可直接解析内置预设；用户预设删除后不会回退成同名内置 | `tests/vectcut-builtin-presets.host.spec.ts` |
 | 6.3 | 自建模板 CRUD 与路径安全 | 创建后落盘 `templates/<id>/template.json` 并在列表标 `source: custom`；重命名/删除生效；非法参数回退默认值；id 越界与非法格式一律拒绝 | `tests/vectcut-custom-templates.host.spec.ts` |
 | 6.4 | 库分区块容错 | `GET /api/drama/vectcut/library` 返回 `templates/source`、`customTemplates`、`presets/builtin`、`drafts` 与按区块收集的 `errors`；单区块失败不拖垮其余区块 | 后端 spec：`tests/vectcut-library.host.spec.ts`（草稿/预设/精选模板分组）、`tests/vectcut-automation.host.spec.ts`（生成记录）；实现见 `src/app/vectcut-service.ts` 的 `vectcutLibrary()` |
 | 6.5 | 从最近生成创建预设 | 预设库只列已完成（done）且带 projectId 的自动化记录，按该项目提取占位符；记录无项目、旧 create 缺项目 id 时给可操作中文错误；「从项目提取」下拉已移除 | `tests/vectcut-builtin-presets.host.spec.ts`（预设动作：从自动化记录创建）；`tests/panel-vectcut.client.spec.ts`（无记录时的提示与创建入口） |
 | 6.6 | 生成结果区动作 | 结果区提供安装到剪映、打开剪映/CapCut、保存为我的模板、保存为预设、重新规划 | `tests/panel-vectcut.client.spec.ts`（生成结果区保存为模板/预设） |
-| 6.7 | 全局设置三分区 | 设置页左侧只有 创作 / 模型 / 资产（OSS）；「影视资产与目录」不再作为独立分区或卡片；项目目录与素材同步并入「影视生产设置」（id 仍为 `production`）；剪辑草稿目录移到「AI 剪映自动化 → 设置」 | `tests/settings-models.client.spec.ts`（分区集合、无影视资产与目录卡片、旧目录 id 归到影视生产设置）；`tests/panel-vectcut.client.spec.ts`（页内设置含剪辑草稿目录） |
-| 6.8 | 真机安装 | 真机安装剪映/CapCut、真实草稿打开仍为人工验收，不自动化 | 按 [vectcut-automation-environment.md](vectcut-automation-environment.md) §三 手测 |
+| 6.7 | 全局设置三分区与设置归位 | 设置页左侧只有 创作 / 模型 / 资产；剪辑草稿目录、项目目录与素材同步都并入「影视生产设置」（id 仍为 `production` 的「AI 剪映自动化」与「目录与同步」小节）；AI 剪映自动化工作区内不再有独立设置按钮 | `tests/settings-models.client.spec.ts`；`tests/panel-vectcut.client.spec.ts` |
+| 6.7a | 分类默认键与继承链 | 模型页 10 个页签（含「其它」仅展示、不持久化）；默认分类键为 text/vision/image/video/audio/asr/music/repair/embedding/enhance，`modelDefaults` 含 repair、不含 other；继承顺序 显式 → 创作默认 → 全局默认，全局层里 `awbotdshModelDefaults` 分类默认先于平台默认；服务未接入时按无默认处理；空串表示继承，「恢复继承」只清创作字段 | `tests/model-defaults.host.spec.ts`；`tests/model-catalog.host.spec.ts`；`tests/settings-model-inherit.client.spec.ts`；`tests/settings-models.client.spec.ts` |
+| 6.7b | 分镜修复的全局继承 | 修复步骤取创作 `repairSelection`，否则全局 repair 默认（先于平台默认），最后回落主文本模型 | `tests/model-defaults.host.spec.ts` |
+| 6.8 | 模板案例短片 | 12 个精选模板卡片带 4 秒静音循环短片；短片为 VectCut 模板清单 `previewVideoUrl` 的演示视频转码后随包存放（`assets/template-previews/<id>.mp4`），运行时只读本地接口，不联网；只有精选 id 能取到文件，未知/自建 id 返回 404 | `tests/vectcut-templates.host.spec.ts`（精选有路径、未知 id 为 null）；`tests/panel-vectcut.client.spec.ts`（精选卡含 video，自建卡不含） |
+| 6.9 | 预设套用可用 | 点预设卡「套用」后，套用表单出现在预设库顶部；提交调用 `apply_draft` 并带 presetId | `tests/panel-vectcut.client.spec.ts`（点套用出现表单、表单位于网格前、提交参数） |
+| 6.10 | 真机安装 | 真机安装剪映/CapCut、真实草稿打开仍为人工验收，不自动化 | 按 [vectcut-automation-environment.md](vectcut-automation-environment.md) §三 手测 |
 
-## 7. e2e 口径
+## 7. 资产设置（数字资产）
+
+设置 → 资产只有两个默认勾选的开关：IPv6 本机直连、AWBotDSH 数字资产管理；不再渲染对象存储（阿里云 / 腾讯云 / 火山 TOS）的桶与密钥表单。数字资产管理是资产主通道。
+
+| # | 验收项 | 期望 | 证据 |
+| --- | --- | --- | --- |
+| 7.1 | 只有两个开关 | `#set-asset-ipv6` 与 `#set-asset-platform` 默认勾选；`#set-asset-public` 的 placeholder 为 `http://[240e::1]:3080`；`#set-asset-channel`、`#set-aliyun-bucket`、`#set-tencent-bucket`、`#set-tos-bucket` 与 `[data-act="save-tos\|test-tos\|clear-tos"]` 都不存在；保存与测试按钮保留 | `tests/settings-models.client.spec.ts` |
+| 7.2 | 勾选组合与提交 | 取消 IPv6 只隐藏地址输入不重绘；保存提交 `{ assetChannel: 'local', assetPublicBaseUrl }`，只勾数字资产时地址为空串；两项都不勾时保存禁用并提示「至少选择一项」 | 同上 |
+| 7.3 | 未就绪提示 | 数字资产管理未就绪时开关旁提示去「设置 → 应用设置 → 数字资产」配置，状态行显示未就绪详情；就绪时显示当前来源「AWBotDSH 数字资产管理」且不再提示 | 同上 |
+| 7.4 | 资产通道解析 | 平台数字资产就绪时 `assetChannelStatus()` 报 `channel: 'platform'` 且 `ready: true`；上传走平台资产服务并把资产 id 记为 key；平台不可用时才看用户选定的对象存储通道 | `tests/asset-platform-channel.host.spec.ts`、`tests/asset-external.host.spec.ts`、`tests/cloud-asset-source.host.spec.ts` |
+| 7.5 | 云同步只走数字资产 | 云同步开启时先要求平台资产可用，未就绪则阻断（工具箱）或降级为警告（建项目）；上传成功后才写回外链，台账写回失败标记 pending 待重试 | `src/library/artifact-sync.ts`、`tests/cloud-asset-source.host.spec.ts` |
+
+## 8. e2e 口径
 
 本包**没有 Playwright / 浏览器 e2e**。「e2e」在这里只指以下三档，缺一档必须写明：
 
@@ -93,10 +110,11 @@ pnpm --filter @aipdd/dsh-awbotdsh-media smoke   # 见 §7，无密钥时媒体�
 
 现状（2026-12-14）：第 1 档已解除阻塞。`scripts/smoke.mjs` 不再引用已删除的 `drama_backend`，改用 `creation_*` 别名跑建项目 → 解析 → 分集 → 故事 → 剧本 → 分镜 → 导出，并新增 `/api/creation/v1` 读取与 `confirm`/`bind`/`resume` 规则断言；实跑 `node scripts/smoke.mjs` 通过（exit 0，输出 `tools=84 routes=17`，无密钥时 `media=skipped(no-aipdd-key)`）。因此 23 节点、AI图像创作与 v1 路由的 e2e 口径达到第 1 档；第 3 档真机旅程仍不自动化。
 
-## 8. 未验证项
+## 9. 未验证项
 
 - 未实跑：`check`、`bundle`（`lib/` 由更早的构建产物提供，本次未重跑）、`vitest`；仅实跑了 `node scripts/smoke.mjs`（通过）。
-- `scripts/smoke.mjs` 与已删除 `drama_backend` 的漂移已修（见 §7）；媒体阶段在无 AIPDD 密钥时明确跳过，不构成媒体链路证据。
+- `scripts/smoke.mjs` 与已删除 `drama_backend` 的漂移已修（见 §8）；媒体阶段在无 AIPDD 密钥时明确跳过，不构成媒体链路证据。
 - §3 AI 真实出图、剪映/CapCut 与 ComfyUI 真机旅程均无自动化证据。
 - §6 的模板库/预设库/草稿库改造：面板与宿主侧单测由改造方执行并通过；本次只改文档与 e2e 断言，未重跑 vitest，`apps/web/tests/awbotdsh-media-components.e2e.ts` 的新流程（模板库 → 创建模板 → 表单）未在真实浏览器执行。
 - Job 事件目前是 `jobs/events/<jobId>.jsonl`，架构 §5.4 要求的 SQLite 尚未落地。
+- 本次文档更新未重跑 vitest 或 smoke；§1 与 §7 列出的证据是仓库中已有的测试文件，不代表本轮重新执行过。

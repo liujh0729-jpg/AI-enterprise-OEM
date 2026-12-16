@@ -37,6 +37,18 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
       return error && error.message ? error.message : String(error)
     }
 
+    /** 点击处理器兜底：同步异常变成可见提示，绝不让按钮“点了没反应”。 */
+    function safe (fn: (...args: any[]) => any): (...args: any[]) => any {
+      return function () {
+        try {
+          return fn.apply(null, arguments as any)
+        } catch (error) {
+          toast(errorText(error), 'error')
+          return undefined
+        }
+      }
+    }
+
     /** 把网络类错误与常见服务端错误翻译成可行动的文案。 */
     function friendlyError (error: any): string {
       var code = error && error.code
@@ -51,8 +63,30 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
       return message
     }
 
+    /** 统一成 origin：补协议、裸 IPv6 自动加方括号、去掉路径与尾斜杠。 */
     function cleanHost (value: string): string {
-      return String(value || '').trim().replace(/\/+$/, '')
+      var raw = String(value || '').trim()
+      if (!raw) return ''
+      var match = raw.match(/^(https?:\/\/)/i)
+      var scheme = match ? match[1] : ''
+      var rest = match ? raw.slice(scheme.length) : raw
+      var authority = rest.split('/')[0] || ''
+      if (authority && authority.indexOf('[') !== 0 && (authority.match(/:/g) || []).length >= 2) {
+        authority = '[' + authority + ']'
+      }
+      var candidate = (scheme || 'http://') + authority
+      try {
+        return new URL(candidate).origin
+      } catch (error) {
+        void error
+        return candidate.replace(/\/+$/, '')
+      }
+    }
+
+    /** 可分享的会议链接：受邀者粘贴到邀请信息框即可自动填入。 */
+    function meetingLink (meeting: any, code: string): string {
+      var host = cleanHost(M.publicHost) || cleanHost((M.state && M.state.baseUrl) || window.location.origin)
+      return 'awbotdsh://meeting?' + new URLSearchParams({ host: host, meeting: meeting.id, code: normalizeCode(code) }).toString()
     }
 
     function normalizeCode (value: string): string {
@@ -80,11 +114,26 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
     /** 一段可直接发给对方的邀请信息；受邀者整段粘贴即可自动拆分。 */
     function inviteText (meeting: any, code: string): string {
       var host = cleanHost(M.publicHost) || cleanHost((M.state && M.state.baseUrl) || window.location.origin)
-      return ['【AWBotDSH 会议邀请】', '地址：' + host, '会议号：' + meeting.id, '邀请码：' + code].join('\n')
+      return [
+        '【AWBotDSH 会议邀请】',
+        '地址：' + host,
+        '会议号：' + meeting.id,
+        '邀请码：' + code,
+        '链接：' + meetingLink(meeting, code),
+      ].join('\n')
     }
 
     function parseInvite (text: string): boolean {
       var value = String(text || '')
+      // 分享链接优先：awbotdsh://meeting?host=...&meeting=...&code=...
+      var link = value.match(/awbotdsh:\/\/meeting\?([^\s]+)/i)
+      if (link) {
+        var params = new URLSearchParams(link[1])
+        M.guest.host = cleanHost(params.get('host') || '')
+        M.guest.meetingId = params.get('meeting') || ''
+        M.guest.code = params.get('code') || ''
+        return true
+      }
       var host = value.match(/(https?:\/\/[^\s，,；;]+)/)
       var meetingId = value.match(/会议号[:：]\s*([0-9a-zA-Z-]{6,40})/) || value.match(/(?:meeting\s*id)[:：]\s*([0-9a-z-]{6,40})/i)
       var code = value.match(/邀请码[:：]\s*([0-9A-Za-z-]{8,32})/) || value.match(/(?:invite\s*code)[:：]\s*([0-9a-z-]{8,32})/i)
@@ -145,7 +194,7 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
 
     function issueInvite (): void {
       M.busy = true
-      kit.api('meeting/invite').then(function () {
+      kit.api('meeting/invite', {}).then(function () {
         M.busy = false
         return loadState()
       }).catch(function (error) {
@@ -168,7 +217,7 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
           onClick: function (close: () => void) {
             close()
             call.stop(true)
-            kit.api('meeting/end').then(function () { return loadState() }).catch(reportError)
+            kit.api('meeting/end', {}).then(function () { return loadState() }).catch(reportError)
           },
         },
       ])
@@ -180,22 +229,37 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
 
     /** 会议室里也能继续邀请：生成邀请码并给出整段邀请信息。 */
     function inviteInRoom (): void {
-      kit.api('meeting/invite').then(function (invite: any) {
+      kit.api('meeting/invite', {}).then(function (invite: any) {
         var host = cleanHost(M.publicHost) || cleanHost((M.state && M.state.baseUrl) || window.location.origin)
         var build = function (value: string) {
           return ['【AWBotDSH 会议邀请】', '地址：' + value, '会议号：' + call.meeting.id, '邀请码：' + invite.code].join('\n')
         }
         var pre: any
+        var linkPre: any
+        var linkFor = function (value: string) {
+          return 'awbotdsh://meeting?' + new URLSearchParams({
+            host: cleanHost(value),
+            meeting: call.meeting.id,
+            code: normalizeCode(invite.code),
+          }).toString()
+        }
         var input = h('input', {
           value: host,
-          oninput: function (event: any) { pre.textContent = build(cleanHost(event.target.value)) },
+          oninput: function (event: any) {
+            pre.textContent = build(cleanHost(event.target.value))
+            linkPre.textContent = linkFor(event.target.value)
+          },
         })
         pre = h('pre', { class: 'meeting-invite-text' }, build(host))
+        linkPre = h('pre', { class: 'meeting-invite-text' }, linkFor(host))
         showModal(t('meeting.invite'), h('div', null,
           h('p', { class: 'muted' }, t('meeting.inviteReady')),
           h('label', { class: 'field' }, h('span', null, t('meeting.publicHostLabel')), input),
-          pre), [
+          pre,
+          h('p', { class: 'muted' }, t('meeting.linkHint')),
+          linkPre), [
           { label: t('meeting.copyInvite'), kind: 'primary', onClick: function (close: () => void) { copyText(pre.textContent); close() } },
+          { label: t('meeting.copyLink'), onClick: function () { copyText(linkPre.textContent) } },
           { label: t('common.cancel') },
         ])
       }).catch(reportError)
@@ -648,7 +712,7 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         call.listenOnly = true
         call.micReady = true
-        call.status = t('meeting.mediaUnsupported')
+        call.status = window.isSecureContext === false ? t('meeting.insecureContext') : t('meeting.mediaUnsupported')
         render()
         return Promise.resolve()
       }
@@ -697,7 +761,10 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
 
     function toggleMic (): void {
       if (!call.micTrack) {
-        acquireMic().then(syncSenders)
+        acquireMic().then(function () {
+          if (call.micTrack) syncSenders()
+          else permissionHelp('mic')
+        })
         return
       }
       call.micOn = !call.micOn
@@ -711,13 +778,53 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
         syncSenders()
         return
       }
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast(t('meeting.mediaUnsupported'), 'error'); return }
-      navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 360, frameRate: 24 }, audio: false }).then(function (stream) {
+      void requestCamera()
+    }
+
+    function requestCamera (): Promise<void> {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        toast(t('meeting.mediaUnsupported'), 'error')
+        return Promise.resolve()
+      }
+      const constraints = { video: { width: 640, height: 360, frameRate: 24 }, audio: false }
+      return navigator.mediaDevices.getUserMedia(constraints).then(function (stream) {
         stopTrack('camTrack')
         call.camTrack = stream.getVideoTracks()[0] || null
         call.camOn = Boolean(call.camTrack)
         syncSenders()
-      }).catch(function (error) { toast(errorText(error), 'error') })
+      }).catch(function (error) {
+        var name = error && error.name
+        if (name === 'NotAllowedError' || name === 'SecurityError') permissionHelp('camera')
+        else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') toast(t('meeting.noCamera'), 'error')
+        else toast(errorText(error), 'error')
+      })
+    }
+
+    /** 权限被拒的恢复指引：告诉用户在哪里改，并允许原地重试。 */
+    function permissionHelp (kind: 'mic' | 'camera'): void {
+      showModal(kind === 'mic' ? t('meeting.micBlockedTitle') : t('meeting.camBlockedTitle'), h('div', null,
+        h('p', null, kind === 'mic' ? t('meeting.micBlockedBody') : t('meeting.camBlockedBody')),
+        h('ul', null,
+          h('li', null, t('meeting.permStep1')),
+          h('li', null, t('meeting.permStep2')),
+          h('li', null, t('meeting.permStep3')))), [
+        {
+          label: t('meeting.retry'),
+          kind: 'primary',
+          onClick: function (close: () => void) {
+            close()
+            if (kind === 'mic') {
+              acquireMic().then(function () {
+                if (call.micTrack) syncSenders()
+                else permissionHelp('mic')
+              })
+            } else {
+              void requestCamera()
+            }
+          },
+        },
+        { label: t('common.cancel') },
+      ])
     }
 
     function toggleShare (): void {
@@ -751,11 +858,6 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
       })
     }
 
-    function pickFile (): void {
-      var input = document.getElementById('meeting-file') as HTMLInputElement
-      if (input) input.click()
-    }
-
     function playFile (event: any): void {
       var file = event.target && event.target.files && event.target.files[0]
       if (event.target) event.target.value = ''
@@ -780,6 +882,10 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
 
     function startPlayback (file: File): void {
       var element = document.createElement('video')
+      if (!(element as any).captureStream && !(element as any).mozCaptureStream) {
+        toast(t('meeting.captureUnsupported'), 'error')
+        return
+      }
       element.src = URL.createObjectURL(file)
       element.loop = false
       element.volume = 0
@@ -798,9 +904,19 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
         call.fileName = file.name
         call.fileVideoTrack = stream.getVideoTracks()[0] || null
         call.fileAudioTrack = stream.getAudioTracks()[0] || null
+        if (!call.fileVideoTrack && !call.fileAudioTrack) throw new Error(t('meeting.captureUnsupported'))
         call.playing = true
         syncSenders()
       }).catch(function (error) {
+        var name = error && error.name
+        if (name === 'NotAllowedError') {
+          // 自动播放被拦：需要一次真实点击再播放。
+          showModal(t('meeting.playFile'), h('p', null, t('meeting.playBlocked')), [
+            { label: t('meeting.playFile'), kind: 'primary', onClick: function (close: () => void) { close(); startPlayback(file) } },
+            { label: t('common.cancel'), onClick: function (close: () => void) { close(); stopFile() } },
+          ])
+          return
+        }
         toast(errorText(error), 'error')
         stopFile()
         syncSenders()
@@ -930,17 +1046,21 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
           ? h('p', { class: 'muted' }, t('meeting.waiting'))
           : null,
         h('div', { class: 'meeting-controls' },
-          h('button', { class: 'btn' + (call.micTrack && call.micOn ? ' primary' : ''), onclick: toggleMic }, micLabel),
-          type === 'video' ? h('button', { class: 'btn' + (call.camOn ? ' primary' : ''), onclick: toggleCamera }, call.camOn ? t('meeting.camOn') : t('meeting.camOff')) : null,
-          type === 'screen' ? h('button', { class: 'btn' + (call.sharing ? ' primary' : ''), onclick: toggleShare }, call.sharing ? t('meeting.stopShare') : t('meeting.share')) : null,
-          h('button', {
-            class: 'btn',
-            onclick: function () { if (call.playing) { stopFile(); syncSenders() } else pickFile() },
-          }, call.playing ? t('meeting.stopFile') : t('meeting.playFile')),
-          call.isOwner ? h('button', { class: 'btn', onclick: inviteInRoom }, t('meeting.invite')) : null,
-          h('button', { class: 'btn danger', onclick: function () { stopCall(null) } }, t('meeting.leave')),
-          call.isOwner ? h('button', { class: 'btn danger', onclick: endMeeting }, t('meeting.end')) : null,
-          h('input', { id: 'meeting-file', type: 'file', style: 'display:none', onchange: playFile })),
+          h('button', { class: 'btn' + (call.micTrack && call.micOn ? ' primary' : ''), onclick: safe(toggleMic) }, micLabel),
+          type === 'video' ? h('button', { class: 'btn' + (call.camOn ? ' primary' : ''), onclick: safe(toggleCamera) }, call.camOn ? t('meeting.camOn') : t('meeting.camOff')) : null,
+          type === 'screen' ? h('button', { class: 'btn' + (call.sharing ? ' primary' : ''), onclick: safe(toggleShare) }, call.sharing ? t('meeting.stopShare') : t('meeting.share')) : null,
+          call.playing
+            ? h('button', { class: 'btn', onclick: safe(function () { stopFile(); syncSenders() }) }, t('meeting.stopFile'))
+            : null,
+          // 原生 label 触发的文件选择最稳：不依赖对隐藏 input 的编程点击。
+          call.playing
+            ? null
+            : h('label', { class: 'btn' },
+              h('input', { id: 'meeting-file', type: 'file', style: 'display:none', onchange: safe(playFile) }),
+              t('meeting.playFile')),
+          call.isOwner ? h('button', { class: 'btn', onclick: safe(inviteInRoom) }, t('meeting.invite')) : null,
+          h('button', { class: 'btn danger', onclick: safe(function () { stopCall(null) }) }, t('meeting.leave')),
+          call.isOwner ? h('button', { class: 'btn danger', onclick: safe(endMeeting) }, t('meeting.end')) : null),
         h('h4', null, t('meeting.membersTitle')),
         h('div', { class: 'meeting-members' }, call.participants.map(function (participant: any) {
           return h('div', { class: 'meeting-member' },

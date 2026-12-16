@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -17,6 +17,15 @@ import { exportXmind, importXmind } from '../src/daily/mindmap/xmind/adapter.ts'
 import { readZip, writeZip } from '../src/daily/mindmap/xmind/zip.ts'
 
 const tempDirs: string[] = []
+
+/** 最小合法的 PNG 头部（IHDR），足够让服务按文件头识别类型并读出宽高。 */
+function tinyPng(width: number, height: number): Buffer {
+  const header = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52])
+  const size = Buffer.alloc(8)
+  size.writeUInt32BE(width, 0)
+  size.writeUInt32BE(height, 4)
+  return Buffer.concat([header, size, Buffer.from([8, 6, 0, 0, 0])])
+}
 
 afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { recursive: true, force: true })))
@@ -216,6 +225,102 @@ describe('mind map service', () => {
     expect(ids).toContain('root')
     expect(ids).toContain('n1')
     expect(ids).toContain('n2')
+  })
+
+  it('saves node images, rejects bad MIME and oversized payloads', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mm-image-'))
+    tempDirs.push(dir)
+    const service = new MindMapService({ root: dir })
+    await service.init()
+    const doc = await service.create({ title: 'Image', outline: '# 根 {#root}\n- 图 {#pic}' })
+    const png = tinyPng(4, 3)
+    const saved = await service.saveImage(doc.id, png.toString('base64'), '截图.png')
+    expect(saved.name).toMatch(/\.png$/u)
+    expect(saved.width).toBe(4)
+    expect(saved.height).toBe(3)
+    const asset = await service.assetFile(doc.id, saved.name)
+    expect(asset.type).toBe('image/png')
+    expect((await readFile(asset.path)).equals(png)).toBe(true)
+
+    await expect(service.saveImage(doc.id, Buffer.from('not an image').toString('base64'), 'x.png'))
+      .rejects.toMatchObject({ code: 'invalid_image_type' })
+    const big = Buffer.alloc(5 * 1024 * 1024 + 16)
+    Buffer.from([0x89, 0x50, 0x4e, 0x47]).copy(big)
+    await expect(service.saveImage(doc.id, big.toString('base64'), 'big.png'))
+      .rejects.toMatchObject({ code: 'image_too_large' })
+    // 路径穿越被 basename 收敛成普通文件名，再按不存在拒绝；非法字符则直接拒绝。
+    await expect(service.assetFile(doc.id, '../escape.png')).rejects.toMatchObject({ code: 'not_found' })
+    await expect(service.assetFile(doc.id, 'bad:name.png')).rejects.toMatchObject({ code: 'invalid_asset' })
+  })
+
+  it('applies node image patches and renders them into svg', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mm-image-svg-'))
+    tempDirs.push(dir)
+    const service = new MindMapService({ root: dir })
+    await service.init()
+    const doc = await service.create({ title: 'Image SVG', outline: '# 根 {#root}\n- 图 {#pic}' })
+    const saved = await service.saveImage(doc.id, tinyPng(4, 3).toString('base64'), 'pic.png')
+    const applied = await service.apply(doc.id, [
+      { op: 'update', id: 'pic', patch: { image: {
+        src: `awb-asset:${saved.name}`,
+        ...(saved.width === undefined ? {} : { width: saved.width }),
+        ...(saved.height === undefined ? {} : { height: saved.height }),
+      } } },
+    ], doc.revision)
+    expect(applied.sheets[0]?.root.children?.[0]?.image?.src).toBe(`awb-asset:${saved.name}`)
+    await expect(service.apply(applied.id, [{ op: 'update', id: 'pic', patch: { image: { src: 'javascript:alert(1)' } } }], applied.revision))
+      .rejects.toMatchObject({ code: 'invalid_image' })
+
+    const svg = await service.export(applied.id, 'svg')
+    expect(String(svg.body)).toContain('<image')
+    expect(String(svg.body)).toContain('data:image/png;base64,')
+
+    const cleared = await service.apply(applied.id, [{ op: 'update', id: 'pic', patch: { image: null } }], applied.revision)
+    expect(cleared.sheets[0]?.root.children?.[0]?.image).toBeUndefined()
+  })
+})
+
+describe('mind map free position', () => {
+  it('writes, clamps and clears a detached topic position', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mm-position-'))
+    tempDirs.push(dir)
+    const service = new MindMapService({ root: dir })
+    await service.init()
+    const doc = await service.create({ title: 'Position', outline: '# 根 {#root}\n- 子 {#child}' })
+    const sheet = doc.sheets[0]
+    if (!sheet) throw new Error('missing sheet')
+    const free = { id: 'free', text: '自由主题' }
+    const seeded = await service.replace(doc.id, {
+      ...doc,
+      sheets: [{ ...sheet, root: { ...sheet.root, detached: [free] } }],
+    }, doc.revision)
+
+    const moved = await service.apply(seeded.id, [{ op: 'setPosition', id: 'free', x: 120, y: -80 }], seeded.revision)
+    expect(moved.sheets[0]?.root.detached?.[0]?.position).toEqual({ x: 120, y: -80 })
+
+    const clamped = await service.apply(moved.id, [{ op: 'setPosition', id: 'free', x: 90_000, y: -90_000 }], moved.revision)
+    expect(clamped.sheets[0]?.root.detached?.[0]?.position).toEqual({ x: 5000, y: -5000 })
+
+    const cleared = await service.apply(clamped.id, [{ op: 'setPosition', id: 'free', x: null, y: null }], clamped.revision)
+    expect(cleared.sheets[0]?.root.detached?.[0]?.position).toBeUndefined()
+
+    await expect(service.apply(cleared.id, [{ op: 'setPosition', id: 'missing', x: 1, y: 2 }], cleared.revision))
+      .rejects.toMatchObject({ code: 'not_found' })
+  })
+
+  it('lays out a detached topic at its stored position', () => {
+    const doc = newDoc('位置', 'logic-right')
+    const sheet = doc.sheets[0]
+    if (!sheet) throw new Error('missing sheet')
+    sheet.root.detached = [{ id: 'free', text: '自由主题', position: { x: 640, y: 320 } }]
+    const layout = layoutSheet(sheet)
+    const root = layout.nodes.find(node => node.id === sheet.root.id)
+    const placed = layout.nodes.find(node => node.id === 'free')
+    expect(root).toBeDefined()
+    expect(placed?.kind).toBe('detached')
+    // placeDetached 以 (position.x, position.y) 作为子树左上角，子树内部再按树高居中第一个节点。
+    expect(placed?.x).toBe(640)
+    expect(placed?.y).toBe(320)
   })
 })
 

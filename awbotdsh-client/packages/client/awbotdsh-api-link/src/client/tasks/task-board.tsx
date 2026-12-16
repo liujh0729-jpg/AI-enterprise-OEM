@@ -58,6 +58,22 @@ const FILTERS = [
 
 type FilterId = (typeof FILTERS)[number]['id']
 
+/** 两个分组页签：个人任务（自建 / 平台同步给我）与系统任务（Agent 与插件执行）。 */
+const GROUPS = [
+  { id: 'personal', key: 'tasks.group.personal' },
+  { id: 'system', key: 'tasks.group.system' },
+] as const
+
+type GroupId = (typeof GROUPS)[number]['id']
+
+/** 旧记录可能没有 group：按来源回退，与任务板读盘口径一致。 */
+function groupOf(task: LinkRecord): GroupId {
+  const group = textOf(task.group)
+  if (group === 'personal' || group === 'system') return group
+  const source = textOf(task.source)
+  return source === 'platform' || source === 'system' ? 'system' : 'personal'
+}
+
 function matchesFilter(status: string, filter: FilterId): boolean {
   if (filter === 'all') return true
   if (filter === 'paused') return status === 'paused'
@@ -65,8 +81,14 @@ function matchesFilter(status: string, filter: FilterId): boolean {
   return OPEN.includes(status)
 }
 
-/** 一行任务：标题为主行，来源/状态/时间为元信息行，未结束时右侧可关闭。 */
-function TaskRow({ task, busy, onClose, t }: { task: LinkRecord; busy: boolean; onClose: (id: string) => void; t: TranslateLink }) {
+/** 一行任务：标题为主行，来源/状态/时间为元信息行，未结束时右侧可办结或关闭。 */
+function TaskRow({ task, busy, onSettle, onClose, t }: {
+  task: LinkRecord
+  busy: boolean
+  onSettle: (id: string, status: 'done' | 'failed') => void
+  onClose: (id: string) => void
+  t: TranslateLink
+}) {
   const known = STATUS[textOf(task.status)]
   const statusText = known === undefined ? textOf(task.status) || t('tasks.unknown') : t(known.key)
   const ended = FINISHED.includes(textOf(task.status))
@@ -83,16 +105,23 @@ function TaskRow({ task, busy, onClose, t }: { task: LinkRecord; busy: boolean; 
           stamp ? h('span', { className: css.metadata }, stamp) : null,
           textOf(task.progress) ? h('span', { className: css.metadata }, textOf(task.progress).slice(0, 80)) : null,
           textOf(task.detail) ? h('span', { className: css.metadata }, textOf(task.detail).slice(0, 80)) : null)),
-      ended ? null : h('button', {
-        type: 'button', className: css.rowAction, disabled: busy,
-        onClick: () => { onClose(textOf(task.id)) },
-      }, t('tasks.close'))))
+      ended ? null : h('span', { className: css.rowActions },
+        h('button', {
+          type: 'button', className: css.rowAction, disabled: busy,
+          onClick: () => { onSettle(textOf(task.id), 'done') },
+        }, t('tasks.markDone')),
+        h('button', {
+          type: 'button', className: css.rowAction, disabled: busy,
+          onClick: () => { onSettle(textOf(task.id), 'failed') },
+        }, t('tasks.markFailed')),
+        h('button', {
+          type: 'button', className: css.rowAction, disabled: busy,
+          onClick: () => { onClose(textOf(task.id)) },
+        }, t('tasks.close')))))
 }
 
 /** 面板形态参数。 */
 export interface TaskBoardProps {
-  /** 设置卡片渲染：去掉整页留白，其余版式一致。 */
-  compact?: boolean
   /** 新建任务：跳转到新的 Agent 会话，任务经 awbotdsh_mytask 工具创建。 */
   onNewTask?: () => void
   /** 本命名空间的翻译函数。 */
@@ -106,9 +135,9 @@ export interface TaskBoardProps {
  */
 export function TaskBoardPanel(props: TaskBoardProps) {
   const { t } = props
-  const compact = props.compact === true
   const onNewTask = props.onNewTask
   const [tasks, setTasks] = useState<LinkRecord[]>([])
+  const [group, setGroup] = useState<GroupId>('personal')
   const [filter, setFilter] = useState<FilterId>('open')
   const [search, setSearch] = useState('')
   const [busy, setBusy] = useState('')
@@ -142,12 +171,33 @@ export function TaskBoardPanel(props: TaskBoardProps) {
     }
   }
 
+  const settle = async (id: string, status: 'done' | 'failed'): Promise<void> => {
+    setBusy(id)
+    setError('')
+    try {
+      await api(t, 'tasks/settle', { id, status })
+      await load()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : textOf(reason))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const grouped = useMemo(() => tasks.filter(task => groupOf(task) === group), [tasks, group])
   const rows = useMemo(() => {
     const needle = search.trim().toLowerCase()
-    return tasks.filter(task => matchesFilter(textOf(task.status), filter))
+    return grouped.filter(task => matchesFilter(textOf(task.status), filter))
       .filter(task => !needle || textOf(task.title).toLowerCase().includes(needle))
-  }, [tasks, filter, search])
-  const endedCount = useMemo(() => tasks.filter(task => FINISHED.includes(textOf(task.status))).length, [tasks])
+  }, [grouped, filter, search])
+  const endedCount = useMemo(() => grouped.filter(task => FINISHED.includes(textOf(task.status))).length, [grouped])
+  const groupOpen = useMemo(() => {
+    const counts: Record<GroupId, number> = { personal: 0, system: 0 }
+    for (const task of tasks) {
+      if (!FINISHED.includes(textOf(task.status))) counts[groupOf(task)] += 1
+    }
+    return counts
+  }, [tasks])
 
   const emptyTitle = search.trim() !== '' ? t('tasks.empty.search')
     : filter === 'ended' ? t('tasks.empty.ended')
@@ -162,6 +212,13 @@ export function TaskBoardPanel(props: TaskBoardProps) {
         onClick: () => { onNewTask() },
       }, t('tasks.new'))))
   const filterTabs = h('div', { className: css.filters },
+    h('div', { className: css.filterTabs, role: 'tablist', 'aria-label': t('tasks.groupLabel') },
+      GROUPS.map(tab => h('button', {
+        key: tab.id, type: 'button', role: 'tab',
+        className: clsx(css.filterTab, group === tab.id && css.filterTabActive),
+        'aria-selected': group === tab.id,
+        onClick: () => { setGroup(tab.id) },
+      }, groupOpen[tab.id] > 0 ? `${t(tab.key)}（${groupOpen[tab.id]}）` : t(tab.key)))),
     h('div', { className: css.filterTabs, role: 'group', 'aria-label': t('tasks.filterLabel') },
       FILTERS.map(tab => h('button', {
         key: tab.id, type: 'button',
@@ -188,16 +245,11 @@ export function TaskBoardPanel(props: TaskBoardProps) {
   const list = h('div', { className: css.list },
     emptyState,
     h('ul', { className: css.listRows, 'aria-label': t('tasks.listLabel') },
-      rows.map(task => h(TaskRow, { key: textOf(task.id), task, busy: !!busy, onClose: (id: string) => void close(id), t }))))
+      rows.map(task => h(TaskRow, { key: textOf(task.id), task, busy: !!busy, onSettle: (id: string, status: 'done' | 'failed') => void settle(id, status), onClose: (id: string) => void close(id), t }))))
 
-  return h('section', { className: compact ? css.compact : css.page, 'aria-label': t('tasks.title') },
+  return h('section', { className: css.page, 'aria-label': t('tasks.title') },
     h('div', { className: css.listPane },
       h('div', { className: css.pageScroll },
         h('div', { className: css.pageContent },
           heading, filterTabs, searchTools, errorNotice, list))))
-}
-
-/** 设置卡片形态：与应用设置里其它卡片一致的紧凑呈现。 */
-export function TaskBoardCard({ t, onNewTask }: { t: TranslateLink; onNewTask?: (() => void) | undefined }): ReturnType<typeof h> {
-  return TaskBoardPanel({ compact: true, t, ...(onNewTask === undefined ? {} : { onNewTask }) })
 }

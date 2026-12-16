@@ -671,7 +671,7 @@ describe('手机递交主机绑定票据（D2）', () => {
     // 账号冲突：绑定码已在平台侧消费，重试同一张票只会继续 409；撤票并提示重新生成。
     await call(host, '/direct/host-claim', { token, frame: claimFrame(device, key, 'https://platform.test', 'AB12-CD34') })
     const conflict = { claim: vi.fn(async () => { throw new Error('PAIRING_ACCOUNT_CONFLICT') }) }
-    await expect(acceptHostClaim(host, conflict, peerId)).rejects.toThrow('其他账号')
+    await expect(acceptHostClaim(host, conflict, peerId)).rejects.toThrow('账号或设备冲突')
     expect(host.listClaims()).toEqual([])
 
     // 暂时性失败（平台不可达等）保留票据，用户恢复后可以继续点绑定。

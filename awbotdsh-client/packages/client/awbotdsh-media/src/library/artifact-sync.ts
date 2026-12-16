@@ -4,6 +4,8 @@ import { basename, extname, join } from 'node:path'
 import { attachExternal } from '../assets/library.js'
 import { freezeArtifact, type ArtifactKind, type Provenance } from '../contract/artifact.js'
 import { newArtifactId, type ProjectId } from '../contract/ids.js'
+import { platformAssetsOf, requirePlatformAssets } from '../media/asset-oss.js'
+import { CLOUD_ASSET_SOURCE_HINT } from '../media/tos.js'
 import {
   ArtifactStore,
   artifactFileKey,
@@ -14,33 +16,16 @@ import { requireProvenance } from './provenance.js'
 import { projectDir } from '../store.js'
 import type { ArtifactSyncOutcome, ArtifactSyncTargets, DramaSettings } from '../types.js'
 
-/** 平台数字资产服务（由 awbotdsh-api-link 提供）；未接入时为 undefined。 */
-interface PlatformAssets {
-  upload(input: { path: string; filename?: string; name?: string; type?: string }): Promise<{ id: number; url: string }>
-  status?(): Promise<{ storageReady: boolean; detail: string }>
-}
-
-export function platformAssetsOf(ctx: Context): PlatformAssets | undefined {
-  const assets: PlatformAssets | undefined = ctx.get('awbotdshPlatformAssets')
-  return assets
-}
+export { platformAssetsOf }
 
 /**
- * 需要公网地址的操作前置检查：云数字资产未就绪时抛出可操作提示。
- * 本机「本地直连」不算已配置，只有平台云资产或对象存储通道才算。
+ * 需要公网地址的操作前置检查：数字资产管理未就绪时抛出可操作提示。
  *
  * 只用于用户显式提交的云端动作（例如开启云同步的工具任务）；
  * 建项目这类本地落盘动作不得调用它，本地优先不依赖云端。
  */
 export async function ensureCloudAssets(ctx: Context): Promise<void> {
-  const assets = platformAssetsOf(ctx)
-  if (assets?.status === undefined) return
-  const status = await assets.status()
-  if (status.storageReady) return
-  throw new Error(
-    `${status.detail || '云数字资产管理未配置'}。请先完成配置：管理员在「平台管理后台 → 系统配置」配置文件存储；`
-    + '本机也可在设置页配置对象存储通道（阿里云 OSS / 腾讯云 COS / 火山 TOS）。',
-  )
+  await requirePlatformAssets(ctx)
 }
 
 /** 用户选择的对象存储通道是否已填必填项（bucket）；本地直连不需要云端通道。 */
@@ -69,10 +54,9 @@ async function probeCloudAssets(
   // 平台存储未就绪或未接入时，用户自己的对象存储通道同样能提供外链与上传。
   if (objectStorageReady(settings)) return { ready: true, detail: '' }
   if (assets?.status !== undefined) {
-    const detail = status === undefined ? '' : status.detail.trim()
-    return { ready: false, detail: detail || '云数字资产管理未配置' }
+    return { ready: false, detail: status === undefined ? '' : status.detail.trim() }
   }
-  return { ready: false, detail: '云数字资产与对象存储通道均未配置' }
+  return { ready: false, detail: '' }
 }
 
 /**
@@ -88,9 +72,8 @@ export async function cloudAssetsWarning(ctx: Context, settings: DramaSettings):
   if (!demandsCloudArtifacts(settings)) return undefined
   const probe = await probeCloudAssets(ctx, settings)
   if (probe.ready) return undefined
-  return `项目已建在本地：云资产暂未就绪（${probe.detail}）。`
-    + '请在设置页配置对象存储通道（阿里云 OSS / 腾讯云 COS / 火山 TOS），'
-    + '或由管理员在「平台管理后台 → 系统配置」配置文件存储后再同步。'
+  const detail = probe.detail ? `（${probe.detail}）` : ''
+  return `项目已建在本地：云资产暂未就绪${detail}。${CLOUD_ASSET_SOURCE_HINT}`
 }
 
 const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif'])
@@ -197,20 +180,37 @@ export async function syncArtifact(
   }
 
   if (options.targets.cloud) {
-    const assets = platformAssetsOf(ctx)
-    if (assets === undefined) {
-      outcome.cloud = 'failed'
-      outcome.messages.push('同步到云数字资产失败：平台数字资产服务未接入')
-    } else {
+    // 统一入口：只有数字资产管理能接收产物；未接入或未就绪时跳过并给出可操作说明。
+    const assets = await requirePlatformAssets(ctx).catch((error: unknown) => {
+      const detail = error instanceof Error ? error.message : String(error)
+      outcome.cloud = 'skipped'
+      outcome.messages.push(`未同步到云数字资产，产物已保留在本地：${detail}`)
+      return undefined
+    })
+    if (assets !== undefined) {
       try {
         const uploaded = await assets.upload({ path: options.filePath, filename: name })
         // 外链写回项目台账；项目同步关闭或条目缺失时 attachExternal 返回 null，不影响云端已上传的事实。
-        await attachExternal(options.workspaceDir, options.projectId, options.relative, {
-          url: uploaded.url,
-          key: String(uploaded.id),
-          channel: 'platform',
-        })
-        outcome.cloud = 'done'
+        try {
+          await attachExternal(options.workspaceDir, options.projectId, options.relative, {
+            url: uploaded.url,
+            key: String(uploaded.id),
+            channel: 'platform',
+          })
+          outcome.cloud = 'done'
+        } catch (ledgerError) {
+          // 对象已上传但台账没写回：尽量按对象 key 标记 pending 供重试，绝不留下无记录的已上传对象。
+          const pending = await attachExternal(options.workspaceDir, options.projectId, options.relative, {
+            key: String(uploaded.id),
+            channel: 'platform',
+            pending: true,
+          }).catch(() => null)
+          const detail = ledgerError instanceof Error ? ledgerError.message : String(ledgerError)
+          outcome.cloud = 'failed'
+          outcome.messages.push(pending?.externalPending === true
+            ? `同步到云数字资产：对象已上传（资产 ${String(uploaded.id)}），但台账写回失败，已标记待重试：${detail}`
+            : `同步到云数字资产：对象已上传（资产 ${String(uploaded.id)}），但台账写回失败且无法标记重试：${detail}`)
+        }
       } catch (error) {
         outcome.cloud = 'failed'
         outcome.messages.push(`同步到云数字资产失败：${error instanceof Error ? error.message : String(error)}`)
@@ -232,7 +232,7 @@ export function syncTargetsOf(settings: DramaSettings): ArtifactSyncTargets {
  */
 export async function syncToolArtifacts(
   ctx: Context,
-  options: { workspaceDir: string; projectId: string; settings: DramaSettings; result: unknown },
+  options: { workspaceDir: string; projectId: string; settings: DramaSettings; result: unknown; provenance?: Provenance },
 ): Promise<Array<{ file: string; outcome: ArtifactSyncOutcome }>> {
   const targets = syncTargetsOf(options.settings)
   if (!targets.project && !targets.local && !targets.cloud) return []
@@ -260,6 +260,7 @@ export async function syncToolArtifacts(
         filePath: file.path,
         relative: file.relative,
         targets,
+        ...(options.provenance === undefined ? {} : { provenance: options.provenance }),
       }),
     })
   }

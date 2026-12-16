@@ -22,7 +22,9 @@ function fakeContext (credentials: Record<string, string> = { AIPDD_API_KEY: 'sk
         const prompt = JSON.stringify(options?.messages ?? '')
         const text = prompt.includes('潜客线索整理助手')
           ? '[{"name":"候选公司","company":"候选公司","profileUrl":"https://example.com","notes":"值得跟进"}]'
-          : prompt.includes('达人建联助理')
+          : prompt.includes('潜客搜索规划助手')
+            ? '{"queries":["杭州 餐饮 招商"]}'
+            : prompt.includes('达人建联助理')
             ? '[{"name":"候选达人","platform":"小红书","category":"美妆","followers":"10万","profileUrl":"https://example.com/kol","notes":"适合建联"}]'
             : prompt.includes('微信公众号主编')
               ? '{"title":"公众号标题","digest":"公众号摘要","content":"<h2>小标题</h2><p>正文</p><script>alert(1)</script>"}'
@@ -102,7 +104,9 @@ describe('marketing service', () => {
         skills: Array<{ key: string; name: string; builtin: boolean }>
         artifacts: unknown[]
       }
-      expect(skills.skills.some(skill => skill.key === 'content-blog' && skill.builtin)).toBe(true)
+      expect(skills.skills.some(skill => skill.key === 'content-blog' && skill.builtin)).toBe(false)
+      expect(skills.skills.some(skill => skill.key === 'social-post' && skill.builtin)).toBe(false)
+      expect(skills.skills.some(skill => skill.key === 'seo-brief' && skill.builtin)).toBe(true)
       await app.saveContext({ brandName: '星链传媒', audiences: '市场负责人,创始人' })
       const result = await app.runSkill('content-blog', { topic: '年度内容规划', audience: '市场负责人' }) as {
         artifact: { title: string; body: string }
@@ -456,6 +460,14 @@ describe('marketing service', () => {
             answer: '搜索摘要',
             organic_results: [{ title: '候选公司官网', link: 'https://example.com', snippet: '公开联系方式' }],
           }),
+        }
+      }
+      // googleProspect 会逐个读取结果页正文，再交给模型整理候选。
+      if (url === 'https://example.com/') {
+        return {
+          ok: true,
+          headers: { get: () => 'text/html' },
+          text: async () => '<html><head><title>候选公司官网</title></head><body><p>杭州餐饮招商，联系电话 0571-00000000。</p></body></html>',
         }
       }
       throw new Error(`unexpected fetch: ${url}`)

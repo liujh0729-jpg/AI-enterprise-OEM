@@ -66,6 +66,10 @@ export const RETIRED_BUNDLES: ReadonlySet<string> = new Set([
   // 老 profile 里的残留条目会继续加载并报「包不可用」。
   '@aipdd/dsh-awbotdsh-intelligent-work',
   '@aipdd/dsh-awbotdsh-small-world',
+  // 2026-12-16：AI 处理面与浏览器工作台并入 @aipdd/dsh-awbotdsh-api-link；
+  // 老 profile 的残留条目会让 Loader 找不到包，导致页面插件同步失败。
+  '@aipdd/dsh-awbotdsh-ai-surface',
+  '@aipdd/dsh-awbotdsh-browser',
 ])
 
 /** The bundle list a `dsh plugin` init uses for a name with no shipped template. */

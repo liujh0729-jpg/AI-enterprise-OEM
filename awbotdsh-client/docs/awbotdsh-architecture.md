@@ -98,8 +98,7 @@ Web 客户端的界面由 `@deepseek-ai/dsh-client-ui-slots` 的槽位系统组�
 
 自研插件均以 `@aipdd/dsh-awbotdsh-*` 命名，位于 `packages/client/`：
 
-- **awbotdsh-api-link**：底层插件。承载 API 连接、模型网关、P2P 环境配置、平台资产与消息中心等共享能力，很多插件依赖它的配置与服务。
-- **awbotdsh-browser**：浏览器与 RPA。
+- **awbotdsh-api-link**：底层插件。承载 API 连接、模型网关、P2P 环境配置、平台资产与消息中心等共享能力，以及 AI 处理面与浏览器工作台（原独立 `awbotdsh-ai-surface`、`awbotdsh-browser` 已并入）；很多插件依赖它的配置与服务。
 - **awbotdsh-media**（原 awbotdsh-drama）：音视频创作（含 AIPDD-VectCut 本地剪辑草稿，原独立插件已并入）。
 - **awbotdsh-intelligent-ecosystem**（`@aipdd/dsh-awbotdsh-intelligent-ecosystem`）：智慧生态。原 `awbotdsh-intelligent-work`（智慧工作）与 `awbotdsh-small-world`（小世界）合并为一个侧栏入口，旧插件 id 只作为迁移来源；数据根为 `$DSH_HOME/awbotdsh-ecosystem`。插件内按域组织：世界（社交、私域直播、供需）、应用中心、智慧分析、日常工作（含编程卡片）、营销工具、AI 邮箱、知识库与数字资产；域之间经服务或签名记录协作，不互相 import 运行时实现。`src/p2p/` 仍是插件内公共 P2P 服务（`awbotdshP2P`）：大数据分片按声明可用母机（Origin），数字资产记录自签、无母机。
 - **awbotdsh-market**：AIPDD 技能与插件市场。
@@ -119,7 +118,7 @@ Web 客户端的界面由 `@deepseek-ai/dsh-client-ui-slots` 的槽位系统组�
 
 其它插件通过 `inject` 声明或 `ctx.get('<服务名>')` 取用，而不是各自重复实现或私存配置。卸载 api-link 会影响依赖它的插件，这是接受的设计。平台账号、成员令牌、配对密钥与 API Key 只进宿主凭据服务（`ctx.credentials`），插件配置与状态库不保存密钥明文。
 
-源码按域分目录（`src/account/`、`src/models/`、`src/environment/`、`src/keys/`、`src/assets/`、`src/media-api/`、`src/multimodal/`、`src/network/`、`src/inbox/`、`src/tasks/`、`src/mobile/`、`src/integrations/`、`src/core/`），装配入口是 `src/compose.ts`，宿主 Web 路由在 `src/routes/`，客户端界面在 `src/client/`。
+源码按域分目录（`src/account/`、`src/models/`、`src/environment/`、`src/keys/`、`src/assets/`、`src/media-api/`、`src/multimodal/`、`src/network/`、`src/inbox/`、`src/tasks/`、`src/mobile/`、`src/integrations/`、`src/core/`、`src/ai-surface/`、`src/browser/`），装配入口是 `src/compose.ts`，宿主 Web 路由在 `src/routes/`，客户端界面在 `src/client/`（原独立浏览器插件的客户端卡片在 `src/client/browser/`）。
 
 ### 5.2 日常工作 · 编程卡片
 

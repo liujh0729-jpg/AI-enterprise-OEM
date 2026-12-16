@@ -19,10 +19,11 @@ export interface MailFailure {
   message: string
 }
 
-/** 上游错误对象可能携带的字段（imapflow 会补 responseText / serverResponseCode / authenticationFailed）。 */
+/** 上游错误对象可能携带的字段（imapflow 会补 responseText / responseStatus / authenticationFailed）。 */
 interface UpstreamError {
   code?: unknown
   message?: unknown
+  responseStatus?: unknown
   responseText?: unknown
   serverResponseCode?: unknown
   authenticationFailed?: unknown
@@ -44,9 +45,28 @@ function rawOf(error: unknown): string {
   if (typeof error === 'string') return error
   if (error === null || typeof error !== 'object') return ''
   const row = error as UpstreamError
-  return [row.code, row.message, row.serverResponseCode, row.responseText]
+  return [row.code, row.message, row.responseStatus, row.serverResponseCode, row.responseText]
     .filter((value): value is string => typeof value === 'string' && value !== '')
     .join(' ')
+}
+
+/**
+ * 服务器返回的可读文本：去掉 imapflow/nodemailer 的英文命令前缀，
+ * 只保留能直接给用户看的服务器原文（中文），没有就返回空串。
+ */
+function serverTextOf(error: unknown): string {
+  if (error === null || typeof error !== 'object') return typeof error === 'string' ? error : ''
+  const row = error as UpstreamError
+  const responseText = typeof row.responseText === 'string' ? row.responseText : ''
+  const serverCode = typeof row.serverResponseCode === 'string' ? row.serverResponseCode : ''
+  const combined = [responseText, serverCode].filter(value => value !== '').join(' ')
+  if (combined === '') return ''
+  const cleaned = combined
+    .replace(/\b(?:Command failed|Error)\b[:\s]*/gi, '')
+    .replace(/^\s*(?:NO|BAD|BYE)\b[:\s]*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return CJK.test(cleaned) ? cleaned.slice(0, 200) : ''
 }
 
 /** 按账号所属服务商给登录失败的处置步骤；匹配不到时给通用说明。 */
@@ -95,7 +115,33 @@ export function describeMailError(error: unknown, account: Pick<MailAccount, 'em
   if (CONNECT_PATTERN.test(raw)) {
     return { code: 'CONNECT_FAILED', message: '连不上邮件服务器：请检查服务器地址、端口与加密方式，或稍后再点「测试连接」。' }
   }
+  const serverText = serverTextOf(error)
+  if (/NONEXISTENT/i.test(raw)) {
+    return { code: 'UPSTREAM', message: '邮件或文件夹不存在：可能已被移动或删除，请刷新列表后重试。' }
+  }
+  if (/TRYCREATE/i.test(raw)) {
+    return { code: 'UPSTREAM', message: '目标文件夹在邮件服务器上不存在：请先在邮箱网页端创建该文件夹。' }
+  }
+  if (/OVERQUOTA/i.test(raw)) {
+    return { code: 'UPSTREAM', message: '邮箱服务器空间不足，无法完成该操作。' }
+  }
+  // imapflow 在服务器回 NO/BAD 时抛 `Command failed`：把服务器原话（若是中文）带出来，否则给可操作的中文原因。
+  if (/\bCommand failed\b/i.test(raw) || /(?:^|\s)(?:NO|BAD)(?:\s|$)/.test(raw)) {
+    return {
+      code: 'UPSTREAM',
+      message: serverText !== ''
+        ? `邮件服务器拒绝了操作：${serverText}`
+        : '邮件服务器拒绝了这次操作：可能是权限不足、操作不被支持，或邮件已被移动/删除，请刷新后重试。',
+    }
+  }
   // 已是中文的失败（本地校验、POP3 应答等）原样保留，避免二次包装。
-  if (CJK.test(raw)) return { code: 'UPSTREAM', message: raw.slice(0, 200) }
+  if (serverText !== '') return { code: 'UPSTREAM', message: serverText }
+  if (CJK.test(raw)) {
+    const cleaned = raw
+      .replace(/\b(?:Command failed|Error)\b[:\s]*/gi, '')
+      .replace(/^\s*(?:NO|BAD|BYE)\b[:\s]*/i, '')
+      .trim()
+    return { code: 'UPSTREAM', message: (cleaned || raw).slice(0, 200) }
+  }
   return { code: 'UNKNOWN', message: '邮件服务器返回错误：请核对账号、端口与授权码后重试。' }
 }

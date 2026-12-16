@@ -1,8 +1,8 @@
 /* oxlint-disable typescript/no-confusing-void-expression -- 路由处理器以 return 提前结束；send 写响应并返回 void */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createHash } from 'node:crypto'
-import { open, lstat, readFile, realpath, mkdir, writeFile } from 'node:fs/promises'
-import { basename, join, sep } from 'node:path'
+import { open, lstat, readFile, realpath, mkdir, writeFile, stat } from 'node:fs/promises'
+import { basename, extname, join, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { createPanelHost, readJsonBody } from '@aipdd/dsh-awbotdsh-host-kit'
 import type {} from '@deepseek-ai/dsh-host-webserver'
@@ -15,6 +15,7 @@ import type { CorpusScope } from './corpus/constants.ts'
 import type { CorpusService } from './corpus/service.ts'
 import { dailyAction } from './daily/routes.ts'
 import { assetAction } from './asset-analysis/routes.ts'
+import type { AssetAssistService } from './asset-analysis/assist.ts'
 import type { DailyService } from './daily/service.ts'
 import type { IntelService } from './intel/service.ts'
 import type { ProspectService } from './prospect/service.ts'
@@ -29,7 +30,7 @@ type Peer = Parameters<Handler>[2]
 
 const host = createPanelHost({
   packageRoot: new URL('../', import.meta.url),
-  staticFiles: ['panel.css', 'dist/locales.js', 'dist/analysis-views.js', 'dist/daily-views.js', 'dist/prototype-views.js', 'dist/meeting-views.js', 'dist/asset-views.js', 'dist/app.js', 'icon.svg'],
+  staticFiles: ['panel.css', 'dist/locales.js', 'dist/ui-icons.js', 'dist/analysis-views.js', 'dist/word-editor.js', 'dist/excel-editor.js', 'dist/ppt-editor.js', 'dist/prototype-canvas.js', 'dist/daily-views.js', 'dist/prototype-views.js', 'dist/meeting-views.js', 'dist/asset-views.js', 'dist/app.js', 'icon.svg'],
   csp: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'self'",
 })
 const { staticFiles: STATIC_FILES } = host
@@ -142,6 +143,7 @@ export function registerRoutes (
   daily?: DailyService,
   mail?: MailWiring,
   meeting?: MeetingService,
+  assetAssist?: AssetAssistService,
 ): void {
   const guard = (res: ServerResponse, peer: Peer): boolean => {
     if (host.isOwner(peer)) return true
@@ -197,7 +199,7 @@ export function registerRoutes (
             return sendFile(res, 200, exported.type, bytes, `attachment; filename*=UTF-8''${encodeURIComponent(exported.filename)}`)
           }
           if (what === 'word') {
-            const exported = daily.word.export(id, url.searchParams.get('format') ?? 'word')
+            const exported = daily.word.export(id, url.searchParams.get('format') ?? 'docx')
             const bytes = typeof exported.body === 'string' ? Buffer.from(exported.body, 'utf8') : Buffer.from(exported.body)
             return sendFile(res, 200, exported.type, bytes, `attachment; filename*=UTF-8''${encodeURIComponent(exported.filename)}`)
           }
@@ -271,7 +273,9 @@ export function registerRoutes (
         }
         const url = new URL(req.url ?? '/', 'http://local')
         const id = url.searchParams.get('id') ?? ''
-        const name = decodeURIComponent(url.pathname.slice('/api/intelligent-work/daily/mindmap/asset/'.length))
+        const suffix = decodeURIComponent(url.pathname.slice('/api/intelligent-work/daily/mindmap/asset/'.length))
+        // 两种写法等价：/mindmap/asset/<name>?id= 与 /mindmap/asset?id=&name=。
+        const name = suffix.replace(/^\/+/, '') || (url.searchParams.get('name') ?? '')
         try {
           const file = await daily.mindmap.assetFile(id, name)
           const bytes = await readFile(file.path)
@@ -549,7 +553,16 @@ export function registerRoutes (
             title: url.searchParams.get('title') ?? '',
           }))
         }
-        const body = await readBody(req, action === 'daily/mindmap/import' || action === 'daily/prototype/import' || action === 'daily/prototype/replace' ? 70 * 1024 * 1024 : MAX_BODY)
+        // 文档模型里可能内嵌图片（base64），PPT / Word 的写入动作要放宽到与图片上限匹配的大小。
+        const largeBody = action === 'daily/mindmap/import' || action === 'daily/prototype/replace' || action === 'daily/prototype/import-package'
+          ? 70 * 1024 * 1024
+          : action === 'daily/mindmap/image'
+            // 5MB 图片的 base64 约 6.7MB，留出 JSON 包装余量。
+            ? 8 * 1024 * 1024
+            : action === 'daily/ppt/slide/update' || action === 'daily/ppt/import' || action === 'daily/word/block/insert' || action === 'daily/word/block/update'
+              ? 32 * 1024 * 1024
+              : MAX_BODY
+        const body = await readBody(req, largeBody)
         if (daily && (action === 'daily/workspace/list' || action === 'daily/workspace/read')) {
           const sessionId = typeof body.sessionId === 'string' ? body.sessionId : ''
           const workspace = ctx.get('workspaceFiles') as WorkspaceFilesLike | undefined
@@ -575,7 +588,7 @@ export function registerRoutes (
           const what = body.what === 'word' ? 'word' : body.what === 'excel' ? 'excel' : 'ppt'
           const id = numeric(body.id)
           const exported = what === 'word'
-            ? daily.word.export(id, 'word')
+            ? daily.word.export(id, 'docx')
             : what === 'excel'
               ? daily.excel.exportXlsx(id)
               : daily.ppt.export(id, 'pptx')
@@ -586,6 +599,78 @@ export function registerRoutes (
           await writeFile(join(directory, name), bytes, { mode: 0o600 })
           return reply(200, { path: `ai-docs/${name}`, name, bytes: bytes.length })
         }
+        if (daily && action === 'daily/import-workspace') {
+          // Agent 生成的文件在工作区里：按扩展名读入对应工具，返回可直接打开的项目。
+          const sessionId = typeof body.sessionId === 'string' ? body.sessionId : ''
+          const workspace = ctx.get('workspaceFiles') as WorkspaceFilesLike | undefined
+          const scope = sessionId && workspace ? await workspace.scopeOf(sessionId) : undefined
+          if (!scope || !scope.workspaceRoot) return reply(400, { error: '会话工作区不可用' })
+          const relative = typeof body.path === 'string' ? body.path.trim().replace(/^[/\\]+/, '') : ''
+          if (!relative) return reply(400, { error: '缺少文件路径' })
+          const root = await realpath(scope.workspaceRoot)
+          const target = await realpath(join(root, relative)).catch(() => '')
+          // 逐段比较，避免子串式前缀误判（/ws 与 /ws-other）。
+          const normalized = process.platform === 'win32' ? target.toLowerCase() : target
+          const base = process.platform === 'win32' ? root.toLowerCase() : root
+          if (!target || (normalized !== base.replace(/[\\/]+$/, '') && !normalized.startsWith(base.replace(/[\\/]+$/, '') + sep))) {
+            return reply(400, { error: '文件不在会话工作区内' })
+          }
+          const info = await stat(target).catch(() => null)
+          if (!info?.isFile()) return reply(400, { error: '文件不存在或不是普通文件' })
+          const extension = extname(target).toLowerCase().replace('.', '')
+          const title = basename(target, extname(target)).slice(0, 200)
+          const bytes = await readFile(target)
+          if (extension === 'md' || extension === 'markdown' || extension === 'txt' || extension === 'html' || extension === 'htm') {
+            const raw = bytes.toString('utf8')
+            // HTML 先去掉标签保留文字，交给 Word 的 Markdown 导入。
+            const text = extension === 'html' || extension === 'htm'
+              ? raw.replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<script[\s\S]*?<\/script>/gi, '')
+                .replace(/<\/(?:p|div|h[1-6]|li|tr|blockquote)>/gi, '\n')
+                .replace(/<h([1-6])[^>]*>/gi, (_m: string, level: string) => '\n' + '#'.repeat(Number(level)) + ' ')
+                .replace(/<li[^>]*>/gi, '\n- ')
+                .replace(/<[^>]+>/g, '')
+                .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+              : raw
+            const doc = await daily.word.create({ title })
+            return reply(200, { what: 'word', doc: await daily.word.importText(doc.id, { text, format: 'markdown' }) })
+          }
+          if (extension === 'docx') {
+            const doc = await daily.word.create({ title })
+            return reply(200, { what: 'word', doc: await daily.word.importDocx(doc.id, { bytes: new Uint8Array(bytes) }) })
+          }
+          if (extension === 'xlsx' || extension === 'xls') {
+            return reply(200, { what: 'excel', doc: await daily.excel.importXlsx({ bytes: new Uint8Array(bytes), filename: basename(target) }) })
+          }
+          if (extension === 'json') {
+            return reply(200, { what: 'ppt', doc: await daily.ppt.importJson(bytes.toString('utf8')) })
+          }
+          // PPTX / PPT 需要一套 OOXML 解析器，当前没有：如实拒绝并建议用原生 Office 预览。
+          throw new Error(`暂不能在 AI PPT 中打开 .${extension}：请用「Office 原生预览」，或导出为 JSON 后再导入`)
+        }
+        if (daily && action === 'daily/sync-asset') {
+          // 导出当前文档到会话工作区，再交给平台的数字资产上传接口（设备绑定时才可用）。
+          const sessionId = typeof body.sessionId === 'string' ? body.sessionId : ''
+          const workspace = ctx.get('workspaceFiles') as WorkspaceFilesLike | undefined
+          const scope = sessionId && workspace ? await workspace.scopeOf(sessionId) : undefined
+          if (!scope || !scope.workspaceRoot) return reply(400, { error: '会话工作区不可用' })
+          const platformAssets = ctx.get('awbotdshPlatformAssets') as { upload(input: { path: string; filename?: string; name?: string; type?: string }): Promise<{ id: number; url: string }> } | undefined
+          if (!platformAssets) return reply(400, { error: '数字资产服务不可用：请在插件管理中启用 awbotdsh-api-link' })
+          const what = body.what === 'word' ? 'word' : body.what === 'excel' ? 'excel' : 'ppt'
+          const id = numeric(body.id)
+          const exported = what === 'word'
+            ? daily.word.export(id, 'docx')
+            : what === 'excel'
+              ? daily.excel.exportXlsx(id)
+              : daily.ppt.export(id, 'pptx')
+          const bytes = typeof exported.body === 'string' ? Buffer.from(exported.body, 'utf8') : Buffer.from(exported.body)
+          const directory = join(scope.workspaceRoot, 'ai-docs')
+          await mkdir(directory, { recursive: true })
+          const name = `${what}-${id}-${basename(exported.filename).replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')}`
+          const target = join(directory, name)
+          await writeFile(target, bytes, { mode: 0o600 })
+          const uploaded = await platformAssets.upload({ path: target, filename: name, type: 'file' })
+          return reply(200, { path: `ai-docs/${name}`, name, bytes: bytes.length, assetId: uploaded.id, url: uploaded.url })
+        }
         if (meeting && action.startsWith('meeting/')) {
           try {
             return reply(200, await meetingAction(meeting, 'POST', action.slice('meeting/'.length), body))
@@ -595,6 +680,11 @@ export function registerRoutes (
           }
         }
         if (action.startsWith('asset/')) {
+          // AI 分析入口：提示词 + 素材走模型；其余仍是确定性计算。
+          if (action === 'asset/assist') {
+            if (!assetAssist) return reply(503, { error: '资产 AI 分析暂不可用：模型网关未就绪' })
+            return reply(200, await assetAssist.assist(body))
+          }
           return reply(200, await assetAction(action.slice('asset/'.length), body))
         }
         if (daily && action.startsWith('daily/')) {

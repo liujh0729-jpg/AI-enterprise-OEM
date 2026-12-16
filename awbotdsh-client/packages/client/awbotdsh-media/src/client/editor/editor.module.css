@@ -1696,6 +1696,117 @@
   color: #9fc4ff;
 }
 
+/* Cloud asset save: opt-in checkbox, re-probe, availability reason and the
+   in-panel save status line (the toast is only a short echo). */
+.aiCloudSave {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--ed-border);
+  border-radius: 6px;
+  background: #181b21;
+  font-size: 10.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.aiCloudSaveCheck {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #cfd4dc;
+  cursor: pointer;
+}
+
+.aiCloudSaveCheck input:disabled {
+  cursor: not-allowed;
+}
+
+.aiCloudSaveCheck:has(input:disabled) {
+  color: var(--ed-muted);
+  cursor: not-allowed;
+}
+
+.aiCloudSaveOk {
+  color: #7fd6a8;
+}
+
+.aiCloudSaveReason {
+  color: #ffb37a;
+}
+
+.aiCloudSaveStatus {
+  flex-basis: 100%;
+  color: #9fc4ff;
+}
+
+/* Target x action: source / region / output picks, the operation card and the
+   candidate review. */
+.aiTargetGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.aiOperationCard {
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px solid var(--ed-border);
+  border-radius: 7px;
+  background: #181b21;
+  color: #b9c0ca;
+  font-size: 10.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.aiOperationCard p {
+  margin: 0 0 3px;
+}
+
+.aiBlocker {
+  color: #ffb37a;
+}
+
+.aiCandidate {
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px solid rgba(91, 160, 255, 0.35);
+  border-radius: 7px;
+  background: rgba(91, 160, 255, 0.06);
+  color: #cfd4dc;
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.aiCandidate p {
+  margin: 0 0 6px;
+}
+
+.aiCandidatePreview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.aiCandidatePreview img {
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+  border: 1px solid var(--ed-border);
+  border-radius: 5px;
+  background: #0c0e13;
+}
+
+.aiCompareHint {
+  color: #9aa3af;
+}
+
 .aiError {
   display: flex;
   flex-direction: column;

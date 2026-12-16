@@ -75383,8 +75383,6 @@ var HostServerApi = class {
       await this.store.requireIdentity(identity3.deviceId);
       if (authorization && await this.store.pendingPairingId() !== authorization.sessionId) throw new AuthorizationChangedError();
       const existing = await this.store.load(this.baseUrl, identity3.deviceId);
-      if (existing?.account !== void 0 && existing.account !== result.account)
-        throw new ServerApiError("PAIRING_ACCOUNT_CONFLICT", "Pairing cannot replace the current account.", false);
       const alreadyAdopted = existing?.authorizationMethod === "device_pairing" && existing.account === result.account && existing.refreshToken === result.tokens.refreshToken && existing.refreshTokenExpiresAt > Date.now() && existing.pairingRestricted === result.pairingRestricted && existing.inboundOnly === result.inboundOnly;
       if (!alreadyAdopted) {
         await this.store.requireGeneration(expected);
@@ -75392,7 +75390,7 @@ var HostServerApi = class {
         if (result.pairingRestricted) await this.store.restrictPairingHostOnly();
       }
       this.assertCredentialsEpoch(epoch);
-      if (existing && (alreadyAdopted || existing.refreshTokenExpiresAt > Date.now() + 3e4)) {
+      if (existing && existing.account === result.account && (alreadyAdopted || existing.refreshTokenExpiresAt > Date.now() + 3e4)) {
         this.credentials = existing;
       } else {
         await this.saveEnrollmentWhileLocked(epoch, {
@@ -122204,11 +122202,16 @@ async function activate(ctx, readConfig, entryId, requireRemoteEvents = false) {
   let controlRuntime;
   try {
     const nativeTypertGateway = ctx.get("typertGateway");
-    const createOwnerPeer = createOwnerPeerFactory(
-      ctx,
-      void 0,
-      () => safeGetService2(ctx, "connection")
-    );
+    const connectionService = () => safeGetService2(ctx, "connection");
+    let standInPeerWarningReported = false;
+    const warnStandInOwnerPeer = () => {
+      if (standInPeerWarningReported) return;
+      if (typeof connectionService()?.createPeer === "function") return;
+      standInPeerWarningReported = true;
+      logger2.warn("connection service not found: falling back to a stand-in owner Peer, remote interaction is limited");
+    };
+    const createOwnerPeer = createOwnerPeerFactory(ctx, void 0, connectionService);
+    warnStandInOwnerPeer();
     const hostConnectionPeer = createOwnerPeer();
     let fallbackPeer = hostConnectionPeer;
     ctx.effect(() => () => {
@@ -122219,6 +122222,7 @@ async function activate(ctx, readConfig, entryId, requireRemoteEvents = false) {
     const hostGateway = new TypertGatewaySwitch(nativeTypertGateway, () => fallbackPeer);
     localTypertGateway = hostGateway.local();
     localTypertGateway.createPeer = (options) => {
+      warnStandInOwnerPeer();
       const peer = createOwnerPeer(options);
       if (peer === void 0) return void 0;
       return {

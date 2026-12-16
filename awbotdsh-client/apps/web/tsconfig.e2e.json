@@ -1,0 +1,27 @@
+{
+  // Type-checks the Web e2e specs no other project holds. They boot the host
+  // spine through tests/scaffold.ts and read its Context merges, so
+  // apps/web/tsconfig.json excludes them (a client-registered project must not
+  // hold host-plane programs) and tsconfig.host.json lists only the specs it
+  // compiles. This test-only project takes the Host compiler face with a
+  // narrowed include; no production build references it.
+  // Run: tsc -p apps/web/tsconfig.e2e.json --noEmit
+  "extends": "../../tsconfig.host.json",
+  "compilerOptions": {
+    "composite": false,
+    "incremental": false
+  },
+  // vendor/include resolves to source here, so its project must be loaded for
+  // its own relaxed compiler options; cordis resolves to built declarations.
+  "references": [
+    { "path": "../../vendor/include" }
+  ],
+  "include": [
+    "tests/awbotdsh-media-components.e2e.ts",
+    "tests/awbotdsh-media-canvas-actions.e2e.ts",
+    "tests/awbotdsh-media-extension-nodes.e2e.ts",
+    "tests/drama-panel.e2e.ts",
+    "tests/awbotdsh-api-link-tasks.e2e.ts",
+    "tests/awbotdsh-browser-settings.e2e.ts"
+  ]
+}

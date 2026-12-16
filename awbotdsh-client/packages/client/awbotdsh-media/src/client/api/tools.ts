@@ -17,6 +17,7 @@ import { API_PATHS } from './paths.js'
 import type {
   ToolCatalog,
   ToolTask,
+  ToolTaskProgress,
   ToolTaskStatus,
   UploadedFile,
 } from './dto.js'
@@ -43,6 +44,17 @@ export function toolStatusOfJobStatus(status: JobStatus): ToolTaskStatus {
   return status === 'succeeded' ? 'done' : status
 }
 
+/**
+ * 任务行里的进度文本。任务行来自线上 JSON，终态行与旧适配器可能不带
+ * `progress`；缺字段按空串处理，快照转换不能因此抛错——一次转换失败会被
+ * 轮询当成“读取失败”重试，已经到终态的任务就永远收不到结论。
+ */
+function progressLabelOf(task: ToolTask): string {
+  // 线上行不走类型检查，`progress` 按可缺省读取，而不是相信声明里的必填。
+  const progress = (task as { readonly progress?: Partial<ToolTaskProgress> }).progress
+  return typeof progress?.label === 'string' ? progress.label.trim() : ''
+}
+
 /** 工具任务行 → 事件快照：事件流与兜底读取共用同一形状。 */
 export function toolTaskSnapshot(task: ToolTask): JobEventSnapshot {
   const error = task.status === 'failed'
@@ -53,7 +65,7 @@ export function toolTaskSnapshot(task: ToolTask): JobEventSnapshot {
   return {
     jobId: task.id,
     status: jobStatusOfToolStatus(task.status),
-    progress: task.progress.label,
+    progress: progressLabelOf(task),
     ...(error === undefined ? {} : { error }),
   }
 }

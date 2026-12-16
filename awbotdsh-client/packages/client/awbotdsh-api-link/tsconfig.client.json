@@ -6,15 +6,19 @@
     "tsBuildInfoFile": "node_modules/.tmp/tsconfig.client.tsbuildinfo",
     "types": ["node"]
   },
-  "include": ["src/client", "src/css-modules.d.ts", "src/inbox/types.ts"],
+  "include": ["src/client", "src/ai-surface/contract.ts", "src/browser/narrow.ts", "src/css-modules.d.ts", "src/inbox/types.ts", "src/message-center-types.ts", "src/narrow.ts"],
   "references": [
+    { "path": "../ui-layout" },
     { "path": "../../../vendor/cordis" },
     { "path": "../locale/tsconfig.client.json" },
+    { "path": "../store" },
     { "path": "../ui-slots" },
     { "path": "../ui-renderer" },
     { "path": "../ui-settings/tsconfig.client.json" },
     { "path": "../ui-settings-account" },
     { "path": "../ui-sidebar" },
+    { "path": "../ui-sidebar-right" },
+    { "path": "../ui-session" },
     { "path": "../ui-conversation/tsconfig.client.json" },
     { "path": "../ui-primitives" },
     { "path": "../ui-workspace/tsconfig.client.json" }

@@ -11,6 +11,7 @@ import { createProjectFromTemplate, listTemplates } from './templates.ts'
 import { gitDiffStat, gitInit as gitInitOf, gitStatus as gitStatusOf } from './git.ts'
 import { androidKey as androidKeyDevice, androidLogcat, androidLook, androidOpen, androidScroll as androidScrollDevice, androidTap as androidTapDevice, androidType as androidTypeDevice, ensureAndroidSerial } from './android.ts'
 import { lookWechatDevtools, openWechatDevtools } from './wechat.ts'
+import { bootIosDevice, keyIos, lookIos, openIosApp, scrollIos, tapIos, typeIos } from './ios.ts'
 import type { CodeArtifact, CodeCapabilities, CodeEnvItem, CodeGitState, CodeProject, CodeRun, CodeRunKind, CodeState } from './types.ts'
 import { assertSafeRepoUrl, shellQuote } from './shell-quote.ts'
 
@@ -628,6 +629,53 @@ export class CodeService {
     const emulator = env.find(item => item.id === 'code-android-emulator')?.path || ''
     const adb = join(sdk, 'platform-tools', process.platform === 'win32' ? 'adb.exe' : 'adb')
     return { adb, emulator }
+  }
+
+  /** iOS 模拟器：只在 macOS + Xcode 命令行工具下可用，其余平台由 ios.ts 明确报错。 */
+  async iosLook (): Promise<{ device: string; udid: string; screenshot: string; ui: string[] }> {
+    if (!this.executor) throw new Error('当前客户端未挂载终端能力，无法读取 iOS 模拟器；请使用桌面客户端')
+    return await lookIos({ executor: this.executor, cwd: pluginRoot(), dataDir: join(pluginRoot(), 'code-artifacts') })
+  }
+
+  async iosBoot (): Promise<{ udid: string; name: string; booted: boolean }> {
+    if (!this.executor) throw new Error('当前客户端未挂载终端能力，无法启动 iOS 模拟器；请使用桌面客户端')
+    return await bootIosDevice(this.executor, pluginRoot())
+  }
+
+  async iosOpen (appPath: string): Promise<{ udid: string; name: string; bundleId: string; app: string }> {
+    if (!this.executor) throw new Error('当前客户端未挂载终端能力，无法安装 iOS App；请使用桌面客户端')
+    const app = appPath.trim() || (await this.artifactsOfKind('.app')) || ''
+    if (!app) throw new Error('没有找到 .app 产物；先运行构建，或指定一个 .app 路径')
+    return await openIosApp({ executor: this.executor, cwd: pluginRoot(), appPath: app })
+  }
+
+  async iosTap (x: number, y: number): Promise<void> {
+    if (!this.executor) throw new Error('当前客户端未挂载终端能力，无法操作 iOS 模拟器；请使用桌面客户端')
+    await tapIos({ executor: this.executor, cwd: pluginRoot(), x, y })
+  }
+
+  async iosType (text: string): Promise<void> {
+    if (!this.executor) throw new Error('当前客户端未挂载终端能力，无法操作 iOS 模拟器；请使用桌面客户端')
+    await typeIos({ executor: this.executor, cwd: pluginRoot(), text })
+  }
+
+  async iosKey (key: 'home' | 'back'): Promise<void> {
+    if (!this.executor) throw new Error('当前客户端未挂载终端能力，无法操作 iOS 模拟器；请使用桌面客户端')
+    await keyIos({ executor: this.executor, cwd: pluginRoot(), key })
+  }
+
+  async iosScroll (direction: 'up' | 'down'): Promise<void> {
+    if (!this.executor) throw new Error('当前客户端未挂载终端能力，无法操作 iOS 模拟器；请使用桌面客户端')
+    await scrollIos({ executor: this.executor, cwd: pluginRoot(), direction })
+  }
+
+  /** 产物里第一个 .app 目录，用于 iOS 安装的默认值。 */
+  private async artifactsOfKind (suffix: string): Promise<string | undefined> {
+    for (const project of this.store.listProjects()) {
+      const found = (await this.artifacts(project.id)).find(item => item.path.toLowerCase().endsWith(suffix))
+      if (found) return found.path
+    }
+    return undefined
   }
 
   private async openPath (path: string): Promise<void> {

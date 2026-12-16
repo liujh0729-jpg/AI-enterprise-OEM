@@ -9,6 +9,15 @@ const AK_REF = credentialRef('VOLC_TOS_ACCESS_KEY_ID')
 const SK_REF = credentialRef('VOLC_TOS_SECRET_ACCESS_KEY')
 const TOKEN_REF = credentialRef('VOLC_TOS_SESSION_TOKEN')
 
+/**
+ * 云端资产来源未就绪时的统一可操作提示。
+ *
+ * 数字资产管理是资产主通道；TOS 只是其中可被显式选择的对象存储来源，
+ * 因此文案只指数字资产入口，不把 TOS 当成独立配置来源，也不带本机路径。
+ */
+export const CLOUD_ASSET_SOURCE_HINT =
+  '数字资产管理未配置云端资产来源：请到「设置 → 应用设置 → 数字资产」配置，或在平台绑定后使用。'
+
 export interface TosConfig {
   enabled: boolean
   region: string
@@ -25,6 +34,13 @@ export interface TosConfig {
 export interface TosStatus {
   enabled: boolean
   ready: boolean
+  /**
+   * 是否为当前生效的云端资产来源。
+   *
+   * TOS 不再是独立配置来源：只有用户在数字资产管理里把资产来源显式选为 TOS，
+   * 且桶名与访问密钥齐全时才生效；否则已保存字段只作回显。
+   */
+  effective: boolean
   region: string
   bucket: string
   endpoint: string
@@ -75,8 +91,11 @@ export async function tosStatus(ctx: Context, settings: DramaSettings): Promise<
   const hasSecretKey = Boolean(await credential(ctx, SK_REF, 'VOLC_TOS_SECRET_ACCESS_KEY'))
   const hasSessionToken = Boolean(await credential(ctx, TOKEN_REF, 'VOLC_TOS_SESSION_TOKEN'))
   const config = await loadTosConfig(ctx, settings)
+  // 已保存字段始终回显；`ready` 表示配置齐全，`effective` 表示它是否真是当前云端资产来源。
+  const selected = settings.assetChannel === 'tos'
   const base = {
     enabled: settings.tosEnabled,
+    effective: selected && Boolean(config),
     region: settings.tosRegion || 'cn-beijing',
     bucket: settings.tosBucket || '',
     endpoint: (settings.tosEndpoint || `https://tos-s3-${settings.tosRegion || 'cn-beijing'}.volces.com`).replace(/\/+$/, ''),
@@ -87,10 +106,19 @@ export async function tosStatus(ctx: Context, settings: DramaSettings): Promise<
     hasSecretKey,
     hasSessionToken,
   }
-  if (!settings.tosEnabled) return { ...base, ready: false, detail: 'TOS 未启用。启用后可上传首帧/素材，生成可公网访问的预签名 URL。' }
-  if (!settings.tosBucket.trim()) return { ...base, ready: false, detail: '还没有填写 TOS 桶名。' }
-  if (!hasAccessKey || !hasSecretKey) return { ...base, ready: false, detail: '还没有填写 TOS Access Key / Secret Key。' }
-  return { ...base, ready: Boolean(config), detail: config ? `TOS 已就绪：${config.bucket}（${config.region}）` : 'TOS 配置不完整。' }
+  if (!selected) {
+    return {
+      ...base,
+      ready: false,
+      detail: settings.tosBucket.trim() || hasAccessKey
+        ? '已保存 TOS 配置，但当前不是生效来源：请在「设置 → 应用设置 → 数字资产」把资产来源选为火山 TOS，或绑定平台后使用平台资产。'
+        : CLOUD_ASSET_SOURCE_HINT,
+    }
+  }
+  if (!settings.tosEnabled) return { ...base, ready: false, detail: `TOS 未启用。${CLOUD_ASSET_SOURCE_HINT}` }
+  if (!settings.tosBucket.trim()) return { ...base, ready: false, detail: `还没有填写 TOS 桶名。${CLOUD_ASSET_SOURCE_HINT}` }
+  if (!hasAccessKey || !hasSecretKey) return { ...base, ready: false, detail: `还没有填写 TOS Access Key / Secret Key。${CLOUD_ASSET_SOURCE_HINT}` }
+  return { ...base, ready: Boolean(config), detail: config ? `TOS 已就绪：${config.bucket}（${config.region}）` : `TOS 配置不完整。${CLOUD_ASSET_SOURCE_HINT}` }
 }
 
 export async function saveTosCredentials(
@@ -280,7 +308,7 @@ export async function uploadTosFile(
   input: TosUploadInput,
 ): Promise<TosUploadResult> {
   const config = await loadTosConfig(ctx, settings)
-  if (!config) throw new Error('TOS 未配置或未启用：请到「应用设置 → 创作 → 火山 TOS」填写桶名与 AK/SK')
+  if (!config) throw new Error(CLOUD_ASSET_SOURCE_HINT)
   const key = input.key || buildTosKey(config, input.projectId, input.relative)
   const source = input.rootDir === undefined ? input.filePath : await confinedFile(input.rootDir, input.filePath)
   const body = await readFile(source)
@@ -292,7 +320,7 @@ export async function uploadTosFile(
 
 export async function testTos(ctx: Context, settings: DramaSettings): Promise<Record<string, unknown>> {
   const config = await loadTosConfig(ctx, settings)
-  if (!config) throw new Error('TOS 未配置或未启用：请填写桶名与 AK/SK')
+  if (!config) throw new Error(CLOUD_ASSET_SOURCE_HINT)
   const key = `${config.prefix}_healthcheck/${Date.now()}.txt`
   const body = Buffer.from('AWBotDSH drama TOS healthcheck\n', 'utf8')
   await signedRequest(config, 'PUT', key, body)

@@ -9,7 +9,7 @@ import type { JobStepScope, StepRecord } from '../jobs/step-journal.js'
 import { ArtifactLibrary } from '../library/artifact-library.js'
 import { generateImageFile, generateVideoFile, resolveMediaModel, synthesizeSpeechFile } from '../media/aipdd.js'
 import { enhanceVideoFile, probeVolc } from '../media/volc.js'
-import { uploadTosFile } from '../media/tos.js'
+import { uploadTosFile, CLOUD_ASSET_SOURCE_HINT } from '../media/tos.js'
 import {
   beatSpeechText,
   buildImagePrompt,
@@ -764,6 +764,7 @@ export async function generateVideos(pipe: PipelineContext, options: MediaOption
         const firstFrame = absolute(pipe, beat.frameFile)
         let firstFrameUrl = ''
         if (firstFrame) {
+          // 数字资产管理是资产主通道：优先且默认走平台数字资产接口。
           const assets = pipe.ctx.get('awbotdshPlatformAssets') as { upload(input: { path: string; filename?: string }): Promise<{ url: string }> } | undefined
           if (assets !== undefined) {
             try {
@@ -776,7 +777,8 @@ export async function generateVideos(pipe: PipelineContext, options: MediaOption
               pipe.log(`平台数字资产上传失败：${error instanceof Error ? error.message : String(error)}`)
             }
           }
-          if (!firstFrameUrl && settings.tosEnabled && settings.tosUseForVideoFrame) {
+          // TOS 只在用户在数字资产管理里显式选择它作为对象存储来源时使用（兼容已存配置）。
+          if (!firstFrameUrl && settings.assetChannel === 'tos') {
             try {
               const uploaded = await uploadTosFile(pipe.ctx, settings, {
                 filePath: firstFrame,
@@ -788,6 +790,9 @@ export async function generateVideos(pipe: PipelineContext, options: MediaOption
             } catch (error) {
               pipe.log(`TOS 首帧上传失败，回退 data URL：${error instanceof Error ? error.message : String(error)}`)
             }
+          }
+          if (!firstFrameUrl && assets === undefined && settings.assetChannel !== 'tos') {
+            pipe.log(`首帧没有可用的云端资产来源，改用内联数据：${CLOUD_ASSET_SOURCE_HINT}`)
           }
         }
         const prompt = options.prompt || buildVideoPrompt(project, beat)

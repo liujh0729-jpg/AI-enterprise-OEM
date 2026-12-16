@@ -2,8 +2,8 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { ComfyAssets } from '../src/comfyui/assets.ts'
-import { installComfyExtension } from '../src/comfyui/host/extension-install.js'
+import { ComfyAssets } from '../src/tools/comfyui/assets.ts'
+import { installComfyExtension } from '../src/tools/comfyui/host/extension-install.js'
 
 describe('内置 ComfyUI 资源', () => {
   it('从插件 assets 写入桥接扩展', async () => {

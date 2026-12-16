@@ -18,24 +18,6 @@
       ]
     },
     {
-      "name": "@aipdd/dsh-awbotdsh-browser",
-      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-browser-0.4.0.tgz",
-      "version": "0.4.0",
-      "description": "AWBotDSH 浏览器工作台：指纹窗口、桌面视觉 CU 与统一 RPA 路由",
-      "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
-      "tags": [
-        "内置",
-        "浏览器"
-      ],
-      "builtin": true,
-      "sources": [
-        {
-          "kind": "index",
-          "url": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/plugins-index.json"
-        }
-      ]
-    },
-    {
       "name": "@aipdd/dsh-awbotdsh-media",
       "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-media-0.6.0.tgz",
       "version": "0.6.0",
@@ -55,8 +37,8 @@
     },
     {
       "name": "@aipdd/dsh-awbotdsh-intelligent-ecosystem",
-      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-intelligent-ecosystem-0.2.0.tgz",
-      "version": "0.2.0",
+      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-intelligent-ecosystem-0.2.1.tgz",
+      "version": "0.2.1",
       "description": "AWBotDSH 智慧生态：智慧分析（热点/趋势/电商情报/企业智能/资产与金融等功能集群）、日常工作、营销工具、小世界与社交直播、应用中心；本机为主 + P2P 共享网络",
       "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
       "tags": [
@@ -112,8 +94,8 @@
     },
     {
       "name": "@aipdd/dsh-awbotdsh-api-link",
-      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/v1.8.3/aipdd-dsh-awbotdsh-api-link-0.2.8.tgz",
-      "version": "0.2.8",
+      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-api-link-0.3.0.tgz",
+      "version": "0.3.0",
       "description": "AWBotDSH 平台接入：配对与远程连接码、平台模型渠道同步、AIPDD 多模态、API 广场新媒体接口、MCP 网关",
       "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
       "tags": [
@@ -121,6 +103,27 @@
         "AIPDD",
         "API 广场",
         "MCP"
+      ],
+      "builtin": true,
+      "sources": [
+        {
+          "kind": "index",
+          "url": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/plugins-index.json"
+        }
+      ]
+    },
+    {
+      "name": "@aipdd/dsh-awbotdsh-local-compute",
+      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-local-compute-0.1.0.tgz",
+      "version": "0.1.0",
+      "description": "AWBotDSH 共享算力：按 AIPDD API Key 接入共享算力，托管 Ollama / ComfyUI，为创作插件提供统一的 ComfyUI 服务",
+      "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
+      "tags": [
+        "内置",
+        "本地算力",
+        "共享算力",
+        "Ollama",
+        "ComfyUI"
       ],
       "builtin": true,
       "sources": [

@@ -38,9 +38,15 @@ function stubFetch(testResult?: { incoming: boolean; incomingMessage: string; ou
 }
 
 describe('mail panel regressions', () => {
+  // 自动处理与测试连接都在账号设置页：先进设置，再断言行为。
+  const openSettings = async (): Promise<void> => {
+    fireEvent.click(await screen.findByText(zh['mailAccountSettings']))
+  }
+
   it('reads the automation object and reflects its state in the toggle', async () => {
     const calls = stubFetch()
     render(createElement(MailboxPanel, { t } as never))
+    await openSettings()
     // autoRead=true 时必须显示「自动处理：开」；此前按数组读取导致永远显示关。
     expect(await screen.findByText(zh['mailAutoOn'])).toBeTruthy()
     fireEvent.click(screen.getByText(zh['mailAutoOn']))
@@ -52,6 +58,7 @@ describe('mail panel regressions', () => {
   it('shows both endpoint results after a connection test', async () => {
     stubFetch({ incoming: false, incomingMessage: 'Login fail. 请使用授权码', outgoing: true, outgoingMessage: '发信连接正常' })
     render(createElement(MailboxPanel, { t } as never))
+    await openSettings()
     fireEvent.click(await screen.findByText(zh['testMail']))
     const line = await screen.findByText(text => text.includes('Login fail. 请使用授权码') && text.includes('发信连接正常'))
     expect(line).toBeTruthy()

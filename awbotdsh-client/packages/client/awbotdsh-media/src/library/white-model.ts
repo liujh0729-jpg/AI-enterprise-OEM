@@ -156,6 +156,41 @@ export async function whiteModelImport(
 }
 
 /**
+ * 把项目内已有的视频登记为白模素材（导演台导出的产物走这里）。
+ *
+ * 与导入不同：文件已在项目目录中，只做存在性与格式校验，不复制。
+ * @returns 新记录；同一文件已登记时返回原记录且 `duplicated` 为 true。
+ */
+export async function whiteModelRegisterLocal(
+  workspaceDir: string,
+  projectId: string,
+  input: { file: string; name?: string; note?: string },
+): Promise<WhiteModelImportResult> {
+  const relative = asText(input.file).replace(/\\/g, '/').replace(/^\/+/, '')
+  if (!relative) throw new Error('请提供项目内视频的相对路径')
+  const project = await loadProject(workspaceDir, projectId)
+  const root = projectDir(workspaceDir, project.id)
+  const target = resolve(root, relative)
+  if (!target.startsWith(resolve(root) + sep)) throw new Error(`路径越界：${relative}`)
+  const info = await stat(target).catch(() => null)
+  if (!info?.isFile()) throw new Error(`项目内视频不存在：${relative}`)
+  const ext = extname(target).toLowerCase()
+  if (!EXT_ALLOW.has(ext)) throw new Error(`不支持的视频格式${ext || '（无扩展名）'}`)
+  const existing = assetsOf(project).find(entry => entry.file === relative)
+  if (existing) return { asset: { ...existing }, duplicated: true }
+  const asset: WhiteModelAsset = {
+    id: randomUUID(),
+    name: asText(input.name).trim().slice(0, 80) || basename(target, ext),
+    file: relative,
+    createdAt: new Date().toISOString(),
+    ...(asText(input.note).trim() ? { note: asText(input.note).trim().slice(0, 500) } : {}),
+  }
+  assetsOf(project).push(asset)
+  await saveProject(workspaceDir, project)
+  return { asset: { ...asset }, duplicated: false }
+}
+
+/**
  * 删除白模记录与项目内副本；只删除解析后仍位于项目目录内的文件。
  * 记录存在但副本已缺失时仍删除记录（幂等收尾）。
  * @param workspaceDir - 项目工作区根目录。

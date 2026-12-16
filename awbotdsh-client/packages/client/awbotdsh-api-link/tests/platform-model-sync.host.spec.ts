@@ -32,6 +32,10 @@ interface Report {
   aipddModels?: string[]
   hasWorkbenchRow?: boolean
   hasPlatformAipddRow?: boolean
+  platformComputeOnly?: boolean
+  modelDefaultText?: { provider: string; model: string } | null
+  modelDefaultUnknown?: { provider: string; model: string } | null
+  modelDefaultSnapshot?: Record<string, unknown>
 }
 
 async function syncReport(options: { env?: NodeJS.ProcessEnv }): Promise<Report> {
@@ -80,4 +84,22 @@ it('fills the built-in AIPDD key from the workbench grant when no AIPDD channel 
   const report = await syncReport({ env: { LINK_BOOT_AIPDD: 'grant' } })
   expect(report.firstProviderKeys).toEqual(['doubao'])
   expect(report.aipddKeyFromGrant).toBe('sk-channel-aipdd')
+}, LOADER_SMOKE_TEST_TIMEOUT_MS)
+
+it('publishes the configured category defaults and ignores unknown kinds', async () => {
+  const report = await syncReport({})
+  expect(report.platformComputeOnly).toBe(false)
+  expect(report.modelDefaultText).toEqual({ provider: 'doubao', model: 'doubao-pro' })
+  expect(report.modelDefaultUnknown).toBeNull()
+  expect(report.modelDefaultSnapshot).toEqual({ text: { provider: 'doubao', model: 'doubao-pro' } })
+}, LOADER_SMOKE_TEST_TIMEOUT_MS)
+
+it('keeps no AIPDD row under platform-only compute while the saved AIPDD key survives', async () => {
+  const report = await syncReport({ env: { LINK_BOOT_AIPDD: '1', LINK_BOOT_COMPUTE_ONLY: '1' } })
+  expect(report.platformComputeOnly).toBe(true)
+  expect(report.firstProviderKeys).toEqual(['doubao'])
+  // 用户已存的 AIPDD 凭据不会被算力限制删除。
+  expect(report.aipddKeyAfterUserEdit).toBe('sk-user-kept')
+  expect(report.hasWorkbenchRow).toBe(false)
+  expect(report.hasPlatformAipddRow).toBe(false)
 }, LOADER_SMOKE_TEST_TIMEOUT_MS)

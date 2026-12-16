@@ -32,6 +32,10 @@ function idOf(value: unknown): number {
   return parsed > 0 ? parsed : 0
 }
 
+function recordOf(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+}
+
 function rowsOf(value: unknown): TenderRow[] {
   if (!Array.isArray(value)) return []
   return value.filter((item): item is TenderRow => Boolean(item) && typeof item === 'object' && typeof (item as TenderRow).projectName === 'string')
@@ -160,83 +164,72 @@ export function dailyTools(service: DailyService, ctx?: Context): ToolDefinition
     }),
     defineTool({
       name: 'daily_word_project_create',
-      description: '新建 AI Word 文档项目：粘贴素材并设定目标字数范围。中文：返回项目 id 后调用 daily_word_outline。英文：Create an AI Word document project from source material and a target word range.',
+      description: '新建 Word 文档：只给标题就创建空白 A4 文档，直接可编辑。英文：Create a blank editable A4 Word document.',
       parameters: {
         title: { type: 'string' as const, description: '文档标题。' },
-        sourceText: { type: 'string' as const, required: true, description: '素材正文（文字 / Markdown / 要求说明）。' },
-        targetMin: { type: 'number' as const, description: '目标最少字数。' },
-        targetMax: { type: 'number' as const, description: '目标最多字数。' },
       },
       output,
       deferLoading: true,
-      execute: async (args: Record<string, unknown>) => jsonValue(await service.word.create(args)),
+      execute: async (args: Record<string, unknown>) => jsonValue(await service.word.create({ title: args.title })),
     }),
     defineTool({
-      name: 'daily_word_project_create_from_tender',
-      description: '从招标文件原文新建 AI Word 标书文档。中文：返回项目 id 后调用 daily_word_outline。英文：Create an AI Word bid document from tender text.',
-      parameters: {
-        title: { type: 'string' as const, description: '文档标题。' },
-        tenderText: { type: 'string' as const, required: true, description: '招标文件原文。' },
-        targetMin: { type: 'number' as const, description: '目标最少字数。' },
-        targetMax: { type: 'number' as const, description: '目标最多字数。' },
-      },
-      output,
-      deferLoading: true,
-      execute: async (args: Record<string, unknown>) => jsonValue(await service.word.createFromTender(args)),
-    }),
-    defineTool({
-      name: 'daily_word_outline',
-      description: '从素材读取 Word 文档大纲（读不到就按常规结构生成）；用户可在界面修改并确认。中文：id 必填；确认前不能生成章节。英文：Extract or generate the outline for an AI Word document.',
+      name: 'daily_word_import',
+      description: '把 Markdown 或纯文本导入 Word 文档，按标题、列表、表格、引用解析成块。mode=append 追加，缺省替换整篇。英文：Import Markdown or plain text into blocks, replacing or appending.',
       parameters: {
         id: { type: 'number' as const, required: true, description: 'Word 文档 id。' },
-        targetMin: { type: 'number' as const, description: '覆盖目标最少字数。' },
-        targetMax: { type: 'number' as const, description: '覆盖目标最多字数。' },
-        forceGenerate: { type: 'boolean' as const, description: 'true 时不读素材，直接按常规结构生成。' },
+        text: { type: 'string' as const, required: true, description: '要导入的正文。' },
+        format: { type: 'string' as const, description: 'markdown（缺省）或 text。' },
+        mode: { type: 'string' as const, description: 'append 追加；缺省替换。' },
       },
       output,
       deferLoading: true,
-      execute: async (args: Record<string, unknown>) => jsonValue(await service.word.outline(idOf(args.id), args)),
+      execute: async (args: Record<string, unknown>) => jsonValue(await service.word.importText(
+        idOf(args.id), { text: args.text, format: args.format, mode: args.mode },
+      )),
     }),
     defineTool({
-      name: 'daily_word_section_generate',
-      description: '生成 Word 文档的一个章节（需先确认大纲）。中文：章节可绑定技能与知识库；提示词可改。英文：Generate one confirmed AI Word section with its prompt, skills and knowledge bindings.',
+      name: 'daily_word_generate',
+      description: '让 AI 起草整篇 Word 文档（块级模型），返回文档与失败项。中文：主题或指令二选一即可。英文：Draft the whole document as blocks; returns the doc and failures.',
       parameters: {
         id: { type: 'number' as const, required: true, description: 'Word 文档 id。' },
-        sectionId: { type: 'string' as const, required: true, description: '章节 id。' },
-        prompt: { type: 'string' as const, description: '本章提示词（覆盖默认值，不改存储）。' },
+        topic: { type: 'string' as const, description: '文档主题。' },
+        instruction: { type: 'string' as const, description: '额外的写作要求。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>, exec) => jsonValue(await longRun(exec, 'insight.word', 'AI 起草 Word 文档', () => service.word.generateDoc(idOf(args.id), { topic: args.topic, instruction: args.instruction }))),
+    }),
+    defineTool({
+      name: 'daily_word_apply',
+      description: '用自然语言指令修改 Word 文档：可限定某个块或一段选区，返回 diff 摘要；dryRun 只预览。英文：Apply a natural-language edit to a block or selection; dryRun previews.',
+      parameters: {
+        id: { type: 'number' as const, required: true, description: 'Word 文档 id。' },
+        instruction: { type: 'string' as const, required: true, description: '要怎么改，如「把第二段改得更简洁」。' },
+        blockId: { type: 'string' as const, description: '只在某个块内修改。' },
+        selection: { type: 'object' as const, additionalProperties: true, description: '块内选区 { blockId, start, end }。' },
+        dryRun: { type: 'boolean' as const, description: 'true 时只返回预览。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => jsonValue(await service.word.applyInstruction(idOf(args.id), {
+        instruction: args.instruction,
+        blockId: args.blockId,
+        selection: args.selection,
+        dryRun: args.dryRun === true,
+      })),
+    }),
+    defineTool({
+      name: 'daily_word_block_update',
+      description: '直接修改 Word 的一个块（文本、样式、对齐等），不调用模型。英文：Update one block directly without the model.',
+      parameters: {
+        id: { type: 'number' as const, required: true, description: 'Word 文档 id。' },
+        blockId: { type: 'string' as const, required: true, description: '块 id。' },
+        patch: { type: 'object' as const, additionalProperties: true, required: true, description: '块补丁，如 { text } 或 { style }。' },
       },
       output,
       deferLoading: true,
       execute: async (args: Record<string, unknown>) => jsonValue(
-        await service.word.generateSection(idOf(args.id), text(args.sectionId), { prompt: args.prompt }),
-      ),
-    }),
-    defineTool({
-      name: 'daily_word_generate_all',
-      description: '依次生成 Word 文档里所有未完成章节（需先确认大纲）。中文：单章失败不影响其它章节。英文：Generate every unfinished AI Word section.',
-      parameters: {
-        id: { type: 'number' as const, required: true, description: 'Word 文档 id。' },
-      },
-      output,
-      deferLoading: true,
-      execute: async (args: Record<string, unknown>, exec) => jsonValue(await longRun(exec, 'insight.word', '生成 Word 全部章节', () => service.word.generateAll(idOf(args.id)))),
-    }),
-    defineTool({
-      name: 'daily_word_section_update',
-      description: '修改 Word 文档章节的标题、层级、字数、提示词或正文。中文：写入正文视为已完成。英文：Update an AI Word section title, level, target, prompt or content.',
-      parameters: {
-        id: { type: 'number' as const, required: true, description: 'Word 文档 id。' },
-        sectionId: { type: 'string' as const, required: true, description: '章节 id。' },
-        title: { type: 'string' as const, description: '新标题。' },
-        level: { type: 'number' as const, description: '层级 1-6。' },
-        targetChars: { type: 'number' as const, description: '目标字数。' },
-        prompt: { type: 'string' as const, description: '章节提示词。' },
-        content: { type: 'string' as const, description: '章节正文（Markdown）。' },
-      },
-      output,
-      deferLoading: true,
-      execute: async (args: Record<string, unknown>) => jsonValue(
-        await service.word.updateSection(idOf(args.id), text(args.sectionId), args),
+        await service.word.updateBlock(idOf(args.id), text(args.blockId), args.patch),
       ),
     }),
     defineTool({
@@ -293,69 +286,57 @@ export function dailyTools(service: DailyService, ctx?: Context): ToolDefinition
     }),
     defineTool({
       name: 'daily_ppt_project_create',
-      description: '新建演示文稿项目：粘贴素材（文字 / Markdown / 大纲）并选风格与目标页数。中文：返回项目 id 后调用 daily_ppt_outline。英文：Create a presentation project from source material.',
+      description: '新建演示文稿：只给标题就创建空白 16:9 演示，直接可编辑。英文：Create a blank editable 16:9 presentation.',
       parameters: {
         title: { type: 'string' as const, description: '演示标题。' },
-        sourceText: { type: 'string' as const, required: true, description: '素材正文。' },
         styleId: { type: 'string' as const, description: '视觉风格 id，如 swiss-minimal、dark-tech、editorial；省略用默认。' },
-        pageTarget: { type: 'number' as const, description: '目标页数（最多 60）。' },
       },
       output,
       deferLoading: true,
       execute: async (args: Record<string, unknown>) => jsonValue(await service.ppt.create(args)),
     }),
     defineTool({
-      name: 'daily_ppt_outline',
-      description: '从素材读取演示大纲（素材没有结构时按目标页数规划）；用户可在大纲页修改并确认。中文：确认前不能生成页面。英文：Extract or plan the slide outline for a presentation project.',
+      name: 'daily_ppt_generate',
+      description: '让 AI 从主题或指令生成整套演示文稿页面，返回文档与失败项。英文：Generate deck slides from a topic or instruction; returns the deck and failures.',
       parameters: {
         id: { type: 'number' as const, required: true, description: 'PPT 项目 id。' },
-        pageTarget: { type: 'number' as const, description: '覆盖目标页数。' },
+        topic: { type: 'string' as const, description: '演示主题。' },
+        pageTarget: { type: 'number' as const, description: '目标页数。' },
+        instruction: { type: 'string' as const, description: '额外要求。' },
       },
       output,
       deferLoading: true,
-      execute: async (args: Record<string, unknown>) => jsonValue(await service.ppt.outline(idOf(args.id), args)),
+      execute: async (args: Record<string, unknown>, exec) => jsonValue(await longRun(exec, 'insight.ppt', '生成演示文稿页面', () => service.ppt.generateDeck(idOf(args.id), { topic: args.topic, pageTarget: args.pageTarget, instruction: args.instruction }))),
     }),
     defineTool({
-      name: 'daily_ppt_slide_generate',
-      description: '生成演示文稿的一页（需先确认大纲）。中文：页面可绑定技能与知识库；提示词可改。英文：Generate one confirmed slide with its prompt, skills and knowledge bindings.',
+      name: 'daily_ppt_apply',
+      description: '用自然语言指令修改演示文稿（可限定某一页），返回摘要；dryRun 只预览。英文：Apply a natural-language edit to a slide or the deck; dryRun previews.',
       parameters: {
         id: { type: 'number' as const, required: true, description: 'PPT 项目 id。' },
-        slideId: { type: 'string' as const, required: true, description: '页面 id。' },
-        prompt: { type: 'string' as const, description: '本页提示词（覆盖默认值，不改存储）。' },
+        instruction: { type: 'string' as const, required: true, description: '要怎么改，如「把第三页改成两栏对比」。' },
+        slideId: { type: 'string' as const, description: '只改这一页；省略改整套。' },
+        dryRun: { type: 'boolean' as const, description: 'true 时只返回预览。' },
       },
       output,
       deferLoading: true,
-      execute: async (args: Record<string, unknown>) => jsonValue(
-        await service.ppt.generateSlide(idOf(args.id), text(args.slideId), { prompt: args.prompt }),
-      ),
-    }),
-    defineTool({
-      name: 'daily_ppt_generate_all',
-      description: '依次生成演示文稿里所有未完成页面（需先确认大纲）。中文：单页失败不影响其它页面。英文：Generate every unfinished slide.',
-      parameters: {
-        id: { type: 'number' as const, required: true, description: 'PPT 项目 id。' },
-      },
-      output,
-      deferLoading: true,
-      execute: async (args: Record<string, unknown>, exec) => jsonValue(await longRun(exec, 'insight.ppt', '生成演示文稿全部页面', () => service.ppt.generateAll(idOf(args.id)))),
+      execute: async (args: Record<string, unknown>) => jsonValue(await service.ppt.applyInstruction(idOf(args.id), {
+        instruction: args.instruction,
+        slideId: args.slideId,
+        dryRun: args.dryRun === true,
+      })),
     }),
     defineTool({
       name: 'daily_ppt_slide_update',
-      description: '手工修改一页演示文稿：标题、副标题、备注、分级要点或两栏。中文：已确认或未确认都可改。英文：Edit one slide title, subtitle, notes, bullets or two-column content.',
+      description: '直接修改一页演示文稿：新增、修改、删除、重排元素，或改背景与备注。英文：Edit one slide elements, background or notes directly.',
       parameters: {
         id: { type: 'number' as const, required: true, description: 'PPT 项目 id。' },
         slideId: { type: 'string' as const, required: true, description: '页面 id。' },
-        title: { type: 'string' as const, description: '页面标题。' },
-        subtitle: { type: 'string' as const, description: '副标题。' },
-        notes: { type: 'string' as const, description: '演讲者备注。' },
-        bullets: { type: 'array' as const, items: { type: 'object', additionalProperties: true } as const, description: '要点数组，元素为字符串或 { text, level }。' },
-        left: { type: 'object' as const, additionalProperties: true, description: '左栏 { heading, bullets }。' },
-        right: { type: 'object' as const, additionalProperties: true, description: '右栏 { heading, bullets }。' },
+        patch: { type: 'object' as const, additionalProperties: true, required: true, description: '页面补丁，如 { elements, background, speakerNotes, kind }。' },
       },
       output,
       deferLoading: true,
       execute: async (args: Record<string, unknown>) => jsonValue(
-        await service.ppt.updateSlideContent(idOf(args.id), text(args.slideId), args),
+        await service.ppt.updateSlide(idOf(args.id), text(args.slideId), recordOf(args.patch)),
       ),
     }),
     defineTool({

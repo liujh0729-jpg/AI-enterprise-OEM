@@ -41,6 +41,7 @@ export interface LayoutNode extends LayoutRect {
   hiddenCount: number
   hasNote: boolean
   hasHref: boolean
+  style?: MindMapNode['style']
   image: LayoutRect | null
   imageSrc?: string
 }
@@ -149,7 +150,8 @@ function nodeFont(depth: number): number {
 }
 
 function makeNode(node: MindMapNode, depth: number, kind: LayoutNodeKind, color: string, theme: RenderTheme): LayoutNode {
-  const fontSize = nodeFont(depth)
+  const style = node.style
+  const fontSize = style?.fontSize ?? nodeFont(depth)
   const custom = node.width ?? (depth === 0 ? 360 : 280)
   const maxText = Math.max(40, custom - PADDING_X * 2)
   const lines = wrapText(node.text || '未命名主题', fontSize, maxText)
@@ -172,9 +174,10 @@ function makeNode(node: MindMapNode, depth: number, kind: LayoutNodeKind, color:
     w,
     h: image ? h + image.h + 6 : h,
     color,
-    fill: depth === 0 ? theme.rootFill : kind === 'detached' || kind === 'callout' ? theme.nodeFill : depth === 1 ? `${color}1f` : theme.nodeFill,
-    stroke: depth === 0 ? theme.rootFill : depth === 1 ? color : theme.nodeStroke,
-    textColor: depth === 0 ? theme.rootText : theme.text,
+    fill: style?.fill ?? (depth === 0 ? theme.rootFill : kind === 'detached' || kind === 'callout' ? theme.nodeFill : depth === 1 ? `${color}1f` : theme.nodeFill),
+    stroke: style?.borderColor ?? (depth === 0 ? theme.rootFill : depth === 1 ? color : theme.nodeStroke),
+    textColor: style?.textColor ?? (depth === 0 ? theme.rootText : theme.text),
+    ...(style ? { style } : {}),
     labels: node.labels ?? [],
     markers: node.markers ?? [],
     collapsed: node.collapsed === true,

@@ -26,6 +26,7 @@ import { BeatService } from './app/beat-service.js'
 import { GenerationService } from './app/generation-service.js'
 import { ModelService } from './app/model-service.js'
 import { ProjectService } from './app/project-service.js'
+import { StageService } from './app/stage-service.js'
 import { SystemService, type DramaState } from './app/system-service.js'
 import { ToolboxService } from './app/toolbox-service.js'
 import { VectcutService } from './app/vectcut-service.js'
@@ -57,6 +58,7 @@ export class CreationService {
   private vectcutCache: VectcutService | undefined
   private toolboxCache: ToolboxService | undefined
   private systemCache: SystemService | undefined
+  private stageCache: StageService | undefined
 
   private constructor(
     private readonly ctx: Context,
@@ -152,6 +154,71 @@ export class CreationService {
     return this.systemCache
   }
 
+  private get stage(): StageService {
+    this.stageCache ??= new StageService(this.deps())
+    return this.stageCache
+  }
+
+  /** 3D 导演台列表（索引视图）。 */
+  async stageList(projectId: string): Promise<Record<string, unknown>> {
+    return this.stage.listStages(projectId)
+  }
+
+  /** 读取单个 3D 导演台文档。 */
+  async stageOf(projectId: string, stageId: string) {
+    return this.stage.getStage(projectId, stageId)
+  }
+
+  /** 新建 3D 导演台。 */
+  async createStage(projectId: string, title: string) {
+    return this.stage.createStage(projectId, title)
+  }
+
+  /** 保存 3D 导演台文档。 */
+  async saveStage(document: unknown) {
+    return this.stage.saveStage(document)
+  }
+
+  /** 删除 3D 导演台。 */
+  async deleteStage(projectId: string, stageId: string, confirm: boolean): Promise<Record<string, unknown>> {
+    return this.stage.deleteStage(projectId, stageId, confirm)
+  }
+
+  /** 导演台增量编辑（Agent 工具用）。 */
+  async editStage(projectId: string, stageId: string, action: string, input: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.stage.editStage(projectId, stageId, action, input)
+  }
+
+  /** 自然语言规划场景并合并进导演台（Agent 工具 plan）。 */
+  async planStage(projectId: string, stageId: string, prompt: string): Promise<Record<string, unknown>> {
+    return this.stage.planStage(projectId, stageId, prompt)
+  }
+
+  /** Blender 可用性检查。 */
+  async blenderStatus(blenderBin?: string): Promise<{ available: boolean; version?: string }> {
+    return this.stage.blenderStatus(blenderBin)
+  }
+
+  /** 把 .blend 转成项目内 GLB。 */
+  async importBlend(projectId: string, blendPath: string, blenderBin?: string): Promise<{ file: string; elapsedMs: number }> {
+    return this.stage.importBlend(projectId, blendPath, blenderBin)
+  }
+
+  /** 接收导演台导出文件并登记为白模素材。 */
+  async exportStage(input: {
+    projectId: string
+    stageId: string
+    shotId?: string
+    mime: string
+    base64: string
+    frames?: number
+    fps?: number
+    codec?: string
+  }): Promise<{ file: string; url: string; asset: Record<string, unknown> }> {
+    const { asset, ...rest } = await this.stage.exportStage(input)
+    return { ...rest, asset: { ...asset } }
+  }
+
   getSettings(): DramaSettings {
     return this.system.getSettings()
   }
@@ -164,8 +231,16 @@ export class CreationService {
     return this.vectcut.planVectcutAutomation(body)
   }
 
+  async replanVectcutSegment(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.vectcut.replanVectcutSegment(body)
+  }
+
   async startVectcutAutomation(body: Record<string, unknown>): Promise<Record<string, unknown>> {
     return this.vectcut.startVectcutAutomation(body)
+  }
+
+  async batchVectcutAutomation(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.vectcut.batchVectcutAutomation(body)
   }
 
   async cancelVectcutAutomation(id: string): Promise<Record<string, unknown>> {
@@ -194,6 +269,10 @@ export class CreationService {
 
   async openVectcutEditor(editor: string): Promise<DetectedEditor> {
     return this.vectcut.openVectcutEditor(editor)
+  }
+
+  vectcutTemplatePreviewRelative(id: string): string | null {
+    return this.vectcut.vectcutTemplatePreviewRelative(id)
   }
 
   async vectcutLibrary(): Promise<Record<string, unknown>> {
@@ -287,8 +366,8 @@ export class CreationService {
     return this.project.canvasOf(id)
   }
 
-  async saveCanvasOf(id: string, positions: unknown, layoutVersion?: unknown): Promise<Record<string, unknown>> {
-    return this.project.saveCanvasOf(id, positions, layoutVersion)
+  async saveCanvasOf(id: string, positions: unknown, layoutVersion?: unknown, edges?: unknown): Promise<Record<string, unknown>> {
+    return this.project.saveCanvasOf(id, positions, layoutVersion, edges)
   }
 
   async configsOf(id: string): Promise<Record<string, unknown>> {
@@ -350,6 +429,10 @@ export class CreationService {
 
   async assetsOf(id: string): Promise<Record<string, unknown>> {
     return this.asset.assetsOf(id)
+  }
+
+  async artifactsOf(id: string): Promise<Record<string, unknown>> {
+    return this.asset.artifactsOf(id)
   }
 
   async assetChannel(): Promise<Record<string, unknown>> {

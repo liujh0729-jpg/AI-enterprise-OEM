@@ -121,6 +121,9 @@ function serviceStub(): CreationService {
 
 const exec = (): never => ({ signal: new AbortController().signal, agent: undefined }) as never
 
+/** 与编辑器「AI图像工具」同源的 5 个图像能力。 */
+const IMAGE_KINDS: ReadonlySet<string> = new Set(['image-generate', 'image-edit', 'image-watermark', 'image-restore', 'image-smart-erase'])
+
 describe('drama_* 工具 schema', () => {
   const REQUIRED: ReadonlyArray<readonly [string, string[]]> = [
     ['drama_check', []],
@@ -148,6 +151,7 @@ describe('drama_* 工具 schema', () => {
     ['creation_generate', ['action', 'projectId']],
     ['creation_job', ['action']],
     ['creation_library', ['action']],
+    ['creation_stage', ['action']],
   ]
 
   it('名字集合稳定且每个 schema 都是对象', () => {
@@ -380,7 +384,7 @@ describe('creation_tools / aipdd_drama_* 工具', () => {
   it('每个 kind 都有 aipdd_drama_* 且声明 projectId', () => {
     const definitions = toolboxTools(serviceStub())
     const aipdd = definitions.filter(definition => definition.name.startsWith('aipdd_drama_'))
-    expect(aipdd.map(definition => definition.name)).toEqual(TOOLS.map(tool => agentToolName(tool.kind)))
+    expect([...aipdd.map(definition => definition.name)].sort()).toEqual(TOOLS.map(tool => agentToolName(tool.kind)).sort())
     for (const definition of aipdd) {
       expect(definition.description.trim(), definition.name).not.toBe('')
       expect(schemaOf(definition).type, definition.name).toBe('object')
@@ -399,8 +403,8 @@ describe('creation_tools / aipdd_drama_* 工具', () => {
 
   it('aipdd_drama_* schema 把 projectId 标为必填', () => {
     for (const definition of toolboxTools(serviceStub()).filter(item => item.name.startsWith('aipdd_drama_'))) {
-      expect(schemaOf(definition).required, definition.name).toEqual(['projectId'])
-      expect(requiredOf(definition), definition.name).toEqual(['projectId'])
+      expect(schemaOf(definition).required, definition.name).toContain('projectId')
+      expect(requiredOf(definition), definition.name).toContain('projectId')
     }
   })
 
@@ -408,7 +412,11 @@ describe('creation_tools / aipdd_drama_* 工具', () => {
     '%s 执行结果收敛为 ToolResult',
     async (kind, name) => {
       const definitions = toolboxTools(serviceStub())
-      const parsed = JSON.parse(await definitions.find(item => item.name === name)!.execute({ projectId: 'prj-a' }, exec()) as string) as Record<string, unknown>
+      // 图像能力的 schema 与编辑器面板同源：源图与模型必填（见 image-abilities.host.spec.ts）。
+      const args: Record<string, unknown> = IMAGE_KINDS.has(kind)
+        ? { projectId: 'prj-a', model: 'host|seedream-4.0', prompt: 'p', images: ['toolbox/uploads/a.png'] }
+        : { projectId: 'prj-a' }
+      const parsed = JSON.parse(await definitions.find(item => item.name === name)!.execute(args, exec()) as string) as Record<string, unknown>
       expect(isToolResult(parsed)).toBe(true)
       expect(parsed.artifactIds).toEqual(['out/result.bin'])
       expect(parsed.warnings).toEqual(['ok'])

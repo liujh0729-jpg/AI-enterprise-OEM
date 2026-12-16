@@ -4,9 +4,10 @@ import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path
 import { fileURLToPath } from 'node:url'
 import { editorTargets } from './editor.js'
 import { installSavedDraft } from './install.js'
+import { versionFacts } from './version-compat.js'
 import { renderIndexFor, totalDurationUs } from './project.js'
 import { rootDir } from './paths.js'
-import { isClipItem, isTextItem, object, safeDraftName, type ClipItem, type InstalledDraft, type JsonObject, type Project, type ProjectItem, type SaveDraftResult, type TextItem, type VectCutProfile } from './types.js'
+import { isClipItem, isOverlayItem, isTextItem, object, safeDraftName, type ClipItem, type InstalledDraft, type JsonObject, type Mask, type OverlayItem, type Project, type ProjectItem, type SaveDraftResult, type TextAnimation, type TextItem, type VectCutProfile } from './types.js'
 
 interface ProfileInfo {
   readonly templateDir: string
@@ -107,9 +108,11 @@ function color(hex: string, fallback: readonly [number, number, number]): readon
   ]
 }
 
-function family(kind: ProjectItem['kind']): 'video' | 'audio' | 'text' {
+function family(kind: ProjectItem['kind']): 'video' | 'audio' | 'text' | 'effect' | 'sticker' {
   if (kind === 'audio') return 'audio'
   if (kind === 'text') return 'text'
+  if (kind === 'effect') return 'effect'
+  if (kind === 'sticker') return 'sticker'
   return 'video'
 }
 
@@ -126,6 +129,31 @@ function clipSettings(item: ClipItem | TextItem): JsonObject {
 }
 
 function baseSegment(materialId: string, item: ProjectItem, renderIndex: number, volume: number): JsonObject {
+  const commonKeyframes: JsonObject[] = []
+  const keyframeRefs: JsonObject[] = []
+  if (isClipItem(item) && item.keyframes !== undefined) {
+    for (const frame of item.keyframes) {
+      const timeOffset = Math.round(frame.atMs * 1000)
+      const property = (name: string, value: number): void => {
+        commonKeyframes.push({ id: id(), keyframe_list: [{ curveType: 'Line', graphID: '', id: id(), left_control: { x: 0, y: 0 }, right_control: { x: 0, y: 0 }, string_value: '', time_offset: timeOffset, value }], material_id: '', property_type: name })
+      }
+      if (frame.scale !== undefined) property('KFTypeScale', frame.scale)
+      if (frame.opacity !== undefined) property('KFTypeAlpha', frame.opacity)
+      if (frame.x !== undefined || frame.y !== undefined) {
+        commonKeyframes.push({
+          id: id(),
+          keyframe_list: [{ curveType: 'Line', graphID: '', id: id(), left_control: { x: 0, y: 0 }, right_control: { x: 0, y: 0 }, string_value: '', time_offset: timeOffset, value: frame.x ?? 0 }],
+          material_id: '', property_type: 'KFTypePositionX',
+        })
+        commonKeyframes.push({
+          id: id(),
+          keyframe_list: [{ curveType: 'Line', graphID: '', id: id(), left_control: { x: 0, y: 0 }, right_control: { x: 0, y: 0 }, string_value: '', time_offset: timeOffset, value: frame.y ?? 0 }],
+          material_id: '', property_type: 'KFTypePositionY',
+        })
+      }
+    }
+    for (const entry of commonKeyframes) keyframeRefs.push({ keyframe_id: String(entry.id), material_id: '', property_type: entry.property_type })
+  }
   return {
     enable_adjust: true,
     enable_color_correct_adjust: false,
@@ -142,8 +170,8 @@ function baseSegment(materialId: string, item: ProjectItem, renderIndex: number,
     id: id(),
     material_id: materialId,
     target_timerange: { start: item.startUs, duration: item.durationUs },
-    common_keyframes: [],
-    keyframe_refs: [],
+    common_keyframes: commonKeyframes,
+    keyframe_refs: keyframeRefs,
     render_index: renderIndex,
   }
 }
@@ -221,6 +249,12 @@ function audioMaterial(item: ClipItem): JsonObject {
 
 function textMaterial(item: TextItem): JsonObject {
   const rgb = color(item.color, [1, 1, 1])
+  const strokes = item.strokeColor
+    ? [{
+      content: { solid: { alpha: 1, color: color(item.strokeColor, [0, 0, 0]) } },
+      width: Math.max(0.01, item.strokeWidth ?? 0.08),
+    }]
+    : []
   const style = {
     fill: { alpha: 1, content: { render_type: 'solid', solid: { alpha: 1, color: rgb } } },
     range: [0, Array.from(item.text).length],
@@ -228,7 +262,16 @@ function textMaterial(item: TextItem): JsonObject {
     bold: item.bold,
     italic: false,
     underline: false,
-    strokes: [],
+    strokes,
+    ...(item.shadowColor
+      ? {
+        shadow: { alpha: item.shadowAlpha ?? 0.6, color: color(item.shadowColor, [0, 0, 0]) },
+        shadow_offset: [0, 0.02],
+        shadow_angle: 45,
+        shadow_distance: 4,
+        shadow_smoothing: 0.5,
+      }
+      : {}),
   }
   const material: JsonObject = {
     id: id(),
@@ -276,6 +319,86 @@ function speedMaterial(speed: number | null): JsonObject {
   return { curve_speed: null, id: id(), mode: 0, speed, type: 'speed' }
 }
 
+/** 文字动画素材：入场为 in、出场为 out，名称与资源 id 来自剪映自带资源。 */
+function textAnimationMaterial(animation: TextAnimation, type: 'in' | 'out'): JsonObject {
+  return {
+    anim_adjust_params: null,
+    platform: 'all',
+    panel: '',
+    material_type: 'sticker',
+    name: animation.name,
+    id: id(),
+    type,
+    resource_id: animation.resourceId,
+    start: 0,
+    duration: animation.durationMs * 1000,
+  }
+}
+
+/** 独立特效素材（effect_id 为剪映特效资源 id）。 */
+function effectMaterial(item: OverlayItem): JsonObject {
+  return {
+    adjust_params: [],
+    apply_target_type: 2,
+    apply_time_range: null,
+    category_id: '',
+    category_name: '',
+    effect_id: item.effectId,
+    formula_id: '',
+    id: id(),
+    name: item.name,
+    platform: 'all',
+    resource_id: item.resourceId,
+    source_platform: 0,
+    time_range: null,
+    type: 'video_effect',
+    value: 0.5,
+    version: '',
+  }
+}
+
+/** 贴纸素材：resource_id 指向剪映贴纸资源。 */
+function stickerMaterial(item: OverlayItem): JsonObject {
+  return {
+    id: id(),
+    resource_id: item.resourceId,
+    category_id: '',
+    category_name: '',
+    duration: item.durationUs,
+    effect_id: item.effectId,
+    name: item.name,
+    platform: 'all',
+    source_platform: 0,
+    sticker_id: item.effectId,
+    sub_type: 0,
+    type: 'sticker',
+  }
+}
+
+/** 蒙版素材：形状与几何来自调用方，资源 id 来自剪映自带蒙版。 */
+function maskMaterial(mask: Mask): JsonObject {
+  return {
+    config: {
+      aspectRatio: 1,
+      centerX: mask.centerX,
+      centerY: mask.centerY,
+      feather: mask.feather,
+      height: mask.height,
+      invert: false,
+      rotation: 0,
+      roundCorner: 0,
+      width: mask.width,
+    },
+    id: id(),
+    name: mask.name,
+    platform: 'all',
+    position_info: '',
+    resource_type: 'mask',
+    resource_id: mask.resourceId,
+    type: 'mask',
+  }
+}
+
 function fadeMaterial(item: ClipItem): JsonObject | null {
   if (item.fadeInUs <= 0 && item.fadeOutUs <= 0) return null
   return {
@@ -289,9 +412,27 @@ function fadeMaterial(item: ClipItem): JsonObject | null {
 
 interface TrackGroup {
   readonly name: string
-  readonly type: 'video' | 'audio' | 'text'
+  readonly type: 'video' | 'audio' | 'text' | 'effect' | 'sticker'
   renderIndex: number
   readonly segments: JsonObject[]
+  readonly transitions: JsonObject[]
+}
+
+/** 转场素材：挂在本片段之后，作用于它与轨道上下一段之间。 */
+function transitionMaterial(item: ClipItem): JsonObject {
+  const transition = item.transition
+  return {
+    category_id: '',
+    category_name: '',
+    duration: (transition?.durationMs ?? 500) * 1000,
+    effect_id: transition?.type ?? 'dissolve',
+    id: id(),
+    is_overlap: true,
+    name: transition?.type ?? 'dissolve',
+    platform: 'all',
+    resource_id: '',
+    type: 'transition',
+  }
 }
 
 function buildInto(
@@ -305,11 +446,19 @@ function buildInto(
   const texts: JsonObject[] = []
   const speeds: JsonObject[] = []
   const fades: JsonObject[] = []
+  /** 文字/片段动画素材（material_animations）。 */
+  const animations: JsonObject[] = []
+  /** 独立特效/贴纸：素材与轨道分组。 */
+  const overlays: Array<{ kind: 'effect' | 'sticker'; material: JsonObject }> = []
+  /** 蒙版素材。 */
+  const masks: JsonObject[] = []
+  /** 轨道上上一段的 id → 它之后要挂的转场 id；下一段落位时消费。 */
+  const pendingTransitions = new Map<string, string>()
 
   for (const item of project.items) {
     const renderIndex = renderIndexFor(project, item)
     const type = family(item.kind)
-    const group = tracks.get(item.track) ?? { name: item.track, type, renderIndex, segments: [] }
+    const group = tracks.get(item.track) ?? { name: item.track, type, renderIndex, segments: [], transitions: [] }
     group.renderIndex = Math.max(group.renderIndex, renderIndex)
     tracks.set(item.track, group)
 
@@ -341,11 +490,25 @@ function buildInto(
       const speed = speedMaterial(speedValue)
       speeds.push(speed)
       const segment = baseSegment(String(material.id), item, renderIndex, item.volume)
+      // 上一段带转场时，转场素材挂在当前段，表示它与上一段之间的过渡。
+      const incoming = pendingTransitions.get(item.track)
+      pendingTransitions.delete(item.track)
+      if (item.transition !== undefined) {
+        const transition = transitionMaterial(item)
+        group.transitions.push(transition)
+        pendingTransitions.set(item.track, String(transition.id))
+      }
+      let maskRef = ''
+      if (item.mask !== undefined) {
+        const mask = maskMaterial(item.mask)
+        masks.push(mask)
+        maskRef = String(mask.id)
+      }
       Object.assign(segment, {
         source_timerange: item.kind === 'image' ? null : { start: item.trimStartUs, duration: sourceDuration },
         speed: item.kind === 'image' ? null : speedValue,
         volume: item.volume,
-        extra_material_refs: [String(speed.id)],
+        extra_material_refs: [String(speed.id), ...(incoming === undefined ? [] : [incoming]), ...(maskRef === '' ? [] : [maskRef])],
         clip: clipSettings(item),
         uniform_scale: { on: item.scaleX === item.scaleY, value: item.scaleX },
         hdr_settings: { intensity: 1, mode: 1, nits: 1000 },
@@ -355,15 +518,39 @@ function buildInto(
       continue
     }
 
+    // 独立特效/贴纸：不需要素材文件，素材与片段一一对应。
+    if (isOverlayItem(item)) {
+      const material = item.kind === 'effect' ? effectMaterial(item) : stickerMaterial(item)
+      overlays.push({ kind: item.kind, material })
+      const segment = baseSegment(String(material.id), item, renderIndex, 1)
+      Object.assign(segment, {
+        source_timerange: null,
+        speed: 1,
+        volume: 1,
+        extra_material_refs: [],
+        clip: { alpha: 1, flip: { horizontal: false, vertical: false }, rotation: 0, scale: { x: 1, y: 1 }, transform: { x: 0, y: 0 } },
+      })
+      group.segments.push(segment)
+      continue
+    }
+
     const material = textMaterial(item)
     const speed = speedMaterial(1)
     speeds.push(speed)
     const segment = baseSegment(String(material.id), item, renderIndex, 1)
+    // 文字入场/出场动画：每个动画是一条 material_animations 素材，由片段引用。
+    const textAnimationRefs: string[] = []
+    for (const [animation, type] of [[item.animationIn, 'in'], [item.animationOut, 'out']] as const) {
+      if (animation === undefined) continue
+      const entry = textAnimationMaterial(animation, type)
+      animations.push(entry)
+      textAnimationRefs.push(String(entry.id))
+    }
     Object.assign(segment, {
       source_timerange: null,
       speed: 1,
       volume: 1,
-      extra_material_refs: [String(speed.id)],
+      extra_material_refs: [String(speed.id), ...textAnimationRefs],
       clip: clipSettings(item),
       uniform_scale: { on: true, value: item.scale },
     })
@@ -377,13 +564,13 @@ function buildInto(
   materials.texts = texts
   materials.speeds = speeds
   materials.audio_fades = fades
-  materials.stickers = []
-  materials.effects = []
-  materials.transitions = []
+  materials.stickers = overlays.filter(entry => entry.kind === 'sticker').map(entry => entry.material)
+  materials.effects = overlays.filter(entry => entry.kind === 'effect').map(entry => entry.material)
+  materials.transitions = [...tracks.values()].flatMap(group => group.transitions)
   materials.video_effects = []
-  materials.material_animations = []
+  materials.material_animations = animations
   materials.canvases = []
-  materials.masks = []
+  materials.masks = masks
   if ('common_mask' in materials) materials.common_mask = []
 
   const ordered = [...tracks.values()].sort((left, right) => left.renderIndex - right.renderIndex
@@ -548,7 +735,10 @@ export async function saveProjectDraft(project: Project, options: SaveDraftOptio
       try {
         installed = await installSavedDraft(draftDir, { editor: options.editor ?? 'auto', overwrite: options.overwrite, profile: project.profile })
       } catch (error) {
-        installError = error instanceof Error ? error.message : String(error)
+        const reason = error instanceof Error ? error.message : String(error)
+        // 草稿本身已生成，安装失败的常见原因是剪映版本或路径；附上版本提示帮助用户自查。
+        const facts = versionFacts(process.env.JIANYING_VERSION ?? process.env.CAPCUT_VERSION ?? '')
+        installError = facts.hint === '' ? reason : `${reason}（提示：${facts.hint}）`
       }
     }
     return {

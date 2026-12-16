@@ -41,14 +41,15 @@ function hrefOf(value: unknown): string | undefined {
   return href && HREF.test(href) ? href : undefined
 }
 
+/** 各形状的默认尺寸：尽量统一宽度和高度，只有本质不同的形状（圆点、文字、泳道）例外。 */
 function defaultSize(shape: FlowNode['shape']): { w: number; h: number } {
-  if (shape === 'start' || shape === 'end') return { w: 140, h: 56 }
-  if (shape === 'decision') return { w: 170, h: 110 }
-  if (shape === 'connector') return { w: 64, h: 64 }
-  if (shape === 'text') return { w: 200, h: 48 }
-  if (shape === 'note') return { w: 180, h: 100 }
-  if (shape === 'database') return { w: 150, h: 100 }
-  return { w: 170, h: 76 }
+  if (shape === 'connector' || shape === 'or') return { w: 64, h: 64 }
+  if (shape === 'text') return { w: 160, h: 40 }
+  if (shape === 'decision') return { w: 160, h: 96 }
+  if (shape === 'start' || shape === 'end') return { w: 160, h: 56 }
+  // 泳道是可调大小的底层容器，默认给一整条横向区域。
+  if (shape === 'lane') return { w: 720, h: 220 }
+  return { w: 160, h: 72 }
 }
 
 function normalizeNode(raw: unknown, path: string, ids: Set<string>, index: number): FlowNode {
@@ -61,6 +62,8 @@ function normalizeNode(raw: unknown, path: string, ids: Set<string>, index: numb
   ids.add(id)
   const shape = isFlowShape(raw.shape) ? raw.shape : 'process'
   const size = defaultSize(shape)
+  // 泳道是背景容器：未显式指定层级时压到底层（z 最小），保证节点画在它上面。
+  const z = Number.isFinite(Number(raw.z)) ? Math.floor(Number(raw.z)) : shape === 'lane' ? -10 : undefined
   const fill = colorOf(raw.fill)
   const stroke = colorOf(raw.stroke)
   const textColor = colorOf(raw.textColor)
@@ -80,7 +83,9 @@ function normalizeNode(raw: unknown, path: string, ids: Set<string>, index: numb
     ...(Number.isFinite(Number(raw.fontSize)) ? { fontSize: num(raw.fontSize, 14, 8, 48) } : {}),
     ...(note ? { note } : {}),
     ...(link ? { link } : {}),
-    ...(Number.isFinite(Number(raw.z)) ? { z: Math.floor(Number(raw.z)) } : {}),
+    ...(z !== undefined ? { z } : {}),
+    ...(typeof raw.group === 'string' && /^[a-zA-Z0-9_-]{1,80}$/u.test(raw.group) ? { group: raw.group } : {}),
+    ...(raw.align === 'left' || raw.align === 'right' ? { align: raw.align } : {}),
   }
 }
 
@@ -89,6 +94,17 @@ function pointOf(raw: unknown): FlowPoint | null {
   const x = Number(raw.x)
   const y = Number(raw.y)
   return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null
+}
+
+/** 标签偏移只做视觉微调：限幅避免文档里出现离谱坐标把标签甩出画布。 */
+const LABEL_OFFSET_LIMIT = 2000
+
+function labelOffsetOf(raw: unknown): FlowPoint | undefined {
+  const point = pointOf(raw)
+  if (!point) return undefined
+  const x = Math.round(Math.min(LABEL_OFFSET_LIMIT, Math.max(-LABEL_OFFSET_LIMIT, point.x)))
+  const y = Math.round(Math.min(LABEL_OFFSET_LIMIT, Math.max(-LABEL_OFFSET_LIMIT, point.y)))
+  return x || y ? { x, y } : undefined
 }
 
 function normalizeEdge(raw: unknown, path: string, nodeIds: Set<string>, seen: Set<string>): FlowEdge {
@@ -102,10 +118,16 @@ function normalizeEdge(raw: unknown, path: string, nodeIds: Set<string>, seen: S
   const fromPort = PORTS.includes(raw.fromPort as FlowPort) ? raw.fromPort as FlowPort : undefined
   const toPort = PORTS.includes(raw.toPort as FlowPort) ? raw.toPort as FlowPort : undefined
   const router = ROUTERS.includes(raw.router as FlowRouter) ? raw.router as FlowRouter : 'orthogonal'
+  // 拐点只保留有限数值的坐标，并限幅到画布范围内；超出上限的部分截断。
   const points = Array.isArray(raw.points)
-    ? raw.points.map(pointOf).filter((item): item is FlowPoint => Boolean(item)).slice(0, 24)
+    ? raw.points
+      .map(pointOf)
+      .filter((item): item is FlowPoint => Boolean(item))
+      .map(item => ({ x: Math.min(FLOW_LIMITS.width, Math.max(0, item.x)), y: Math.min(FLOW_LIMITS.height, Math.max(0, item.y)) }))
+      .slice(0, FLOW_LIMITS.points)
     : []
   const label = textOf(raw.label, 200)
+  const labelOffset = labelOffsetOf(raw.labelOffset)
   return {
     id,
     from,
@@ -115,6 +137,7 @@ function normalizeEdge(raw: unknown, path: string, nodeIds: Set<string>, seen: S
     router,
     ...(points.length ? { points } : {}),
     ...(label ? { label } : {}),
+    ...(labelOffset ? { labelOffset } : {}),
     ...(raw.dashed === true ? { dashed: true } : {}),
     ...(raw.arrowStart === true ? { arrowStart: true } : {}),
     arrowEnd: raw.arrowEnd !== false,

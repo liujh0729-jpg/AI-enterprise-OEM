@@ -339,6 +339,13 @@
   white-space: nowrap;
 }
 
+.rowActions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
 @media (hover: hover) {
   .row:hover .rowAction {
     color: var(--dsw-alias-label-primary);
@@ -395,35 +402,6 @@
 }
 
 /* 设置卡片形态：去掉整页的 960px 列与页面级留白，行式与状态带原样保留。 */
-.compact {
-  font-size: 14px;
-  line-height: 1.6;
-}
-
-.compact .pageScroll {
-  overflow: visible;
-}
-
-.compact .pageContent {
-  max-width: none;
-  min-height: 0;
-  padding: 0;
-}
-
-.compact .pageHeading {
-  padding-top: 0;
-  margin-bottom: 14px;
-}
-
-.compact .pageHeading h1 {
-  font-size: 16px;
-  line-height: 24px;
-}
-
-.compact .list {
-  flex: none;
-}
-
 .page :focus-visible {
   outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 2px;

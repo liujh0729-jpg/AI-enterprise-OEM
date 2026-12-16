@@ -1,9 +1,11 @@
 /**
- * 全局提建议入口：固定在功能界面左下角，提交后由平台保存并同步到管理员 AI 客服。
+ * 提建议入口：挂在设置页右上角操作区（打开配置文件按钮右侧），提交后由平台保存并同步到管理员 AI 客服。
  * 只负责表单与本机宿主转发，不直接持有平台地址或会话令牌。
  */
 import { useEffect, useRef, useState } from 'react'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+// Type-only: pulls the settings header action slot declaration.
+import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { LinkKey } from '../locales.ts'
 import css from './feedback.module.css'
 
@@ -94,7 +96,7 @@ export function FeedbackButton({ t, initialModule }: FeedbackProps) {
       title={t('feedback.open')}
       onClick={() => { setOpen(true); setMessage(null) }}
     >
-      <svg width="17" height="17" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
         <path d="M10 2.25a5.75 5.75 0 0 0-3.28 10.47c.5.36.78.93.78 1.53v.5h5v-.5c0-.6.28-1.17.78-1.53A5.75 5.75 0 0 0 10 2.25Z" stroke="currentColor" strokeWidth="1.3" />
         <path d="M7.9 16.75h4.2M8.4 18.25h3.2" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
       </svg>
@@ -159,3 +161,13 @@ export function FeedbackButton({ t, initialModule }: FeedbackProps) {
 
 /** Locale keys used by this surface, kept adjacent for the dictionary type. */
 export type FeedbackKey = Extract<LinkKey, `feedback.${string}`>
+
+/**
+ * Settings-header action occupant: the suggestion trigger sits beside the
+ * open-configuration action in the settings panel's top-right region.
+ * @param props - settings header owner props and the plugin locale seat.
+ * @returns the suggestion trigger with its dialog.
+ */
+export function FeedbackSettingsAction({ t }: PropsRuntime<'settings.action'> & PropsLocale<'awbotdshApiLink'>) {
+  return <FeedbackButton t={t} />
+}

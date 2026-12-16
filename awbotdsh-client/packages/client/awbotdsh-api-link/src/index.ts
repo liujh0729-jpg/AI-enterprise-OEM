@@ -15,6 +15,8 @@ import { readFile } from 'node:fs/promises'
 import { mountMcp, resolveMountConfig } from './integrations/mcp.ts'
 import { migrateLegacyConfig } from './core/config-migration.ts'
 import * as compose from './compose.ts'
+import * as aiSurface from './ai-surface/index.ts'
+import * as browser from './browser/index.ts'
 import { mountRemote } from './integrations/remote.ts'
 
 import type { Config } from './config.ts'
@@ -88,6 +90,8 @@ export const inject: string[] = Array.from(new Set([
   ...compose.inject,
   ...media.inject,
   ...api.inject,
+  ...aiSurface.aiSurfaceInject,
+  ...browser.browserInject,
 ]))
 
 /**
@@ -99,6 +103,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   // 先搬旧配置，再用搬到的值装配：volatile 引用要等重载才更新，同 tick 直接读会拿到默认值。
   const migrated = await runConfigMigration(ctx)
   await compose.apply(ctx, config.digitalAssets)
+  // 「AI 处理」面（原独立插件）：页面往返路由与观察/动作工具。
+  aiSurface.applyAiSurface(ctx)
+  // 浏览器与 RPA（原独立插件）：/api/awbotdsh-browser 路由、工具、内核与扩展运行时。
+  await browser.applyBrowser(ctx)
   media.apply(ctx)
   await api.apply(ctx, config, name)
   mountMcp(ctx, resolveMountConfig(migrated, { path: config.path.get(), consent: config.consent.get() }))

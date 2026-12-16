@@ -93,9 +93,9 @@
 
 上表是冻结目标；`src/api/v1-routes.ts` 当前已接入的路径如下，其余仍是目标态，不要按已实现调用：
 
-- 只读：`GET /projects`、`GET /projects/{id}`、`GET /projects/{id}/canvas`、`GET /projects/{id}/assets`、`GET /models`、`GET /jobs/{id}`、`GET /jobs/{id}/events`（SSE）。
+- 只读：`GET /projects`、`GET /projects/{id}`、`GET /projects/{id}/canvas`、`GET /projects/{id}/artifacts`（Artifact/Group 视图，游标分页）、`GET /projects/{id}/assets`、`GET /models`、`GET /jobs/{id}`、`GET /jobs/{id}/events`（SSE）。
 - 写命令：`POST /projects`、`PATCH|DELETE /projects/{id}`、`PUT /projects/{id}/canvas`、`PUT /projects/{id}/canvas/configs`、`POST /projects/{id}/generation-runs`、`POST /projects/{id}/artifacts/{artifactId}/bind`、`POST /jobs/{id}/cancel`、`POST /jobs/{id}/resume`（按 Step 检查点恢复，见 §1.3）。
-- 未开放（仍只经旧 `/api/drama` 或尚未实现）：`/projects/{id}/source`、`/episodes`、`/beats`、`GET /projects/{id}/artifacts`、`GET /jobs`、`/models/{ref}/capabilities`、`GET|PATCH /settings`。
+- 未开放（仍只经旧 `/api/drama` 或尚未实现）：`/projects/{id}/source`、`/episodes`、`/beats`、`GET /jobs`、`/models/{ref}/capabilities`、`GET|PATCH /settings`。
 - 写命令的 `confirm`（§1.2）、`bind`（§1.1）与 `resume`（§1.3）规则以本节及上文为准；`Idempotency-Key` 只在已开放的写路径生效（持久化、24h TTL、同 key 串行）。
 - 冒烟 `scripts/smoke.mjs` 覆盖：v1 列表/详情/任务读取、`DELETE` 缺确认 409、`bind` 非法 slot 400、`resume` 无可恢复 Step 409 + `details.implemented=true`；不覆盖需要密钥的媒体调用。
 
@@ -138,6 +138,14 @@ asset.imported
 - `GET/PATCH /settings` 只承载可序列化的偏好（模型选择、默认参数）。
 - Settings 与凭据分离：settings 只存 `SecretRef`，密钥只进宿主凭据服务。
 - 能力元数据只来自宿主模型目录；插件不内置模型清单，缺省必须显式报错并给出设置入口。
+
+### 4.1 资产通道
+
+- 资产主通道是数字资产：平台资产服务（`awbotdshPlatformAssets`，由 `awbotdsh-api-link` 提供）存在时，`assetChannelStatus()` 恒报 `channel: 'platform'`，`ready` 只由该服务的 `status().storageReady` 决定；上传走 `assets.upload()`，对象 key 记为平台资产 id。
+- 平台服务未接入时只剩本机直连（`channel: 'local'`，`ready` 取决于 `assetPublicBaseUrl` 是否可被外部访问）。本插件的阿里云 / 腾讯云 / TOS 字段只回显、不再决定去向（标注「未使用（数字资产管理优先）」）；对象存储只在「设置 → 应用设置 → 数字资产」里显式选择时由数字资产管理使用。
+- 设置页只提供两个默认勾选的开关（IPv6 本机直连、AWBotDSH 数字资产管理）。保存时提交 `{ assetChannel: 'local', assetPublicBaseUrl }`，取消 IPv6 则地址为空串；两项都不勾时拒绝保存。数字资产管理是否优先由宿主按服务状态判定，不由这两个开关提交。
+- 云同步（`artifactSync.cloud`）只经平台资产服务：未就绪时工具箱任务前置检查阻断，建项目降级为警告；上传成功后写回外链，台账写回失败按 `pending` 标记待重试。
+- `GET/POST /asset-channel` 读写这些设置，`POST /asset-channel-test` 探测当前通道并返回 `{ ok, channel, url, detail }`。
 
 ## 5. 存储 schema 版本规则
 

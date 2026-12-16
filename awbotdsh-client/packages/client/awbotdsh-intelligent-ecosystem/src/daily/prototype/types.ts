@@ -82,29 +82,9 @@ export interface TextStyle {
   lineHeight?: number
 }
 
-export interface PrototypeAction {
-  type: 'navigate' | 'openLink' | 'show' | 'hide' | 'toggle' | 'setPanelState' | 'setText' | 'unknown'
-  pageId?: string
-  url?: string
-  target?: '_blank' | '_self'
-  targetIds?: string[]
-  panelId?: string
-  stateId?: string
-  targetId?: string
-  text?: string
-  nativeType?: string
-  detail?: string
-}
+import type { PrototypeAction, PrototypeIxCase, PrototypeInteraction } from './ix.ts'
 
-export interface PrototypeInteraction {
-  id: string
-  event: string
-  cases: Array<{
-    id: string
-    condition?: string
-    actions: PrototypeAction[]
-  }>
-}
+export type { PrototypeAction, PrototypeIxCase, PrototypeInteraction }
 
 export interface PrototypeNode {
   id: string
@@ -254,4 +234,13 @@ export interface TextChange {
   nodeId: string
   text?: string
   note?: string
+}
+
+/** AI 设计的一轮对话消息：只用于界面展示，不进入原型文档。 */
+export interface DesignChatMessage {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+  ops?: number
+  at: string
 }

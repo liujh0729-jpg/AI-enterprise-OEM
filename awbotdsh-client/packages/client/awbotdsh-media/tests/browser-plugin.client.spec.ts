@@ -41,6 +41,19 @@ function bench(): { ctx: Context; entries: CapturedEntry[] } {
     },
   } as never)
   ctx.provide('uiWorkspace', { pickDirectory: async () => null } as never)
+  // AI 处理面：桩只登记页面并给出一个可点的按钮面。
+  ctx.provide('aiSurface', {
+    registerPage: () => () => {},
+    // 页面实现由基座提供；桩只需要返回一个可登记的页面对象。
+    framePage: (spec: { kind: string }) => ({ kind: spec.kind, render: () => null }),
+    button: () => ({
+      active: () => false,
+      enabled: true,
+      t: (key: string) => key,
+      open: () => {},
+      close: () => {},
+    }),
+  } as never)
   return { ctx, entries }
 }
 
@@ -63,19 +76,15 @@ describe('awbotdsh-media browser half', () => {
     expect(inject).toEqual(['slots', 'locale', 'uiWorkspace'])
   })
 
-  it('localizes panel and settings labels through the active locale', async () => {
+  it('localizes panel labels through the active locale', async () => {
     const { ctx, entries } = bench()
     await activate(ctx)
     const panel = entryOf(entries, 'sidebar.panellist')
-    const settings = entryOf(entries, 'settings.app.application')
     ctx.locale.setLocale('zh')
     expect(resolveSlotLabel(panel.options.label)).toBe(zh['sidebar.title'])
-    expect(resolveSlotLabel(settings.options.label)).toBe(zh.title)
     ctx.locale.setLocale('en')
     expect(resolveSlotLabel(panel.options.label)).toBe(en['sidebar.title'])
-    expect(resolveSlotLabel(settings.options.label)).toBe(en.title)
     expect(panel.options.locale).toBe(NS)
-    expect(settings.options.locale).toBe(NS)
     expect(entryOf(entries, 'main').options.locale).toBe(NS)
   })
 

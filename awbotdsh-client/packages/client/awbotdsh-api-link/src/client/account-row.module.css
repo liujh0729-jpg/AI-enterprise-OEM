@@ -1,0 +1,93 @@
+/* 左下角账户行：宽栏一行内「账户 + 铃铛 + 灯泡」；折叠轨道纵向堆叠。 */
+
+.root {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.anchor {
+  min-width: 0;
+  flex: 1;
+}
+
+.account {
+  user-select: none;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 44px;
+  gap: 8px;
+  padding: 6px calc(var(--dsh-sidebar-row-padding) - var(--dsh-sidebar-paint-inset));
+  border: 0;
+  border-inline: var(--dsh-sidebar-paint-inset) solid transparent;
+  box-sizing: border-box;
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  background-clip: padding-box;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .account:hover {
+    background-color: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.avatar,
+.avatarFallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--dsw-alias-bg-skeleton);
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.avatar {
+  object-fit: cover;
+}
+
+.label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Rail: the trigger row is a 36px column, so the three controls stack. */
+.root[data-wide='false'] {
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.root[data-wide='false'] .anchor {
+  flex: none;
+  width: 36px;
+}
+
+.root[data-wide='false'] .account {
+  width: 36px;
+  height: 36px;
+  justify-content: center;
+  gap: 0;
+  padding: 0;
+  border-inline: 0;
+  background-clip: border-box;
+}

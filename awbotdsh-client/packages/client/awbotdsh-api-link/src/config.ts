@@ -28,6 +28,10 @@ export interface Config {
    * Key 本身只进凭据库，这里只记录引用。
    */
   mediaProviders: Volatile<Record<string, { apiKeyEnv: string }>>
+  /** 平台只允许使用模型广场下发的算力（由模型同步写入，界面只读）。 */
+  platformComputeOnly: Volatile<boolean>
+  /** 设置 → 模型的分类默认：分类键 → { provider, model }（text|vision|…|enhance）。 */
+  modelDefaults: Volatile<Record<string, { provider: string; model: string }>>
 }
 
 /**
@@ -72,5 +76,12 @@ export const Config = z.object({
   mediaProviders: z.dict(z.object({
     /** 该提供商读取的凭据引用名；Key 只进凭据库，这里只放引用。 */
     apiKeyEnv: z.string().default(''),
+  })).default({}).volatile(),
+  /** 平台只允许使用模型广场下发的算力；由模型渠道同步写入，缺省 false。 */
+  platformComputeOnly: z.boolean().default(false).volatile(),
+  /** 设置 → 模型的分类默认：分类键 → { provider, model }；空字典表示未设置。 */
+  modelDefaults: z.dict(z.object({
+    provider: z.string().default(''),
+    model: z.string().default(''),
   })).default({}).volatile(),
 })

@@ -1,7 +1,19 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { STAGE_DURATION_RANGE, STAGE_FOCAL_RANGE, STAGE_FPS_OPTIONS } from './contract/stage.ts'
 import { SETTINGS_SCHEMA_VERSION, VIDEO_RESOLUTIONS, type ArtifactSyncTargets, type DramaSettings, type VideoResolution } from './types.js'
+
+/**
+ * 3D 导演台默认值：与 `stage/domain/normalize.ts` 的 DEFAULT_TIMELINE / DEFAULT_CAMERA 对齐，
+ * 保证设置缺省时导演台看到的初值与契约默认一致。
+ */
+const STAGE_DEFAULTS = {
+  fps: 24,
+  durationSeconds: 15,
+  focalLength: 42,
+  aspectRatio: '16:9',
+} as const
 
 export function dshHome(): string {
   return process.env.DSH_HOME || join(homedir(), '.dsh')
@@ -48,6 +60,7 @@ export function defaultSettings(): DramaSettings {
     workspaceDir: join(pluginRoot(), 'projects'),
     vectcutDir: '',
     textSelection: null,
+    repairSelection: null,
     visionSelection: null,
     musicModel: '',
     embeddingModel: '',
@@ -55,6 +68,10 @@ export function defaultSettings(): DramaSettings {
     enhanceModel: '',
     aspectRatio: '9:16',
     videoResolution: '720p',
+    stageFps: STAGE_DEFAULTS.fps,
+    stageDurationSeconds: STAGE_DEFAULTS.durationSeconds,
+    stageFocalLength: STAGE_DEFAULTS.focalLength,
+    stageAspectRatio: STAGE_DEFAULTS.aspectRatio,
     targetEpisodes: 12,
     targetBeats: 18,
     embedUrl: '',
@@ -106,6 +123,34 @@ function cleanVideoResolution(value: unknown, fallback: VideoResolution): VideoR
   return (VIDEO_RESOLUTIONS as readonly string[]).includes(text) ? text as VideoResolution : fallback
 }
 
+/** 导演台帧率只认 24/25/30；缺省或非法时回退默认。 */
+function cleanStageFps(value: unknown): number {
+  const parsed = Number(value)
+  return (STAGE_FPS_OPTIONS as readonly number[]).includes(parsed) ? parsed : STAGE_DEFAULTS.fps
+}
+
+/** 导演台时长：取整并钳在 1–60 秒；非数字回退默认。 */
+function cleanStageDuration(value: unknown): number {
+  const parsed = Number(value)
+  if (!Number.isFinite(parsed)) return STAGE_DEFAULTS.durationSeconds
+  return Math.min(STAGE_DURATION_RANGE.max, Math.max(STAGE_DURATION_RANGE.min, Math.round(parsed)))
+}
+
+/** 导演台焦距：钳在 18–120 mm；非数字回退默认。 */
+function cleanStageFocal(value: unknown): number {
+  const parsed = Number(value)
+  if (!Number.isFinite(parsed)) return STAGE_DEFAULTS.focalLength
+  return Math.min(STAGE_FOCAL_RANGE.max, Math.max(STAGE_FOCAL_RANGE.min, Math.round(parsed)))
+}
+
+/** 画幅：`W:H` 或 `custom:W:H`，宽高为正数；其它回退默认。 */
+function cleanStageAspect(value: unknown): string {
+  const text = typeof value === 'string' ? value.trim() : ''
+  const match = /^(?:custom:)?(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/u.exec(text)
+  if (!match || Number(match[1]) <= 0 || Number(match[2]) <= 0) return STAGE_DEFAULTS.aspectRatio
+  return text.slice(0, 20)
+}
+
 
 export function normalizeSettings(raw: unknown, base: DramaSettings = defaultSettings()): DramaSettings {
   const input = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
@@ -114,6 +159,11 @@ export function normalizeSettings(raw: unknown, base: DramaSettings = defaultSet
     : null
   const provider = cleanText(selection?.provider, 200)
   const model = cleanText(selection?.model, 200)
+  const repair = input.repairSelection && typeof input.repairSelection === 'object'
+    ? input.repairSelection as Record<string, unknown>
+    : null
+  const repairProvider = cleanText(repair?.provider, 200)
+  const repairModel = cleanText(repair?.model, 200)
   const vision = input.visionSelection && typeof input.visionSelection === 'object'
     ? input.visionSelection as Record<string, unknown>
     : null
@@ -127,6 +177,7 @@ export function normalizeSettings(raw: unknown, base: DramaSettings = defaultSet
     workspaceDir: workspace || base.workspaceDir,
     vectcutDir: drafts,
     textSelection: provider && model ? { provider, model } : null,
+    repairSelection: repairProvider && repairModel ? { provider: repairProvider, model: repairModel } : null,
     visionSelection: visionModel ? { provider: visionProvider, model: visionModel } : null,
     musicModel: cleanText(input.musicModel ?? base.musicModel, 200),
     embeddingModel: cleanText(input.embeddingModel ?? base.embeddingModel, 200),
@@ -134,6 +185,10 @@ export function normalizeSettings(raw: unknown, base: DramaSettings = defaultSet
     enhanceModel: cleanText(input.enhanceModel ?? base.enhanceModel, 200),
     aspectRatio: cleanRatio(input.aspectRatio ?? base.aspectRatio),
     videoResolution: cleanVideoResolution(input.videoResolution, base.videoResolution),
+    stageFps: cleanStageFps(input.stageFps ?? base.stageFps),
+    stageDurationSeconds: cleanStageDuration(input.stageDurationSeconds ?? base.stageDurationSeconds),
+    stageFocalLength: cleanStageFocal(input.stageFocalLength ?? base.stageFocalLength),
+    stageAspectRatio: cleanStageAspect(input.stageAspectRatio ?? base.stageAspectRatio),
     targetEpisodes: cleanCount(input.targetEpisodes, 1, 200, base.targetEpisodes),
     targetBeats: cleanCount(input.targetBeats, 4, 80, base.targetBeats),
     embedUrl: cleanText(input.embedUrl ?? base.embedUrl, 500),

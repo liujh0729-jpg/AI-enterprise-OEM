@@ -1,5 +1,6 @@
 import { AnalysisStore, type AnalysisRecord } from './analysis-store.ts'
 import { parseJsonReply, type LlmRunner } from './llm.ts'
+import type { TextSelection } from './types.ts'
 import {
   buildFdeMessages,
   fdeIndustryLabel,
@@ -37,6 +38,15 @@ function parseObject(reply: string): Record<string, unknown> | null {
   } catch {
     return null
   }
+}
+
+function selectionOf(body: Record<string, unknown>): TextSelection | null {
+  const row = body.parserSelection
+  if (!row || typeof row !== 'object') return null
+  const entry = row as Record<string, unknown>
+  const provider = typeof entry.provider === 'string' ? entry.provider.trim() : ''
+  const model = typeof entry.model === 'string' ? entry.model.trim() : ''
+  return provider && model ? { provider, model } : null
 }
 
 function summaryOf(row: AnalysisRecord): Record<string, unknown> {
@@ -79,6 +89,7 @@ export class InsightAnalysisService {
   async fdeAnalyze(body: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
     const profile = normalizeFdeProfile(body)
     const industry = fdeIndustryOf(profile)
+    const preferred = selectionOf(body)
     const created = await this.store.create({
       kind: 'fde',
       companyName: (profile.companyName ?? '').slice(0, 200),
@@ -88,14 +99,14 @@ export class InsightAnalysisService {
     })
     try {
       const messages = buildFdeMessages(profile)
-      const reply = await this.llm.complete({ ...messages, maxTokens: FDE_MAX_TOKENS, signal })
+      const reply = await this.llm.complete({ ...messages, maxTokens: FDE_MAX_TOKENS, signal }, preferred)
       const parsed = parseObject(reply)
       const result = parsed ? normalizeFdeResult(parsed) : null
       if (!result) throw new Error('模型返回的分析结果不完整，请重试，或到「设置 → 模型」更换更强的文本模型')
       const updated = await this.store.update(created.id, {
         status: 'success',
         result: result,
-        model: this.llm.selection().model,
+        model: this.llm.selection(preferred).model,
         error: '',
       })
       return detailOf(updated)
@@ -121,6 +132,7 @@ export class InsightAnalysisService {
   async consultingAnalyze(body: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
     const input = normalizeConsultingInput(body, CONSULTING_KEYS)
     const industry = consultingIndustryOf(input.profile)
+    const preferred = selectionOf(body)
     const created = await this.store.create({
       kind: 'consulting',
       companyName: (input.profile.companyName ?? '').slice(0, 200),
@@ -129,16 +141,16 @@ export class InsightAnalysisService {
       frameworkKeys: input.frameworks,
     })
     try {
-      const frameworkResults = await this.runFrameworks(input.profile, input.frameworks, signal)
+      const frameworkResults = await this.runFrameworks(input.profile, input.frameworks, signal, preferred)
       const messages = buildSynthesisMessages(input.profile, input.frameworks, frameworkResults)
-      const reply = await this.llm.complete({ ...messages, maxTokens: SYN_MAX_TOKENS, signal })
+      const reply = await this.llm.complete({ ...messages, maxTokens: SYN_MAX_TOKENS, signal }, preferred)
       const parsed = parseObject(reply)
       const result = parsed ? normalizeSynthesis(parsed, frameworkResults) : null
       if (!result) throw new Error('模型返回的综合建议不完整，请重试')
       const updated = await this.store.update(created.id, {
         status: 'success',
         result: result,
-        model: this.llm.selection().model,
+        model: this.llm.selection(preferred).model,
         error: '',
       })
       return detailOf(updated)
@@ -150,13 +162,13 @@ export class InsightAnalysisService {
   }
 
   /** 并发跑各模型分析，结果按用户勾选顺序返回，保证汇总输入稳定。 */
-  private async runFrameworks(profile: Record<string, string>, frameworks: string[], signal?: AbortSignal): Promise<FrameworkResult[]> {
+  private async runFrameworks(profile: Record<string, string>, frameworks: string[], signal?: AbortSignal, preferred?: TextSelection | null): Promise<FrameworkResult[]> {
     const queue = [...frameworks]
     const results: FrameworkResult[] = []
     const worker = async (): Promise<void> => {
       for (let key = queue.shift(); key; key = queue.shift()) {
         const messages = buildFrameworkMessages(profile, key)
-        const reply = await this.llm.complete({ ...messages, maxTokens: CB_MAX_TOKENS, signal })
+        const reply = await this.llm.complete({ ...messages, maxTokens: CB_MAX_TOKENS, signal }, preferred)
         const parsed = parseObject(reply)
         const item = parsed ? normalizeFrameworkResult(parsed, key) : null
         if (!item) throw new Error(`「${key}」分析结果不完整，请重试，或更换更强的文本模型`)

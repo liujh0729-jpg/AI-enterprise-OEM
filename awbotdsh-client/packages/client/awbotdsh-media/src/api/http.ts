@@ -10,6 +10,7 @@ import { open, readdir } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { extname } from 'node:path'
 import { pipeline } from 'node:stream/promises'
+import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import { createPanelHost, readJsonBody } from '@aipdd/dsh-awbotdsh-host-kit'
 import type { PanelHost } from '@aipdd/dsh-awbotdsh-host-kit'
@@ -57,6 +58,8 @@ export interface ApiContext {
   readBody(req: IncomingMessage): Promise<Record<string, unknown>>
   /** 发送一个项目内媒体文件，支持单段 Range 与 HEAD。 */
   serveStoredFile(req: IncomingMessage, res: ServerResponse, file: string, cacheControl: string): Promise<void>
+  /** 发送包内相对路径的静态媒体；路径越界或文件缺失时返回 404。 */
+  servePackageFile(req: IncomingMessage, res: ServerResponse, relative: string, cacheControl: string): Promise<void>
   /** 动态节点清单：只列白名单文件名；目录缺失时返回空清单。 */
   nodeScriptNames(): Promise<string[]>
   /** 发送一个节点脚本；名字不在白名单、文件不存在或不是普通文件时返回 false。 */
@@ -156,6 +159,32 @@ export function createApiContext(ctx: Context, service: CreationService, package
   const postActions = new Map<string, ApiAction>()
   const postJsonActions = new Map<string, ApiBodyAction>()
 
+  const packageFile = (relative: string): string => {
+    const target = new URL(relative, packageRoot)
+    if (!target.href.startsWith(packageRoot.href)) throw new Error('资源路径越界')
+    return fileURLToPath(target)
+  }
+
+  const servePackageFile = async (req: IncomingMessage, res: ServerResponse, relative: string, cacheControl: string): Promise<void> => {
+    let file: string
+    try {
+      file = packageFile(relative)
+    } catch {
+      send(res, 404, { error: '资源不存在' })
+      return
+    }
+    try {
+      await serveStoredFile(req, res, file, cacheControl)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
+        res.end('资源不存在')
+        return
+      }
+      throw error
+    }
+  }
+
   const route = (entry: WebRoute): void => {
     ctx.effect(() => ctx.webServer.register(entry))
   }
@@ -172,6 +201,7 @@ export function createApiContext(ctx: Context, service: CreationService, package
     },
     readBody: req => readJsonBody(req, MAX_BODY),
     serveStoredFile,
+    servePackageFile,
     nodeScriptNames: async () => {
       try {
         const names = await readdir(nodeScriptRoot)

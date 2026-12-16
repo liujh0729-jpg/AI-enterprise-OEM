@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { FlowchartService } from '../src/daily/flowchart/service.ts'
 import { renderFlowSvg } from '../src/daily/flowchart/render.ts'
-import { FlowError, type FlowDoc } from '../src/daily/flowchart/types.ts'
+import { FLOW_LIMITS, FlowError, type FlowDoc } from '../src/daily/flowchart/types.ts'
 import { newFlowDoc, normalizeFlowDoc } from '../src/daily/flowchart/validate.ts'
 
 const tempDirs: string[] = []
@@ -58,6 +58,68 @@ describe('flowchart model', () => {
     expect(renderFlowSvg(doc).svg).not.toContain('<img')
     expect(renderFlowSvg(doc).svg).toContain('&lt;img')
   })
+
+  it('normalizes and clamps the edge label offset', () => {
+    const raw = JSON.parse(JSON.stringify(newFlowDoc('偏移'))) as FlowDoc
+    raw.edges[0]!.label = '标签'
+    raw.edges[0]!.labelOffset = { x: 9999, y: -9999 }
+    const normalized = normalizeFlowDoc(raw)
+    expect(normalized.edges[0]?.labelOffset).toEqual({ x: 2000, y: -2000 })
+
+    const weird = JSON.parse(JSON.stringify(newFlowDoc('偏移'))) as { edges: Array<Record<string, unknown>> }
+    weird.edges[0]!.labelOffset = { x: 'nope', y: 5 }
+    weird.edges[1]!.labelOffset = { x: 0, y: 0 }
+    const again = normalizeFlowDoc(weird)
+    // 非法数值整体丢弃；零偏移视为无偏移，不写进文档。
+    expect(again.edges[0]?.labelOffset).toBeUndefined()
+    expect(again.edges[1]?.labelOffset).toBeUndefined()
+  })
+
+  it('clamps edge bend points to the limit and drops invalid ones', () => {
+    const raw = JSON.parse(JSON.stringify(newFlowDoc('拐点'))) as { edges: Array<Record<string, unknown>> }
+    // 超过上限的拐点被截断到 FLOW_LIMITS.points。
+    raw.edges[0]!.points = Array.from({ length: FLOW_LIMITS.points + 10 }, (_, index) => ({ x: index * 10, y: index * 5 }))
+    const normalized = normalizeFlowDoc(raw)
+    expect(normalized.edges[0]?.points).toHaveLength(FLOW_LIMITS.points)
+    expect(normalized.edges[0]?.points?.[0]).toEqual({ x: 0, y: 0 })
+
+    const mixed = JSON.parse(JSON.stringify(newFlowDoc('拐点'))) as { edges: Array<Record<string, unknown>> }
+    // 非法点（缺字段 / 非数值 / 非对象）逐个丢弃，合法点保留并限幅到画布范围。
+    mixed.edges[0]!.points = [
+      { x: 100, y: 120 },
+      { x: 'nope', y: 5 },
+      null,
+      { x: 99999, y: -50 },
+    ]
+    const again = normalizeFlowDoc(mixed)
+    expect(again.edges[0]?.points).toEqual([{ x: 100, y: 120 }, { x: FLOW_LIMITS.width, y: 0 }])
+
+    const empty = JSON.parse(JSON.stringify(newFlowDoc('拐点'))) as { edges: Array<Record<string, unknown>> }
+    empty.edges[0]!.points = []
+    // 空数组不写进文档：points 字段整体省略。
+    expect(normalizeFlowDoc(empty).edges[0]?.points).toBeUndefined()
+  })
+
+  it('renders bend points as draggable dots only when the edge is selected', () => {
+    const doc = newFlowDoc('拐点渲染')
+    doc.edges[0]!.points = [{ x: 200, y: 150 }, { x: 240, y: 180 }]
+    const selected = renderFlowSvg(doc, { interactive: true, selectedEdge: 'e1' }).svg
+    expect(selected).toContain('data-flow-waypoint="e1"')
+    expect(selected).toContain('data-waypoint-index="1"')
+    const plain = renderFlowSvg(doc, { interactive: true }).svg
+    expect(plain).not.toContain('data-flow-waypoint')
+  })
+
+  it('renders an offset edge label without throwing', () => {
+    const doc = newFlowDoc('标签偏移')
+    doc.edges[0]!.label = '下一步'
+    doc.edges[0]!.labelOffset = { x: 20, y: -8 }
+    const { svg } = renderFlowSvg(doc, { interactive: true })
+    expect(svg).toContain('data-flow-edge-label="e1"')
+    expect(svg).toContain('data-label-dx="20"')
+    expect(svg).toContain('data-label-dy="-8"')
+    expect(svg).toContain('translate(20 -8)')
+  })
 })
 
 describe('flowchart service', () => {
@@ -104,6 +166,24 @@ describe('flowchart service', () => {
     expect(jpg.body[0]).toBe(0xff)
     const pdf = await svc.export(doc.id, 'pdf', { scale: 1 })
     expect(Buffer.from(pdf.body as Uint8Array).subarray(0, 5).toString()).toBe('%PDF-')
+  })
+
+  it('creates each template with the expected content', async () => {
+    const svc = await service()
+    const blank = await svc.create('空白', 'blank')
+    expect(blank.nodes).toHaveLength(0)
+    expect(blank.edges).toHaveLength(0)
+    const swimlane = await svc.create('泳道', 'swimlane')
+    expect(swimlane.nodes.length).toBeGreaterThan(0)
+    expect(swimlane.edges.length).toBeGreaterThan(0)
+    const sequence = await svc.create('顺序', 'sequence')
+    // 开始 + 5 步 + 结束 = 7 个节点，6 条连线。
+    expect(sequence.nodes).toHaveLength(7)
+    expect(sequence.edges).toHaveLength(6)
+    const system = await svc.create('系统', 'system')
+    expect(system.nodes.map(node => node.text)).toContain('数据库')
+    const unknown = await svc.create('未知', 'whatever')
+    expect(unknown.nodes.length).toBe(newFlowDoc('x').nodes.length)
   })
 
   it('replaces a document and keeps the id', async () => {

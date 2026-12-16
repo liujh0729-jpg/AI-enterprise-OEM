@@ -3,18 +3,19 @@
  * 界面用到的每个动作都在这里集中分支；文件下载（标书导出）由主路由直接写响应。
  */
 import { strOf } from '../shared/narrow.ts'
-import { basename, extname, isAbsolute, sep } from 'node:path'
-import { readFile, realpath, stat } from 'node:fs/promises'
+import { extname, isAbsolute, sep } from 'node:path'
+import { realpath, stat } from 'node:fs/promises'
 import { pluginRoot } from '../settings.ts'
 import type { MindMapOp } from './mindmap/types.ts'
 import type { FlowOp } from './flowchart/types.ts'
+import { FLOW_TEMPLATES, isFlowTemplate } from './flowchart/templates.ts'
 import type { PrototypeOp, TextChange } from './prototype/types.ts'
 import type { DailyService } from './service.ts'
 import type { CodeService } from './code/service.ts'
 import type { CodeRunKind } from './code/types.ts'
 
 /** 导入文件的扩展名白名单：只认卡片自己支持的格式。 */
-const IMPORT_EXTENSION = { mindmap: '.xmind', prototype: '.rp' } as const
+const IMPORT_EXTENSION = { mindmap: '.xmind' } as const
 
 /** 用户显式选择的目录：插件自己的数据目录 + 编程卡片里打开过的工程目录。 */
 function userChosenRoots (service: DailyService): string[] {
@@ -41,7 +42,7 @@ function withinRoot (target: string, root: string): boolean {
  * 解析导入用的本地文件路径：必须真实存在、扩展名匹配，且 realpath 之后仍落在
  * 用户显式选择的目录里（插件数据目录 / 已打开的工程目录）；防止任意绝对路径被直接读文件。
  */
-export async function resolveImportPath (service: DailyService, kind: 'mindmap' | 'prototype', input: string): Promise<string> {
+export async function resolveImportPath (service: DailyService, kind: keyof typeof IMPORT_EXTENSION, input: string): Promise<string> {
   const raw = input.trim()
   if (!raw) throw new Error('导入需要文件路径')
   if (!isAbsolute(raw)) throw new Error('导入路径必须是绝对路径：请重新选择文件')
@@ -203,32 +204,76 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
   if (action === 'bid/outline/save') return service.bid.saveOutline(num(body.id), body)
   if (action === 'bid/section/generate') return service.bid.generateSection(num(body.id), strOf(body.sectionId), { prompt: body.prompt })
   if (action === 'bid/generate-all') return service.bid.generateAll(num(body.id))
-  if (action === 'word/project/create') return service.word.create(body)
-  if (action === 'word/project/create-from-tender') return service.word.createFromTender(body)
-  if (action === 'word/project/update') return service.word.update(num(body.id), body)
+  if (action === 'word/project/create') return service.word.create({ title: body.title })
+  if (action === 'word/project/update') return service.word.update(num(body.id), { title: body.title, page: body.page })
   if (action === 'word/project/remove') return service.word.remove(num(body.id))
-  if (action === 'word/outline') return service.word.outline(num(body.id), body)
-  if (action === 'word/outline/save') return service.word.saveOutline(num(body.id), body)
-  if (action === 'word/section/generate') return service.word.generateSection(num(body.id), strOf(body.sectionId), { prompt: body.prompt })
-  if (action === 'word/generate-all') return service.word.generateAll(num(body.id))
-  if (action === 'word/section/update') return service.word.updateSection(num(body.id), strOf(body.sectionId), body)
-  if (action === 'word/section/add') return service.word.addSection(num(body.id), body)
-  if (action === 'word/section/remove') return service.word.removeSection(num(body.id), strOf(body.sectionId))
-  if (action === 'word/section/move') return service.word.moveSection(num(body.id), strOf(body.sectionId), body.direction === 'up' ? 'up' : 'down')
+  if (action === 'word/block/insert') return service.word.insertBlock(num(body.id), { index: body.index, block: body.block })
+  if (action === 'word/block/update') return service.word.updateBlock(num(body.id), strOf(body.blockId), body)
+  if (action === 'word/block/remove') return service.word.removeBlock(num(body.id), strOf(body.blockId))
+  if (action === 'word/block/move') return service.word.moveBlock(num(body.id), strOf(body.blockId), body.direction === 'up' ? 'up' : 'down')
+  if (action === 'word/block/merge') return service.word.mergeBlock(num(body.id), strOf(body.blockId))
+  if (action === 'word/block/split') return service.word.splitBlock(num(body.id), strOf(body.blockId), body.offset)
+  if (action === 'word/import') return service.word.importText(num(body.id), { text: body.text, format: body.format, mode: body.mode })
+  if (action === 'word/import-docx') {
+    const base64 = strOf(body.base64)
+    if (!base64) throw new Error('导入需要 base64 编码的 .docx 内容')
+    return service.word.importDocx(num(body.id), { bytes: new Uint8Array(Buffer.from(base64, 'base64')), mode: body.mode })
+  }
+  if (action === 'word/apply') return service.word.applyInstruction(num(body.id), {
+    instruction: body.instruction,
+    ...(body.blockId === undefined ? {} : { blockId: body.blockId }),
+    ...(body.selection === undefined ? {} : { selection: body.selection }),
+    dryRun: body.dryRun === true,
+  })
+  if (action === 'word/generate') return service.word.generateDoc(num(body.id), body)
+  if (action === 'word/undo') return service.word.undo(num(body.id))
+  if (action === 'word/redo') return service.word.redo(num(body.id))
+  if (action === 'word/revisions') return service.word.revisions(num(body.id))
+  if (action === 'word/send') {
+    const platforms = Array.isArray(body.platforms)
+      ? body.platforms.flatMap(item => typeof item === 'string' ? [item] : [])
+      : []
+    return service.sendWord(num(body.id), strOf(body.title), platforms)
+  }
   if (action === 'ppt/project/create') return service.ppt.create(body)
   if (action === 'ppt/project/update') return service.ppt.update(num(body.id), body)
   if (action === 'ppt/project/remove') return service.ppt.remove(num(body.id))
-  if (action === 'ppt/outline') return service.ppt.outline(num(body.id), body)
-  if (action === 'ppt/outline/save') return service.ppt.saveOutline(num(body.id), body)
-  if (action === 'ppt/slide/generate') return service.ppt.generateSlide(num(body.id), strOf(body.slideId), { prompt: body.prompt })
-  if (action === 'ppt/generate-all') return service.ppt.generateAll(num(body.id))
-  if (action === 'ppt/slide/update') return service.ppt.updateSlideContent(num(body.id), strOf(body.slideId), body)
+  if (action === 'ppt/apply') return service.ppt.applyInstruction(num(body.id), {
+    instruction: body.instruction,
+    ...(body.slideId === undefined ? {} : { slideId: body.slideId }),
+    dryRun: body.dryRun === true,
+  })
+  if (action === 'ppt/generate') return service.ppt.generateDeck(num(body.id), body)
+  if (action === 'ppt/undo') return service.ppt.undo(num(body.id))
+  if (action === 'ppt/redo') return service.ppt.redo(num(body.id))
+  if (action === 'ppt/revisions') return service.ppt.revisions(num(body.id))
+  if (action === 'ppt/import') return service.ppt.importJson(body.doc)
+  if (action === 'ppt/slide/update') return service.ppt.updateSlide(num(body.id), strOf(body.slideId), body)
   if (action === 'ppt/slide/add') return service.ppt.addSlide(num(body.id), strOf(body.afterId))
   if (action === 'ppt/slide/remove') return service.ppt.removeSlide(num(body.id), strOf(body.slideId))
   if (action === 'ppt/slide/move') return service.ppt.moveSlide(num(body.id), strOf(body.slideId), body.direction === 'up' ? 'up' : 'down')
+  if (action === 'ppt/slide/duplicate') return service.ppt.duplicateSlide(num(body.id), strOf(body.slideId))
+  if (action === 'excel/project/create') return service.excel.create({ title: body.title })
   if (action === 'excel/project/rename') return service.excel.rename(num(body.id), body.title)
   if (action === 'excel/project/remove') return service.excel.remove(num(body.id))
   if (action === 'excel/project/cell') return service.excel.setCell(num(body.id), { sheet: body.sheet, cell: body.cell, value: body.value })
+  if (action === 'excel/project/range') return service.excel.setRange(num(body.id), { sheet: body.sheet, range: body.range, value: body.value })
+  if (action === 'excel/project/style') return service.excel.setStyle(num(body.id), { sheet: body.sheet, range: body.range, style: body.style })
+  if (action === 'excel/project/widths') return service.excel.setColumnWidths(num(body.id), { sheet: body.sheet, widths: body.widths })
+  if (action === 'excel/project/row/insert') return service.excel.insertRows(num(body.id), { sheet: body.sheet, at: body.at, count: body.count })
+  if (action === 'excel/project/row/remove') return service.excel.removeRows(num(body.id), { sheet: body.sheet, at: body.at, count: body.count })
+  if (action === 'excel/project/column/insert') return service.excel.insertColumns(num(body.id), { sheet: body.sheet, at: body.at, count: body.count })
+  if (action === 'excel/project/column/remove') return service.excel.removeColumns(num(body.id), { sheet: body.sheet, at: body.at, count: body.count })
+  if (action === 'excel/project/sheet/add') return service.excel.addSheet(num(body.id), body.name)
+  if (action === 'excel/project/sheet/rename') return service.excel.renameSheet(num(body.id), body.sheet, body.name)
+  if (action === 'excel/project/sheet/remove') return service.excel.removeSheet(num(body.id), body.sheet)
+  if (action === 'excel/project/sheet/duplicate') return service.excel.duplicateSheet(num(body.id), body.sheet)
+  if (action === 'excel/project/merge') return service.excel.merge(num(body.id), { sheet: body.sheet, range: body.range })
+  if (action === 'excel/project/unmerge') return service.excel.unmerge(num(body.id), { sheet: body.sheet, range: body.range })
+  if (action === 'excel/project/undo') return service.excel.undo(num(body.id))
+  if (action === 'excel/project/redo') return service.excel.redo(num(body.id))
+  if (action === 'excel/project/revisions') return service.excel.revisions(num(body.id))
+  if (action === 'excel/project/explain') return service.excel.explainCell(num(body.id), { sheet: body.sheet, cell: body.cell, range: body.range })
   if (action === 'excel/project/recalculate') return service.excel.recalculate(num(body.id))
   if (action === 'excel/project/apply') {
     return service.excel.applyInstruction(num(body.id), {
@@ -237,7 +282,11 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
       dryRun: body.dryRun === true,
     })
   }
-  if (action === 'flowchart/create') return service.flowchart.create(strOf(body.title), strOf(body.template) === 'blank' ? 'blank' : strOf(body.template) === 'approval' ? 'approval' : 'basic')
+  if (action === 'flowchart/create') {
+    const template = strOf(body.template)
+    return service.flowchart.create(strOf(body.title), isFlowTemplate(template) ? template : 'basic')
+  }
+  if (action === 'flowchart/templates') return FLOW_TEMPLATES
   if (action === 'flowchart/update') return service.flowchart.update(strOf(body.id), {
     ...(body.title === undefined ? {} : { title: strOf(body.title) }),
     ...(optNum(body.expectedRevision) === undefined ? {} : { expectedRevision: optNum(body.expectedRevision) as number }),
@@ -267,6 +316,7 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
     strOf(body.sheet) || undefined,
   )
   if (action === 'mindmap/outline/save') return service.mindmap.saveOutline(strOf(body.id), strOf(body.outline), optNum(body.expectedRevision), strOf(body.sheet) || undefined)
+  if (action === 'mindmap/image') return service.mindmap.saveImage(strOf(body.id), strOf(body.base64), strOf(body.filename))
   if (action === 'mindmap/remove') return service.mindmap.remove(strOf(body.id)).then(() => ({ ok: true }))
   if (action === 'mindmap/import') {
     if (strOf(body.path)) {
@@ -297,23 +347,18 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
     optNum(body.expectedRevision),
   )
   if (action === 'prototype/remove') return service.prototype.remove(strOf(body.id)).then(() => ({ ok: true }))
-  if (action === 'prototype/import') {
-    if (strOf(body.path)) {
-      const path = await resolveImportPath(service, 'prototype', strOf(body.path))
-      return service.prototype.importRp(new Uint8Array(await readFile(path)), {
-        fileName: basename(path),
-        ...(strOf(body.title) ? { title: strOf(body.title) } : {}),
-        ...(body.keepSource === true ? { keepSource: true } : {}),
-      })
-    }
-    if (strOf(body.base64)) {
-      return service.prototype.importRp(new Uint8Array(Buffer.from(strOf(body.base64), 'base64')), {
-        fileName: strOf(body.filename) || 'import.rp',
-        ...(strOf(body.title) ? { title: strOf(body.title) } : {}),
-        ...(body.keepSource === true ? { keepSource: true } : {}),
-      })
-    }
-    throw new Error('导入需要 path 或 base64')
+  if (action === 'prototype/design') {
+    return service.prototype.design(strOf(body.id), service.prototypeDesigner, {
+      prompt: strOf(body.prompt),
+      ...(strOf(body.pageId) ? { pageId: strOf(body.pageId) } : {}),
+      ...(strOf(body.selectedNodeId) ? { selectedNodeId: strOf(body.selectedNodeId) } : {}),
+    }, optNum(body.expectedRevision))
+  }
+  if (action === 'prototype/import-package') {
+    if (!strOf(body.base64)) throw new Error('导入 HTML 文件包需要 base64')
+    return service.prototype.importPackage(new Uint8Array(Buffer.from(strOf(body.base64), 'base64')), {
+      ...(strOf(body.title) ? { title: strOf(body.title) } : {}),
+    })
   }
   if (action === 'code/project/open') return service.code.openProject({ path: strOf(body.path), name: strOf(body.name) })
   if (action === 'code/project/create') {
@@ -373,6 +418,18 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
   if (action === 'code/android/tap-text') return service.code.androidTapText(num(body.projectId), strOf(body.text))
   if (action === 'code/android/scroll') {
     return service.code.androidScroll(num(body.projectId), strOf(body.direction) === 'down' ? 'down' : 'up')
+  }
+  if (action === 'code/ios/look') return service.code.iosLook()
+  if (action === 'code/ios/boot') return service.code.iosBoot()
+  if (action === 'code/ios/open') return service.code.iosOpen(strOf(body.appPath))
+  if (action === 'code/ios/tap') return service.code.iosTap(Number(body.x), Number(body.y))
+  if (action === 'code/ios/type') return service.code.iosType(strOf(body.text))
+  if (action === 'code/ios/key') {
+    const key = strOf(body.key) === 'back' ? 'back' : 'home'
+    return service.code.iosKey(key)
+  }
+  if (action === 'code/ios/scroll') {
+    return service.code.iosScroll(strOf(body.direction) === 'down' ? 'down' : 'up')
   }
   throw new Error('接口不存在')
 }

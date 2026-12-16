@@ -1,0 +1,737 @@
+/**
+ * 本地算力服务：插件对外（其他插件、面板、工具）的唯一门面。
+ *
+ * 它持有运行时探测、接单状态、平台客户端与接单循环，并把
+ * 「ComfyUI 运行地址」暴露给创作插件，使创作里的 ComfyUI 调用落在
+ * 本插件管理的本机服务上。积分由平台计算，本服务不计算、不展示。
+ */
+import type { Context } from '@deepseek-ai/cordis'
+import { statSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Config } from './config.js'
+import { probeComfyUI, probeFunasr, probeLightx2v, probeOllama, probeVectcut, type ProbeResult } from './environment/probe.js'
+import { availability, CAPABILITIES, RUNTIME_LABELS, type Capability, type RuntimeKind } from './executor/catalog.js'
+import { createOllamaExecutor } from './executor/ollama.js'
+import { createComfyExecutor } from './executor/comfyui.js'
+import { createFunasrExecutor } from './executor/funasr.js'
+import { createLightX2vExecutor } from './executor/lightx2v.js'
+import { createVectcutExecutor } from './executor/vectcut.js'
+import type { ComputeTask, TaskExecutor } from './executor/types.js'
+import { RuntimeManager, type ManagedState } from './runtime/manage.js'
+import { dataRoot } from './runtime/diagnose.js'
+import { listOllamaModels, pullOllamaModel, removeOllamaModel, type OllamaModel } from './runtime/models.js'
+import { installCustomNode, removeCustomNode } from './runtime/custom-nodes.js'
+import { maskKey, readAipddKey } from './session/key.js'
+import { baseInfo, ensureDeviceIdentity } from './session/identity.js'
+import { Heartbeat, DEFAULT_HEARTBEAT_MS } from './session/heartbeat.js'
+import { parseCredential } from './session/evidence.js'
+import { AcceptanceLoop, evidenceFields, type TaskEvidence } from './session/loop.js'
+import { parseTaskChannel, TaskChannel } from './session/task-channel.js'
+import { createPlatformClient, type PlatformClient } from './session/platform.js'
+import { appendRawLog, rawLogDir, safeAssignmentDir } from './session/raw-logs.js'
+import { resolveBundledSidecar } from './sidecar/bundled.js'
+import { startSidecar, type SidecarChild, type SidecarProxy, type SidecarSpawn } from './sidecar/client.js'
+import { heartbeatAccepted, requestOpen, stateOf, type PhaseState } from './session/state.js'
+import { checkCapabilityModel, downloadCapabilityModel, findCapabilityModel, type ModelDownloadProgress } from './runtime/model-install.js'
+import { ComfyUIInstaller, type ComfyInstallStatus } from './runtime/comfyui-install.js'
+
+/** 本机运行时是否就绪时给面板的一句话说明。 */
+export interface RuntimeStatus {
+  readonly runtime: 'ollama' | 'comfyui'
+  readonly probe: ProbeResult
+  readonly managed: boolean
+  /** 是否检测到已安装（当前仅 ComfyUI 一键安装会提供该字段）。 */
+  readonly installed?: boolean
+}
+
+/** 面板与工具读取的一次快照。 */
+export interface LocalComputeSnapshot {
+  /** Key 是否已配置与掩码。 */
+  readonly key: { configured: boolean; masked: string }
+  readonly runtimes: RuntimeStatus[]
+  /** 证据签名 sidecar：环境监测项，未安装/未运行则不能接单。 */
+  readonly sidecar: SidecarStatus
+  readonly session: PhaseState
+  /** 当前可用能力。 */
+  readonly capabilities: Array<{ capability: Capability; available: boolean; reason: string }>
+  /** 上报给平台的设备身份（machineCodeHash 只显示前 12 位，nodeSecret 不出现）。 */
+  readonly device: {
+    readonly name: string
+    readonly nodeId: string
+    readonly machineCode: string
+    readonly hostname: string
+    readonly platform: string
+    readonly arch: string
+    readonly cpus: number
+    readonly memoryGB: number
+    readonly registeredId: string
+  }
+  /** 最近一次能力测试：接单前必须通过。 */
+  readonly capabilityTest: CapabilityTestResult | null
+  /** 本地推理任务的默认模型名：LLM 页签在未安装任何模型时也据此列出可安装项。 */
+  readonly defaultModel: string
+}
+
+/** sidecar 的对外状态：只含布尔与公钥前缀，不暴露 token 或完整公钥之外的秘密。 */
+export interface SidecarStatus {
+  /** 是否配置了可执行文件与期望摘要（默认使用随包产物）。 */
+  readonly configured: boolean
+  /** 进程是否在运行且已握手。 */
+  readonly running: boolean
+  /** 设备公钥的前缀（未取到时为空串）。 */
+  readonly devicePubKeyPrefix: string
+  /** 未安装或配置不可用时的原因；就绪时为空串。 */
+  readonly reason: string
+}
+
+/** 解析后的 sidecar 启动参数，或不可用原因。 */
+type SidecarResolution =
+  | { readonly ok: true; readonly executable: string; readonly sha256: string }
+  | { readonly ok: false; readonly reason: string }
+
+/** 对外服务接口（`ctx.awbotdshLocalCompute`）。 */
+export interface LocalComputeService {
+  snapshot(force?: boolean): Promise<LocalComputeSnapshot>
+  /** 创作插件等消费方使用的 ComfyUI 运行地址。 */
+  comfyuiUrl(): string
+  /** 本机推理地址。 */
+  ollamaUrl(): string
+  setAccepting(accepting: boolean): Promise<PhaseState>
+  startRuntime(runtime: 'ollama' | 'comfyui', request: { executable: string; args?: readonly string[] }): Promise<ManagedState>
+  stopRuntime(runtime: 'ollama' | 'comfyui'): Promise<ManagedState>
+  /** 按任务类别取执行器（供接单循环与工具使用）。 */
+  executorFor(kind: string): TaskExecutor | undefined
+  /** 已安装的 Ollama 模型。 */
+  models(): Promise<OllamaModel[]>
+  /** 拉取（安装）一个模型；进度只在完成时返回。 */
+  pullModel(name: string, signal?: AbortSignal): Promise<string>
+  /** 删除一个模型。 */
+  removeModel(name: string): Promise<void>
+  /** 当前下载进度（没有下载时为空）。 */
+  pullProgress(): PullState | null
+  /** 最近任务记录（只读）。 */
+  readonly recentTasks: TaskRecord[]
+  /** ComfyUI 安装目录（未配置为空串）。 */
+  comfyuiDir(): string
+  /**
+   * 安装或升级一个本机组件（Ollama、Python、FFmpeg 等），复用 api-link 的官方安装器。
+   * @param id - 组件 id。
+   * @param signal - 中止信号。
+   * @returns 安装结果与最新环境报告摘要。
+   */
+  installComponent(id: string, signal?: AbortSignal): Promise<{ installed: string; overall: string; remaining: string[] }>
+  /** 安装一个 ComfyUI 自定义节点。 */
+  installNode(repoUrl: string, name: string): Promise<{ path: string }>
+  /** 移除一个 ComfyUI 自定义节点。 */
+  removeNode(name: string): Promise<void>
+  /** 证据签名 sidecar 的当前状态。 */
+  sidecarStatus(): SidecarStatus
+  /** 启动 sidecar（先校验二进制完整性），并取回设备公钥前缀。 */
+  sidecarStart(): Promise<SidecarStatus>
+  /** 停止 sidecar。 */
+  sidecarStop(): Promise<SidecarStatus>
+  /** 检查一项能力（运行时健康 + 模型依赖）。 */
+  checkCapability(key: string): Promise<CapabilityCheckResult>
+  /** 开始下载能力模型；返回初始进度。 */
+  startModelDownload(modelId: string): ModelDownloadProgress
+  /** 所有模型下载的当前进度。 */
+  modelDownloadStatus(): Record<string, ModelDownloadProgress>
+  /** 开始安装 ComfyUI 便携版；返回初始安装状态。 */
+  installComfyUI(): Promise<ComfyInstallStatus>
+  /** 当前 ComfyUI 安装状态。 */
+  comfyuiInstallStatus(): ComfyInstallStatus
+}
+
+/** 单次能力检测结果。 */
+export interface CapabilityCheckResult {
+  readonly key: string
+  readonly label: string
+  readonly ok: boolean
+  readonly detail: string
+  readonly at: string
+}
+
+/** 探测缓存：同一轮 UI 刷新内复用结果。 */
+const PROBE_CACHE_MS = 10_000
+
+/** 一次模型下载的进度。 */
+export interface PullState {
+  readonly model: string
+  readonly status: string
+  readonly completed: number
+  readonly total: number
+}
+
+/** 一条任务记录：只有事实与状态，不含积分。 */
+export interface TaskRecord {
+  readonly taskId: string
+  readonly kind: string
+  readonly phase: 'started' | 'finished' | 'failed'
+  readonly at: string
+  readonly elapsedMs: number
+}
+
+/** 保留的任务记录上限。 */
+const MAX_TASK_RECORDS = 50
+
+/** 一次探测的全部运行时结果。 */
+type Probes = Record<RuntimeKind, ProbeResult>
+
+/** 接单前检查的一项：id、是否通过、说明。 */
+export interface AcceptanceCheck {
+  readonly id: 'key' | 'sidecar' | 'runtime' | 'capability-test'
+  readonly passed: boolean
+  readonly detail: string
+}
+
+/** 能力测试结果：健康探测 + 一次最小推理是否成功。 */
+export interface CapabilityTestResult {
+  readonly ok: boolean
+  readonly detail: string
+  readonly at?: string
+}
+
+/** 能力测试最小推理的提示词：只要求极短输出，成本最低。 */
+const CAPABILITY_TEST_PROMPT = '回复一个字：好'
+
+export class LocalCompute implements LocalComputeService {
+  private readonly runtimes: RuntimeManager
+  private cached: { at: number; probe: Probes } | null = null
+  private phase: PhaseState = stateOf('closed')
+  private deviceId = ''
+  private platform: PlatformClient | null = null
+  private readonly loop: AcceptanceLoop
+  private readonly heartbeat: Heartbeat
+  /** 正在进行的一次模型下载进度。 */
+  private pullState: PullState | null = null
+  /** 最近任务记录（只保留最近若干条，进程内）。 */
+  readonly recentTasks: TaskRecord[] = []
+  /** 闭源证据签名 sidecar；未配置或未启动时为 null。 */
+  private sidecar: SidecarProxy | null = null
+  /** 最近一次能力测试结果：接单前必须通过，界面据此显示。 */
+  private capabilityTest: CapabilityTestResult | null = null
+  /** 启动时取回的设备公钥（快照只展示前缀）。 */
+  private sidecarPubKey = ''
+  /** Redis 任务通道（取代双向流）；未接单时为 null。 */
+  private channel: TaskChannel | null = null
+  /** 能力模型下载进度（按模型 id 保存最近状态）。 */
+  private readonly modelDownloads = new Map<string, ModelDownloadProgress>()
+  /** ComfyUI 便携版安装器。 */
+  private readonly comfyInstaller = new ComfyUIInstaller()
+
+  constructor(private readonly ctx: Context, private readonly config: Config) {
+    this.runtimes = new RuntimeManager(ctx)
+    this.loop = new AcceptanceLoop({
+      deviceId: () => this.deviceId,
+      platform: () => this.platform,
+      executorFor: (kind) => this.executorFor(kind),
+      maxConcurrency: () => this.config.maxConcurrency.get(),
+      onTask: (record) => { this.recordTask(record) },
+      runHooks: (task) => this.rawHooks(task),
+      evidenceFor: (task) => this.signTaskEvidence(task),
+      channel: () => this.channel,
+      onInvalidTask: (raw) => { this.ctx.logger.warn(`本地算力：丢弃非法的队列消息（${raw.slice(0, 120)}）`) },
+    })
+    this.heartbeat = new Heartbeat({
+      intervalMs: DEFAULT_HEARTBEAT_MS,
+      failureThreshold: 3,
+      beat: async (signal) => {
+        if (!this.deviceId || !this.platform) throw new Error('设备尚未注册')
+        await this.platform.heartbeat(this.deviceId, this.phase.accepting, signal)
+      },
+      onLost: (reason) => {
+        // 心跳连续失败：如实回落到不可接单，并停止派单循环。
+        this.phase = stateOf('registered', `心跳中断：${reason}`)
+        void this.loop.stop()
+      },
+    })
+  }
+
+  private async probe(force: boolean): Promise<Probes> {
+    if (!force && this.cached && Date.now() - this.cached.at < PROBE_CACHE_MS) return this.cached.probe
+    const [ollama, comfyui, funasr, lightx2v, vectcut] = await Promise.all([
+      probeOllama(this.config.ollamaUrl.get()),
+      probeComfyUI(this.config.comfyuiUrl.get()),
+      probeFunasr(this.config.funasrUrl.get()),
+      probeLightx2v(this.config.lightx2vUrl.get()),
+      probeVectcut(this.config.vectcutUrl.get()),
+    ])
+    this.cached = { at: Date.now(), probe: { ollama, comfyui, funasr, lightx2v, vectcut } }
+    return this.cached.probe
+  }
+
+  async snapshot(force = false): Promise<LocalComputeSnapshot> {
+    const key = await readAipddKey(this.ctx)
+    const probe = await this.probe(force)
+    const managed = this.runtimes.snapshot()
+    const identity = await ensureDeviceIdentity()
+    const info = baseInfo()
+    const capabilities = await Promise.all(availability(probe).map(async (row) => {
+      if (row.capability.models.length === 0) return row
+      const models = await Promise.all(row.capability.models.map(async (model) => {
+        const state = await checkCapabilityModel(model)
+        const download = this.modelDownloads.get(model.id)
+        if (download?.phase === 'downloading') {
+          return { ...model, status: 'downloading' as const, missing: false }
+        }
+        if (download?.phase === 'failed') {
+          return { ...model, status: 'failed' as const, missing: true }
+        }
+        return { ...model, status: state.status, missing: state.missing }
+      }))
+      const missing = models.filter((model) => model.missing === true).map((model) => model.name)
+      const available = row.available && missing.length === 0
+      const reason = row.available && missing.length > 0
+        ? `缺少模型：${missing.join('、')}`
+        : row.reason
+      return { ...row, available, reason, capability: { ...row.capability, models } }
+    }))
+    return {
+      key: { configured: Boolean(key), masked: key ? maskKey(key) : '' },
+      runtimes: (['ollama', 'comfyui'] as const).map((runtime) => ({
+        runtime,
+        probe: probe[runtime],
+        managed: managed.find((row) => row.runtime === runtime)?.running ?? false,
+        ...(runtime === 'comfyui'
+          ? { installed: this.comfyInstaller.installedRoot() !== null || this.config.comfyuiDir.get().trim() !== '' }
+          : {}),
+      })),
+      sidecar: this.sidecarStatus(),
+      session: this.phase,
+      capabilities,
+      device: {
+        name: this.config.deviceName.get(),
+        nodeId: identity.nodeId,
+        // 摘要只展示前缀：完整值无展示价值，短前缀足够核对设备。
+        machineCode: identity.machineCodeHash.slice(0, 12),
+        hostname: info.hostname,
+        platform: info.platform,
+        arch: info.arch,
+        cpus: info.cpus,
+        memoryGB: Math.round((info.memoryBytes / 1024 ** 3) * 10) / 10,
+        registeredId: this.deviceId,
+      },
+      capabilityTest: this.capabilityTest,
+      defaultModel: this.config.defaultModel.get(),
+    }
+  }
+
+  comfyuiUrl(): string {
+    return this.config.comfyuiUrl.get()
+  }
+
+  ollamaUrl(): string {
+    return this.config.ollamaUrl.get()
+  }
+
+  /**
+   * 切换接单意图。只有 Key、会话与能力健康都就绪时才真正上报可接单，
+   * 否则回落到不可接单并保留原因。
+   */
+  async setAccepting(accepting: boolean): Promise<PhaseState> {
+    if (!accepting) {
+      await this.heartbeat.stop()
+      await this.loop.stop()
+      this.channel?.close()
+      this.channel = null
+      this.phase = stateOf('closed')
+      if (this.deviceId && this.platform) await this.platform.heartbeat(this.deviceId, false).catch(() => undefined)
+      return this.phase
+    }
+    const key = await readAipddKey(this.ctx)
+    const opened = requestOpen(Boolean(key), true)
+    if (opened.phase !== 'key-ready') return (this.phase = opened)
+    // 环境监测：证据签名 sidecar 未安装/未运行/校验失败时不能接入共享算力。
+    // 插件可被篡改，没有 sidecar 签名证据的任务上报不被平台信任。
+    if (!this.sidecar?.running) {
+      const resolved = this.resolveSidecar()
+      this.phase = stateOf('failed', resolved.ok
+        ? '证据签名组件（sidecar）未启动，请先在「本地算力」中启动'
+        : `证据签名组件（sidecar）未安装：${resolved.reason}`)
+      return this.phase
+    }
+    const probe = await this.probe(true)
+    const healthy = probe.ollama.online || probe.comfyui.online
+    const caps = availability(probe).filter((row) => row.available).map((row) => row.capability.key)
+    // 接单前必须完成能力测试：至少一类能力可用并真正跑通一次最小推理。
+    const test = await this.runCapabilityTest(probe)
+    this.capabilityTest = test
+    if (!test.ok) {
+      this.phase = stateOf('failed', `能力测试未通过：${test.detail}`)
+      return this.phase
+    }
+    this.platform = createPlatformClient(key)
+    try {
+      const identity = await ensureDeviceIdentity()
+      if (!this.deviceId) {
+        // 设备注册必须带上 dev_pub：平台把 nodeId ↔ dev_pub 绑定，后续任务上报用它验签。
+        const devPub = await this.sidecar.devicePublicKey()
+        const device = await this.platform.register({
+          name: this.config.deviceName.get(),
+          machineCodeHash: identity.machineCodeHash,
+          nodeId: identity.nodeId,
+          nodeSecret: identity.nodeSecret,
+          version: '0.1.0',
+          capabilities: caps,
+          baseInfo: { ...baseInfo() },
+          runtimeInfo: {
+            runtime: 'awbotdsh',
+            services: this.runtimes.snapshot(),
+            reportedAt: new Date().toISOString(),
+          },
+          resourceSlots: caps.map((key) => ({
+            slotType: 'ADAPTER', resourceKey: key, capacity: this.config.maxConcurrency.get(),
+            usedCapacity: 0, status: 'available',
+          })),
+          devicePubKey: devPub,
+        })
+        this.deviceId = device.id
+      } else {
+        // 设备名可能在设置里改过：同步到平台，失败不影响接单。
+        await this.platform.rename(this.deviceId, this.config.deviceName.get()).catch(() => undefined)
+      }
+      // 任务通道：Redis 连接信息由平台按 Key 下发，用户不填写；取代双向流。
+      const channelConfig = parseTaskChannel(await this.platform.taskChannel(), this.deviceId)
+      this.channel = new TaskChannel(channelConfig)
+      await this.channel.connect()
+      this.phase = heartbeatAccepted({ ...stateOf('registered'), phase: 'session-up' } as PhaseState, healthy)
+      await this.platform.heartbeat(this.deviceId, this.phase.accepting)
+      if (this.phase.accepting) {
+        this.loop.start()
+        this.heartbeat.start()
+      }
+    } catch (error) {
+      this.phase = stateOf('failed', error instanceof Error ? error.message : String(error))
+    }
+    return this.phase
+  }
+
+  /**
+   * 能力测试：对第一个可用运行时做一次最小调用。
+   * Ollama 用极短提示词做一次 chat；ComfyUI 只做健康探测（提交工作流需要具体模板）。
+   * @param probe - 本次探测结果。
+   * @returns 测试结果与说明。
+   */
+  async runCapabilityTest(probe: Probes): Promise<CapabilityTestResult> {
+    const at = new Date().toISOString()
+    if (probe.ollama.online) {
+      const executor = createOllamaExecutor(this.config.ollamaUrl.get(), this.config.defaultModel.get())
+      const result = await executor.run(
+        { id: `capability-test-${Date.now()}`, kind: 'llm', payload: { prompt: CAPABILITY_TEST_PROMPT } },
+        AbortSignal.timeout(120_000),
+      )
+      return result.ok
+        ? { ok: true, detail: `Ollama 推理通过（${this.config.defaultModel.get()}）`, at }
+        : { ok: false, detail: result.error || 'Ollama 推理失败', at }
+    }
+    if (probe.comfyui.online) return { ok: true, detail: 'ComfyUI 服务健康', at }
+    if (probe.funasr.online) return { ok: true, detail: 'FunASR 服务健康', at }
+    if (probe.lightx2v.online) return { ok: true, detail: 'LightX2V 服务健康', at }
+    if (probe.vectcut.online) return { ok: true, detail: 'VectCutAPI 服务健康', at }
+    return { ok: false, detail: '没有任何本机运行时在线', at }
+  }
+
+  startRuntime(runtime: 'ollama' | 'comfyui', request: { executable: string; args?: readonly string[] }): Promise<ManagedState> {
+    return this.runtimes.start({ runtime, ...request })
+  }
+
+  stopRuntime(runtime: 'ollama' | 'comfyui'): Promise<ManagedState> {
+    return this.runtimes.stop(runtime)
+  }
+
+  /** 执行器按当前配置即时创建：地址或模型改了，下一次任务就用新值。 */
+  executorFor(kind: string): TaskExecutor | undefined {
+    switch (kind) {
+      case 'llm': return createOllamaExecutor(this.config.ollamaUrl.get(), this.config.defaultModel.get())
+      case 'comfyui-image': return createComfyExecutor(this.config.comfyuiUrl.get(), 'comfyui-image')
+      case 'comfyui-video': return createComfyExecutor(this.config.comfyuiUrl.get(), 'comfyui-video')
+      case 'funasr': return createFunasrExecutor(this.config.funasrUrl.get(), join(dataRoot(), 'output'))
+      case 'lightx2v-video': return createLightX2vExecutor(this.config.lightx2vUrl.get(), 'comfyui-video')
+      case 'lightx2v-image': return createLightX2vExecutor(this.config.lightx2vUrl.get(), 'comfyui-image')
+      case 'vectcut': return createVectcutExecutor(this.config.vectcutUrl.get())
+      default: return undefined
+    }
+  }
+
+  models(): Promise<OllamaModel[]> {
+    return listOllamaModels(this.config.ollamaUrl.get())
+  }
+
+  async pullModel(name: string, signal?: AbortSignal): Promise<string> {
+    this.pullState = { model: name, status: '开始下载', completed: 0, total: 0 }
+    try {
+      return await pullOllamaModel(this.config.ollamaUrl.get(), name, (progress) => {
+        this.pullState = { model: name, status: progress.status, completed: progress.completed ?? 0, total: progress.total ?? 0 }
+      }, signal)
+    } finally {
+      this.pullState = null
+    }
+  }
+
+  /** 当前下载进度（没有下载时为空）。 */
+  pullProgress(): PullState | null {
+    return this.pullState
+  }
+
+  removeModel(name: string): Promise<void> {
+    return removeOllamaModel(this.config.ollamaUrl.get(), name)
+  }
+
+  comfyuiDir(): string {
+    const configured = this.config.comfyuiDir.get().trim()
+    if (configured) return configured
+    return this.comfyInstaller.installedRoot() ?? ''
+  }
+
+  /** 检查一项能力：先探测运行时，再核对模型依赖与最小推理。 */
+  async checkCapability(key: string): Promise<CapabilityCheckResult> {
+    const capability = CAPABILITIES.find((item) => item.key === key)
+    if (!capability) throw new Error(`未知能力：${key}`)
+    const at = new Date().toISOString()
+    const probe = await this.probe(true)
+    const runtimeProbe = probe[capability.runtime]
+    if (!runtimeProbe.online) {
+      const detail = `${RUNTIME_LABELS[capability.runtime]} 未运行`
+      this.capabilityTest = { ok: false, detail, at }
+      return { key, label: capability.label, ok: false, detail, at }
+    }
+    const missing: string[] = []
+    for (const model of capability.models) {
+      const state = await checkCapabilityModel(model)
+      if (state.missing) missing.push(model.name)
+    }
+    if (missing.length > 0) {
+      const detail = `缺少模型：${missing.join('、')}`
+      this.capabilityTest = { ok: false, detail, at }
+      return { key, label: capability.label, ok: false, detail, at }
+    }
+    let ok = true
+    let detail = `${RUNTIME_LABELS[capability.runtime]} 服务健康`
+    if (capability.runtime === 'ollama') {
+      const executor = createOllamaExecutor(this.config.ollamaUrl.get(), this.config.defaultModel.get())
+      const result = await executor.run(
+        { id: `capability-check-${Date.now()}`, kind: 'llm', payload: { prompt: CAPABILITY_TEST_PROMPT } },
+        AbortSignal.timeout(120_000),
+      )
+      ok = result.ok
+      detail = result.ok
+        ? `Ollama 推理通过（${this.config.defaultModel.get()}）`
+        : result.error || 'Ollama 推理失败'
+    }
+    this.capabilityTest = { ok, detail, at }
+    return { key, label: capability.label, ok, detail, at }
+  }
+
+  /** 开始下载能力模型；重复点击同一模型时返回当前进度。 */
+  startModelDownload(modelId: string): ModelDownloadProgress {
+    const model = findCapabilityModel(modelId)
+    if (!model) throw new Error(`未知模型：${modelId}`)
+    const existing = this.modelDownloads.get(modelId)
+    if (existing?.phase === 'downloading') return existing
+    if ((model.sources ?? []).every((source) => source.url.trim() === '')) {
+      throw new Error(`模型 ${model.name} 暂未配置下载源`)
+    }
+    const startedAt = new Date().toISOString()
+    const initial: ModelDownloadProgress = {
+      modelId: model.id,
+      name: model.name,
+      phase: 'downloading',
+      status: '准备下载',
+      completed: 0,
+      total: model.sizeBytes ?? 0,
+      percent: 0,
+      startedAt,
+      updatedAt: startedAt,
+    }
+    this.modelDownloads.set(modelId, initial)
+    void downloadCapabilityModel(model, (progress) => {
+      this.modelDownloads.set(model.id, progress)
+    }).catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error)
+      const current = this.modelDownloads.get(model.id)
+      if (!current || current.phase === 'downloading') {
+        this.modelDownloads.set(model.id, {
+          ...initial,
+          phase: 'failed',
+          status: `安装失败：${message}`,
+          error: message,
+          percent: null,
+          updatedAt: new Date().toISOString(),
+        })
+      }
+      this.ctx.logger.warn(`本地算力：模型 ${model.id} 下载失败（${message}）`)
+    })
+    return initial
+  }
+
+  /** 所有模型下载的当前进度（复制一份，避免调用方修改内部表）。 */
+  modelDownloadStatus(): Record<string, ModelDownloadProgress> {
+    return Object.fromEntries([...this.modelDownloads.entries()].map(([id, progress]) => [id, { ...progress }]))
+  }
+
+  /** 开始安装 ComfyUI 便携版（后台任务）。 */
+  installComfyUI(): Promise<ComfyInstallStatus> {
+    return this.comfyInstaller.start()
+  }
+
+  /** 当前 ComfyUI 安装状态。 */
+  comfyuiInstallStatus(): ComfyInstallStatus {
+    return this.comfyInstaller.getStatus()
+  }
+
+  async installComponent(id: string, signal?: AbortSignal): Promise<{ installed: string; overall: string; remaining: string[] }> {
+    const env = this.ctx.get('awbotdshEnv') as {
+      install?: (id: string, signal?: AbortSignal) => Promise<{
+        result: { id: string; detail?: string }
+        report: { overall: string; items: Array<{ id: string; status: string }> }
+      }>
+    } | undefined
+    if (!env?.install) throw new Error('平台接入插件（awbotdsh-api-link）未启用，无法安装本机组件')
+    const outcome = await env.install(id, signal ?? AbortSignal.timeout(40 * 60_000))
+    return {
+      installed: outcome.result.detail ?? outcome.result.id,
+      overall: outcome.report.overall,
+      remaining: outcome.report.items.filter((item) => item.status !== 'ok').map((item) => item.id),
+    }
+  }
+
+  installNode(repoUrl: string, name: string): Promise<{ path: string }> {
+    return installCustomNode(this.ctx, this.comfyuiDir(), repoUrl, name)
+  }
+
+  removeNode(name: string): Promise<void> {
+    return removeCustomNode(this.comfyuiDir(), name)
+  }
+
+  /** 解析生效的 sidecar：显式配置优先；未配置时自动使用随包产物。 */
+  private resolveSidecar(): SidecarResolution {
+    const executable = this.config.sidecarExecutable.get().trim()
+    const sha256 = this.config.sidecarSha256.get().trim()
+    if (executable || sha256) {
+      if (!executable || !sha256) return { ok: false, reason: 'sidecar 配置不完整：需同时填写可执行文件路径与 SHA-256' }
+      if (!/^[0-9a-fA-F]{64}$/.test(sha256)) return { ok: false, reason: 'sidecar SHA-256 格式无效（需要 64 位十六进制）' }
+      try {
+        if (!statSync(executable).isFile()) return { ok: false, reason: `sidecar 路径不是普通文件：${executable}` }
+      } catch (error) {
+        // 文件不存在或不可访问：按未安装报告原因，不回退到随包产物。
+        return { ok: false, reason: `sidecar 可执行文件不可用：${error instanceof Error ? error.message : String(error)}` }
+      }
+      return { ok: true, executable, sha256 }
+    }
+    const bundled = resolveBundledSidecar()
+    if (!bundled.ok) return bundled
+    return { ok: true, executable: bundled.executable, sha256: bundled.sha256 }
+  }
+
+  /** sidecar 的当前状态：只含布尔与公钥前缀。 */
+  sidecarStatus(): SidecarStatus {
+    const resolved = this.resolveSidecar()
+    return {
+      configured: resolved.ok,
+      running: this.sidecar?.running ?? false,
+      devicePubKeyPrefix: this.sidecarPubKey.slice(0, 12),
+      reason: resolved.ok ? '' : resolved.reason,
+    }
+  }
+
+  /**
+   * 启动 sidecar：先校验产物完整性，再握手并取回设备公钥。
+   * 默认使用随包产物；显式配置路径与摘要时以配置为准。
+   */
+  async sidecarStart(): Promise<SidecarStatus> {
+    const resolved = this.resolveSidecar()
+    if (!resolved.ok) throw new Error(resolved.reason)
+    if (this.sidecar?.running) return this.sidecarStatus()
+    await this.sidecar?.dispose()
+    this.sidecar = null
+    this.sidecarPubKey = ''
+    const subprocess = this.ctx.get('subprocess')
+    if (!subprocess || typeof subprocess.spawn !== 'function') throw new Error('宿主未提供 subprocess 服务，无法启动 sidecar')
+    const spawn: SidecarSpawn = (spec) => subprocess.spawn(spec) as unknown as SidecarChild
+    const proxy = await startSidecar(
+      { executable: resolved.executable, sha256: resolved.sha256, dataDir: join(dataRoot(), 'sidecar') },
+      spawn,
+    )
+    try {
+      this.sidecarPubKey = await proxy.devicePublicKey()
+    } catch (error) {
+      await proxy.dispose()
+      throw error
+    }
+    this.sidecar = proxy
+    return this.sidecarStatus()
+  }
+
+  /** 停止 sidecar 并清空公钥缓存。 */
+  async sidecarStop(): Promise<SidecarStatus> {
+    const proxy = this.sidecar
+    this.sidecar = null
+    this.sidecarPubKey = ''
+    await proxy?.dispose()
+    return this.sidecarStatus()
+  }
+
+  /**
+   * 任务执行期间的原始往返落盘钩子：把完整请求与响应写进任务目录，
+   * 供 sidecar 之后读盘提取指标。未产生任务号时不落盘。
+   * @param task - 平台任务。
+   * @returns 执行器钩子；没有任务号时为 undefined。
+   */
+  private rawHooks(task: ComputeTask): { onRaw: (entry: { request: unknown; response: unknown }) => void } | undefined {
+    const assignmentId = task.id
+    if (!assignmentId) return undefined
+    const service = task.kind === 'llm' ? 'ollama'
+      : task.kind === 'comfyui-image' || task.kind === 'comfyui-video' || task.kind === 'lightx2v-video' || task.kind === 'lightx2v-image' ? 'comfyui'
+        : null
+    if (!service) return undefined
+    return {
+      onRaw: (entry) => {
+        // 落盘失败不打断任务：证据缺失由平台按无证据处理。
+        void appendRawLog(assignmentId, service, entry).catch((error: unknown) => {
+          this.ctx.logger.warn(`本地算力：原始日志落盘失败（${error instanceof Error ? error.message : String(error)}）`)
+        })
+      },
+    }
+  }
+
+  /**
+   * 任务收尾时请 sidecar 签名证据；没有 sidecar 时返回空对象。
+   * @param task - 平台任务（id 即 assignmentId）。
+   * @returns 凭证、证据与签名。
+   */
+  private async signTaskEvidence(task: ComputeTask): Promise<TaskEvidence> {
+    const proxy = this.sidecar
+    if (!proxy?.running) return {}
+    const credential = parseCredential({
+      assignmentId: task.id,
+      taskNonce: typeof task.payload.taskNonce === 'string' ? task.payload.taskNonce : '',
+      inputHash: typeof task.payload.inputHash === 'string' ? task.payload.inputHash : '',
+    })
+    if (!credential) return {}
+    const signed = await proxy.signEvidence({
+      credential,
+      logDir: rawLogDir(safeAssignmentDir(task.id)),
+      outputDir: join(dataRoot(), 'output', safeAssignmentDir(task.id)),
+    })
+    return evidenceFields(signed)
+  }
+
+  /** 插件释放：先停心跳与接单循环，再停 sidecar 与全部受管运行时。 */
+  async dispose(): Promise<void> {
+    await this.heartbeat.stop()
+    await this.loop.stop()
+    this.channel?.close()
+    this.channel = null
+    await this.sidecarStop()
+    await this.runtimes.dispose()
+  }
+
+  /**
+   * 记录一条任务事实（由接单循环的回调调用）。
+   * @param record - 任务 id、类别、阶段、耗时。
+   */
+  recordTask(record: Omit<TaskRecord, 'at'>): void {
+    this.recentTasks.push({ ...record, at: new Date().toISOString() })
+    if (this.recentTasks.length > MAX_TASK_RECORDS) this.recentTasks.splice(0, this.recentTasks.length - MAX_TASK_RECORDS)
+  }
+}

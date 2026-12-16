@@ -1,6 +1,9 @@
 /**
  * 素材域：项目内媒体与外链文件的原始响应、素材库、节点产物，
- * 以及对象存储（TOS）/素材渠道配置。全部落在 `/api/drama` 与 `/drama-media`、`/drama-asset` 上。
+ * 以及云端资产来源（数字资产管理 / 对象存储）配置。全部落在 `/api/drama` 与 `/drama-media`、`/drama-asset` 上。
+ *
+ * `tos` 相关路由只回显/保存对象存储字段：数字资产管理是资产主通道，
+ * TOS 仅在用户于其中显式选择为对象存储来源时生效；`tos-upload` 优先走平台数字资产。
  */
 import type { IncomingMessage } from 'node:http'
 import type { ApiContext } from './http.js'

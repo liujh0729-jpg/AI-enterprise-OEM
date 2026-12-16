@@ -6,12 +6,28 @@
   // Keep generated dialogue punctuation unchanged across UI locales.
   var SPEAKER_SEPARATOR = String.fromCharCode(0xFF1A)
 
+  /** 当前视图是否在 AI Agent 右栏里（右栏实例不重复显示页内按钮）。 */
+  function aiSurfaceSide() {
+    try { return new URLSearchParams(location.search).get('aiSurface') === 'side' } catch (error) { return false }
+  }
+
+  /** 当前视图对应的 AI Agent 页面：只有功能页有，首页/设置没有。 */
+  function aiSurfaceTarget() {
+    if (aiSurfaceSide()) return null
+    if (state.view === 'projects' || (state.currentId && state.view !== 'settings')) return { kind: 'media-canvas', titleKey: 'home.canvasTitle' }
+    if (state.view === 'vectcut-ai') return { kind: 'media-vectcut', titleKey: 'home.autoTitle' }
+    if (state.view === 'pro3d') return { kind: 'media-pro3d', titleKey: 'home.pro3dTitle' }
+    return null
+  }
+
   function pageTop() {
     var inSettings = state.view === 'settings'
+    var ai = aiSurfaceTarget()
     return '<div class="topbar"><div class="brand"><div class="logo">✦</div><div class="title"><h1>' + DP.t('app.name') + '</h1>' +
       '<p>' + DP.t(inSettings ? 'settings.title' : 'app.subtitle') + '</p></div></div>' +
       '<div class="nav">' +
       (state.view !== 'home' ? '<button class="btn small" data-act="nav" data-view="home">← ' + DP.t('nav.home') + '</button>' : '') +
+      (ai ? '<button class="btn small" data-act="ai-agent" data-kind="' + ai.kind + '" data-title="' + DP.esc(DP.t(ai.titleKey)) + '">✦ AI Agent</button>' : '') +
       '<button class="btn small ' + (inSettings ? 'primary' : '') + '"' + (inSettings ? ' aria-current="page"' : '') + ' data-act="nav" data-view="settings">' + DP.t('nav.settings') + '</button></div></div>'
   }
 
@@ -43,26 +59,58 @@
       DP.t(simple ? 'create.simpleHint' : 'create.novelHint') + '</span></div></div></div>'
   }
 
+  /** 首页卡片：动作仍在 events.js 分派，营销类卡片额外带 data-view。 */
+  function featureCard(card) {
+    var opening = card.action === 'open-comfyui' && state.comfyOpening
+    var openLabel = opening
+      ? DP.t(state.comfyOpeningPhase === 'starting' ? 'home.comfyStarting' : 'home.comfyOpening')
+      : DP.t('home.open')
+    return '<article class="feature-card">' +
+      '<div class="tagline">' + DP.t(card.tag) + '</div>' +
+      '<h3>' + DP.t(card.title) + '</h3>' +
+      '<p>' + DP.t(card.desc) + '</p>' +
+      '<div class="actions"><button class="btn primary" data-act="' + card.action + '"' +
+      (card.view ? ' data-tab="' + DP.esc(card.view) + '"' : '') +
+      (opening ? ' disabled aria-busy="true"' : '') + '>' + DP.esc(openLabel) + '</button>' +
+      (card.settingsAction ? '<button class="btn" data-act="' + card.settingsAction + '">' + DP.t('nav.settings') + '</button>' : '') +
+      '</div>' +
+      '</article>'
+  }
+
+  /**
+   * 首页板块：与营销工具同一套分组卡片结构（可折叠）。
+   * 标题带 id，供 section 的 aria-labelledby 引用；空板块给出空态而不是空白。
+   */
+  function homeSection(id, titleKey, descKey, cards) {
+    var collapsed = Boolean(DP.state.homeCollapsed && DP.state.homeCollapsed[id])
+    return '<section class="card-group" data-group="' + id + '" aria-labelledby="home-section-' + id + '">' +
+      '<button type="button" class="group-head" data-act="home-section-toggle" data-group="' + id + '" aria-expanded="' + (!collapsed) + '">' +
+      '<span class="group-caret">' + (collapsed ? '▸' : '▾') + '</span>' +
+      '<span class="group-title" id="home-section-' + id + '">' + DP.t(titleKey) + '</span>' +
+      '<span class="group-count">' + cards.length + '</span>' +
+      '<span class="muted" style="margin-left:2px">' + DP.t(descKey) + '</span></button>' +
+      (collapsed ? '' : cards.length === 0
+        ? '<div class="empty">' + DP.t('home.sectionEmpty') + '</div>'
+        : '<div class="feature-grid">' + cards.map(featureCard).join('') + '</div>') +
+      '</section>'
+  }
+
   function renderHome() {
-    var cards = [
+    var mediaCards = [
+      { tag: 'home.imageEditorTag', title: 'home.imageEditorTitle', desc: 'home.imageEditorDesc', action: 'open-image-editor' },
       { tag: 'home.toolsTag', title: 'home.toolsTitle', desc: 'home.toolsDesc', action: 'open-tools' },
       { tag: 'home.canvasTag', title: 'home.canvasTitle', desc: 'home.canvasDesc', action: 'open-canvas' },
       { tag: 'home.autoTag', title: 'home.autoTitle', desc: 'home.autoDesc', action: 'open-vectcut-ai' },
-      { tag: 'home.imageEditorTag', title: 'home.imageEditorTitle', desc: 'home.imageEditorDesc', action: 'open-image-editor' },
+      // 3D 导演台与 3D / 白模合并为一张卡片：进入后在同一页用页签切换。
       { tag: 'home.pro3dTag', title: 'home.pro3dTitle', desc: 'home.pro3dDesc', action: 'open-pro3d' },
       // ComfyUI 依赖本机服务与可选安装，放在最后一张卡，避免挡住开箱即用的入口。
-      { tag: 'home.comfyuiTag', title: 'home.comfyuiTitle', desc: 'home.comfyuiDesc', action: 'open-comfyui' }
+      // ComfyUI 依赖本机服务：直接打开页面并在未运行时先启动；安装与运行设置放在右侧「设置」。
+      { tag: 'home.comfyuiTag', title: 'home.comfyuiTitle', desc: 'home.comfyuiDesc', action: 'open-comfyui', settingsAction: 'open-compute-settings' }
     ]
     return '<section class="hero"><h2>' + DP.t('home.title') + '</h2><p>' + DP.t('app.intro') + '</p></section>' +
-      '<h3 class="section-title">' + DP.t('home.entry') + '</h3>' +
-      '<div class="feature-grid">' + cards.map(function (card) {
-        return '<article class="feature-card">' +
-          '<div class="tagline">' + DP.t(card.tag) + '</div>' +
-          '<h3>' + DP.t(card.title) + '</h3>' +
-          '<p>' + DP.t(card.desc) + '</p>' +
-          '<div class="actions"><button class="btn primary" data-act="' + card.action + '">' + DP.t('home.open') + '</button></div>' +
-          '</article>'
-      }).join('') + '</div>'
+      '<div class="card-groups">' +
+      homeSection('media', 'home.sectionMediaTitle', 'home.sectionMediaDesc', mediaCards) +
+      '</div>'
   }
 
   function renderProjects() {
@@ -303,8 +351,13 @@
       ? '<button class="btn primary small" data-act="vc-template-use" data-template="' + DP.esc(card.id) + '">' + DP.t('vc.useTemplate') + '</button>'
       : '<button class="btn primary small" data-act="vc-custom-use" data-template="' + DP.esc(card.id) + '">' + DP.t('vc.useTemplate') + '</button>' +
         '<button class="btn small danger" data-act="vc-custom-delete" data-template="' + DP.esc(card.id) + '" data-name="' + DP.esc(card.name) + '">' + DP.t('action.delete') + '</button>'
+    // 精选模板附带自动播放的案例短片；自建模板没有随包素材，保留主题色封面。
+    var video = card.source === 'featured'
+      ? '<video class="vcai-cover-video" src="/api/drama/vectcut/template/preview?id=' + encodeURIComponent(card.id) +
+        '" muted loop playsinline autoplay preload="metadata"></video>'
+      : ''
     return '<article class="vcai-card" style="--vcai-accent:' + DP.esc(card.accent || '#2f3b52') + '">' +
-      '<div class="vcai-cover">' + badge +
+      '<div class="vcai-cover">' + video + badge +
       '<span>' + DP.esc(card.category) + '</span><strong>' + DP.esc(card.name) + '</strong>' +
       '<small>' + DP.esc(card.aspect || '') + ' · ' + DP.esc(card.duration || 30) + 's</small></div>' +
       '<div class="vcai-card-body">' + (card.tagline ? '<div class="hint">' + DP.esc(card.tagline) + '</div>' : '') +
@@ -315,10 +368,8 @@
   function renderVectcutAi() {
     var auto = state.automation
     var library = auto.library || { drafts: [], presets: [], templates: [], customTemplates: [] }
-    // 默认落在创作表单（填写主题/素材即可生成）；模板库与预设库、草稿库是同级页签。
-    var tab = auto.tab || 'create'
+    var tab = auto.tab || 'library'
     var tabs = [
-      ['create', 'vc.tab.create', 0],
       ['library', 'vc.tab.library', vcLibraryCards(library).length],
       ['presets', 'vc.tab.presets', (library.presets || []).length],
       ['drafts', 'vc.tab.drafts', (library.drafts || []).length]
@@ -328,13 +379,11 @@
       tabs.map(function (item) {
         return '<button class="vcai-tab ' + (tab === item[0] ? 'active' : '') + '" data-act="vc-tab" data-tab="' + item[0] + '">' +
           DP.t(item[1]) + (item[2] === 0 ? '' : ' (' + item[2] + ')') + '</button>'
-      }).join('') + '</div><button class="btn small' + (auto.showSettings ? ' primary' : '') + '" data-act="vc-settings-open">' +
-      DP.t('vc.settings') + '</button></div></section>'
+      }).join('') + '</div></div></section>'
     var body
-    if (auto.showSettings) body = vcRenderSettingsPanel()
-    else if (tab === 'presets') body = vcRenderPresets(library, auto)
+    if (tab === 'presets') body = vcRenderPresets(library, auto)
     else if (tab === 'drafts') body = vcRenderDrafts(library, auto)
-    else if (tab === 'create') body = vcRenderWorkbench(auto)
+    else if (auto.mode === 'create' || auto.mode === 'featured' || auto.mode === 'custom') body = vcRenderWorkbench(auto)
     else body = vcRenderLibrary(library, auto)
     return '<div class="episode-wrap">' + head + body + '</div>'
   }
@@ -444,25 +493,13 @@
       '<div class="actions"><button class="btn primary" data-act="vectcut-plan"' + (busy ? ' disabled' : '') + '>' +
       DP.t(busy ? 'auto.planning' : plan ? 'auto.replan' : 'auto.plan') + '</button>' +
       (plan ? '<button class="btn primary" data-act="vectcut-run"' + (busy ? ' disabled' : '') + '>' + DP.t('auto.run') + '</button>' : '') +
+      '<button class="btn" data-act="vectcut-run-batch"' + (busy ? ' disabled' : '') + ' title="' + DP.esc(DP.t('auto.batchHint')) + '">' + DP.t('auto.batchRun') + '</button>' +
       (record && record.status === 'running' ? '<button class="btn" data-act="vectcut-refresh">' + DP.t('auto.refresh') + '</button>' +
         '<button class="btn danger" data-act="vectcut-cancel"' + (auto.cancelling ? ' disabled' : '') + '>' +
         DP.t(auto.cancelling ? 'auto.cancelling' : 'auto.cancel') + '</button>' : '') +
       '</div></div>' +
       (auto.error ? '<div class="message error">' + DP.esc(auto.error) + '</div>' : '') + '</div>'
     return form + vcProgressHtml(record) + vcPlanHtml(plan) + vcResultHtml(record)
-  }
-
-  /** 页内设置：剪辑草稿目录从全局设置搬到这里，保存仍复用 save-settings。 */
-  function vcRenderSettingsPanel() {
-    var settings = (state.data && state.data.settings) || {}
-    return '<div class="panel"><div class="toolbar"><div><h2>' + DP.t('vc.settingsTitle') + '</h2>' +
-      '<div class="hint">' + DP.t('vc.settingsHint') + '</div></div><div class="actions">' +
-      '<button class="btn small" data-act="vc-settings-close">← ' + DP.t('vc.backLibrary') + '</button></div></div>' +
-      '<div class="form"><div class="field"><label>' + DP.t('settings.vectcutDir') + '</label>' +
-      '<input id="set-vectcut-dir" value="' + DP.esc(settings.vectcutDir || '') + '" placeholder="' + DP.esc(DP.t('settings.vectcutDirPlaceholder')) + '" />' +
-      '<div class="hint">' + DP.t('settings.vectcutDirHint') + '</div></div>' +
-      '<div class="hint">' + DP.t('vc.settingsProbeHint') + '</div>' +
-      '<div class="actions"><button class="btn primary" data-act="save-settings">' + DP.t('settings.save') + '</button></div></div></div>'
   }
 
   function vcProgressHtml(record) {
@@ -489,6 +526,7 @@
           '<div>' + asset + ' · ' + vcSeconds(segment.durationMs) + 's</div>' +
           (segment.narration ? '<div class="hint">' + DP.esc(segment.narration) + '</div>' : '') +
           (segment.caption ? '<div class="hint">' + DP.t('auto.caption') + DP.esc(segment.caption) + '</div>' : '') +
+          '<button class="btn" data-act="vectcut-replan-segment" data-index="' + Number(segment.index) + '">' + DP.t('auto.rewriteSegment') + '</button>' +
           '</div></div>'
       }).join('') +
       ((plan.warnings || []).length > 0 ? '<div class="hint">' + plan.warnings.map(DP.esc).join('<br/>') + '</div>' : '') +
@@ -608,6 +646,7 @@
       '<div class="hint">' + DP.t('vc.presetsHint') + '</div></div><div class="actions">' +
       '<button class="btn small" data-act="vc-library-refresh">' + DP.t('vc.refresh') + '</button></div></div>' +
       createBox +
+      applyPanel +
       (auto.libraryError ? '<div class="message error">' + DP.esc(auto.libraryError) + '</div>' : '') +
       (errors.presets ? '<div class="message error">' + DP.esc(errors.presets) + '</div>' : '') +
       (presets.length === 0 && !auto.libraryLoading ? '<div class="empty">' + DP.t('vc.presetsEmpty') + '</div>' : '') +
@@ -623,7 +662,7 @@
           '<div class="actions"><button class="btn small primary" data-act="vc-preset-apply" data-id="' + DP.esc(preset.id) + '">' + DP.t('vc.apply') + '</button>' +
           (preset.builtin ? '' : '<button class="btn small danger" data-act="vc-preset-delete" data-id="' + DP.esc(preset.id) + '" data-name="' + DP.esc(preset.name) + '">' + DP.t('action.delete') + '</button>') +
           '</div></article>'
-      }).join('') + '</div></div>' + applyPanel
+      }).join('') + '</div></div>'
   }
 
   function renderEmbed() {
@@ -785,6 +824,7 @@
     { id: 'music', labelKey: 'models.category.music', field: 'musicModel' },
     { id: 'text', labelKey: 'models.category.text', field: 'text' },
     { id: 'vision', labelKey: 'models.category.vision', field: 'vision' },
+    { id: 'repair', labelKey: 'models.category.repair', field: 'repair' },
     { id: 'embedding', labelKey: 'models.category.embedding', field: 'embeddingModel' },
     { id: 'enhance', labelKey: 'models.category.enhance', field: 'enhanceModel' },
     { id: 'other', labelKey: 'models.category.other', field: '' }
@@ -826,16 +866,19 @@
   function rowsForCategory(category) {
     if (category.id === 'image') return mediaRows('image')
     if (category.id === 'video') return mediaRows('video')
-    if (category.id === 'audio') return mediaRows('audio')
+    // 字幕识别（asr）归音频分类展示，不单独设页签。
+    if (category.id === 'audio') return mediaRows('audio').concat(mediaRows('asr'))
     if (category.id === 'music') return mediaRows('music')
     if (category.id === 'text') return textModelRows().filter(function (row) { return !isVisionModel(row) })
+    if (category.id === 'repair') return textModelRows().filter(function (row) { return !isVisionModel(row) })
     if (category.id === 'vision') {
       var vision = textModelRows().filter(isVisionModel)
       return vision.length > 0 ? vision : mediaRows('vision')
     }
     if (category.id === 'embedding') return mediaRows('embedding')
     if (category.id === 'enhance') return enhanceRows()
-    if (category.id === 'other') return mediaRows('asr').concat(mediaRows('other'))
+    // 「其它」只展示目录里没有分类的模型，不持久化、不设默认。
+    if (category.id === 'other') return mediaRows('other')
     return []
   }
 
@@ -848,6 +891,10 @@
       var vision = settings.visionSelection
       return vision && vision.model ? { provider: vision.provider || '', model: vision.model, value: (vision.provider || '') + '|' + vision.model } : null
     }
+    if (category.id === 'repair') {
+      var repair = settings.repairSelection
+      return repair && repair.model ? { provider: repair.provider || '', model: repair.model, value: (repair.provider || '') + '|' + repair.model } : null
+    }
     if (!category.field) return null
     var value = settings[category.field]
     return value ? { provider: '', model: String(value), value: String(value) } : null
@@ -855,7 +902,7 @@
 
   function sameModel(category, row, current) {
     if (!current) return false
-    if (category.id === 'text' || category.id === 'vision') {
+    if (category.id === 'text' || category.id === 'vision' || category.id === 'repair') {
       return row.provider === current.provider && row.model === current.model
     }
     return row.model === current.model
@@ -899,7 +946,7 @@
   }
 
   /** 分类默认模型：每类一个默认，超清单独归类，其它分类不设默认。 */
-  function modelDefaultsPanel(data, settings, media) {
+  function modelDefaultsPanel(data, settings) {
     var activeId = state.settingsModelTab || 'image'
     var category = MODEL_CATEGORIES.filter(function (item) { return item.id === activeId })[0] || MODEL_CATEGORIES[0]
     var current = defaultOfCategory(category, settings)
@@ -940,40 +987,70 @@
         '<input id="set-embedding-dimension" type="number" min="1" max="8192" value="' + (settings.embeddingDimension > 0 ? DP.esc(settings.embeddingDimension) : '') + '" placeholder="1536" />' +
         '<div class="hint">' + DP.t('models.dimensionHint') + '</div></div>'
     }
-    // 文本模型与媒体网关的连接状态并进模型页：只读展示，不改变上面的分类默认语义。
-    var gatewayInfo = '<div class="section-title"><strong>' + DP.t('models.gatewayHeading') + '</strong></div>' +
-      '<div class="kv">' +
-      '<div class="k">' + DP.t('settings.textModel') + '</div><div>' + (settings.textSelection ? DP.esc(settings.textSelection.provider + ' / ' + settings.textSelection.model) : DP.t('gateway.harnessDefault')) + '</div>' +
-      '<div class="k">' + DP.t('gateway.media') + '</div><div><span class="dot ' + (media.available ? 'ok' : 'warn') + '"></span> ' + DP.esc(DP.runtimeText(media.detail || (media.available ? DP.t('gateway.connected') : DP.t('gateway.disconnected')))) + '</div>' +
-      '<div class="k">' + DP.t('gateway.ownershipLabel') + '</div><div>' + DP.t('gateway.ownership') + '</div>' +
-      '<div class="k">' + DP.t('settings.dataDirectory') + '</div><div>' + DP.esc(data.workspaceDir || '') + '</div></div>' +
-      '<div class="media-note" style="margin-top:12px">' + DP.t('gateway.localFiles') + '</div>' +
-      '<div class="hint" style="margin-top:8px">' + DP.t('mediakit.movedHint') + '</div>'
     return '<div class="panel"><h2>' + DP.t('models.heading') + '</h2>' +
       '<div class="hint" style="margin-bottom:12px">' + DP.t('models.hint') + '</div>' +
       (hint ? '<div class="hint" style="margin-bottom:8px">' + DP.esc(hint) + '</div>' : '') +
       '<div class="model-tabs">' + tabs + '</div>' + inheritLine + dimension +
-      '<div class="model-list">' + body + '</div>' + gatewayInfo + '</div>'
+      '<div class="model-list">' + body + '</div></div>'
   }
 
-  /** 设置页左侧目录：顺序与下方面板拼接顺序一一对应。 */
+  /** 设置页左侧目录：目录与同步并入影视生产设置，资产单独一区。 */
   var SETTINGS_SECTIONS = [
     { id: 'production', titleKey: 'settings.section.production' },
     { id: 'models', titleKey: 'models.heading' },
-    { id: 'directory', titleKey: 'settings.section.directory' },
     { id: 'assets', titleKey: 'assetChannel.heading' }
   ]
 
-  /** 旧分区 id 归到新分区，避免升级后停在不存在的页签上；目录已是独立分区，不再归到创作。 */
-  var SETTINGS_SECTION_ALIASES = { gateway: 'models', mediakit: 'models', assetChannel: 'assets', tos: 'assets' }
+  /** 旧分区 id 归到新分区，避免升级后停在不存在的页签上。 */
+  var SETTINGS_SECTION_ALIASES = { directory: 'production', gateway: 'models', mediakit: 'models', assetChannel: 'assets', tos: 'assets' }
+
+  /**
+   * 设置 → 资产：只留 IPv6 直连与 AWBotDSH 数字资产管理两个开关（默认都开）。
+   * 对象存储（阿里云 / 腾讯云 / 火山 TOS）的桶与密钥不再在这里配置。
+   */
+  function assetChannelPanel(channel) {
+    // 两个开关只存在面板状态里：重绘不丢用户刚勾掉的选择。
+    var options = state.assetOptions || {}
+    var ipv6 = options.ipv6 !== false
+    var platform = options.platform !== false
+    var none = !ipv6 && !platform
+    var platformReady = channel.ready === true
+    var channelName = channel.channel === 'platform'
+      ? DP.t('assetChannel.sourcePlatform')
+      : channel.channel === 'local'
+        ? DP.t('assetChannel.sourceIpv6')
+        : (channel.channel ? String(channel.channel) : DP.t('assetChannel.sourceUnknown'))
+    var status = (platformReady ? '<span class="asset-status-dot ready"></span>' : '<span class="asset-status-dot"></span>') +
+      (platformReady
+        ? DP.t('assetChannel.statusReady', { source: DP.esc(channelName) })
+        : DP.t('assetChannel.statusNotReady', { detail: DP.esc(DP.runtimeText(channel.detail || DP.t('assetChannel.notConfigured'))) }))
+    var test = state.assetTestResult
+    var testLine = test
+      ? '<div class="hint' + (test.ok === false ? ' message error' : '') + '" data-asset-test>' +
+        (test.ok === null ? DP.t('assetChannel.testing') : DP.esc(test.text || '')) + '</div>'
+      : ''
+    return '<div class="panel"><h2>' + DP.t('assetChannel.heading') + '</h2>' +
+      '<div class="hint" style="margin-bottom:12px">' + DP.t('assetChannel.hint') + '</div>' +
+      '<div class="form">' +
+      '<label class="field"><span style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="set-asset-ipv6" data-asset-option="ipv6"' + (ipv6 ? ' checked' : '') + ' />' + DP.t('assetChannel.ipv6') + '</span>' +
+      '<div class="hint">' + DP.t('assetChannel.ipv6Hint') + '</div></label>' +
+      '<label class="field"><span style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="set-asset-platform" data-asset-option="platform"' + (platform ? ' checked' : '') + ' />' + DP.t('assetChannel.platform') + '</span>' +
+      '<div class="hint">' + DP.t('assetChannel.platformHint') + '</div></label>' +
+      (platform && !platformReady ? '<div class="hint message error" data-asset-platform-hint>' + DP.t('assetChannel.platformNotConfigured') + '</div>' : '') +
+      '<div class="hint" data-asset-status>' + status + '</div>' + testLine +
+      '<div class="field" data-asset-ipv6-field' + (ipv6 ? '' : ' hidden') + '><label>' + DP.t('assetChannel.publicUrl') + '</label>' +
+      '<input id="set-asset-public" value="' + DP.esc(typeof state.assetPublicDraft === 'string' ? state.assetPublicDraft : (channel.publicBaseUrl || '')) + '" placeholder="http://[240e::1]:3080" />' +
+      '<div class="hint">' + DP.t('assetChannel.publicUrlHint') + '</div></div>' +
+      '<div class="hint" data-asset-none' + (none ? '' : ' hidden') + '>' + DP.t('assetChannel.atLeastOne') + '</div>' +
+      '<div class="actions"><button class="btn primary" data-act="save-asset-channel"' + (none ? ' disabled' : '') + '>' + DP.t('assetChannel.save') + '</button>' +
+      '<button class="btn" data-act="test-asset-channel">' + DP.t('assetChannel.test') + '</button></div>' +
+      '</div></div>'
+  }
 
   function renderSettings() {
     var data = state.data || {}
     var settings = data.settings || {}
-    var tos = data.tos || {}
     var channel = data.assetChannel || {}
-    var aliyun = channel.aliyun || {}
-    var tencent = channel.tencent || {}
     var appearance = settings.appearance === 'light' || settings.appearance === 'dark' ? settings.appearance : 'follow'
     DP.loadMediaModels(false)
     var media = data.media || { available: false, detail: DP.t('runtime.error.mediaNotConnected') }
@@ -989,12 +1066,12 @@
       '<div class="row2"><div class="field"><label>' + DP.t('settings.ttsVoice') + '</label><input id="set-tts-voice" value="' + DP.esc(settings.ttsVoice || 'alloy') + '" /></div>' +
       '<div class="field"><label>' + DP.t('settings.mediaConcurrency') + '</label><input id="set-media-concurrency" type="number" min="1" max="8" value="' + DP.esc(settings.mediaConcurrency || 2) + '" /></div></div>' +
       '<div class="field"><label>' + DP.t('settings.embed') + '</label><input id="set-embed" value="' + DP.esc(settings.embedUrl || '') + '" placeholder="' + DP.esc(DP.t('settings.embedPlaceholder')) + '" /><div class="hint">' + DP.t('settings.embedHint') + '</div></div>' +
-      '<div class="actions"><button class="btn primary" data-act="save-settings">' + DP.t('settings.save') + '</button></div></div></div>' +
-      modelDefaultsPanel(data, settings, media) +
-      // 「目录」独立成区：工作区目录与产物同步不再挤在创作页里。
-      '<div class="panel"><h2>' + DP.t('settings.section.directory') + '</h2>' +
-      '<div class="hint" style="margin-bottom:12px">' + DP.t('settings.directoryHint') + '</div>' +
-      '<div class="form">' +
+      '<div class="section-title"><strong>' + DP.t('auto.title') + '</strong></div>' +
+      '<div class="hint" style="margin-bottom:8px">' + DP.t('settings.vectcutDirHint') + '</div>' +
+      '<div class="field"><label>' + DP.t('settings.vectcutDir') + '</label>' +
+      '<input id="set-vectcut-dir" value="' + DP.esc(settings.vectcutDir || '') + '" placeholder="' + DP.esc(DP.t('settings.vectcutDirPlaceholder')) + '" /></div>' +
+      '<div class="section-title"><strong>' + DP.t('settings.section.directory') + '</strong></div>' +
+      '<div class="hint" style="margin-bottom:8px">' + DP.t('settings.directoryHint') + '</div>' +
       '<div class="field"><label>' + DP.t('settings.workspace') + '</label><input id="set-workspace" value="' + DP.esc(settings.workspaceDir || data.workspaceDir || '') + '" /></div>' +
       '<div class="section-title"><strong>' + DP.t('settings.artifactSync') + '</strong></div>' +
       '<div class="hint" style="margin-bottom:8px">' + DP.t('settings.artifactSyncHint') + '</div>' +
@@ -1004,52 +1081,8 @@
         return '<label class="field"><span style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="set-sync-' + key + '"' + (on ? ' checked' : '') + ' />' + DP.t('settings.artifactSync.' + key) + '</span></label>'
       }).join('') + '</div>' +
       '<div class="actions"><button class="btn primary" data-act="save-settings">' + DP.t('settings.save') + '</button></div></div></div>' +
-      '<div class="panel"><h2>' + DP.t('assetChannel.heading') + '</h2>' +
-      '<div class="hint" style="margin-bottom:12px">' + DP.t('assetChannel.hint') + '</div>' +
-      '<div class="form">' +
-      '<div class="row2"><div class="field"><label>' + DP.t('assetChannel.channel') + '</label><select id="set-asset-channel">' +
-      [['local', 'assetChannel.local'], ['aliyun', 'assetChannel.aliyun'], ['tencent', 'assetChannel.tencent'], ['tos', 'assetChannel.tos']].map(function (item) {
-        return '<option value="' + item[0] + '"' + (channel.channel === item[0] ? ' selected' : '') + '>' + DP.t(item[1]) + '</option>'
-      }).join('') + '</select><div class="hint">' + DP.t('assetChannel.channelHint') + '</div></div>' +
-      '<div class="field"><label>' + DP.t('assetChannel.publicUrl') + '</label><input id="set-asset-public" value="' + DP.esc(channel.publicBaseUrl || '') + '" placeholder="http://[240e::1]:3080" /><div class="hint">' + DP.t('assetChannel.publicUrlHint') + '</div></div></div>' +
-      '<div class="section-title"><strong>' + DP.t('assetChannel.aliyun') + '</strong></div>' +
-      '<div class="row2"><div class="field"><label>' + DP.t('assetChannel.region') + '</label><input id="set-aliyun-region" value="' + DP.esc(aliyun.region || 'cn-hangzhou') + '" /></div>' +
-      '<div class="field"><label>' + DP.t('assetChannel.bucket') + '</label><input id="set-aliyun-bucket" value="' + DP.esc(aliyun.bucket || '') + '" placeholder="my-bucket" /></div></div>' +
-      '<div class="row2"><div class="field"><label>' + DP.t('assetChannel.endpoint') + '</label><input id="set-aliyun-endpoint" value="' + DP.esc(aliyun.endpoint || '') + '" placeholder="https://oss-cn-hangzhou.aliyuncs.com" /></div>' +
-      '<div class="field"><label>' + DP.t('assetChannel.prefix') + '</label><input id="set-aliyun-prefix" value="' + DP.esc(aliyun.prefix || 'drama-assets/') + '" /></div></div>' +
-      '<div class="row3"><div class="field"><label>' + DP.t('assetChannel.accessKeyId') + '</label><input id="set-aliyun-ak" type="password" autocomplete="off" placeholder="' + DP.esc(DP.t(aliyun.hasAccessKey ? 'settings.secretSaved' : 'settings.secretMissing')) + '" /></div>' +
-      '<div class="field"><label>' + DP.t('assetChannel.accessKeySecret') + '</label><input id="set-aliyun-sk" type="password" autocomplete="off" placeholder="' + DP.esc(DP.t(aliyun.hasSecretKey ? 'settings.secretSaved' : 'settings.secretMissing')) + '" /></div>' +
-      '<div class="field"><label>' + DP.t('assetChannel.sessionToken') + '</label><input id="set-aliyun-token" type="password" autocomplete="off" placeholder="' + DP.esc(DP.t('assetChannel.optional')) + '" /></div></div>' +
-      '<div class="section-title"><strong>' + DP.t('assetChannel.tencent') + '</strong></div>' +
-      '<div class="row3"><div class="field"><label>' + DP.t('assetChannel.region') + '</label><input id="set-tencent-region" value="' + DP.esc(tencent.region || 'ap-guangzhou') + '" /></div>' +
-      '<div class="field"><label>' + DP.t('assetChannel.bucket') + '</label><input id="set-tencent-bucket" value="' + DP.esc(tencent.bucket || '') + '" placeholder="bucket-1250000000" /></div>' +
-      '<div class="field"><label>' + DP.t('assetChannel.prefix') + '</label><input id="set-tencent-prefix" value="' + DP.esc(tencent.prefix || 'drama-assets/') + '" /></div></div>' +
-      '<div class="row3"><div class="field"><label>' + DP.t('assetChannel.secretId') + '</label><input id="set-tencent-id" type="password" autocomplete="off" placeholder="' + DP.esc(DP.t(tencent.hasSecretId ? 'settings.secretSaved' : 'settings.secretMissing')) + '" /></div>' +
-      '<div class="field"><label>' + DP.t('assetChannel.secretKey') + '</label><input id="set-tencent-key" type="password" autocomplete="off" placeholder="' + DP.esc(DP.t(tencent.hasSecretKey ? 'settings.secretSaved' : 'settings.secretMissing')) + '" /></div>' +
-      '<div class="field"><label>' + DP.t('assetChannel.sessionToken') + '</label><input id="set-tencent-token" type="password" autocomplete="off" placeholder="' + DP.esc(DP.t('assetChannel.optional')) + '" /></div></div>' +
-      '<div class="actions"><button class="btn primary" data-act="save-asset-channel">' + DP.t('assetChannel.save') + '</button>' +
-      '<button class="btn" data-act="test-asset-channel">' + DP.t('assetChannel.test') + '</button></div>' +
-      '<div class="hint">' + DP.t('settings.status', { detail: DP.esc(DP.runtimeText(channel.detail || '')) }) + '</div>' +
-      '</div>' +
-      '<div class="asset-tos"' + (channel.channel === 'tos' ? '' : ' hidden') + ' data-asset-tos>' +
-      '<div class="section-title"><strong>' + DP.t('assetChannel.tos') + '</strong></div>' +
-      '<div class="hint" style="margin-bottom:8px">' + DP.t('tos.hint') + '</div>' +
-      '<div class="form">' +
-      '<div class="row2"><div class="field"><label>' + DP.t('tos.enabled') + '</label><select id="set-tos-enabled"><option value="0"' + (!tos.enabled ? ' selected' : '') + '>' + DP.t('option.disabled') + '</option><option value="1"' + (tos.enabled ? ' selected' : '') + '>' + DP.t('option.enabled') + '</option></select></div>' +
-      '<div class="field"><label>' + DP.t('tos.region') + '</label><input id="set-tos-region" value="' + DP.esc(tos.region || 'cn-beijing') + '" placeholder="cn-beijing" /></div></div>' +
-      '<div class="row2"><div class="field"><label>' + DP.t('tos.bucket') + '</label><input id="set-tos-bucket" value="' + DP.esc(tos.bucket || '') + '" placeholder="my-bucket" /></div>' +
-      '<div class="field"><label>' + DP.t('tos.endpoint') + '</label><input id="set-tos-endpoint" value="' + DP.esc(tos.endpoint || '') + '" placeholder="' + DP.esc(DP.t('tos.endpointPlaceholder')) + '" /></div></div>' +
-      '<div class="row3"><div class="field"><label>' + DP.t('tos.prefix') + '</label><input id="set-tos-prefix" value="' + DP.esc(tos.prefix || 'drama/') + '" /></div>' +
-      '<div class="field"><label>' + DP.t('tos.publicUrl') + '</label><input id="set-tos-public" value="' + DP.esc(tos.publicBaseUrl || '') + '" placeholder="https://cdn.example.com" /></div>' +
-      '<div class="field"><label>' + DP.t('tos.frame') + '</label><select id="set-tos-frame"><option value="0"' + (tos.useForVideoFrame === false ? ' selected' : '') + '>' + DP.t('option.disabled') + '</option><option value="1"' + (tos.useForVideoFrame !== false ? ' selected' : '') + '>' + DP.t('option.enabled') + '</option></select></div></div>' +
-      '<div class="row3"><div class="field"><label>' + DP.t('tos.accessKey') + '</label><input id="set-tos-ak" type="password" placeholder="' + DP.esc(DP.t(tos.hasAccessKey ? 'settings.secretSaved' : 'settings.secretMissing')) + '" autocomplete="off" /></div>' +
-      '<div class="field"><label>' + DP.t('tos.secretKey') + '</label><input id="set-tos-sk" type="password" placeholder="' + DP.esc(DP.t(tos.hasSecretKey ? 'settings.secretSaved' : 'settings.secretMissing')) + '" autocomplete="off" /></div>' +
-      '<div class="field"><label>' + DP.t('tos.sessionToken') + '</label><input id="set-tos-token" type="password" placeholder="' + DP.esc(DP.t(tos.hasSessionToken ? 'settings.secretSaved' : 'settings.secretMissing')) + '" autocomplete="off" /></div></div>' +
-      '<div class="actions"><button class="btn primary" data-act="save-tos">' + DP.t('tos.save') + '</button>' +
-      '<button class="btn" data-act="test-tos">' + DP.t('tos.test') + '</button>' +
-      '<button class="btn danger" data-act="clear-tos">' + DP.t('tos.clear') + '</button></div>' +
-      '<div class="hint">' + DP.t('settings.status', { detail: DP.esc(DP.runtimeText(tos.detail || DP.t('option.disabled'))) }) + DP.t('tos.credentialHint') + '</div>' +
-      '</div></div></div>'
+      modelDefaultsPanel(data, settings) +
+      assetChannelPanel(channel) + '</div>'
 
     var panels = panelsHtml.split('<div class="panel">').slice(1).map(function (chunk) {
       return '<div class="panel">' + chunk
@@ -1067,7 +1100,10 @@
       '<div class="settings-body">' + (panels[activeAt] || '') + '</div></div>'
   }
 
-  /** 3D / 白模：环境说明 + 项目内白模视频导入、预览与删除；真正的 3D 渲染尚未实现。 */
+  /**
+   * 3D 导演台：只提供项目选择与打开入口，真正的编辑在父窗口的全屏 StageEditor。
+   * 白模视频的导入、预览与删除统一在画布「白模素材」节点（资产库）里处理，这里不重复。
+   */
   function renderPro3d() {
     var panel = state.pro3d
     var projects = (state.data && state.data.projects) || []
@@ -1075,16 +1111,12 @@
       return '<option value="' + DP.esc(project.id) + '"' + (project.id === panel.projectId ? ' selected' : '') + '>' +
         DP.esc(project.title || project.id) + ' · ' + DP.esc(project.id) + '</option>'
     }).join('')
-
-    var env = '<div class="panel"><h2>' + DP.t('pro3d.envHeading') + '</h2>' +
-      '<div class="hint" style="margin-bottom:10px">' + DP.t('pro3d.envHint') + '</div>' +
-      '<div class="kv"><div class="k">Blender</div><div>' + DP.t('pro3d.envBlender') + '</div>' +
-      '<div class="k">ComfyUI</div><div>' + DP.t('pro3d.envComfyui') + '</div></div>' +
-      '<div class="pro3d-links">' +
-      '<a href="https://www.blender.org/download/" target="_blank" rel="noopener noreferrer">' + DP.t('pro3d.downloadBlender') + '</a>' +
-      '<a href="https://github.com/Comfy-Org/ComfyUI" target="_blank" rel="noopener noreferrer">' + DP.t('pro3d.downloadComfyui') + '</a>' +
-      '</div>' +
-      '<div class="media-note" style="margin-top:12px">' + DP.t('pro3d.settingsNote') + '</div></div>'
+    var selected = null
+    projects.forEach(function (project) { if (project.id === panel.projectId) selected = project })
+    var hasProject = Boolean(panel.projectId)
+    var hasContent = selected
+      ? Boolean((selected.episodes || []).length || Number(selected.beats || 0) || Number(selected.sourceChars || 0))
+      : false
 
     var projectPanel = '<div class="panel"><div class="toolbar"><div><h2>' + DP.t('pro3d.projectHeading') + '</h2>' +
       '<div class="hint">' + DP.t('pro3d.projectHint') + '</div></div></div>' +
@@ -1095,58 +1127,28 @@
           '<select id="pro3d-project" data-pro3d-project>' + options + '</select></div></div>') +
       '</div>'
 
-    function itemHtml(item) {
-      var itemId = String(item.id || '')
-      var open = panel.previewId === itemId
-      var removing = panel.removingId === itemId
-      return '<div class="pro3d-item">' +
-        '<div class="pro3d-item-head"><div><strong>' + DP.esc(item.name || itemId) + '</strong>' +
-        '<div class="hint">' + DP.esc(DP.t('pro3d.createdAt', { time: DP.fmtDate(item.createdAt) || '—' })) + '</div>' +
-        (item.note ? '<div class="hint">' + DP.esc(DP.t('pro3d.noteLabel', { note: item.note })) + '</div>' : '') +
-        '</div><div class="actions">' +
-        '<button class="btn small" data-act="pro3d-preview" data-id="' + DP.esc(itemId) + '">' + DP.t(open ? 'pro3d.hidePreview' : 'pro3d.preview') + '</button>' +
-        '<button class="btn small danger" data-act="pro3d-remove" data-id="' + DP.esc(itemId) + '" data-name="' + DP.esc(item.name || itemId) + '"' + (removing ? ' disabled' : '') + '>' +
-        DP.t(removing ? 'pro3d.removing' : 'pro3d.remove') + '</button></div></div>' +
-        (open ? '<video class="pro3d-video" controls preload="metadata" src="' + DP.esc(DP.mediaUrl(panel.projectId, item.file)) + '"></video>' : '') +
-        '</div>'
-    }
+    // 导演台入口与能力说明，实际编辑在父窗口的全屏导演台。
+    var capabilities = ['pro3d.capShot', 'pro3d.capCharacter', 'pro3d.capCamera', 'pro3d.capTimeline', 'pro3d.capExport']
+      .map(function (key) { return '<li>' + DP.t(key) + '</li>' })
+      .join('')
+    var currentName = selected ? (selected.title || selected.id) : panel.projectId
+    var stagePanel = '<div class="panel" id="pro3d-panel-stage"><div class="toolbar"><div><h2>' + DP.t('pro3d.stageHeading') + '</h2>' +
+      '<div class="hint">' + DP.t('pro3d.stageHint') + '</div></div></div>' +
+      (projects.length === 0
+        ? '<div class="empty">' + DP.t('pro3d.noProjects') + '</div>' +
+          '<div class="actions" style="margin-top:10px"><button class="btn" data-act="nav" data-view="projects">' + DP.t('pro3d.gotoProjects') + '</button></div>'
+        : !hasProject
+          ? '<div class="empty">' + DP.t('pro3d.stageNoProject') + '</div>'
+          : '<div class="kv"><div class="k">' + DP.t('pro3d.currentProject') + '</div><div>' + DP.esc(currentName) + '</div></div>' +
+            (!hasContent ? '<div class="hint" style="margin-top:10px">' + DP.t('pro3d.stageEmptyProject') + '</div>' : '') +
+            '<ul class="pro3d-capabilities">' + capabilities + '</ul>' +
+            '<div class="actions">' +
+            '<button class="btn primary" data-act="open-stage">' + DP.t('pro3d.stageOpen') + '</button>' +
+            '<button class="btn" data-act="pro3d-open-canvas">' + DP.t('pro3d.stageViewProject') + '</button></div>' +
+            '<div class="hint" style="margin-top:10px">' + DP.t('pro3d.stageStandalone') + '</div>') +
+      '</div>'
 
-    var listBody
-    if (!panel.projectId) listBody = '<div class="empty">' + DP.t('pro3d.selectProject') + '</div>'
-    else if (panel.loading && panel.items === null) listBody = '<div class="empty">' + DP.t('pro3d.loading') + '</div>'
-    else if (panel.items === null) {
-      listBody = (panel.error ? '<div class="message error">' + DP.esc(DP.t('pro3d.loadFailed', { error: DP.whiteModelError(panel.error) })) + '</div>' : '') +
-        '<div class="actions" style="margin-top:10px"><button class="btn small" data-act="pro3d-refresh">' + DP.t('pro3d.retry') + '</button></div>'
-    } else if (panel.items.length === 0) listBody = '<div class="empty">' + DP.t('pro3d.empty') + '</div>'
-    else listBody = panel.items.map(itemHtml).join('')
-
-    var listPanel = '<div class="panel"><div class="toolbar"><div><h2>' + DP.t('pro3d.listHeading') + '</h2>' +
-      '<div class="hint">' + DP.t('pro3d.listHint') + '</div></div>' +
-      '<div class="actions"><button class="btn small" data-act="pro3d-refresh"' + (panel.loading ? ' disabled' : '') + '>' + DP.t('pro3d.refresh') + '</button></div></div>' +
-      (panel.error && panel.items !== null ? '<div class="message error">' + DP.esc(DP.whiteModelError(panel.error)) + '</div>' : '') +
-      listBody + '</div>'
-
-    var canImport = Boolean(panel.projectId) && !panel.importing
-    var importPanel = '<div class="panel"><h2>' + DP.t('pro3d.importHeading') + '</h2>' +
-      '<div class="hint" style="margin-bottom:10px">' + DP.t('pro3d.importHint') + '</div>' +
-      '<div class="form">' +
-      '<div class="field"><label>' + DP.t('pro3d.pathLabel') + '</label>' +
-      '<input id="pro3d-path" data-pro3d-field="importPath" value="' + DP.esc(panel.importPath) + '" placeholder="' + DP.esc(DP.t('pro3d.pathPlaceholder')) + '"' + (panel.importing ? ' disabled' : '') + ' />' +
-      '<div class="hint">' + DP.t('pro3d.pathHint') + '</div></div>' +
-      '<div class="row2"><div class="field"><label>' + DP.t('pro3d.nameLabel') + '</label>' +
-      '<input id="pro3d-name" data-pro3d-field="importName" value="' + DP.esc(panel.importName) + '" placeholder="' + DP.esc(DP.t('pro3d.namePlaceholder')) + '"' + (panel.importing ? ' disabled' : '') + ' /></div>' +
-      '<div class="field"><label>' + DP.t('pro3d.noteInputLabel') + '</label>' +
-      '<input id="pro3d-note" data-pro3d-field="importNote" value="' + DP.esc(panel.importNote) + '" placeholder="' + DP.esc(DP.t('pro3d.notePlaceholder')) + '"' + (panel.importing ? ' disabled' : '') + ' /></div></div>' +
-      '<div class="actions"><button class="btn primary" data-act="pro3d-import"' + (canImport ? '' : ' disabled') + '>' +
-      DP.t(panel.importing ? 'pro3d.importing' : 'pro3d.import') + '</button></div>' +
-      (panel.importError ? '<div class="message error">' + DP.esc(DP.t('pro3d.importFailed', { error: DP.whiteModelError(panel.importError) })) + '</div>' : '') +
-      '</div></div>'
-
-    var generatePanel = '<div class="panel"><h2>' + DP.t('pro3d.generateHeading') + '</h2>' +
-      '<div class="media-note">' + DP.t('pro3d.generateBlocked') + '</div>' +
-      '<div class="hint" style="margin-top:10px">' + DP.t('pro3d.generateHint') + '</div></div>'
-
-    return '<div class="episode-wrap">' + env + projectPanel + listPanel + importPanel + generatePanel + '</div>'
+    return '<div class="episode-wrap">' + projectPanel + stagePanel + '</div>'
   }
 
   function renderImport() {

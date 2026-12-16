@@ -296,12 +296,12 @@ export function AppFrame({
     <MainPanel usePanelInfo={usePanelInfo} renderSlot={renderSlot} />
   ), [usePanelInfo, renderSlot])
   const overlays = useMemo(() => renderSlot('shell.overlay', {}), [renderSlot])
-  // The leading seat carries the collapsed-sidebar controls at the top-left of
-  // the content area: drawers, fully hidden macOS sidebars, and the Windows
-  // caption's zero-width collapse all use it. Expanded sidebars keep their
-  // toggle in the column. AppFrame.module.css reserves clearance for the seat.
+  // The leading seat serves drawers and fully hidden macOS sidebars.
+  // Windows native captions keep their fixed toggle/new-session controls in
+  // the caption row, so collapsing never moves them into the page content.
+  // AppFrame.module.css reserves clearance for the seat's rendered controls.
   const leading = useMemo(() => renderSlot('shell.leading', {}), [renderSlot])
-  const leadingMounted = sidebarOccupied && (drawer || sidebarCollapsed && (darwin || windowsTitlebar))
+  const leadingMounted = sidebarOccupied && (drawer || (sidebarCollapsed && darwin))
 
   return (
     <div
@@ -335,7 +335,14 @@ export function AppFrame({
         {sidebar}
       </div>
       <>
-        <CenterColumn inert={drawerOpen}>{main}</CenterColumn>
+        <CenterColumn inert={drawerOpen}>
+          {leadingMounted && (
+            <div className={css.leadingSeat} data-shell-leading>
+              {leading}
+            </div>
+          )}
+          {main}
+        </CenterColumn>
         <RightbarColumn inert={drawerOpen}>
           {renderSlot('rightbar', { width: normal.rightbar, viewportWidth: viewport, canShow: normal.rightbar > 0 })}
         </RightbarColumn>
@@ -346,11 +353,6 @@ export function AppFrame({
       <div className={css.overlayLayer} data-shell-overlay>
         {overlays}
       </div>
-      {leadingMounted && (
-        <div className={css.leadingSeat} data-shell-leading {...inertProps(drawerOpen)}>
-          {leading}
-        </div>
-      )}
       {/* The collapsed rail is fixed-width: no resize handle while closed. */}
       {!drawer && !centeredSidebar && !sidebarCollapsed && <DragHandle side="sidebar" left={cols.sidebar} onStart={onSidebarStart} onDrag={onSidebarDrag} onEnd={onDragEnd} />}
       {layoutInfo.rightbarShown && !layoutInfo.rightbarFullscreen && normal.rightbar > 0 && (

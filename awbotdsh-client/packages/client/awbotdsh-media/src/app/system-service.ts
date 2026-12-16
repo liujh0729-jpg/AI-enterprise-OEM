@@ -3,7 +3,7 @@ import { realpath } from 'node:fs/promises'
 import { jobSummary } from '../jobs-adapters.js'
 import { researchMedia } from '../media/media-research.js'
 import { probeMediaGateway, probeMediaGateways } from '../media/backend.js'
-import { saveTosCredentials, testTos, tosStatus as tosStatusOf, uploadTosFile } from '../media/tos.js'
+import { saveTosCredentials, testTos, tosStatus as tosStatusOf, uploadTosFile, CLOUD_ASSET_SOURCE_HINT } from '../media/tos.js'
 import { assetChannelStatus as assetChannelStatusOf } from '../media/asset-oss.js'
 import { clearMediaKitKey, mediaKitKeyStatus, saveMediaKitKey, type MediaKitKeyStatus } from '../media/mediakit.js'
 import { cleanArtifactSync } from '../settings.js'
@@ -139,8 +139,10 @@ export class SystemService extends AppService {
   }
 
   /**
-   * 上传项目素材到 TOS。
+   * 把项目素材上传到云端资产来源。
    *
+   * 数字资产管理是资产主通道：平台数字资产可用时优先走它；TOS 只在用户于数字资产管理里
+   * 显式选择它作为对象存储来源时使用（已存配置继续兼容读取，不删除）。
    * 只读取项目工作区内的文件：`relative` 经项目目录 realpath 校验（见媒体路径策略），
    * `path` 仅是 `relative` 的兼容别名，绝对路径、符号链接逃逸与敏感目录一律拒绝。
    * @param input - 请求体：projectId、relative（或兼容的 path）、可选 key。
@@ -152,6 +154,14 @@ export class SystemService extends AppService {
     const filePath = await this.deps.host.mediaFilePath(projectId, relative)
     const rootDir = await realpath(projectDir(this.workspaceDir, projectId)).catch(() => '')
     if (!rootDir) throw new Error(`项目目录不存在：${projectId}`)
+    const assets = this.ctx.get('awbotdshPlatformAssets') as
+      | { upload(input: { path: string; filename?: string }): Promise<{ id: number; url: string }> }
+      | undefined
+    if (assets !== undefined) {
+      const uploaded = await assets.upload({ path: filePath, filename: relative.split('/').pop() || 'asset' })
+      return { channel: 'platform', key: String(uploaded.id), url: uploaded.url, publicUrl: uploaded.url }
+    }
+    if (this.currentSettings().assetChannel !== 'tos') throw new Error(CLOUD_ASSET_SOURCE_HINT)
     return {
       ...await uploadTosFile(this.ctx, this.currentSettings(), {
         filePath,

@@ -11,6 +11,8 @@ import {
   normalizePlan,
   planAutomation,
   probeAutomationAssets,
+  replanSegment,
+  type PlanAutomationOptions,
 } from './automation.js'
 import {
   deleteDraft,
@@ -32,6 +34,8 @@ import {
 import { listTemplates } from './templates.js'
 import {
   addClip,
+  addEffect,
+  addSticker,
   addText,
   createProject,
   defaultClipKindHint,
@@ -49,6 +53,8 @@ import type { VectCutProfile } from './types.js'
 export interface VectcutToolBridge {
   readonly llm?: LlmRunner
   readonly aspectRatio?: () => string
+  /** 配置了视觉模型时的素材看图理解；缺省时规划只用文本素材清单。 */
+  readonly describeAssets?: PlanAutomationOptions['describeAssets']
 }
 
 const output = {
@@ -201,6 +207,9 @@ export function vectcutTools(bridge: VectcutToolBridge = {}): ToolDefinition[] {
         transformX: { type: 'number', description: '水平位置，-2 到 2' },
         transformY: { type: 'number', description: '垂直位置，-2 到 2' },
         rotation: { type: 'number', description: '旋转角度' },
+        maskEffectId: { type: 'string', description: '蒙版资源 id（剪映自带蒙版）' },
+        maskResourceId: { type: 'string', description: '蒙版 resource_id' },
+        maskName: { type: 'string', description: '蒙版名称，如 圆形/矩形' },
         track: { type: 'string', description: '指定轨道名；省略自动选择' },
       },
       output,
@@ -222,6 +231,21 @@ export function vectcutTools(bridge: VectcutToolBridge = {}): ToolDefinition[] {
           transformX: args.transformX === undefined ? undefined : Number(args.transformX),
           transformY: args.transformY === undefined ? undefined : Number(args.transformY),
           rotation: args.rotation === undefined ? undefined : Number(args.rotation),
+          ...(typeof args.maskResourceId === 'string' && args.maskResourceId.trim() !== ''
+            ? {
+              mask: {
+                effectId: text(args.maskEffectId),
+                resourceId: text(args.maskResourceId),
+                name: text(args.maskName) || 'mask',
+                shape: 'circle' as const,
+                centerX: 0,
+                centerY: 0,
+                width: 0.5,
+                height: 0.5,
+                feather: 0,
+              },
+            }
+            : {}),
           track: typeof args.track === 'string' ? args.track : undefined,
         }, exec.signal)
         const durationMs = result.project.items.reduce((end, item) => Math.max(end, item.startUs + item.durationUs), 0) / 1000
@@ -244,6 +268,13 @@ export function vectcutTools(bridge: VectcutToolBridge = {}): ToolDefinition[] {
         transformX: { type: 'number', description: '水平位置，-2 到 2' },
         transformY: { type: 'number', description: '垂直位置，-2 到 2' },
         scale: { type: 'number', description: '缩放' },
+        strokeColor: { type: 'string', description: '描边颜色 #RRGGBB' },
+        strokeWidth: { type: 'number', description: '描边宽度 0-1' },
+        shadowColor: { type: 'string', description: '阴影颜色 #RRGGBB' },
+        shadowAlpha: { type: 'number', description: '阴影不透明度 0-1' },
+        animationInEffectId: { type: 'string', description: '入场动画 effect_id（剪映自带文字动画）' },
+        animationInResourceId: { type: 'string', description: '入场动画 resource_id' },
+        animationInName: { type: 'string', description: '入场动画名称，如 弹入/卡拉OK' },
         track: { type: 'string', description: '指定文字轨道' },
       },
       output,
@@ -260,8 +291,51 @@ export function vectcutTools(bridge: VectcutToolBridge = {}): ToolDefinition[] {
           transformX: args.transformX === undefined ? undefined : Number(args.transformX),
           transformY: args.transformY === undefined ? undefined : Number(args.transformY),
           scale: args.scale === undefined ? undefined : Number(args.scale),
+          strokeColor: typeof args.strokeColor === 'string' ? args.strokeColor : undefined,
+          strokeWidth: args.strokeWidth === undefined ? undefined : Number(args.strokeWidth),
+          shadowColor: typeof args.shadowColor === 'string' ? args.shadowColor : undefined,
+          shadowAlpha: args.shadowAlpha === undefined ? undefined : Number(args.shadowAlpha),
+          ...(typeof args.animationInResourceId === 'string' && args.animationInResourceId.trim() !== ''
+            ? {
+              animationIn: {
+                effectId: text(args.animationInEffectId),
+                resourceId: text(args.animationInResourceId),
+                name: text(args.animationInName) || 'in',
+                durationMs: 500,
+              },
+            }
+            : {}),
           track: typeof args.track === 'string' ? args.track : undefined,
         })
+        return json({ ok: true, item: itemSummary(result.item) })
+      },
+    }),
+    tool({
+      name: 'vectcut_add_overlay',
+      description: '在本地项目上添加独立轨道的特效或贴纸（只引用剪映自带资源 id，不携带素材文件）。',
+      parameters: {
+        projectId: { type: 'string', required: true, description: '项目标识' },
+        kind: { type: 'string', enum: ['effect', 'sticker'], required: true, description: '特效或贴纸' },
+        effectId: { type: 'string', required: true, description: '剪映资源的 effect_id' },
+        resourceId: { type: 'string', required: true, description: '剪映资源的 resource_id' },
+        name: { type: 'string', description: '资源名称，便于在剪映里辨认' },
+        durationMs: { type: 'number', required: true, description: '持续时长' },
+        startMs: { type: 'number', description: '开始位置；省略接在同类元素末尾' },
+        track: { type: 'string', description: '指定轨道名' },
+      },
+      output,
+      async execute(args: Record<string, unknown>) {
+        const input = {
+          effectId: text(args.effectId),
+          resourceId: text(args.resourceId),
+          name: text(args.name),
+          durationMs: Number(args.durationMs),
+          startMs: args.startMs === undefined ? undefined : Number(args.startMs),
+          track: typeof args.track === 'string' ? args.track : undefined,
+        }
+        const result = args.kind === 'sticker'
+          ? await addSticker(text(args.projectId), input)
+          : await addEffect(text(args.projectId), input)
         return json({ ok: true, item: itemSummary(result.item) })
       },
     }),
@@ -473,8 +547,31 @@ export function vectcutTools(bridge: VectcutToolBridge = {}): ToolDefinition[] {
       async execute(args: Record<string, unknown>, exec: { signal: AbortSignal }) {
         if (bridge.llm === undefined) throw new Error('当前宿主没有可用的文本模型')
         const input = normalizeInput(args)
-        const plan = await planAutomation(bridge.llm, input, exec.signal)
+        const plan = await planAutomation(bridge.llm, input, exec.signal, { describeAssets: bridge.describeAssets })
         return json({ plan })
+      },
+    }),
+    tool({
+      name: 'vectcut_replan_segment',
+      description: '只重写分镜方案里的一段（其余段与素材分配保持不变），返回新方案；可把新方案传给 vectcut_generate_draft 的 plan 参数重新生成草稿。',
+      parameters: {
+        plan: { type: 'object', additionalProperties: true, required: true, description: '当前分镜方案（vectcut_plan_video 返回的 plan）' },
+        segmentIndex: { type: 'number', required: true, description: '目标段序号，从 1 开始' },
+        instruction: { type: 'string', required: true, description: '对这一段的改写要求，如“更短更口语”“字幕压到 10 字内”' },
+        brief: { type: 'string', description: '原主题或口播稿；省略时用方案标题' },
+        templateId: { type: 'string', description: '原模板 id，保持结构约束一致' },
+        aspect: { type: 'string', description: '画幅' },
+        style: { type: 'string', enum: ['voiceover', 'montage', 'storyboard'], description: '风格' },
+        targetDurationSec: { type: 'number', description: '目标时长秒' },
+      },
+      output,
+      async execute(args: Record<string, unknown>, exec: { signal: AbortSignal }) {
+        if (bridge.llm === undefined) throw new Error('当前宿主没有可用的文本模型')
+        const input = normalizeInput(args)
+        const current = normalizePlan(args.plan, input, [])
+        const index = Number(args.segmentIndex)
+        const next = await replanSegment(bridge.llm, input, current, index, text(args.instruction), exec.signal)
+        return json({ plan: next })
       },
     }),
     tool({

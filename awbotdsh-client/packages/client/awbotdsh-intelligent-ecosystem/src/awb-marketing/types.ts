@@ -533,7 +533,7 @@ export type CounterKey = 'projects' | 'questions' | 'batches' | 'observations' |
   | 'seoLinkProspects' | 'seoProgrammaticRuns' | 'seoProgrammaticPages'
   | 'seoIndexnowSubmissions' | 'seoBaiduSubmissions' | 'seoReports'
   | 'acqLeads' | 'acqEvidence' | 'acqOutreach' | 'acqProfiles' | 'acqProfileEvents'
-  | 'acqPlaybooks' | 'acqFollowUps' | 'acqQcReviews'
+  | 'acqPlaybooks' | 'acqFollowUps' | 'acqQcReviews' | 'acqTasks'
   | 'scrmContacts' | 'scrmTags' | 'scrmCodes' | 'scrmWelcomes' | 'scrmMass'
   | 'scrmSops' | 'scrmSensitiveWords' | 'scrmMaterials'
   | 'leads' | 'outreach' | 'followUps'
@@ -585,6 +585,7 @@ export interface MarketingDatabase {
   acqPlaybooks: AcqPlaybook[]
   acqFollowUps: AcqFollowUp[]
   acqQcReviews: AcqQcReview[]
+  acqTasks: AcqTask[]
   scrmContacts: ScrmContact[]
   scrmTags: ScrmTag[]
   scrmCodes: ScrmCode[]
@@ -998,6 +999,63 @@ export interface AcqQcReview {
   suggestions: string[]
   mode: 'rule' | 'llm'
   createdAt: string
+}
+
+export type AcqTaskKind = 'LEAD_IMPORT' | 'GOOGLE_PROSPECT'
+export type AcqTaskStatus = 'QUEUED' | 'RUNNING' | 'DONE' | 'FAILED' | 'CANCELLED'
+export type AcqTaskChannelStatus = 'PENDING' | 'RUNNING' | 'DONE' | 'FAILED' | 'SKIPPED'
+
+/** 任务内单个获客渠道的执行记录：搜索词、已读页数、找到的候选数与失败原因。 */
+export interface AcqTaskChannelRun {
+  key: string
+  label: string
+  method: 'media' | 'google'
+  status: AcqTaskChannelStatus
+  queries: string[]
+  pagesRead: number
+  found: number
+  warning: string
+}
+
+/** 任务产出的候选客户；导入时映射为线索并保留来源页作为证据。 */
+export interface AcqTaskCandidate {
+  name: string
+  company: string
+  platform: string
+  profileUrl: string
+  contact: string
+  category: string
+  notes: string
+  sourceUrl: string
+  channel: string
+}
+
+/**
+ * 获客任务：提交后立即返回，后台持续执行并按渠道推进。
+ * 执行进度写回本机库，面板轮询展示；进程重启时未完成任务标记为中断。
+ */
+export interface AcqTask {
+  id: number
+  kind: AcqTaskKind
+  prompt: string
+  channelKeys: string[]
+  channelLabels: string[]
+  maxResults: number
+  model: string
+  status: AcqTaskStatus
+  stage: string
+  channels: AcqTaskChannelRun[]
+  candidates: AcqTaskCandidate[]
+  warnings: string[]
+  error: string
+  cancelRequested: boolean
+  imported: number
+  duplicate: number
+  /** Google 潜客的完整结果（answer/sources/searchQueries/pagesRead 等），完成后面板直接渲染。 */
+  result: unknown
+  createdAt: string
+  startedAt: string
+  finishedAt: string
 }
 
 export interface AcqDashboard {

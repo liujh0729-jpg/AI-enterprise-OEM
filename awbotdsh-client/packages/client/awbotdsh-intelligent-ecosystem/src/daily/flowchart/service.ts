@@ -14,12 +14,56 @@ import {
   type FlowDoc,
   type FlowEdge,
   type FlowExportFormat,
+  type FlowAlignMode,
   type FlowOp,
   type FlowSummary,
 } from './types.ts'
+import { applyFlowTemplate } from './templates.ts'
 import { cloneFlowDoc, flowNodeIndex, newFlowDoc, normalizeFlowDoc } from './validate.ts'
 
 const ID = /^[a-zA-Z0-9_-]{1,80}$/u
+const GROUP_ID = /^[a-zA-Z0-9_-]{1,80}$/u
+
+/** 对齐 / 分布：在给定节点集合上直接改写坐标，调用方保证 ids 已存在。 */
+function alignNodes(doc: FlowDoc, ids: string[], mode: FlowAlignMode, path: string): void {
+  const targets = doc.nodes.filter(node => ids.includes(node.id))
+  if (targets.length < 2) throw new FlowError('too_few_nodes', '对齐至少需要两个节点', path)
+  const minX = Math.min(...targets.map(node => node.x))
+  const maxX = Math.max(...targets.map(node => node.x + node.w))
+  const minY = Math.min(...targets.map(node => node.y))
+  const maxY = Math.max(...targets.map(node => node.y + node.h))
+  if (mode === 'left') for (const node of targets) node.x = minX
+  else if (mode === 'right') for (const node of targets) node.x = maxX - node.w
+  else if (mode === 'top') for (const node of targets) node.y = minY
+  else if (mode === 'bottom') for (const node of targets) node.y = maxY - node.h
+  else if (mode === 'centerX') {
+    const cx = (minX + maxX) / 2
+    for (const node of targets) node.x = Math.round(cx - node.w / 2)
+  } else if (mode === 'centerY') {
+    const cy = (minY + maxY) / 2
+    for (const node of targets) node.y = Math.round(cy - node.h / 2)
+  } else if (mode === 'distributeX') {
+    const sorted = [...targets].sort((a, b) => a.x - b.x)
+    const first = sorted[0]
+    const last = sorted[sorted.length - 1]
+    if (!first || !last) return
+    const span = (last.x + last.w) - first.x
+    const used = sorted.reduce((sum, node) => sum + node.w, 0)
+    const gap = (span - used) / Math.max(1, sorted.length - 1)
+    let cursor = first.x
+    for (const node of sorted) { node.x = Math.round(cursor); cursor += node.w + gap }
+  } else {
+    const sorted = [...targets].sort((a, b) => a.y - b.y)
+    const first = sorted[0]
+    const last = sorted[sorted.length - 1]
+    if (!first || !last) return
+    const span = (last.y + last.h) - first.y
+    const used = sorted.reduce((sum, node) => sum + node.h, 0)
+    const gap = (span - used) / Math.max(1, sorted.length - 1)
+    let cursor = first.y
+    for (const node of sorted) { node.y = Math.round(cursor); cursor += node.h + gap }
+  }
+}
 
 interface IndexFile {
   version: 1
@@ -127,30 +171,10 @@ export class FlowchartService {
     return normalizeFlowDoc(JSON.parse(raw) as unknown, { id: this.safeId(id) })
   }
 
-  create(title: string, template: 'basic' | 'blank' | 'approval' = 'basic'): Promise<FlowDoc> {
+  create(title: string, template = 'basic'): Promise<FlowDoc> {
     return this.enqueue(async () => {
       const doc = newFlowDoc(title)
-      if (template === 'blank') {
-        doc.nodes = []
-        doc.edges = []
-      } else if (template === 'approval') {
-        doc.nodes = [
-          { id: 'start', shape: 'start', x: 460, y: 60, w: 160, h: 56, text: '开始' },
-          { id: 'submit', shape: 'process', x: 450, y: 170, w: 180, h: 76, text: '提交申请' },
-          { id: 'check', shape: 'decision', x: 445, y: 290, w: 190, h: 110, text: '审批通过？' },
-          { id: 'approve', shape: 'process', x: 250, y: 450, w: 170, h: 76, text: '归档' },
-          { id: 'reject', shape: 'process', x: 650, y: 450, w: 170, h: 76, text: '退回修改' },
-          { id: 'end', shape: 'end', x: 460, y: 580, w: 160, h: 56, text: '结束' },
-        ]
-        doc.edges = [
-          { id: 'e1', from: 'start', to: 'submit', router: 'orthogonal', arrowEnd: true },
-          { id: 'e2', from: 'submit', to: 'check', router: 'orthogonal', arrowEnd: true },
-          { id: 'e3', from: 'check', to: 'approve', router: 'orthogonal', label: '是', arrowEnd: true },
-          { id: 'e4', from: 'check', to: 'reject', router: 'orthogonal', label: '否', arrowEnd: true },
-          { id: 'e5', from: 'approve', to: 'end', router: 'orthogonal', arrowEnd: true },
-          { id: 'e6', from: 'reject', to: 'submit', router: 'orthogonal', arrowEnd: true },
-        ]
-      }
+      applyFlowTemplate(doc, template)
       await this.writeDoc(doc)
       return doc
     })
@@ -184,6 +208,34 @@ export class FlowchartService {
       if (op.width !== undefined) doc.width = op.width
       if (op.height !== undefined) doc.height = op.height
       if (op.background !== undefined) doc.background = op.background
+      return
+    }
+    if (op.op === 'groupNodes') {
+      const ids = new Set(doc.nodes.map(node => node.id))
+      const missing = op.ids.filter(id => !ids.has(id))
+      if (missing.length) throw new FlowError('not_found', `节点不存在：${missing[0]}`, path)
+      const groupId = op.groupId && GROUP_ID.test(op.groupId) ? op.groupId : randomUUID()
+      for (const node of doc.nodes) if (op.ids.includes(node.id)) node.group = groupId
+      return
+    }
+    if (op.op === 'ungroupNodes') {
+      for (const node of doc.nodes) if (op.ids.includes(node.id)) delete node.group
+      return
+    }
+    if (op.op === 'alignNodes') {
+      alignNodes(doc, op.ids, op.mode, path)
+      return
+    }
+    if (op.op === 'setZ') {
+      const node = doc.nodes.find(item => item.id === op.id)
+      if (!node) throw new FlowError('not_found', `节点不存在：${op.id}`, path)
+      const ordered = [...doc.nodes].sort((a, b) => (a.z ?? 0) - (b.z ?? 0))
+      const index = ordered.indexOf(node)
+      if (op.mode === 'front') ordered.splice(index, 1), ordered.push(node)
+      else if (op.mode === 'back') ordered.splice(index, 1), ordered.unshift(node)
+      else if (op.mode === 'forward' && index < ordered.length - 1) ordered.splice(index, 1), ordered.splice(index + 1, 0, node)
+      else if (op.mode === 'backward' && index > 0) ordered.splice(index, 1), ordered.splice(index - 1, 0, node)
+      ordered.forEach((item, i) => { item.z = i })
       return
     }
     if (op.op === 'addNode') {
@@ -224,6 +276,7 @@ export class FlowchartService {
         ...(op.edge.toPort ? { toPort: op.edge.toPort } : {}),
         ...(op.edge.points?.length ? { points: op.edge.points } : {}),
         ...(op.edge.label ? { label: op.edge.label } : {}),
+        ...(op.edge.labelOffset ? { labelOffset: op.edge.labelOffset } : {}),
         ...(op.edge.dashed ? { dashed: true } : {}),
         ...(op.edge.arrowStart ? { arrowStart: true } : {}),
       }
@@ -251,6 +304,9 @@ export class FlowchartService {
     const edge = doc.edges.find(item => item.id === op.id)
     if (op.op === 'updateEdge') {
       if (!edge) throw new FlowError('not_found', `连线不存在：${op.id}`, path)
+      const ids = flowNodeIndex(doc)
+      if (op.patch.from !== undefined && !ids.has(op.patch.from)) throw new FlowError('dangling_edge', '连线起点不存在', path)
+      if (op.patch.to !== undefined && !ids.has(op.patch.to)) throw new FlowError('dangling_edge', '连线终点不存在', path)
       Object.assign(edge, op.patch)
       return
     }
@@ -328,13 +384,15 @@ export class FlowchartService {
     return { path, type: 'image/svg+xml' }
   }
 
-  async export(id: string, format: FlowExportFormat, options: { background?: 'white' | 'transparent'; scale?: number; interactive?: boolean } = {}): Promise<{ filename: string; type: string; body: string | Uint8Array }> {
+  async export(id: string, format: FlowExportFormat, options: { background?: 'white' | 'transparent'; scale?: number; interactive?: boolean; selected?: string[]; selectedEdge?: string } = {}): Promise<{ filename: string; type: string; body: string | Uint8Array }> {
     const doc = await this.get(id)
     const safe = (doc.title || 'flowchart').replace(/[\\/:*?"<>|]/g, '_').slice(0, 120)
     if (format === 'json') return { filename: `${safe}.json`, type: 'application/json; charset=utf-8', body: JSON.stringify(normalizeFlowDoc(doc, { id: doc.id }), null, 2) }
     const rendered = renderFlowSvg(doc, {
       background: options.background ?? 'white',
       interactive: options.interactive === true,
+      ...(options.selected?.length ? { selected: options.selected } : {}),
+      ...(options.selectedEdge ? { selectedEdge: options.selectedEdge } : {}),
     })
     if (format === 'svg') return { filename: `${safe}.svg`, type: 'image/svg+xml', body: rendered.svg }
     const scale = Math.min(4, Math.max(1, options.scale ?? (format === 'pdf' ? 3 : 2)))

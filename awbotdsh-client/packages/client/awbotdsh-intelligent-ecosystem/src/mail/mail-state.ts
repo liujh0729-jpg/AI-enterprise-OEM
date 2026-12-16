@@ -59,6 +59,12 @@ export interface MailIndexEntry {
   unread: boolean
   hasAttachments: boolean
   folder: string
+  /** IMAP `\Flagged`：列表里的星标。 */
+  starred?: boolean
+  /** 用户自建的标签（本地归类，不动服务器）。 */
+  labels?: string[]
+  /** 优先级：0 普通，1 重要，2 紧急；用于列表排序与视觉标记。 */
+  priority?: 0 | 1 | 2
 }
 
 /** 收信规则：条件同时满足才命中；动作从「跳过」到「自动已读」。 */
@@ -141,6 +147,20 @@ export interface MailDraft {
   sendAt: string | null
   status: 'DRAFT' | 'SENT'
   createdAt: string
+  /** 正文按 HTML 发送（富文本）；默认纯文本。 */
+  html: boolean
+  /** 信纸（HTML 主题）标识；空串表示不用信纸。 */
+  stationery: string
+  /** 请求阅读收条（MDN）。 */
+  readReceipt: boolean
+  /** 发信优先级：high / normal / low 映射邮件头。 */
+  importance: 'high' | 'normal' | 'low'
+  /** 发出时间；仅 SENT 有值。 */
+  sentAt?: string | null
+  /** 服务器分配的 Message-ID；用于撤回与收发条。 */
+  messageId?: string
+  /** 待发送附件：只记本机路径与展示名，内容在发送时读取。 */
+  attachments?: Array<{ path: string; name: string; size: number; type: string }>
 }
 
 /** 记录分页读取的返回形状。 */
@@ -150,6 +170,18 @@ export interface MailPage {
   page: number
   pageSize: number
   hasMore: boolean
+}
+
+/** 一封邮件生成的待办/日程：可勾选完成，带到日历。 */
+export interface MailTask {
+  id: string
+  accountId: string
+  /** 来源邮件的去重键；手工新建时为空串。 */
+  key: string
+  title: string
+  dueAt: string | null
+  done: boolean
+  createdAt: string
 }
 
 /** 落盘的完整状态。旧文件缺的集合按空处理，版本号保持 1 以便向前兼容。 */
@@ -165,6 +197,10 @@ export interface MailState {
   templates: MailTemplate[]
   contacts: MailContact[]
   autoReplied: MailAutoReply[]
+  /** 用户自定义的邮件标签名。 */
+  labels: string[]
+  /** 由邮件生成的待办与日程。 */
+  tasks: MailTask[]
 }
 
 /** 账号数量、记录保留量与文本长度上限，防止本地状态无限增长。 */
@@ -175,6 +211,7 @@ export const MAIL_LIMITS = {
   summaryChars: 1000,
   subjectChars: 300,
   draftBodyChars: 8000,
+  htmlBodyChars: 200000,
   signatureChars: 2000,
   indexPerAccount: 2000,
   rulesPerAccount: 50,
@@ -183,6 +220,8 @@ export const MAIL_LIMITS = {
   autoReplyLog: 500,
   autoSendDailyLimit: 50,
   intervalMinutes: { min: 5, max: 1440 },
+  labels: 200,
+  tasks: 2000,
 } as const
 
 const PROTOCOLS = ['IMAP', 'POP3'] as const
@@ -334,6 +373,23 @@ function recordRow(value: unknown): MailRecord | undefined {
   }
 }
 
+function taskRow(value: unknown): MailTask | undefined {
+  if (value === null || typeof value !== 'object') return undefined
+  const row = value as Record<string, unknown>
+  const accountId = text(row.accountId, 64)
+  const title = text(row.title, 200)
+  if (!accountId || !title) return undefined
+  return {
+    id: text(row.id, 64) || randomUUID(),
+    accountId,
+    key: text(row.key, 300),
+    title,
+    dueAt: text(row.dueAt, 40) || null,
+    done: row.done === true,
+    createdAt: text(row.createdAt, 40) || new Date().toISOString(),
+  }
+}
+
 function draftRow(value: unknown): MailDraft | undefined {
   if (value === null || typeof value !== 'object') return undefined
   const row = value as Record<string, unknown>
@@ -350,6 +406,25 @@ function draftRow(value: unknown): MailDraft | undefined {
     sendAt: text(row.sendAt, 40) || null,
     status: row.status === 'SENT' ? 'SENT' : 'DRAFT',
     createdAt: text(row.createdAt, 40),
+    html: row.html === true,
+    stationery: text(row.stationery, 40),
+    readReceipt: row.readReceipt === true,
+    importance: row.importance === 'high' ? 'high' : row.importance === 'low' ? 'low' : 'normal',
+    sentAt: text(row.sentAt, 40) || null,
+    messageId: text(row.messageId, 300),
+    attachments: Array.isArray(row.attachments)
+      ? row.attachments.flatMap((item) => {
+        if (item === null || typeof item !== 'object') return []
+        const file = item as Record<string, unknown>
+        const path = text(file.path, 1024)
+        if (path === '') return []
+        return [{
+          path, name: text(file.name, 120) || '附件',
+          size: Math.max(0, Math.floor(Number(file.size) || 0)),
+          type: text(file.type, 120) || 'application/octet-stream',
+        }]
+      }).slice(0, 20)
+      : [],
   }
 }
 
@@ -401,6 +476,11 @@ function indexRow(value: unknown): MailIndexEntry | undefined {
     unread: row.unread === true,
     hasAttachments: row.hasAttachments === true,
     folder: text(row.folder, 80) || 'INBOX',
+    starred: row.starred === true,
+    labels: Array.isArray(row.labels)
+      ? row.labels.flatMap(label => typeof label === 'string' && label.trim() !== '' ? [text(label, 40)] : []).slice(0, 20)
+      : [],
+    priority: row.priority === 2 ? 2 : row.priority === 1 ? 1 : 0,
   }
 }
 
@@ -494,9 +574,15 @@ export function parseMailState(raw: unknown): MailState {
     const reply = autoReplyRow(row)
     return reply === undefined || !known.has(reply.accountId) ? [] : [reply]
   }).slice(-MAIL_LIMITS.autoReplyLog)
+  const labels = [...new Set(rows(state.labels).flatMap(label =>
+    typeof label === 'string' && label.trim() !== '' ? [text(label, 40)] : []))].slice(0, MAIL_LIMITS.labels)
+  const tasks = rows(state.tasks).flatMap((row) => {
+    const task = taskRow(row)
+    return task === undefined || !known.has(task.accountId) ? [] : [task]
+  }).slice(-MAIL_LIMITS.tasks)
   return {
     version: 1, accounts, automations, bindings, records, drafts,
-    index, rules, templates, contacts, autoReplied,
+    index, rules, templates, contacts, autoReplied, labels, tasks,
   }
 }
 
@@ -593,6 +679,7 @@ export class MailStore {
       index: this.mailState.index.filter(entry => entry.accountId !== id),
       rules: this.mailState.rules.filter(rule => rule.accountId !== id),
       autoReplied: this.mailState.autoReplied.filter(reply => reply.accountId !== id),
+      tasks: this.mailState.tasks.filter(task => task.accountId !== id),
     })
   }
 
@@ -655,15 +742,19 @@ export class MailStore {
     return this.mailState.drafts.find(draft => draft.id === id)
   }
 
-  addDraft(input: Omit<MailDraft, 'id' | 'status' | 'createdAt' | 'cc' | 'bcc' | 'sendAt'>
-    & Partial<Pick<MailDraft, 'cc' | 'bcc' | 'sendAt'>>): MailDraft {
+  addDraft(input: Omit<MailDraft, 'id' | 'status' | 'createdAt' | 'cc' | 'bcc' | 'sendAt' | 'html' | 'stationery' | 'readReceipt' | 'importance' | 'attachments'>
+    & Partial<Pick<MailDraft, 'cc' | 'bcc' | 'sendAt' | 'html' | 'stationery' | 'readReceipt' | 'importance' | 'attachments'>>): MailDraft {
     const draft = draftRow({ ...input, status: 'DRAFT', createdAt: new Date().toISOString() })
     if (draft === undefined) throw new Error('无效的草稿')
     this.set({ ...this.mailState, drafts: [...this.mailState.drafts, draft] })
     return draft
   }
 
-  updateDraft(id: string, patch: { subject?: unknown; body?: unknown; cc?: unknown; bcc?: unknown; sendAt?: unknown }): MailDraft {
+  updateDraft(id: string, patch: {
+    subject?: unknown; body?: unknown; cc?: unknown; bcc?: unknown; sendAt?: unknown
+    html?: unknown; stationery?: unknown; readReceipt?: unknown; importance?: unknown
+    attachments?: unknown
+  }): MailDraft {
     const current = this.draft(id)
     if (current === undefined) throw new Error('草稿不存在')
     const next: MailDraft = {
@@ -673,15 +764,44 @@ export class MailStore {
       cc: patch.cc === undefined ? current.cc : text(patch.cc, 320),
       bcc: patch.bcc === undefined ? current.bcc : text(patch.bcc, 320),
       sendAt: patch.sendAt === undefined ? current.sendAt : (text(patch.sendAt, 40) || null),
+      html: patch.html === undefined ? current.html : patch.html === true,
+      stationery: patch.stationery === undefined ? current.stationery : text(patch.stationery, 40),
+      readReceipt: patch.readReceipt === undefined ? current.readReceipt : patch.readReceipt === true,
+      importance: patch.importance === undefined
+        ? current.importance
+        : patch.importance === 'high' ? 'high' : patch.importance === 'low' ? 'low' : 'normal',
+      attachments: patch.attachments === undefined
+        ? (current.attachments ?? [])
+        : draftRow({ ...current, attachments: patch.attachments })?.attachments ?? [],
     }
     this.set({ ...this.mailState, drafts: this.mailState.drafts.map(row => row.id === id ? next : row) })
     return next
   }
 
-  markDraftSent(id: string): MailDraft {
+  markDraftSent(id: string, messageId = ''): MailDraft {
     const current = this.draft(id)
     if (current === undefined) throw new Error('草稿不存在')
-    const next: MailDraft = { ...current, status: 'SENT' }
+    const next: MailDraft = {
+      ...current, status: 'SENT', sendAt: null,
+      sentAt: new Date().toISOString(), messageId: text(messageId, 300) || current.messageId || '',
+    }
+    this.set({ ...this.mailState, drafts: this.mailState.drafts.map(row => row.id === id ? next : row) })
+    return next
+  }
+
+  /** 已发送邮件：最近发出的草稿，按发出时间倒序。 */
+  sent(accountId: string): MailDraft[] {
+    return this.mailState.drafts
+      .filter(draft => draft.accountId === accountId && draft.status === 'SENT')
+      .sort((left, right) => Date.parse(right.sentAt ?? right.createdAt) - Date.parse(left.sentAt ?? left.createdAt))
+  }
+
+  /** 撤回：把已发送草稿改回可编辑草稿，便于修正后重发。 */
+  withdrawDraft(id: string): MailDraft {
+    const current = this.draft(id)
+    if (current === undefined) throw new Error('草稿不存在')
+    if (current.status !== 'SENT') throw new Error('只有已发送的邮件可以撤回')
+    const next: MailDraft = { ...current, status: 'DRAFT', sendAt: null, sentAt: null }
     this.set({ ...this.mailState, drafts: this.mailState.drafts.map(row => row.id === id ? next : row) })
     return next
   }
@@ -732,6 +852,79 @@ export class MailStore {
       return seen <= MAIL_LIMITS.indexPerAccount
     })
     this.set({ ...this.mailState, index: trimmed })
+  }
+
+  /** 给邮件加/去标签：标签本身进标签集，邮件行只存名字。 */
+  tagEntry(accountId: string, key: string, label: string, on: boolean): MailIndexEntry {
+    const name = text(label, 40)
+    if (name === '') throw new Error('标签名不能为空')
+    const entry = this.mailState.index.find(row => row.accountId === accountId && row.key === key)
+    if (entry === undefined) throw new Error('邮件不在本地索引里，请先收信')
+    const labels = on
+      ? [...new Set([...(entry.labels ?? []), name])]
+      : (entry.labels ?? []).filter(item => item !== name)
+    const index = this.mailState.index.map(row => row.accountId === accountId && row.key === key ? { ...row, labels } : row)
+    const known = this.mailState.labels.includes(name)
+    this.set({ ...this.mailState, index, labels: on && !known ? [...this.mailState.labels, name] : this.mailState.labels })
+    return { ...entry, labels }
+  }
+
+  /** 设优先级（0 普通 / 1 重要 / 2 紧急）。 */
+  prioritizeEntry(accountId: string, key: string, priority: 0 | 1 | 2): void {
+    const index = this.mailState.index.map(row =>
+      row.accountId === accountId && row.key === key ? { ...row, priority } : row)
+    this.set({ ...this.mailState, index })
+  }
+
+  labels(): string[] {
+    return this.mailState.labels
+  }
+
+  /** 从邮件生成待办：同一封邮件只建一条未完成的。 */
+  addTask(input: { accountId: string; key?: string; title: string; dueAt?: string | null }): MailTask {
+    const task = taskRow({
+      accountId: input.accountId, key: input.key ?? '', title: input.title, dueAt: input.dueAt ?? null,
+    })
+    if (task === undefined) throw new Error('待办标题不能为空')
+    const existing = this.mailState.tasks.find(row => !row.done && row.accountId === task.accountId
+      && task.key !== '' && row.key === task.key)
+    if (existing !== undefined) return existing
+    if (this.mailState.tasks.length >= MAIL_LIMITS.tasks) throw new Error(`待办最多 ${MAIL_LIMITS.tasks} 条`)
+    this.set({ ...this.mailState, tasks: [...this.mailState.tasks, task] })
+    return task
+  }
+
+  tasks(accountId: string): MailTask[] {
+    return this.mailState.tasks
+      .filter(task => task.accountId === accountId)
+      .sort((left, right) => Number(left.done) - Number(right.done)
+        || Date.parse(left.dueAt ?? '9999') - Date.parse(right.dueAt ?? '9999'))
+  }
+
+  toggleTask(id: string): MailTask {
+    const current = this.mailState.tasks.find(task => task.id === id)
+    if (current === undefined) throw new Error('待办不存在')
+    const next: MailTask = { ...current, done: !current.done }
+    this.set({ ...this.mailState, tasks: this.mailState.tasks.map(task => task.id === id ? next : task) })
+    return next
+  }
+
+  removeTask(id: string): boolean {
+    const tasks = this.mailState.tasks.filter(task => task.id !== id)
+    if (tasks.length === this.mailState.tasks.length) return false
+    this.set({ ...this.mailState, tasks })
+    return true
+  }
+
+  /** 更新一行邮件头的标记（已读、星标）：服务端操作成功后调用。 */
+  patchIndexEntry(accountId: string, key: string, patch: { unread?: boolean; starred?: boolean }): void {
+    let changed = false
+    const index = this.mailState.index.map((entry) => {
+      if (entry.accountId !== accountId || entry.key !== key) return entry
+      changed = true
+      return { ...entry, ...patch }
+    })
+    if (changed) this.set({ ...this.mailState, index })
   }
 
   /** 邮件移出收件箱后，从轻索引移除对应行。 */

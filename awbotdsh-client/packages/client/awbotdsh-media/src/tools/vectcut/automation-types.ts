@@ -35,6 +35,8 @@ export interface AutomationTemplate {
   readonly titleStyle: TemplateTitleStyle
   readonly structure: readonly string[]
   readonly tips: readonly string[]
+  /** 高质量示例分镜 JSON（可选）：只示范结构与粒度，拼进规划提示词。 */
+  readonly examplePlan?: string
 }
 
 export interface AutomationInput {
@@ -61,6 +63,18 @@ export interface AutomationSegment {
   durationMs: number
   assetPath: string
   assetKind: 'video' | 'image' | ''
+  /** 从素材第几毫秒开始取（素材截取）。 */
+  sourceStartMs?: number
+  /** 变速倍率；缺省 1。 */
+  speed?: number
+  /** 音量 0-2；缺省 1。 */
+  volume?: number
+  /** 与下一段之间的转场。 */
+  transition?: { type: 'dissolve' | 'fade' | 'wipe' | 'slide'; durationMs: number }
+  /** 关键帧（时间相对段起点）。 */
+  keyframes?: Array<{ atMs: number; scale?: number; x?: number; y?: number; opacity?: number }>
+  /** 重点词在 caption 中的字符下标，供逐字高亮字幕使用。 */
+  emphasis?: number[]
 }
 
 export interface AutomationPlan {

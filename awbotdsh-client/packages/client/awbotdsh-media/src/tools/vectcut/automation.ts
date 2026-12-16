@@ -1,9 +1,10 @@
-import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, resolve, sep } from 'node:path'
 import type { LlmRunner } from '../../llm.js'
+import { parseJsonReply } from '../../llm.js'
 import { pluginRoot } from '../../settings.js'
+import { ffmpegCommand, hasFfmpeg, runProcess } from './process.js'
 import type {
   AutomationInput,
   AutomationPlan,
@@ -19,6 +20,17 @@ import { probeMedia } from './media.js'
 import { installSavedDraft } from './install.js'
 import { detectEditors, launchEditor, type DetectedEditor, type EditorId } from './editor.js'
 import { AUTOMATION_TEMPLATES, automationTemplateIds, listAutomationTemplates, templateById } from './templates.js'
+import { assetDescriptionLines, describableAssets, extractVideoFrame, searchAssets } from './asset-vision.js'
+import {
+  checkRawPlan,
+  clamp,
+  MAX_REPAIR_ROUNDS,
+  MIN_SEGMENT_MS,
+  normalizeSegmentFields,
+  rawSegmentsOf,
+  text,
+  type RawPlan,
+} from './plan-check.js'
 
 /** 模板目录的唯一实现在 vectcut-templates；这里保留原导出，调用方无需改动。 */
 export { AUTOMATION_TEMPLATES, automationTemplateIds, listAutomationTemplates, templateById }
@@ -61,18 +73,6 @@ const ASPECT_SIZES: Readonly<Record<string, readonly [number, number]>> = {
 const STYLES: readonly AutomationStyle[] = ['voiceover', 'montage', 'storyboard']
 const PROFILES: readonly VectCutProfile[] = ['jianying_pro_10', 'jianying_legacy', 'capcut_legacy']
 const MAX_MEDIA = 100
-const MAX_SEGMENTS = 60
-const MIN_SEGMENT_MS = 300
-
-function text(value: unknown): string {
-  if (typeof value === 'string') return value.trim()
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
-  return ''
-}
-
-function clamp(value: number, minimum: number, maximum: number): number {
-  return Math.min(maximum, Math.max(minimum, value))
-}
 
 /** Canvas size for the supported aspect shortcuts; unknown values fall back to 9:16. */
 export function aspectSize(aspect: string): readonly [number, number] {
@@ -165,7 +165,11 @@ export async function probeAutomationAssets(
 }
 
 /** Prompt pair sent to the AWBotDSH text model. Exported for tests. */
-export function buildPlanPrompt(input: AutomationInput, assets: AutomationAsset[]): { system: string; user: string } {
+export function buildPlanPrompt(
+  input: AutomationInput,
+  assets: AutomationAsset[],
+  assetDescriptions: ReadonlyArray<{ index: number; text: string }> = [],
+): { system: string; user: string } {
   const styleText = input.style === 'voiceover'
     ? '口播讲解：每段都有口播文案，画面配合解说'
     : input.style === 'montage'
@@ -185,19 +189,25 @@ export function buildPlanPrompt(input: AutomationInput, assets: AutomationAsset[
       ...template.structure.map(line => `- ${line}`),
       '画面与字幕：',
       ...template.tips.map(line => `- ${line}`),
+      ...(template.examplePlan === undefined
+        ? []
+        : ['示例分镜（只参考结构与粒度，不要照抄内容）：', template.examplePlan]),
     ]
   const system = [
     '你是剪映短视频编导。把用户主题拆成可直接排进时间线的分镜。',
     '只输出一个 JSON 对象，不要 Markdown、不要解释。',
-    'JSON 结构：{"title":"成片标题","segments":[{"narration":"口播或旁白（可为空）","caption":"屏幕字幕，最多 20 字（可为空）","durationSec":3.5,"visualHint":"画面建议"}]}',
-    '要求：4-20 段；durationSec 总和接近目标时长；每段 1-12 秒；中文文案自然、可直接朗读。',
+    'JSON 结构：{"title":"成片标题","segments":[{"narration":"口播或旁白（可为空）","caption":"屏幕字幕，最多 20 字（可为空）","durationSec":3.5,"visualHint":"画面建议","emphasis":[2,5],"transition":{"type":"dissolve","durationSec":0.5},"speed":1,"keyframes":[{"atMs":0,"scale":1},{"atMs":2000,"scale":1.2}]}]}',
+    '要求：4-20 段；durationSec 总和接近目标时长；每段 1-12 秒；每段 narration 与 caption 至少一个非空；字幕不重复；中文文案自然、可直接朗读。',
+    '可选字段（能提升成片质感，但不要滥用）：emphasis 是字幕里需要强调的字的起始下标数组；transition.type 只能是 dissolve/fade/wipe/slide，durationSec 0.3-2；speed 0.5-2；keyframes 至少两个且 atMs 递增、落在段内，scale 1-2 用于推拉镜头。',
     `风格：${styleText}。画幅：${input.aspect}。`,
     ...templateLines,
   ].join('\n')
+  const described = assetDescriptionLines(assetDescriptions)
   const user = [
     `主题或口播稿：\n${input.brief}`,
     `目标时长：${input.targetDurationSec} 秒`,
     `可用本机素材：\n${assetLines}`,
+    ...(described === '' ? [] : [described]),
     '请输出分镜 JSON。',
   ].join('\n\n')
   return { system, user }
@@ -211,10 +221,8 @@ interface RawSegment {
   visualHint?: unknown
 }
 
-interface RawPlan {
-  title?: unknown
-  segments?: unknown
-}
+/** 兼容旧调用方的再导出：RawPlan 的定义与校验同处 plan-check。 */
+export type { RawPlan }
 
 /** Bounded plan shared by planning, draft building and preview rendering. */
 export function normalizePlan(
@@ -222,31 +230,31 @@ export function normalizePlan(
   input: AutomationInput,
   assets: AutomationAsset[],
   model?: { provider: string; model: string },
+  assetDescriptions: ReadonlyArray<{ index: number; text: string }> = [],
 ): AutomationPlan {
   const record = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw as RawPlan : {}
-  const rawSegments = Array.isArray(record.segments) ? record.segments : []
-  const segments = rawSegments
-    .filter((item): item is RawSegment => item !== null && typeof item === 'object' && !Array.isArray(item))
-    .slice(0, MAX_SEGMENTS)
+  const segments = rawSegmentsOf(record)
   if (segments.length === 0) throw new Error('模型没有返回分镜，请重试或换用能力更强的文本模型')
   const warnings: string[] = []
   const visualAssets = assets.filter(asset => asset.kind === 'video' || asset.kind === 'image')
   const audioAssets = assets.filter(asset => asset.kind === 'audio')
   const title = text(record.title).replace(/\s+/g, ' ').slice(0, 80) || input.brief.split(/\r?\n/)[0]?.trim().slice(0, 24) || 'AI 剪辑'
   const planned: AutomationSegment[] = segments.map((segment, index) => {
-    const rawSeconds = Number(segment.durationSec)
-    const rawMillis = Number(segment.durationMs)
-    const durationMs = Number.isFinite(rawMillis) && rawMillis > 0
-      ? Math.round(rawMillis)
-      : Number.isFinite(rawSeconds) && rawSeconds > 0 ? Math.round(rawSeconds * 1000) : 3000
+    const fields = normalizeSegmentFields(segment)
     return {
       index: index + 1,
       kind: visualAssets.length > 0 ? 'visual' : 'text',
-      narration: text(segment.narration).slice(0, 2000),
-      caption: text(segment.caption).slice(0, 200),
-      durationMs: clamp(durationMs, MIN_SEGMENT_MS, 60_000),
+      narration: fields.narration,
+      caption: fields.caption,
+      durationMs: fields.durationMs,
       assetPath: '',
       assetKind: '',
+      ...(fields.sourceStartMs > 0 ? { sourceStartMs: fields.sourceStartMs } : {}),
+      ...(fields.speed === 1 ? {} : { speed: fields.speed }),
+      ...(fields.volume === 1 ? {} : { volume: fields.volume }),
+      ...(fields.transition === undefined ? {} : { transition: fields.transition }),
+      ...(fields.keyframes === undefined ? {} : { keyframes: fields.keyframes }),
+      ...(fields.emphasis === undefined ? {} : { emphasis: fields.emphasis }),
     }
   })
   const totalBefore = planned.reduce((sum, segment) => sum + segment.durationMs, 0)
@@ -260,8 +268,26 @@ export function normalizePlan(
   if (visualAssets.length === 0) {
     warnings.push('没有可用的本机图片/视频素材，将生成纯文字草稿')
   } else {
+    // 有看图描述时按语义给每段挑素材（用过的尽量不重复），否则保持顺序循环分配。
+    const described = assetDescriptions.length > 0
+      ? visualAssets.map((asset, position) => ({
+        asset,
+        description: assetDescriptions.find(entry => entry.index === position + 1)?.text ?? '',
+      }))
+      : []
+    const used = new Set<string>()
     planned.forEach((segment, index) => {
-      const asset = visualAssets[index % visualAssets.length] as AutomationAsset
+      let asset = visualAssets[index % visualAssets.length] as AutomationAsset
+      if (described.length > 0) {
+        const query = `${segment.caption} ${segment.narration}`
+        const candidates = described.map(item => ({ path: item.asset.path, name: item.asset.name, description: item.description }))
+        const ranked = searchAssets(candidates, query)
+        const fresh = ranked.find(hit => !used.has(hit.path))
+        const pick = fresh ?? ranked[0]
+        const matched = pick === undefined ? undefined : visualAssets.find(item => item.path === pick.path)
+        if (matched !== undefined) asset = matched
+      }
+      used.add(asset.path)
       const kind = asset.kind === 'video' ? 'video' : 'image'
       segment.assetPath = asset.path
       segment.assetKind = kind
@@ -297,19 +323,212 @@ export function normalizePlan(
   }
 }
 
-/** Ask the configured AWBotDSH text model for a plan and normalize it. */
-export async function planAutomation(llm: LlmRunner, input: AutomationInput, signal?: AbortSignal): Promise<AutomationPlan> {
-  const { assets, warnings } = await probeAutomationAssets(input.mediaPaths, signal)
-  const selection = llm.selection()
-  const prompt = buildPlanPrompt(input, assets)
-  const raw = await llm.json<RawPlan>({
+/** 每段将拿到的素材时长（按循环分配推算），供越界检查使用。 */
+function assetDurationsFor(raw: RawPlan, assets: readonly AutomationAsset[]): number[] {
+  const visuals = assets.filter(asset => asset.kind === 'video' || asset.kind === 'image')
+  if (visuals.length === 0) return []
+  return rawSegmentsOf(raw).map((_item, index) => visuals[index % visuals.length]?.durationMs ?? 0)
+}
+
+/** 修复提示词：沿用原契约与结构约束，附上问题清单和上一版 JSON。 */
+export function buildRepairPrompt(
+  prompt: { system: string; user: string },
+  issues: readonly string[],
+  previous: string,
+): { system: string; user: string } {
+  const excerpt = previous.length > 6000 ? `${previous.slice(0, 6000)}…` : previous
+  return {
+    system: prompt.system,
+    user: [
+      prompt.user,
+      '上一次的分镜有以下问题：',
+      ...issues.map(issue => `- ${issue}`),
+      '上一次的输出：',
+      excerpt,
+      '请按要求修正后重新输出完整的分镜 JSON（只输出 JSON）。',
+    ].join('\n\n'),
+  }
+}
+
+/** 生成并解析一次分镜；只有 JSON 不合法时带错误重问一次，模型调用本身失败直接抛出。 */
+async function completePlanJson(
+  llm: LlmRunner,
+  prompt: { system: string; user: string },
+  signal?: AbortSignal,
+  purpose: 'plan' | 'repair' = 'plan',
+): Promise<{ parsed: RawPlan; rawText: string }> {
+  const parse = (rawText: string): { parsed: RawPlan; rawText: string } => {
+    const parsed = parseJsonReply(rawText)
+    return { parsed: parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}, rawText }
+  }
+  const first = await llm.complete({
     system: prompt.system,
     user: prompt.user,
     maxTokens: 8000,
+    purpose,
     ...(signal === undefined ? {} : { signal }),
   })
-  const plan = normalizePlan(raw, input, assets, selection)
-  return { ...plan, warnings: [...warnings, ...plan.warnings] }
+  try {
+    return parse(first)
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    const retry = await llm.complete({
+      system: prompt.system,
+      user: buildRepairPrompt(prompt, [`输出不是合法 JSON：${reason}`], '').user,
+      maxTokens: 8000,
+      purpose,
+      ...(signal === undefined ? {} : { signal }),
+    })
+    return parse(retry)
+  }
+}
+
+/** 规划选项：素材内容理解与“只做规划”的调用方按需开启。 */
+export interface PlanAutomationOptions {
+  /** 有视觉模型时，先看图理解素材，再把描述拼进提示词。 */
+  readonly describeAssets?: ((asset: AutomationAsset, signal?: AbortSignal) => Promise<string>) | undefined
+}
+
+/**
+ * Ask the configured AWBotDSH text model for a plan and normalize it.
+ *
+ * 生成后先按提示词契约做机器校验；有问题时最多再问一轮修复（MAX_REPAIR_ROUNDS）。
+ * 修复轮本身失败不阻断：只要初版能归一化就采用初版，并把原因写进 warnings。
+ */
+export async function planAutomation(
+  llm: LlmRunner,
+  input: AutomationInput,
+  signal?: AbortSignal,
+  options: PlanAutomationOptions = {},
+): Promise<AutomationPlan> {
+  const { assets, warnings } = await probeAutomationAssets(input.mediaPaths, signal)
+  const descriptions = options.describeAssets === undefined
+    ? []
+    : await describeAssets(assets, options.describeAssets, signal, warnings)
+  const selection = llm.selection()
+  const prompt = buildPlanPrompt(input, assets, descriptions)
+  let { parsed, rawText } = await completePlanJson(llm, prompt, signal)
+  const extraWarnings: string[] = []
+  for (let round = 0; round < MAX_REPAIR_ROUNDS; round += 1) {
+    const issues = checkRawPlan(parsed, input, assetDurationsFor(parsed, assets))
+    if (issues.length === 0) break
+    try {
+      const repaired = await completePlanJson(llm, buildRepairPrompt(prompt, issues, rawText), signal, 'repair')
+      if (checkRawPlan(repaired.parsed, input, assetDurationsFor(repaired.parsed, assets)).length > issues.length) {
+        extraWarnings.push(`自动修复未生效，沿用首次分镜（问题 ${issues.length} 项）`)
+        break
+      }
+      ;({ parsed, rawText } = repaired)
+      extraWarnings.push(`已自动修复分镜 ${round + 1} 轮`)
+    } catch (error) {
+      signal?.throwIfAborted()
+      extraWarnings.push(`分镜自动修复失败，沿用首次结果：${error instanceof Error ? error.message : String(error)}`)
+      break
+    }
+  }
+  const plan = normalizePlan(parsed, input, assets, selection, descriptions)
+  return { ...plan, warnings: [...warnings, ...extraWarnings, ...plan.warnings] }
+}
+
+/** 看图理解并发上限：并行加速但避免一次打满模型网关。 */
+const DESCRIBE_CONCURRENCY = 3
+
+/** 逐个素材看图理解；单个失败只记警告，不影响整体规划。 */
+async function describeAssets(
+  assets: readonly AutomationAsset[],
+  describe: (asset: AutomationAsset, signal?: AbortSignal) => Promise<string>,
+  signal: AbortSignal | undefined,
+  warnings: string[],
+): Promise<Array<{ index: number; text: string }>> {
+  const targets = describableAssets(assets)
+  const described: Array<{ index: number; text: string }> = []
+  let cursor = 0
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const position = cursor
+      cursor += 1
+      const asset = targets[position]
+      if (asset === undefined) return
+      signal?.throwIfAborted()
+      try {
+        const description = (await describe(asset, signal)).trim()
+        if (description !== '') described.push({ index: assets.indexOf(asset) + 1, text: description.slice(0, 300) })
+      } catch (error) {
+        signal?.throwIfAborted()
+        warnings.push(`${asset.name} 内容理解失败：${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(DESCRIBE_CONCURRENCY, targets.length) }, worker))
+  return described.sort((left, right) => left.index - right.index)
+}
+
+/**
+ * 只重写方案里的一段，其余段（含素材分配）逐字段保留。
+ * @param llm - 文本模型。
+ * @param input - 原自动化入参（主题、模板约束沿用）。
+ * @param plan - 当前已归一化的方案。
+ * @param segmentIndex - 目标段序号（从 1 开始，与 plan.segments[].index 一致）。
+ * @param instruction - 用户对这一段的具体要求。
+ * @param signal - 取消信号。
+ */
+export async function replanSegment(
+  llm: LlmRunner,
+  input: AutomationInput,
+  plan: AutomationPlan,
+  segmentIndex: number,
+  instruction: string,
+  signal?: AbortSignal,
+): Promise<AutomationPlan> {
+  if (!Number.isInteger(segmentIndex) || segmentIndex < 1 || segmentIndex > plan.segments.length) {
+    throw new Error(`段号 ${segmentIndex} 超出范围：当前方案共 ${plan.segments.length} 段`)
+  }
+  const request = instruction.trim()
+  if (request === '') throw new Error('请填写对这一段的具体要求')
+  const prompt = buildPlanPrompt(input, [])
+  const target = plan.segments[segmentIndex - 1]
+  if (target === undefined) throw new Error(`段号 ${segmentIndex} 超出范围：当前方案共 ${plan.segments.length} 段`)
+  const context = plan.segments.map(segment => ({
+    index: segment.index,
+    narration: segment.narration,
+    caption: segment.caption,
+    durationSec: Math.round(segment.durationMs / 100) / 10,
+  }))
+  const user = [
+    prompt.user,
+    `当前分镜：\n${JSON.stringify(context, null, 2)}`,
+    `只改写第 ${segmentIndex} 段（当前：${JSON.stringify(target.caption || target.narration)}）。要求：${request.slice(0, 1000)}`,
+    '只输出一个 JSON 对象：{"narration":"...","caption":"...","durationSec":3.5,"visualHint":"..."}；不要输出其它段。',
+  ].join('\n\n')
+  const rawText = await llm.complete({
+    system: prompt.system,
+    user,
+    maxTokens: 2000,
+    purpose: 'repair',
+    ...(signal === undefined ? {} : { signal }),
+  })
+  const parsed = parseJsonReply(rawText)
+  const record = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as RawSegment : {}
+  const fields = normalizeSegmentFields(record)
+  if (fields.narration === '' && fields.caption === '') throw new Error('模型没有返回这一段的有效文案，请重试')
+  const segments = plan.segments.map(segment => segment.index === segmentIndex
+    ? {
+      ...segment,
+      narration: fields.narration,
+      caption: fields.caption === '' ? fields.narration.slice(0, 20) : fields.caption,
+      durationMs: fields.durationMs,
+    }
+    : segment)
+  const totalDurationMs = segments.reduce((sum, segment) => sum + segment.durationMs, 0)
+  // 只移除与目标段相关的旧提示，其余段的警告原样保留。
+  const label = `第 ${segmentIndex} 段`
+  const warnings = plan.warnings.filter(warning => !warning.startsWith(label))
+  return {
+    ...plan,
+    segments,
+    totalDurationMs,
+    warnings: [...warnings, `${label}已按要求重写`],
+  }
 }
 
 /**
@@ -346,6 +565,11 @@ export async function buildAutomationDraft(
           startMs: cursorMs,
           durationMs: segment.durationMs,
           kind: segment.assetKind === 'video' ? 'video' : 'image',
+          ...(segment.sourceStartMs === undefined ? {} : { trimStartMs: segment.sourceStartMs }),
+          ...(segment.speed === undefined ? {} : { speed: segment.speed }),
+          ...(segment.volume === undefined ? {} : { volume: segment.volume }),
+          ...(segment.keyframes === undefined ? {} : { keyframes: segment.keyframes }),
+          ...(segment.transition === undefined ? {} : { transition: segment.transition }),
         })
       } catch (error) {
         warnings.push(`第 ${segment.index} 段素材添加失败：${error instanceof Error ? error.message : String(error)}`)
@@ -354,17 +578,42 @@ export async function buildAutomationDraft(
     const label = segment.kind === 'visual' ? segment.caption : segment.narration || segment.caption
     if (label !== '') {
       const boxed = caption === 'boxed'
-      await addText(project.id, {
-        text: label,
-        startMs: cursorMs,
-        durationMs: segment.durationMs,
-        fontSize: segment.kind === 'visual' ? (boxed ? 6 : 5.5) : 9,
-        bold: segment.kind === 'text' || boxed,
-        color: segment.kind === 'visual' ? (caption === 'yellow' && !boxed ? '#FFE14D' : '#FFFFFF') : '#FFFFFF',
-        backgroundColor: segment.kind === 'visual' ? (boxed ? accent : '#000000') : accent,
-        backgroundAlpha: segment.kind === 'visual' ? (boxed ? 0.85 : 0.55) : 0.8,
-        transformY: segment.kind === 'visual' ? 0.42 : 0,
-      })
+      // 有重点词下标时按词拆成多段轮流高亮（卡拉 OK 式）；否则保持单段字幕。
+      const emphasis = (segment.emphasis ?? []).filter(at => at >= 0 && at < label.length)
+      if (segment.kind === 'visual' && emphasis.length > 0) {
+        const boundaries = [...new Set([0, ...emphasis, label.length])].sort((left, right) => left - right)
+        const span = segment.durationMs / Math.max(1, boundaries.length - 1)
+        for (let part = 0; part < boundaries.length - 1; part += 1) {
+          const slice = label.slice(boundaries[part], boundaries[part + 1]).trim()
+          if (slice === '') continue
+          const highlighted = emphasis.includes(boundaries[part] ?? -1)
+          await addText(project.id, {
+            text: slice,
+            startMs: Math.round(cursorMs + part * span),
+            durationMs: Math.round(span),
+            fontSize: boxed ? 6 : 5.5,
+            bold: highlighted || boxed,
+            color: highlighted ? '#FFE14D' : '#FFFFFF',
+            backgroundColor: boxed ? accent : '#000000',
+            backgroundAlpha: boxed ? 0.85 : 0.55,
+            transformY: 0.42,
+          })
+        }
+      } else {
+        await addText(project.id, {
+          text: label,
+          startMs: cursorMs,
+          durationMs: segment.durationMs,
+          fontSize: segment.kind === 'visual' ? (boxed ? 6 : 5.5) : 9,
+          bold: segment.kind === 'text' || boxed,
+          color: segment.kind === 'visual' ? (caption === 'yellow' && !boxed ? '#FFE14D' : '#FFFFFF') : '#FFFFFF',
+          backgroundColor: segment.kind === 'visual' ? (boxed ? accent : '#000000') : accent,
+          backgroundAlpha: segment.kind === 'visual' ? (boxed ? 0.85 : 0.55) : 0.8,
+          transformY: segment.kind === 'visual' ? 0.42 : 0,
+          strokeColor: segment.kind === 'visual' ? '#000000' : '',
+          strokeWidth: segment.kind === 'visual' ? 0.06 : 0,
+        })
+      }
     }
     cursorMs += segment.durationMs
   }
@@ -408,47 +657,6 @@ export async function buildAutomationDraft(
     overwrite: input.overwrite,
   }, signal)
   return { projectId: project.id, draft, warnings }
-}
-
-function runProcess(
-  command: string,
-  args: string[],
-  signal: AbortSignal,
-  timeoutMs: number,
-): Promise<{ code: number; stdout: string; stderr: string }> {
-  return new Promise((resolveProcess, reject) => {
-    const child = spawn(command, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
-    let stdout = ''
-    let stderr = ''
-    const timer = setTimeout(() => { child.kill(); reject(new Error(`${command} 超时`)) }, timeoutMs)
-    const abort = () => { child.kill(); reject(new Error('操作已取消')) }
-    signal.addEventListener('abort', abort, { once: true })
-    child.stdout.on('data', (chunk: Buffer) => { stdout = (stdout + chunk.toString()).slice(-4000) })
-    child.stderr.on('data', (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-4000) })
-    child.on('error', (error) => {
-      clearTimeout(timer)
-      signal.removeEventListener('abort', abort)
-      reject(error)
-    })
-    child.on('close', (code) => {
-      clearTimeout(timer)
-      signal.removeEventListener('abort', abort)
-      resolveProcess({ code: code ?? -1, stdout, stderr })
-    })
-  })
-}
-
-/** ffmpeg executable: `FFMPEG_PATH` overrides the PATH lookup. */
-function ffmpegCommand(): string {
-  return (process.env.FFMPEG_PATH ?? '').trim() || 'ffmpeg'
-}
-
-async function hasFfmpeg(signal: AbortSignal): Promise<boolean> {
-  try {
-    return (await runProcess(ffmpegCommand(), ['-version'], signal, 10_000)).code === 0
-  } catch {
-    return false
-  }
 }
 
 /** Reason the timeline cannot be previewed locally; `null` means it can. */
@@ -523,6 +731,46 @@ export async function renderAutomationPreview(
   // 预览成功后再读取实际宽高/时长；读取不到就用规划值，绝不因为探测失败让预览失败。
   const facts = await previewMediaFacts(output, plan)
   return { path: output, skipped: null, warnings, ...facts }
+}
+
+/**
+ * 预览回看自评：从渲染好的预览里抽若干帧，交给视觉模型检查字幕遮挡、节奏和画面匹配，
+ * 返回中文改进建议。没有预览文件或抽帧失败时返回空数组，不影响主流程。
+ * @param llm - 提供 complete 的文本/视觉模型。
+ * @param previewPath - 已渲染的预览视频。
+ * @param plan - 对应分镜方案，用于给出时间坐标。
+ * @param signal - 取消信号。
+ */
+export async function reviewAutomationPreview(
+  llm: LlmRunner,
+  previewPath: string,
+  plan: AutomationPlan,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  if (previewPath === '') return []
+  const abort = signal ?? new AbortController().signal
+  if (!await hasFfmpeg(abort)) return []
+  const sampleMs = [0.15, 0.45, 0.8].map(ratio => Math.round(plan.totalDurationMs * ratio))
+  const images: Array<{ data: Uint8Array; mediaType: 'image/png' }> = []
+  for (const at of sampleMs) {
+    try {
+      images.push(await extractVideoFrame(previewPath, at * 2, abort, ffmpegCommand()))
+    } catch {
+      abort.throwIfAborted()
+    }
+  }
+  if (images.length === 0) return []
+  const reply = await llm.complete({
+    system: [
+      '你是短视频成片审片人。看预览截帧，检查三件事：字幕是否遮挡主体或超出安全区、镜头节奏是否拖沓或跳切、画面是否与文案匹配。',
+      '只输出问题清单，每条一行、不超过 30 字、以“- ”开头；没有问题就输出“- 无明显问题”。',
+    ].join('\n'),
+    user: `成片《${plan.title}》，共 ${plan.segments.length} 段、${(plan.totalDurationMs / 1000).toFixed(1)} 秒。截帧来自约 15%、45%、80% 处，请点评。`,
+    images,
+    maxTokens: 600,
+    ...(signal === undefined ? {} : { signal }),
+  })
+  return reply.split(/\r?\n/).map(line => line.replace(/^[-*\d.\s]+/, '').trim()).filter(line => line !== '')
 }
 
 /** Directory holding automation records (not drafts); drafts stay in the configured VectCut root. */
@@ -792,6 +1040,8 @@ export interface ResumeAutomationOptions {
   /** 记录里还没有分镜方案时用来重新规划；已有方案时可以不传。 */
   readonly llm?: LlmRunner | undefined
   readonly signal?: AbortSignal | undefined
+  /** 重新规划时是否看图理解素材（与首次规划一致）。 */
+  readonly describeAssets?: PlanAutomationOptions['describeAssets'] | undefined
   /** 测试注入点：默认使用真实草稿/安装/预览/编辑器实现。 */
   readonly build?: typeof buildAutomationDraft | undefined
   readonly install?: typeof installSavedDraft | undefined
@@ -858,7 +1108,7 @@ export async function resumeAutomation(
       skipped.push('plan')
     } else {
       await update({ phase: 'planning', progress: { done: 0, total: 4, label: '规划分镜' } })
-      plan = await planAutomation(options.llm as LlmRunner, input, signal)
+      plan = await planAutomation(options.llm as LlmRunner, input, signal, { describeAssets: options.describeAssets })
       await update({ plan })
       ran.push('plan')
     }

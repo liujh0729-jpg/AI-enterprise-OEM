@@ -1,11 +1,11 @@
-.social { display: grid; gap: 16px; width: 100%; max-width: 1360px; margin: 0 auto; color: var(--dsw-alias-label-primary); }
+.social { box-sizing: border-box; display: grid; gap: 16px; width: 100%; padding: 16px 16px 40px; color: var(--dsw-alias-label-primary); }
 /* 世界头部：标题与状态动作两端对齐，窄宽度整体换行而不挤压标题。 */
-.worldHeader { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
-.worldHeading { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.worldMark { display: grid; flex: 0 0 40px; width: 40px; height: 40px; place-items: center; border-radius: var(--dsw-radius-round); corner-shape: round; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-link); }
-.worldHeading h1 { margin: 0; font-size: 20px; font-weight: 500; }
-.worldHeading p { margin: 2px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; overflow-wrap: anywhere; }
-.worldWarning { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; overflow-wrap: anywhere; }
+.worldHeader { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; min-width: 0; margin-bottom: 4px; }
+.worldHeading { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.worldMark { display: grid; flex: 0 0 32px; width: 32px; height: 32px; place-items: center; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-link); }
+.worldHeading h1 { margin: 0; font-size: 20px; line-height: 28px; font-weight: 500; letter-spacing: -0.01em; }
+.worldActions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.worldWarning { margin: 0; padding: 10px 12px; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); font-size: 12px; overflow-wrap: anywhere; }
 .productShell { display: grid; grid-template-columns: 212px minmax(0, 1fr); align-items: start; gap: 16px; min-width: 0; }
 .productNav { display: grid; gap: 20px; padding: 12px; border-radius: var(--dsw-radius-xl); background: var(--dsw-alias-card-fill); box-shadow: var(--dsw-elevation-panel); }
 .navGroup { display: grid; gap: 4px; }
@@ -147,6 +147,7 @@
 @media (max-width: 520px) {
   .hero { flex-direction: column; }
   .worldHeader { flex-direction: column; align-items: stretch; }
+  .worldActions { justify-content: flex-start; }
   .card { padding: 16px; }
   .workspaceToolbar { flex-direction: column; align-items: stretch; }
   .formRow, .channelGrid, .capabilities, .profileStats { grid-template-columns: minmax(0, 1fr); }

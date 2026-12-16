@@ -5,11 +5,28 @@ import { Readable, PassThrough } from 'node:stream'
 import type { IncomingMessage } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { attachExternalOrRollback, signedLibrary, signEntryExternal } from '../src/assets/external.ts'
+import { attachExternalOrRollback, ExternalAttachError, signedLibrary, signEntryExternal } from '../src/assets/external.ts'
 import { saveUploadStream } from '../src/assets/files.ts'
 import { attachExternal, listLibrary, upsertEntry } from '../src/assets/library.ts'
 import { assetChannelStatus } from '../src/media/asset-oss.ts'
 import { defaultSettings } from '../src/settings.ts'
+
+/** 注入台账写回失败：只包一层 attachExternal，其余台账函数保持真实实现。 */
+const ledgerGate = vi.hoisted(() => ({ failWrites: 0 }))
+
+vi.mock('../src/assets/library.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/assets/library.ts')>()
+  return {
+    ...actual,
+    attachExternal: async (...args: Parameters<typeof actual.attachExternal>) => {
+      if (ledgerGate.failWrites > 0) {
+        ledgerGate.failWrites -= 1
+        throw new Error('EIO: 注入的台账写入失败')
+      }
+      return actual.attachExternal(...args)
+    },
+  }
+})
 
 let workspace = ''
 const savedEnv: Record<string, string | undefined> = {}
@@ -27,6 +44,7 @@ const ENV_KEYS = [
 
 beforeEach(async () => {
   workspace = await mkdtemp(join(tmpdir(), 'drama-external-'))
+  ledgerGate.failWrites = 0
   for (const key of ENV_KEYS) {
     savedEnv[key] = process.env[key]
     Reflect.deleteProperty(process.env, key)
@@ -42,12 +60,26 @@ afterEach(async () => {
   await rm(workspace, { recursive: true, force: true })
 })
 
-/** 最小 ctx：凭据服务不可用，通道凭据走环境变量回退。 */
-function fakeCtx(): Context {
+/** 最小 ctx：凭据服务不可用，通道凭据走环境变量回退；可选注入数字资产服务。 */
+function fakeCtx(platformAssets?: {
+  upload: (input: { path: string; filename?: string }) => Promise<{ id: number; url: string }>
+  status?: () => Promise<{ storageReady: boolean; detail: string }>
+}): Context {
+  const services: Record<string, unknown> = {}
+  if (platformAssets !== undefined) services.awbotdshPlatformAssets = platformAssets
   return {
     credentials: { resolve: async () => null },
-    get: () => undefined,
+    get: (name: string) => services[name],
+    logger: { warn: () => undefined },
   } as unknown as Context
+}
+
+/** 数字资产服务：上传成功、存储就绪，资产 id 固定。 */
+function platformCtx(): Context {
+  return fakeCtx({
+    upload: async () => ({ id: 11, url: 'https://cdn.example.com/11.png' }),
+    status: async () => ({ storageReady: true, detail: '' }),
+  })
 }
 
 function libraryFile(projectId: string): string {
@@ -146,43 +178,86 @@ describe('资产台账外链稳定事实', () => {
 })
 
 describe('外链失败回滚', () => {
-  it('上传成功后写台账；外链失败时删除新文件与台账条目', async () => {
+  it('平台未就绪时上传失败：删除新文件与台账条目，错误可操作', async () => {
     const dir = join(workspace, 'p1', 'assets', 'uploads')
     await mkdir(dir, { recursive: true })
     const file = join(dir, 'x.png')
     await writeFile(file, 'bytes')
     const entry = await upsertEntry(workspace, 'p1', { name: 'x.png', relative: 'assets/uploads/x.png', kind: 'uploads' })
-    // TOS 已启用但缺少 AK/SK：上传在读取凭据后立即失败，不触网。
-    const settings = { ...defaultSettings(), assetChannel: 'tos' as const, tosEnabled: true, tosBucket: 'demo' }
+    const notReady: Context = fakeCtx({
+      upload: async () => { throw new Error('不应调用上传') },
+      status: async () => ({ storageReady: false, detail: '存储未配置' }),
+    })
 
     await expect(attachExternalOrRollback({
-      ctx: fakeCtx(),
-      settings,
+      ctx: notReady,
+      settings: defaultSettings(),
       workspaceDir: workspace,
       projectId: 'p1',
       entry,
       filePath: file,
       createdFile: true,
       createdEntry: true,
-    })).rejects.toThrow(/TOS/)
+    })).rejects.toThrow(/存储未配置/)
 
     expect(await readdir(dir)).toEqual([])
     expect((await listLibrary(workspace, 'p1')).entries).toHaveLength(0)
   })
 
-  it('外链成功时返回现签 URL，台账仍不落 URL', async () => {
-    process.env.ALIYUN_OSS_ACCESS_KEY_ID = 'AKID'
-    process.env.ALIYUN_OSS_ACCESS_KEY_SECRET = 'SECRET'
-    vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 200 })))
+  it('外链成功时返回平台稳定地址，台账按平台通道保存', async () => {
     const dir = join(workspace, 'p1', 'assets', 'uploads')
     await mkdir(dir, { recursive: true })
     const file = join(dir, 'y.png')
     await writeFile(file, 'bytes')
     const entry = await upsertEntry(workspace, 'p1', { name: 'y.png', relative: 'assets/uploads/y.png', kind: 'uploads' })
-    const settings = { ...defaultSettings(), assetChannel: 'aliyun' as const, aliyunOssBucket: 'demo' }
 
     const result = await attachExternalOrRollback({
-      ctx: fakeCtx(),
+      ctx: platformCtx(),
+      settings: defaultSettings(),
+      workspaceDir: workspace,
+      projectId: 'p1',
+      entry,
+      filePath: file,
+      createdFile: true,
+      createdEntry: true,
+    })
+
+    expect(result.external.channel).toBe('platform')
+    expect(result.external.key).toBe('11')
+    expect(result.entry.externalUrl).toBe('https://cdn.example.com/11.png')
+    const raw = await readFile(libraryFile('p1'), 'utf8')
+    expect(raw).not.toContain('Signature=')
+  })
+})
+
+describe('外链失败补偿（对象已上传、台账写回失败）', () => {
+  /** 断言失败并取回带补偿结果的错误；成功返回时直接让测试失败。 */
+  async function attachExpectingFailure(input: Parameters<typeof attachExternalOrRollback>[0]): Promise<ExternalAttachError> {
+    try {
+      await attachExternalOrRollback(input)
+    } catch (error) {
+      if (error instanceof ExternalAttachError) return error
+      throw error
+    }
+    throw new Error('预期外链写回失败，但调用成功了')
+  }
+
+  /** 平台服务已就绪的上传夹具：对象 key 就是平台资产 id。 */
+  async function aliyunFixture(name: string): Promise<{ file: string; settings: ReturnType<typeof defaultSettings> }> {
+    const dir = join(workspace, 'p1', 'assets', 'uploads')
+    await mkdir(dir, { recursive: true })
+    const file = join(dir, name)
+    await writeFile(file, 'bytes')
+    return { file, settings: defaultSettings() }
+  }
+
+  it('本次新建条目的台账写回失败：删除条目与文件，并如实报告 removed', async () => {
+    const { file, settings } = await aliyunFixture('x.png')
+    const entry = await upsertEntry(workspace, 'p1', { name: 'x.png', relative: 'assets/uploads/x.png', kind: 'uploads' })
+    ledgerGate.failWrites = 1 // 只让第一次写回失败；回滚必须成功
+
+    const error = await attachExpectingFailure({
+      ctx: platformCtx(),
       settings,
       workspaceDir: workspace,
       projectId: 'p1',
@@ -192,27 +267,113 @@ describe('外链失败回滚', () => {
       createdEntry: true,
     })
 
-    expect(result.external.channel).toBe('aliyun')
-    expect(result.external.url).toContain('Signature=')
-    expect(result.entry.externalUrl).toBeUndefined()
-    expect(result.entry.externalKey).toBe('drama-assets/p1/assets/uploads/y.png')
+    expect(error.compensation).toBe('removed')
+    expect(error.external?.key).toBe('11')
+    expect(await readdir(join(workspace, 'p1', 'assets', 'uploads'))).toEqual([])
+    expect((await listLibrary(workspace, 'p1')).entries).toEqual([])
+  })
+
+  it('既有条目的台账写回失败：保留 key 并标 pending，不落 URL', async () => {
+    const { file, settings } = await aliyunFixture('y.png')
+    await upsertEntry(workspace, 'p1', { name: 'y.png', relative: 'assets/uploads/y.png', kind: 'uploads' })
+    const entry = (await listLibrary(workspace, 'p1')).entries[0]!
+    ledgerGate.failWrites = 1 // 只让第一次写回失败；pending 标记必须成功
+
+    const error = await attachExpectingFailure({
+      ctx: platformCtx(),
+      settings,
+      workspaceDir: workspace,
+      projectId: 'p1',
+      entry,
+      filePath: file,
+    })
+
+    expect(error.compensation).toBe('pending')
+    const pending = error.pendingEntry
+    expect(pending?.externalPending).toBe(true)
+    expect(pending?.externalKey).toBe('11')
     const raw = await readFile(libraryFile('p1'), 'utf8')
+    expect(raw).toMatch(/"externalPending":\s*true/)
     expect(raw).not.toContain('Signature=')
+    expect(raw).not.toContain('externalUrl')
+  })
+
+  it('重试 pending 的旧对象存储条目幂等：只补写台账、不重复上传，也不产生重复行', async () => {
+    const { file } = await aliyunFixture('z.png')
+    await upsertEntry(workspace, 'p1', { name: 'z.png', relative: 'assets/uploads/z.png', kind: 'uploads' })
+    // 旧台账遗留：预签名通道的 pending 行只存 key，可重新签名即可完成，无需再上传。
+    await attachExternal(workspace, 'p1', 'assets/uploads/z.png', {
+      key: 'drama-assets/p1/hash.png',
+      channel: 'aliyun',
+      pending: true,
+    })
+    const pending = (await listLibrary(workspace, 'p1')).entries[0]!
+    process.env.ALIYUN_OSS_ACCESS_KEY_ID = 'AKID'
+    process.env.ALIYUN_OSS_ACCESS_KEY_SECRET = 'SECRET'
+    const fetchMock = vi.fn(async () => new Response('', { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const settings = { ...defaultSettings(), assetChannel: 'aliyun' as const, aliyunOssBucket: 'demo' }
+
+    const retried = await attachExternalOrRollback({
+      ctx: fakeCtx(),
+      settings,
+      workspaceDir: workspace,
+      projectId: 'p1',
+      entry: pending,
+      filePath: file,
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(retried.entry.externalPending).toBeUndefined()
+    expect(retried.entry.externalKey).toBe(pending.externalKey)
+    expect((await listLibrary(workspace, 'p1')).entries).toHaveLength(1)
+  })
+
+  it('正常成功保留条目，不做任何回滚', async () => {
+    const { file, settings } = await aliyunFixture('w.png')
+    await upsertEntry(workspace, 'p1', { name: 'w.png', relative: 'assets/uploads/w.png', kind: 'uploads' })
+    const entry = (await listLibrary(workspace, 'p1')).entries[0]!
+
+    const result = await attachExternalOrRollback({
+      ctx: platformCtx(),
+      settings,
+      workspaceDir: workspace,
+      projectId: 'p1',
+      entry,
+      filePath: file,
+    })
+
+    expect(result.entry.externalPending).toBeUndefined()
+    expect(result.entry.externalKey).toBe('11')
+    expect(await readdir(join(workspace, 'p1', 'assets', 'uploads'))).toEqual(['w.png'])
+    expect((await listLibrary(workspace, 'p1')).entries).toHaveLength(1)
   })
 })
 
 describe('本地通道公开可达性', () => {
-  it('没有公开地址时状态为未就绪并给出明确指引', async () => {
-    const missing = await assetChannelStatus(fakeCtx(), { ...defaultSettings(), assetChannel: 'local', assetPublicBaseUrl: '' })
-    expect(missing.ready).toBe(false)
-    expect(String(missing.detail)).toContain('公开地址')
+  const statusOf = (assetPublicBaseUrl: string): Promise<Record<string, unknown>> =>
+    assetChannelStatus(fakeCtx(), { ...defaultSettings(), assetChannel: 'local', assetPublicBaseUrl })
 
-    const configured = await assetChannelStatus(fakeCtx(), {
-      ...defaultSettings(),
-      assetChannel: 'local',
-      assetPublicBaseUrl: 'http://[::1]:3080',
-    })
-    expect(configured.ready).toBe(true)
+  it('没有公开地址时状态为未就绪并给出明确指引', async () => {
+    const missing = await statusOf('')
+    expect(missing.ready).toBe(false)
+    expect(String(missing.detail)).toContain('IPv6 直连缺少公开地址')
+  })
+
+  it('合法 IPv6 / 域名地址时状态就绪，detail 明确已配置', async () => {
+    for (const address of ['http://[::1]:3080', 'http://[240e::1]:3080/', 'https://assets.example.com']) {
+      const configured = await statusOf(address)
+      expect(configured.ready, address).toBe(true)
+      expect(String(configured.detail), address).toContain('IPv6 直连已配置')
+    }
+  })
+
+  it('地址非法时状态为未就绪，detail 指出地址无效而不是已配置', async () => {
+    const invalid = await statusOf('http://240e::1:3080')
+    expect(invalid.ready).toBe(false)
+    expect(String(invalid.detail)).toContain('IPv6 直连地址无效')
+    expect(String(invalid.detail)).not.toContain('已配置')
+    // 原始值仍回显，方便用户看到自己填了什么并修正。
+    expect(invalid.publicBaseUrl).toBe('http://240e::1:3080')
   })
 })
 

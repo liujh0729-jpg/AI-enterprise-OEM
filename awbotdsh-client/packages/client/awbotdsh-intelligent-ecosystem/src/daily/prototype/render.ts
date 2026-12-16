@@ -1,5 +1,6 @@
 /** 原型渲染：SVG、交互 HTML、Markdown 与文字稿。全部纯 TS，不依赖 DOM。 */
 import { escapeXml, escapeHtml } from '../../shared/xml.ts'
+import { RUNTIME_SOURCE } from './runtime.ts'
 import type { PrototypeAction, PrototypeDoc, PrototypeNode, PrototypePage, TextStyle } from './types.ts'
 
 export interface RenderAsset {
@@ -9,7 +10,8 @@ export interface RenderAsset {
 
 export type AssetLookup = (assetId: string) => RenderAsset | undefined
 
-const FONT_STACK = 'system-ui, "Microsoft YaHei", "Noto Sans SC", "PingFang SC", sans-serif'
+// 字体栈写进 HTML 的 style="..." 属性：只能用单引号，双引号会截断整个属性。
+const FONT_STACK = "system-ui, 'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', sans-serif"
 
 function attr(value: string | number | undefined): string {
   return value === undefined ? '' : escapeXml(String(value))
@@ -76,7 +78,8 @@ function safeColor (value: unknown, fallback: string): string {
 
 function safeFont (value: unknown): string {
   const raw = typeof value === 'string' ? value.trim() : ''
-  return raw && FONT_VALUE.test(raw) ? raw : FONT_STACK
+  // style 属性由双引号包裹，字体名里的双引号统一换成单引号，避免属性被提前截断。
+  return raw && FONT_VALUE.test(raw) ? raw.replace(/"/gu, "'") : FONT_STACK
 }
 
 function safeNumber (value: unknown, fallback: number, min = 0, max = 100_000): number {
@@ -223,7 +226,8 @@ function cssText(node: PrototypeNode): string {
     `font-style:${style.italic ? 'italic' : 'normal'}`,
     `text-align:${style.align === 'center' || style.align === 'right' || style.align === 'justify' ? style.align : 'left'}`,
     `justify-content:${style.align === 'center' ? 'center' : style.align === 'right' ? 'flex-end' : 'flex-start'}`,
-    `align-items:${style.verticalAlign === 'middle' ? 'center' : style.verticalAlign === 'bottom' ? 'flex-end' : 'flex-start'}`,
+    // 文字默认垂直居中，与 Axure 按钮/文本块的观感一致；显式指定时才贴顶或贴底。
+    `align-items:${style.verticalAlign === 'top' ? 'flex-start' : style.verticalAlign === 'bottom' ? 'flex-end' : 'center'}`,
     'white-space:pre-wrap',
     'overflow:hidden',
     'width:100%',
@@ -322,15 +326,22 @@ function htmlNode(node: PrototypeNode, assets: AssetLookup, depth = 0): string {
   return `<div${data} style="${style}">${htmlText(node, node.text)}</div>`
 }
 
-function collectActions(doc: PrototypeDoc): { pages: Record<string, PrototypeAction[]>; nodes: Record<string, PrototypeAction[]> } {
-  const pages: Record<string, PrototypeAction[]> = {}
-  const nodes: Record<string, PrototypeAction[]> = {}
-  const flatten = (interactions: PrototypeNode['interactions']  ): PrototypeAction[] =>
-    (interactions ?? []).flatMap(interaction => interaction.cases.flatMap(entry => entry.actions))
+/** 把节点/页面的交互拍平成「事件 → 动作」列表；每个动作带上所属事件，运行时据此分派。 */
+function collectActions(doc: PrototypeDoc): {
+  pages: Record<string, Array<PrototypeAction & { event: string }>>
+  nodes: Record<string, Array<PrototypeAction & { event: string }>>
+  pageActions: Array<PrototypeAction & { event: string }>
+} {
+  const pages: Record<string, Array<PrototypeAction & { event: string }>> = {}
+  const nodes: Record<string, Array<PrototypeAction & { event: string }>> = {}
+  const pageActions: Array<PrototypeAction & { event: string }> = []
+  const flatten = (interactions: PrototypeNode['interactions']): Array<PrototypeAction & { event: string }> =>
+    (interactions ?? []).flatMap(interaction => interaction.cases.flatMap(entry =>
+      entry.actions.map(action => ({ ...action, event: interaction.event }))))
   const walk = (list: PrototypeNode[]): void => {
     for (const node of list) {
       const actions = flatten(node.interactions)
-      if (actions.length) nodes[node.id] = actions
+      if (actions.length) nodes[node.id] = [...(nodes[node.id] ?? []), ...actions]
       if (node.children) walk(node.children)
       for (const state of node.states ?? []) walk(state.nodes)
     }
@@ -340,7 +351,7 @@ function collectActions(doc: PrototypeDoc): { pages: Record<string, PrototypeAct
     if (actions.length) pages[page.id] = actions
     walk(page.nodes)
   }
-  return { pages, nodes }
+  return { pages, nodes, pageActions }
 }
 
 export interface HtmlOptions {
@@ -356,6 +367,7 @@ export function renderHtml(doc: PrototypeDoc, assets: AssetLookup, options: Html
     return `<section class="proto-page" data-page-id="${attr(page.id)}" style="width:${safeNumber(page.width, 0, 0, 100_000)}px;height:${safeNumber(page.height, 0, 0, 100_000)}px;background:${attr(page.background ?? doc.canvas.background)};${active ? '' : 'display:none'}">${page.nodes.map(node => htmlNode(node, assets)).join('')}</section>`
   }).join('')
   const actions = JSON.stringify(collectActions(doc)).replace(/</gu, '\\u003c')
+  const variables = JSON.stringify(Object.fromEntries((doc.variables ?? []).map(variable => [variable.name, variable.value]))).replace(/</gu, '\\u003c')
   const title = escapeHtml(options.title ?? doc.title)
   return `<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>${title}</title>
@@ -364,59 +376,16 @@ export function renderHtml(doc: PrototypeDoc, assets: AssetLookup, options: Html
 #proto-bar{position:sticky;top:0;z-index:20;display:flex;gap:6px;padding:8px 12px;background:#111827;color:#F9FAFB;overflow:auto}
 #proto-bar button{border:0;border-radius:6px;padding:6px 12px;background:#374151;color:#F9FAFB;cursor:pointer;font-size:13px}
 #proto-bar button.active{background:#2563EB}
-#proto-stage{min-height:100vh;padding:16px;display:flex;justify-content:center}
-.proto-page{position:relative;overflow:hidden;flex:none;box-shadow:0 8px 30px rgba(15,23,42,.18)}
+#proto-stage{min-height:100vh;padding:16px;display:flex;overflow:auto}
+.proto-page{position:relative;overflow:hidden;flex:none;margin:auto;box-shadow:0 8px 30px rgba(15,23,42,.18)}
 .proto-page .txt{overflow:hidden}
 [hidden]{display:none!important}
 </style></head>
 <body>
 <div id="proto-bar">${tabs}</div>
 <div id="proto-stage">${sections}</div>
-<script>window.__PROTO_ACTIONS__=${actions};</script>
-<script>
-(function(){
-  var data = window.__PROTO_ACTIONS__ || {pages:{},nodes:{}};
-  function pageEl(id){return document.querySelector('.proto-page[data-page-id="'+id+'"]')}
-  function showPage(id){
-    if(!pageEl(id)) return;
-    document.querySelectorAll('.proto-page').forEach(function(el){el.style.display = el.getAttribute('data-page-id')===id ? '' : 'none'});
-    document.querySelectorAll('#proto-bar button').forEach(function(btn){btn.classList.toggle('active', btn.getAttribute('data-page-target')===id)});
-    var list = data.pages[id] || []; run(list);
-  }
-  function nodeEl(id){return document.querySelector('[data-node-id="'+id+'"]')}
-  function run(list){
-    (list||[]).forEach(function(action){
-      if(!action) return;
-      if(action.type==='navigate' && action.pageId){ showPage(action.pageId); return; }
-      if(action.type==='openLink' && action.url){ if(action.target==='_blank') window.open(action.url,'_blank','noopener'); else window.location.href=action.url; return; }
-      if(action.type==='show' || action.type==='hide' || action.type==='toggle'){
-        (action.targetIds||[]).forEach(function(id){var el=nodeEl(id); if(!el) return; if(action.type==='show') el.hidden=false; else if(action.type==='hide') el.hidden=true; else el.hidden=!el.hidden;});
-        return;
-      }
-      if(action.type==='setPanelState'){
-        var panel=document.querySelector('[data-panel-id="'+action.panelId+'"]'); if(!panel) return;
-        var states=Array.prototype.slice.call(panel.querySelectorAll(':scope > [data-panel-state]')); if(!states.length) return;
-        var target=states.find(function(el){return el.getAttribute('data-panel-state')===action.stateId});
-        if(!target && action.stateId==='next'){var i=states.findIndex(function(el){return !el.hidden}); target=states[(i+1)%states.length];}
-        if(!target && action.stateId==='prev'){var j=states.findIndex(function(el){return !el.hidden}); target=states[(j-1+states.length)%states.length];}
-        if(!target && action.stateId==='last') target=states[states.length-1];
-        if(!target && (action.stateId==='first' || action.stateId==='')) target=states[0];
-        if(target){ states.forEach(function(el){el.hidden = el!==target}); }
-      }
-    });
-  }
-  document.addEventListener('click', function(event){
-    var tab = event.target.closest && event.target.closest('[data-page-target]');
-    if(tab){ showPage(tab.getAttribute('data-page-target')); return; }
-    var node = event.target.closest && event.target.closest('[data-node-id]');
-    if(!node) return;
-    var list = data.nodes[node.getAttribute('data-node-id')] || [];
-    if(list.length){ event.preventDefault(); run(list); }
-  });
-  var initial = ${JSON.stringify(initial ?? null)};
-  if(initial) showPage(initial);
-})();
-</script></body></html>`
+<script>window.__PROTO_ACTIONS__=${actions};window.__PROTO_VARS__=${variables};window.__PROTO_INITIAL__=${JSON.stringify(initial ?? null)};</script>
+<script>${RUNTIME_SOURCE}</script></body></html>`
 }
 
 export interface MarkdownOptions {
@@ -436,7 +405,9 @@ function actionText(action: PrototypeAction, pageNames: Map<string, string>): st
   if (action.type === 'hide') return `隐藏 ${(action.targetIds ?? []).join('、')}`
   if (action.type === 'toggle') return `切换显示 ${(action.targetIds ?? []).join('、')}`
   if (action.type === 'setPanelState') return `设置面板 ${action.panelId ?? ''} 状态 ${action.stateId ?? ''}`
-  if (action.type === 'setText') return `设置文本 ${action.targetId ?? ''}`
+  if (action.type === 'setText') return `设置文本 ${(action.targetIds ?? [action.targetId ?? '']).join('、')}`
+  if (action.type === 'moveBy') return `移动 ${(action.targetIds ?? []).join('、')} (${action.dx ?? 0}, ${action.dy ?? 0})`
+  if (action.type === 'setVariable') return `设置变量 ${action.variable ?? ''} = ${action.value ?? ''}`
   return `未支持动作${action.nativeType ? `（${action.nativeType}）` : ''}${action.detail ? `：${action.detail}` : ''}`
 }
 

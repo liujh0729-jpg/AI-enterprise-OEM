@@ -4,14 +4,17 @@
 
 ## Summary
 
-独立运行在 AWBotDSH 客户端的智慧生态插件：把原「智慧工作」与「小世界」合并为一个侧栏入口。入口下收拢世界域（社交、我的世界、私域直播、供需）、应用中心（目录 / 开发 / P2P）、智慧分析工作台、日常工作（招投标、标书、Word、PPT、Excel、多维表格、思维导图、流程图、原型、编程卡片、会议）、营销工具、AI 邮箱、知识库与数字资产。
+独立运行在 AWBotDSH 客户端的智慧生态插件：把原「智慧工作」与「小世界」合并为一个侧栏入口。入口下收拢世界域（社交、我的世界、私域直播、供需）、应用中心（目录 / 开发 / P2P）、智慧分析工作台、日常工作（Word、PPT、Excel 编辑器与多维表格在前，其后是编程、原型、思维导图、流程图、AI 邮箱与会议，招投标与标书放在最后）、营销工具、AI 邮箱、知识库与数字资产。
 
 运行口径是「本机为主 + 可选共享网络 + 官方兜底」：基础采集、分析与报告全部在本机完成；加入共享大数据网络后可按数据集查询成员贡献的分片；需要新鲜度或敏感补全时走官方通道（本机配置 AIPDD API Key）。插件数据根目录是 `$DSH_HOME/awbotdsh-ecosystem`；改名前的 `awbotdsh-intelligent-work` 与 `awbotdsh-insight` 目录**只作为迁移源**，首次启动一次性并入。
 
 ## 合并后的结构（0.2.1）
 
 - **世界入口**（`awbotdsh-intelligent-ecosystem-world`）：社交（聊天/频道/订阅/Bot/个人主页）、我的世界、私域直播、供需服务收在同一左侧导航；HTTP 仍走 `/api/awbotdsh/small-world`，兼容旧动作名 `small-world:*` 与 `supply:api`。世界数据默认在 `$DSH_HOME/awbotdsh-ecosystem/world`；已有部署指向别处时 `AWBOT_SMALL_WORLD_DATA_DIR` 优先。
-- **应用中心**：侧栏独立入口，含「目录 / 开发 / P2P」三个页签。目录来源由世界所有者添加 GitHub 仓库；支持索引签名校验（标为官方的来源必须有管理员公钥）、sha256 与路径安全校验、安装/更新/卸载与台账。开发页签是开发者中心的合并形态（接入七步、清单示例、最近安装/卸载审计），不提供上架入口。P2P 页签是一键互惠开关：展示存储/网络/传输三维就绪状态、唯一修复动作与中转额度。
+- **应用中心**：侧栏独立入口，含三个页签。
+  - **目录**：来源由世界所有者添加 GitHub 仓库；支持索引签名校验（标为官方的来源必须有管理员公钥）、sha256 与路径安全校验、安装/更新/卸载与台账。
+  - **开发**：开发者中心的合并形态（接入七步、清单示例、最近安装/卸载审计），不提供上架入口。
+  - **P2P**：一键互惠开关：展示存储/网络/传输三维就绪状态、唯一修复动作与中转额度。
 - **会议**（`src/meeting/`）：邀请制小会议室。创建时选定类型并决定人数上限：视频 6 人、投屏+语音 8 人、纯语音 12 人。邀请码由主持人一次性签发，受邀者必须持有效邀请码并用本机 P2P 身份对加入消息签名；主持人节点就是信令节点，信令只在房间成员之间转发。
 - **应用运行域**（`src/apps/`）：应用注册表（G0–G3 级别规则，社区应用上限 G1）、房主权威房间（票据入房、版本/资产哈希校验、断线重连、epoch 吊销）、20Hz 输入协议与传输抽象。
 - **P2P 核心**：统一节点身份/DHT/签名记录（新增 `world/app/app-name/room/invite` 记录种类）、统一票据（visitor/download/room/invite，防重放与 epoch 吊销）、互惠准入与贡献账本、第三方桥接与应用子密钥；票据 HMAC 密钥独立持久化在 `tickets/key`（0600），与节点密钥分开。
@@ -42,21 +45,22 @@
 - **电商情报（本机 + 共享）**：从已采集内容做精选/热点排序、电商日报与达人库聚合；热度 = `10×log10(1+赞+3×评+5×转) × 时间衰减`。相关工具延迟加载，不访问第三方数据站。
 - **资产研究与信用建模**：纯计算工具（指标与相关性、集中度、导入预览、评分卡、ABS 瀑布），不发网络请求、不读第三方数据站；入口在主面板「资产与金融 → 资产研究分析」。
 - **多数据源、同一份库**：本机采集、手动导入/抓取、P2P 共享层都写入同一份本机库；分析只读本机库。共享层是可选来源，停用或不可达时采集、导入、热点、趋势与电商情报照常可用。采集会自动入贡献队列，贡献需来源声明，查询共享层需先完成分片存储与做种义务。
-- **日常工作（工作台）**：面板首页的「日常工作」入口。工具面按卡片分域：`src/daily/tools.ts` 与 `src/daily/{code,mindmap,flowchart,prototype}/tools.ts` 各自是这些卡片工具的唯一清单。
+- **日常工作（工作台）**：面板首页的「日常工作」入口，按用途分组，顺序为 **文档、表格、HTML 等**（Word/Markdown/HTML/社媒编辑器、PPT、Excel、多维表格）、**效率**（编程卡片）、**设计**（原型、思维导图、流程图）、**沟通**（AI 邮箱、会议）、**专业类**（招投标 / 标书）放在最后，因为它是低频的重头业务。工具面按卡片分域：`src/daily/tools.ts` 与 `src/daily/{code,mindmap,flowchart,prototype}/tools.ts` 各自是这些卡片工具的唯一清单。
   - **编程卡片**：绑定本机工程目录，或从纯静态网页 / Node HTTP / Python CLI / 微信小程序四套模板新建工程，也可从 Git 仓库克隆（`git clone --depth 1`）；支持重命名、移除、在系统文件管理器里打开目录与定位产物。自动识别 Web / 微信小程序 / 安卓 / Flutter / Node / Python 与可执行预设（含 Taro / uni-app / Django 等）；有 `package.json` 时把全部 scripts 列出来一键运行。安装、开发、构建、测试与自定义命令交给宿主 shell 后台运行。**已知 package.json scripts 与模板预设命令直接启动；任何自定义命令必须二次确认（`confirm: true`），否则只返回将执行的命令与 cwd、不启动进程。单次运行默认最长 120 分钟，可在 1-480 分钟内调整；到时强制结束并把运行标记为 `timeout`。** 日志落本机并按输出识别预览端口，日志文本在返回前脱敏（私钥块、JWT、Authorization、`KEY=value` 形式的密钥、`sk-` 令牌）。Web 预览用环境监测报告的本机 Chrome/Chromium 无头截图。可查看 Git 分支 / 最新提交 / 改动列表并在工程里 `git init`；构建后可列出产物并打包为本地 `tar.gz`；小程序工程可用官方 CLI 打开微信开发者工具，通过自动化端口读取指定页面截图、页面路径与控制台错误；安卓工程可用 adb 安装最新 APK 并启动，读取截图/界面文字/可点坐标/闪退与运行日志，按坐标或界面文字点按、输入 ASCII 文字、上下滑动或发送返回/主页/回车键。截图在卡片内直接预览，运行日志可一键复制；提供「修 Bug / 加功能 / 写测试 / 优化界面 / 解释代码」任务模板供复制。不做云端试跑或发布，交付物留在本机。
   - **环境监测**：编程卡片的工具链状态只读宿主环境监测（`awbotdshEnv`，由 `awbotdsh-api-link` 提供，报告 Node、Python、Git、微信开发者工具、Android JDK/SDK/模拟器、Flutter 与 Chromium 渲染内核），缺项按项安装并回读最新状态；未挂载环境监测时卡片只读并说明缺哪项能力。Windows 支持 Git / JDK 17 / Flutter / 微信开发者工具 / Android SDK / Android 模拟器一键安装（SDK 与模拟器约 2GB、接受官方许可证并创建 AVD）；macOS/Linux 保持检测加官方下载指引。
   - **AI 招投标 · 找项目**：勾选一个或多个公开数据源（内置中国政府采购网、全国公共资源交易平台、中国招标投标公共服务平台等，可自加站点），组合关键词 / 地区 / 时间窗检索，宿主模型把页面抽取成结构化行（项目、采购人、预算、截止时间、来源链接）；结果可按「项目名称 + 采购人」幂等保存到**本地或线上**多维表格，保存时由用户选择去向。
   - **AI 招投标 · 做标书**：粘贴招标文件原文并设定目标字数范围 → 读取应标大纲（招标文件读不到结构时自动生成常规大纲）→ 用户确认大纲（可改章节、权重、目标字数、提示词，绑定技能与知识库）→ 逐章生成或一键生成全部，最后导出 Markdown 或 Word；也可一键把已生成章节复制到 AI Word 继续精修。
-  - **AI PPT**：粘贴素材（文字 / Markdown / 报告 / 现成大纲）并选视觉风格（8 种，含配色与字体）与目标页数 → 读取或规划大纲 → 用户确认大纲（可改标题、页型、意图、提示词，绑定技能与知识库）→ 逐页生成或一键生成全部，生成后可逐页修改标题、分级要点、两栏与演讲者备注 → 导出可编辑的 PPTX 或 Markdown；启用「Office 原生预览」后可导出到会话工作区 `ai-docs` 并在原生编辑器中精修。
-  - **AI Word**：粘贴素材并设定字数目标 → 读取或生成文档大纲 → 确认后逐章生成；每章正文可直接在界面里修改并保存，章节支持增删、排序、提示词与技能 / 知识库绑定 → 导出 DOCX 或 Markdown。标书可以一键复制为 AI Word 文档继续手工精修；启用「Office 原生预览」后可导出到 `ai-docs` 用原生编辑器继续编辑。
-  - **AI Excel**：导入 `.xlsx`（桌面端自动把旧版 `.xls` 转成 `.xlsx`）后在工作簿页签与网格里查看内容；点击单元格即可在公式栏手工改值或写公式，也可以用自然语言指令完成 VLOOKUP、SUMIF、IF 等公式、区域填充与插入行列，先预览变更摘要再写入模型；手工修改与 AI 指令写回同一份模型。可用宿主 LibreOffice 引擎重算公式并回填缓存值，最后导出 XLSX / CSV；含宏的 `.xlsm` 与外部工作簿引用会被拒绝。
-  - **思维导图**：新建或导入 `.xmind`，在画布与大纲之间编辑文本、备注、标签、图标、链接、折叠、自由主题、摘要、边界与关系线；支持七组结构、六套内置主题、多工作表、自动保存、缩放与键盘快捷键。规范源文件是 `mindmap.json`，同时提供适合人和 AI 修改的 Markdown 大纲；导出 Markdown、SVG、PNG、JPG、PDF、`.xmind`、JSON 与大纲。
-  - **流程图**：独立的本地流程图工具，与思维导图分开存储、编辑与导出。支持九类形状、折线/直线/曲线连线、虚线、起止箭头、标签、端口选择、复制节点、模板、自动保存、缩放、撤销/重做与 JSON 源码编辑；导出 JSON、SVG、PNG、JPG 与 PDF。
+  - **AI Word/Markdown/HTML/社媒**：一份块模型文档，可按 Word、Markdown 或 HTML 三种格式编辑（格式切换同时换渲染方式与功能区工具）。Word 视图是仿 Office 编辑器：A4 页面、标尺、缩放、大纲侧栏，功能区可切换页签（开始 / 插入 / 布局 / 审阅 / AI），带样式库、格式刷、剪贴板操作、查找、插入超链接、打印与 AI 修订历史，支持导入 DOCX 与 HTML。AI 助手可按块或全文工作，先预览再应用，并把样式主题库（16 套）与文章风格库（7 种）的选择拼进指令。社媒发送按平台逐个复制到剪贴板（微信、微博、小红书、抖音、B站、LinkedIn、X、Facebook）：没有直连发布接口，复制文案后到平台手动发布。文档还可导出到会话工作区 `ai-docs` 用原生 Office 精修（原生修改不回写），或同步到平台数字资产。
+  - **AI PPT**：演示编辑器，16:9 画布，元素可拖拽、缩放、旋转与就地改文字；左侧是真实缩略图（背景 + 元素，不是只显示标题），可切换大纲视图；支持放映模式与切换效果、演讲者备注、页面模板（标题 / 章节 / 内容 / 两栏 / 空白）、8 种视觉风格，以及可按单页或整份文稿选择范围的 AI 面板（预览 / 应用）、按主题与目标页数生成整份文稿与修订历史。导出 PPTX 或 Markdown，也可送到 `ai-docs` 原生编辑。
+  - **AI Excel**：工作簿电子表格编辑器：网格内直接编辑、公式栏、合并单元格、单元格样式（粗体 / 斜体 / 字色 / 填充 / 对齐）、插入与删除行列、工作表页签（新增、重命名、复制、删除）、TSV 双向复制粘贴、列宽自适应、排序、撤销 / 重做，以及按选区 / 工作表 / 工作簿选择范围的 AI 面板。一键解释公式，公式可由宿主 LibreOffice 引擎重算，工作簿可导出 XLSX 或 CSV、送到 `ai-docs`，或同步到数字资产。导入 `.xlsx`（桌面端自动转换旧版 `.xls`）；含宏的 `.xlsm` 与外部工作簿引用会被拒绝。
+  - Agent 生成的 `.md`、`.html`、`.docx`、`.pptx`、`.xlsx` 文件通过文档预览转交，默认在上述三个编辑器中打开。
+  - **思维导图**：新建或导入 `.xmind`，在画布与大纲之间编辑文本、备注、标签、图标、链接、折叠、自由主题、摘要、边界与关系线；结构选择器与主题选择器都带可视化预览，支持多工作表、自动保存、缩放与键盘快捷键。日常工作首页把思维导图与流程图作为两张卡片直接列出，中间不再有索引页。画布上可拖拽节点改父级、双击就地改名、滚轮 Ctrl+缩放、空白处拖动平移、Alt 或 Shift 框选，右键菜单给节点操作，搜索框过滤节点树；单个节点可设样式（填充、文字色、边框、字号、粗体 / 斜体、形状）；多选后可批量删除与折叠；方向键在节点之间导航；打开时自适应缩放到内容并铺网格底纹；可插入不超过 5MB 的节点图片；自由主题可按 Alt 拖动或右键「自由摆放」自行定位。每张导图是本机的一份 JSON 文档，可导入导出 `.xmind`，另有适合人和 AI 修改的 Markdown 大纲。导出记忆上次选择的格式：Markdown、SVG、PNG、JPG、PDF、`.xmind`、JSON 与大纲。
+  - **流程图**：独立的本地流程图工具，存储、编辑器与导出都与思维导图分开。形状覆盖基础流程图图元与扩展图元（手动操作、准备、延迟、显示、跨页连接、合并、或、存储数据、手动输入），另有泳道矩形；模板库提供基础流程、审批流程、泳道流程、顺序步骤、系统交互与空白画布。从节点端口拖出箭头连线，连线两端的端点手柄可重接；拐点可直接编辑（双击路径插入、双击拐点删除、拖动、一键清空）；连线标签可沿线拖动、双击改名。节点拖动时吸附对齐参考线，多选支持编组、对齐 / 分布与层级调整；样式面板设置填充、边框、文字色、字号与文字对齐，底部有缩放条，节点右键菜单提供改名、复制、删除、编组 / 解组、层级、拐点与样式动作（空白处为粘贴与全选）。支持折线/直线/曲线连线、虚线、起止箭头、端口选择、复制节点、画布平移、自动保存、缩放、撤销/重做与 JSON 源码编辑；导出 JSON、SVG、PNG、JPG 与 PDF。
   - **原型**：导入 Axure RP 11 的 `.rp`，读取页面、控件、坐标、样式、内嵌图片、动态面板状态、交互、变量与导入报告；列表带缩略图、搜索与拖拽导入，卡片内 iframe 预览，直接编辑 `prototype.json` 源码或查看文字稿。导出 HTML（离线单文件）、Markdown、SVG、PNG、JPG、PDF、ZIP 与 JSON。`.rp` 是单向导入，不回写；母版、中继器、自适应视图与非矩形矢量按「尽力导入 + 报告」处理，不静默丢数据。
   - **多维表格**：两个页签，云端多维表格（经平台账号调用平台「多维表格」接口，增删改查）与本地多维表格（本机 JSON 存储，离线可用）；两者字段类型一致，可互搬数据。平台账号沿用知识库的登录态，不重复保存令牌。
   - **会议**：创建邀请制会议室（视频 6 人 / 投屏+语音 8 人 / 纯语音 12 人），签发或吊销邀请码，查看成员入会状态、移出成员与结束会议。可选填写 STUN/TURN JSON 并随会议下发给受邀者；留空则只用局域网/IPv6 直连。会议状态只存内存，不落盘会议记录、媒体或聊天内容。
 - **知识库（并入原知识库插件）**：本地知识目录由用户在设置里指定（默认 `~/Documents/知识库`），索引、导入暂存与任务记录写在该目录的 `.awbotdsh-kb/` 子目录；支持会话整理、文件与媒体导入、知识图谱与关系、按需自动召回（把可能相关的历史经验作为引用资料注入）、线上知识库检索与带引用问答、知识中心（平台知识库同步、账号可见的内部共享知识库同步、从 P2P 目录下载行业知识包并导入）、工具目录检索，以及本地安全分析（PE/ELF 静态分析、字符串、反汇编、APK 反编译、限时抓包；需要外部可执行文件时给出安装指引）。对外以 `awbotdshKnowledge` 服务提供本地人设与知识检索，供 AI 邮箱等域按参数取用。
-- **营销工具（并入原营销插件）**：GEO、技能库与长文创作、SEO、分发、AI 获客、企微 SCRM、达人建联、Google 潜客与出海导航；面板与接口在 `/marketing` 与 `/api/marketing`。
+- **营销工具（并入原营销插件）**：GEO、技能库、SEO、AI 获客、企微 SCRM、达人建联、Google 潜客与出海导航；面板与接口在 `/marketing` 与 `/api/marketing`。长文创作、多平台内容分发与社媒帖文已迁到日常工作的 AI Word/Markdown/HTML/社媒编辑器，旧的营销深链只显示迁移提示，不再打开原视图。
 - **AI 邮箱（并入原小世界）**：多账号 IMAP/POP3 收信与 SMTP 发信，覆盖个人与企业邮箱的服务商预设；统一收件箱使用本地头索引（只存主题/发件人/时间等邮件头，正文永不落库），按「同发件人 + 去 Re/Fwd 主题」归并会话，支持跨账号搜索与分页；写信支持抄送/密送、签名、快捷模板、定时发送，并可同时写入服务器草稿箱；即时收信走 IMAP IDLE（断线自动重连）；收信规则（跳过 / 只摘要 / 只生成草稿 / 自动已读）、自动收录通讯录；自动回复默认关闭，开启后仅对生成草稿的来信生效，受每日上限、同一发件人 24 小时冷却与 no-reply/邮件列表/批量通知排除约束；附件按需下载。口令只进宿主凭据服务，不写状态文件或日志。
 - **数字资产**：侧栏「数字资产」面板提供三个页签——本地资产（根文件夹浏览、按类型与关键词筛选、单个文件同步到云端）、云端资产（平台数字资产，或阿里云 OSS / 腾讯云 COS / 火山引擎 TOS 三选一的生效来源）、P2P 资产搜索（按关键词命中 DHT 名称索引，或按 sha256 精确查找，下载到本地根目录的 `p2p-downloads` 并按 sha256 校验）。面板的读写由 `awbotdsh-api-link` 的数字资产服务承载；本插件保留旧小世界云盘台账的迁移与旧分享链接（`/s/<token>`、`/api/drive/*`）以同一 token 继续服务。
 - **P2P 公共服务**：`src/p2p/` 是本插件的公共层（节点身份、DHT、签名记录、分片传输、IPv6 闸门），以 Cordis 服务 `awbotdshP2P` 供其它插件取用；大数据分片、数字资产做种与知识包发布/导入共用同一张网。环境配置只读 `ctx.p2pEnv`（`awbotdsh-api-link`），「应用基础设置 → P2P 设置」卡是本插件所有 P2P 能力的唯一开关入口。
@@ -69,7 +73,7 @@
 手动安装：
 
 ```sh
-dsh plugin --profile web add /绝对路径/awbotdsh-client/packages/client/awbotdsh-intelligent-ecosystem
+dsh plugin --profile web add /absolute/path/awbotdsh-client/packages/client/awbotdsh-intelligent-ecosystem
 ```
 
 ## 使用
@@ -97,7 +101,7 @@ dsh plugin --profile web add /绝对路径/awbotdsh-client/packages/client/awbot
 插件根目录是 `$DSH_HOME/awbotdsh-ecosystem`：
 
 - 本机库：`store.json`（内容、商品、批次、订阅、潜客与收藏）、`settings.json`、`corpus.json`（共享层贡献与同步台账）、`analyses.json`（AI-FDE 与咨询分析）、`reports/*.md`。
-- 日常工作：`bid-projects.json`、`word-projects.json`、`ppt-projects.json`、`excel-projects.json`、`local-tables.json`、`tender-sources.json`、`exports/`；子卡各有目录——`mindmaps/`、`flowcharts/`、`prototypes/`、`code.json` 与 `code-logs/`（运行日志）、`code-artifacts/`（预览截图、无头浏览器配置与打包产物）。
+- 日常工作：`bid-projects.json`、`word-projects.json`、`ppt-projects.json`、`excel-projects.json`、`local-tables.json`、`tender-sources.json`、`exports/`；子卡各有目录——`mindmaps/`（每张导图一份 JSON，另有 `assets/<id>/` 图片与 `exports/`）、`flowcharts/`（每张流程图一份 JSON）、`prototypes/`、`code.json` 与 `code-logs/`（运行日志）、`code-artifacts/`（预览截图、无头浏览器配置与打包产物）。
 - 会议：没有数据目录——会议室、邀请与信令队列都只在内存。
 - 邮箱：`mailbox/state.json`（账号、轻索引、规则、模板、通讯录与自动回复台账；账号口令在宿主凭据服务）与 `mailbox/attachments/<账号>/<邮件键>/`（只在用户点「保存附件」时写入）。
 - 数字资产：`assets/assets.sqlite`（旧小世界云盘台账）、`assets/files/objects/<sha256>`（内容 blob）、`assets/migration.json`（迁移标记）。
@@ -116,11 +120,11 @@ dsh plugin --profile web add /绝对路径/awbotdsh-client/packages/client/awbot
 
 ```sh
 pnpm --filter @aipdd/dsh-awbotdsh-intelligent-ecosystem check            # tsc -b
-pnpm --filter @aipdd/dsh-awbotdsh-intelligent-ecosystem test             # vitest（tests/）
-pnpm --filter @aipdd/dsh-awbotdsh-intelligent-ecosystem bundle           # tsdown + 面板构建
-pnpm --filter @aipdd/dsh-awbotdsh-intelligent-ecosystem panel            # 只重建本机面板
-pnpm --filter @aipdd/dsh-awbotdsh-intelligent-ecosystem knowledge:panel  # 只重建知识中心页
-pnpm --filter @aipdd/dsh-awbotdsh-intelligent-ecosystem test:knowledge   # 知识库 Node 测试
+pnpm --filter @aipdd/dsh-awbotdsh-intelligent-ecosystem test             # vitest (tests/)
+pnpm --filter @aipdd/dsh-awbotdsh-intelligent-ecosystem bundle           # tsdown + panels
+pnpm --filter @aipdd/dsh-awbotdsh-intelligent-ecosystem panel            # rebuild the local panel only
+pnpm --filter @aipdd/dsh-awbotdsh-intelligent-ecosystem knowledge:panel  # rebuild the knowledge-center page only
+pnpm --filter @aipdd/dsh-awbotdsh-intelligent-ecosystem test:knowledge   # knowledge Node tests
 ```
 
 主要目录：
@@ -184,8 +188,8 @@ section 文本是追加式替换：召回内容随当前消息与检索结果变
 - 本机 JSON 库超过内容、商品、批次与报告上限后滚动淘汰最旧行；没有跨设备同步，面板每次查询只列最新一页且无虚拟滚动。
 - SSRF 策略只判地址字面量：检查的是即将抓取的 URL，本身不做 DNS 解析、不跟随重定向，因此解析或重定向到私网地址的公网域名在本机不会被拦截。状态文件虽按 0600 创建，Windows 的 NTFS 会忽略 POSIX 权限位。
 - 编程卡片需要挂载 `ctx.shell` 的桌面客户端，Web 外壳下只读。它不做云端试跑或发布；内置模板只覆盖静态网页、Node HTTP、Python CLI 与微信小程序；Git 支持限于只读状态/差异与 `git init`；不支持 iOS。工具链安装属于环境监测，缺少 `awbotdsh-api-link` 时卡片只读；微信抓取与浏览器截图分别需要已登录并开启服务端口的开发者工具，以及本机可检测到的 Chrome/Chromium。
-- 招投标检索继承页面与数据源限制；云端多维表格复用知识库平台登录态，过期后提示重新登录；标书与演示文稿由宿主模型逐章/逐页生成，Word/PPTX 导出是最小原生包而非套版模板。
-- 思维导图、流程图与原型是彼此独立的本地文档类型；PNG/JPG/PDF 导出依赖可选的 `sharp` 光栅化（PDF 为图片 PDF）；原型 `.rp` 为单向导入，母版、中继器、自适应视图与非矩形矢量按尽力处理并出报告；禁止模型递归删除。
+- 招投标检索继承页面与数据源限制；云端多维表格复用知识库平台登录态，过期后提示重新登录；标书由宿主模型逐章生成。日常工作的 Word、PPT、Excel 库使用 v2 数据模型，旧项目文件不迁移：版本不符的库整体按空库处理，Word/PPTX 导出是最小原生包而非套版模板。
+- 思维导图、流程图与原型是彼此独立的本地文档类型；PNG/JPG/PDF 导出依赖可选的 `sharp` 光栅化（PDF 为图片 PDF）；原型 `.rp` 为单向导入，母版、中继器、自适应视图与非矩形矢量按尽力处理并出报告；禁止模型递归删除。导图与流程图只存在本机插件根目录（无跨设备同步），单份导图受按文档的软上限约束，插入图片单张上限 5MB。
 - P2P 分片遵循 Origin 协议 v1，签名不匹配即失败关闭。做种是义务而不是开关：加入的成员可以下调额度但不能停止服务，退出是显式动作。本地分片文件对操作系统用户始终可读，水印台账提供可追溯性而非阻断。直连传输依赖 Origin 的 placement 提示，没有提示时使用 Origin 分片与中转。
 - 知识库索引用户指定的目录，优先 `node:sqlite` 并回落到内置 `sql.js`；召回是全文本排序而非语义检索；线上检索与知识中心同步需要已连接平台账号，P2P 知识包下载需要 P2P 服务在线；需要外部可执行文件的安全分析动作要求本机已安装对应工具。
 - AI 邮箱只存邮件头不存正文，因此正文不可搜索；自动回复默认关闭，并受每日上限、同一发件人冷却与 no-reply/邮件列表/批量通知排除约束。数字资产的面板读写、云端来源选择与 P2P 下载都依赖 `awbotdsh-api-link`。并入的营销工具在 `$DSH_HOME/awbotdsh-ecosystem/marketing` 下保留自己的契约，各自报告前置条件而不是静默降级。

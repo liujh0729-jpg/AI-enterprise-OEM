@@ -90,6 +90,8 @@ export function jobLabel(job: JobView): string {
 /** Progress, log and cancellation controls a job producer forwards to its work. */
 export interface LegacyJobControls {
   signal: AbortSignal
+  /** 注册表签发的任务 id；产物 provenance 需要它。 */
+  jobId?: string
   progress(done: number, total: number, label: string): void
   log(line: string): void
 }
@@ -198,6 +200,7 @@ export function submitJob(jobs: JobStarter | null, options: SubmitJobOptions): L
         try {
           const result = await options.work({
             signal: controller.signal,
+            jobId: String(job.id),
             progress: (completed, total, label) => {
               legacy.progress = { done: completed, total: Math.max(1, total), label }
               legacy.updatedAt = new Date().toISOString()

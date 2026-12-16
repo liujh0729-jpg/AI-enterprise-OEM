@@ -60,12 +60,23 @@ function markerBadge(marker: string, x: number, y: number): string {
   return `<circle cx="${x + size / 2}" cy="${y + size / 2}" r="${size / 2 - 1}" fill="${marker.startsWith('other-') ? '#8a919e' : '#5b8def'}"/><text x="${x + size / 2}" y="${y + size / 2 + 4}" font-size="10" fill="#fff" text-anchor="middle" font-family="Arial, sans-serif">${symbol}</text>`
 }
 
+function nodeShape(node: LayoutNode, radius: number): string {
+  const shape = node.style?.shape
+  if (shape === 'rect') return `<rect x="${node.x}" y="${node.y}" width="${node.w}" height="${node.h}" fill="${node.fill}" stroke="${node.stroke}" stroke-width="${node.depth === 0 ? 0 : 1.4}"/>`
+  if (shape === 'underline') {
+    return `<rect x="${node.x}" y="${node.y}" width="${node.w}" height="${node.h}" rx="${radius}" fill="none" stroke="none"/>`
+      + `<path d="M ${node.x + 4} ${node.y + node.h - 2} H ${node.x + node.w - 4}" stroke="${node.stroke}" stroke-width="2.4" stroke-linecap="round"/>`
+  }
+  if (shape === 'ellipse') return `<ellipse cx="${node.x + node.w / 2}" cy="${node.y + node.h / 2}" rx="${node.w / 2}" ry="${node.h / 2}" fill="${node.fill}" stroke="${node.stroke}" stroke-width="${node.depth === 0 ? 0 : 1.4}"/>`
+  return `<rect x="${node.x}" y="${node.y}" width="${node.w}" height="${node.h}" rx="${radius}" fill="${node.fill}" stroke="${node.stroke}" stroke-width="${node.depth === 0 ? 0 : 1.4}"/>`
+}
+
 function renderNode(node: LayoutNode, options: SvgOptions): string {
   const radius = node.depth === 0 ? 14 : 10
   const parts: string[] = []
-  const attrs = options.interactive ? ` data-id="${escapeXml(node.id)}" class="mm-node"` : ''
+  const attrs = options.interactive ? ` data-id="${escapeXml(node.id)}" data-x="${node.x}" data-y="${node.y}" data-w="${node.w}" data-h="${node.h}" class="mm-node"` : ''
   parts.push(`<g${attrs}>`)
-  parts.push(`<rect x="${node.x}" y="${node.y}" width="${node.w}" height="${node.h}" rx="${radius}" fill="${node.fill}" stroke="${node.stroke}" stroke-width="${node.depth === 0 ? 0 : 1.4}"/>`)
+  parts.push(nodeShape(node, radius))
   if (node.depth > 0) {
     parts.push(`<rect x="${node.x}" y="${node.y + 8}" width="3" height="${Math.max(12, node.h - 16)}" rx="1.5" fill="${node.color}"/>`)
   }
@@ -76,9 +87,11 @@ function renderNode(node: LayoutNode, options: SvgOptions): string {
   }
   const markerOffset = node.markers.length ? 22 : 0
   const textTop = node.y + markerOffset + (node.h - markerOffset) / 2 - (node.lines.length * node.fontSize * 1.35) / 2
+  const weight = node.style?.bold ? 700 : node.depth === 0 ? 700 : node.depth === 1 ? 600 : 400
+  const slant = node.style?.italic ? ' font-style="italic"' : ''
   node.lines.forEach((line, index) => {
     const y = textTop + index * node.fontSize * 1.35 + node.fontSize * 0.95
-    parts.push(`<text x="${node.x + node.w / 2}" y="${y}" font-size="${node.fontSize}" fill="${node.textColor}" text-anchor="middle" font-family="system-ui, 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-weight="${node.depth === 0 ? 700 : node.depth === 1 ? 600 : 400}">${escapeXml(line)}</text>`)
+    parts.push(`<text x="${node.x + node.w / 2}" y="${y}" font-size="${node.fontSize}" fill="${node.textColor}" text-anchor="middle" font-family="system-ui, 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-weight="${weight}"${slant}>${escapeXml(line)}</text>`)
   })
   if (node.image) {
     const href = node.imageSrc && options.resolveImage ? options.resolveImage(node.imageSrc) : null
@@ -156,7 +169,7 @@ export function renderSvg(sheet: MindMapSheet, options: SvgOptions = {}): { svg:
   const defs = `<defs><marker id="${safeId}-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="${layout.theme.muted}"/></marker></defs>`
   const body: string[] = []
   if (fill) body.push(`<rect width="${layout.width}" height="${layout.height}" fill="${fill}"/>`)
-  body.push(`<g transform="translate(${layout.offsetX} ${layout.offsetY})" font-family="${escapeXml(layout.theme.fontFamily)}">`)
+  body.push(`<g transform="translate(${layout.offsetX} ${layout.offsetY})" data-mm-offset-x="${layout.offsetX}" data-mm-offset-y="${layout.offsetY}" font-family="${escapeXml(layout.theme.fontFamily)}">`)
   for (const item of layout.decorations) body.push(renderDecoration(item))
   for (const edge of layout.edges) body.push(renderEdge(edge, safeId))
   for (const node of layout.nodes) body.push(renderNode(node, options))

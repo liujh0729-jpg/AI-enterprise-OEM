@@ -1,14 +1,14 @@
-/* 提建议：固定在功能界面左下角的触发按钮，及其表单弹层。 */
+/* 提建议：设置页右上角操作区的触发按钮，及其表单弹层。 */
 
 .trigger {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-sm, 8px);
   background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-secondary);
   cursor: pointer;

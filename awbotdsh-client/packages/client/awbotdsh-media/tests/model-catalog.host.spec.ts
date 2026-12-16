@@ -10,6 +10,7 @@ import {
   imageSizeOptions,
   modelResolutionOptions,
   qualityOptions,
+  resolveDirectoryModel,
   type CatalogOption,
 } from '../src/models/model-catalog.js'
 import { defaultSettings } from '../src/settings.js'
@@ -28,6 +29,7 @@ interface FakeOptions {
   readonly failing?: readonly string[]
   readonly selection?: { readonly provider: string; readonly model: string } | null
   readonly platformDefaults?: Record<string, string>
+  readonly modelDefaults?: Record<string, { provider: string; model: string } | null>
   readonly providersError?: Error
 }
 
@@ -49,7 +51,11 @@ function fakeContext(options: FakeOptions = {}): Context {
     agentDefaultModel: {
       currentSelection: () => options.selection ?? { provider: 'host', model: 'deepseek-v4' },
     },
-    get: (name: string) => (name === 'awbotdshPlatformModel' ? { defaults: () => options.platformDefaults ?? {} } : undefined),
+    get: (name: string) => {
+      if (name === 'awbotdshPlatformModel') return { defaults: () => options.platformDefaults ?? {} }
+      if (name === 'awbotdshModelDefaults') return { get: (kind: string) => options.modelDefaults?.[kind] ?? null }
+      return undefined
+    },
   }
   return ctx as never
 }
@@ -159,13 +165,17 @@ describe('catalog defaults', () => {
     const ctx = fakeContext({
       models: { host: [{ id: 'seedream-4.0' }, { id: 'deepseek-v4' }] },
       platformDefaults: { image: 'flux-pro', video: 'seedance-1.0' },
+      modelDefaults: { video: { provider: '', model: 'client-video' }, repair: { provider: 'host', model: 'deepseek-v4' } },
       selection: { provider: 'host', model: 'deepseek-v4' },
     })
     const catalog = await buildModelCatalog(ctx, settings)
 
     expect(catalog.defaults.creation.image).toBe('seedream-4.0')
     expect(catalog.defaults.creation.video).toBe('')
+    // 分类默认先于平台默认；平台默认仍是其余分类的来源。
     expect(catalog.defaults.global.image).toMatchObject({ model: 'flux-pro', source: 'platform' })
+    expect(catalog.defaults.global.video).toMatchObject({ model: 'client-video', source: 'model-defaults' })
+    expect(catalog.defaults.global.repair).toMatchObject({ provider: 'host', model: 'deepseek-v4', source: 'model-defaults' })
     expect(catalog.defaults.global.text).toMatchObject({ provider: 'host', model: 'deepseek-v4', source: 'agent-default' })
     expect(catalog.optionSource).toBe('default')
     expect(catalog.resolutionOptions.image.map(option => option.source)).toEqual(['default', 'default', 'default', 'default'])
@@ -173,5 +183,21 @@ describe('catalog defaults', () => {
     for (const option of catalog.resolutionOptions.video) {
       expect(Object.keys(option).sort()).toEqual(['id', 'label', 'source'])
     }
+  })
+
+  it('resolves a call: explicit → creation → global (category default before platform)', async () => {
+    const ctx = fakeContext({
+      models: { host: [{ id: 'deepseek-v4' }, { id: 'ap-music-1' }] },
+      modelDefaults: { repair: { provider: 'host', model: 'deepseek-v4' }, music: { provider: '', model: 'ap-music-1' } },
+    })
+    const catalog = await buildModelCatalog(ctx, { ...defaultSettings(), musicModel: 'own-music' })
+
+    expect(resolveDirectoryModel(catalog, 'repair').choice).toEqual({ model: 'host|deepseek-v4', source: 'global' })
+    expect(resolveDirectoryModel(catalog, 'music').choice).toEqual({ model: 'own-music', source: 'creation' })
+    // 恢复继承（创作默认为空）后回到分类默认。
+    const inherited = await buildModelCatalog(ctx, { ...defaultSettings(), musicModel: '' })
+    expect(resolveDirectoryModel(inherited, 'music').choice).toEqual({ model: 'ap-music-1', source: 'global' })
+    // 没有任何默认时不回退目录首项。
+    expect(() => resolveDirectoryModel(inherited, 'video')).toThrow(/设置 → 模型/u)
   })
 })

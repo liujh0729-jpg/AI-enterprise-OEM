@@ -1,0 +1,51 @@
+/* 「AI 编程」三栏工作台：对话 | 工程运行 | 工作区。窄屏时竖向堆叠。 */
+.workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  height: 100%;
+  min-height: 0;
+  padding: 6px;
+  box-sizing: border-box;
+}
+.column {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border: 0.5px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, .12));
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--dsw-alias-bg-l1, transparent);
+}
+.head {
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-secondary, inherit);
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, .08));
+  flex: none;
+}
+.chatHint {
+  padding: 4px 10px;
+  font-size: 11px;
+  color: var(--dsw-alias-label-tertiary, #888);
+  flex: none;
+}
+.chatBody {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.frame {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border: 0;
+  background: transparent;
+}
+@media (max-width: 1100px) {
+  .workbench { grid-template-columns: 1fr; height: auto; }
+  .column { min-height: 320px; }
+}

@@ -5,10 +5,9 @@ import { join, resolve } from 'node:path'
 import ts from 'typescript'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-/** 面板源码是 TS 但不含模块语句：转译成浏览器脚本后再 eval。 */
+/** 面板源码是 TS 但不含模块语句：去掉纯类型导入后转译成浏览器脚本再 eval。 */
 const runScript = (source: string): void => {
-  // 面板源不含 import/export，ESNext 与已弃用的 ModuleKind.None 产出完全一致。
-  window.eval(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText)
+  window.eval(ts.transpileModule(source.replace(/^import\s+type\b[^\n]*\r?\n/gm, ''), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText)
 }
 
 async function flush (): Promise<void> {
@@ -55,8 +54,8 @@ describe('insight panel', () => {
     runScript(app)
     await flush()
 
-    expect(document.body.textContent).toContain('智慧工作')
-    expect(toolTitles()).toEqual(['热点分析', '趋势分析', '电商情报', 'AI-FDE 实施分析', '企业咨询诊断', '潜客数据挖掘', '资产研究分析', '组合与策略分析', '信贷组合分析', '信用建模与结构化融资', '链上资产（RWA）'])
+    expect(document.body.textContent).toContain('智慧分析')
+    expect(toolTitles()).toEqual(['热点分析', '趋势分析', '电商情报', 'AI-FDE 实施分析', '企业咨询诊断', '潜客数据挖掘', '资产分析'])
     // 首页卡片按分区标题分组：内容洞察 / 企业智能 / 资产与金融；大数据卡已迁到应用基础设置的 P2P 设置。
     expect([...document.querySelectorAll<HTMLElement>('.card-group .group-title')].map(node => node.textContent)).toEqual(['内容洞察', '企业智能', '资产与金融'])
     // 分组标题已承担结构，不再额外渲染「工具」小标题。
@@ -70,7 +69,7 @@ describe('insight panel', () => {
     if (!back) throw new Error('back button missing')
     back.click()
     await flush()
-    expect(toolTitles()).toEqual(['热点分析', '趋势分析', '电商情报', 'AI-FDE 实施分析', '企业咨询诊断', '潜客数据挖掘', '资产研究分析', '组合与策略分析', '信贷组合分析', '信用建模与结构化融资', '链上资产（RWA）'])
+    expect(toolTitles()).toEqual(['热点分析', '趋势分析', '电商情报', 'AI-FDE 实施分析', '企业咨询诊断', '潜客数据挖掘', '资产分析'])
 
   })
 
@@ -212,18 +211,24 @@ describe('insight panel', () => {
       .find(candidate => existsSync(join(candidate, 'app.ts')))
     if (!panelDir) throw new Error('panel directory not found for the panel suite')
     const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
+    const wordEditor = await readFile(join(panelDir, 'word-editor.ts'), 'utf8')
+    const excelEditor = await readFile(join(panelDir, 'excel-editor.ts'), 'utf8')
+    const pptEditor = await readFile(join(panelDir, 'ppt-editor.ts'), 'utf8')
     const daily = await readFile(join(panelDir, 'daily-views.ts'), 'utf8')
     const app = await readFile(join(panelDir, 'app.ts'), 'utf8')
     const post = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined)
     // 左侧「日常工作」菜单把面板指到 /insight/daily，落地页就是这张卡片工作台。
     window.history.pushState({}, '', '/intelligent-work/daily')
     runScript(locales)
+    runScript(wordEditor)
+    runScript(excelEditor)
+    runScript(pptEditor)
     runScript(daily)
     runScript(app)
     await flush()
 
     expect(document.body.textContent).toContain('日常工作')
-    expect(toolTitles()).toEqual(['AI 招投标', 'AI PPT', 'AI Word', 'AI Excel', '多维表格', '编程', '原型', '思维导图与流程图', 'AI 邮箱'])
+    expect(toolTitles()).toEqual(['AI Word/Markdown/HTML/社媒', 'AI PPT', 'AI Excel', '多维表格', '编程', '原型', '思维导图', '流程图', 'AI 邮箱', 'AI 招投标'])
     // 工作台即本页根节点，不给「返回工具」按钮。
     expect([...document.querySelectorAll('button')].some(node => node.textContent === '← 返回工具')).toBe(false)
     // 日常工作自带加载节奏，顶部不提供刷新按钮。
@@ -246,7 +251,7 @@ describe('insight panel', () => {
     if (!settingsBack) throw new Error('daily settings back button missing')
     settingsBack.click()
     await flush()
-    expect(toolTitles()).toEqual(['AI 招投标', 'AI PPT', 'AI Word', 'AI Excel', '多维表格', '编程', '原型', '思维导图与流程图', 'AI 邮箱'])
+    expect(toolTitles()).toEqual(['AI Word/Markdown/HTML/社媒', 'AI PPT', 'AI Excel', '多维表格', '编程', '原型', '思维导图', '流程图', 'AI 邮箱', 'AI 招投标'])
 
     openTool('AI 招投标')
     await flush()
@@ -259,17 +264,22 @@ describe('insight panel', () => {
     openToolBackToWorkbench()
     openTool('AI PPT')
     await flush()
-    expect(document.body.textContent).toContain('素材')
+    expect(document.body.textContent).toContain('演示文稿')
+    expect(document.body.textContent).toContain('新建空白')
+    expect(document.body.textContent).not.toContain('新建演示文稿项目')
 
     openToolBackToWorkbench()
-    openTool('AI Word')
+    openTool('AI Word/Markdown/HTML/社媒')
     await flush()
-    expect(document.body.textContent).toContain('新建 Word 文档')
+    expect(document.body.textContent).toContain('AI Word/Markdown/HTML')
+    expect([...document.querySelectorAll('button')].some(node => node.textContent === '新建')).toBe(true)
+    expect(document.body.textContent).not.toContain('我的 Word 文档')
 
     openToolBackToWorkbench()
     openTool('AI Excel')
     await flush()
-    expect(document.body.textContent).toContain('导入 .xlsx')
+    expect(document.body.textContent).toContain('Excel 工作簿')
+    expect(document.body.textContent).toContain('新建空白')
 
     openToolBackToWorkbench()
     openTool('AI 邮箱')
@@ -279,7 +289,7 @@ describe('insight panel', () => {
     window.history.pushState({}, '', '/intelligent-work')
   })
 
-  it('keeps AI PPT slides collapsed until expanded and shows localized states', async () => {
+  it('opens the new AI PPT editor list without the old outline form', async () => {
     vi.spyOn(window, 'setInterval').mockReturnValue(0 as never)
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { callback(0); return 0 })
     window.scrollTo = vi.fn()
@@ -287,54 +297,30 @@ describe('insight panel', () => {
       .find(candidate => existsSync(join(candidate, 'app.ts')))
     if (!panelDir) throw new Error('panel directory not found for the panel suite')
     const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
+    const pptEditor = await readFile(join(panelDir, 'ppt-editor.ts'), 'utf8')
     const daily = await readFile(join(panelDir, 'daily-views.ts'), 'utf8')
     const app = await readFile(join(panelDir, 'app.ts'), 'utf8')
-    const project = {
-      id: 1,
-      title: '季度汇报',
-      styleId: 'dark-tech',
-      audience: '管理层',
-      pageTarget: 2,
-      outlineConfirmed: true,
-      slides: [
-        { id: 's1', kind: 'cover', title: '季度汇报', intent: '开场', prompt: '', skills: [], knowledge: [], status: 'done', error: '', content: { kind: 'cover', title: '季度汇报', subtitle: '2026 Q4', bullets: [] } },
-        { id: 's2', kind: 'content', title: '核心结论', intent: '三件事', prompt: '', skills: [], knowledge: [], status: 'pending', error: '', content: null },
-      ],
-    }
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : ''
       if (url.includes('daily/state')) return json({ sources: [], enabledSources: [], account: { connected: false } })
-      if (url.includes('daily/ppt/projects')) return json([{ id: 1, title: '季度汇报', styleName: '深色科技', doneCount: 1, slideCount: 2, outlineConfirmed: true, updatedAt: '2026-12-13T08:00:00.000Z' }])
-      if (url.includes('daily/ppt/styles')) return json([{ id: 'dark-tech', name: '深色科技', desc: '深色画布', colors: { primary: '#00C2FF', secondary: '#7A5CFF', background: '#0B0D12', text: '#E8ECF4', accent: '#00E5A0' }, fonts: { heading: 'Segoe UI', body: 'Segoe UI' } }])
-      if (url.includes('daily/ppt/project')) return json(project)
+      if (url.includes('daily/ppt/projects')) return json([])
+      if (url.includes('daily/ppt/styles')) return json([])
       return json({})
     }))
     window.history.pushState({}, '', '/intelligent-work/daily')
     runScript(locales)
+    runScript(pptEditor)
     runScript(daily)
     runScript(app)
     await flush()
     openTool('AI PPT')
     await flush()
-    const link = [...document.querySelectorAll<HTMLElement>('a.link')].find(node => node.textContent === '季度汇报')
-    if (!link) throw new Error('PPT project link missing')
-    link.click()
-    await flush()
-    expect(document.body.textContent).toContain('深色科技')
-    expect(document.body.textContent).toContain('已完成')
-    expect(document.body.textContent).toContain('待生成')
-    expect(document.body.textContent).not.toContain('编辑本页')
-    const expand = [...document.querySelectorAll('button')].find(node => node.textContent === '展开')
-    if (!expand) throw new Error('slide expand button missing')
-    expand.click()
-    await flush()
-    expect(document.body.textContent).toContain('编辑本页')
-    expect(document.body.textContent).toContain('2026 Q4')
-    const collapse = [...document.querySelectorAll('button')].find(node => node.textContent === '收起')
-    if (!collapse) throw new Error('slide collapse button missing')
-    collapse.click()
-    await flush()
-    expect(document.body.textContent).not.toContain('编辑本页')
+    expect(document.body.textContent).toContain('演示文稿')
+    expect(document.body.textContent).toContain('新建空白')
+    expect(document.body.textContent).toContain('还没有演示文稿')
+    // 旧大纲/逐页生成表单已删除，不再出现。
+    expect(document.body.textContent).not.toContain('新建演示文稿项目')
+    expect(document.body.textContent).not.toContain('第一步：规划演示大纲')
     window.history.pushState({}, '', '/intelligent-work')
   })
 
@@ -356,7 +342,7 @@ describe('insight panel', () => {
     runScript(app)
     await flush()
 
-    openTool('资产研究分析')
+    openTool('资产分析')
     await flush()
     expect(document.body.textContent).toContain('行情与指标')
     // 统一空态带「填入示例」：填入后价格输入框有示例值。
@@ -409,7 +395,7 @@ describe('insight panel', () => {
     runScript(app)
     await flush()
 
-    openTool('资产研究分析')
+    openTool('资产分析')
     await flush()
 
     // 入口与说明：只写本机插件下载目录 + 逐片/整包校验 + 需要 P2P。
@@ -477,7 +463,7 @@ describe('insight panel', () => {
     runScript(app)
     await flush()
 
-    openTool('资产研究分析')
+    openTool('资产分析')
     await flush()
     const sha = document.getElementById('n-sha') as HTMLInputElement | null
     if (!sha) throw new Error('sha input missing')
@@ -703,6 +689,29 @@ describe('insight panel', () => {
     expect(buildCall?.body && 'confirm' in buildCall.body).toBe(false)
     expect(buildCall?.body && 'timeoutMinutes' in buildCall.body).toBe(false)
 
+    window.history.pushState({}, '', '/intelligent-work')
+  })
+
+  it('deep links the daily word view when opened in the AI surface side panel', async () => {
+    vi.spyOn(window, 'setInterval').mockReturnValue(0 as never)
+    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
+      .find(candidate => existsSync(join(candidate, 'app.ts')))
+    if (!panelDir) throw new Error('panel directory not found for the panel suite')
+    const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
+    const wordEditor = await readFile(join(panelDir, 'word-editor.ts'), 'utf8')
+    const daily = await readFile(join(panelDir, 'daily-views.ts'), 'utf8')
+    const app = await readFile(join(panelDir, 'app.ts'), 'utf8')
+    vi.stubGlobal('fetch', vi.fn(async () => json({})))
+    window.history.pushState({}, '', '/intelligent-work/daily?view=word&aiSurface=side')
+    runScript(locales)
+    runScript(wordEditor)
+    runScript(daily)
+    runScript(app)
+    await flush()
+    expect(document.documentElement.classList.contains('in-ai-side')).toBe(true)
+    expect(document.body.textContent).toContain('我的文档')
+    expect(document.body.textContent).not.toContain('按用途分组')
+    document.documentElement.classList.remove('in-ai-side')
     window.history.pushState({}, '', '/intelligent-work')
   })
 })

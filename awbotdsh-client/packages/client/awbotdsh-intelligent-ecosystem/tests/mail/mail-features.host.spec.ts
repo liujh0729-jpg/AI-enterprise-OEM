@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -344,5 +344,151 @@ describe('MailEngine server drafts and auto-mail exclusion', () => {
     mailbox.patchAccount('a1', { autoSend: true, autoSendDailyLimit: 5 })
     await engine.sync('a1')
     expect(sendMail).not.toHaveBeenCalled()
+  })
+})
+
+describe('MailEngine flags, delete and move', () => {
+  it('marks read and starred on the server, then in the index', async () => {
+    const flags = vi.fn(async () => undefined)
+    const client = Object.assign(imapRows([message(1, '合同', 'peer@other.test')]), { messageFlags: flags })
+    const { engine, mailbox } = harness({ client })
+    mailbox.mergeIndex('a1', [{
+      key: 'mid:<m1@corp.test>', subject: '合同', fromAddress: 'peer@other.test', fromName: '对方',
+      receivedAt: '2026-12-05T08:00:00.000Z', unread: true, hasAttachments: false, folder: 'INBOX',
+    }])
+    expect(await engine.handle('mark', { id: 'a1', key: 'mid:<m1@corp.test>', flag: 'read', value: true }))
+      .toEqual({ unread: false, starred: false })
+    expect(flags).toHaveBeenLastCalledWith([1], '+', ['\\Seen'])
+    await engine.handle('mark', { id: 'a1', key: 'mid:<m1@corp.test>', flag: 'starred', value: true })
+    expect(flags).toHaveBeenLastCalledWith([1], '+', ['\\Flagged'])
+    expect(mailbox.state.index[0]).toMatchObject({ unread: false, starred: true })
+  })
+
+  it('deletes a message through the trash folder and drops its index row', async () => {
+    const move = vi.fn(async () => undefined)
+    const client = Object.assign(imapRows([message(1, '合同', 'peer@other.test')]), {
+      list: async () => [{ path: 'INBOX', name: 'INBOX' }, { path: 'Trash', name: 'Trash', specialUse: '\\Trash' }],
+      messageMove: move,
+    })
+    const { engine, mailbox } = harness({ client })
+    mailbox.mergeIndex('a1', [{
+      key: 'mid:<m1@corp.test>', subject: '合同', fromAddress: 'peer@other.test', fromName: '对方',
+      receivedAt: '2026-12-05T08:00:00.000Z', unread: false, hasAttachments: false, folder: 'INBOX',
+    }])
+    expect(await engine.handle('delete-message', { id: 'a1', key: 'mid:<m1@corp.test>' }))
+      .toEqual({ deleted: true, mode: 'moved' })
+    expect(move).toHaveBeenCalledWith('1', 'Trash')
+    expect(mailbox.state.index).toHaveLength(0)
+  })
+
+  it('refuses flags and deletes for a POP3 account', async () => {
+    const { engine, mailbox } = harness()
+    mailbox.saveAccount({ id: 'a1', email: 'me@corp.test', imapHost: 'pop.corp.test', protocol: 'POP3' })
+    await expect(engine.handle('mark', { id: 'a1', key: 'mid:x' })).rejects.toThrow('POP3')
+    await expect(engine.handle('delete-message', { id: 'a1', key: 'mid:x' })).rejects.toThrow('POP3')
+  })
+})
+
+describe('MailEngine labels, tasks, sent and withdraw', () => {
+  it('tags an indexed mail, records the label and sets priority', async () => {
+    const { engine, mailbox } = harness()
+    mailbox.mergeIndex('a1', [{
+      key: 'k1', subject: '合同', fromAddress: 'p@x.test', fromName: 'p',
+      receivedAt: '2026-12-05T08:00:00.000Z', unread: true, hasAttachments: false, folder: 'INBOX',
+    }])
+    const tagged = await engine.handle('tag', { id: 'a1', key: 'k1', label: '客户', on: true }) as { labels: string[] }
+    expect(tagged.labels).toEqual(['客户'])
+    expect(await engine.handle('labels', {})).toEqual(['客户'])
+    await engine.handle('priority', { id: 'a1', key: 'k1', priority: 2 })
+    expect(mailbox.state.index[0]).toMatchObject({ labels: ['客户'], priority: 2 })
+    await expect(engine.handle('tag', { id: 'a1', key: 'k1', label: '', on: true })).rejects.toThrow('标签名')
+  })
+
+  it('creates one open task per mail and toggles it done', async () => {
+    const { engine } = harness()
+    const first = await engine.handle('add-task', { id: 'a1', key: 'k1', title: '回合同' }) as { id: string; done: boolean }
+    expect(first.done).toBe(false)
+    const again = await engine.handle('add-task', { id: 'a1', key: 'k1', title: '重复' }) as { id: string }
+    expect(again.id).toBe(first.id)
+    const done = await engine.handle('toggle-task', { id: first.id }) as { done: boolean }
+    expect(done.done).toBe(true)
+    expect(await engine.handle('tasks', { id: 'a1' })).toHaveLength(1)
+    expect(await engine.handle('remove-task', { id: first.id })).toEqual({ removed: true })
+  })
+
+  it('keeps sent drafts, lists them, and withdraws one back to draft', async () => {
+    const { engine, mailbox } = harness()
+    const draft = mailbox.addDraft({ accountId: 'a1', subject: '已发', body: 'b', toAddress: 'p@x.test' })
+    mailbox.markDraftSent(draft.id, '<sent@x.test>')
+    const sent = await engine.handle('sent', { id: 'a1' }) as Array<{ id: string; status: string }>
+    expect(sent[0]).toMatchObject({ id: draft.id, status: 'SENT' })
+    const result = await engine.handle('withdraw', { id: draft.id }) as { withdrawn: boolean; server: boolean }
+    expect(result.withdrawn).toBe(true)
+    expect(result.server).toBe(false)
+    expect(mailbox.draft(draft.id)?.status).toBe('DRAFT')
+  })
+
+  it('sends html with priority headers and a read-receipt request', async () => {
+    const sendMail = vi.fn(async (_options: Record<string, unknown>) => ({ messageId: '<m1@x.test>' }))
+    const { engine, mailbox } = harness({ smtp: { sendMail, verify: async () => undefined } })
+    await engine.handle('compose', {
+      accountId: 'a1', to: 'p@t.test', subject: 'hi', body: '<p>hi</p>',
+      html: true, importance: 'high', readReceipt: true, sendNow: true,
+    })
+    const options = sendMail.mock.calls[0]?.[0] as Record<string, unknown>
+    expect(options.html).toBe('<p>hi</p>')
+    expect(options.text).toBeUndefined()
+    expect(options.headers).toMatchObject({
+      'X-Priority': '1', Importance: 'High', 'Disposition-Notification-To': 'me@corp.test',
+    })
+    expect(mailbox.state.drafts[0]?.messageId).toBe('<m1@x.test>')
+  })
+})
+
+describe('MailEngine raw view, receipts and attachments', () => {
+  it('returns headers and plain text for the raw view', async () => {
+    const { engine } = harness()
+    const raw = await engine.handle('raw', { id: 'a1', key: 'mid:<m1@corp.test>' }) as { headers: Record<string, string>; text: string }
+    expect(raw.headers.Subject).toBe('标题')
+    expect(raw.text).toBe('正文')
+  })
+
+  it('sends a read receipt back to the original sender', async () => {
+    const sendMail = vi.fn(async () => ({}))
+    const { engine } = harness({ smtp: { sendMail, verify: async () => undefined } })
+    expect(await engine.handle('send-receipt', { id: 'a1', to: 'peer@other.test', subject: '合同' }))
+      .toEqual({ sent: true })
+    expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({
+      to: 'peer@other.test', subject: expect.stringContaining('已读'),
+    }))
+  })
+
+  it('lists attachable files from a directory', async () => {
+    const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'mail-dir-')))
+    roots.push(dir)
+    writeFileSync(join(dir, '报价.pdf'), 'PDF')
+    writeFileSync(join(dir, '说明.txt'), 'TXT')
+    const { engine } = harness()
+    const files = await engine.handle('list-attach-dir', { dir }) as Array<{ name: string; type: string; size: number }>
+    expect(files.map(file => file.name)).toEqual(['报价.pdf', '说明.txt'])
+    expect(files[0]).toMatchObject({ type: 'application/pdf', size: 3 })
+    await expect(engine.handle('list-attach-dir', { dir: '' })).rejects.toThrow('附件目录')
+  })
+
+  it('keeps attachments on the draft and sends them', async () => {
+    const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'mail-att2-')))
+    roots.push(dir)
+    const file = join(dir, 'a.txt')
+    writeFileSync(file, 'hi')
+    const sendMail = vi.fn(async (_options: Record<string, unknown>) => ({}))
+    const { engine, mailbox } = harness({ smtp: { sendMail, verify: async () => undefined } })
+    const draft = await engine.handle('compose', {
+      accountId: 'a1', to: 'p@t.test', subject: '带附件', body: 'b',
+      attachments: [{ path: file, name: 'a.txt', size: 2, type: 'text/plain' }],
+    }) as { attachments?: Array<{ name: string }> }
+    expect(draft.attachments?.[0]?.name).toBe('a.txt')
+    await engine.handle('send-draft', { id: (mailbox.state.drafts[0] as { id: string }).id })
+    expect((sendMail.mock.calls[0]?.[0] as Record<string, unknown>).attachments)
+      .toEqual([{ path: file, filename: 'a.txt', contentType: 'text/plain' }])
   })
 })

@@ -1,6 +1,6 @@
 // The one place the ComfyUI host touches fs, fetch and spawn.
 //
-// Everything under src/comfyui/** reads, writes, downloads and launches through the functions
+// Everything under src/tools/comfyui/** reads, writes, downloads and launches through the functions
 // below instead of importing `node:fs/promises`, calling the process-global `fetch` or starting a
 // child process itself. Keeping the node surface here is what makes the port boundary testable
 // (`comfyui-ports.host.spec.ts` rejects a business file that reaches around it) and what lets a

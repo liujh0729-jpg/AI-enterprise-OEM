@@ -243,6 +243,24 @@ interface LayerBase {
   scaleY?: number
   flipX?: boolean
   flipY?: boolean
+  /** Provenance of an AI-generated layer (tool, prompt, model, source, region). */
+  ai?: AiLayerMetadata | undefined
+}
+
+/** What produced an AI layer; mirrors `AiOperationMetadata` in `ai-operation.ts`. */
+export interface AiLayerMetadata {
+  readonly tool: string
+  readonly prompt: string
+  readonly model: string
+  readonly modelName: string
+  readonly provider: string
+  readonly source: string
+  readonly sourceLayerId: string | null
+  /** Extra layers sent as references; ids only. */
+  readonly referenceLayerIds?: readonly string[]
+  readonly region: string
+  readonly regionRect: CropRect | null
+  readonly createdAt: string
 }
 
 export interface ImageLayer extends LayerBase {

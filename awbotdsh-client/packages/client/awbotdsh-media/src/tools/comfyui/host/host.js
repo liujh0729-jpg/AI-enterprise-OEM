@@ -25,7 +25,9 @@ function sameOrigin(req) {
 /** Mount the ComfyUI host for one plugin instance; `assets` is that instance's packaged bridge. */
 export async function applyHost(ctx, assets) {
   const home = process.env.DSH_HOME || join(homedir(), '.dsh');
-  const runtime = await new ComfyRuntime(join(home, 'comfyui', 'config.json'), { assets }).start();
+  // 本地算力插件统一托管 ComfyUI 地址；未安装时退回自己的配置。
+  const localCompute = ctx.get?.('awbotdshLocalCompute');
+  const runtime = await new ComfyRuntime(join(home, 'comfyui', 'config.json'), { assets, url: localCompute?.comfyuiUrl?.() }).start();
   const launcher = await new ComfyLauncher(runtime, { picker: (kind, signal) => {
     const capability = ctx.get?.('directoryPicker')?.capability?.();
     return kind === 'folder' && capability?.kind === 'native' ? capability.pick(signal) : pickWindowsPath(kind, signal);

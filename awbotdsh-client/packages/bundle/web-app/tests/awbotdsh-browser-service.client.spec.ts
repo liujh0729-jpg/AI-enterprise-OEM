@@ -4,12 +4,12 @@ import { applyEntryPatches } from '@deepseek-ai/cordis-plugin-include'
 import { loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_PROFILE_PLUGINS } from '../../../boot/app-boot/src/profile.ts'
-import { browserTools } from '../../../client/awbotdsh-browser/src/browser-tools.ts'
-import type { BrowserAutomationService } from '../../../client/awbotdsh-browser/src/browser-service.ts'
-import type { RpaService } from '../../../client/awbotdsh-browser/src/rpa/service.ts'
+import { browserTools } from '../../../client/awbotdsh-api-link/src/browser/browser-tools.ts'
+import type { BrowserAutomationService } from '../../../client/awbotdsh-api-link/src/browser/browser-service.ts'
+import type { RpaService } from '../../../client/awbotdsh-api-link/src/browser/rpa/service.ts'
 
-const packageName = '@aipdd/dsh-awbotdsh-browser'
-const packageDir = fileURLToPath(new URL('../../../client/awbotdsh-browser/', import.meta.url))
+const packageName = '@aipdd/dsh-awbotdsh-api-link'
+const packageDir = fileURLToPath(new URL('../../../client/awbotdsh-api-link/', import.meta.url))
 // JSON.parse 返回 any，是真正的无类型边界：按本测试实际读取的字段就地收窄成局部接口，避免 any 逃逸到断言。
 interface BundleManifest { dependencies: Record<string, string> }
 interface BrowserManifest {
@@ -27,16 +27,23 @@ describe('web app browser service composition', () => {
     expect(manifest.dependencies[packageName]).toBe('workspace:*')
     expect(DEFAULT_PROFILE_PLUGINS[packageName]).toBe(browserManifest.version)
     expect(browserManifest.dsh.bundle.patch).toBe('./cordis.patch.yml')
+    // 原独立浏览器插件已并入 api-link，随包清单与默认 profile 不再单独登记。
+    expect(manifest.dependencies['@aipdd/dsh-awbotdsh-browser']).toBeUndefined()
+    expect(DEFAULT_PROFILE_PLUGINS['@aipdd/dsh-awbotdsh-browser']).toBeUndefined()
   })
 
   it('composes the package-owned patch into an enabled entry', () => {
     const patchPath = packageDir + browserManifest.dsh.bundle.patch
-    const rows = loadOverlayPatches('awbotdsh-browser', patchPath)
+    const rows = loadOverlayPatches('awbotdsh-api-link', patchPath)
       .flatMap(patch => patch.insert ?? [])
-      .filter(row => row.id === 'awbotdsh-browser')
+      .filter(row => row.id === 'awbotdsh-api-link')
     expect(rows).toHaveLength(1)
     const configured = applyEntryPatches(rows, [], (message) => { throw new Error(message) }).data
-    expect(configured).toEqual([{ id: 'awbotdsh-browser', name: packageName }])
+    expect(configured).toEqual([{
+      id: 'awbotdsh-api-link',
+      name: packageName,
+      config: { path: '/mcp', consent: 'elicit' },
+    }])
   })
 
   it('exposes all browser, Automa, and AIPDD tools from the shipped service factory', () => {

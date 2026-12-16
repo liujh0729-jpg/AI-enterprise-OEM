@@ -134,8 +134,24 @@ export function harnessHost(ctx: Context, catalog?: () => SessionCatalog | undef
       signal = AbortSignal.any([signal, AbortSignal.timeout(120000)])
       const llm = ctx.get('llm')
       if (!llm) throw new Error('宿主模型服务不可用')
-      const selection = snap.model || ctx.get('agentDefaultModel')?.currentSelection()
-      if (!selection?.provider || !selection.model) throw new Error('请先在 Harness 配置默认模型')
+      const fallback = ctx.get('agentDefaultModel')?.currentSelection()
+      let selection: Snapshot['model']
+      for (const candidate of [snap.model, fallback]) {
+        if (!candidate?.provider || !candidate.model) continue
+        try {
+          if (!llm.listProviders().some(provider => provider.id === candidate.provider)) continue
+          const models = await llm.listModels(candidate.provider)
+          if (!models.some(model => model.id === candidate.model)) continue
+        } catch { continue }
+        selection = candidate
+        break
+      }
+      if (!selection?.provider || !selection.model) {
+        const unavailable = snap.model ?? fallback
+        throw new Error(unavailable?.provider && unavailable.model
+          ? `知识库使用的模型不可用：${unavailable.provider}/${unavailable.model}；请在「设置 → 模型」选择已绑定凭据的模型`
+          : '请先在「设置 → 模型」选择可用模型')
+      }
       const messages = [
         message('system', prompt),
         message('user', JSON.stringify({ title: snap.title, messages: snap.messages })),

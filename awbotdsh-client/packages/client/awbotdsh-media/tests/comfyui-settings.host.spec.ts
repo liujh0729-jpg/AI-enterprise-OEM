@@ -2,8 +2,8 @@ import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { ComfyRuntime } from '../src/comfyui/host/runtime.js'
-import { FileSettings } from '../src/comfyui/host/settings.js'
+import { ComfyRuntime } from '../src/tools/comfyui/host/runtime.js'
+import { FileSettings } from '../src/tools/comfyui/host/settings.js'
 
 // config.json had four read-modify-write sites (connect, MCP switch, launcher select, launcher
 // preparation) and every one wrote its own snapshot. The settings adapter is the single writer;

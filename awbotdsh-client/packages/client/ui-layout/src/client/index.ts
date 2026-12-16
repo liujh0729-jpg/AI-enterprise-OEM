@@ -106,17 +106,18 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
      */
     'shell.overlay': { kind: 'list'; scope: 'root' }
     /**
-     * Content-area leading seat at the centre column's top-left, over every
-     * main panel. Mounted while the sidebar is collapsed on desktop (Windows
-     * caption and macOS hidden column) and for narrow drawers. The controls sit
-     * below the platform chrome, not in the window's top-left corner.
+     * Leading seat over every main panel, mounted while the sidebar is
+     * collapsed on macOS desktop or for narrow drawers. macOS windowed keeps
+     * it in the title row after the close/minimise/zoom controls and returns
+     * it to the left edge in native fullscreen; drawers place it at the
+     * content area's top-left. Windows captions keep their fixed controls in
+     * the caption row instead.
      * OCCUPIED by ui-sidebar's reopen/New Session controls.
      *
      * While the seat is mounted the frame publishes
      * `--dsh-frame-leading-clearance` (the inline inset the controls occupy,
-     * measured from the centre column's leading edge); a main panel whose
-     * content reaches that corner pads by it so nothing lands under the
-     * controls.
+     * measured from the frame's leading edge); a main panel whose content
+     * reaches that corner pads by it so nothing lands under the controls.
      */
     'shell.leading': { kind: 'single'; scope: 'root' }
   }

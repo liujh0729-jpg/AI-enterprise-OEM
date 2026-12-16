@@ -38,3 +38,35 @@ describe('describeMailError', () => {
     expect(failure.message).toContain('授权码')
   })
 })
+
+describe('describeMailError on imapflow command failures', () => {
+  it('never shows the raw Command failed message when the server included Chinese text', () => {
+    const failure = describeMailError(Object.assign(new Error('Command failed'), {
+      responseStatus: 'NO', responseText: '操作被拒绝：该文件夹为只读',
+    }), qq)
+    expect(failure.code).toBe('UPSTREAM')
+    expect(failure.message).not.toContain('Command failed')
+    expect(failure.message).toContain('该文件夹为只读')
+  })
+
+  it('turns bare Command failed responses into an actionable Chinese reason', () => {
+    const failure = describeMailError(Object.assign(new Error('Command failed'), {
+      responseStatus: 'NO', responseText: '[NOTALLOWED] Permission denied',
+    }), corp)
+    expect(failure.code).toBe('UPSTREAM')
+    expect(failure.message).not.toContain('Command failed')
+    expect(failure.message).toContain('邮件服务器拒绝')
+  })
+
+  it('explains missing mailboxes and missing destination folders', () => {
+    expect(describeMailError(Object.assign(new Error('Command failed'), {
+      responseStatus: 'NO', responseText: '[NONEXISTENT] Mailbox does not exist',
+    }), corp).message).toContain('不存在')
+    expect(describeMailError(Object.assign(new Error('Command failed'), {
+      responseStatus: 'NO', responseText: '[TRYCREATE] No such destination mailbox',
+    }), corp).message).toContain('目标文件夹')
+    expect(describeMailError(Object.assign(new Error('Command failed'), {
+      responseStatus: 'NO', responseText: '[OVERQUOTA] Mailbox full',
+    }), corp).message).toContain('空间不足')
+  })
+})

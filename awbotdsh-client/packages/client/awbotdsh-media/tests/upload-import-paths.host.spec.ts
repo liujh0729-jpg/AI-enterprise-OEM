@@ -33,6 +33,8 @@ beforeEach(async () => {
   settings = {
     ...defaultSettings(),
     workspaceDir: workspace,
+    // TOS 只有在数字资产管理里被显式选为对象存储来源时才生效。
+    assetChannel: 'tos',
     tosEnabled: true,
     tosBucket: 'bucket-test',
     tosRegion: 'cn-beijing',

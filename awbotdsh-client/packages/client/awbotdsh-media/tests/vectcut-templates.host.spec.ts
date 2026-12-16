@@ -3,6 +3,7 @@ import {
   AUTOMATION_TEMPLATES,
   VECTCUT_TEMPLATES,
   automationTemplateIds,
+  featuredTemplatePreviewRelative,
   fromFeaturedTemplate,
   listAutomationTemplates,
   listTemplates,
@@ -89,5 +90,13 @@ describe('模板目录：单一索引', () => {
       expect(summaries[index]?.source).toBe('featured')
       expect(templateById(template.id)?.id).toBe(template.id)
     }
+  })
+
+  it('精选模板有案例短片路径，未知 id 返回 null', () => {
+    expect(featuredTemplatePreviewRelative('koubo-three-act')).toBe('assets/template-previews/koubo-three-act.mp4')
+    expect(featuredTemplatePreviewRelative(' koubo-three-act ')).toBe('assets/template-previews/koubo-three-act.mp4')
+    expect(featuredTemplatePreviewRelative('ad-30s')).toBeNull()
+    expect(featuredTemplatePreviewRelative('tmpl-custom')).toBeNull()
+    expect(featuredTemplatePreviewRelative('')).toBeNull()
   })
 })

@@ -36,7 +36,7 @@ export async function acceptHostClaim(
     if (DEAD_BIND_CODE.test(reason)) {
       direct.dropClaim(id)
       if (/PAIRING_ACCOUNT_CONFLICT|其他账号/.test(reason)) {
-        throw new Error('这台电脑已绑定该平台的其他账号，绑定码已失效：请先在电脑上解绑或退出旧账号，再到手机上重新生成绑定码')
+        throw new Error('平台拒绝了本次绑定：账号或设备冲突，请在手机上重新生成绑定码后再试')
       }
       throw new Error('绑定码已使用或已失效，请在手机上重新生成绑定码后再试')
     }

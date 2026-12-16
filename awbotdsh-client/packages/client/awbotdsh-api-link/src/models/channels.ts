@@ -86,6 +86,7 @@ async function readModelProviderManifest(): Promise<PlatformModelSyncStatus> {
       }]
     }),
     defaults: modelDefaultsOf(raw.defaults),
+    platformComputeOnly: raw.platformComputeOnly === true,
     error: '',
   }
 }
@@ -94,8 +95,20 @@ async function writeModelProviderManifest(payload: {
   syncedAt: string
   providers: PlatformModelSyncStatus['providers']
   defaults?: PlatformModelDefaults
+  platformComputeOnly?: boolean
 }): Promise<void> {
-  await writeJson0600(modelProvidersFile(), payload)
+  await writeJson0600(modelProvidersFile(), { platformComputeOnly: false, ...payload })
+}
+
+/** Mirror `platformComputeOnly` into this plugin's settings namespace (only on change). */
+async function mirrorPlatformComputeOnly(host: Context, value: boolean): Promise<void> {
+  try {
+    const descriptor = host.settings.describe().find(row => row.ns === 'awbotdsh-api-link')
+    if (recordOf(descriptor?.value).platformComputeOnly === value) return
+    await host.settings.mutate('awbotdsh-api-link', [{ op: 'set', path: ['platformComputeOnly'], value }])
+  } catch {
+    /* Settings not ready: the next sync retries. */
+  }
 }
 
 /** First fill wins: an existing AIPDD key is never overwritten. */
@@ -107,23 +120,79 @@ async function fillAipddKey(host: Context, apiKey: string): Promise<void> {
   await host.credentials.set(credentialRef(AIPDD_KEY_REF), value).catch(() => undefined)
 }
 
-/** Move a saved default off the retired workbench row onto the AIPDD row. */
-async function migrateDefaultModel(host: Context): Promise<void> {
+/** Move a saved default off the retired workbench row or an unusable route to a bound provider. */
+const RETIRED_DEFAULT_PROVIDER = 'deepseek-account'
+const DEEPSEEK_OFFICIAL_PROVIDER = 'deepseek-official'
+const MEDIA_MODEL_PATTERN = /(?:^|[-_.])(?:image|img|vision|video|tts|asr|audio|speech|embed|embedding|rerank|seedream|nano|wan|lyrics|music|voice|indextts|seedance)(?:$|[-_.0-9])/i
+
+function textModelOf(profile: Record<string, unknown>, preferred?: string): string | undefined {
+  const models = Array.isArray(profile.models)
+    ? profile.models.map(item => stringOf(recordOf(item).id)).filter(Boolean)
+    : []
+  if (preferred && models.includes(preferred)) return preferred
+  return models.find(id => !MEDIA_MODEL_PATTERN.test(id)) ?? models[0]
+}
+
+async function credentialConfigured(host: Context, ref: string): Promise<boolean> {
+  if (!ref) return false
+  const described = await host.credentials.describe(credentialRef(ref)).catch(() => null)
+  return described?.configured === true
+}
+
+/**
+ * 默认模型不能继续停在 DeepSeek 账号或没有有效凭据的路由上：
+ * 选择用户已绑定的渠道（AIPDD 优先，其次平台渠道，再其次其它已配置的 pi-ai 供应商）写入默认模型。
+ */
+export async function repairDefaultModel(host: Context): Promise<void> {
   try {
     const defaults = host.get('agentDefaultModel') as unknown as {
       currentSelection?: () => { provider?: string; model?: string; reasoningEffort?: string }
       saveSelection?: (selection: { provider: string; model: string; reasoningEffort?: string }) => Promise<void>
     } | undefined
     const current = defaults?.currentSelection?.()
-    if (!defaults?.saveSelection || current?.provider !== PLATFORM_PROVIDER_ID || !current.model) return
-    await defaults.saveSelection({ ...current, provider: AIPDD_PROVIDER_ID, model: current.model })
+    if (!defaults?.saveSelection || !current?.provider || !current?.model) return
+    const profiles = readPiAiProfiles(host)
+    if (current.provider === RETIRED_DEFAULT_PROVIDER) {
+      // 已移除的 DeepSeek 账号路由：必须迁走。
+    } else if (current.provider === DEEPSEEK_OFFICIAL_PROVIDER) {
+      if (await credentialConfigured(host, 'DEEPSEEK_API_KEY')) return
+    } else if (current.provider === PLATFORM_PROVIDER_ID && profiles.has(AIPDD_PROVIDER_ID)) {
+      // 旧工作台行并入 AIPDD 行，保留原模型（若 AIPDD 列表中有）。
+    } else if (profiles.has(current.provider)) {
+      const ref = stringOf(profiles.get(current.provider)?.apiKeyEnv)
+      if (ref === '' || await credentialConfigured(host, ref)) return
+    } else {
+      return
+    }
+    const ordered = [...profiles.keys()].sort((left, right) => {
+      const rank = (id: string): number => id === AIPDD_PROVIDER_ID ? 0
+        : id === PLATFORM_PROVIDER_ID ? 1
+          : id.startsWith(PLATFORM_MODEL_PROVIDER_PREFIX) ? 2 : 3
+      return rank(left) - rank(right) || left.localeCompare(right)
+    })
+    for (const id of ordered) {
+      if (id === current.provider) continue
+      const profile = profiles.get(id)
+      if (profile === undefined) continue
+      const ref = stringOf(profile.apiKeyEnv)
+      if (ref === '' || !(await credentialConfigured(host, ref))) continue
+      const model = textModelOf(profile, current.model)
+      if (model === undefined) continue
+      await defaults.saveSelection({ provider: id, model })
+      return
+    }
   } catch {
     /* Without the default-model service or its editor the saved choice stays. */
   }
 }
 
 /** Apply a workbench grant: an AIPDD grant lands on the shared AIPDD row. */
-async function ensurePlatformProvider(host: Context, account: AccountStore, grant?: PlatformJson): Promise<void> {
+async function ensurePlatformProvider(
+  host: Context,
+  account: AccountStore,
+  grant?: PlatformJson,
+  platformComputeOnly = false,
+): Promise<void> {
   const session = account.session()
   const grantedBaseUrl = stringOf(grant?.baseUrl).trim()
   const grantedModel = stringOf(grant?.model).trim()
@@ -135,6 +204,18 @@ async function ensurePlatformProvider(host: Context, account: AccountStore, gran
   const aipdd = Number(grant?.channelId) === 0
   const profiles = readPiAiProfiles(host)
   const ops: SettingsPathOp[] = []
+  // Platform-only compute: the AIPDD row is neither registered nor kept, but
+  // the saved AIPDD credential stays untouched.
+  if (aipdd && platformComputeOnly) {
+    ops.push({ op: 'unset', path: ['providers', AIPDD_PROVIDER_ID] })
+    ops.push({ op: 'unset', path: ['providers', PLATFORM_PROVIDER_ID] })
+    try {
+      await host.settings.mutate('llm-pi-ai', ops)
+    } catch {
+      /* Settings not ready: the next heartbeat retries. */
+    }
+    return
+  }
   if (aipdd) {
     const existing = profiles.get(AIPDD_PROVIDER_ID)
     const sameUpstream = existing !== undefined
@@ -177,7 +258,7 @@ async function ensurePlatformProvider(host: Context, account: AccountStore, gran
   } catch {
     /* Settings not ready: the next heartbeat retries. */
   }
-  if (aipdd) await migrateDefaultModel(host)
+  if (aipdd) await repairDefaultModel(host)
   const apiKey = stringOf(grant?.apiKey)
   if (!apiKey) return
   try {
@@ -196,7 +277,7 @@ export interface ModelChannelSyncOptions {
 }
 
 export class ModelChannelSync {
-  private state: PlatformModelSyncStatus = { paired: false, syncedAt: '', providers: [], defaults: {}, error: '' }
+  private state: PlatformModelSyncStatus = { paired: false, syncedAt: '', providers: [], defaults: {}, platformComputeOnly: false, error: '' }
   private lastSyncAt = 0
 
   constructor(private readonly options: ModelChannelSyncOptions) {}
@@ -205,7 +286,7 @@ export class ModelChannelSync {
   async sync(force: boolean = false): Promise<PlatformModelSyncStatus> {
     const session = this.options.account.session()
     if (!session.hostToken) {
-      this.state = { paired: false, syncedAt: '', providers: [], defaults: {}, error: '' }
+      this.state = { paired: false, syncedAt: '', providers: [], defaults: {}, platformComputeOnly: false, error: '' }
       return this.state
     }
     if (!force && Date.now() - this.lastSyncAt < MODEL_SYNC_MIN_INTERVAL_MS) return this.state
@@ -218,11 +299,14 @@ export class ModelChannelSync {
     try {
       const data = await this.options.account.botCall('/api/public/awbotdsh/model-config')
       const raw: unknown[] = Array.isArray(data.channels) ? data.channels : []
+      const platformComputeOnly = data.platformComputeOnly === true
       const previous = await readModelProviderManifest()
       const grant = await this.readGrant()
       const grantIsAipdd = grant !== null && Number(grant.channelId) === 0
+      // A platform-only host keeps no AIPDD row, but the saved AIPDD key stays.
+      const keepAipddRow = grantIsAipdd && !platformComputeOnly
       // The saved AIPDD grant owns the AIPDD row even when this list omits the channel.
-      if (grantIsAipdd) await ensurePlatformProvider(host, this.options.account, grant)
+      if (grantIsAipdd) await ensurePlatformProvider(host, this.options.account, grant, platformComputeOnly)
       let localProviders: Map<string, Record<string, unknown>>
       try {
         localProviders = readPiAiProfiles(host)
@@ -241,6 +325,8 @@ export class ModelChannelSync {
           : []
         if (!key || !baseUrl || !apiKey) continue
         if (isAipddChannel(key, baseUrl)) {
+          // Platform-only compute: no AIPDD row and no key write; the saved key stays.
+          if (platformComputeOnly) continue
           await fillAipddKey(host, apiKey)
           if (!models.length) continue
           const grantModel = grantIsAipdd ? stringOf(grant.model).trim() : ''
@@ -289,7 +375,7 @@ export class ModelChannelSync {
         next.push({ id, key, name: stringOf(channel.name) || key, models })
       }
       // Keep the AIPDD grant row in the sync status even when its channel is absent.
-      if (grantIsAipdd && !next.some(row => row.id === AIPDD_PROVIDER_ID)) {
+      if (keepAipddRow && !next.some(row => row.id === AIPDD_PROVIDER_ID)) {
         const grantModel = stringOf(grant.model).trim()
         const models = mergedModels(
           localProviders.get(AIPDD_PROVIDER_ID),
@@ -302,22 +388,26 @@ export class ModelChannelSync {
       const nextIds = new Set(next.map(row => row.id))
       for (const old of previous.providers) {
         // The AIPDD grant keeps that row even when this list omits its channel.
-        if (old.id === AIPDD_PROVIDER_ID && grantIsAipdd) continue
+        if (old.id === AIPDD_PROVIDER_ID && keepAipddRow) continue
         if (!nextIds.has(old.id)) ops.push({ op: 'unset', path: ['providers', old.id] })
       }
       // An AIPDD workbench grant never needs a second row.
       if (grantIsAipdd) ops.push({ op: 'unset', path: ['providers', PLATFORM_PROVIDER_ID] })
       if (ops.length) await host.settings.mutate('llm-pi-ai', ops)
+      await repairDefaultModel(host)
       const staleRefs = previous.providers
-        .filter(row => !(row.id === AIPDD_PROVIDER_ID && grantIsAipdd) && !nextIds.has(row.id))
+        .filter(row => !(row.id === AIPDD_PROVIDER_ID && keepAipddRow) && !nextIds.has(row.id))
         .map(row => platformChannelKeyRef(row.key))
       for (const ref of staleRefs) {
+        // Platform-only compute keeps the user's saved AIPDD credential.
+        if (ref === AIPDD_KEY_REF) continue
         await host.credentials.unset(credentialRef(ref)).catch(() => undefined)
       }
       const syncedAt = new Date().toISOString()
       const defaults = modelDefaultsOf(data.defaults)
-      await writeModelProviderManifest({ syncedAt, providers: next, defaults })
-      this.state = { paired: true, syncedAt, providers: next, defaults, error: '' }
+      await writeModelProviderManifest({ syncedAt, providers: next, defaults, platformComputeOnly })
+      await mirrorPlatformComputeOnly(host, platformComputeOnly)
+      this.state = { paired: true, syncedAt, providers: next, defaults, platformComputeOnly, error: '' }
     } catch (error: unknown) {
       this.state = {
         ...this.state,
@@ -348,15 +438,15 @@ export class ModelChannelSync {
         await host.credentials.unset(credentialRef(platformChannelKeyRef(row.key))).catch(() => undefined)
       }
     }
-    await writeModelProviderManifest({ syncedAt: '', providers: [], defaults: {} }).catch(() => undefined)
-    this.state = { paired: false, syncedAt: '', providers: [], defaults: {}, error: '' }
+    await writeModelProviderManifest({ syncedAt: '', providers: [], defaults: {}, platformComputeOnly: false }).catch(() => undefined)
+    this.state = { paired: false, syncedAt: '', providers: [], defaults: {}, platformComputeOnly: false, error: '' }
     this.lastSyncAt = 0
   }
 
   /** Ensure the single platform provider row exists for a workbench grant. */
   async applyGrant(grant: PlatformJson): Promise<void> {
     const host = this.options.services()
-    if (host) await ensurePlatformProvider(host, this.options.account, grant)
+    if (host) await ensurePlatformProvider(host, this.options.account, grant, this.state.platformComputeOnly)
   }
 
   /** Heartbeat model grant (`model.json`), used by the phone settings endpoint. */

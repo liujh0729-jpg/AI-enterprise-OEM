@@ -10,13 +10,13 @@ export const zh = {
   'workbench.back': '返回工作台',
   'comfyui.title': 'ComfyUI 工作台',
   'settings.title': '创作设置',
-  'directoryRow.label': '创作项目目录',
-  'directoryRow.default': '默认：$DSH_HOME/awbotdsh-media/projects',
-  'directoryRow.save': '保存',
-  'directoryRow.reset': '恢复默认',
-  'directoryRow.browse': '选择目录',
-  'directoryRow.saved': '已保存',
-  'directoryRow.failed': '保存失败，请重试',
+  'page.imageEditor': 'AI 图像创作',
+  'page.tools': '音视频工具',
+  'page.canvas': '影视画布',
+  'page.auto': 'AI 剪映自动化',
+  'page.pro3d': '3D 导演台',
+  'page.comfyui': 'ComfyUI',
+  'page.stage': '3D 导演台',
 } satisfies Record<string, string>
 
 /** 文案键集合：本包内部与调用方都应使用这个名字。 */
@@ -36,13 +36,13 @@ export const en = {
   'workbench.back': 'Back to workspace',
   'comfyui.title': 'ComfyUI workspace',
   'settings.title': 'Create settings',
-  'directoryRow.label': 'Create project directory',
-  'directoryRow.default': 'Default: $DSH_HOME/awbotdsh-media/projects',
-  'directoryRow.save': 'Save',
-  'directoryRow.reset': 'Reset to default',
-  'directoryRow.browse': 'Choose directory',
-  'directoryRow.saved': 'Saved',
-  'directoryRow.failed': 'Save failed, please retry',
+  'page.imageEditor': 'AI image studio',
+  'page.tools': 'Video & audio tools',
+  'page.canvas': 'Film canvas',
+  'page.auto': 'AI CapCut automation',
+  'page.pro3d': '3D director desk',
+  'page.comfyui': 'ComfyUI',
+  'page.stage': '3D director',
 } satisfies Record<CreationKey, string>
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {

@@ -231,6 +231,17 @@
     current.error = ''
   }
 
+  /** 只接受图片：类型不支持时给出内联提示，不发请求。 */
+  function acceptFile(file, accept) {
+    if (!file) return null
+    var type = String(file.type || '')
+    var name = String(file.name || '')
+    var allowImage = accept === 'image/*'
+    if (allowImage && type && type.indexOf('image/') !== 0) return 'type'
+    if (allowImage && !type && !/\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(name)) return 'type'
+    return null
+  }
+
   function pickFile(accept) {
     return new Promise(function (resolve) {
       var input = document.createElement('input')
@@ -280,6 +291,12 @@
     pickFile('image/*').then(function (file) {
       if (!file) {
         current.uploading = ''
+        render()
+        return null
+      }
+      if (acceptFile(file, 'image/*') === 'type') {
+        current.uploading = ''
+        current.error = DP.t('node.imageEditUnsupported', { name: DP.fileNameOf(file.name) })
         render()
         return null
       }
@@ -386,9 +403,30 @@
     return files.slice(0, 4).map(function (file) {
       var url = imageUrlOf(projectId, file)
       if (!url) return ''
-      return '<img src="' + DP.esc(url) + '" alt="' + DP.esc(file.name || '') + '" title="' + DP.esc(url) +
-        '" class="cv-thumb" />'
+      return '<figure class="cv-thumb-figure" data-metrics-scope>' +
+        '<img src="' + DP.esc(url) + '" alt="' + DP.esc(file.name || '') + '" title="' + DP.esc(url) +
+        '" class="cv-thumb" data-metrics />' +
+        '<figcaption class="cv-thumb-meta" data-metrics-text></figcaption></figure>'
     }).join('')
+  }
+
+  /** 已选源图/蒙版的 chip：缩略图 + 文件名 + 移除（不显示任何本机路径）。 */
+  function sourceChipsHtml(project) {
+    var rows = [
+      { key: 'source', labelKey: 'node.imageEditSource', value: configValue('source') },
+      { key: 'mask', labelKey: 'node.imageEditMask', value: configValue('mask') }
+    ]
+    var chips = rows.map(function (row) {
+      if (!row.value) return ''
+      var url = previewUrl(project.id, row.value)
+      var name = DP.fileNameOf(row.value) || row.value
+      return '<span class="cv-ref-chip" title="' + DP.esc(name) + '">' +
+        (url && row.key === 'source' ? '<img class="cv-ref-thumb" src="' + DP.esc(url) + '" alt="" data-metrics />' : '') +
+        '<span class="cv-ref-name">' + DP.esc(DP.t(row.labelKey)) + ' · ' + DP.esc(name) + '</span>' +
+        '<button type="button" class="cv-ref-remove" data-act="node:image-edit:clear" data-field="' + row.key +
+        '" title="' + DP.esc(DP.t('node.referenceRemove')) + '">×</button></span>'
+    }).join('')
+    return chips ? '<div class="cv-ref-chips" data-ref-chips>' + chips + '</div>' : ''
   }
 
   function body(project) {
@@ -405,9 +443,10 @@
     var maskUrl = previewUrl(project.id, maskValue)
     var results = thumbsHtml(projectId, resultImages(task))
     var preview = results || (sourceUrl
-      ? '<div class="cv-thumb-grid">' +
-        '<img src="' + DP.esc(sourceUrl) + '" alt="" title="' + DP.esc(sourceUrl) +
-        '" class="cv-thumb" style="max-width:' + (maskUrl ? '62%' : '100%') + '" />' +
+      ? '<div class="cv-thumb-grid" data-metrics-scope>' +
+        '<figure class="cv-thumb-figure"><img src="' + DP.esc(sourceUrl) + '" alt="" title="' + DP.esc(sourceUrl) +
+        '" class="cv-thumb" data-metrics style="max-width:' + (maskUrl ? '62%' : '100%') + '" />' +
+        '<figcaption class="cv-thumb-meta" data-metrics-text></figcaption></figure>' +
         (maskUrl ? '<img src="' + DP.esc(maskUrl) + '" alt="" title="' + DP.esc(DP.t('node.imageEditMask')) +
           '" class="cv-thumb" style="max-width:32%;opacity:.85" />' : '') +
         '</div>'
@@ -417,6 +456,11 @@
       (active ? DP.t('node.imageEditGenerating') : '') ||
       (maskValue ? '' : DP.t('node.imageEditMaskHint'))
     var tone = current.error ? ' cv-hint-error' : ''
+    var failure = current.error || (task && task.status === 'failed' ? errorText(task.error) : '')
+    var failureHtml = task && task.status === 'failed'
+      ? DP.errorBlockHtml(failure, { title: DP.t('node.errorSummary'), requestId: task.requestId })
+      : ''
+    var runningHtml = active ? DP.stillRunningHtml({ cancelAct: isActive(task) ? 'node:image-edit:cancel' : '' }) : ''
     var uploadLabel = function (key, idleKey) {
       return current.uploading === key ? DP.t('node.imageEditUploading') : DP.t(idleKey)
     }
@@ -426,6 +470,7 @@
       DP.esc(DP.t(maskValue ? 'node.imageEditMaskOn' : 'node.imageEditMaskOff')) + '</span>' +
       '</div>' +
       '<div class="cv-preview">' + preview + '</div>' +
+      sourceChipsHtml(project) +
       '<div class="actions">' +
       '<button class="btn small" data-act="node:image-edit:upload-source"' +
       (current.uploading ? ' disabled' : '') + '>' + uploadLabel('source', 'node.imageEditUploadSource') + '</button>' +
@@ -435,7 +480,9 @@
       DP.t(active ? 'node.imageEditGenerating' : 'node.imageEditGenerate') + '</button>' +
       (isActive(task) ? '<button class="btn small" data-act="node:image-edit:cancel">' + DP.t('node.imageEditCancel') + '</button>' : '') +
       '</div>' +
-      (note ? '<div class="cv-hint' + tone + '" title="' + DP.esc(note) + '">' + DP.esc(note) + '</div>' : '')
+      runningHtml +
+      failureHtml +
+      (note && !failureHtml ? '<div class="cv-hint' + tone + '" title="' + DP.esc(note) + '">' + DP.esc(note) + '</div>' : '')
   }
 
   DP.registerNode({
@@ -465,6 +512,12 @@
       },
       'upload-mask': function () {
         upload('mask')
+      },
+      clear: function (button) {
+        var field = button && button.getAttribute ? button.getAttribute('data-field') : ''
+        if (field !== 'source' && field !== 'mask') return
+        store(field, '')
+        render()
       },
       generate: generate,
       cancel: cancel
@@ -496,6 +549,7 @@
         'node.imageEditNeedPrompt': '请先填写编辑提示词',
         'node.imageEditNeedSource': '请先选择或上传源图',
         'node.imageEditUploadFailed': '上传没有返回文件路径',
+        'node.imageEditUnsupported': '不支持的文件类型：{name}（只接受图片）',
         'node.imageEditSourceReady': '源图已上传',
         'node.imageEditMaskReady': '蒙版已上传',
         'node.imageEditTaskMissing': '任务不存在或已被清理'
@@ -526,6 +580,7 @@
         'node.imageEditNeedPrompt': 'Enter an edit prompt first',
         'node.imageEditNeedSource': 'Pick or upload a source image first',
         'node.imageEditUploadFailed': 'Upload returned no file path',
+        'node.imageEditUnsupported': 'Unsupported file type: {name} (images only)',
         'node.imageEditSourceReady': 'Source uploaded',
         'node.imageEditMaskReady': 'Mask uploaded',
         'node.imageEditTaskMissing': 'Task missing or already cleaned up'

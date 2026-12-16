@@ -1,56 +1,147 @@
 /**
- * AI Word 文档域的数据类型：文档项目、章节与本地库结构。
- * 章节字段与标书章节同构（标题 / 层级 / 目标字数 / 提示词 / 技能 / 知识库 / 正文 / 状态），
- * 便于文档中心与标书场景共用一套逐章生成流程。
+ * Word 文档域（v2 块模型）的数据类型：文档、块、行内样式与本地库结构。
+ *
+ * v2 是全新的模型（仿 Office 的段落 / 表格 / 图片 / 分页），与旧版「章节 + Markdown 正文」不兼容：
+ * 旧库文件整体忽略，不做内容迁移。
  */
-/** 章节生成状态：pending 待生成、generating 生成中、done 已生成、failed 失败。 */
-export type WordSectionStatus = 'pending' | 'generating' | 'done' | 'failed'
-/** 文档大纲中的一个章节。 */
-export interface WordSection {
-  id: string
-  title: string
-  /** 层级 1-6，1 为一级标题。 */
-  level: number
-  /** 本章目标字数；0 表示不限制。 */
-  targetChars: number
-  /** 模型给出或用户填写的本章写作要点。 */
-  brief: string
-  /** 本章默认提示词；用户改写后只影响本章。 */
-  prompt: string
-  /** 绑定的技能名（ctx.skills 里的技能）。 */
-  skills: string[]
-  /** 绑定的知识库项目名；空数组表示不绑定。 */
-  knowledge: string[]
-  /** 本章正文（Markdown）。 */
-  content: string
-  status: WordSectionStatus
-  error: string
-  updatedAt: string
+
+/** 段落样式：正文、六级标题、引用、无序列表、有序列表。 */
+export type WordParagraphStyle = 'normal' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6' | 'quote' | 'bullet' | 'number'
+
+/** 段落对齐。 */
+export type WordAlign = 'left' | 'center' | 'right' | 'justify'
+
+/** 行内片段：一段同格式的文字。 */
+export interface WordRun {
+  text: string
+  bold?: boolean
+  italic?: boolean
+  underline?: boolean
+  strike?: boolean
+  /** 文字颜色，`RRGGBB` 六位十六进制（不带 #）。 */
+  color?: string
+  /** 高亮：Office 命名色（yellow 等）或 `RRGGBB`。 */
+  highlight?: string
+  /** 字体名，如 宋体、Times New Roman。 */
+  fontFamily?: string
+  /** 字号（磅）。 */
+  fontSize?: number
+  /** 超链接地址：只接受 http / https / mailto，最长 2000 字符。 */
+  href?: string
 }
-/** 项目类型：普通文档，或从招标原文创建的标书文档。 */
-export type WordProjectKind = 'document' | 'bid'
-/** 一个 Word 文档项目：从素材到大纲确认再到逐章正文。 */
-export interface WordProject {
+
+/** 段落块：样式 + 行内片段；`indent` 为左缩进（磅）。 */
+export interface WordParagraphBlock {
+  id: string
+  type: 'paragraph'
+  style: WordParagraphStyle
+  runs: WordRun[]
+  align?: WordAlign
+  indent?: number
+}
+
+/** 表格块：纯文本单元格，首行为表头。 */
+export interface WordTableBlock {
+  id: string
+  type: 'table'
+  rows: string[][]
+}
+
+/** 图片块：base64 图片数据（不含 data: 前缀），`width` 为显示宽度（像素）。 */
+export interface WordImageBlock {
+  id: string
+  type: 'image'
+  mime: string
+  base64: string
+  width: number
+}
+
+/** 分页块。 */
+export interface WordPageBreakBlock {
+  id: string
+  type: 'page-break'
+}
+
+/** 文档块：段落 / 表格 / 图片 / 分页。 */
+export type WordBlock = WordParagraphBlock | WordTableBlock | WordImageBlock | WordPageBreakBlock
+
+/** 页面设置：A4，四边页边距（磅）。 */
+export interface WordPage {
+  size: 'a4'
+  marginTop: number
+  marginRight: number
+  marginBottom: number
+  marginLeft: number
+}
+
+/** 一个 Word 文档。 */
+export interface WordDoc {
   id: number
-  kind: WordProjectKind
   title: string
-  /** 素材原文（招标原文、资料、要求等）。 */
-  sourceText: string
-  /** 从招标原文读出的评分办法 / 资格要求摘要；普通文档为空。 */
-  requirements: string
-  targetMin: number
-  targetMax: number
-  /** 大纲来源：extracted 模型从素材抽取，generated 按常规结构生成，空串表示尚未生成。 */
-  outlineSource: 'extracted' | 'generated' | ''
-  outlineConfirmed: boolean
-  sections: WordSection[]
-  model: string
+  blocks: WordBlock[]
+  page: WordPage
   createdAt: string
   updatedAt: string
 }
-/** 本地库文件结构（word-projects.json）。 */
+
+/** 本地库文件结构（word-projects.json，v2）。 */
 export interface WordDatabase {
-  version: 1
+  version: 2
   nextId: number
-  projects: WordProject[]
+  docs: WordDoc[]
+}
+
+/** 列表行：不含块正文，带块数与字数。 */
+export interface WordSummary {
+  id: number
+  title: string
+  blockCount: number
+  charCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+/** 大纲行：标题块的层级与文字，供大纲侧栏使用。 */
+export interface WordOutlineItem {
+  blockId: string
+  level: number
+  text: string
+}
+
+/** 选区：块内字符区间（左闭右开）。 */
+export interface WordSelection {
+  blockId: string
+  start: number
+  end: number
+}
+
+/** AI 指令允许的写操作（白名单）。 */
+export type WordOperation =
+  | { op: 'replaceBlock'; blockId: string; block: WordBlock }
+  | { op: 'insertBlock'; index: number; block: WordBlock }
+  | { op: 'removeBlock'; blockId: string }
+  | { op: 'setRuns'; blockId: string; runs: WordRun[] }
+  | { op: 'setStyle'; blockId: string; style: WordParagraphStyle }
+
+/** 导出格式。 */
+export type WordExportFormat = 'docx' | 'markdown' | 'json'
+
+/** 导出结果：文件名、MIME 类型与正文（文本或 DOCX 字节）。 */
+export interface WordExport {
+  filename: string
+  type: string
+  body: string | Uint8Array
+}
+
+/** AI 指令的执行结果。 */
+export interface WordApplyResult {
+  doc: WordDoc
+  summary: string
+  dryRun: boolean
+}
+
+/** AI 起草整篇文档的结果：失败的块记在 failures 里，其余块照常写入。 */
+export interface WordGenerateResult {
+  doc: WordDoc
+  failures: string[]
 }

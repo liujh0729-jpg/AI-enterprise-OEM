@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-import { ComfyInstaller } from '../src/comfyui/host/installer.js'
+import { ComfyInstaller } from '../src/tools/comfyui/host/installer.js'
 
 // The spawn fake materializes the portable-bundle layout the verifier looks for, so the
 // installer's proof-by-files logic is exercised without downloading or extracting anything.

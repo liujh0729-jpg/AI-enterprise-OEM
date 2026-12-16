@@ -7,7 +7,8 @@
  * 内容区不再重复栏目名；壳顶头部只保留世界状态与开放上线相关动作。
  */
 import { createElement as h, useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
-import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button } from './button.tsx'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { AppCenterPanel } from '../appcenter.tsx'
 import { NS } from '../locales.ts'
@@ -27,7 +28,13 @@ type Section = 'chats' | 'channels' | 'contacts' | 'bots' | 'world' | 'supply' |
 
 type NavItem = { key: Section; labelKey: WorldMessageKey; glyph: ReactNode }
 
-export function WorldShell(props: PropsLocale<typeof NS>) {
+/** 壳的属性：locale 面，外加由宿主页面放在头部的「AI 处理」按钮（可选，右栏里不重复）。 */
+export interface WorldShellProps extends PropsLocale<typeof NS> {
+  readonly aiToggle?: ReactNode
+}
+
+export function WorldShell(props: WorldShellProps) {
+  const { aiToggle } = props
   const t: WorldTranslate = worldTranslate(props.t)
   const dark = useDarkMode()
   const [section, setSection] = useState<Section>('chats')
@@ -174,11 +181,10 @@ export function WorldShell(props: PropsLocale<typeof NS>) {
   return h('section', { className: styles.social, style },
     h('header', { className: styles.worldHeader },
       h('div', { className: styles.worldHeading },
-        h('span', { className: styles.worldMark, 'aria-hidden': 'true' }, h(WorldGlyph, { size: 20 })),
-        h('div', null,
-          h('h1', null, t('title')),
-          h('p', null, t('subtitle')))),
-      h('div', { className: styles.actions },
+        h('span', { className: styles.worldMark, 'aria-hidden': 'true' }, h(WorldGlyph, { size: 18 })),
+        h('div', null, h('h1', null, t('title')))),
+      h('div', { className: styles.worldActions },
+        aiToggle ?? null,
         status ? h(Tag, { tone: status.open ? 'success' : 'neutral' }, status.open ? t('opened') : t('closed')) : null,
         h(Button, { size: 'sm', disabled: statusBusy, onClick: onRefreshStatus }, t('refresh')),
         status?.open

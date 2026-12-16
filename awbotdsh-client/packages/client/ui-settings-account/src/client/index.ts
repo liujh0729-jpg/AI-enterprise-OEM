@@ -1,35 +1,24 @@
 /** Account settings registration and reconnecting Remote subscription. */
 import type {} from '@deepseek-ai/dsh-client-product-analytics/client'
-import type { TranscriptViewMode } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-theme/client'
-import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-api-remote-access/client'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type { AccountUpdate, AccountDetails } from '@deepseek-ai/dsh-deepseek-account/types'
-import type { OnboardingChange } from './onboarding-contract.ts'
 import type { PlatformBridge } from './PlatformOverlay.tsx'
 import { ContactConfig, CONTACT_CONFIG_GLOBAL } from '../contact-config.ts'
 import { contactUrl } from './contact-url.ts'
 import { authorizeUrlWithTheme } from './authorize-url.ts'
 import { BrowserLogin } from './browser-login.ts'
-import { AccountOnboarding } from './AccountOnboarding.tsx'
 import { AccountPlatformHost, type AccountPlatformHostInjected } from './AccountPlatformHost.tsx'
-import { AccountMenu } from './AccountMenu.tsx'
-import { AccountNotices } from './AccountNotices.tsx'
 import { createPlatformPages, type PlatformPages } from './platform-pages.ts'
 import { AccountSection, type AccountSnapshot, type AccountSectionInjected } from './AccountSection.tsx'
 import { accountClientMetadata } from './client-metadata.ts'
 import { en, ja, es, fr, de, ru, pt, zh, type AccountKey } from './locales.ts'
-import { AccountQuotaNotice, type AccountQuotaNoticeInjected } from './AccountQuotaNotice.tsx'
-import { DESKTOP_ONBOARDING_NAMESPACE, type OnboardingSettings } from '../onboarding-settings.ts'
-import { DesktopOnboardingController } from './onboarding-state.ts'
-import { DesktopOnboardingEntry, type DesktopOnboardingInjected } from './DesktopOnboardingEntry.tsx'
-import { readOnboardingApiKeyPresence } from './onboarding-credentials.ts'
 import { refreshAfterReturn } from './account-refresh.ts'
 import { AccountAvatarLoader } from './account-avatar.ts'
 export type { AccountSectionInjected, AccountSectionProps } from './AccountSection.tsx'
@@ -144,20 +133,10 @@ export function apply(ctx: Context): void {
         revision++
         refreshing = undefined
         avatar.reset()
-        const initialize = view.status === 'credential-stored' && view.attempt?.phase === 'succeeded'
-          && snapshot.view?.attempt?.phase !== 'succeeded'
         publish({ ...snapshot, view, details: undefined, avatar: undefined, failed: false })
         browser.update(view)
         frame.accept()
         ctx.emit('account-ui/change', snapshot, reset)
-        if (initialize) void (async () => {
-          try {
-            const initialized = await ctx.remote.models.initializeDefaultModel()
-            if (!initialized.ok) console.error('[deepseek-account] default model initialization failed', { reason: 'refused' })
-          } catch (_error) {
-            console.error('[deepseek-account] default model initialization failed', { reason: 'disconnected' })
-          }
-        })()
         void refresh()
       }
     })().catch(() => {
@@ -265,52 +244,6 @@ export function apply(ctx: Context): void {
       throw result.error
     },
   }
-  if (desktop) {
-    const controller = new DesktopOnboardingController(
-      ctx.configForms.get<OnboardingSettings>(DESKTOP_ONBOARDING_NAMESPACE),
-      ctx.configForms.get<{ transcriptView?: TranscriptViewMode | null; performanceUsage: 'compact' | 'detailed' }>('ui-chat'),
-      enabled => ctx.configForms.developerTools.setEnabled(enabled),
-      operations.hooks.account,
-      readOnboardingApiKeyPresence,
-      ctx.configForms.describe(),
-    )
-    ctx.effect(() => () => { controller.dispose() }, 'account: desktop onboarding lifetime')
-    ctx.effect(() => {
-      const refreshCredentials = () => { controller.invalidateCredentials() }
-      const disposers = [
-        ctx.remote.$on('credentials/reference-updated', refreshCredentials),
-        ctx.remote.$on('llm/adapters-updated', refreshCredentials),
-        ctx.configForms.describe().subscribe(refreshCredentials),
-      ]
-      return () => { for (const dispose of disposers) dispose() }
-    }, 'account: desktop credential readiness')
-    ctx.slots.inject('shell.overlay', () => ctx.slots.register({
-      name: 'shell.overlay', id: 'desktop-onboarding', locale: 'settings.account',
-      inject: (): DesktopOnboardingInjected => ({
-        hooks: { account: operations.hooks.account, onboarding: controller.state },
-        setVisible: (visible: boolean) => {
-          if (snapshot.desktopOnboardingVisible !== visible) publish({ ...snapshot, desktopOnboardingVisible: visible })
-        },
-        // Onboarding's recharge return re-reads profile and balance only.
-        ...nativePlatform === undefined ? {} : { openPlatformPage: platformPageOpener(refresh) },
-        update: (change: OnboardingChange) => controller.update(change),
-        complete: (reason: 'completed' | 'skipped') => controller.complete(reason),
-        retry: () => controller.retry(),
-        track: (name, attributes) => ctx.get('productAnalytics')?.track(name, attributes),
-      }),
-    }, DesktopOnboardingEntry))
-  }
-  ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.models.sign-in', () => ctx.slots.register({
-    name: 'settings.models.sign-in', locale: 'settings.account', inject: () => operations,
-  }, AccountOnboarding)))
-  ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('shell.quota-notice', () => ctx.slots.register({
-    name: 'shell.quota-notice', locale: 'settings.account',
-    select: owner => owner.code === 'ACCOUNT_QUOTA' ? owner : null,
-    inject: (): AccountQuotaNoticeInjected => ({
-      hooks: { account: operations.hooks.account, platformPage: platformPages },
-      ...nativePlatform === undefined ? {} : { openPlatformPage: platformPageOpener(refreshAccount) },
-    }),
-  }, AccountQuotaNotice)))
   if (nativePlatform !== undefined) {
     ctx.slots.inject('shell.overlay', () => ctx.slots.register({
       name: 'shell.overlay', id: 'account.platform-page', locale: 'settings.account',
@@ -320,21 +253,7 @@ export function apply(ctx: Context): void {
       }),
     }, AccountPlatformHost))
   }
-  ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.launcher', () => ctx.slots.register({
-    name: 'settings.launcher', locale: 'settings.account', inject: () => operations,
-  }, AccountMenu)))
-  ctx.remoteAccess.whenAccess('account/watch', () => {
-    const withdraw = ctx.reflect.provide('accountSignIn', { open: () => { void operations.start().catch((_shownInDialog: unknown) => {
-      // start() already published loginFailed, which the sign-in dialog renders for this attempt.
-    }) } })
-    return () => { void withdraw() }
-  })
-  ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.notice', () => ctx.slots.register({
-    name: 'settings.notice', inject: () => operations,
-    children: { 'settings.launcher.notifications': { kind: 'single', scope: 'root' } },
-  }, AccountNotices)))
-  // 账号页只承载 settings.account.top 的设备绑定卡片，DeepSeek 登录状态不参与决定：
-  // 分区随 account/watch 访问权注册，未登录 DeepSeek 也可进入并配对设备。
+  // 账号页只承载 settings.account.top 的设备绑定卡片，不接入 DeepSeek 账号登录。
   ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: 'account', order: -10, label: () => t('nav'),
     locale: 'settings.account', children: { 'settings.account.top': { kind: 'single', scope: 'root' } },

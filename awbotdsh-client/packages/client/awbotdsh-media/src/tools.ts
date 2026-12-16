@@ -515,6 +515,46 @@ export function dramaTools(service: CreationService): ToolDefinition[] {
       },
     }),
     tool({
+      name: 'creation_stage',
+      description: '3D导演台（白模预演）：list/get 查看；create 新建；save 保存整份文档；plan 用自然语言搭建场景（人物、机位、时长）；addShot/duplicateShot/deleteShot 管理镜头（最多 30 个）；addActor 加白模人物或几何体；cameraKey 记录相机关键帧；setTimeline 改帧率与时长。文档在项目 stage/<stageId>.json。',
+      parameters: {
+        action: {
+          type: 'string',
+          required: true,
+          enum: ['list', 'get', 'create', 'save', 'addShot', 'duplicateShot', 'deleteShot', 'addActor', 'cameraKey', 'setTimeline', 'renameActor', 'plan'],
+          description: '操作',
+        },
+        projectId: { type: 'string', description: '项目 id；list 及以上写操作必填' },
+        stageId: { type: 'string', description: '导演台 id；get 与增量操作必填' },
+        title: { type: 'string', description: 'create 时的标题' },
+        document: { type: 'object', additionalProperties: true, description: 'save 时的完整 StageDocument（JSON 对象）' },
+        actorType: { type: 'string', enum: ['humanoid', 'primitive'], description: 'addActor 的白模类型' },
+        actorId: { type: 'string', description: 'renameActor 的目标角色 id' },
+        name: { type: 'string', description: 'renameActor 的新名称' },
+        frame: { type: 'integer', description: 'cameraKey 的帧号' },
+        fps: { type: 'integer', description: 'setTimeline 的帧率（24/25/30）' },
+        durationSeconds: { type: 'integer', description: 'setTimeline 的时长（1-60 秒）' },
+        prompt: { type: 'string', description: 'plan 时的场景描述，例如「两人对峙，镜头环绕」' },
+      },
+      output,
+      async execute(args: Record<string, unknown>) {
+        const action = text(args, 'action') || 'list'
+        const projectId = text(args, 'projectId')
+        if (action === 'list') return json(await service.stageList(projectId))
+        if (!projectId) throw new Error('请提供 projectId')
+        if (action === 'create') return json({ stage: await service.createStage(projectId, text(args, 'title')) })
+        const stageId = text(args, 'stageId')
+        if (!stageId) throw new Error('请提供 stageId')
+        if (action === 'get') return json({ stage: await service.stageOf(projectId, stageId) })
+        if (action === 'save') return json({ stage: await service.saveStage(args.document) })
+        if (action === 'plan') return json(await service.planStage(projectId, stageId, text(args, 'prompt')))
+        return json(await service.editStage(projectId, stageId, {
+          addShot: 'add-shot', duplicateShot: 'duplicate-shot', deleteShot: 'delete-shot',
+          addActor: 'add-actor', cameraKey: 'camera-key', setTimeline: 'set-timeline', renameActor: 'rename-actor',
+        }[action] ?? action, args))
+      },
+    }),
+    tool({
       name: 'drama_status',
       description: '查询任务或项目状态：传 jobId 查单个任务；传 projectId 查该项目任务；都不传查最近任务。',
       parameters: {

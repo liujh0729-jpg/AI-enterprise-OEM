@@ -16,5 +16,15 @@
     - id: link-boot-credentials
       name: './fake-credentials.ts'
 
-    - id: link-boot-api-link
+    # 入口 id 即设置命名空间，与线上一致。
+    - id: awbotdsh-api-link
       name: '@aipdd/dsh-awbotdsh-api-link'
+      config:
+        # 设置 → 模型写入的分类默认（含一个非法键，服务必须忽略它）。
+        modelDefaults:
+          text:
+            provider: doubao
+            model: doubao-pro
+          bogus:
+            provider: someone
+            model: something

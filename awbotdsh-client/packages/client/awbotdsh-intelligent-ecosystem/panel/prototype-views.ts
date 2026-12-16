@@ -1,4 +1,4 @@
-// 日常工作「原型」卡片：列表、拖拽导入 .rp、iframe 预览、源码编辑与多格式导出。
+// 日常工作「原型」卡片：列表、iframe 画布编辑、检查器（样式/图层/交互）、源码与多格式导出。
 // 面板最终以浏览器脚本加载（module: none），这里只做运行时逻辑，不引入 Node 依赖。
 if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
   'use strict'
@@ -9,7 +9,6 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
     docs: null,
     doc: null,
     pageId: '',
-    query: '',
     loading: false,
     busy: false,
     importing: false,
@@ -25,7 +24,18 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
     reportData: null,
     reportText: '',
     reportError: '',
-    pendingType: '',
+    selectedId: '',
+    grid: 8,
+    inspectorTab: 'style',
+    inspectorOpen: false,
+    designOpen: false,
+    designMessages: [],
+    designInput: '',
+    designBusy: false,
+    designError: '',
+    frame: null,
+    frameHtml: '',
+    editor: null,
   }
 
   function k (): import('./types/kit.ts').PanelKit {
@@ -75,10 +85,6 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
     k().toast(message, kind)
   }
 
-  function docTitle (file: string): string {
-    return String(file).replace(/\.rp$/i, '')
-  }
-
   function go (page: string): void {
     if (page === 'prototype' || page === 'home' || page === 'list' || page === '') {
       S.view = 'list'
@@ -112,13 +118,18 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
       S.doc = doc
       S.view = 'edit'
       S.pageId = doc && doc.pages && doc.pages.length ? doc.pages[0].id : ''
+      S.selectedId = ''
       S.sourceText = JSON.stringify(doc, null, 2)
       S.sourceDirty = false
       S.sourceError = ''
       S.textText = ''
       S.reportData = null
       S.reportText = ''
+      S.reportError = ''
       S.sourceTab = 'json'
+      S.frame = null
+      S.frameHtml = ''
+      resetEditor()
     }).catch(function (error) {
       S.view = 'list'
       S.error = errorText(error)
@@ -127,6 +138,108 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
       S.busy = false
       render()
     })
+  }
+
+  /* ------------------------------------------------ 画布编辑 */
+
+  function resetEditor (): void {
+    if (S.editor) S.editor.detach()
+    S.editor = null
+  }
+
+  function nodesOf (doc: any, pageId: string): any[] {
+    var page = doc && doc.pages ? doc.pages.filter(function (item: any) { return item.id === pageId })[0] : null
+    return page && Array.isArray(page.nodes) ? page.nodes : []
+  }
+
+  function walk (nodes: any[], visit: (node: any, depth: number) => void, depth?: number): void {
+    var level = depth || 0
+    for (var i = 0; i < (nodes || []).length; i += 1) {
+      var node = nodes[i]
+      visit(node, level)
+      if (node.children) walk(node.children, visit, level + 1)
+      var states = node.states || []
+      for (var j = 0; j < states.length; j += 1) walk(states[j].nodes || [], visit, level + 1)
+    }
+  }
+
+  function findNode (doc: any, id: string): any {
+    var found: any = null
+    if (!doc || !id) return null
+    for (var i = 0; i < doc.pages.length; i += 1) {
+      walk(doc.pages[i].nodes, function (node: any) { if (!found && node.id === id) found = node })
+    }
+    return found
+  }
+
+  function ensureEditor (frame: HTMLIFrameElement): void {
+    var factory = (window as any).AwbotdshProtoCanvas
+    if (!factory) return
+    if (S.editor) {
+      S.editor.attach(frame)
+      return
+    }
+    S.editor = new factory.ProtoCanvasEditor({
+      selectedNodeId: function () { return S.selectedId },
+      setSelectedNodeId: function (id: string) { S.selectedId = id },
+      gridSize: function () { return Number(S.grid) || 0 },
+      changed: function () { refreshInspector() },
+      dismissed: function () { if (S.inspectorOpen) closeInspector() },
+      commit: function (ops: unknown[]) { return commitOps(ops) },
+    })
+    S.editor.attach(frame)
+  }
+
+  /** 提交一批操作：带 revision 保护；成功后用返回的文档刷新状态与画布。 */
+  function commitOps (ops: unknown[]): Promise<boolean> {
+    if (!S.doc) return Promise.resolve(false)
+    S.busy = true
+    var structural = (ops as any[]).some(function (op) { return !op || !/^(updateNode|setPanelState|setVariable)$/.test(String(op.op)) })
+    return api('prototype/apply', { id: S.doc.id, expectedRevision: S.doc.revision, ops: ops }).then(function (doc: any) {
+      applyDoc(doc)
+      if (structural) reloadFrame()
+      return true
+    }).catch(function (error: any) {
+      S.error = errorText(error)
+      render()
+      return false
+    }).finally(function () {
+      S.busy = false
+      render()
+    })
+  }
+
+  function applyDoc (doc: any): void {
+    S.doc = doc
+    if (!S.sourceDirty) S.sourceText = JSON.stringify(doc, null, 2)
+    var pageExists = doc.pages.some(function (item: any) { return item.id === S.pageId })
+    if (!pageExists) S.pageId = doc.pages.length ? doc.pages[0].id : ''
+    if (S.selectedId && !findNode(doc, S.selectedId)) S.selectedId = ''
+    S.textText = ''
+    S.reportData = null
+    S.reportText = ''
+  }
+
+  /** 预览与面板同源：服务端渲染同一份 HTML（含运行时），画布编辑直接挂在这个 iframe 上。 */
+  function previewUrl (): string {
+    if (!S.doc) return 'about:blank'
+    var url = '/api/intelligent-work/daily/prototype/preview?id=' + encodeURIComponent(S.doc.id)
+    if (S.pageId) url += '&page=' + encodeURIComponent(S.pageId)
+    // revision 参与地址，提交后同一页面也会真正重新加载，而不是命中浏览器缓存。
+    url += '&rev=' + encodeURIComponent(String(S.doc.revision || 0))
+    return url
+  }
+
+  function reloadFrame (): void {
+    var frame = S.frame as HTMLIFrameElement | null
+    if (!frame || !frame.parentNode) return
+    frame.src = previewUrl()
+  }
+
+  function selectNode (id: string): void {
+    S.selectedId = id
+    if (S.editor) S.editor.paintSelection()
+    render()
   }
 
   function createDoc (): void {
@@ -141,14 +254,22 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
     })
   }
 
-  function importBlob (file: File): void {
-    if (!file) return
-    if (!/\.rp$/i.test(file.name)) {
-      toast(t('common.labelValue', { label: t('daily.protoImportFailed'), value: t('daily.protoImportRpOnly') }), 'error')
-      return
-    }
-    if (file.size > 50 * 1024 * 1024) {
-      toast(t('common.labelValue', { label: t('daily.protoImportFailed'), value: t('daily.protoImportTooLarge') }), 'error')
+  /* ------------------------------------------------ HTML 文件包读写 */
+
+  function pickPackage (): void {
+    var input = document.getElementById('proto-package-input')
+    if (input) input.click()
+  }
+
+  function packageInput (event: any): void {
+    var file = event && event.target && event.target.files ? event.target.files[0] : null
+    if (event && event.target) event.target.value = ''
+    if (file) importPackage(file)
+  }
+
+  function importPackage (file: File): void {
+    if (!/\.zip$/i.test(file.name)) {
+      toast(t('common.labelValue', { label: t('daily.protoImportFailed'), value: t('daily.protoPackageZipOnly') }), 'error')
       return
     }
     S.importing = true
@@ -159,11 +280,7 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
     reader.onload = function () {
       var raw = String(reader.result || '')
       var base64 = raw.indexOf(',') >= 0 ? raw.slice(raw.indexOf(',') + 1) : raw
-      api('prototype/import', {
-        base64: base64,
-        filename: file.name,
-        title: docTitle(file.name),
-      }).then(function (doc: any) {
+      api('prototype/import-package', { base64: base64, title: file.name.replace(/\.zip$/i, '') }).then(function (doc: any) {
         S.importing = false
         toast(t('daily.protoImportDonePages', { count: doc.pages ? doc.pages.length : 0 }), 'ok')
         return open(doc.id)
@@ -179,23 +296,6 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
       render()
     }
     reader.readAsDataURL(file)
-  }
-
-  function importInput (event: any): void {
-    var file = event && event.target && event.target.files ? event.target.files[0] : null
-    if (file) importBlob(file)
-    event.target.value = ''
-  }
-
-  function dropFiles (event: any): void {
-    event.preventDefault()
-    var file = event.dataTransfer && event.dataTransfer.files ? event.dataTransfer.files[0] : null
-    if (file) importBlob(file)
-  }
-
-  function pickFile (): void {
-    var input = document.getElementById('proto-file-input')
-    if (input) input.click()
   }
 
   function removeDoc (id: string): void {
@@ -424,56 +524,42 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
   }
 
   function page (): HTMLElement {
-    if (S.view === 'edit' && S.doc) return editorView()
+    if (S.view === 'edit' && S.doc) {
+      var view = editorView()
+      // 浮层关闭逻辑要等节点挂载后再绑，避免本次点击立刻把刚打开的浮层关掉。
+      setTimeout(bindInspectorDismiss, 0)
+      return view
+    }
     return listView()
   }
 
   function listView (): HTMLElement {
     var h = k().h
     var rows = S.docs || []
-    var query = String(S.query || '').trim().toLowerCase()
-    var visible = query ? rows.filter(function (row: any) { return String(row.title || '').toLowerCase().indexOf(query) >= 0 }) : rows
-    return h('div', {
-      class: 'page prototype-page',
-      ondragover: function (event: any) { event.preventDefault() },
-      ondrop: dropFiles,
-    },
-    h('section', { class: 'hero' },
-      h('h2', null, t('daily.protoList')),
-      h('p', null, t('daily.protoDesc')),
-      h('div', { class: 'actions' },
-        h('button', { class: 'btn primary', disabled: S.busy, onclick: createDoc }, t('daily.protoNew')),
-        h('button', { class: 'btn', disabled: S.busy, onclick: pickFile }, S.importing ? t('daily.protoImporting') : t('daily.protoImport')),
-        h('input', { id: 'proto-file-input', class: 'file-input-hidden', type: 'file', accept: '.rp', 'aria-label': t('daily.protoImport'), onchange: importInput }))),
-    S.importing ? h('div', { class: 'notice' }, t('common.labelValue', { label: t('daily.protoImporting'), value: S.importName })) : null,
-    S.error ? noticeBox(S.error, {
-      kind: 'error',
-      onRetry: function () { S.error = ''; void loadList() },
-      onClose: function () { S.error = ''; render() },
-    }) : null,
-    rows.length
-      ? h('div', { class: 'proto-list-tools' },
-        h('input', {
-          type: 'search',
-          placeholder: t('daily.protoSearch'),
-          'aria-label': t('daily.protoSearch'),
-          value: S.query,
-          onchange: function (event: any) { S.query = event.target.value; render() },
-        }))
-      : null,
-    rows.length === 0 && !S.loading
-      ? h('div', { class: 'empty-state' },
-        h('h3', null, t('daily.protoEmptyTitle')),
-        h('p', null, t('daily.protoEmpty')),
-        h('p', { class: 'muted' }, t('daily.protoDrop')),
+    return h('div', { class: 'page prototype-page' },
+      h('section', { class: 'hero' },
+        h('h2', null, t('daily.protoList')),
+        h('p', null, t('daily.protoDesc')),
         h('div', { class: 'actions' },
           h('button', { class: 'btn primary', disabled: S.busy, onclick: createDoc }, t('daily.protoNew')),
-          h('button', { class: 'btn', disabled: S.busy, onclick: pickFile }, t('daily.protoImport'))))
-      : null,
-    S.loading ? h('p', { class: 'muted' }, t('daily.protoLoading')) : null,
-    visible.length
-      ? h('div', { class: 'proto-grid' }, visible.map(docCard))
-      : rows.length && !S.loading ? h('p', { class: 'muted' }, t('daily.protoNoMatch')) : null)
+          h('button', { class: 'btn', disabled: S.busy || S.importing || !(S.docs && S.docs.length), onclick: openDesign }, t('daily.protoAiDesign')),
+          h('button', { class: 'btn', disabled: S.busy || S.importing, onclick: pickPackage }, S.importing ? t('daily.protoImporting') : t('daily.protoImportPackage')),
+          h('input', { id: 'proto-package-input', class: 'file-input-hidden', type: 'file', accept: '.zip', 'aria-label': t('daily.protoImportPackage'), onchange: packageInput }))),
+      S.importing ? h('div', { class: 'notice' }, t('common.labelValue', { label: t('daily.protoImporting'), value: S.importName })) : null,
+      S.error ? noticeBox(S.error, {
+        kind: 'error',
+        onRetry: function () { S.error = ''; void loadList() },
+        onClose: function () { S.error = ''; render() },
+      }) : null,
+      rows.length === 0 && !S.loading
+        ? h('div', { class: 'empty-state' },
+          h('h3', null, t('daily.protoEmptyTitle')),
+          h('p', null, t('daily.protoEmpty')),
+          h('div', { class: 'actions' },
+            h('button', { class: 'btn primary', disabled: S.busy, onclick: createDoc }, t('daily.protoNew'))))
+        : null,
+      S.loading ? h('p', { class: 'muted' }, t('daily.protoLoading')) : null,
+      rows.length ? h('div', { class: 'proto-grid' }, rows.map(docCard)) : null)
   }
 
   function thumbUrl (row: any): string {
@@ -510,9 +596,31 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
           h('button', { class: 'btn small danger', onclick: function () { removeDoc(row.id) } }, t('daily.protoDelete')))))
   }
 
+  /**
+   * 预览 iframe 只创建一次：整页重绘时复用同一个元素，
+   * 否则每次选中/拖动都会重新加载 iframe，滚动位置与编辑状态全部丢失。
+   */
+  function previewFrame (): HTMLElement {
+    var h = k().h
+    if (S.frame && S.frame.isConnected !== false) return S.frame
+    var embedding = h('iframe', {
+      title: t('daily.protoPreview'),
+      src: previewUrl(),
+      onload: function (event: any) {
+        var loading = event.target.parentNode ? event.target.parentNode.querySelector('.proto-loading') : null
+        if (loading) loading.parentNode.removeChild(loading)
+        S.frame = event.target
+        ensureEditor(event.target)
+      },
+    })
+    S.frame = embedding
+    return embedding
+  }
+
   function editorView (): HTMLElement {
     var h = k().h
     var doc = S.doc
+    var selected = findNode(doc, S.selectedId)
     return h('div', { class: 'page prototype-page' },
       h('div', { class: 'proto-toolbar' },
         h('button', { class: 'btn small', onclick: back }, '← ' + t('daily.protoList')),
@@ -523,9 +631,12 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
           'aria-label': t('daily.protoTitleLabel'),
           onchange: function (event: any) { saveTitle(event.target.value) },
         }),
-        h('span', { class: 'proto-save ' + (S.sourceDirty ? 'dirty' : '') }, S.sourceDirty ? t('daily.protoUnsaved') : t('daily.protoSaved')),
+        h('span', { class: 'proto-save ' + (S.sourceDirty ? 'dirty' : '') }, S.busy ? t('daily.protoBusy') : S.sourceDirty ? t('daily.protoUnsaved') : t('daily.protoSaved')),
         h('span', { class: 'proto-spacer' }),
+        h('button', { class: 'btn small', disabled: S.busy || !S.editor || !S.editor.canUndo(), onclick: function () { if (S.editor) void S.editor.undo() } }, t('daily.protoUndo')),
+        h('button', { class: 'btn small', disabled: S.busy || !S.editor || !S.editor.canRedo(), onclick: function () { if (S.editor) void S.editor.redo() } }, t('daily.protoRedo')),
         h('button', { class: 'btn small primary', disabled: S.busy || !doc.pages.length, onclick: exportModal }, t('daily.protoExport')),
+        h('button', { class: 'btn small' + (S.designOpen ? ' primary' : ''), onclick: function () { S.designOpen = !S.designOpen; render() } }, t('daily.protoAiDesign')),
         h('button', { class: 'btn small' + (S.sourceOpen ? ' primary' : ''), onclick: function () { S.sourceOpen = !S.sourceOpen; render() } }, t('daily.protoSource')),
         h('button', { class: 'btn small danger', onclick: function () { removeDoc(doc.id) } }, t('daily.protoDelete'))),
       pageTabs(),
@@ -535,22 +646,386 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
         onRetry: function () { S.error = ''; render() },
         onClose: function () { S.error = ''; render() },
       }) : null,
-      h('div', { class: 'proto-workspace' + (S.sourceOpen ? ' has-source' : '') },
-        h('div', { class: 'proto-preview' },
-          h('div', { class: 'proto-loading' }, t('daily.protoPreviewLoading')),
-          h('iframe', {
-            title: t('daily.protoPreview'),
-            src: previewUrl(),
-            onload: function (event: any) {
-              var loading = event.target.parentNode.querySelector('.proto-loading')
-              if (loading) loading.parentNode.removeChild(loading)
-              bindPreview(event.target)
-            },
-          })),
-        S.sourceOpen ? sourceDrawer() : null))
+      h('div', { class: 'proto-editor' + (S.designOpen ? ' with-design' : '') },
+        S.designOpen ? designChat(selected) : null,
+        h('div', { class: 'proto-preview' }, previewFrame()),
+        S.inspectorOpen ? inspectorPopover(selected) : null),
+      S.sourceOpen ? sourceDrawer() : null)
   }
 
-  /** 组件面板：选中后在预览画布点击放置；写入走 prototype/apply，与 JSON 源码同一事实源。 */
+  /* ------------------------------------------------ AI 设计原型 */
+
+  /** 列表页的「AI 设计原型」：打开最近更新的原型并展开左侧对话。 */
+  function openDesign (): void {
+    var rows = S.docs || []
+    if (!rows.length) return
+    open(rows[0].id).then(function () {
+      S.designOpen = true
+      render()
+      var input = document.getElementById('proto-design-input') as HTMLTextAreaElement | null
+      if (input) input.focus()
+    })
+  }
+
+  function pushDesignMessage (role: string, text: string, ops?: number): void {
+    S.designMessages.push({
+      id: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      role: role,
+      text: text,
+      ...(ops === undefined ? {} : { ops: ops }),
+      at: new Date().toISOString(),
+    })
+  }
+
+  /**
+   * 左栏对话、右栏画布：每一轮把需求连同当前页面与选中元素发给模型，
+   * 返回的操作直接提交到画布（画布即文档的渲染），对话里保留说明。
+   */
+  function sendDesign (): void {
+    if (!S.doc || S.designBusy) return
+    var prompt = String(S.designInput || '').trim()
+    if (!prompt) return
+    S.designInput = ''
+    S.designError = ''
+    S.designBusy = true
+    pushDesignMessage('user', prompt)
+    render()
+    api('prototype/design', {
+      id: S.doc.id,
+      prompt: prompt,
+      pageId: S.pageId,
+      ...(S.selectedId ? { selectedNodeId: S.selectedId } : {}),
+      expectedRevision: S.doc.revision,
+    }).then(function (result: any) {
+      if (result && result.doc) {
+        applyDoc(result.doc)
+        reloadFrame()
+      }
+      pushDesignMessage('assistant', (result && result.reply) || t('daily.protoDesignDone'), result ? result.ops : 0)
+    }).catch(function (error: any) {
+      S.designError = errorText(error)
+    }).finally(function () {
+      S.designBusy = false
+      render()
+    })
+  }
+
+  function designChat (selected: any): HTMLElement {
+    var h = k().h
+    var messages = S.designMessages || []
+    return h('aside', { class: 'proto-design-chat', 'aria-label': t('daily.protoAiDesign') },
+      h('div', { class: 'proto-design-head' },
+        h('strong', null, t('daily.protoAiDesign')),
+        h('button', { class: 'btn small ghost', 'aria-label': t('common.close'), onclick: function () { S.designOpen = false; render() } }, '×')),
+      h('div', { class: 'proto-design-context' },
+        h('span', { class: 'muted' }, selected ? t('daily.protoDesignContextNode', { label: selected.name || selected.id }) : t('daily.protoDesignContextPage'))),
+      h('div', { class: 'proto-design-messages' },
+        messages.length
+          ? messages.map(function (message: any) {
+            return h('div', { class: 'proto-design-msg ' + message.role },
+              h('div', { class: 'proto-design-role' }, message.role === 'user' ? t('daily.protoDesignYou') : 'AI'),
+              h('div', { class: 'proto-design-text' }, message.text),
+              message.ops ? h('div', { class: 'proto-design-ops' }, t('daily.protoDesignOps', { count: message.ops })) : null)
+          })
+          : h('p', { class: 'muted' }, t('daily.protoDesignEmpty')),
+        S.designError ? h('div', { class: 'notice error' }, S.designError) : null),
+      h('div', { class: 'proto-design-composer' },
+        h('textarea', {
+          id: 'proto-design-input',
+          class: 'proto-textarea',
+          placeholder: t('daily.protoDesignPlaceholder'),
+          value: S.designInput,
+          oninput: function (event: any) { S.designInput = event.target.value },
+          onkeydown: function (event: any) {
+            if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); sendDesign() }
+          },
+        }),
+        h('button', { class: 'btn small primary', disabled: S.designBusy, onclick: sendDesign }, S.designBusy ? t('daily.protoDesignBusy') : t('daily.protoDesignSend'))))
+  }
+
+  /**
+   * 检查器浮层：从组件栏最右侧的「样式 / 图层 / 交互」入口弹出，
+   * 不再单独占一张卡片。点击浮层外的区域或再次点入口关闭。
+   */
+  function inspectorPopover (selected: any): HTMLElement {
+    var h = k().h
+    return h('div', { class: 'proto-inspector-pop', role: 'dialog', 'aria-label': t('daily.protoInspector.title') },
+      h('div', { class: 'proto-inspector-pop-head' },
+        h('div', { class: 'proto-tabs' },
+          ['style', 'layers', 'ix'].map(function (tabName) {
+            return h('button', {
+              class: 'proto-tab' + (S.inspectorTab === tabName ? ' active' : ''),
+              onclick: function () { S.inspectorTab = tabName; render() },
+            }, t('daily.protoInspector.' + tabName))
+          })),
+        h('button', { class: 'btn small ghost', 'aria-label': t('common.close'), onclick: closeInspector }, '×')),
+      inspectorBody(selected))
+  }
+
+  function closeInspector (): void {
+    S.inspectorOpen = false
+    // 就地移除浮层：整页重绘会把预览 iframe 挪位置并重载。
+    var pop = document.querySelector('.proto-inspector-pop') as HTMLElement | null
+    if (pop && pop.parentNode) pop.parentNode.removeChild(pop)
+    var triggers = document.querySelectorAll('.proto-inspector-trigger button')
+    for (var i = 0; i < triggers.length; i += 1) {
+      triggers[i].classList.remove('primary')
+      triggers[i].setAttribute('aria-expanded', 'false')
+    }
+  }
+
+  /** 检查器内容区：选区变化时只替换这里，避免整页重绘把预览 iframe 摘下来重载。 */
+  function inspectorBody (selected: any): HTMLElement {
+    return k().h('div', { class: 'proto-inspector-slot' },
+      S.inspectorTab === 'layers' ? layersPanel() : S.inspectorTab === 'ix' ? interactionsPanel(selected) : stylePanel(selected))
+  }
+
+  function refreshInspector (): void {
+    var slot = document.querySelector('.proto-inspector-slot') as HTMLElement | null
+    if (!slot || !slot.isConnected) {
+      // 浮层没打开时不必刷新；打开后由下一次 render 带入最新选区。
+      return
+    }
+    var selected = findNode(S.doc, S.selectedId)
+    var next = inspectorBody(selected).firstElementChild as HTMLElement | null
+    slot.replaceChildren()
+    if (next) slot.appendChild(next)
+  }
+
+  /**
+   * 点到浮层与组件栏以外的地方时关闭检查器浮层。
+   * 重绘会重建节点，监听器随之失效，所以每次打开浮层的重绘都重新绑定，并用标记避免叠加。
+   */
+  function bindInspectorDismiss (): void {
+    var onDown = function (event: MouseEvent) {
+      var target = event.target as HTMLElement | null
+      if (!target || !target.closest) return
+      if (target.closest('.proto-inspector-pop') || target.closest('.proto-inspector-trigger')) return
+      document.removeEventListener('mousedown', onDown, true)
+      if (!S.inspectorOpen) return
+      closeInspector()
+    }
+    document.addEventListener('mousedown', onDown, true)
+  }
+
+  function selectionLabel (node: any): string {
+    if (!node) return t('daily.protoNothingSelected')
+    return (node.name ? node.name + ' · ' : '') + node.type + ' · ' + node.id
+  }
+
+  function patchSelected (patch: any): void {
+    if (!S.doc || !S.selectedId) return
+    void commitOps([{ op: 'updateNode', pageId: S.pageId, nodeId: S.selectedId, patch: patch }]).then(function (ok) {
+      // 检查器改的是文档，画布只渲染服务端结果：提交成功后重载画布才能看到变化。
+      if (ok) reloadFrame()
+    })
+  }
+
+  function field (label: string, input: HTMLElement): HTMLElement {
+    var h = k().h
+    return h('label', { class: 'proto-field' }, h('span', null, label), input)
+  }
+
+  function numberInput (value: unknown, onchange: (value: number) => void, extra?: Record<string, unknown>): HTMLElement {
+    return k().h('input', {
+      type: 'number',
+      value: value === undefined || value === null ? '' : String(value),
+      onchange: function (event: any) { onchange(Number(event.target.value)) },
+      ...(extra || {}),
+    })
+  }
+
+  function textInput (value: unknown, onchange: (value: string) => void, extra?: Record<string, unknown>): HTMLElement {
+    return k().h('input', {
+      type: 'text',
+      value: value === undefined || value === null ? '' : String(value),
+      onchange: function (event: any) { onchange(String(event.target.value)) },
+      ...(extra || {}),
+    })
+  }
+
+  function stylePanel (node: any): HTMLElement {
+    var h = k().h
+    if (!node) return h('div', { class: 'proto-inspector-body' }, h('p', { class: 'muted' }, t('daily.protoNothingSelected')))
+    var style = node.style || {}
+    var textStyle = node.textStyle || {}
+    return h('div', { class: 'proto-inspector-body' },
+      h('div', { class: 'proto-inspector-head' }, h('strong', null, selectionLabel(node))),
+      h('div', { class: 'proto-grid-4' },
+        field(t('daily.protoPropX'), numberInput(node.x, function (value) { patchSelected({ x: value }) })),
+        field(t('daily.protoPropY'), numberInput(node.y, function (value) { patchSelected({ y: value }) })),
+        field(t('daily.protoPropW'), numberInput(node.w, function (value) { patchSelected({ w: Math.max(1, value) }) })),
+        field(t('daily.protoPropH'), numberInput(node.h, function (value) { patchSelected({ h: Math.max(1, value) }) }))),
+      h('div', { class: 'proto-grid-2' },
+        field(t('daily.protoPropRotation'), numberInput(node.rotation, function (value) { patchSelected({ rotation: value }) })),
+        field(t('daily.protoPropOpacity'), numberInput(node.opacity === undefined ? 1 : node.opacity, function (value) { patchSelected({ opacity: Math.max(0, Math.min(1, value)) }) }, { step: '0.1', min: '0', max: '1' }))),
+      h('h4', null, t('daily.protoPropAppearance')),
+      h('div', { class: 'proto-grid-2' },
+        field(t('daily.protoPropFill'), textInput(style.fill, function (value) { patchSelected({ style: { ...style, fill: value || undefined } }) }, { placeholder: '#FFFFFF' })),
+        field(t('daily.protoPropStroke'), textInput(style.stroke, function (value) { patchSelected({ style: { ...style, stroke: value || undefined } }) }, { placeholder: '#D1D5DB' })),
+        field(t('daily.protoPropStrokeWidth'), numberInput(style.strokeWidth, function (value) { patchSelected({ style: { ...style, strokeWidth: value } }) })),
+        field(t('daily.protoPropRadius'), numberInput(style.radius, function (value) { patchSelected({ style: { ...style, radius: value } }) }))),
+      h('h4', null, t('daily.protoPropText')),
+      field(t('daily.protoPropContent'), h('textarea', {
+        class: 'proto-textarea',
+        value: node.text || '',
+        onchange: function (event: any) { patchSelected({ text: String(event.target.value) }) },
+      })),
+      h('div', { class: 'proto-grid-2' },
+        field(t('daily.protoPropFontSize'), numberInput(textStyle.fontSize, function (value) { patchSelected({ textStyle: { ...textStyle, fontSize: value } }) })),
+        field(t('daily.protoPropFontWeight'), numberInput(textStyle.fontWeight, function (value) { patchSelected({ textStyle: { ...textStyle, fontWeight: value } }) })),
+        field(t('daily.protoPropTextColor'), textInput(textStyle.color, function (value) { patchSelected({ textStyle: { ...textStyle, color: value || undefined } }) }, { placeholder: '#111827' })),
+        field(t('daily.protoPropAlign'), h('select', {
+          onchange: function (event: any) { patchSelected({ textStyle: { ...textStyle, align: event.target.value } }) },
+        }, ['left', 'center', 'right', 'justify'].map(function (item) {
+          var label = t('daily.protoAlign' + item.charAt(0).toUpperCase() + item.slice(1))
+          return h('option', { value: item, selected: (textStyle.align || 'left') === item ? 'selected' : null }, label)
+        })))),
+      h('div', { class: 'proto-actions-row' },
+        h('button', { class: 'btn small', onclick: function () { duplicateSelected() } }, t('daily.protoDuplicate')),
+        h('button', { class: 'btn small', onclick: function () { bringSelected('front') } }, t('daily.protoBringFront')),
+        h('button', { class: 'btn small', onclick: function () { bringSelected('back') } }, t('daily.protoSendBack')),
+        h('button', { class: 'btn small danger', onclick: function () { removeSelected() } }, t('daily.protoDeleteNode'))))
+  }
+
+  function layersPanel (): HTMLElement {
+    var h = k().h
+    var nodes = nodesOf(S.doc, S.pageId)
+    var rows: HTMLElement[] = []
+    walk(nodes, function (node: any, depth: number) {
+      rows.push(h('button', {
+        class: 'proto-layer' + (node.id === S.selectedId ? ' active' : ''),
+        style: 'padding-left:' + (8 + depth * 14) + 'px',
+        onclick: function () { selectNode(node.id) },
+      }, h('span', { class: 'proto-layer-type' }, node.type), h('span', { class: 'proto-layer-name' }, node.name || node.text || node.id)))
+    })
+    return h('div', { class: 'proto-inspector-body' },
+      h('div', { class: 'proto-inspector-head' }, h('strong', null, t('daily.protoLayers')), h('span', { class: 'muted' }, String(rows.length))),
+      rows.length ? h('div', { class: 'proto-layer-list' }, rows) : h('p', { class: 'muted' }, t('daily.protoEmptyPage')))
+  }
+
+  function interactionsPanel (node: any): HTMLElement {
+    var h = k().h
+    if (!node) return h('div', { class: 'proto-inspector-body' }, h('p', { class: 'muted' }, t('daily.protoNothingSelected')))
+    var interactions = node.interactions || []
+    var events = ['click', 'dblclick', 'mouseenter', 'mouseleave', 'mousedown', 'mouseup', 'focus', 'blur', 'input', 'change', 'keydown', 'keyup']
+    var actionTypes = ['navigate', 'openLink', 'show', 'hide', 'toggle', 'setPanelState', 'setText', 'moveBy', 'setVariable']
+    var pageOptions = function (selected: string) {
+      return (S.doc.pages || []).map(function (page: any) { return h('option', { value: page.id, selected: page.id === selected ? 'selected' : null }, page.name) })
+    }
+    var nodeOptions = function () {
+      var out: any[] = []
+      walk(nodesOf(S.doc, S.pageId), function (item: any) { if (item.id !== node.id) out.push(h('option', { value: item.id }, (item.name || item.type) + ' · ' + item.id)) })
+      return out
+    }
+    return h('div', { class: 'proto-inspector-body' },
+      h('div', { class: 'proto-inspector-head' }, h('strong', null, t('daily.protoInteractions')), h('span', { class: 'muted' }, selectionLabel(node))),
+      interactions.length
+        ? interactions.map(function (interaction: any, ix: number) {
+          return h('div', { class: 'proto-ix' },
+            h('div', { class: 'proto-ix-head' },
+              h('strong', null, interaction.event),
+              h('button', { class: 'btn small ghost', onclick: function () {
+                var next = interactions.slice()
+                next.splice(ix, 1)
+                patchSelected({ interactions: next.length ? next : null })
+              } }, '×')),
+            (interaction.cases || []).map(function (entry: any) {
+              return h('div', null,
+                entry.condition ? h('div', { class: 'muted' }, t('daily.protoCondition') + '：' + entry.condition) : null,
+                (entry.actions || []).map(function (action: any) {
+                  var detail = action.type === 'navigate' ? (action.pageId || '') : action.type === 'openLink' ? (action.url || '') : action.type === 'setPanelState' ? ((action.panelId || '') + ' / ' + (action.stateId || '')) : action.type === 'setText' ? ((action.targetIds || []).join('、') + ' → ' + (action.text || '')) : action.type === 'setVariable' ? ((action.variable || '') + ' = ' + (action.value || '')) : ((action.targetIds || []).join('、') || '')
+                  return h('div', { class: 'proto-ix-action' }, h('span', null, action.type), h('span', { class: 'muted' }, detail))
+                }))
+            }))
+        })
+        : h('p', { class: 'muted' }, t('daily.protoNoInteractions')),
+      h('div', { class: 'proto-ix-add' },
+        h('h4', null, t('daily.protoAddInteraction')),
+        h('div', { class: 'proto-grid-2' },
+          field(t('daily.protoEvent'), h('select', { id: 'proto-ix-event' }, events.map(function (event) { return h('option', { value: event }, event) }))),
+          field(t('daily.protoAction'), h('select', {
+            id: 'proto-ix-action-type',
+            onchange: function (event: any) {
+              var type = event.target.value
+              var slot = document.getElementById('proto-ix-fields')
+              if (!slot) return
+              slot.innerHTML = ''
+              if (type === 'navigate') slot.appendChild(field(t('daily.protoTargetPage'), h('select', { id: 'proto-ix-page' }, pageOptions(''))))
+              else if (type === 'openLink') slot.appendChild(field(t('daily.protoUrl'), h('input', { id: 'proto-ix-url', type: 'text', placeholder: 'https://' })))
+              else if (type === 'setPanelState') slot.appendChild(field(t('daily.protoPanelState'), h('input', { id: 'proto-ix-state', type: 'text', placeholder: 'stateId 或 next' })))
+              else if (type === 'setText') {
+                slot.appendChild(field(t('daily.protoTargetNode'), h('select', { id: 'proto-ix-target' }, nodeOptions())))
+                slot.appendChild(field(t('daily.protoTextValue'), h('input', { id: 'proto-ix-text', type: 'text' })))
+              } else if (type === 'setVariable') {
+                slot.appendChild(field(t('daily.protoVariable'), h('input', { id: 'proto-ix-var', type: 'text' })))
+                slot.appendChild(field(t('daily.protoValue'), h('input', { id: 'proto-ix-value', type: 'text' })))
+              } else if (type === 'moveBy') {
+                slot.appendChild(field(t('daily.protoTargetNode'), h('select', { id: 'proto-ix-target' }, nodeOptions())))
+                slot.appendChild(field('dx', h('input', { id: 'proto-ix-dx', type: 'number', value: '0' })))
+                slot.appendChild(field('dy', h('input', { id: 'proto-ix-dy', type: 'number', value: '0' })))
+              } else slot.appendChild(field(t('daily.protoTargetNode'), h('select', { id: 'proto-ix-target' }, nodeOptions())))
+            },
+          }, actionTypes.map(function (type) { return h('option', { value: type }, type) }))),
+          h('div', { id: 'proto-ix-fields' }, field(t('daily.protoTargetPage'), h('select', { id: 'proto-ix-page' }, pageOptions('')))),
+          h('div', { class: 'proto-actions-row' },
+            h('button', { class: 'btn small primary', onclick: function () { addInteraction(node) } }, t('daily.protoAdd'))))))
+  }
+
+  function readValue (id: string): string {
+    var el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null
+    return el ? String(el.value || '') : ''
+  }
+
+  function addInteraction (node: any): void {
+    var event = readValue('proto-ix-event') || 'click'
+    var type = readValue('proto-ix-action-type') || 'navigate'
+    var action: any = { type: type }
+    if (type === 'navigate') action.pageId = readValue('proto-ix-page')
+    else if (type === 'openLink') action.url = readValue('proto-ix-url')
+    else if (type === 'setPanelState') { action.panelId = node.id; action.stateId = readValue('proto-ix-state') }
+    else if (type === 'setText') { action.targetIds = [readValue('proto-ix-target')].filter(Boolean); action.text = readValue('proto-ix-text') }
+    else if (type === 'setVariable') { action.variable = readValue('proto-ix-var'); action.value = readValue('proto-ix-value') }
+    else if (type === 'moveBy') { action.targetIds = [readValue('proto-ix-target')].filter(Boolean); action.dx = Number(readValue('proto-ix-dx')) || 0; action.dy = Number(readValue('proto-ix-dy')) || 0 }
+    else action.targetIds = [readValue('proto-ix-target')].filter(Boolean)
+    var interactions = (node.interactions || []).slice()
+    var existing = interactions.filter(function (item: any) { return item.event === event })[0]
+    if (existing) {
+      var cases = (existing.cases || []).slice()
+      if (cases.length) cases[0] = { ...cases[0], actions: (cases[0].actions || []).concat([action]) }
+      else cases.push({ id: 'c' + Date.now().toString(36), actions: [action] })
+      interactions = interactions.map(function (item: any) { return item === existing ? { ...item, cases: cases } : item })
+    } else {
+      interactions.push({ id: 'i' + Date.now().toString(36), event: event, cases: [{ id: 'c' + Date.now().toString(36), actions: [action] }] })
+    }
+    patchSelected({ interactions: interactions })
+  }
+
+  function duplicateSelected (): void {
+    var node = findNode(S.doc, S.selectedId)
+    if (!node) return
+    var copy: any = JSON.parse(JSON.stringify(node))
+    copy.id = 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
+    copy.x = (node.x || 0) + 16
+    copy.y = (node.y || 0) + 16
+    void commitOps([{ op: 'addNode', pageId: S.pageId, node: copy }]).then(function (ok) { if (ok) S.selectedId = copy.id })
+  }
+
+  function bringSelected (where: string): void {
+    var nodes = nodesOf(S.doc, S.pageId)
+    var index = nodes.findIndex(function (item: any) { return item.id === S.selectedId })
+    if (index < 0) return
+    void commitOps([{ op: 'moveNode', pageId: S.pageId, nodeId: S.selectedId, index: where === 'front' ? nodes.length - 1 : 0 }])
+  }
+
+  function removeSelected (): void {
+    if (!S.doc || !S.selectedId) return
+    var id = S.selectedId
+    S.selectedId = ''
+    void commitOps([{ op: 'removeNode', pageId: S.pageId, nodeId: id, recursive: true }])
+  }
+
+  /** 组件栏：点击即插入到当前页面中央并选中；最右侧是检查器入口。 */
   function paletteBar (): HTMLElement {
     var h = k().h
     var items = [
@@ -565,12 +1040,34 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
       h('span', { class: 'field-label' }, t('daily.protoPalette')),
       items.map(function (item) {
         return h('button', {
-          class: 'btn small' + (S.pendingType === item.id ? ' primary' : ''),
+          class: 'btn small',
           disabled: S.busy,
-          onclick: function () { S.pendingType = S.pendingType === item.id ? '' : item.id; render() },
+          onclick: function () { insertAtCenter(item.id) },
         }, item.label)
       }),
-      S.pendingType ? h('span', { class: 'muted' }, t('daily.protoPlaceHint')) : null)
+      h('span', { class: 'proto-palette-spacer' }),
+      h('div', { class: 'proto-inspector-trigger' },
+        ['style', 'layers', 'ix'].map(function (tabName) {
+          return h('button', {
+            class: 'btn small' + (S.inspectorOpen && S.inspectorTab === tabName ? ' primary' : ''),
+            'aria-expanded': S.inspectorOpen && S.inspectorTab === tabName ? 'true' : 'false',
+            onclick: function () {
+              var same = S.inspectorOpen && S.inspectorTab === tabName
+              S.inspectorTab = tabName
+              S.inspectorOpen = !same
+              render()
+            },
+          }, t('daily.protoInspector.' + tabName))
+        })))
+  }
+
+  /** 新组件放到当前页面可视区域中央，留出半个元素尺寸的偏移。 */
+  function insertAtCenter (type: string): void {
+    if (!S.doc || !S.doc.pages || !S.doc.pages.length) return
+    var page = S.doc.pages.filter(function (item: any) { return item.id === S.pageId })[0] || S.doc.pages[0]
+    var x = Math.max(0, Math.round((page.width || 1440) / 2 - 100))
+    var y = Math.max(0, Math.round((page.height || 900) / 2 - 60))
+    insertProtoNode(type, x, y)
   }
 
   function protoNode (type: string, x: number, y: number): any {
@@ -599,11 +1096,11 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
       expectedRevision: S.doc.revision,
       ops: [{ op: 'addNode', pageId: pageId, node: node }],
     }).then(function (doc: any) {
-      S.doc = doc
+      applyDoc(doc)
       S.pageId = pageId
-      S.pendingType = ''
-      S.sourceText = JSON.stringify(doc, null, 2)
-      S.sourceDirty = false
+      S.selectedId = node.id
+      // 新增节点是结构性改动：必须重载画布，否则新组件只在数据里、页面上看不到。
+      reloadFrame()
       toast(t('daily.protoAdded'), 'ok')
     }).catch(function (error: any) {
       S.error = errorText(error)
@@ -613,38 +1110,42 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
     })
   }
 
-  /** 预览与面板同源：仅在选中组件时拦截点击，用于定位插入。 */
-  function bindPreview (frame: HTMLIFrameElement): void {
-    var frameDoc = frame.contentDocument
-    if (!frameDoc) return
-    frameDoc.addEventListener('click', function (event: MouseEvent) {
-      if (!S.pendingType) return
-      var target = event.target as any
-      var page = target && target.closest ? target.closest('.proto-page') : null
-      if (!page) return
-      event.preventDefault()
-      event.stopPropagation()
-      var rect = page.getBoundingClientRect()
-      insertProtoNode(S.pendingType, event.clientX - rect.left, event.clientY - rect.top)
-    }, true)
-  }
-
-  function previewUrl (): string {
-    if (!S.doc) return 'about:blank'
-    var url = '/api/intelligent-work/daily/prototype/preview?id=' + encodeURIComponent(S.doc.id)
-    if (S.pageId) url += '&page=' + encodeURIComponent(S.pageId)
-    return url
-  }
-
   function pageTabs (): HTMLElement {
     var h = k().h
     var pages = S.doc && S.doc.pages ? S.doc.pages : []
-    return h('div', { class: 'proto-tabs' }, pages.map(function (item: any) {
+    var tabs = pages.map(function (item: any) {
       return h('button', {
         class: 'proto-tab' + (item.id === S.pageId ? ' active' : ''),
-        onclick: function () { S.pageId = item.id; render() },
+        onclick: function () { S.pageId = item.id; S.selectedId = ''; reloadFrame(); render() },
       }, item.name)
-    }))
+    })
+    tabs.push(h('button', { class: 'proto-tab', disabled: S.busy, onclick: addPage }, '+ ' + t('daily.protoAddPage')))
+    if (pages.length > 1) tabs.push(h('button', { class: 'proto-tab danger', disabled: S.busy, onclick: removePage }, t('daily.protoRemovePage')))
+    return h('div', { class: 'proto-tabs' }, tabs)
+  }
+
+  /** 页面树：新建/删除页面，删除时至少保留一页（服务端同样校验）。 */
+  function addPage (): void {
+    if (!S.doc) return
+    var name = window.prompt(t('daily.protoPageName'), t('daily.protoPageDefault') + (S.doc.pages.length + 1))
+    if (!name) return
+    var op = { op: 'addPage', page: { name: name } }
+    S.busy = true
+    api('prototype/apply', { id: S.doc.id, expectedRevision: S.doc.revision, ops: [op] }).then(function (doc: any) {
+      applyDoc(doc)
+      var added = doc.pages[doc.pages.length - 1]
+      if (added) S.pageId = added.id
+    }).catch(function (error: any) { S.error = errorText(error) }).finally(function () { S.busy = false; render() })
+  }
+
+  function removePage (): void {
+    if (!S.doc || !S.pageId) return
+    if (!window.confirm(t('daily.protoRemovePageConfirm'))) return
+    S.busy = true
+    api('prototype/apply', { id: S.doc.id, expectedRevision: S.doc.revision, ops: [{ op: 'removePage', pageId: S.pageId }] }).then(function (doc: any) {
+      applyDoc(doc)
+      S.selectedId = ''
+    }).catch(function (error: any) { S.error = errorText(error) }).finally(function () { S.busy = false; render() })
   }
 
   function sourceDrawer (): HTMLElement {

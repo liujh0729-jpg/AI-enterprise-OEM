@@ -5,7 +5,7 @@ import { extname, isAbsolute, join, resolve } from 'node:path'
 import { builtinPresetById, listBuiltinPresets } from './builtin-presets.js'
 import { rootDir } from './paths.js'
 import { addClip, addText, createProject, loadProject } from './project.js'
-import { inside, isTextItem, numberOr, object, type ClipItem, type Project, type ProjectItem, type TextItem, type VectCutProfile } from './types.js'
+import { inside, isOverlayItem, isTextItem, numberOr, object, type ClipItem, type Project, type ProjectItem, type TextItem, type VectCutProfile } from './types.js'
 
 export type PlaceholderKind = 'text' | 'image' | 'video' | 'audio'
 
@@ -289,17 +289,21 @@ export async function createPresetFromProject(input: CreatePresetInput): Promise
       items.push({ ...textToPreset(item, key), startUs: shiftedStart })
       continue
     }
-    const key = placeholderFor(item.kind, counters)
-    const extension = extname(item.path) || '.bin'
+    // 特效/贴纸叠加层没有可复制媒体，不进入预设占位符。
+    // 收窄后剩下的只可能是视频/图片/音频片段。
+    if (isOverlayItem(item)) continue
+    const clip = item
+    const key = placeholderFor(clip.kind, counters)
+    const extension = extname(clip.path) || '.bin'
     const fileName = `${key}${extension}`
     let relative = fileName
     try {
-      await copyFile(item.path, join(assetsDir, fileName))
+      await copyFile(clip.path, join(assetsDir, fileName))
     } catch {
-      relative = item.path
+      relative = clip.path
     }
-    placeholders.push({ key, kind: item.kind, label: `${item.kind === 'image' ? '图片' : item.kind === 'video' ? '视频' : '音频'} ${counters[item.kind]}`, defaultValue: item.path })
-    items.push({ ...clipToPreset(item, key, relative), startUs: shiftedStart })
+    placeholders.push({ key, kind: clip.kind, label: `${clip.kind === 'image' ? '图片' : clip.kind === 'video' ? '视频' : '音频'} ${counters[clip.kind]}`, defaultValue: clip.path })
+    items.push({ ...clipToPreset(clip, key, relative), startUs: shiftedStart })
   }
   const name = cleanLabel(input.name ?? '', `${project.name} 预设`)
   const now = nowIso()

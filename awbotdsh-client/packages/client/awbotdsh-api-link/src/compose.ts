@@ -18,7 +18,7 @@ import { createP2PAssetOps } from './assets/p2p.ts'
 import type { PlatformAssetService } from './assets/platform.ts'
 import { AssetsService, type DigitalAssetsConfig } from './assets/service.ts'
 import { runAsJob } from './core/jobs.ts'
-import { strOf } from './core/json.ts'
+import { recordOf, strOf } from './core/json.ts'
 import { EnvironmentMonitor } from './environment/monitor.ts'
 import { prependInstalledTools } from './environment/probe.ts'
 import { envCheckTools } from './environment/tools.ts'
@@ -26,18 +26,22 @@ import type { AWBotDSHEnvironmentService } from './environment/types.ts'
 import { pairingTextOf, remoteControlOf } from './integrations/remote-control.ts'
 import { readAipddKeyRaw } from './keys/aipdd-key.ts'
 import { PhoneMessageBridge } from './mobile/bridge.ts'
+import { repairDefaultModel } from './models/channels.ts'
 import { registerMediaKitProvider } from './models/mediakit.ts'
 import { CommandRunner, boardStatusOf, type PhoneTaskReport } from './mobile/command-runner.ts'
 import { DirectLink, iceServersFromEnv } from './mobile/direct-link.ts'
 import { DirectTunnel } from './mobile/direct-tunnel.ts'
 import { loadWeriftFactory } from './mobile/webrtc.ts'
 import { WorkspaceBrowser } from './mobile/workspace-browser.ts'
-import type { PlatformModelService } from './models/types.ts'
+import type { ModelDefaultRef, ModelDefaultsService, PlatformModelService } from './models/types.ts'
+import { MODEL_DEFAULT_KINDS } from './models/types.ts'
 import { createPluginPackageService } from './network/plugin-packages.ts'
 import { P2PEnvService } from './network/p2p.ts'
 import { registerLinkRoutes } from './routes/index.ts'
 import type { RouteDeps } from './routes/types.ts'
 import { TaskBoard } from './tasks/board.ts'
+import { PlatformTaskSync, PLATFORM_TASK_PREFIX } from './tasks/platform-sync.ts'
+import { bridgeSystemExecutions } from './tasks/system-executions.ts'
 import { taskBoardTools } from './tasks/tools.ts'
 
 /** Internal sub-module identity kept for existing tests and imports. */
@@ -73,10 +77,23 @@ export async function apply(ctx: Context, digitalAssets?: Volatile<DigitalAssets
   const board = new TaskBoard()
   await board.load()
   ctx.effect(() => ctx.provide('taskBoard', board))
+  // 系统任务页签：把 Agent 运行、后台作业、子代理、工作流与目标的执行面镜像进同一张表。
+  ctx.effect(() => bridgeSystemExecutions(ctx, board), 'awbotdsh-api-link: system executions')
 
   const store = new LinkStore(board, { remote, services: servicesCtx, logger: ctx.logger })
   await store.init()
   ctx.effect(() => ctx.provide('awbotdshLink', createLinkService(store)))
+  // 平台任务同步：绑定平台后把流转给我的任务拉到「个人任务」，本地办结回写平台。
+  const platformTasks = new PlatformTaskSync({
+    call: (pathname, init) => store.account.call(pathname, init),
+    board,
+    paired: () => store.paired,
+    logger: { info: (message: string) => { ctx.logger.info(message) }, warn: (message: string) => { ctx.logger.warn(message) } },
+  })
+  ctx.effect(() => {
+    platformTasks.start()
+    return () => { platformTasks.stop() }
+  }, 'awbotdsh-api-link: platform task sync')
 
   prependInstalledTools()
   const envMonitor = new EnvironmentMonitor(ctx)
@@ -239,7 +256,30 @@ export async function apply(ctx: Context, digitalAssets?: Volatile<DigitalAssets
     sync: (force = true) => store.syncModelChannels(force),
     status: () => store.modelSyncStatus(),
     defaults: () => store.modelSyncStatus().defaults,
+    platformComputeOnly: () => store.modelSyncStatus().platformComputeOnly === true,
   } satisfies PlatformModelService))
+
+  // 分类默认：设置 → 模型写入本插件命名空间的 `modelDefaults`，awbotdsh-media 按此预选。
+  // 命名空间是入口 id（`awbotdsh-api-link`），不是 compose 的内部模块名。
+  const readModelDefaults = (): Record<string, ModelDefaultRef> => {
+    const descriptor = ctx.get('settings')?.describe().find(row => row.ns === 'awbotdsh-api-link')
+    const raw = recordOf(recordOf(descriptor?.value).modelDefaults)
+    const out: Record<string, ModelDefaultRef> = {}
+    for (const kind of MODEL_DEFAULT_KINDS) {
+      const row = recordOf(raw[kind])
+      const provider = strOf(row.provider)
+      const model = strOf(row.model)
+      if (provider && model) out[kind] = { provider, model }
+    }
+    return out
+  }
+  ctx.effect(() => ctx.provide('awbotdshModelDefaults', {
+    get: (kind: string) => {
+      if (!(MODEL_DEFAULT_KINDS as readonly string[]).includes(kind)) return null
+      return readModelDefaults()[kind] ?? null
+    },
+    describe: () => readModelDefaults(),
+  } satisfies ModelDefaultsService))
 
   ctx.effect(() => ctx.provide('awbotdshPlatformAssets', {
     upload: (input: { path: string; filename?: string; name?: string; type?: string }) => store.uploadAsset(input),
@@ -249,6 +289,13 @@ export async function apply(ctx: Context, digitalAssets?: Volatile<DigitalAssets
   ctx.inject(['settings', 'credentials'], (child: Context) => {
     pluginCtx = child
     void store.syncModelChannels(true)
+  })
+
+  // 启动时把停在 DeepSeek 账号或无效凭据路由上的默认模型迁到已绑定的渠道。
+  ctx.inject(['agentDefaultModel', 'settings', 'credentials'], (child: Context) => {
+    void repairDefaultModel(child).catch((error: unknown) => {
+      ctx.logger.warn(`默认模型迁移失败：${error instanceof Error ? error.message : String(error)}`)
+    })
   })
 
   // 火山引擎 AI MediaKit 是媒体处理提供商：在模型页作为可添加的第三方提供商出现，
@@ -305,10 +352,27 @@ export async function apply(ctx: Context, digitalAssets?: Volatile<DigitalAssets
   const closeUserTask = (id: string): void => {
     const task = board.get(id)
     if (!task) throw new Error('任务不存在或已被删除')
-    if (task.source === 'platform' && task.commandCode && !['done', 'failed', 'canceled'].includes(task.status)) {
+    if (task.source === 'platform' && task.commandCode.includes(PLATFORM_TASK_PREFIX)) {
+      // 平台流转给我的任务：关闭即回写平台。
+      const platformId = task.commandCode.slice(task.commandCode.indexOf(PLATFORM_TASK_PREFIX) + PLATFORM_TASK_PREFIX.length)
+      void platformTasks.report(platformId, 'done')
+    } else if (task.source === 'platform' && task.commandCode && !['done', 'failed', 'canceled'].includes(task.status)) {
       store.cancelPlatform(task.commandCode)
     }
     board.close(task.id)
+  }
+
+  /** 本地面板把云端任务标记完成/失败：先回写平台结论，再更新本地镜像。 */
+  const settleUserTask = (id: string, status: 'done' | 'failed', text = ''): void => {
+    const task = board.get(id)
+    if (!task) throw new Error('任务不存在或已被删除')
+    if (task.source === 'platform' && task.commandCode.includes(PLATFORM_TASK_PREFIX)) {
+      const platformId = task.commandCode.slice(task.commandCode.indexOf(PLATFORM_TASK_PREFIX) + PLATFORM_TASK_PREFIX.length)
+      void platformTasks.report(platformId, status)
+    } else if (task.source === 'platform' && task.commandCode) {
+      void store.reportPlatformOutcome(task.commandCode, status, text)
+    }
+    board.update(task.id, { status, ...(text ? { detail: text } : {}) })
   }
 
   ctx.inject(['tools'], (child: Context) => {
@@ -335,6 +399,7 @@ export async function apply(ctx: Context, digitalAssets?: Volatile<DigitalAssets
     commands,
     servicesCtx,
     closeUserTask,
+    settleUserTask,
     watchPhoneTask,
     acceptHostClaim,
     runAsJob,

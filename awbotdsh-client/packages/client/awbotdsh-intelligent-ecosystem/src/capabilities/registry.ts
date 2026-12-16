@@ -113,9 +113,12 @@ function createDocuments (daily: DailyService): EcosystemDocuments {
       return [...words, ...ppts, ...excels].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     },
     async create (kind, input) {
-      if (kind === 'word') return refOf('word', await daily.word.create({ title: input.title, sourceText: input.sourceText ?? '' }) as never)
-      if (kind === 'ppt') return refOf('ppt', await daily.ppt.create({ title: input.title, sourceText: input.sourceText ?? '' }) as never)
-      throw failure('documents.unsupported', 'Excel 项目请使用 import() 导入 .xlsx')
+      switch (kind) {
+        case 'word': return refOf('word', await daily.word.create({ title: input.title }) as never)
+        case 'ppt': return refOf('ppt', await daily.ppt.create({ title: input.title }) as never)
+        case 'excel': return refOf('excel', await daily.excel.create({ title: input.title }) as never)
+        default: throw failure('documents.unsupported', `暂不支持${textOf(kind)}文档类型`)
+      }
     },
     async import (kind, bytes, filename) {
       if (kind !== 'excel') throw failure('documents.unsupported', `暂不支持导入 ${kind}；请先创建空白项目`)
@@ -148,8 +151,7 @@ function createDiagrams (daily: DailyService): EcosystemDiagrams {
     },
     async import (kind, bytes, filename) {
       if (kind === 'mindmap') return refOf('mindmap', await daily.mindmap.importXmindBytes(bytes, filename.replace(/\.xmind$/i, '')) as never)
-      if (kind === 'prototype') return refOf('prototype', await daily.prototype.importRp(bytes, { fileName: filename }) as never)
-      throw failure('diagrams.unsupported', '流程图暂不支持导入；请使用 create() 新建')
+      throw failure('diagrams.unsupported', kind === 'prototype' ? '原型不再导入 .rp；请使用 create() 新建或在画布中编辑' : '流程图暂不支持导入；请使用 create() 新建')
     },
     async render (kind, id) {
       if (kind === 'mindmap') {

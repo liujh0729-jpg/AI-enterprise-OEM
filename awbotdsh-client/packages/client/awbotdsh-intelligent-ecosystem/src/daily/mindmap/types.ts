@@ -69,6 +69,8 @@ export const MINDMAP_LIMITS = {
   width: 1200,
   docBytes: 8 * 1024 * 1024,
   importBytes: 50 * 1024 * 1024,
+  /** 单张插入图片的字节上限。 */
+  imageBytes: 5 * 1024 * 1024,
 } as const
 
 export interface MindMapImage {
@@ -96,6 +98,17 @@ export interface MindMapBoundary {
   xmind?: Record<string, unknown>
 }
 
+/** 单个节点的样式覆写；未设置的字段回落到主题。 */
+export interface MindMapNodeStyle {
+  fill?: string
+  textColor?: string
+  borderColor?: string
+  fontSize?: number
+  bold?: boolean
+  italic?: boolean
+  shape?: 'rounded' | 'rect' | 'underline' | 'ellipse'
+}
+
 export interface MindMapNode {
   id: string
   text: string
@@ -106,6 +119,7 @@ export interface MindMapNode {
   markers?: string[]
   collapsed?: boolean
   width?: number
+  style?: MindMapNodeStyle
   position?: { x: number; y: number }
   image?: MindMapImage
   summaries?: MindMapSummary[]
@@ -192,10 +206,18 @@ export type MindMapOp =
       markers?: string[]
       collapsed?: boolean
       width?: number
+      style?: MindMapNodeStyle | null
+      /** 图片：传对象插入/替换，传 null 移除。 */
+      image?: MindMapImage | null
     }
   }
   | { op: 'move'; id: string; parentId: string; index?: number }
+  /** 自由主题的自由摆放坐标；x 或 y 传 null 表示清除位置，回到自动布局。 */
+  | { op: 'setPosition'; id: string; x: number | null; y: number | null }
   | { op: 'remove'; id: string }
+  | { op: 'updateRelationship'; id: string; label?: string }
+  | { op: 'removeBoundary'; id: string; ownerId: string }
+  | { op: 'removeSummary'; id: string; ownerId: string }
   | { op: 'setStructure'; structure: MindMapStructure }
   | { op: 'setTheme'; theme: MindMapTheme }
   | { op: 'addRelationship'; from: string; to: string; label?: string }

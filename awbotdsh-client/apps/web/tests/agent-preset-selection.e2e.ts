@@ -467,7 +467,7 @@ it.each([false, true])('starts Creator from Plugins with Coding Tools=%s without
     // The draft's blank lists Standard, so the Creator entry names no blank and the Host creates a separate Creator Session.
     const [creation] = await Promise.all([
       page.waitForResponse('**/api/session/create'),
-      page.getByRole('menuitem', { name: /^Let the agent create a plugin/ }).click(),
+      page.getByRole('menuitem', { name: /^Let the agent create, modify and optimize a plugin/ }).click(),
     ])
     expect(creation.request().postDataJSON()).toHaveProperty('payload.args.request.agentPreset', 'cordis')
     expect(creation.request().postDataJSON()).not.toHaveProperty('payload.args.request.sessionId')

@@ -38,7 +38,7 @@ function registeredSurface (): ToolDefinition[] {
     ...dailyTools({} as never),
     ...mindmapTools({} as never),
     ...flowchartTools({} as never),
-    ...prototypeTools({} as never),
+    ...prototypeTools({} as never, {} as never),
     ...codeTools({} as never),
     ...localMarketingTools({} as never),
   ]
@@ -62,15 +62,13 @@ const DEFERRED = new Set([
   // 日常办公：13 个工具全部延迟，避免常驻挤占上下文。
   'daily_tender_search', 'daily_tender_sources', 'daily_tender_save',
   'daily_bid_project_create', 'daily_bid_outline', 'daily_bid_section_generate', 'daily_bid_generate_all',
-  'daily_ppt_project_create', 'daily_ppt_outline', 'daily_ppt_slide_generate', 'daily_ppt_generate_all',
+  'daily_ppt_project_create',
   'daily_ppt_slide_add', 'daily_ppt_slide_move', 'daily_ppt_slide_remove', 'daily_ppt_slide_update',
-  'daily_word_project_create', 'daily_word_project_create_from_tender', 'daily_word_outline',
-  'daily_word_section_generate', 'daily_word_section_update', 'daily_word_generate_all',
+  'daily_word_project_create',
   'daily_excel_list', 'daily_excel_apply', 'daily_excel_set_cell', 'daily_excel_recalculate',
   'daily_local_table_land', 'daily_cloud_table_land',
   // 迁移回来的 AI Word / Excel / 演示页编辑 / 导图 / 流程图 / 原型 / 本机工程工具。
-  'daily_word_project_create', 'daily_word_project_create_from_tender', 'daily_word_outline',
-  'daily_word_section_generate', 'daily_word_generate_all', 'daily_word_section_update',
+  'daily_word_project_create',
   'daily_excel_list', 'daily_excel_apply', 'daily_excel_set_cell', 'daily_excel_recalculate',
   'daily_ppt_slide_update', 'daily_ppt_slide_add', 'daily_ppt_slide_remove', 'daily_ppt_slide_move',
   'daily_mindmap_list', 'daily_mindmap_get', 'daily_mindmap_create', 'daily_mindmap_update',
@@ -81,7 +79,7 @@ const DEFERRED = new Set([
   'daily_prototype_update', 'daily_prototype_apply', 'daily_prototype_text_patch', 'daily_prototype_export',
   'daily_code_project', 'daily_code_doctor', 'daily_code_scripts', 'daily_code_open', 'daily_code_git',
   'daily_code_stop', 'daily_code_log', 'daily_code_preview', 'daily_code_artifacts', 'daily_code_package',
-  'daily_code_wechat', 'daily_code_android',
+  'daily_code_wechat', 'daily_code_android', 'daily_code_ios', 'daily_word_block_update', 'daily_word_apply', 'daily_word_generate', 'daily_word_import', 'daily_ppt_apply', 'daily_ppt_generate', 'daily_prototype_design',
   // 编程卡片：13 个工具全部延迟，避免常驻挤占上下文。
   'daily_code_project', 'daily_code_doctor', 'daily_code_scripts', 'daily_code_open', 'daily_code_git',
   'daily_code_run', 'daily_code_stop', 'daily_code_log', 'daily_code_preview', 'daily_code_artifacts',

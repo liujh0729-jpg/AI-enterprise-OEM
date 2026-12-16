@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The optional Office preview bundle activates this package when the user enables it in Plugins. Native viewing includes selection, zoom, paging, sheet navigation, and slideshow playback. Documents open read-only until the user selects Edit document; the editable view accepts typing, paste, undo/redo, and Save, and a save checks the source file version so an external write is refused instead of overwritten. In read-only mode, dragging from inside an existing selection starts a new range; Shift retains native range extension. Preview reuses the document header for the file path and reload action; PowerPoint playback appears beside reload. Ordinary Web and headless profiles keep their existing behavior.
+The optional Office preview bundle activates this package when enabled in Plugins. Native viewing includes selection, zoom, paging, sheet navigation and slideshow playback. Documents open read-only until the user selects Edit document; the editable view accepts typing, paste, undo/redo and Save, and a save checks the source file version so an external write is refused instead of overwritten. In read-only mode, dragging inside an existing selection starts a new range; Shift keeps native extension. Preview reuses the header for the file path and reload; PowerPoint playback sits beside reload. Web and headless profiles keep their behavior.
 
 ## Table of Contents
 

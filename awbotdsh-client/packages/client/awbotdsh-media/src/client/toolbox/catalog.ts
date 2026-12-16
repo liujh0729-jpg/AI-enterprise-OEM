@@ -76,6 +76,8 @@ export const TOOL_FACTS: Readonly<Record<string, ToolFacts>> = {
   'whiteboard-animation': { categories: ['video'], environments: ['browser', 'ffmpeg'] },
   'explainer-video': { categories: ['video'], environments: ['browser', 'ffmpeg'] },
   'music-create': { categories: ['audio'], environments: [] },
+  'caption-polish': { categories: ['video', 'post', 'text'], environments: ['ffmpeg'] },
+  'voiceover-edit': { categories: ['video', 'audio'], environments: ['ffmpeg'] },
 }
 
 /** Facts of one tool kind; an unknown kind contributes no filter or tag. */

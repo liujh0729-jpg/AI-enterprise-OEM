@@ -23,6 +23,7 @@ interface PanelRuntime {
   render(): void
   refresh: () => void
   api: (path: string, body?: unknown) => Promise<unknown>
+  handleComfyOpenStatus(message: unknown): void
 }
 
 interface PanelWindow {
@@ -31,12 +32,16 @@ interface PanelWindow {
   DramaLocales?: { zh: Record<string, string>; en: Record<string, string> }
 }
 
-function boot(): { dp: PanelRuntime; runtimeWindow: PanelWindow } {
+function boot(): { dp: PanelRuntime; runtimeWindow: PanelWindow; posted: unknown[] } {
   document.body.innerHTML = '<div id="app"></div><div id="config-layer" class="dp-config"></div>'
+  const posted: unknown[] = []
   const runtimeWindow: PanelWindow = {
     addEventListener() {},
+    location: window.location,
     parent: {
-      postMessage() {},
+      postMessage(data: unknown, origin: string) {
+        posted.push({ data, origin })
+      },
     },
   } as unknown as PanelWindow
   const sandbox = {
@@ -56,7 +61,7 @@ function boot(): { dp: PanelRuntime; runtimeWindow: PanelWindow } {
   dp.refresh = vi.fn()
   dp.api = vi.fn(async () => ({}))
   runInNewContext(read('events.js'), sandbox)
-  return { dp, runtimeWindow }
+  return { dp, runtimeWindow, posted }
 }
 
 function renderHome(dp: PanelRuntime): void {
@@ -85,7 +90,8 @@ describe('creation home without persona onboarding', () => {
     expect(document.querySelector('#persona-onboarding')).toBeNull()
     expect(document.querySelector('.persona-card')).toBeNull()
     expect(document.querySelector('[data-persona-option]')).toBeNull()
-    for (const copy of ['选择你的工作方式', '工作方式', '下一步', '立即开始', '切换']) {
+    // 「切换」不算 persona 专属文案：首页说明里本来就有「一页切换」这类正常用法。
+    for (const copy of ['选择你的工作方式', '工作方式', '下一步', '立即开始']) {
       expect(text).not.toContain(copy)
     }
   })
@@ -145,6 +151,100 @@ describe('creation home without persona onboarding', () => {
     expect(locales).toBeDefined()
     for (const locale of ['zh', 'en'] as const) {
       const stale = Object.keys(locales![locale]).filter(key => key.startsWith('persona.'))
+      expect(stale).toEqual([])
+    }
+  })
+})
+
+describe('首页入口', () => {
+  afterEach(() => {
+    window.localStorage.clear()
+  })
+
+  it('只有「图像与音视频」一区，有标题、说明与 6 张卡片', () => {
+    const { dp } = boot()
+    renderHome(dp)
+
+    const sections = [...document.querySelectorAll('#app .card-group')]
+    expect(sections).toHaveLength(1)
+    expect(sections.map(section => section.querySelector('.group-title')?.textContent)).toEqual(['图像与音视频'])
+    for (const section of sections) {
+      expect(section.querySelector('.group-head .muted')?.textContent?.trim()).not.toBe('')
+      expect(section.querySelectorAll('.feature-card').length).toBeGreaterThan(0)
+      // 标题是 section 的可访问名。
+      const headingId = section.querySelector('.group-title')?.id
+      expect(headingId).toBeTruthy()
+      expect(section.getAttribute('aria-labelledby')).toBe(headingId)
+    }
+
+    // 板块标题本身也是按钮（折叠）；这里只看卡片里的动作。
+    const mediaActs = [...sections[0]!.querySelectorAll('.feature-card [data-act]')].map(node => node.getAttribute('data-act'))
+    expect(mediaActs).toEqual(['open-image-editor', 'open-tools', 'open-canvas', 'open-vectcut-ai', 'open-pro3d', 'open-comfyui', 'open-compute-settings'])
+  })
+
+  it('ComfyUI 卡片：打开直接请求宿主打开并展示进行中状态，设置发往共享算力', () => {
+    const { dp, posted } = boot()
+    renderHome(dp)
+
+    const settings = document.querySelector('#app [data-act="open-compute-settings"]') as HTMLButtonElement
+    expect(settings.textContent).toBe('设置')
+    settings.click()
+    expect(posted.at(-1)).toEqual({ data: { type: 'awbotdsh-media:open-compute-settings' }, origin: window.location.origin })
+
+    ;(document.querySelector('#app [data-act="open-comfyui"]') as HTMLButtonElement).click()
+    expect(posted.at(-1)).toEqual({ data: { type: 'awbotdsh-media:open-comfyui' }, origin: window.location.origin })
+    const opening = document.querySelector('#app [data-act="open-comfyui"]') as HTMLButtonElement
+    expect(opening.disabled).toBe(true)
+    expect(opening.textContent).toBe('正在打开 ComfyUI…')
+
+    dp.handleComfyOpenStatus({ type: 'awbotdsh-media:comfyui-status', status: 'starting' })
+    const starting = document.querySelector('#app [data-act="open-comfyui"]') as HTMLButtonElement
+    expect(starting.disabled).toBe(true)
+    expect(starting.textContent).toBe('正在启动 ComfyUI…')
+
+    dp.handleComfyOpenStatus({ type: 'awbotdsh-media:comfyui-status', status: 'done' })
+    const done = document.querySelector('#app [data-act="open-comfyui"]') as HTMLButtonElement
+    expect(done.disabled).toBe(false)
+    expect(done.textContent).toBe('打开')
+  })
+
+  it('ComfyUI 打开失败给出可操作提示并复位按钮', () => {
+    const { dp } = boot()
+    renderHome(dp)
+    ;(document.querySelector('#app [data-act="open-comfyui"]') as HTMLButtonElement).click()
+    dp.handleComfyOpenStatus({ type: 'awbotdsh-media:comfyui-status', status: 'error', code: 'need-setup' })
+    expect(document.body.textContent).toContain('尚未配置 ComfyUI 启动路径')
+    const button = document.querySelector('#app [data-act="open-comfyui"]') as HTMLButtonElement
+    expect(button.disabled).toBe(false)
+    expect(button.textContent).toBe('打开')
+  })
+
+  it('不再有「自媒体运营」三张卡（已并入智慧生态 AI Word 编辑器）', () => {
+    const { dp } = boot()
+    renderHome(dp)
+
+    const names = [...document.querySelectorAll('#app .feature-card h3')].map(node => node.textContent)
+    for (const removed of ['多平台内容分发', '公众号长文创作', '社媒多平台帖文']) {
+      expect(names).not.toContain(removed)
+    }
+    expect(document.querySelector('#app [data-act="open-selfmedia"]')).toBeNull()
+    expect(document.body.textContent).not.toContain('自媒体运营')
+    // 旧的 open-selfmedia 动作也不再切页或发消息。
+    const button = document.createElement('button')
+    button.setAttribute('data-act', 'open-selfmedia')
+    button.setAttribute('data-tab', 'distribution')
+    document.getElementById('app')!.appendChild(button)
+    button.click()
+    expect(dp.state.view).toBe('home')
+  })
+
+  it('中英文文案里不再保留 selfmedia.* 与自媒体卡片键', () => {
+    const { runtimeWindow } = boot()
+    const locales = runtimeWindow.CreationLocales ?? runtimeWindow.DramaLocales
+    expect(locales).toBeDefined()
+    for (const locale of ['zh', 'en'] as const) {
+      const stale = Object.keys(locales![locale]).filter(key =>
+        key.startsWith('selfmedia.') || key.startsWith('home.sectionSocial') || key.startsWith('home.distribution') || key.startsWith('home.wechat') || key.startsWith('home.social'))
       expect(stale).toEqual([])
     }
   })

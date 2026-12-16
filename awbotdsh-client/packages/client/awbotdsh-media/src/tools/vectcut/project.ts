@@ -3,10 +3,10 @@ import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { probeMedia, readSubtitleFile, type MediaProbeOverrides, type SubtitleCue } from './media.js'
 import { rootDir } from './paths.js'
-import { isClipItem, isTextItem, type ClipItem, type ClipKind, type Project, type ProjectItem, type TextItem, type VectCutProfile } from './types.js'
+import { isClipItem, isTextItem, type ClipItem, type ClipKind, type Keyframe, type Mask, type OverlayItem, type Project, type ProjectItem, type TextAnimation, type TextItem, type Transition, type VectCutProfile } from './types.js'
 
 const PROFILES = new Set<VectCutProfile>(['jianying_pro_10', 'jianying_legacy', 'capcut_legacy'])
-const TRACK_BASE: Readonly<Record<'video' | 'audio' | 'text', number>> = { video: 0, audio: 0, text: 15_000 }
+const TRACK_BASE: Readonly<Record<'video' | 'audio' | 'text' | 'effect' | 'sticker', number>> = { video: 0, audio: 0, text: 15_000, effect: 20_000, sticker: 25_000 }
 
 export interface CreateProjectInput {
   readonly name?: string | undefined
@@ -32,6 +32,12 @@ export interface ClipInput extends MediaProbeOverrides {
   readonly transformY?: number | undefined
   readonly rotation?: number | undefined
   readonly track?: string | undefined
+  /** 关键帧动画（时间相对片段起点）。 */
+  readonly keyframes?: readonly Keyframe[] | undefined
+  /** 与下一段之间的转场。 */
+  readonly transition?: Transition | undefined
+  /** 蒙版（引用剪映自带蒙版资源）。 */
+  readonly mask?: Mask | undefined
 }
 
 export interface TextInput {
@@ -46,6 +52,25 @@ export interface TextInput {
   readonly transformX?: number | undefined
   readonly transformY?: number | undefined
   readonly scale?: number | undefined
+  /** 描边颜色与宽度。 */
+  readonly strokeColor?: string | undefined
+  readonly strokeWidth?: number | undefined
+  /** 阴影颜色与透明度。 */
+  readonly shadowColor?: string | undefined
+  readonly shadowAlpha?: number | undefined
+  /** 入场/出场动画（引用剪映自带动画资源）。 */
+  readonly animationIn?: TextAnimation | undefined
+  readonly animationOut?: TextAnimation | undefined
+  readonly track?: string | undefined
+}
+
+/** 独立特效/贴纸的入参：只引用剪映资源库里的 id。 */
+export interface OverlayInput {
+  readonly effectId: string
+  readonly resourceId: string
+  readonly name?: string | undefined
+  readonly durationMs: number
+  readonly startMs?: number | undefined
   readonly track?: string | undefined
 }
 
@@ -121,15 +146,44 @@ function micros(value: unknown): number {
   return Math.round(parsed * 1000)
 }
 
+const TRANSITION_TYPES: ReadonlySet<Transition['type']> = new Set(['dissolve', 'fade', 'wipe', 'slide'])
+
+/** 关键帧：丢弃段外时间与非法值，按时间升序去重；至少两个才保留。 */
+function cleanKeyframes(input: readonly Keyframe[], durationUs: number): Keyframe[] {
+  const byTime = new Map<number, Keyframe>()
+  for (const frame of input) {
+    const atMs = frame.atMs
+    if (!Number.isFinite(atMs) || atMs < 0 || atMs * 1000 > durationUs) continue
+    const entry: Keyframe = {
+      atMs: Math.round(atMs),
+      ...(Number.isFinite(Number(frame.scale)) ? { scale: clamp(Number(frame.scale), 0.01, 10) } : {}),
+      ...(Number.isFinite(Number(frame.x)) ? { x: clamp(Number(frame.x), -2, 2) } : {}),
+      ...(Number.isFinite(Number(frame.y)) ? { y: clamp(Number(frame.y), -2, 2) } : {}),
+      ...(Number.isFinite(Number(frame.opacity)) ? { opacity: clamp(Number(frame.opacity), 0, 1) } : {}),
+    }
+    byTime.set(entry.atMs, entry)
+  }
+  const sorted = [...byTime.values()].sort((left, right) => left.atMs - right.atMs)
+  return sorted.length >= 2 ? sorted : []
+}
+
+/** 转场：类型只认四种，时长钳制到 0.1–5 秒。 */
+function cleanTransition(input: Transition): Transition {
+  const type = TRANSITION_TYPES.has(input.type) ? input.type : 'dissolve'
+  return { type, durationMs: clamp(numberOr(input.durationMs, 500), 100, 5000) }
+}
+
 function positiveMicros(value: unknown, label: string): number {
   const parsed = micros(value)
   if (parsed <= 0) throw new Error(`${label}必须大于 0`)
   return parsed
 }
 
-function family(kind: ProjectItem['kind']): 'video' | 'audio' | 'text' {
+function family(kind: ProjectItem['kind']): 'video' | 'audio' | 'text' | 'effect' | 'sticker' {
   if (kind === 'audio') return 'audio'
   if (kind === 'text') return 'text'
+  if (kind === 'effect') return 'effect'
+  if (kind === 'sticker') return 'sticker'
   return 'video'
 }
 
@@ -307,6 +361,9 @@ export async function addClip(projectId: string, input: ClipInput, signal?: Abor
     transformX: clamp(numberOr(input.transformX, 0), -2, 2),
     transformY: clamp(numberOr(input.transformY, 0), -2, 2),
     rotation: clamp(numberOr(input.rotation, 0), -180, 180),
+    ...(input.keyframes === undefined || input.keyframes.length === 0 ? {} : { keyframes: cleanKeyframes(input.keyframes, durationUs) }),
+    ...(input.transition === undefined ? {} : { transition: cleanTransition(input.transition) }),
+    ...(input.mask === undefined ? {} : { mask: input.mask }),
   }
   const updated: Project = {
     ...project,
@@ -336,7 +393,61 @@ function textItem(input: TextInput, startUs: number, track: string): TextItem {
     transformX: clamp(numberOr(input.transformX, 0), -2, 2),
     transformY: clamp(numberOr(input.transformY, 0), -2, 2),
     scale: clamp(numberOr(input.scale, 1), 0.01, 10),
+    strokeColor: hexOr(input.strokeColor, ''),
+    strokeWidth: clamp(numberOr(input.strokeWidth, 0), 0, 1),
+    shadowColor: hexOr(input.shadowColor, ''),
+    shadowAlpha: clamp(numberOr(input.shadowAlpha, 0), 0, 1),
+    ...(input.animationIn === undefined ? {} : { animationIn: cleanAnimation(input.animationIn) }),
+    ...(input.animationOut === undefined ? {} : { animationOut: cleanAnimation(input.animationOut) }),
   }
+}
+
+/** 动画：保留剪映资源 id 与名称，时长钳制到 0.1–5 秒。 */
+function cleanAnimation(input: TextAnimation): TextAnimation {
+  return {
+    effectId: input.effectId.slice(0, 120),
+    resourceId: input.resourceId.slice(0, 120),
+    name: (input.name || 'animation').slice(0, 80),
+    durationMs: clamp(numberOr(input.durationMs, 500), 100, 5000),
+  }
+}
+
+/** 添加独立轨道上的特效或贴纸；不需要素材文件，只引用剪映资源 id。 */
+async function addOverlay(projectId: string, kind: 'effect' | 'sticker', input: OverlayInput): Promise<{ project: Project; item: OverlayItem }> {
+  const project = await loadProject(projectId)
+  const effectId = input.effectId.trim()
+  const resourceId = input.resourceId.trim()
+  if (effectId === '' || resourceId === '') throw new Error('特效/贴纸需要剪映资源 id（effectId 与 resourceId）')
+  const durationUs = positiveMicros(input.durationMs, '特效时长')
+  const placement = appendStart(project, kind, input.startMs)
+  const track = selectTrack(project, kind, placement.startUs, durationUs, input.track ?? placement.track)
+  const item: OverlayItem = {
+    id: randomUUID().replace(/-/g, ''),
+    kind,
+    startUs: placement.startUs,
+    durationUs,
+    track,
+    effectId: effectId.slice(0, 120),
+    resourceId: resourceId.slice(0, 120),
+    name: (input.name || kind).slice(0, 80),
+  }
+  const updated: Project = {
+    ...project,
+    updatedAt: nowIso(),
+    items: [...project.items, item].sort((left, right) => left.startUs - right.startUs),
+  }
+  await writeProject(updated)
+  return { project: updated, item }
+}
+
+/** 添加一个特效元素（独立特效轨道）。 */
+export async function addEffect(projectId: string, input: OverlayInput): Promise<{ project: Project; item: OverlayItem }> {
+  return await addOverlay(projectId, 'effect', input)
+}
+
+/** 添加一个贴纸元素（独立贴纸轨道）。 */
+export async function addSticker(projectId: string, input: OverlayInput): Promise<{ project: Project; item: OverlayItem }> {
+  return await addOverlay(projectId, 'sticker', input)
 }
 
 export async function addText(projectId: string, input: TextInput): Promise<{ project: Project; item: TextItem }> {
@@ -475,7 +586,8 @@ export function itemSummary(item: ProjectItem): Record<string, unknown> {
   if (isClipItem(item)) {
     return { ...base, name: item.name, path: item.path, volume: item.volume, speed: item.speed, trimStartMs: item.trimStartUs / 1000 }
   }
-  return { ...base, text: item.text, fontSize: item.fontSize, color: item.color, bold: item.bold }
+  if (isTextItem(item)) return { ...base, text: item.text, fontSize: item.fontSize, color: item.color, bold: item.bold }
+  return { ...base, name: item.name, effectId: item.effectId }
 }
 
 export function projectSummary(project: Project): Record<string, unknown> {

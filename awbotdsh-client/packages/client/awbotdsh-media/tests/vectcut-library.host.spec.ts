@@ -64,6 +64,7 @@ describe('draft library', () => {
     const summary = await inspectDraft('门店引流')
     expect(summary.width).toBe(1080)
     expect(summary.trackCount).toBeGreaterThan(0)
+    expect(summary.issues).toEqual([])
 
     const renamed = await renameDraft('门店引流', '门店引流 2')
     expect(renamed.name).toBe('门店引流 2')
@@ -79,10 +80,11 @@ describe('draft library', () => {
     await mkdir(external, { recursive: true })
     await writeFile(join(external, 'draft_info.json'), JSON.stringify({
       id: 'external', name: '外部草稿', duration: 2_000_000, canvas_config: { width: 720, height: 1280 },
-      platform: { app_source: 'cc' }, tracks: [], materials: {},
+      platform: { app_source: 'cc' }, tracks: [{ name: '空轨', type: 'video', segments: [] }], materials: {},
     }))
     const imported = await importDraft(external, '导入的草稿')
     expect(imported.width).toBe(720)
+    expect(imported.issues.some(issue => issue.includes('空轨'))).toBe(true)
     expect((await listDrafts()).length).toBe(2)
     expect(draftsRoot()).toContain('drafts')
   })

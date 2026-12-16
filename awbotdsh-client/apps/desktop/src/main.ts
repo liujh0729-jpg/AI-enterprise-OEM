@@ -826,7 +826,7 @@ async function main(): Promise<void> {
   // Installer builds seal no updater feed, so their availability check reads the release repository
   // that carries this product's installers instead of a feed electron-updater can poll.
   const unpackedExtensions = join(process.resourcesPath, 'app.asar.unpacked', 'dsh', 'node_modules',
-    '@aipdd', 'dsh-awbotdsh-browser')
+    '@aipdd', 'dsh-awbotdsh-api-link')
   const releaseNotice = new DesktopReleaseNotice({
     enabled: () => app.isPackaged && !hasPackagedUpdateSource(),
     locale: () => currentDesktopLocale(),

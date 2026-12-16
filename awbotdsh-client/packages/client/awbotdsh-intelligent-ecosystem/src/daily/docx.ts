@@ -210,6 +210,263 @@ export function buildDocx(paragraphs: DocxParagraph[], title = ''): Uint8Array {
   })), title)
 }
 
+/**
+ * 富文本行内片段（与 word-types 的 WordRun 同构；此处独立声明，保持 docx 模块不依赖 Word 域）。
+ */
+export interface DocxRun {
+  text: string
+  bold?: boolean
+  italic?: boolean
+  underline?: boolean
+  strike?: boolean
+  /** `RRGGBB` 六位十六进制（不带 #）。 */
+  color?: string
+  /** Office 命名色或 `RRGGBB`。 */
+  highlight?: string
+  fontFamily?: string
+  /** 字号（磅）。 */
+  fontSize?: number
+  /** 超链接地址：导出为 `w:hyperlink` + 外部关系，文字按 Hyperlink 样式显示。 */
+  href?: string
+}
+
+/** 富文本段落样式：正文、六级标题、引用、无序 / 有序列表。 */
+export type DocxParagraphStyle = 'normal' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6' | 'quote' | 'bullet' | 'number'
+
+/** 内嵌图片：媒体类型、base64 数据（不含 data: 前缀）与显示宽度（像素）。 */
+export interface DocxImage {
+  mime: string
+  base64: string
+  width: number
+}
+
+/**
+ * 富文本块：段落（同格式片段）或表格；图片按显示宽度换算成 EMU 内联绘制。
+ */
+export type DocxRichBlock =
+  | {
+    kind: 'paragraph'
+    style: DocxParagraphStyle
+    runs: DocxRun[]
+    align?: 'left' | 'center' | 'right' | 'justify'
+    /** 左缩进（磅）。 */
+    indent?: number
+  }
+  | { kind: 'table'; rows: string[][] }
+  | { kind: 'image'; image: DocxImage }
+  | { kind: 'page-break' }
+
+/** 页面设置（A4 固定；四边页边距单位为磅，1 磅 = 20 twips）。 */
+export interface DocxPageSettings {
+  marginTop: number
+  marginRight: number
+  marginBottom: number
+  marginLeft: number
+}
+
+/** 图片扩展名与内容类型：只接受 CommonMark 常引用的几种位图。 */
+const IMAGE_FORMATS: Readonly<Record<string, { ext: string; type: string }>> = {
+  'image/png': { ext: 'png', type: 'image/png' },
+  'image/jpeg': { ext: 'jpeg', type: 'image/jpeg' },
+  'image/gif': { ext: 'gif', type: 'image/gif' },
+}
+
+/** Office 命名高亮色对应的底色；未知名称回退到浅黄。 */
+const HIGHLIGHT_COLORS: Readonly<Record<string, string>> = {
+  yellow: 'FFFF00',
+  green: '00FF00',
+  cyan: '00FFFF',
+  magenta: 'FF00FF',
+  blue: '0000FF',
+  red: 'FF0000',
+  gray: '808080',
+  lightGray: 'D3D3D3',
+  black: '000000',
+}
+
+const STYLE_SIZE: Readonly<Record<DocxParagraphStyle, number>> = {
+  normal: 24, h1: 36, h2: 30, h3: 26, h4: 24, h5: 22, h6: 22, quote: 24, bullet: 24, number: 24,
+}
+
+const HEADING_LEVEL: Readonly<Record<string, number>> = { h1: 1, h2: 2, h3: 3, h4: 4, h5: 5, h6: 6 }
+
+/** 六位十六进制颜色校验：不合法返回空串（忽略样式而不是写出坏 XML）。 */
+function hexColor(value: string | undefined): string {
+  return typeof value === 'string' && /^[0-9a-fA-F]{6}$/.test(value) ? value.toUpperCase() : ''
+}
+
+/** 超链接文字颜色（Word 默认的 Hyperlink 蓝）。 */
+const HYPERLINK_COLOR = '0563C1'
+
+/** 行内字符格式：字体、粗斜体、下划线、删除线、颜色、高亮、字号；带 href 的片段附 Hyperlink 字符样式。 */
+function runPropertiesXml(run: DocxRun, size: number): string {
+  const font = run.fontFamily
+    ? `<w:rFonts w:ascii="${escapeXml(run.fontFamily)}" w:hAnsi="${escapeXml(run.fontFamily)}" w:eastAsia="${escapeXml(run.fontFamily)}"/>`
+    : FONT
+  const linked = Boolean(run.href)
+  const color = hexColor(run.color) || (linked ? HYPERLINK_COLOR : '')
+  const highlight = run.highlight
+    ? HIGHLIGHT_COLORS[run.highlight] ?? hexColor(run.highlight)
+    : ''
+  const halfPoints = Math.max(2, Math.round((run.fontSize ?? size / 2) * 2))
+  return [
+    font,
+    linked ? '<w:rStyle w:val="Hyperlink"/>' : '',
+    run.bold ? '<w:b/>' : '',
+    run.italic ? '<w:i/>' : '',
+    run.strike ? '<w:strike/>' : '',
+    run.underline || linked ? '<w:u w:val="single"/>' : '',
+    color ? `<w:color w:val="${color}"/>` : '',
+    highlight ? `<w:shd w:val="clear" w:color="auto" w:fill="${highlight}"/>` : '',
+    `<w:sz w:val="${halfPoints}"/><w:szCs w:val="${halfPoints}"/>`,
+  ].join('')
+}
+
+/** 关系 id 分配器：同一个 URL 只建一条关系；没有可用 id 时不写链接。 */
+type LinkRel = (href: string) => string
+
+/** 行内片段：`w:t` 保留空白；空片段不输出；带 href 的片段包在 `w:hyperlink` 里。 */
+function runsXml(runs: DocxRun[], size: number, linkRel: LinkRel): string {
+  return runs
+    .filter(run => run.text !== '')
+    .map((run) => {
+      const core = `<w:r><w:rPr>${runPropertiesXml(run, size)}</w:rPr><w:t xml:space="preserve">${escapeXml(run.text)}</w:t></w:r>`
+      const relId = run.href ? linkRel(run.href) : ''
+      return relId ? `<w:hyperlink r:id="${relId}" w:history="1">${core}</w:hyperlink>` : core
+    })
+    .join('')
+}
+
+/** 富文本段落：标题带 OutlineLvl（大纲侧栏与导航可读），列表用编号与缩进，引用加左边框。 */
+function richParagraphXml(block: Extract<DocxRichBlock, { kind: 'paragraph' }>, linkRel: LinkRel): string {
+  const size = STYLE_SIZE[block.style]
+  const heading = HEADING_LEVEL[block.style]
+  const indent = Math.max(0, Math.round(block.indent ?? 0)) * 20
+  const align = block.align && block.align !== 'left' ? `<w:jc w:val="${block.align}"/>` : ''
+  const spacing = block.style === 'normal' ? '<w:spacing w:after="120" w:line="360" w:lineRule="auto"/>' : ''
+  const listIndent = block.style === 'bullet' || block.style === 'number'
+    ? `<w:ind w:left="${720 + indent}" w:hanging="360"/>`
+    : indent ? `<w:ind w:left="${indent}"/>` : ''
+  const quote = block.style === 'quote'
+    ? '<w:pBdr><w:left w:val="single" w:sz="12" w:space="8" w:color="BFBFBF"/></w:pBdr>'
+    : ''
+  const prefix = block.style === 'bullet' ? '• ' : ''
+  const runs = prefix
+    ? [{ ...block.runs[0], text: prefix }, ...block.runs.slice(1)]
+    : block.runs
+  return `<w:p><w:pPr>${heading ? `<w:pStyle w:val="Heading${heading}"/><w:outlineLvl w:val="${heading - 1}"/>` : ''}${spacing}${align}${listIndent}${quote}</w:pPr>${runsXml(runs, size, linkRel)}</w:p>`
+}
+
+/** 图片段落：EMU 按 9525 EMU/像素换算，高度按 4:3 兜底（不解析图片尺寸）。 */
+function imageXml(image: DocxImage, relId: string, index: number): string {
+  const widthPx = Math.min(900, Math.max(16, Math.round(image.width) || 480))
+  const cx = widthPx * 9525
+  const cy = Math.round(cx * 3 / 4)
+  return `<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${index}" name="Picture ${index}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${index}" name="image${index}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${relId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`
+}
+
+const PAGE_BREAK_XML = '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'
+
+/** 富文本块的 XML；图片的关系 id 由调用方预先分配，超链接关系由 linkRel 按需登记。 */
+function richBlockXml(block: DocxRichBlock, imageRelId: string, imageIndex: number, linkRel: LinkRel): string {
+  if (block.kind === 'table') return tableXml(block.rows, true) + '<w:p/>'
+  if (block.kind === 'page-break') return PAGE_BREAK_XML
+  if (block.kind === 'image') return imageXml(block.image, imageRelId, imageIndex)
+  return richParagraphXml(block, linkRel)
+}
+
+/** 页边距（磅）转 sectPr；A4 纸张固定。 */
+function pageSettingsXml(page: DocxPageSettings | undefined): string {
+  const twips = (points: number | undefined): number => Math.max(0, Math.round((Number(points) || 0) * 20))
+  const margins = page
+    ? ` w:top="${twips(page.marginTop)}" w:right="${twips(page.marginRight)}" w:bottom="${twips(page.marginBottom)}" w:left="${twips(page.marginLeft)}" w:header="720" w:footer="720" w:gutter="0"`
+    : ' w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"'
+  return `<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar${margins}/></w:sectPr>`
+}
+
+/** 解码 base64 图片数据；不合法时抛出可读错误。 */
+function base64Bytes(base64: string): Uint8Array {
+  const clean = base64.replace(/^data:[^,]*,/, '').replace(/\s+/g, '')
+  if (!clean || clean.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(clean)) {
+    throw new Error('图片数据不是合法的 base64')
+  }
+  return new Uint8Array(Buffer.from(clean, 'base64'))
+}
+
+/**
+ * 富文本文档组装：行内格式、标题样式、对齐、列表、表格、内联图片与页面设置。
+ * 图片以独立媒体部件写入，`document.xml.rels` 引用；不支持的图片类型直接报错，不写出坏包。
+ * @param blocks 富文本块（顺序即正文顺序）。
+ * @param page 页面设置；省略时用 1 英寸页边距。
+ * @returns 完整 DOCX 字节（ZIP store）。
+ */
+export function buildRichDocx(blocks: DocxRichBlock[], page?: DocxPageSettings): Uint8Array {
+  const encoder = new TextEncoder()
+  const media: ZipEntry[] = []
+  const imageRels: string[] = []
+  /** 超链接关系：URL → 关系 id；同一 URL 只写一条关系。 */
+  const linkIds = new Map<string, string>()
+  const linkRels: string[] = []
+  const linkRel: LinkRel = (href) => {
+    const known = linkIds.get(href)
+    if (known) return known
+    const relId = `rIdLink${linkIds.size + 1}`
+    linkIds.set(href, relId)
+    linkRels.push(`<Relationship Id="${relId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${escapeXml(href)}" TargetMode="External"/>`)
+    return relId
+  }
+  /** 已写入的图片扩展名 → 媒体类型，用于 [Content_Types].xml 的 Default 项。 */
+  const mediaTypes = new Map<string, string>()
+  const body: string[] = []
+  let imageIndex = 0
+  for (const block of blocks) {
+    if (block.kind !== 'image') {
+      body.push(richBlockXml(block, '', 0, linkRel))
+      continue
+    }
+    imageIndex += 1
+    const format = IMAGE_FORMATS[block.image.mime]
+    if (!format) throw new Error(`不支持的图片类型：${block.image.mime || '空'}（支持 PNG / JPEG / GIF）`)
+    const name = `image${imageIndex}.${format.ext}`
+    media.push({ name: `word/media/${name}`, data: base64Bytes(block.image.base64) })
+    mediaTypes.set(format.ext, format.type)
+    const relId = `rIdImg${imageIndex}`
+    imageRels.push(`<Relationship Id="${relId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${name}"/>`)
+    body.push(richBlockXml(block, relId, imageIndex, linkRel))
+  }
+  const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>
+${body.join('\n')}
+${pageSettingsXml(page)}
+</w:body></w:document>`
+  const styleIds: DocxParagraphStyle[] = ['normal', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'quote']
+  const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+${styleIds.map((id) => {
+  const heading = HEADING_LEVEL[id]
+  const halfPoints = STYLE_SIZE[id]
+  return heading
+    ? `<w:style w:type="paragraph" w:styleId="Heading${heading}"><w:name w:val="heading ${heading}"/><w:pPr><w:keepNext/><w:outlineLvl w:val="${heading - 1}"/></w:pPr><w:rPr><w:b/><w:sz w:val="${halfPoints}"/></w:rPr></w:style>`
+    : `<w:style w:type="paragraph" w:styleId="${id === 'normal' ? 'Normal' : id[0]?.toUpperCase()}${id === 'normal' ? '' : id.slice(1)}"><w:name w:val="${id}"/><w:rPr><w:sz w:val="${halfPoints}"/></w:rPr></w:style>`
+}).join('')}
+<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="${HYPERLINK_COLOR}"/><w:u w:val="single"/></w:rPr></w:style>
+</w:styles>`
+  const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${[...mediaTypes].map(([ext, type]) => `<Default Extension="${ext}" ContentType="${type}"/>`).join('')}<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`
+  const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`
+  const documentRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>${imageRels.join('')}${linkRels.join('')}</Relationships>`
+  return zipStore([
+    { name: '[Content_Types].xml', data: encoder.encode(contentTypes) },
+    { name: '_rels/.rels', data: encoder.encode(rels) },
+    { name: 'word/document.xml', data: encoder.encode(documentXml) },
+    { name: 'word/styles.xml', data: encoder.encode(stylesXml) },
+    { name: 'word/_rels/document.xml.rels', data: encoder.encode(documentRels) },
+    ...media,
+  ])
+}
+
 /** 组装完整 DOCX 字节：标题（多级）、段落、项目符号与表格。 */
 export function buildDocxFromBlocks(blocks: DocxBlock[], title = ''): Uint8Array {
   const encoder = new TextEncoder()
@@ -236,4 +493,88 @@ ${[1, 2, 3, 4, 5, 6].map(level => `<w:style w:type="paragraph" w:styleId="Headin
     { name: 'word/styles.xml', data: encoder.encode(stylesXml) },
     { name: 'word/_rels/document.xml.rels', data: encoder.encode(documentRels) },
   ])
+}
+
+/** 导入用的段落：文本 + 可选标题级别（0 为正文）。 */
+export interface ImportedParagraph {
+  text: string
+  heading: number
+}
+
+const DOCX_DECODER = new TextDecoder('utf-8', { fatal: false })
+
+function decodeDocxText(raw: string): string {
+  return raw.replace(/&(?:#x([0-9a-fA-F]+)|#(\d+)|lt|gt|amp|quot|apos);/g, (match, hex: string | undefined, dec: string | undefined) => {
+    if (hex) return String.fromCodePoint(Number.parseInt(hex, 16))
+    if (dec) return String.fromCodePoint(Number.parseInt(dec, 10))
+    const named: Record<string, string> = { '&lt;': '<', '&gt;': '>', '&amp;': '&', '&quot;': '"', '&apos;': "'" }
+    return named[match] ?? match
+  })
+}
+
+/** 从 <w:p> 段落 XML 里取文字（所有 <w:t> 拼接，<w:tab/> 记作制表符）。 */
+function paragraphText(xml: string): string {
+  let out = ''
+  const token = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab\/>|<w:br\/>/g
+  let match: RegExpExecArray | null
+  while ((match = token.exec(xml))) {
+    if (match[1] !== undefined) out += decodeDocxText(match[1])
+    else if (match[0] === '<w:tab/>') out += '\t'
+    else out += '\n'
+  }
+  return out
+}
+
+/** 段落标题级别：优先 w:pStyle 的 Heading N / 标题 N，其次 w:outlineLvl。 */
+function paragraphHeading(xml: string): number {
+  const styleMatch = xml.match(/<w:pStyle\s+w:val="([^"]+)"/)
+  const style = styleMatch?.[1] ?? ''
+  const named = style.match(/(?:Heading|heading|标题)(\d)/)
+  if (named?.[1]) return Math.min(6, Math.max(1, Number(named[1])))
+  if (/^(Title|标题)$/.test(style)) return 1
+  const outline = xml.match(/<w:outlineLvl\s+w:val="(\d+)"/)
+  return outline?.[1] ? Math.min(6, Number(outline[1]) + 1) : 0
+}
+
+/**
+ * 解析 DOCX 字节为段落列表。
+ *
+ * 只读正文文字与标题层级；表格按行拍平成段落，图片、批注、脚注与样式细节不导入。
+ * @param parts - 已解包的 ZIP 部件（文件名 → 字节），由调用方用共享的 ZIP 解包函数取得。
+ */
+export function importDocxParagraphs(parts: Map<string, Uint8Array>): ImportedParagraph[] {
+  const documentBytes = parts.get('word/document.xml')
+  if (!documentBytes) throw new Error('不是有效的 DOCX：缺少 word/document.xml')
+  const xml = DOCX_DECODER.decode(documentBytes)
+  const body = xml.match(/<w:body>([\s\S]*)<\/w:body>/)?.[1] ?? xml
+  const out: ImportedParagraph[] = []
+  // 逐个段落读：普通段落保留标题层级；表格行（<w:tr>）内的段落先缓存，一行拍平成一句。
+  let rowCells: string[] = []
+  const flushRow = (): void => {
+    if (!rowCells.length) return
+    out.push({ text: rowCells.join(' | '), heading: 0 })
+    rowCells = []
+  }
+  const paragraphPattern = /<w:tr[ >][\s\S]*?<\/w:tr>|<w:tc[ >][\s\S]*?<\/w:tc>|<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g
+  let match: RegExpExecArray | null
+  while ((match = paragraphPattern.exec(body))) {
+    const chunk = match[0]
+    if (chunk.startsWith('<w:tr')) {
+      flushRow()
+      const cells = chunk.match(/<w:tc[ >][\s\S]*?<\/w:tc>/g) ?? []
+      for (const cell of cells) {
+        const text = (cell.match(/<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g) ?? []).map(paragraphText).join(' ').trim()
+        if (text) rowCells.push(text)
+      }
+      flushRow()
+      continue
+    }
+    if (chunk.startsWith('<w:tc')) continue
+    const text = paragraphText(chunk)
+    if (!text.trim()) continue
+    flushRow()
+    out.push({ text, heading: paragraphHeading(chunk) })
+  }
+  flushRow()
+  return out
 }

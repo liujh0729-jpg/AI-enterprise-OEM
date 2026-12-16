@@ -1,0 +1,58 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/client/awbotdsh-api-link/README.md
+/api-and-platform-connection:
+  en: bd62c8bd0523323e
+  zh: 725c6b43e8b4a64c
+/api-and-platform-connection/summary:
+  en: b4cbbb30297f5dd9
+  zh: 3af3179b0ba6b330
+/api-and-platform-connection/features:
+  en: 8295e77a1e28b8ef
+  zh: d15e01d681777c29
+/api-and-platform-connection/ai-process-surface:
+  en: e955081e1a7d7220
+  zh: 3841ea243b89b0be
+/api-and-platform-connection/ai-process-surface/round-trip:
+  en: ffcef1f772f9bbc0
+  zh: e21bceb51d19aec6
+/api-and-platform-connection/ai-process-surface/page-conventions:
+  en: 164ed2a53b5a74a3
+  zh: 7462d0b1120dea5f
+/api-and-platform-connection/browser-and-rpa:
+  en: 413ece12089cf6a1
+  zh: 8b2abff3c48cc6cb
+/api-and-platform-connection/license:
+  en: 9a0f1f7265169627
+  zh: b81a7b7646514326
+/api-and-platform-connection/model-experience:
+  en: 215e7ba838619b7b
+  zh: 215e7ba838619b7b
+/api-and-platform-connection/model-experience/ai-process-tools:
+  en: baa3f3da01e09f9a
+  zh: fb4c486c4d54b8aa
+/api-and-platform-connection/model-experience/ai-process-tools/what-the-model-sees:
+  en: 3ac5995fde3e12df
+  zh: 013334d2febe79ee
+/api-and-platform-connection/model-experience/ai-process-tools/token-effect:
+  en: af0f40eb9b292783
+  zh: b94a14cd39e7ede2
+/api-and-platform-connection/model-experience/ai-process-tools/kv-cache-effect:
+  en: 5cffa5b0bbbd9f47
+  zh: 7f115c6f95945274
+/api-and-platform-connection/model-experience/browser-and-rpa-tools:
+  en: 4c81c6d1772d367a
+  zh: a8f11dbf5af5924a
+/api-and-platform-connection/model-experience/browser-and-rpa-tools/what-the-model-sees:
+  en: 60cab3da4153d689
+  zh: 4b8d091e1c7b1737
+/api-and-platform-connection/model-experience/browser-and-rpa-tools/token-effect:
+  en: a0174eb0c0c39cf4
+  zh: 69f32e48831ca154
+/api-and-platform-connection/model-experience/browser-and-rpa-tools/kv-cache-effect:
+  en: 5cffa5b0bbbd9f47
+  zh: 7f115c6f95945274
+/api-and-platform-connection/known-limitations-and-deferred-work:
+  en: 5fe516d54bb967e3
+  zh: a95bd3e99d096a2a

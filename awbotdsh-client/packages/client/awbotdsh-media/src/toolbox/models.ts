@@ -72,8 +72,12 @@ function isMusic(id: string): boolean {
  */
 export type MediaKind = Exclude<CapabilityKind, 'text'>
 
-/** Media capability whose default model can be resolved from the host catalog. */
-export type ToolMediaKind = 'image' | 'video' | 'audio' | 'music' | 'asr' | 'vision'
+/**
+ * Media capability whose default model can be resolved from the host catalog.
+ * `repair` is included because 设置 → 模型 persists a default for it too, even
+ * though the host directory has no picker list for it.
+ */
+export type ToolMediaKind = MediaKind | 'repair'
 
 /** User-facing name of each media capability in picker labels and "configure a model" errors. */
 export const MODEL_KIND_LABEL: Record<ToolMediaKind, string> = {
@@ -83,6 +87,9 @@ export const MODEL_KIND_LABEL: Record<ToolMediaKind, string> = {
   music: '音乐',
   asr: '字幕识别',
   vision: '视觉理解',
+  embedding: '向量',
+  enhance: '超清',
+  repair: '分镜修复',
 }
 
 /**
@@ -310,18 +317,106 @@ export function hostPlatformDefaults(ctx: Context): Record<string, string> {
   return (ctx.get('awbotdshPlatformModel') as { defaults?: () => Record<string, string> } | undefined)?.defaults?.() ?? {}
 }
 
-/** Categories of 设置 → 模型 → 分类模型设置, in panel order. */
-export type ModelCategory = CapabilityKind
+/**
+ * Category keys of 设置 → 模型's default settings, as published by the
+ * `awbotdshModelDefaults` service: every {@link ModelCategory} (the panel tabs
+ * plus `asr`). `other` is display-only and never persisted, so it is not a key.
+ */
+export type ModelDefaultKind = ModelCategory
 
-/** Every category, so the panel never has to guess which ones inherit. */
-const MODEL_CATEGORIES: readonly ModelCategory[] = ['image', 'video', 'audio', 'music', 'text', 'vision', 'embedding', 'enhance']
+/** One category default: the channel (may be empty) and the model id. */
+export interface ModelDefaultRef {
+  readonly provider: string
+  readonly model: string
+}
+
+/** Shape of the optional `awbotdshModelDefaults` Cordis service owned by 设置 → 模型. */
+interface ModelDefaultsService {
+  get(kind: ModelDefaultKind): ModelDefaultRef | null
+}
+
+/**
+ * Read the optional `awbotdshModelDefaults` service.
+ *
+ * The service belongs to the client's model settings, not to this plugin: when
+ * it is not installed (or its getter fails) there are no category defaults and
+ * every caller falls back to the platform default.
+ * @param ctx - host context.
+ * @returns the service, or undefined when it is unavailable.
+ */
+export function modelDefaultsService(ctx: Context): ModelDefaultsService | undefined {
+  try {
+    return ctx.get('awbotdshModelDefaults') as ModelDefaultsService | undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * One category default published by 设置 → 模型.
+ * @param ctx - host context.
+ * @param kind - category key.
+ * @returns `{ provider, model }`, or undefined when unset/unavailable; an empty model means unset.
+ */
+export function clientModelDefaultOf(ctx: Context, kind: ModelDefaultKind): ModelDefaultRef | undefined {
+  let value: ModelDefaultRef | null | undefined
+  try {
+    value = modelDefaultsService(ctx)?.get(kind)
+  } catch {
+    // 分类默认服务报错与未接入同义：该分类没有可继承的默认。
+    value = undefined
+  }
+  const provider = (value?.provider ?? '').trim()
+  const model = (value?.model ?? '').trim()
+  return model ? { provider, model } : undefined
+}
+
+/**
+ * Global default for one category as a submit value.
+ *
+ * 设置 → 模型's category default comes first, then the platform default. Text and
+ * repair keep `provider|model` when a channel is known so the value matches a row
+ * in the settings list.
+ * @param ctx - host context.
+ * @param kind - category key.
+ * @returns the default value, or an empty string when no layer publishes one.
+ */
+export function globalDefaultOf(ctx: Context, kind: ModelDefaultKind): string {
+  const own = clientModelDefaultOf(ctx, kind)
+  if (own) return own.provider && (kind === 'text' || kind === 'repair') ? `${own.provider}|${own.model}` : own.model
+  return (hostPlatformDefaults(ctx)[kind] ?? '').trim()
+}
+
+/**
+ * Categories of 设置 → 模型 → 分类模型设置 that can hold a persisted default.
+ *
+ * The panel's `other` tab is display-only: it groups what the host directory
+ * lists without a persisted category, so it is not a category here and can never
+ * hold a default. `asr` has no tab of its own and belongs to the audio category,
+ * but keeps its key because the media pickers still address subtitle
+ * recognition by that name.
+ */
+export type ModelCategory = CapabilityKind | 'repair'
+
+/**
+ * Every defaults key, in panel tab order with `asr` last: the nine tabs
+ * (image/video/audio/music/text/vision/repair/embedding/enhance) plus `asr`.
+ * `other` is absent by design.
+ */
+const MODEL_CATEGORIES: readonly ModelCategory[] = ['image', 'video', 'audio', 'music', 'text', 'vision', 'repair', 'embedding', 'enhance', 'asr']
 
 /**
  * Categories the platform model settings publishes a default for.
- * Music, embedding and super-resolution have no platform default, so a
- * creation setting for them can never inherit one.
+ * Music, repair, embedding and super-resolution have no platform default, so a
+ * creation setting for them can only inherit the client's category default.
  */
 const PLATFORM_DEFAULT_CATEGORIES: readonly ModelCategory[] = ['text', 'vision', 'image', 'video', 'audio']
+
+/**
+ * Keys 设置 → 模型 persists a default for: the nine panel tabs plus `asr`, which
+ * shares the audio category but stays addressable. `other` is absent.
+ */
+export const MODEL_DEFAULT_CATEGORIES: readonly ModelCategory[] = MODEL_CATEGORIES
 
 /**
  * One host/platform default a creation setting may inherit.
@@ -334,7 +429,7 @@ export interface HostModelDefault {
   /** Value that matches a row in the settings list (`provider|model` for text). */
   readonly value: string
   /** Host reading that produced the default; empty when the host has none. */
-  readonly source: 'agent-default' | 'platform' | ''
+  readonly source: 'model-defaults' | 'agent-default' | 'platform' | ''
   /** Whether this category can inherit a host default at all. */
   readonly inheritable: boolean
 }
@@ -354,23 +449,40 @@ export function hostTextSelection(ctx: Context): ModelRef | null {
 
 /**
  * Host-side per-category defaults the creation settings inherit when they are empty.
- * Text comes from the host default selection, the media kinds from the platform
- * model settings; anything the host cannot publish reads back as empty.
- * @param ctx - host context exposing the llm, default-model and platform bridges.
+ *
+ * Precedence per category: 设置 → 模型's `awbotdshModelDefaults` default, then the
+ * platform model settings; text additionally prefers the host default selection,
+ * which carries a channel. A category with any of those sources is inheritable
+ * even when the platform publishes nothing for it (music, repair, embedding,
+ * enhance). Anything the host cannot publish reads back as empty.
+ * @param ctx - host context exposing the llm, default-model, platform and model-defaults bridges.
  * @returns one entry per settings category, never undefined.
  */
 export function hostModelDefaults(ctx: Context): Record<ModelCategory, HostModelDefault> {
   const platform = hostPlatformDefaults(ctx)
   const defaults = {} as Record<ModelCategory, HostModelDefault>
   for (const category of MODEL_CATEGORIES) {
-    const inheritable = PLATFORM_DEFAULT_CATEGORIES.includes(category)
-    const model = inheritable ? (platform[category] ?? '').trim() : ''
-    defaults[category] = model
-      ? { model, provider: '', value: model, source: 'platform', inheritable }
-      : { model: '', provider: '', value: '', source: '', inheritable }
+    const own = clientModelDefaultOf(ctx, category)
+    const platformModel = PLATFORM_DEFAULT_CATEGORIES.includes(category) ? (platform[category] ?? '').trim() : ''
+    const inheritable = own !== undefined || PLATFORM_DEFAULT_CATEGORIES.includes(category)
+    if (own) {
+      const keyed = own.provider && (category === 'text' || category === 'repair')
+      defaults[category] = {
+        model: own.model,
+        provider: own.provider,
+        value: keyed ? `${own.provider}|${own.model}` : own.model,
+        source: 'model-defaults',
+        inheritable,
+      }
+    } else if (platformModel) {
+      defaults[category] = { model: platformModel, provider: '', value: platformModel, source: 'platform', inheritable }
+    } else {
+      defaults[category] = { model: '', provider: '', value: '', source: '', inheritable }
+    }
   }
-  // 文本默认来自宿主「设置 → 模型」的选择（带渠道），比平台下发的模型 id 更完整。
-  const agent = hostTextSelection(ctx)
+  // 文本默认来自宿主「设置 → 模型」的选择（带渠道），比平台模型 id 更完整；
+  // 但「设置 → 模型」的分类默认更具体，已有时不再被它覆盖。
+  const agent = defaults.text.source === 'model-defaults' ? null : hostTextSelection(ctx)
   if (agent) {
     defaults.text = {
       model: agent.model,
@@ -387,12 +499,16 @@ export function hostModelDefaults(ctx: Context): Record<ModelCategory, HostModel
  * The creation plugin's own default for one category, read from its settings.
  * @param settings - creation settings; an empty field means "inherit the host default".
  * @param kind - settings category (or picker kind) to read.
- * @returns the model id (`provider|model` for text), or an empty string when unset.
+ * @returns the model id (`provider|model` for text and repair), or an empty string when unset.
  */
-export function creationDefaultOf(settings: DramaSettings, kind: MediaKind | 'text'): string {
+export function creationDefaultOf(settings: DramaSettings, kind: ModelDefaultKind): string {
   if (kind === 'text') {
     const text = settings.textSelection
     return text?.provider && text.model ? `${text.provider}|${text.model}` : ''
+  }
+  if (kind === 'repair') {
+    const repair = settings.repairSelection
+    return repair?.provider && repair.model ? `${repair.provider}|${repair.model}` : ''
   }
   if (kind === 'vision') return (settings.visionSelection?.model ?? '').trim()
   if (kind === 'image') return settings.imageModel.trim()
@@ -406,15 +522,17 @@ export function creationDefaultOf(settings: DramaSettings, kind: MediaKind | 'te
 }
 
 /**
- * Pick one model for a media capability from Settings → Models.
- * Only an explicit platform default is used; a configured directory alone does
- * not preselect anything, matching "no default until the user chooses one".
- * @param ctx - host context exposing the llm service.
- * @param kind - media capability the call needs.
- * @returns the platform-configured default; undefined when the user has none.
+ * Pick one model for a capability from Settings → Models.
+ *
+ * The global layer is 设置 → 模型's category default first, then the platform
+ * default; a configured directory alone does not preselect anything, matching
+ * "no default until the user chooses one".
+ * @param ctx - host context exposing the model-default and platform services.
+ * @param kind - capability the call needs.
+ * @returns the configured default; undefined when no layer publishes one.
  */
-export function pickHostModel(ctx: Context, kind: MediaKind): string | undefined {
-  const preferred = hostPlatformDefaults(ctx)[kind]?.trim()
+export function pickHostModel(ctx: Context, kind: ModelDefaultKind): string | undefined {
+  const preferred = globalDefaultOf(ctx, kind)
   return preferred || undefined
 }
 
@@ -429,17 +547,18 @@ export interface ModelChoice {
 /**
  * 解析一次调用实际使用的模型（ARCHITECTURE.md §4.2 的固定顺序）。
  *
- * 显式 → 创作默认 → 全局默认；三者都没有时返回 `undefined`，由调用方抛统一的
- * {@link missingModelError}。这里**从不**回退到目录里的第一个模型。
+ * 显式 → 创作默认 → 全局默认（`awbotdshModelDefaults` 分类默认先于平台默认）；
+ * 三者都没有时返回 `undefined`，由调用方抛统一的 {@link missingModelError}。
+ * 这里**从不**回退到目录里的第一个模型。
  * @param settings - 创作设置；缺省即没有创作默认。
  * @param kind - 需要的能力。
  * @param explicit - 调用方/节点给出的显式模型。
- * @param global - 宿主或平台发布的全局默认。
+ * @param global - 已解析的全局默认（见 {@link globalDefaultOf}）。
  * @returns 命中的模型与来源层，或 undefined。
  */
 export function modelChoiceOf(
   settings: DramaSettings | undefined,
-  kind: MediaKind,
+  kind: ModelDefaultKind,
   explicit?: string,
   global?: string,
 ): ModelChoice | undefined {

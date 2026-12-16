@@ -282,8 +282,13 @@ const CLIENT_ALLOWED_BARE: ReadonlyArray<RegExp> = [
   /^react$/u,
   /^react-dom(?:\/.*)?$/u,
   /^ag-psd$/u,
+  // 3D 导演台在浏览器里用 three 渲染场景、mediabunny 封装 MP4 运镜预览。
+  /^three(?:\/.*)?$/u,
+  /^mediabunny$/u,
   /^@deepseek-ai\/cordis$/u,
   /^@deepseek-ai\/dsh-client-/u,
+  // 本仓库的「AI 处理」基座已并入 API 与平台连接插件（只给类型与数据面）。
+  /^@aipdd\/dsh-awbotdsh-api-link(?:\/.*)?$/u,
 ]
 /** 宿主实现顶层目录：出现即视为越界，用在失败信息里给出具体名字。 */
 const HOST_TOP_LAYERS: ReadonlySet<string> = new Set([
@@ -395,13 +400,13 @@ const ARTIFACT_SYNONYM_ALLOW: ReadonlyMap<string, string> = new Map([
   ['src/toolbox/result.ts', 'ToolOutcome.output 是工具执行摘要的契约字段名，不是 Artifact'],
   ['src/client/api/dto.ts', '旧适配器工具任务 DTO 的 result 字段（只读兼容）'],
   ['src/client/editor/ai.ts', '编辑器读取旧 AI 任务返回的 result（兼容）'],
-  ['src/comfyui/host/contracts.ts', 'GenerationRecord/NodeDef 镜像 ComfyUI 原始 schema'],
-  ['src/comfyui/host/state.ts', 'SavedTaskRecord 兼容既有磁盘记录'],
-  ['src/comfyui/host/completion-job.ts', 'JobOutcome.result 映射宿主任务结果'],
-  ['src/comfyui/host/runtime.ts', '任务结果投影沿用 ComfyUI 记录字段'],
+  ['src/tools/comfyui/host/contracts.ts', 'GenerationRecord/NodeDef 镜像 ComfyUI 原始 schema'],
+  ['src/tools/comfyui/host/state.ts', 'SavedTaskRecord 兼容既有磁盘记录'],
+  ['src/tools/comfyui/host/completion-job.ts', 'JobOutcome.result 映射宿主任务结果'],
+  ['src/tools/comfyui/host/runtime.ts', '任务结果投影沿用 ComfyUI 记录字段'],
   ['src/jobs-adapters.ts', 'LegacyJob 兼容读模型的结果投射'],
   ['src/library/artifact-sync.ts', '同步选项携带旧任务原始 result（迁移期）'],
-  ['src/comfyui/host/mcp.ts', 'JSON-RPC 响应包络的 result 字段（MCP 协议原样解码）'],
+  ['src/tools/comfyui/host/mcp.ts', 'JSON-RPC 响应包络的 result 字段（MCP 协议原样解码）'],
   ['src/tools/vectcut/tools.ts', 'ToolOptions.output 是工具输出 schema 声明，不是产物'],
 ])
 

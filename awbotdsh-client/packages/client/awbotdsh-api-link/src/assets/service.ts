@@ -14,7 +14,7 @@ import { credentialRef, resolveCredentialRef } from '@deepseek-ai/dsh-credential
 import { LocalAssetService, normalizeRoot } from './local.ts'
 import type { LocalAsset } from './local.ts'
 import {
-  endpointFor, listObjects, normalizePrefix, objectKey, putObject, deleteObject, S3_PROVIDERS, testConnection, uniqueName,
+  endpointFor, listObjects, normalizePrefix, objectKey, presignedGetUrl, putObject, deleteObject, S3_MAX_SHARE_EXPIRES, S3_PROVIDERS, testConnection, uniqueName,
 } from './signing.ts'
 import type { S3Config } from './signing.ts'
 import { ossSecretRef } from '../core/credentials.ts'
@@ -364,6 +364,33 @@ export class AssetsService {
     const key = objectKey(config.prefix, uniqueName(name))
     const result = await putObject(config, filePath, key)
     return { target: source, key: result.key, url: result.url }
+  }
+
+  /**
+   * 生成云端资产的分享链接。
+   *
+   * 平台来源返回台账里的公开地址；OSS 来源用 SigV4 预签名，链接带过期时间。
+   * @param input - 平台来源用 `id`；OSS 来源用 `key`；`source` 缺省当前生效来源；`expires` 为秒数。
+   */
+  async share(input: Record<string, unknown>): Promise<{ source: CloudSource; url: string; expiresAt?: string }> {
+    const source = input.source === undefined || input.source === null || input.source === ''
+      ? this.cache.cloudSource
+      : this.pickSource(input.source)
+    if (source === 'platform') {
+      if (!this.platform.ready()) throw new Error('还没有绑定平台账号：请先完成设备绑定，或切换到 OSS 来源')
+      const page = await this.platform.list({ page: 1, pageSize: 500 })
+      const id = Number(input.id)
+      const row = Number.isInteger(id) ? page.list.find(item => Number(item.id) === id) : undefined
+      const url = strOf(row?.url) || strOf(row?.previewUrl)
+      if (!url) throw new Error('该资产没有可分享的公开地址：平台存储未返回链接')
+      return { source, url }
+    }
+    const key = strOf(input.key).trim()
+    if (!key) throw new Error('缺少要分享的对象键')
+    const config = await this.s3ConfigOf(source)
+    const seconds = Math.min(S3_MAX_SHARE_EXPIRES, Math.max(60, Math.floor(Number(input.expires) || 3600)))
+    const url = presignedGetUrl(config, key, seconds)
+    return { source, url, expiresAt: new Date(Date.now() + seconds * 1000).toISOString() }
   }
 
   /**

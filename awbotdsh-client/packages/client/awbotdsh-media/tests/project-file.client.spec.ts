@@ -117,6 +117,31 @@ describe('project file', () => {
     }
   })
 
+  it('round-trips AI provenance on a layer and drops malformed rows', async () => {
+    const file = serializeProject({
+      name: 'ai',
+      width: 64,
+      height: 64,
+      activeLayerId: 'adj-1',
+      groups: [],
+      layers: [{
+        id: 'adj-1', kind: 'adjustment', name: 'AI', visible: true, opacity: 100,
+        blendMode: 'source-over', x: 0, y: 0, adjustments: { ...DEFAULT_ADJUSTMENTS },
+        ai: {
+          tool: 'image-edit', prompt: 'warm', model: 'flux', modelName: 'Flux', provider: 'AIPDD',
+          source: 'visible-composite', sourceLayerId: null, region: 'selection',
+          regionRect: { x: 1, y: 2, width: 3, height: 4 }, createdAt: '2026-12-14T00:00:00.000Z',
+        },
+      }],
+    })
+    const restored = await deserializeProject(file)
+    expect(restored.layers[0]?.ai).toEqual({
+      tool: 'image-edit', prompt: 'warm', model: 'flux', modelName: 'Flux', provider: 'AIPDD',
+      source: 'visible-composite', sourceLayerId: null, region: 'selection',
+      regionRect: { x: 1, y: 2, width: 3, height: 4 }, createdAt: '2026-12-14T00:00:00.000Z',
+    })
+  })
+
   it('rejects unrelated JSON', () => {
     expect(isProjectFile(null)).toBe(false)
     expect(isProjectFile({})).toBe(false)

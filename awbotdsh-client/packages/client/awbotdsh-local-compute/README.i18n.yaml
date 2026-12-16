@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/client/awbotdsh-local-compute/README.md
+/local-compute:
+  en: 96e3b8dbba48b2a2
+  zh: 7582db21c710d6f6
+/local-compute/summary:
+  en: d3a6980ef6da5d7c
+  zh: d01a7c0bea4bd7ae
+/local-compute/features:
+  en: 6063b0c88d6c9be3
+  zh: 5cc496817c0f3378
+/local-compute/points:
+  en: f9151ba023f3d738
+  zh: 4e7e0ae70c08bcd9
+/local-compute/settings:
+  en: 87bf18626ec10f61
+  zh: 5299471082b1d082
+/local-compute/configuration:
+  en: a1e6f238d8be799d
+  zh: 2cee611d2b6c37b5
+/local-compute/license:
+  en: a997a211156727fe
+  zh: 7a9f7874747701fb
+/local-compute/development:
+  en: 08b48c3d0b1898f2
+  zh: 6aa206f09591de9b
+/local-compute/model-experience:
+  en: 215e7ba838619b7b
+  zh: 215e7ba838619b7b
+/local-compute/model-experience/compute-tool-results:
+  en: c6c2a9f699489599
+  zh: ec072a2ac2e5ec60
+/local-compute/model-experience/compute-tool-results/what-the-model-sees:
+  en: 876a0b4c25665e3b
+  zh: 0de7e5cd0c8c325e
+/local-compute/model-experience/compute-tool-results/token-effect:
+  en: 9862a809ac4caf6d
+  zh: ff938bdadd0179eb
+/local-compute/model-experience/compute-tool-results/kv-cache-effect:
+  en: 4bb3d2776df21e1d
+  zh: 1b376b6643964ae6
+/local-compute/known-limitations-and-deferred-work:
+  en: 03dcbb34b658609c
+  zh: b02e28ba6da67076

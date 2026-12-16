@@ -122,6 +122,33 @@ describe('素材与产物分库', () => {
     expect(ledger.entries.map(entry => entry.kind)).toEqual(['references'])
   })
 
+  it('artifactsOf 只返回产物视图与项目摘要，不含本机路径', async () => {
+    await project(PROJECT_ID)
+    const library = await ArtifactLibrary.open({ projectDir: projectDir(workspace, PROJECT_ID) })
+    const artifact = await library.createArtifact({
+      projectId: PROJECT_ID as ProjectId,
+      kind: 'image',
+      provenance: provenance(),
+      bytes: PNG,
+    })
+    const group = await library.group({
+      projectId: PROJECT_ID as ProjectId,
+      slot: 'firstFrame',
+      artifactIds: [artifact.artifactId],
+      primaryArtifactId: artifact.artifactId,
+    })
+
+    const view = await new AssetService(deps()).artifactsOf(PROJECT_ID)
+    expect(view.project).toMatchObject({ id: PROJECT_ID })
+    expect(view.assets).toBeUndefined()
+    const body = JSON.stringify(view)
+    expect(body).not.toContain(workspace.replace(/\\/g, '\\\\'))
+    expect(body).not.toContain('"path"')
+    const groups = view.groups as Array<Record<string, unknown>>
+    expect(groups).toHaveLength(1)
+    expect(groups[0]).toMatchObject({ groupId: group.group.groupId, slot: 'firstFrame' })
+  })
+
   it('带 provenance 的同步把产物提交进产物库，不写素材台账', async () => {
     await project(PROJECT_ID)
     const source = join(workspace, 'gen')

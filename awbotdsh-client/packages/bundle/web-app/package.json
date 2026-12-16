@@ -58,12 +58,12 @@
     }
   },
   "dependencies": {
-    "@aipdd/dsh-awbotdsh-browser": "workspace:*",
     "@aipdd/dsh-awbotdsh-media": "workspace:*",
     "@aipdd/dsh-awbotdsh-intelligent-ecosystem": "workspace:*",
     "@aipdd/dsh-awbotdsh-market": "workspace:*",
     "@aipdd/aipdd-ds-harness-remote": "workspace:*",
     "@aipdd/dsh-awbotdsh-api-link": "workspace:*",
+    "@aipdd/dsh-awbotdsh-local-compute": "workspace:*",
     "@deepseek-ai/dsh-host-authentication-token": "workspace:*",
     "@deepseek-ai/dsh-agent-instructions": "workspace:*",
     "@deepseek-ai/dsh-agent-preset": "workspace:*",

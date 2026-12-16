@@ -1,10 +1,11 @@
 import { createHash, createHmac } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
-import { extname } from 'node:path'
+import { realpath, stat } from 'node:fs/promises'
+import { sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { credentialRef, type CredentialRef } from '@deepseek-ai/dsh-credentials'
 import type { DramaSettings } from '../types.js'
-import { buildTosKey, loadTosConfig, presignGet, uploadTosFile } from './tos.js'
+import { normalizeAssetPublicBaseUrl } from '../assets/link.js'
+import { CLOUD_ASSET_SOURCE_HINT, loadTosConfig, presignGet } from './tos.js'
 
 const ALIYUN_AK = credentialRef('ALIYUN_OSS_ACCESS_KEY_ID')
 const ALIYUN_SK = credentialRef('ALIYUN_OSS_ACCESS_KEY_SECRET')
@@ -13,7 +14,50 @@ const TENCENT_ID = credentialRef('TENCENT_COS_SECRET_ID')
 const TENCENT_KEY = credentialRef('TENCENT_COS_SECRET_KEY')
 const TENCENT_TOKEN = credentialRef('TENCENT_COS_SESSION_TOKEN')
 
-export type AssetChannel = 'local' | 'aliyun' | 'tencent' | 'tos'
+export type AssetChannel = 'local' | 'aliyun' | 'tencent' | 'tos' | 'platform'
+
+/** 平台数字资产服务（由 awbotdsh-api-link 提供）；未接入时为 undefined。 */
+export interface PlatformAssets {
+  upload(input: { path: string; filename?: string; name?: string; type?: string }): Promise<{ id: number; url: string }>
+  status?(): Promise<{ storageReady: boolean; detail: string }>
+}
+
+/** 读取平台数字资产服务；未接入（未绑定平台的外壳）时为 undefined。 */
+export function platformAssetsOf(ctx: Context): PlatformAssets | undefined {
+  const assets: PlatformAssets | undefined = ctx.get('awbotdshPlatformAssets')
+  return assets
+}
+
+/** 数字资产服务未启用（未接入 api-link 或未挂载服务）时的统一错误。 */
+export const DIGITAL_ASSETS_UNAVAILABLE = '数字资产服务不可用：请在插件管理中启用 awbotdsh-api-link'
+
+/** 数字资产服务是否存在且存储就绪；未接入或未就绪都返回 false，不抛错。 */
+export async function platformAssetsReady(ctx: Context): Promise<boolean> {
+  const assets = platformAssetsOf(ctx)
+  if (assets === undefined) return false
+  if (assets.status === undefined) return true
+  const status = await assets.status().catch(() => undefined)
+  return status?.storageReady === true
+}
+
+/**
+ * 资产外链/上传的唯一入口：解析平台数字资产服务，并确认存储就绪。
+ *
+ * 资产的去向只由数字资产管理决定：服务存在时只调用它的 upload，
+ * 媒体插件自己的 OSS 配置不再决定资产去向，也不作为备选。
+ * 未就绪时抛出可操作错误（带上服务的 `detail`）。
+ */
+export async function requirePlatformAssets(ctx: Context): Promise<PlatformAssets> {
+  const assets = platformAssetsOf(ctx)
+  if (assets === undefined) throw new Error(DIGITAL_ASSETS_UNAVAILABLE)
+  if (assets.status === undefined) return assets
+  const status = await assets.status().catch((error: unknown) => {
+    const detail = error instanceof Error ? error.message : String(error)
+    throw new Error(`数字资产服务状态读取失败（${detail}）：请在插件管理中检查 awbotdsh-api-link 的账号绑定`)
+  })
+  if (status.storageReady) return assets
+  throw new Error(`${status.detail.trim() || '数字资产管理存储未就绪'}。${CLOUD_ASSET_SOURCE_HINT}`)
+}
 
 /** 资产外链预签名 URL 的默认有效期（秒）：24 小时，与旧版行为一致。 */
 export const ASSET_URL_TTL_SECONDS = 86400
@@ -37,21 +81,6 @@ async function credential(ctx: Context, ref: CredentialRef, env: string): Promis
   return (process.env[env] ?? '').trim()
 }
 
-function contentTypeOf(file: string): string {
-  const ext = extname(file).toLowerCase()
-  if (ext === '.png') return 'image/png'
-  if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg'
-  if (ext === '.webp') return 'image/webp'
-  if (ext === '.gif') return 'image/gif'
-  if (ext === '.mp4') return 'video/mp4'
-  if (ext === '.webm') return 'video/webm'
-  if (ext === '.mov') return 'video/quicktime'
-  if (ext === '.mp3') return 'audio/mpeg'
-  if (ext === '.wav') return 'audio/wav'
-  if (ext === '.srt' || ext === '.txt' || ext === '.md') return 'text/plain; charset=utf-8'
-  return 'application/octet-stream'
-}
-
 function encodePath(key: string): string {
   return key
     .split('/')
@@ -60,11 +89,23 @@ function encodePath(key: string): string {
     .join('/')
 }
 
-function safeRelative(projectId: string, relative: string): string {
-  const project = (projectId || 'project').replace(/[^A-Za-z0-9\u4e00-\u9fa5._-]/g, '-').slice(0, 80)
-  const clean = relative.replace(/\\/g, '/').replace(/^\/+/, '')
-  return `${project}/${clean}`
+/**
+ * 把上传源限制在给定根目录内：两侧都取 realpath，符号链接指向外部即视为越界。
+ * 只读项目目录里的文件，不接受任意本机路径。
+ * @param rootDir - 允许读取的根目录（项目目录）。
+ * @param filePath - 待上传的源文件。
+ */
+async function confinedFile(rootDir: string, filePath: string): Promise<string> {
+  const root = await realpath(rootDir).catch(() => '')
+  const target = await realpath(filePath).catch(() => '')
+  if (!root || !target || (target !== root && !target.startsWith(root + sep))) {
+    throw new Error('上传源文件越界：只允许项目工作区内的文件')
+  }
+  const info = await stat(target).catch(() => null)
+  if (!info?.isFile()) throw new Error('上传源文件不存在或不是普通文件')
+  return target
 }
+
 
 function hmac(key: string | Buffer, value: string, algorithm: 'sha1' | 'sha256'): Buffer {
   return createHmac(algorithm, key).update(value).digest()
@@ -74,7 +115,7 @@ function base64Hmac(secret: string, value: string): string {
   return hmac(secret, value, 'sha1').toString('base64')
 }
 
-/* ── 阿里云 OSS（V1 签名） ───────────────────────────────── */
+/* ── 阿里云 OSS（V1 签名，仅用于读取旧台账条目） ──────── */
 
 export interface AliyunConfig {
   region: string
@@ -105,37 +146,10 @@ async function loadAliyun(ctx: Context, settings: DramaSettings): Promise<Aliyun
   }
 }
 
-function aliyunKey(config: AliyunConfig, projectId: string, relative: string): string {
-  return `${config.prefix}${safeRelative(projectId, relative)}`
-}
-
 function aliyunBase(config: AliyunConfig): string {
   const url = new URL(config.endpoint)
   const host = url.host.startsWith(`${config.bucket}.`) ? url.host : `${config.bucket}.${url.host}`
   return `${url.protocol}//${host}`
-}
-
-async function aliyunUpload(config: AliyunConfig, key: string, body: Buffer): Promise<void> {
-  const date = new Date().toUTCString()
-  const contentType = contentTypeOf(key)
-  const stringToSign = `PUT\n\n${contentType}\n${date}\n/${config.bucket}/${key}`
-  const signature = base64Hmac(config.secretAccessKey, stringToSign)
-  const headers: Record<string, string> = {
-    date,
-    'content-type': contentType,
-    authorization: `OSS ${config.accessKeyId}:${signature}`,
-  }
-  if (config.securityToken) headers['x-oss-security-token'] = config.securityToken
-  const response = await fetch(`${aliyunBase(config)}/${encodePath(key)}`, {
-    method: 'PUT',
-    headers,
-    body: Uint8Array.from(body),
-    signal: AbortSignal.timeout(10 * 60 * 1000),
-  })
-  if (!response.ok) {
-    const detail = (await response.text().catch(() => '')).slice(0, 500)
-    throw new Error(`阿里云 OSS 上传失败（HTTP ${response.status}）${detail ? '：' + detail : ''}`)
-  }
 }
 
 export function aliyunPresign(config: AliyunConfig, key: string, expires = 86400): string {
@@ -177,10 +191,6 @@ async function loadTencent(ctx: Context, settings: DramaSettings): Promise<Tence
   }
 }
 
-function tencentKey(config: TencentConfig, projectId: string, relative: string): string {
-  return `${config.prefix}${safeRelative(projectId, relative)}`
-}
-
 function tencentHost(config: TencentConfig): string {
   return `${config.bucket}.cos.${config.region}.myqcloud.com`
 }
@@ -195,27 +205,6 @@ function tencentSignature(config: TencentConfig, method: 'GET' | 'PUT', path: st
   const stringToSign = `sha1\n${keyTime}\n${createHash('sha1').update(httpString).digest('hex')}\n`
   const signature = hmac(signKey, stringToSign, 'sha1').toString('hex')
   return `q-sign-algorithm=sha1&q-ak=${config.secretId}&q-sign-time=${keyTime}&q-key-time=${keyTime}&q-header-list=${headerList}&q-url-param-list=${paramList}&q-signature=${signature}`
-}
-
-async function tencentUpload(config: TencentConfig, key: string, body: Buffer): Promise<void> {
-  const path = `/${encodePath(key)}`
-  const expires = Math.floor(Date.now() / 1000) + 3600
-  const auth = tencentSignature(config, 'PUT', path, expires)
-  const headers: Record<string, string> = {
-    authorization: auth,
-    'content-type': contentTypeOf(key),
-  }
-  if (config.sessionToken) headers['x-cos-security-token'] = config.sessionToken
-  const response = await fetch(`https://${tencentHost(config)}${path}`, {
-    method: 'PUT',
-    headers,
-    body: Uint8Array.from(body),
-    signal: AbortSignal.timeout(10 * 60 * 1000),
-  })
-  if (!response.ok) {
-    const detail = (await response.text().catch(() => '')).slice(0, 500)
-    throw new Error(`腾讯云 COS 上传失败（HTTP ${response.status}）${detail ? '：' + detail : ''}`)
-  }
 }
 
 export function tencentPresign(config: TencentConfig, key: string, expiresIn = 86400): string {
@@ -244,23 +233,11 @@ export async function saveAssetChannelCredentials(ctx: Context, input: Record<st
 }
 
 export async function assetChannelStatus(ctx: Context, settings: DramaSettings): Promise<Record<string, unknown>> {
-  const aliyun = await loadAliyun(ctx, settings)
-  const tencent = await loadTencent(ctx, settings)
-  const tos = await loadTosConfig(ctx, settings)
-  const channel = settings.assetChannel
-  const localBaseUrl = (settings.assetPublicBaseUrl || '').trim()
-  const ready = channel === 'local'
-    ? Boolean(localBaseUrl)
-    : channel === 'aliyun' ? Boolean(aliyun) : channel === 'tencent' ? Boolean(tencent) : Boolean(tos)
-  return {
-    channel,
-    ready,
-    publicBaseUrl: settings.assetPublicBaseUrl,
-    detail: channel === 'local'
-      ? (localBaseUrl
-        ? '本地直连已配置'
-        : '本地直连缺少公开地址：本机相对地址无法被外部模型访问，请填写本机可被外部访问的 IPv6/域名地址，或改用对象存储通道')
-      : ready ? `${channel} 已配置` : `${channel} 配置不完整：请填写桶与访问密钥`,
+  const assets = platformAssetsOf(ctx)
+  const status = assets?.status === undefined ? undefined : await assets.status().catch(() => undefined)
+  const unusedNote = '未使用（数字资产管理优先）'
+  // 对象存储字段只回显给用户查看/迁移，不再决定资产去向。
+  const legacy = {
     aliyun: {
       region: settings.aliyunOssRegion,
       bucket: settings.aliyunOssBucket,
@@ -268,6 +245,8 @@ export async function assetChannelStatus(ctx: Context, settings: DramaSettings):
       prefix: settings.aliyunOssPrefix,
       hasAccessKey: Boolean(await credential(ctx, ALIYUN_AK, 'ALIYUN_OSS_ACCESS_KEY_ID')),
       hasSecretKey: Boolean(await credential(ctx, ALIYUN_SK, 'ALIYUN_OSS_ACCESS_KEY_SECRET')),
+      unused: true,
+      note: unusedNote,
     },
     tencent: {
       region: settings.tencentCosRegion,
@@ -275,67 +254,86 @@ export async function assetChannelStatus(ctx: Context, settings: DramaSettings):
       prefix: settings.tencentCosPrefix,
       hasSecretId: Boolean(await credential(ctx, TENCENT_ID, 'TENCENT_COS_SECRET_ID')),
       hasSecretKey: Boolean(await credential(ctx, TENCENT_KEY, 'TENCENT_COS_SECRET_KEY')),
+      unused: true,
+      note: unusedNote,
     },
     tos: {
       enabled: settings.tosEnabled,
       region: settings.tosRegion,
       bucket: settings.tosBucket,
-      ready: Boolean(tos),
+      ready: Boolean(await loadTosConfig(ctx, settings)),
+      unused: true,
+      note: unusedNote,
     },
+  }
+  if (assets !== undefined) {
+    // 数字资产管理服务存在：通道就是 platform，就绪与否只由它的状态决定。
+    const ready = status?.storageReady === true
+    const detail = status?.detail.trim() ?? ''
+    return {
+      channel: 'platform',
+      ready,
+      publicBaseUrl: settings.assetPublicBaseUrl,
+      detail: ready
+        ? detail || '平台数字资产已就绪'
+        : `${detail || '数字资产管理存储未就绪'}.${CLOUD_ASSET_SOURCE_HINT}`,
+      ...legacy,
+    }
+  }
+  // 服务未接入：只剩本地直连；对象存储字段不再作为生效来源。
+  // IPv6 直连就是公开地址：空 = 未启用，非法 = 配置错误，合法 = 可用。
+  let localBaseUrl = ''
+  let localAddressError = ''
+  try {
+    localBaseUrl = normalizeAssetPublicBaseUrl(settings.assetPublicBaseUrl)
+  } catch (error) {
+    localAddressError = error instanceof Error ? error.message : String(error)
+  }
+  return {
+    channel: 'local',
+    ready: Boolean(localBaseUrl),
+    publicBaseUrl: settings.assetPublicBaseUrl,
+    detail: localBaseUrl
+      ? `IPv6 直连已配置；${DIGITAL_ASSETS_UNAVAILABLE}`
+      : localAddressError
+        ? `IPv6 直连地址无效：${localAddressError}；${DIGITAL_ASSETS_UNAVAILABLE}`
+        : `IPv6 直连缺少公开地址：本机相对地址无法被外部模型访问，请填写本机可被外部访问的 IPv6/域名地址（如 http://[240e::1]:3080）；${DIGITAL_ASSETS_UNAVAILABLE}`,
+    ...legacy,
   }
 }
 
+/**
+ * 上传资产到数字资产管理的唯一入口。
+ *
+ * 去向只由数字资产管理决定：不再按媒体插件自己的 OSS 通道分支，也不回退到本地 OSS 字段。
+ * 服务未就绪或未接入时抛出可操作错误。
+ */
 export async function uploadAssetExternal(
   ctx: Context,
-  settings: DramaSettings,
-  input: { filePath: string; projectId: string; relative: string },
+  input: { filePath: string; projectId: string; relative: string; rootDir?: string },
 ): Promise<ExternalUploadResult> {
-  const body = await readFile(input.filePath)
-  if (settings.assetChannel === 'aliyun') {
-    const config = await loadAliyun(ctx, settings)
-    if (!config) throw new Error('阿里云 OSS 未配置：请到「设置 → 创作 → 资产外链」填写桶与密钥')
-    const key = aliyunKey(config, input.projectId, input.relative)
-    await aliyunUpload(config, key, body)
-    return {
-      url: aliyunPresign(config, key, ASSET_URL_TTL_SECONDS),
-      key,
-      channel: 'aliyun',
-      ttl: ASSET_URL_TTL_SECONDS,
-    }
-  }
-  if (settings.assetChannel === 'tencent') {
-    const config = await loadTencent(ctx, settings)
-    if (!config) throw new Error('腾讯云 COS 未配置：请到「设置 → 创作 → 资产外链」填写桶与密钥')
-    const key = tencentKey(config, input.projectId, input.relative)
-    await tencentUpload(config, key, body)
-    return {
-      url: tencentPresign(config, key, ASSET_URL_TTL_SECONDS),
-      key,
-      channel: 'tencent',
-      ttl: ASSET_URL_TTL_SECONDS,
-    }
-  }
-  if (settings.assetChannel === 'tos') {
-    const config = await loadTosConfig(ctx, settings)
-    if (!config) throw new Error('火山 TOS 未配置或未启用：请到「设置 → 创作 → 火山 TOS」填写桶与密钥')
-    const key = buildTosKey(config, input.projectId, input.relative)
-    const result = await uploadTosFile(ctx, settings, {
-      filePath: input.filePath,
-      projectId: input.projectId,
-      relative: input.relative,
-      key,
-    })
-    return { url: result.url, key, channel: 'tos', ttl: ASSET_URL_TTL_SECONDS }
-  }
-  throw new Error('当前资产外链通道为本地直连，不需要上传对象存储')
+  const source = input.rootDir === undefined ? input.filePath : await confinedFile(input.rootDir, input.filePath)
+  const assets = await requirePlatformAssets(ctx)
+  const filename = input.relative.split('/').pop()
+  const uploaded = await assets.upload({ path: source, ...(filename ? { filename } : {}) })
+  // key 记资产 id（稳定事实），url 是平台给的稳定地址。
+  return { url: uploaded.url, key: String(uploaded.id), channel: 'platform', ttl: ASSET_URL_TTL_SECONDS }
 }
 
 /**
  * 按台账里的稳定事实（通道 + 对象 key + 过期策略）重新签名外链。
  * 一个签名器实例内只加载一次各通道配置，供一次列表/批量解析复用。
- * 通道未配置或配置被删除时返回 null，由调用方决定降级方式。
+ * 旧对象存储条目的签名器不可用时抛错（由调用方给出可操作提示），不再静默返回 null。
  */
 export type AssetUrlSigner = (channel: string, key: string, ttl?: number) => Promise<string | null>
+
+/** 旧对象存储条目的签名器不可用：条目仍可读，但外链需要用户补配置或重新上传。 */
+export function legacySignerUnavailable(channel: string): Error {
+  return new Error(
+    `资产外链无法重新签名：${channel} 通道的签名器不可用，请到「设置 → 创作 → 资产外链」补齐该通道的桶与访问密钥，`
+    + '或把素材重新上传到数字资产管理',
+  )
+}
 
 export function createAssetUrlSigner(ctx: Context, settings: DramaSettings): AssetUrlSigner {
   const aliyun = lazy(() => loadAliyun(ctx, settings))
@@ -345,15 +343,18 @@ export function createAssetUrlSigner(ctx: Context, settings: DramaSettings): Ass
     if (!key) return null
     if (channel === 'aliyun') {
       const config = await aliyun()
-      return config ? aliyunPresign(config, key, ttl) : null
+      if (!config) throw legacySignerUnavailable(channel)
+      return aliyunPresign(config, key, ttl)
     }
     if (channel === 'tencent') {
       const config = await tencent()
-      return config ? tencentPresign(config, key, ttl) : null
+      if (!config) throw legacySignerUnavailable(channel)
+      return tencentPresign(config, key, ttl)
     }
     if (channel === 'tos') {
       const config = await tos()
-      return config ? presignGet(config, key, ttl) : null
+      if (!config) throw legacySignerUnavailable(channel)
+      return presignGet(config, key, ttl)
     }
     return null
   }

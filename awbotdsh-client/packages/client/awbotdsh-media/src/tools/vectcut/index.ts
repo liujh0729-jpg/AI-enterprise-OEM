@@ -11,6 +11,8 @@ export * from './project.js'
 export * from './library.js'
 export * from './presets.js'
 export * from './templates.js'
+export * from './plan-check.js'
+export * from './version-compat.js'
 export * from './job-state.js'
 export * from './skill.js'
 export * from './tools.js'
@@ -42,9 +44,11 @@ export {
   buildPlanPrompt,
   normalizePlan,
   planAutomation,
+  replanSegment,
   buildAutomationDraft,
   previewSkipReason,
   renderAutomationPreview,
+  reviewAutomationPreview,
   automationRoot,
   newAutomationId,
   safeAutomationId,

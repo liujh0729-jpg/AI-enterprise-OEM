@@ -186,6 +186,10 @@ export class LinkStore {
     this.commands?.cancelPlatform(commandCode)
   }
 
+  reportPlatformOutcome(commandCode: string, status: 'done' | 'failed', text = ''): Promise<void> {
+    return this.commands?.reportPlatformOutcome(commandCode, status, text) ?? Promise.resolve()
+  }
+
   stopAll(): void {
     this.commands?.stopAll()
   }

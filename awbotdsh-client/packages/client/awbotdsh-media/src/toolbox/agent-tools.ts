@@ -1,6 +1,7 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ParameterPropertySpec, ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { CreationService } from '../service.js'
+import { IMAGE_ABILITY_KINDS, imageAbilityTool, isImageAbilityKind } from '../agent/image-abilities.js'
 import type { ToolField } from './fields.js'
 import { EXECUTORS } from './registry.js'
 import { toToolResult } from './result.js'
@@ -34,6 +35,8 @@ function asText(value: unknown): string {
 }
 
 const DESCRIPTION: Record<ToolKind, string> = {
+  'caption-polish': '字幕一键成片：视频 → 口播识别 → AI 润色断句、去口头禅 → 可选双语翻译并烧录字幕成片。',
+  'voiceover-edit': '口播配音剪辑：视频 → 口播稿（或给定稿）→ 合成配音并混入视频，可选保留原声压低做背景。',
   'oral-script': '短视频口播稿：处境 + 素材 → 可直接念的逐字稿（含标题候选、净台词 txt）。',
   'article-video': '公众号文章：主题/素材 → Markdown → 公众号合规 HTML（span leaf），返回 HTML 与警告。',
   'channel-short-video': '渠道短视频：素材 → 渠道脚本 + 配音 + 竖屏成片 + 封面。',
@@ -67,11 +70,11 @@ const DESCRIPTION: Record<ToolKind, string> = {
 }
 
 function parameterFor(field: ToolField): ParameterPropertySpec {
+  // 不标注 base 的类型：ParameterPropertySpec 要求每个分支都带自己的 type，
+  // 公共的 description 交由下面各 return 分支去匹配对应的 spec。
   const range = field.min === undefined && field.max === undefined
     ? ''
     : `（范围 ${field.min === undefined ? '' : String(field.min)}–${field.max === undefined ? '' : String(field.max)}）`
-  // 不标注 base 的类型：ParameterPropertySpec 要求每个分支都带自己的 type，
-  // 公共的 description 交由下面各 return 分支去匹配对应的 spec。
   const base = { description: range === '' ? field.label.zh : `${field.label.zh}${range}` }
   // The value-schema DSL accepts only type/enum/const on scalars; bounds stay in the description
   // and the executor clamps them.
@@ -179,6 +182,8 @@ function creationToolsAlias(): ToolDefinition {
 /** Native Agent tools: one per toolbox executor, sharing the page's DSH implementation. */
 export function toolboxTools(service: CreationService): ToolDefinition[] {
   return [...TOOLS.flatMap((spec) => {
+    // 5 个图像能力由 image-abilities 的专用 schema 注册（与编辑器面板同源），这里不重复。
+    if (isImageAbilityKind(spec.kind)) return []
     const executor = EXECUTORS[spec.kind]
     if (executor === undefined) return []
     const parameters: Record<string, ParameterPropertySpec> = { projectId: projectParameter }
@@ -211,5 +216,5 @@ export function toolboxTools(service: CreationService): ToolDefinition[] {
         return safeJson(toToolResult({ value, localModel: spec.kind }))
       },
     })]
-  }), creationToolsAlias()]
+  }), ...IMAGE_ABILITY_KINDS.map(kind => imageAbilityTool(kind, service)), creationToolsAlias()]
 }

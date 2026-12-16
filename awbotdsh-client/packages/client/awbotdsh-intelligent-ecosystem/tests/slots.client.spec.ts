@@ -1,5 +1,17 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest'
-import { apply } from '../src/client/index.ts'
+
+// AI 处理面的 /client 导出是浏览器 bundle（依赖宿主模块表），单测只关心槽位登记，
+// 因此替身给出同形的 framePage 与按钮状态面。
+vi.mock('@aipdd/dsh-awbotdsh-api-link/client', () => ({
+  framePage: (spec: { kind: string; src: string; title: string }) => ({
+    kind: spec.kind,
+    title: spec.title,
+    render: () => null,
+  }),
+}))
+
+const { apply } = await import('../src/client/index.ts')
 
 // 与宿主 api.ts 的 ECOSYSTEM_PANEL_IDS 对齐；client 测试不跨平面 import host 源。
 const WORLD_PANEL_ID = 'awbotdsh-intelligent-ecosystem-world'
@@ -15,6 +27,20 @@ function fakeCtx (registrations: Registered[]): unknown {
   return {
     effect: (fn: () => unknown) => { fn() },
     on: () => () => {},
+    get: () => undefined,
+    logger: { warn: () => {} },
+    layout: { selectPanel: () => {} },
+    aiSurface: {
+      registerPage: () => () => {},
+      framePage: (spec: { kind: string }) => ({ kind: spec.kind, title: () => '', render: () => null }),
+      button: () => ({
+        active: () => false,
+        enabled: true,
+        open: () => {},
+        close: () => {},
+        t: (key: string) => key,
+      }),
+    },
     locale: {
       register: vi.fn(),
       bind: () => (key: string) => key,
@@ -53,11 +79,14 @@ describe('insight client entry', () => {
     expect(panels.map(item => item.name).sort()).toEqual(['main', 'sidebar.panellist'])
   })
 
-  it('registers the world settings card as the only application settings entry', () => {
+  it('keeps the world settings out of the host application settings: they live in the world shell', () => {
     const registrations: Registered[] = []
     apply(fakeCtx(registrations) as never)
+    // 主题、开放上线与备份恢复都在小世界自己的导航壳里，不再占宿主的应用设置卡片。
     const settings = registrations.filter(item => item.name === 'settings.app.application')
-    expect(settings.map(item => item.id)).toEqual(['awbotdsh-intelligent-ecosystem-world-settings'])
+    expect(settings).toEqual([])
+    const world = registrations.filter(item => item.id === WORLD_PANEL_ID || item.key === WORLD_PANEL_ID)
+    expect(world.map(item => item.name).sort()).toEqual(['main', 'sidebar.panellist'])
   })
 
   it('gives the daily workbench its own sidebar panel', () => {
@@ -78,5 +107,34 @@ describe('insight client entry', () => {
     expect(registrations.some(item => item.name === 'main' && item.key === appCenter)).toBe(false)
     // 宿主面板表里保留 world：世界仍是一个真正的 main / sidebar.panellist 入口。
     expect(registrations.some(item => item.name === 'main' && item.key === WORLD_PANEL_ID)).toBe(true)
+  })
+
+  it('keeps registry this binding when registering document previews and AI coding tab', () => {
+    const registrations: Registered[] = []
+    const ctx = fakeCtx(registrations) as { get: (name: string) => unknown }
+    // 两个 registry 的 register 都是依赖 this 的方法：被拆出来直接调用会抛 TypeError
+    // （Cannot read properties of undefined (reading 'registered')），导致客户端插件同步失败。
+    const previewRegistry = {
+      registered: new Map<string, unknown>(),
+      register(this: { registered: Map<string, unknown> }, definition: Record<string, unknown>): () => void {
+        if (this.registered.has(String(definition.id))) throw new Error('duplicate preview')
+        this.registered.set(String(definition.id), definition)
+        return () => { this.registered.delete(String(definition.id)) }
+      },
+    }
+    const tabRegistry = {
+      ids: new Set<string>(),
+      register(this: { ids: Set<string> }, definition: Record<string, unknown>): () => void {
+        if (this.ids.has(String(definition.id))) throw new Error('duplicate tab')
+        this.ids.add(String(definition.id))
+        return () => { this.ids.delete(String(definition.id)) }
+      },
+    }
+    ctx.get = (name: string) => (
+      name === 'documentPreviews' ? previewRegistry : name === 'sidebarRightTabs' ? tabRegistry : undefined
+    )
+    expect(() => { apply(ctx as never) }).not.toThrow()
+    expect(previewRegistry.registered.has('awbotdsh-intelligent-ecosystem/documents')).toBe(true)
+    expect(tabRegistry.ids.has('awbotdsh-intelligent-work-ai-coding')).toBe(true)
   })
 })

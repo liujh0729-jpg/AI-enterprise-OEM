@@ -26,7 +26,7 @@
 import { useCallback, useId, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Button, IconPlusOutlineRegular, Modal, SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { InjectFace, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { HostObservable, InjectFace, PropsRenderSlots, SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { LlmNativeAuth, SettingsNamespaceView } from '@deepseek-ai/dsh-api-remotes/client'
 // Type-only: pulls this package's SlotMap merge (the two Models child slots).
 import type {} from './slot-contract.ts'
@@ -46,6 +46,12 @@ export interface ModelsSectionInjected {
   hooks: {
     /** Page snapshot bound by the UI renderer as useSnapshot. */
     snapshot: ModelsSettingsStore['store']
+    /**
+     * Whether the platform allows only its own compute, read from the
+     * api-link settings section the Host syncs. Bound as usePlatformPolicy;
+     * a missing field reads as false.
+     */
+    platformPolicy: HostObservable<boolean>
   }
   /** The Host operations the section and its cards invoke. */
   operations: ModelsOperations
@@ -299,16 +305,36 @@ export function providerCopy(template: string, target: ProviderIdentity): string
  * @returns the section, or null while the shell has not injected yet.
  */
 export function ModelsSection(props: ModelsSectionProps): ReactNode {
-  const { controller, useSnapshot, operations, schema, t, renderSlot } = props
+  const { controller, useSnapshot, operations, schema, t, renderSlot, usePlatformPolicy } = props
   if (
     controller === undefined || useSnapshot === undefined || operations === undefined
     || schema === undefined || t === undefined
   ) return null
-  return <Loaded injected={{ controller, useSnapshot, operations, schema, t }} renderSlot={renderSlot} />
+  return (
+    <Loaded
+      injected={{ controller, useSnapshot, operations, schema, t }}
+      usePlatformPolicy={usePlatformPolicy}
+      renderSlot={renderSlot}
+    />
+  )
 }
 
-function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderSlot: ModelsRenderSlot }): ReactNode {
+/**
+ * The platform-policy hook for a section rendered without one: no policy is
+ * injected, so nothing is restricted. It is a selector function rather than a
+ * hook, so the one site that reads it calls a hook unconditionally.
+ */
+const useNoPlatformPolicy: SnapshotSelectorHook<boolean> = selector => selector(false)
+
+function Loaded({ injected, usePlatformPolicy, renderSlot }: {
+  injected: Omit<ModelsSectionFace, 'usePlatformPolicy'>
+  usePlatformPolicy: ModelsSectionFace['usePlatformPolicy'] | undefined
+  renderSlot: ModelsRenderSlot
+}): ReactNode {
   const { controller, operations, schema, t } = injected
+  const readPlatformPolicy = usePlatformPolicy ?? useNoPlatformPolicy
+  /** The platform allows only its own compute: no provider may be added, and the platform's own routes are fixed. */
+  const platformComputeOnly = readPlatformPolicy(value => value)
   const snapshot = injected.useSnapshot(value => value)
   const state = { ...snapshot, rows: snapshot.rows.map(row => row.entry.provider === 'deepseek-account'
     ? { ...row, entry: { ...row.entry, displayName: t('deepSeekAccount') } } : row) }
@@ -506,6 +532,12 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
           const error = row.entry.error === undefined
             ? null
             : <p role="alert" className={styles['error']}>{row.entry.error}</p>
+          const productManaged = PRODUCT_PROVIDER_IDS.has(row.entry.provider)
+          // Under a platform-compute-only policy the platform's own routes and
+          // the custom OpenAI-compatible channels are fixed: the platform
+          // serves them, so neither their profile nor their key is the user's
+          // to change. Other rows keep the ordinary rules.
+          const platformLocked = platformComputeOnly && (productManaged || row.entry.declared === true)
           if (needsSetup(row, anyUsable) && !dismissedSetup.has(row.entry.provider)) {
             // First-run posture: the provider exists but has no key — the
             // setup card IS its presence on the page, until the user closes it.
@@ -517,6 +549,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
                   { provider: row.entry, configured: row.configured, keyConfigured: keyConfiguredOf(row) },
                   { entryKey: row.adapterNs },
                 )}
+                {platformLocked ? <p className={styles['notice']}>{t('platformComputeOnly')}</p> : null}
                 {renderProviderEditor({
                   target,
                   row,
@@ -524,14 +557,13 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
                   schema,
                   operations,
                   t,
-                  readOnly: !state.writable,
+                  readOnly: !state.writable || platformLocked,
                   onClose: (changed) => { closeSetup(changed, target) },
                 })}
               </li>
             )
           }
           const open = !addOpen && editing?.provider === row.entry.provider
-          const productManaged = PRODUCT_PROVIDER_IDS.has(row.entry.provider)
           const shipped = productManaged || SHIPPED_MEDIA_PROVIDER_IDS.has(row.entry.provider)
           const credentialConfigured = row.credential?.configured === true
           const credentialMissing = !credentialConfigured
@@ -590,9 +622,9 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
                         type="button"
                         className={styles['secondaryButton']}
                         aria-label={providerCopy(t('editProvider'), target)}
-                        disabled={state.status !== 'ready'}
+                        disabled={state.status !== 'ready' || platformLocked}
                         onClick={() => {
-                          if (controller.store.getSnapshot().status !== 'ready') return
+                          if (controller.store.getSnapshot().status !== 'ready' || platformLocked) return
                           setSavedTarget(undefined)
                           // One card at a time: the add card closes with whatever
                           // it held, since closing either card would otherwise
@@ -610,9 +642,9 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
                         type="button"
                         className={styles['dangerButton']}
                         aria-label={providerCopy(t('removeProvider'), target)}
-                        disabled={!state.writable || state.status !== 'ready'}
+                        disabled={!state.writable || state.status !== 'ready' || platformLocked}
                         onClick={() => {
-                          if (controller.store.getSnapshot().status !== 'ready') return
+                          if (controller.store.getSnapshot().status !== 'ready' || platformLocked) return
                           setSavedTarget(undefined)
                           setDeleteFailure(undefined)
                           setDeleteTarget(target)
@@ -624,6 +656,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
                     : null}
                 </span>
               </div>
+              {platformLocked ? <p className={styles['notice']}>{t('platformComputeOnly')}</p> : null}
               {error}
               {renderSlot(
                 'settings.models.provider-card',
@@ -644,7 +677,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
                   operations,
                   t,
                   hideTitle: true,
-                  readOnly: !state.writable,
+                  readOnly: !state.writable || platformLocked,
                   onClose: (changed) => { closeEditor(changed, target) },
                 })
                 : null}
@@ -753,7 +786,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
                       revision={piAi.revision}
                       operations={operations}
                       t={t}
-                      readOnly={!state.writable}
+                      readOnly={!state.writable || platformComputeOnly}
                       onClose={closeCustomAdd}
                       onBusyChange={setCustomBusy}
                     />
@@ -761,7 +794,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
                 )}
             </div>
           )}
-        {!addOpen && (catalogOffered || customOffered) && (
+        {!addOpen && !platformComputeOnly && (catalogOffered || customOffered) && (
           // One entry for both ways to gain a provider; the card behind it
           // splits them. Full width, so it lines up with the rows above.
           <div className={styles['addActions']}>

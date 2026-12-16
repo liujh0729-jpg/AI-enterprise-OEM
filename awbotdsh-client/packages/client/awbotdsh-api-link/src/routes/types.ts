@@ -35,6 +35,8 @@ export interface RouteDeps {
   readonly servicesCtx: () => Context | null
   /** Close a user task locally and cancel its platform command when one is attached. */
   readonly closeUserTask: (id: string) => void
+  /** Mark a user task done/failed locally and report the outcome back to the platform when it mirrors a cloud command. */
+  readonly settleUserTask: (id: string, status: 'done' | 'failed', text?: string) => void
   /** Phone tasks settle as failed when the phone never reports; timers live in the assembly. */
   readonly watchPhoneTask: (messageId: string, taskId: string) => void
   /** Cross-domain bridge between the mobile direct link and the account store. */

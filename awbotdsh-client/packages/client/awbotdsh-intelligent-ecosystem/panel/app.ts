@@ -4,10 +4,19 @@
   var LOCALES = (window as any).InsightLocales || { zh: {}, en: {} }
   // 日常工作是左侧独立菜单，工作台即落地页；多维表格是它下面的一张卡片，不单独占菜单。
   var IS_DAILY = window.location.pathname === '/intelligent-work/daily'
+  // 深链：右栏三栏用 ?view=<页面> 直达；aiSurface=side 表示页面已经在 AI Agent 右栏里，不再显示页内按钮。
+  var QUERY_VIEW = (function () {
+    try { return new URLSearchParams(window.location.search).get('view') || '' } catch (error) { return '' }
+  })()
+  var AI_SURFACE_SIDE = (function () {
+    try { return new URLSearchParams(window.location.search).get('aiSurface') === 'side' } catch (error) { return false }
+  })()
+  // 右栏三栏内的页面宽度通常只有 500-600px：给根元素打标，窄屏样式据此收紧内边距与栅格。
+  if (AI_SURFACE_SIDE && document.documentElement) document.documentElement.classList.add('in-ai-side')
   // 这些工具 id 由 daily-views.js 接管。
   var DAILY_TOOLS = ['daily', 'tender', 'bid', 'meeting', 'ppt', 'tables', 'code', 'mindmap', 'prototype']
-  // 资产分析五个工具由 asset-views.js 接管（无状态确定性计算，不落库）。
-  var ASSET_TOOLS = ['asset-research', 'portfolio', 'credit', 'credit-model', 'rwa']
+  // 资产分析：五种分析类型共用一个入口（资产研究 / 组合与策略 / 信贷组合 / 信用建模 / 链上资产），由 asset-views.js 接管（无状态确定性计算，不落库）。
+  var ASSET_TOOLS = ['asset']
   var app = document.getElementById('app') as HTMLElement
 
   var S: any = {
@@ -452,7 +461,60 @@
             class: 'btn small' + (S.tool === 'settings' ? ' primary' : ''),
             'aria-current': S.tool === 'settings' ? 'page' : undefined,
             onclick: function () { openTool('settings') },
-          }, t('nav.settings'))))
+          }, t('nav.settings'))),
+        aiAgentButton())
+  }
+
+  /** 当前页面的 AI Agent 右栏目标：只有具体功能页才有，分类页/设置页没有。 */
+  function aiSurfaceTarget (): { kind: string, title: string } | null {
+    if (AI_SURFACE_SIDE) return null
+    if (IS_DAILY) {
+      if (S.dailySettings || !dailyViews || dailyViews.atHome()) return null
+      var page = dailyViews.currentPage ? dailyViews.currentPage() : ''
+      var map: Record<string, any> = {
+        word: ['daily-word', 'daily.wordTitle'], 'word-project': ['daily-word', 'daily.wordTitle'],
+        ppt: ['daily-ppt', 'daily.pptTitle'], 'ppt-project': ['daily-ppt', 'daily.pptTitle'],
+        excel: ['daily-excel', 'daily.excelTitle'], 'excel-project': ['daily-excel', 'daily.excelTitle'],
+        tables: ['daily-tables', 'daily.tableTitle'],
+        code: ['daily-code', 'daily.codeTitle'],
+        prototype: ['daily-prototype', 'daily.protoTitle'],
+        mindmap: ['daily-mindmap', 'daily.mindmapTitle'], 'mindmap-editor': ['daily-mindmap', 'daily.mindmapTitle'],
+        flowchart: ['daily-flowchart', 'daily.flowchartTitle'], 'flowchart-editor': ['daily-flowchart', 'daily.flowchartTitle'],
+        meeting: ['daily-meeting', 'daily.meetingCardTitle'],
+        'bid-suite': ['daily-bid', 'daily.bidSuiteTitle'], 'bid-project': ['daily-bid', 'daily.bidSuiteTitle'],
+      }
+      var entry = map[page]
+      return entry ? { kind: entry[0], title: t(entry[1]) } : null
+    }
+    if (S.view !== 'tool' || !S.tool || S.tool === 'settings') return null
+    var insightMap: Record<string, any> = {
+      hotspot: ['insight-hotspot', 'nav.hotspot'],
+      trend: ['insight-trend', 'nav.trend'],
+      intel: ['insight-intel', 'nav.intel'],
+      fde: ['insight-fde', 'nav.fde'],
+      consulting: ['insight-consulting', 'nav.consulting'],
+      prospect: ['insight-prospect', 'nav.prospect'],
+      asset: ['insight-asset', 'nav.assetAnalysis'],
+    }
+    var found = insightMap[S.tool]
+    return found ? { kind: found[0], title: t(found[1]) } : null
+  }
+
+  function aiAgentButton () {
+    var target = aiSurfaceTarget()
+    if (!target) return null
+    var kind: string = target.kind
+    var title: string = target.title
+    return h('button', {
+      class: 'btn small ai-agent-btn',
+      'data-ai-surface-toggle': kind,
+      title: title,
+      onclick: function () {
+        try {
+          window.parent.postMessage({ type: 'awbotdsh-ai-surface:open', kind: kind, title: title }, window.location.origin)
+        } catch (error) { /* 独立打开面板时没有宿主。 */ }
+      },
+    }, '✦ AI Agent')
   }
 
   function openTool (tool) {
@@ -467,10 +529,12 @@
       return
     }
     if ((tool === 'fde' || tool === 'consulting') && analysisViews) {
-      // 表单字段与模型目录来自 state.meta.analysis，历史记录单独取。
+      // 表单字段与模型目录来自 state.meta.analysis，历史记录单独取：取完再绘一次，列表不空。
       if (!S.state || !S.state.meta || !S.state.meta.analysis) loadState(false)
-      else render()
-      void loadAnalyses(tool)
+      else {
+        render()
+        void loadAnalyses(tool).then(function () { if (S.tool === tool) render() })
+      }
       return
     }
     if (assetViews && ASSET_TOOLS.indexOf(tool) >= 0) {
@@ -1113,11 +1177,24 @@
           h('button', { class: 'btn', disabled: !(result && result.hasMore), onclick: function () { S.intel.creatorPage = (S.intel.creatorPage || 1) + 1; S.intel.creators = null; void loadIntelCreators() } }, t('intel.next')))))
   }
 
+  var DAILY_VIEWS = ['word', 'ppt', 'excel', 'tables', 'code', 'prototype', 'mindmap', 'flowchart', 'meeting', 'bid-suite', 'tender', 'bid']
+  var INSIGHT_VIEWS = ['hotspot', 'trend', 'intel', 'fde', 'consulting', 'prospect', 'asset']
+
   function boot () {
     render()
     loadDailyMeta()
-    // 从左侧「日常工作」菜单进来时先取一次账号与数据源，卡片上的连接状态才是真的。
-    if (IS_DAILY && dailyViews) dailyViews.go('home')
+    if (IS_DAILY) {
+      // 从左侧「日常工作」菜单进来时先取一次账号与数据源，卡片上的连接状态才是真的。
+      // 深链 ?view=<页面> 直接落到对应工具页。
+      if (dailyViews) dailyViews.go(DAILY_VIEWS.indexOf(QUERY_VIEW) >= 0 ? QUERY_VIEW : 'home')
+      return loadState(false)
+    }
+    if (INSIGHT_VIEWS.indexOf(QUERY_VIEW) >= 0) {
+      openTool(QUERY_VIEW)
+      // 资产分析页不触发状态加载：深链直达时补一次，页面才有元数据。
+      if (QUERY_VIEW === 'asset') return loadState(false)
+      return
+    }
     return loadState(false)
   }
 
@@ -1163,7 +1240,10 @@
       if (S.view === 'tool' && S.tab[S.scope] === 'items') {
         return loadItems(true).then(function () { render() })
       }
-      if (S.tool === 'fde' || S.tool === 'consulting') void loadAnalyses(S.tool)
+      if (S.tool === 'fde' || S.tool === 'consulting') {
+        void loadAnalyses(S.tool).then(function () { render() })
+        return
+      }
       render()
       if (S.scope === 'intel') return ensureIntelTab(S.tab.intel)
     }).catch(function (error) {
@@ -1234,11 +1314,7 @@
         { tag: 'P2P', title: t('nav.prospect'), desc: t('prospect.desc'), id: 'prospect' },
       ] },
       { key: 'asset', title: t('group.asset'), desc: t('group.assetDesc'), cards: [
-        { tag: 'ASSET', title: t('nav.assetResearch'), desc: t('asset.researchDesc'), id: 'asset-research' },
-        { tag: 'PORTFOLIO', title: t('nav.portfolio'), desc: t('asset.portfolioDesc'), id: 'portfolio' },
-        { tag: 'CREDIT', title: t('nav.credit'), desc: t('asset.creditDesc'), id: 'credit' },
-        { tag: 'MODEL', title: t('nav.creditModel'), desc: t('asset.modelDesc'), id: 'credit-model' },
-        { tag: 'RWA', title: t('nav.rwa'), desc: t('asset.rwaDesc'), id: 'rwa' },
+        { tag: 'ASSET', title: t('nav.assetAnalysis'), desc: t('asset.typeDesc'), id: 'asset' },
       ] },
     ]
   }
@@ -1263,6 +1339,11 @@
   function render () {
     document.documentElement.lang = S.locale === 'en' ? 'en' : 'zh-CN'
     document.title = IS_DAILY ? t('nav.daily') : t('title')
+    // 整页重绘会重建输入控件：先记住焦点与光标位置，绘完再恢复，避免打字时被后台刷新打断。
+    var focused: any = document.activeElement
+    var focusId = focused && focused.id && app.contains(focused) ? focused.id : ''
+    var caretStart = focusId && typeof focused.selectionStart === 'number' ? focused.selectionStart : null
+    var caretEnd = focusId && typeof focused.selectionEnd === 'number' ? focused.selectionEnd : null
     clear(app)
     app.appendChild(header())
     if (S.view === 'home') app.appendChild(homePage())
@@ -1273,6 +1354,17 @@
     else if ((S.tool === 'fde' || S.tool === 'consulting') && analysisViews) app.appendChild(S.tool === 'fde' ? analysisViews.fdePage() : analysisViews.consultingPage())
     else if (assetViews && ASSET_TOOLS.indexOf(S.tool) >= 0) app.appendChild(assetViews.page())
     else app.appendChild(page())
+    if (focusId) {
+      var next: any = document.getElementById(focusId)
+      if (next && typeof next.focus === 'function') {
+        next.focus()
+        if (caretStart !== null && typeof next.setSelectionRange === 'function') {
+          try { next.setSelectionRange(caretStart, caretEnd) } catch (error) { /* 非文本控件不支持选区设置。 */ }
+        }
+      }
+    }
+    // 页面挂载后的收尾（如画布选中高亮、搜索过滤）；子视图没有该钩子时跳过。
+    if (dailyViews && typeof dailyViews.afterRender === 'function') dailyViews.afterRender()
   }
 
   function page () {
@@ -2508,7 +2600,9 @@
     page: () => HTMLElement
     back: () => boolean
     atHome: () => boolean
+    currentPage?: () => string
     loadMeta: () => Promise<void>
+    afterRender?: () => void
   } | null = null
   function loadDailyMeta () {
     apiGet('daily/skills').then(function (rows) { dailyMeta.skills = rows || [] }).catch(function () {})
@@ -2535,9 +2629,9 @@
   // analysis-views.js 同理：缺失时 AI-FDE / 企业咨询入口不出现。
   var analysisViews: { fdePage: () => HTMLElement; consultingPage: () => HTMLElement } | null = null
   function loadAnalyses (kind) {
+    // 历史列表只更新状态，不重绘：分析页的输入框不能被后台刷新重建。
     return apiGet(kind + '/analyses').then(function (rows) {
       S.analyses[kind] = rows || []
-      render()
     }).catch(function () { S.analyses[kind] = [] })
   }
   analysisViews = (window as any).AwbotdshInsightAnalysisViews
@@ -2564,6 +2658,7 @@
       h: h, t: t, api: api, apiGet: apiGet, table: table, toast: toast,
       reportError: reportError, showModal: showModal, formatTime: formatTime,
       render: render,
+      state: function () { return S.state },
     })
     : null
 

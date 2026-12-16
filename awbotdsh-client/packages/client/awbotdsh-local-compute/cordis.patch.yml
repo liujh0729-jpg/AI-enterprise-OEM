@@ -1,0 +1,8 @@
+# 入口 id 即 DSH settings 命名空间：`awbotdsh-local-compute` 承载共享算力接入、
+# 本机运行时（Ollama / ComfyUI）与接单意图的可配置项。
+- insert:
+    - id: awbotdsh-local-compute
+      name: '@aipdd/dsh-awbotdsh-local-compute'
+      config:
+        ollamaUrl: http://127.0.0.1:11434
+        comfyuiUrl: http://127.0.0.1:8188

@@ -18,6 +18,10 @@ import { marketingTools } from './tools.ts'
  */
 export async function applyMarketing(ctx: Context): Promise<void> {
   const service = await MarketingService.create(ctx)
+  // 上次进程里未完成的获客任务标记为中断，避免永远停在「运行中」。
+  await service.recoverAcqTasks().catch((error: unknown) => {
+    ctx.logger.warn(`获客任务恢复失败：${error instanceof Error ? error.message : String(error)}`)
+  })
   ctx.effect(() => () => { service.dispose() })
   for (const definition of marketingTools(service)) ctx.effect(() => ctx.tools.register(definition))
   ctx.effect(() => ctx.skills.register({

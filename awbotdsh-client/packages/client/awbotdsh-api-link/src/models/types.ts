@@ -13,6 +13,8 @@ export interface PlatformModelSyncStatus {
   providers: Array<{ id: string; key: string; name: string; models: string[] }>
   /** Platform model settings, grouped by capability. */
   defaults: PlatformModelDefaults
+  /** Platform says only the compute it hands out (model plaza) may be used. */
+  platformComputeOnly: boolean
   error: string
 }
 
@@ -21,6 +23,29 @@ export interface PlatformModelService {
   sync(force?: boolean): Promise<PlatformModelSyncStatus>
   status(): PlatformModelSyncStatus
   defaults(): PlatformModelDefaults
+  /** Whether the platform restricts this host to platform-issued compute. */
+  platformComputeOnly(): boolean
+}
+
+/** Every category default key published by 设置 → 模型. */
+export const MODEL_DEFAULT_KINDS = [
+  'text', 'vision', 'image', 'video', 'audio', 'asr', 'music', 'repair', 'embedding', 'enhance',
+] as const
+
+export type ModelDefaultKind = typeof MODEL_DEFAULT_KINDS[number]
+
+/** One category default: the provider (channel) and the model id. */
+export interface ModelDefaultRef {
+  readonly provider: string
+  readonly model: string
+}
+
+/** Read-only category defaults service consumed by awbotdsh-media. */
+export interface ModelDefaultsService {
+  /** @param kind - category key; invalid keys have no default. */
+  get(kind: string): ModelDefaultRef | null
+  /** Snapshot of every configured category default. */
+  describe(): Record<string, ModelDefaultRef>
 }
 
 export function modelDefaultsOf(value: unknown): PlatformModelDefaults {

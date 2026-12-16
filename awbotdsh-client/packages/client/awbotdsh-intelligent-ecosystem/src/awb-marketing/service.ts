@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { credentialRef, resolveCredentialRef } from '@deepseek-ai/dsh-credentials'
 import { OutboundHttpError, fetchText } from '../net.ts'
-import { GEO_PLATFORMS, GEO_QUESTION_TYPES, MARKETING_FEATURES } from './constants.ts'
+import { GEO_PLATFORMS, GEO_QUESTION_TYPES, MARKETING_FEATURES, SELF_MEDIA_SKILL_KEYS } from './constants.ts'
 import {
   AIPDD_KEY_REF,
   CONNECTION_CATEGORIES,
@@ -10,7 +10,8 @@ import {
   type ConnectionLocation,
   type ConnectionPage,
 } from './connections.ts'
-import { SerpApiClient, SERPAPI_KEY_REF } from './serp.ts'
+import { SerpApiClient, SerpApiError, SERPAPI_KEY_REF } from './serp.ts'
+import { ACQ_CHANNELS, ACQ_CHANNEL_GROUPS, acqChannel, channelPromptBlock, mediaChannelCode } from './channels.ts'
 import { DataForSeoClient, DATAFORSEO_LOGIN_REF } from './dataforseo.ts'
 import {
   SEO_DEVICES,
@@ -73,10 +74,13 @@ import {
   buildLeadExtractPrompt,
   buildOutreachPrompt,
   buildScorePrompt,
+  buildSearchPlanPrompt,
   leadDedupeKey,
   leadLevelOf,
   normalizeExtractedLeads,
   normalizeScore,
+  normalizeSearchPlan,
+  type ReadPage,
 } from './growth.ts'
 import {
   DISTRIBUTION_CONTENT_MAX,
@@ -177,6 +181,9 @@ import type {
   AcqFollowUp,
   AcqQcReview,
   AcqDashboard,
+  AcqTask,
+  AcqTaskCandidate,
+  AcqTaskKind,
   ScrmContact,
   ScrmTag,
   ScrmCode,
@@ -210,6 +217,20 @@ const LONG_FORM_SKILL_KEYS: ReadonlySet<string> = new Set([
   'seo-brief',
   'social-post',
 ])
+
+/** 网页正文抽取：去掉脚本、样式与标签，只保留可见文本（潜客读页用）。 */
+function pageText(html: string): string {
+  const withoutNoise = html
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+  return withoutNoise
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&(amp|lt|gt|quot|#39|nbsp);/g, entity => ({ '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&nbsp;': ' ' })[entity] ?? ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
 
 function maskCredential(value: string): string {
   const clean = value.trim()
@@ -250,6 +271,11 @@ const EMPTY_PLATFORM_SYNC: PlatformSyncInfo = {
 
 /** SEO 体检单页抓取的时限：与统一出站出口的默认值一致。 */
 const SEO_PAGE_FETCH_TIMEOUT_MS = 15_000
+
+/** Google 潜客：每个结果页读取的正文上限（字符）；只截取给模型看的可见文本。 */
+const GOOGLE_PAGE_TEXT_MAX = 4000
+/** Google 潜客：一次最多读取的页面数，避免一次搜索读几十个网页。 */
+const GOOGLE_PAGES_MAX = 20
 
 export interface MarketingServiceOptions {
   /** 注入的出站 fetch（测试用）；不传时由统一出站出口在调用时取全局 fetch。 */
@@ -1048,17 +1074,20 @@ export class MarketingService {
 
   skillsState(): unknown {
     const db = this.store.snapshot()
-    const builtins: MktSkill[] = BUILTIN_SKILLS.map((skill, index) => ({
-      ...skill,
-      id: -(index + 1),
-      builtin: true,
-      enabled: true,
-      runCount: db.skillRuns.filter(run => run.skillKey === skill.key).length,
-      createdAt: '',
-      updatedAt: '',
-    }))
+    const hidden = new Set<string>(SELF_MEDIA_SKILL_KEYS)
+    const builtins: MktSkill[] = BUILTIN_SKILLS
+      .filter(skill => !hidden.has(skill.key))
+      .map((skill, index) => ({
+        ...skill,
+        id: -(index + 1),
+        builtin: true,
+        enabled: true,
+        runCount: db.skillRuns.filter(run => run.skillKey === skill.key).length,
+        createdAt: '',
+        updatedAt: '',
+      }))
     return {
-      skills: [...builtins, ...db.skills].sort((left, right) => left.name.localeCompare(right.name, 'zh-CN')),
+      skills: [...builtins, ...db.skills.filter(skill => !hidden.has(skill.key))].sort((left, right) => left.name.localeCompare(right.name, 'zh-CN')),
       categories: [...SKILL_CATEGORIES],
       outputFormats: [...MKT_OUTPUT_FORMATS],
       reviewStatuses: [...MKT_REVIEW_STATUSES],
@@ -2871,6 +2900,438 @@ export class MarketingService {
     })
   }
 
+  /**
+   * 按提示词导入线索：模型把自然语言整理成线索数组，再交给 importAcqLeads 入库。
+   * 提示词里没有的联系方式与主页一律不编造；解析不出可入库的线索时给出可行动的报错。
+   */
+  async importAcqLeadsByPrompt(prompt: string, model?: string): Promise<{ created: number; duplicate: number; parsed: number }> {
+    const text = asText(prompt).trim()
+    if (!text) throw new Error('请先输入提示词：说明要导入的线索，例如名称、主页、行业、地区、数量')
+    const raw = await this.llm.json({
+      system: [
+        '你是线索整理助手：把用户的自然语言提示词整理成线索 JSON 数组。',
+        '只输出 JSON 数组，不要输出解释、Markdown 或代码块。',
+        '只使用提示词中出现的真实信息：不得编造人名、公司、联系方式或主页；提示词没有的字段留空或省略。',
+        '每个元素的联系方式只能来自提示词原文；不要根据昵称推测邮箱、微信、手机号或主页链接。',
+        '元素字段：nickname（名称）、platform（平台）、platformUserId（平台用户 id）、profileUrl（主页）、excerpt（原文片段）、summary（摘要）、sourceType（SEARCH|COMMENT|POST|PROFILE）、contacts（[{field:"email|wechat|phone|homepage",value,visibility:"PROFILE_PUBLIC|BIO_PUBLIC"}]）、url（来源链接）。',
+        '最多整理 50 条；用户给了数量时按数量拆分，信息不足时宁可少给也不要编造。',
+      ].join('\n'),
+      user: `提示词：\n${text.slice(0, 8000)}`,
+      maxTokens: 2500,
+      signal: AbortSignal.timeout(90_000),
+    }, selectionOf(model))
+    const rows = Array.isArray(raw) ? raw : []
+    const leads = rows.flatMap((item) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return []
+      const row = item as Record<string, unknown>
+      const nickname = asText(row.nickname).trim()
+      const profileUrl = asText(row.profileUrl).trim()
+      if (!nickname && !profileUrl) return []
+      const contacts = (Array.isArray(row.contacts) ? row.contacts : []).flatMap((entry) => {
+        if (!entry || typeof entry !== 'object') return []
+        const contact = entry as Record<string, unknown>
+        const field = asText(contact.field).trim()
+        const value = asText(contact.value).trim()
+        if (!field || !value) return []
+        return [{ field, value, visibility: asText(contact.visibility) || 'PROFILE_PUBLIC' }]
+      })
+      return [{
+        nickname,
+        platform: asText(row.platform).trim(),
+        platformUserId: asText(row.platformUserId).trim(),
+        profileUrl,
+        excerpt: asText(row.excerpt),
+        summary: asText(row.summary),
+        sourceType: asText(row.sourceType).trim(),
+        contacts,
+        url: asText(row.url).trim(),
+      }]
+    }).slice(0, 200)
+    if (!leads.length) throw new Error('未从提示词中解析出线索，请补充名称/主页/行业等信息后重试')
+    const result = await this.importAcqLeads({ leads })
+    return { ...result, parsed: leads.length }
+  }
+
+  /** 运行中的获客任务：进程内引用，用于取消；重启后丢失（库里的任务会被标记中断）。 */
+  private readonly acqTaskRuns = new Map<number, { cancelled: boolean }>()
+
+  /** 渠道目录：面板做「区域 → 类型 → 平台」级联筛选的数据源。 */
+  acqChannelCatalog(): unknown {
+    return {
+      groups: ACQ_CHANNEL_GROUPS,
+      channels: ACQ_CHANNELS.map(channel => ({
+        key: channel.key,
+        label: channel.label,
+        region: channel.region,
+        group: channel.group,
+        method: channel.method,
+      })),
+    }
+  }
+
+  /**
+   * 启动获客任务并立即返回：
+   * - GOOGLE_PROSPECT：生成搜索词 → 逐页读取 → 按提示词整理候选客户；
+   * - LEAD_IMPORT：按所选渠道生成搜索词 → 逐渠道检索并读页 → 整理候选客户。
+   * 后台持续执行，进度与结果写回本机库；单渠道失败只记 warning，不中断整个任务。
+   * @param kind - 任务类型。
+   * @param body - prompt、channelKeys、maxResults、model。
+   * @returns 新建的任务快照。
+   */
+  async startAcqTask(kind: AcqTaskKind, body: Record<string, unknown>): Promise<AcqTask> {
+    const prompt = asText(body.prompt).trim().slice(0, 8000)
+    if (!prompt) throw new Error('请先输入提示词：说明要找的客户，例如行业、地区、平台、数量')
+    const maxResults = Math.max(1, Math.min(20, Math.floor(Number(body.maxResults) || 10)))
+    const model = asText(body.model)
+    const requested = Array.isArray(body.channelKeys) ? body.channelKeys.flatMap(item => typeof item === 'string' ? [item] : []) : []
+    const channelKeys = [...new Set(requested.filter(key => acqChannel(key)))].slice(0, 8)
+    if (!channelKeys.length) throw new Error('请至少选择一个获客渠道')
+    const task = await this.store.mutate((db) => {
+      const now = nowIso()
+      const row: AcqTask = {
+        id: this.store.nextId(db, 'acqTasks'),
+        kind,
+        prompt,
+        channelKeys,
+        channelLabels: channelKeys.map(key => acqChannel(key)?.label ?? key),
+        maxResults,
+        model,
+        status: 'QUEUED',
+        stage: '排队中',
+        channels: channelKeys.map(key => ({
+          key,
+          label: acqChannel(key)?.label ?? key,
+          method: acqChannel(key)?.method ?? 'google',
+          status: 'PENDING',
+          queries: [],
+          pagesRead: 0,
+          found: 0,
+          warning: '',
+        })),
+        candidates: [],
+        warnings: [],
+        error: '',
+        cancelRequested: false,
+        imported: 0,
+        duplicate: 0,
+        result: null,
+        createdAt: now,
+        startedAt: '',
+        finishedAt: '',
+      }
+      db.acqTasks.push(row)
+      return structuredClone(row)
+    })
+    this.acqTaskRuns.set(task.id, { cancelled: false })
+    void this.runAcqTask(task.id).catch(() => undefined)
+    return task
+  }
+
+  /** 任务列表：最近的在前；meta 附带渠道目录，面板一次取齐。 */
+  acqTasks(): unknown {
+    const db = this.store.snapshot()
+    const tasks = [...db.acqTasks].sort((a, b) => b.id - a.id).slice(0, 20)
+    return { tasks, channels: ACQ_CHANNELS.map(item => item.key) }
+  }
+
+  /** 单个任务详情（含候选与完整结果）。 */
+  acqTask(id: number): AcqTask {
+    const task = this.store.snapshot().acqTasks.find(item => item.id === id)
+    if (!task) throw new Error('任务不存在')
+    return task
+  }
+
+  /** 取消任务：正在执行的渠道结束后停止后续渠道；已完成的进度保留。 */
+  async cancelAcqTask(id: number): Promise<AcqTask> {
+    const run = this.acqTaskRuns.get(id)
+    if (run) run.cancelled = true
+    return this.store.mutate((db) => {
+      const task = db.acqTasks.find(item => item.id === id)
+      if (!task) throw new Error('任务不存在')
+      if (task.status === 'QUEUED' || task.status === 'RUNNING') {
+        task.cancelRequested = true
+        if (!run) {
+          task.status = 'CANCELLED'
+          task.stage = '已取消'
+          task.finishedAt = nowIso()
+        }
+      }
+      return structuredClone(task)
+    })
+  }
+
+  /** 把任务候选导入线索库（走 importAcqLeads 的去重），结果计数写回任务。 */
+  async importAcqTask(id: number): Promise<{ created: number; duplicate: number }> {
+    const task = this.acqTask(id)
+    if (!task.candidates.length) throw new Error('任务还没有可导入的候选客户')
+    const leads = task.candidates.map(candidate => ({
+      nickname: candidate.name,
+      platform: candidate.platform,
+      profileUrl: candidate.profileUrl,
+      excerpt: candidate.notes,
+      summary: candidate.notes,
+      sourceType: 'SEARCH',
+      url: candidate.sourceUrl || candidate.profileUrl,
+      contacts: candidate.contact
+        ? [{ field: /@/.test(candidate.contact) ? 'email' : 'wechat', value: candidate.contact }]
+        : [],
+    }))
+    const result = await this.importAcqLeads({ leads })
+    await this.store.mutate((db) => {
+      const row = db.acqTasks.find(item => item.id === id)
+      if (row) {
+        row.imported += result.created
+        row.duplicate += result.duplicate
+        row.candidates = []
+      }
+    })
+    return result
+  }
+
+  /** 进程启动时：上次进程里未完成的任务标记为中断，避免永远停在运行中。 */
+  async recoverAcqTasks(): Promise<void> {
+    await this.store.mutate((db) => {
+      for (const task of db.acqTasks) {
+        if (task.status !== 'QUEUED' && task.status !== 'RUNNING') continue
+        task.status = 'FAILED'
+        task.stage = '已中断'
+        task.error = '插件重启，任务已中断；可重新提交'
+        task.finishedAt = nowIso()
+      }
+    })
+  }
+
+  private acqTaskPatch(id: number, patch: (task: AcqTask) => void): Promise<void> {
+    return this.store.mutate((db) => {
+      const task = db.acqTasks.find(item => item.id === id)
+      if (task) patch(task)
+    })
+  }
+
+  /** 后台执行本体：按渠道推进，每步写回任务，最终落候选与结果。 */
+  private async runAcqTask(id: number): Promise<void> {
+    const run = this.acqTaskRuns.get(id) ?? { cancelled: false }
+    this.acqTaskRuns.set(id, run)
+    const task = this.acqTask(id)
+    const selection = selectionOf(task.model)
+    const warnings: string[] = []
+    const candidates: AcqTaskCandidate[] = []
+    const pages: ReadPage[] = []
+    let answer = ''
+    const sources: Array<{ title: string; url: string; snippet: string }> = []
+    try {
+      await this.acqTaskPatch(id, (row) => {
+        row.status = 'RUNNING'
+        row.stage = '规划搜索词'
+        row.startedAt = nowIso()
+      })
+      const channelBlock = channelPromptBlock(task.channelKeys)
+      const planPrompt = [task.prompt, channelBlock].filter(Boolean).join('\n\n')
+      let searchQueries: string[] = []
+      try {
+        const plan = await this.llm.json({
+          system: '你是潜客搜索规划助手，只输出 JSON，不编造公司信息。',
+          user: buildSearchPlanPrompt(planPrompt, task.maxResults),
+          maxTokens: 800,
+          signal: AbortSignal.timeout(60_000),
+        }, selection)
+        searchQueries = normalizeSearchPlan(plan)
+      } catch (error) {
+        warnings.push(`搜索词规划失败，改用原始提示词：${error instanceof Error ? error.message : String(error)}`)
+      }
+      if (!searchQueries.length) searchQueries = [task.prompt.slice(0, 120)]
+
+      // 每个渠道：挂上该渠道的搜索词，按检索方式执行。
+      for (const channelRun of task.channels) {
+        if (run.cancelled) break
+        const channel = acqChannel(channelRun.key)
+        if (!channel) continue
+        // 内置 Google 渠道没有站点限定，直接用规划出的搜索词。
+        const channelQueries = searchQueries.slice(0, 2).map(query => channel.site ? `${query} site:${channel.site}` : query)
+        await this.acqTaskPatch(id, (row) => {
+          const target = row.channels.find(item => item.key === channelRun.key)
+          if (target) {
+            target.status = 'RUNNING'
+            target.queries = channelQueries
+          }
+          row.stage = `检索 ${channel.label}`
+        })
+        const outcome = await this.runAcqChannel(channel.key, channel.label, channel.method, channelQueries, task.maxResults)
+        for (const warning of outcome.warnings) warnings.push(`${channel.label}：${warning}`)
+        if (outcome.answer && !answer) answer = outcome.answer
+        sources.push(...outcome.sources)
+        pages.push(...outcome.pages)
+        candidates.push(...outcome.candidates)
+        await this.acqTaskPatch(id, (row) => {
+          const target = row.channels.find(item => item.key === channelRun.key)
+          if (target) {
+            target.status = outcome.ok ? 'DONE' : 'FAILED'
+            target.pagesRead = outcome.pages.length
+            target.found = outcome.candidates.length
+            target.warning = outcome.warnings.slice(0, 3).join('；')
+          }
+        })
+      }
+
+      if (!run.cancelled) {
+        await this.acqTaskPatch(id, (row) => { row.stage = '按提示词整理候选客户' })
+        if (pages.length) {
+          try {
+            const raw = await this.llm.json({
+              system: '你是潜客线索整理助手，只输出 JSON，不编造事实。',
+              user: buildLeadExtractPrompt(planPrompt, pages.slice(0, 20), task.maxResults),
+              maxTokens: 4000,
+              signal: AbortSignal.timeout(90_000),
+            }, selection)
+            const extracted = normalizeExtractedLeads(raw).slice(0, task.maxResults).flatMap((row) => {
+              const name = row.name ?? ''
+              if (!name) return []
+              return [{
+                name,
+                company: row.company ?? '',
+                platform: '',
+                profileUrl: row.profileUrl ?? '',
+                contact: row.contact ?? '',
+                category: row.category ?? '',
+                notes: row.notes ?? '',
+                sourceUrl: row.profileUrl ?? '',
+                channel: '',
+              }]
+            })
+            candidates.push(...extracted)
+          } catch (error) {
+            warnings.push(`候选整理失败：${error instanceof Error ? error.message : String(error)}`)
+          }
+        }
+      }
+
+      // 去重（名称 + 主页），保留渠道来源。
+      const seen = new Set<string>()
+      const unique = candidates.filter((item) => {
+        const key = `${item.platform}|${item.profileUrl || item.name}`.toLowerCase()
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      }).slice(0, task.maxResults)
+      const cancelled = run.cancelled
+      await this.acqTaskPatch(id, (row) => {
+        row.candidates = unique
+        row.warnings = warnings
+        row.status = cancelled ? 'CANCELLED' : 'DONE'
+        row.stage = cancelled ? '已取消' : '已完成'
+        row.finishedAt = nowIso()
+        for (const channelRun of row.channels) {
+          if (channelRun.status === 'PENDING') channelRun.status = cancelled ? 'SKIPPED' : channelRun.status
+        }
+        if (task.kind === 'GOOGLE_PROSPECT') {
+          row.result = {
+            query: task.prompt,
+            answer,
+            sources,
+            candidates: unique,
+            warning: warnings.join('；'),
+            searchQueries,
+            pagesRead: pages.length,
+            pagesReadSummary: pages.map(page => ({ title: page.title, url: page.url, chars: page.text.length })),
+          }
+        }
+      })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      await this.acqTaskPatch(id, (row) => {
+        row.status = 'FAILED'
+        row.stage = '失败'
+        row.error = message
+        row.warnings = warnings
+        row.finishedAt = nowIso()
+      })
+    } finally {
+      this.acqTaskRuns.delete(id)
+    }
+  }
+
+  /** 单渠道检索：媒体接口直连的渠道走媒体桥，其余走 SerpAPI 搜索并读页。 */
+  private async runAcqChannel(
+    key: string,
+    label: string,
+    method: 'media' | 'google',
+    queries: string[],
+    limit: number,
+  ): Promise<{
+    ok: boolean
+    warnings: string[]
+    answer: string
+    sources: Array<{ title: string; url: string; snippet: string }>
+    pages: ReadPage[]
+    candidates: AcqTaskCandidate[]
+  }> {
+    const warnings: string[] = []
+    const sources: Array<{ title: string; url: string; snippet: string }> = []
+    const pages: ReadPage[] = []
+    const candidates: AcqTaskCandidate[] = []
+    let answer = ''
+    let ok = true
+    const bridge = method === 'media' ? this.mediaBridge() : null
+    const mediaCode = method === 'media' ? mediaCodeOf(mediaChannelCode(key)) : ''
+    if (bridge && mediaCode) {
+      try {
+        const reply = await bridge.call('media_search', mediaCode, 'search', { keyword: queries[0] ?? label }, undefined, AbortSignal.timeout(90_000)) as MediaReply | null
+        for (const account of accountCandidates(reply ?? {}, mediaCode, limit)) {
+          candidates.push({
+            name: account.name,
+            company: '',
+            platform: account.platformLabel,
+            profileUrl: account.profileUrl,
+            contact: '',
+            category: '',
+            notes: account.sampleTitle,
+            sourceUrl: account.profileUrl,
+            channel: key,
+          })
+        }
+      } catch (error) {
+        ok = false
+        warnings.push(`搜索失败：${error instanceof Error ? error.message : String(error)}`)
+      }
+    } else {
+      if (method === 'media') warnings.push('媒体接口不可用，改用网页搜索')
+      const seen = new Set<string>()
+      const hits: Array<{ title: string; url: string; snippet: string }> = []
+      for (const query of queries) {
+        if (hits.length >= limit) break
+        try {
+          const result = await this.serp.search(query, limit)
+          if (!answer) answer = result.answer
+          for (const source of result.sources) {
+            const url = source.url.trim()
+            if (!url || seen.has(url) || hits.length >= limit) continue
+            seen.add(url)
+            hits.push({ title: source.title, url, snippet: source.snippet })
+          }
+        } catch (error) {
+          if (error instanceof SerpApiError && (error.code === 'SERPAPI_KEY_REQUIRED' || error.code === 'PARAM_INVALID')) throw error
+          ok = false
+          warnings.push(`搜索「${query}」失败：${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+      sources.push(...hits)
+      for (const hit of hits.slice(0, Math.min(GOOGLE_PAGES_MAX, limit))) {
+        try {
+          const page = await this.readGooglePage(hit.url)
+          if (!page.text) {
+            warnings.push(`读取 ${hit.url}：页面没有可读正文`)
+            continue
+          }
+          pages.push({ title: page.title || hit.title || hit.url, url: hit.url, text: page.text })
+        } catch (error) {
+          warnings.push(`读取 ${hit.url} 失败：${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+    }
+    return { ok, warnings, answer, sources, pages, candidates }
+  }
+
+
   /** AI 打分：意图分 0~100、等级、标签与依据（对齐 acqIntentScoreSchema 的核心字段）。 */
   async scoreAcqLead(id: number, model?: string): Promise<AcqLead> {
     const db = this.store.snapshot()
@@ -3890,7 +4351,7 @@ export class MarketingService {
         outreachStatuses: [...OUTREACH_STATUSES],
         types: [
           { value: 'KOL', label: '达人建联' },
-          { value: 'GOOGLE', label: 'Google 潜客' },
+          { value: 'GOOGLE', label: 'AI Google 潜客' },
         ],
       },
       leads,
@@ -4084,27 +4545,139 @@ export class MarketingService {
     })
   }
 
+  /**
+   * AI Google 潜客数据挖掘（agent 式流程）：
+   * 1. 模型按用户提示词规划 1-3 条 Google 搜索词；
+   * 2. 逐条走 SerpAPI 拿结果 URL（总量受 maxResults 约束）；
+   * 3. 逐个读取结果页正文（宿主 web 抓取服务，缺省时走统一出站出口 + 同一套地址策略）；
+   * 4. 模型按用户提示词从正文整理出最多 maxResults 个候选客户。
+   * 单页失败只记 warning，不中断；返回结构兼容旧的 query/answer/sources/candidates/warning。
+   * @param query - 用户的找客提示词。
+   * @param maxResults - 期望客户数与读取页面数的上限。
+   * @param model - 可选的 `provider::model`。
+   */
   async googleProspect(query: string, maxResults = 10, model?: string): Promise<unknown> {
     const text = query.trim()
     if (!text) throw new Error('请填写搜索关键词或场景')
-    const result = await this.serp.search(text, maxResults)
-    const sources = result.sources
+    const limit = Math.max(1, Math.min(20, Math.floor(maxResults || 10)))
+    const selection = selectionOf(model)
+    const warnings: string[] = []
+
+    // 第一步：规划搜索词。模型失败时退回用户原文，保证流程能继续。
+    let searchQueries: string[] = []
+    try {
+      const plan = await this.llm.json({
+        system: '你是潜客搜索规划助手，只输出 JSON，不编造公司信息。',
+        user: buildSearchPlanPrompt(text, limit),
+        maxTokens: 800,
+        signal: AbortSignal.timeout(60_000),
+      }, selection)
+      searchQueries = normalizeSearchPlan(plan)
+    } catch (error) {
+      warnings.push(`搜索词规划失败，改用原始提示词：${error instanceof Error ? error.message : String(error)}`)
+    }
+    if (!searchQueries.length) searchQueries = [text.slice(0, 120)]
+
+    // 第二步：SerpAPI 搜索。Key 缺失属于致命错误，保持原有可行动提示。
+    interface Hit { title: string; url: string; snippet: string }
+    const hits: Hit[] = []
+    const seen = new Set<string>()
+    let answer = ''
+    for (const searchQuery of searchQueries) {
+      if (hits.length >= limit) break
+      try {
+        const result = await this.serp.search(searchQuery, limit)
+        if (!answer) answer = result.answer
+        for (const source of result.sources) {
+          const url = source.url.trim()
+          if (!url || seen.has(url) || hits.length >= limit) continue
+          seen.add(url)
+          hits.push({ title: source.title, url, snippet: source.snippet })
+        }
+      } catch (error) {
+        if (error instanceof SerpApiError && (error.code === 'SERPAPI_KEY_REQUIRED' || error.code === 'PARAM_INVALID')) throw error
+        warnings.push(`搜索「${searchQuery}」失败：${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+
+    // 第三步：逐个读取结果网页。
+    const pages: ReadPage[] = []
+    const sources = hits.map(hit => ({ title: hit.title, url: hit.url, snippet: hit.snippet }))
+    for (const hit of hits.slice(0, Math.min(GOOGLE_PAGES_MAX, limit))) {
+      try {
+        const page = await this.readGooglePage(hit.url)
+        if (!page.text) {
+          warnings.push(`读取 ${hit.url}：页面没有可读正文`)
+          continue
+        }
+        pages.push({ title: page.title || hit.title || hit.url, url: hit.url, text: page.text })
+      } catch (error) {
+        warnings.push(`读取 ${hit.url} 失败：${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+
+    // 第四步：按用户提示词整理候选客户。
     let candidates: Array<Record<string, string>> = []
-    let warning = ''
-    if (sources.length) {
+    let warning = warnings.join('；')
+    if (pages.length) {
       try {
         const raw = await this.llm.json({
           system: '你是潜客线索整理助手，只输出 JSON，不编造事实。',
-          user: buildLeadExtractPrompt(text, sources),
+          user: buildLeadExtractPrompt(text, pages, limit),
           maxTokens: 4000,
           signal: AbortSignal.timeout(90_000),
-        }, selectionOf(model))
-        candidates = normalizeExtractedLeads(raw)
+        }, selection)
+        candidates = normalizeExtractedLeads(raw).slice(0, limit)
       } catch (error) {
-        warning = error instanceof Error ? error.message : String(error)
+        warning = [warning, error instanceof Error ? error.message : String(error)].filter(Boolean).join('；')
       }
+    } else if (!warning) {
+      warning = '没有可读取的搜索结果页'
     }
-    return { query: text, answer: result.answer, sources, candidates, warning }
+    return {
+      query: text,
+      answer,
+      sources,
+      candidates,
+      warning,
+      searchQueries,
+      pagesRead: pages.length,
+      pagesReadSummary: pages.map(page => ({ title: page.title, url: page.url, chars: page.text.length })),
+    }
+  }
+
+  /**
+   * 读取一个公开结果页并抽取正文：
+   * 优先用宿主 web 抓取服务（与网页搜索同一通道，自带地址策略）；
+   * 宿主没有该服务时退回统一出站出口 fetchText，地址策略、超时与大小上限由它执行。
+   * 只读公开页面：不绕过登录墙、不携带任何账号信息。
+   * @param url - 结果页地址。
+   * @returns 标题与截断后的可见正文。
+   */
+  private async readGooglePage(url: string): Promise<{ title: string; text: string }> {
+    const web = this.ctx.get('web') as {
+      fetch(request: { url: string }, signal?: AbortSignal): Promise<{
+        statusCode: number
+        body: { kind: 'html' | 'text'; content: string }
+        truncated: boolean
+      }>
+    } | undefined
+    let html = ''
+    if (web && typeof web.fetch === 'function') {
+      const result = await web.fetch({ url }, AbortSignal.timeout(SEO_PAGE_FETCH_TIMEOUT_MS))
+      if (result.statusCode >= 400) throw new Error(`HTTP ${result.statusCode}`)
+      html = result.body.content
+      if (result.body.kind === 'text') return { title: '', text: html.replace(/\s+/g, ' ').trim().slice(0, GOOGLE_PAGE_TEXT_MAX) }
+    } else {
+      const result = await fetchText(url, {
+        headers: { 'user-agent': 'awbotdsh-marketing-google-prospect/1.0' },
+        timeoutMs: SEO_PAGE_FETCH_TIMEOUT_MS,
+        fetchImpl: this.fetchImpl,
+      })
+      html = result.text
+    }
+    const title = (/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)
+    return { title, text: pageText(html).slice(0, GOOGLE_PAGE_TEXT_MAX) }
   }
 
   /**
@@ -4302,7 +4875,7 @@ export class MarketingService {
       risk: asText(body.risk).slice(0, 300),
       status,
       notes: asText(body.notes).slice(0, 2000),
-      source: asText(body.source).slice(0, 120) || (type === 'GOOGLE' ? 'Google 潜客' : '达人建联'),
+      source: asText(body.source).slice(0, 120) || (type === 'GOOGLE' ? 'AI Google 潜客' : '达人建联'),
       evidence: this.growthEvidence(body.evidence),
     }
   }

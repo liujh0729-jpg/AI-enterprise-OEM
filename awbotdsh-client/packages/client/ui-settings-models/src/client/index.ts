@@ -18,6 +18,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 // Type-only: pulls the ctx.remote merge and the forwarded-event key face
 // (settings/credentials invalidations ride the allowlist) into this program.
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
+import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { ModelsSection } from './ModelsSection.tsx'
 import type { ModelsSectionInjected } from './ModelsSection.tsx'
 import { DeepSeekOnboardingDialog } from './DeepSeekOnboardingDialog.tsx'
@@ -29,22 +30,38 @@ import { ModelsSettingsStore } from './store.ts'
 import { createModelsOperations } from './operations.ts'
 import { createSettingsSchemaOperations } from './schema-operations.ts'
 import { en, ja, es, fr, de, ru, pt, zh, type ModelsKey } from './locales.ts'
+import { CategoryDefaultsSection } from './CategoryDefaultsSection.tsx'
+import type { CategoryDefaultsSectionInjected, ModelDefaultsSettings } from './CategoryDefaultsSection.tsx'
+import { en as categoryDefaultsEn, zh as categoryDefaultsZh, type CategoryDefaultsKey } from './category-defaults-locales.ts'
 import { WELCOME_NOTICE_SETTINGS_NAMESPACE } from '../onboarding-copy.ts'
 import type { ModelsConfig } from '../types.ts'
 
 export type { ModelsSectionInjected, ModelsSectionProps } from './ModelsSection.tsx'
 export type { ModelsFooterOwnerProps, ProviderCardExtrasOwnerProps } from './slot-contract.ts'
 export type { ModelsKey } from './locales.ts'
+export type { CategoryDefaultsKey } from './category-defaults-locales.ts'
+export type {
+  CategoryDefaultsSectionInjected, CategoryDefaultsSectionProps, CategoryKind, ModelDefaultRef,
+  ModelDefaultsSettings, ProviderModelGroup,
+} from './CategoryDefaultsSection.tsx'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** The Models page + product-onboarding copy. */
     'settings.models': ModelsKey
+    /** Per-category model defaults copy. */
+    'settings.model-defaults': CategoryDefaultsKey
   }
 }
 
 /** Dictionary namespace owned by this plugin. */
 const NS = 'settings.models'
+
+/** Dictionary namespace of the category defaults editor. */
+const DEFAULTS_NS = 'settings.model-defaults'
+
+/** api-link 的设置命名空间：平台算力限制开关由 Host 同步到这里。 */
+const API_LINK_SETTINGS_NAMESPACE = 'awbotdsh-api-link'
 
 /** Credential-onboarding choice while the Host sends none; the Host schema default. */
 const ABSENT_CREDENTIAL_ONBOARDING = true
@@ -89,6 +106,7 @@ export function apply(ctx: ClientContext, config: SyncedConfig<ModelsConfig>): v
     subscribe: listener => config.credentialOnboarding.subscribe(listener),
   }
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-settings-models: copy dictionaries')
+  ctx.effect(() => ctx.locale.register(DEFAULTS_NS, { zh: categoryDefaultsZh, en: categoryDefaultsEn }), 'ui-settings-models: category defaults copy')
 
   const schema = createSettingsSchemaOperations(ctx.settingsSchema)
   // Bound once here, where the Remote namespaces are declared in this plugin's
@@ -98,9 +116,15 @@ export function apply(ctx: ClientContext, config: SyncedConfig<ModelsConfig>): v
   // Registration-time text (the nav label thunk) and the inject faces share
   // one bound translate; copy freshness rides the locale revision.
   const t = ctx.locale.bind(NS) as ModelsSectionInjected['t']
+  // 平台算力限制：api-link 的设置文档是可订阅快照，模型页据此锁定平台自有路由。
+  const platformPolicyForm = ctx.configForms.get<{ platformComputeOnly?: boolean }>(API_LINK_SETTINGS_NAMESPACE)
+  const platformPolicy: HostObservable<boolean> = {
+    getSnapshot: () => platformPolicyForm.getSnapshot().value?.platformComputeOnly === true,
+    subscribe: listener => platformPolicyForm.subscribe(listener),
+  }
   const injected = (): ModelsSectionInjected => ({
     controller,
-    hooks: { snapshot: controller.store },
+    hooks: { snapshot: controller.store, platformPolicy },
     operations,
     schema,
     t,
@@ -118,6 +142,14 @@ export function apply(ctx: ClientContext, config: SyncedConfig<ModelsConfig>): v
     controller: welcomeController,
     hooks: { welcome: welcomeController.store },
     t,
+  })
+  // `configForms.get` hands out one shared form per namespace, so this is the
+  // same write queue the platform policy above reads, typed for the fields the
+  // category defaults editor owns.
+  const modelDefaultsForm = ctx.configForms.get<ModelDefaultsSettings>(API_LINK_SETTINGS_NAMESPACE)
+  const categoryDefaultsInjected = (): CategoryDefaultsSectionInjected => ({
+    hooks: { models: controller.store, defaults: modelDefaultsForm },
+    settings: modelDefaultsForm,
   })
 
   // Pushed invalidations converge every open surface without polling. The
@@ -151,6 +183,16 @@ export function apply(ctx: ClientContext, config: SyncedConfig<ModelsConfig>): v
       'settings.models.footer': { kind: 'list', scope: 'root' },
     },
   }, ModelsSection))
+  // The category defaults editor is a footer contribution of that section:
+  // registering here (inside `slots.inject`) waits for the section's own
+  // declaration of the seat, whichever apply activates first.
+  ctx.slots.inject('settings.models.footer', () => ctx.slots.register({
+    name: 'settings.models.footer',
+    id: 'category-defaults',
+    order: 0,
+    locale: DEFAULTS_NS,
+    inject: categoryDefaultsInjected,
+  }, CategoryDefaultsSection))
   if (!nativeShell) ctx.slots.inject('settings.onboarding', () => ctx.slots.register({
     name: 'settings.onboarding',
     id: 'welcome-notice',

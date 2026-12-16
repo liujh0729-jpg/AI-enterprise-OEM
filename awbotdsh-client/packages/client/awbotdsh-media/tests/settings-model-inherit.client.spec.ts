@@ -25,6 +25,7 @@ const EMPTY_DEFAULT: ModelDefault = { model: '', provider: '', value: '', source
 const SETTINGS = {
   textSelection: null as { provider: string; model: string } | null,
   visionSelection: null as { provider: string; model: string } | null,
+  repairSelection: null as { provider: string; model: string } | null,
   aspectRatio: '9:16',
   targetEpisodes: 12,
   targetBeats: 18,
@@ -207,5 +208,34 @@ describe('创作设置的分类默认继承全局', () => {
     const button = document.querySelector('[data-act="restore-inherit-model"]') as HTMLButtonElement | null
     button?.click()
     expect(calls.find(call => call.path === '/settings')).toEqual({ path: '/settings', body: { visionSelection: null } })
+  })
+
+  it('修复/音乐/向量/超清分类的全局默认可继承，恢复继承只清创作字段', () => {
+    const { dp, calls } = boot({
+      repair: { model: 'deepseek-v4', provider: 'deepseek-official', value: 'deepseek-official|deepseek-v4', source: 'model-defaults', inheritable: true },
+      music: { model: 'ap-music-1', provider: '', value: 'ap-music-1', source: 'model-defaults', inheritable: true },
+    }, {
+      repairSelection: { provider: 'deepseek-official', model: 'deepseek-v4' },
+      musicModel: 'ap-music-2',
+    })
+    dp.state.settingsModelTab = 'repair'
+    dp.render()
+    // 创作默认存在时优先显示它，并可恢复继承。
+    expect(document.body.textContent).toContain('创作默认')
+    ;(document.querySelector('[data-act="restore-inherit-model"]') as HTMLButtonElement | null)?.click()
+    expect(calls.find(call => call.path === '/settings')).toEqual({ path: '/settings', body: { repairSelection: null } })
+
+    // `dp.state.data` 是宽泛的记录；这里只需检查设置里的 repairSelection 字段。
+    const settings = dp.state.data.settings as typeof SETTINGS
+    settings.repairSelection = null
+    dp.render()
+    // 恢复后回到继承：显示全局默认及其来源行。
+    expect(document.body.textContent).toContain('继承全局默认：deepseek-official / deepseek-v4')
+
+    calls.length = 0
+    dp.state.settingsModelTab = 'music'
+    dp.render()
+    ;(document.querySelector('[data-act="restore-inherit-model"]') as HTMLButtonElement | null)?.click()
+    expect(calls.find(call => call.path === '/settings')).toEqual({ path: '/settings', body: { musicModel: '' } })
   })
 })

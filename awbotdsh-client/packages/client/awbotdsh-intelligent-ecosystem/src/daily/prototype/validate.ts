@@ -102,6 +102,32 @@ function textStyleOf(value: unknown): TextStyle | undefined {
   return Object.keys(style).length ? style : undefined
 }
 
+const IX_ACTION_TYPES = ['navigate', 'openLink', 'show', 'hide', 'toggle', 'setPanelState', 'setText', 'moveBy', 'setVariable', 'unknown'] as const
+
+function actionOf(value: unknown): PrototypeInteraction['cases'][number]['actions'][number] | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const source = value as Record<string, unknown>
+  const type = IX_ACTION_TYPES.includes(source.type as never) ? source.type as typeof IX_ACTION_TYPES[number] : 'unknown'
+  const action: PrototypeInteraction['cases'][number]['actions'][number] = { type }
+  if (typeof source.pageId === 'string') action.pageId = source.pageId.slice(0, 80)
+  if (typeof source.url === 'string' && /^(https?:|mailto:)/u.test(source.url)) action.url = source.url.slice(0, 2_000)
+  if (source.target === '_blank' || source.target === '_self') action.target = source.target
+  if (Array.isArray(source.targetIds)) action.targetIds = source.targetIds.filter((item): item is string => typeof item === 'string').map(item => item.slice(0, 80))
+  for (const key of ['panelId', 'stateId', 'targetId', 'variable'] as const) {
+    const value = source[key]
+    if (typeof value === 'string') action[key] = value.slice(0, 200)
+  }
+  if (typeof source.text === 'string') action.text = source.text.slice(0, PROTOTYPE_LIMITS.text)
+  if (typeof source.value === 'string') action.value = source.value.slice(0, 10_000)
+  for (const key of ['dx', 'dy'] as const) {
+    const parsed = finiteOf(source[key])
+    if (parsed !== undefined) action[key] = Math.max(-100_000, Math.min(100_000, parsed))
+  }
+  if (typeof source.nativeType === 'string') action.nativeType = source.nativeType.slice(0, 200)
+  if (typeof source.detail === 'string') action.detail = source.detail.slice(0, 2_000)
+  return action
+}
+
 function interactionOf(value: unknown): PrototypeInteraction | undefined {
   if (!value || typeof value !== 'object') return undefined
   const source = value as Record<string, unknown>
@@ -112,7 +138,9 @@ function interactionOf(value: unknown): PrototypeInteraction | undefined {
     return [{
       id: typeof entry.id === 'string' && entry.id ? entry.id : randomUUID(),
       ...(typeof entry.condition === 'string' && entry.condition ? { condition: entry.condition.slice(0, 2_000) } : {}),
-      actions: Array.isArray(entry.actions) ? entry.actions.filter(item => item && typeof item === 'object') as PrototypeInteraction['cases'][number]['actions'] : [],
+      actions: Array.isArray(entry.actions)
+        ? entry.actions.map(actionOf).filter((item): item is NonNullable<typeof item> => Boolean(item))
+        : [],
     }]
   })
   return {

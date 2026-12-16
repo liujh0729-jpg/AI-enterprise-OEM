@@ -71,16 +71,27 @@ describe('AppFrame.module.css', () => {
     expect(atRule('@media (prefers-reduced-motion: reduce)').replace(/\s+/g, ' ')).toContain(`${column} { transition: none; }`)
   })
 
-  it('puts the collapsed-sidebar seat at the content area top-left', () => {
-    // The seat starts below the platform chrome and at the centre column's leading edge.
-    expect(rule('.leadingSeat')).toContain('top: calc(var(--dsh-frame-top-clearance, 0px) + 11px);')
+  it('places the collapsed-sidebar seat beside the macOS window controls and clears them', () => {
+    // Drawers start at the centre column's top-left; the column isolates the
+    // seat from page stacking.
+    expect(rule('.leadingSeat')).toContain('top: 11px;')
     expect(rule('.leadingSeat')).toContain('left: 12px;')
-    expect(fullscreenRules('.leadingSeat')).toEqual([])
+    expect(rule('.leadingSeat')).toContain('z-index: 1200;')
+    expect(rule('.centerCol')).toContain('isolation: isolate;')
+    // macOS windowed keeps the controls after the close/minimise/zoom row.
+    expect(rule(":global([data-platform='darwin']) .leadingSeat")).toContain('top: 11px;')
+    expect(rule(":global([data-platform='darwin']) .leadingSeat")).toContain('left: 88px;')
+    // Fullscreen hides that row, so the seat returns to the left edge.
+    expect(rule(":global([data-platform='darwin'][data-fullscreen]) .leadingSeat")).toContain('left: 12px;')
+    expect(fullscreenRules('left: 12px;')).toContain(":global([data-platform='darwin'][data-fullscreen]) .leadingSeat")
     expect(rule(":global([data-platform='darwin']) .frame[data-sidebar-collapsed]", '--dsh-frame-leading-clearance'))
+      .toBe('--dsh-frame-leading-clearance: 160px;')
+    expect(rule(":global([data-platform='darwin'][data-fullscreen]) .frame[data-sidebar-collapsed]", '--dsh-frame-leading-clearance'))
       .toBe('--dsh-frame-leading-clearance: 84px;')
+    // Windows keeps its controls fixed in the caption row, so its content
+    // reserves no leading band.
     expect(rule(':global([data-windows-titlebar]) .frame[data-sidebar-collapsed]', '--dsh-frame-leading-clearance'))
-      .toBe('--dsh-frame-leading-clearance: 84px;')
-    expect(fullscreenRules('--dsh-frame-leading-clearance')).toEqual([])
+      .toBeUndefined()
   })
 
   it('leaves the open drawer untransformed so fixed descendants escape its clip', () => {

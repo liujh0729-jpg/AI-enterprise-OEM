@@ -1,7 +1,7 @@
 # 创作插件架构（冻结版）
 
-- 状态：**FROZEN v1.0**
-- 冻结日期：2026-12-14
+- 状态：**FROZEN v1.1**
+- 冻结日期：2026-12-14（v1.1：新增 Stage 上下文，ADR：[2026-12-14-stage-3d-director-context](../../../../.agents/notes/implemented/architecture/2026-12-14-stage-3d-director-context.md)）
 - 适用范围：`@aipdd/dsh-awbotdsh-media` 及其面板、客户端、Agent 工具、宿主服务
 - 变更方式：任何偏离必须先写架构决策（ADR），说明动机、影响与迁移，再提升版本号；实现不得先于决策。
 
@@ -53,6 +53,7 @@ adapters   文件、SQLite、HTTP、AIPDD、火山、ComfyUI、VectCut、ffmpeg
 | Jobs | 任务生命周期、进度、取消、恢复、事件 | Job、JobStep、JobEvent、Checkpoint |
 | Tools | 本地工具箱、ComfyUI、VectCut 的定义与执行 | ToolDefinition、ToolRun、Draft |
 | Editor | 图片编辑 bounded context | Document、Layer、Mask、Export |
+| Stage | 3D 导演台：场景、骨骼、镜头、关键帧、渲染导出 | StageDocument、StageShot、KeyframeTrack、StageRender |
 | Settings | 用户设置与密钥引用 | Settings、SecretRef |
 | Research | 选题与公开内容检索 | ResearchQuery、ResearchResult |
 
@@ -67,6 +68,9 @@ Library    → Settings
 Models     → Settings
 Research   → Models, Tools
 Editor     → Library
+Stage      → Project, Library, Jobs, Models, Settings
+Stage      → Canvas（只读引用 Beat/分镜）
+Generation → Stage（Stage 渲染产物作为参考视频输入）
 Presentation（UI）→ contract only
 ```
 

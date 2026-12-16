@@ -59,6 +59,33 @@ function recordOrUndefined(value: unknown): Record<string, unknown> | undefined 
   return isRecord(value) ? value : undefined
 }
 
+const STYLE_COLOR = /^#[0-9a-fA-F]{3,8}$/
+const NODE_SHAPES = ['rounded', 'rect', 'underline', 'ellipse'] as const
+
+function styleColor(value: unknown): string | undefined {
+  return typeof value === 'string' && STYLE_COLOR.test(value.trim()) ? value.trim() : undefined
+}
+
+/** 节点样式覆写：只收白名单字段，非法值直接丢弃，超长字体大小夹在可读范围内。 */
+export function sanitizeNodeStyle(raw: unknown): NonNullable<MindMapNode['style']> {
+  if (!isRecord(raw)) return {}
+  const style: NonNullable<MindMapNode['style']> = {}
+  const fill = styleColor(raw.fill)
+  const textColor = styleColor(raw.textColor)
+  const borderColor = styleColor(raw.borderColor)
+  if (fill) style.fill = fill
+  if (textColor) style.textColor = textColor
+  if (borderColor) style.borderColor = borderColor
+  const fontSize = numberIn(raw.fontSize, 8, 96)
+  if (fontSize) style.fontSize = fontSize
+  if (raw.bold === true) style.bold = true
+  if (raw.italic === true) style.italic = true
+  if (typeof raw.shape === 'string' && (NODE_SHAPES as readonly string[]).includes(raw.shape)) {
+    style.shape = raw.shape as typeof NODE_SHAPES[number]
+  }
+  return style
+}
+
 export function newNode(text = '', id = randomUUID()): MindMapNode {
   return { id, text }
 }
@@ -188,6 +215,7 @@ function normalizeNode(
     : []
   const image = normalizeImage(raw.image, `${path}.image`, counters)
   const xmind = recordOrUndefined(raw.xmind)
+  const style = raw.style !== undefined ? sanitizeNodeStyle(raw.style) : undefined
 
   return {
     id,
@@ -199,6 +227,7 @@ function normalizeNode(
     ...(markers ? { markers } : {}),
     ...(raw.collapsed === true ? { collapsed: true } : {}),
     ...(width ? { width } : {}),
+    ...(style && Object.keys(style).length ? { style } : {}),
     ...(position ? { position } : {}),
     ...(image ? { image } : {}),
     ...(summaries.length ? { summaries } : {}),

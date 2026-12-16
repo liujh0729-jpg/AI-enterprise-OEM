@@ -1,9 +1,7 @@
-import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { importAxureRp } from '../src/daily/prototype/importer.ts'
 import { PrototypeService } from '../src/daily/prototype/service.ts'
 import type { PrototypeOp } from '../src/daily/prototype/types.ts'
 import { normalizeDoc } from '../src/daily/prototype/validate.ts'
@@ -20,25 +18,6 @@ async function service(): Promise<PrototypeService> {
 
 afterEach(async () => {
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
-})
-
-const axureFixture = new URL('./fixtures/prototype/basics.rp', import.meta.url)
-
-describe('Axure .rp import', () => {
-  // 二进制训练样本不在源码快照中；没有夹具时显式跳过，避免把缺失夹具报成解析回归。
-  it.skipIf(!existsSync(axureFixture))('reads pages, widgets, panels, assets and interactions from the training sample', async () => {
-    const bytes = await readFile(axureFixture)
-    const result = importAxureRp(new Uint8Array(bytes), 'Prototyping Basics.rp')
-    expect(result.doc.pages.length).toBe(1)
-    expect(result.doc.pages[0]?.nodes.length).toBeGreaterThan(100)
-    expect(result.doc.importReport?.counts.panels).toBe(2)
-    expect(result.doc.importReport?.counts.panelStates).toBe(5)
-    expect(result.doc.importReport?.counts.interactions).toBeGreaterThan(0)
-    expect(result.assets.size).toBeGreaterThan(0)
-    expect(result.doc.source?.axureVersion).toBe(11)
-    expect(result.doc.pages[0]?.nodes.some(node => node.type === 'panel')).toBe(true)
-    expect(result.doc.pages[0]?.nodes.some(node => node.type === 'image' && node.assetId)).toBe(true)
-  })
 })
 
 describe('prototype service', () => {

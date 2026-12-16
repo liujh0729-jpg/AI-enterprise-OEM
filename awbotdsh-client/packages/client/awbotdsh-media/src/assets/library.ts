@@ -44,6 +44,8 @@ export interface AssetEntry {
   externalChannel?: string
   /** 预签名 URL 的有效期策略（秒）；仅预签名通道记录。 */
   externalUrlTtl?: number
+  /** 对象已上传但台账写回失败：待重试的标记，读取方不得把它当成有效外链。 */
+  externalPending?: boolean
 }
 
 export interface AssetFolder {
@@ -80,12 +82,20 @@ function isAssetFolder(value: unknown): value is AssetFolder {
 /**
  * 旧台账把预签名 URL（含临时安全令牌）写进了 `externalUrl`；读取时一律丢弃，
  * 只保留 key/通道/过期策略，由调用方按需重新签名。
+ *
+ * pending 行无论通道如何都不保留 URL/过期策略：它只代表「对象已上传、台账未写回」，
+ * 任何落盘的地址都不可信，重试时按 key 重新写回。
  */
 function sanitizeEntry(value: AssetEntry): { entry: AssetEntry; migrated: boolean } {
-  if (!isPresignedChannel(value.externalChannel) || value.externalUrl === undefined) {
+  const presigned = isPresignedChannel(value.externalChannel)
+  if (!presigned && value.externalPending !== true) {
     return { entry: value, migrated: false }
   }
-  const { externalUrl: _discarded, ...rest } = value
+  const { externalUrl: _discarded, externalUrlTtl: _ttl, ...rest } = value
+  if (value.externalPending === true) {
+    const migrated = value.externalUrl !== undefined || value.externalUrlTtl !== undefined
+    return { entry: rest, migrated }
+  }
   return { entry: rest, migrated: true }
 }
 
@@ -266,13 +276,30 @@ export interface UpsertEntryInput {
   externalUrlTtl?: number
 }
 
+/** 写进条目的外链补丁：字段都可缺省，只覆盖给出的部分。 */
+type ExternalPatch = {
+  url?: string | undefined
+  key?: string | undefined
+  channel?: string | undefined
+  ttl?: number | undefined
+  pending?: boolean
+}
+
 /** 只把稳定事实写进台账：预签名通道丢弃 URL，保留 key/通道/过期策略。 */
 function applyExternal(
   entry: AssetEntry,
-  external: { url?: string | undefined; key?: string | undefined; channel?: string | undefined; ttl?: number | undefined },
+  external: ExternalPatch,
 ): void {
   if (external.channel) entry.externalChannel = external.channel
   if (external.key) entry.externalKey = external.key
+  if (external.pending === true) {
+    // 待重试：保留 key 供重试，但绝不保留任何 URL。
+    entry.externalPending = true
+    delete entry.externalUrl
+    delete entry.externalUrlTtl
+    return
+  }
+  delete entry.externalPending
   if (isPresignedChannel(entry.externalChannel)) {
     delete entry.externalUrl
     if (external.ttl !== undefined) entry.externalUrlTtl = external.ttl
@@ -301,10 +328,10 @@ export async function upsertEntry(
       createdAt: existing?.createdAt || new Date().toISOString(),
     }
     applyExternal(entry, {
-      url: input.externalUrl ?? existing?.externalUrl,
-      key: input.externalKey ?? existing?.externalKey,
-      channel: input.externalChannel ?? existing?.externalChannel,
-      ttl: input.externalUrlTtl ?? existing?.externalUrlTtl,
+      ...(input.externalUrl ?? existing?.externalUrl ? { url: input.externalUrl ?? existing?.externalUrl } : {}),
+      ...(input.externalKey ?? existing?.externalKey ? { key: input.externalKey ?? existing?.externalKey } : {}),
+      ...(input.externalChannel ?? existing?.externalChannel ? { channel: input.externalChannel ?? existing?.externalChannel } : {}),
+      ...(input.externalUrlTtl ?? existing?.externalUrlTtl ? { ttl: input.externalUrlTtl ?? existing?.externalUrlTtl } : {}),
     })
     draft.entries = [entry, ...draft.entries.filter(item => item.relative !== input.relative)]
     return entry
@@ -319,6 +346,8 @@ export interface ExternalAttachment {
   url?: string
   /** 预签名 URL 的有效期策略（秒）。 */
   ttl?: number
+  /** 对象已上传但台账未写回：标为待重试，不保留 URL。 */
+  pending?: boolean
 }
 
 /**

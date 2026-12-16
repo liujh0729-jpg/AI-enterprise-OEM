@@ -16,9 +16,11 @@ import {
   normalizeAutomationInput,
   normalizePlan,
   openAutomationEditor,
+  planAutomation,
   previewFileOf,
   previewSkipReason,
   renderAutomationPreview,
+  replanSegment,
   resumeAutomation,
   safeAutomationId,
   saveAutomationRecord,
@@ -27,8 +29,10 @@ import {
   type BuildAutomationResult,
 } from '../src/tools/vectcut/automation.js'
 import type { AutomationPlan, AutomationRecord } from '../src/tools/vectcut/automation-types.js'
+import { checkRawPlan } from '../src/tools/vectcut/plan-check.js'
 import type { LlmRunner } from '../src/llm.js'
 import { CreationService } from '../src/service.ts'
+import { VectcutService } from '../src/app/vectcut-service.js'
 import { defaultSettings } from '../src/settings.ts'
 import type { DramaSettings } from '../src/types.js'
 import type { InstalledDraft, SaveDraftResult } from '../src/tools/vectcut/types.js'
@@ -197,6 +201,30 @@ describe('AI 剪映自动化：取消运行中的任务', () => {
     const failing = () => { throw new Error('unknown job') }
     await expect(serviceWith({ get: failing, kill, list: () => [] }).cancelVectcutAutomation(missing))
       .rejects.toThrow(/已不存在/)
+  })
+
+  it('批量出片逐条启动并过滤空主题，单条失败如实抛出', async () => {
+    await scratchHome('vcauto-batch-')
+    const started: string[] = []
+    const fake = {
+      batchVectcutAutomation: (body: Record<string, unknown>) => VectcutService.prototype.batchVectcutAutomation.call(fake, body),
+      async startVectcutAutomation(body: Record<string, unknown>) {
+        const brief = String(body.brief)
+        started.push(brief)
+        if (brief === '第二条') throw new Error('模型失败')
+        return { automationId: `vcauto-${brief}` }
+      },
+    }
+    const service = Object.create(CreationService.prototype) as CreationService
+    Object.assign(service as unknown as Record<string, unknown>, { vectcutCache: fake })
+    await expect(service.batchVectcutAutomation({ briefs: ['第一条', '  ', '第二条', '第三条'], templateId: 'ad-30s' }))
+      .rejects.toThrow(/模型失败/)
+    expect(started).toEqual(['第一条', '第二条'])
+  })
+
+  it('批量出片没有有效主题时直接报错', async () => {
+    const service = Object.create(CreationService.prototype) as CreationService
+    await expect(service.batchVectcutAutomation({ briefs: ['', '  '] })).rejects.toThrow(/至少需要一个主题/)
   })
 })
 
@@ -720,3 +748,189 @@ async function scratchHome(prefix: string): Promise<string> {
   })
   return home
 }
+
+/** 按顺序返回预设回复的文本模型；记录每次收到的 user 内容，便于断言修复轮。 */
+function sequencedLlm(replies: Array<string | Error>): { llm: LlmRunner; calls: Array<{ system: string; user: string }> } {
+  const calls: Array<{ system: string; user: string }> = []
+  let index = 0
+  const llm = {
+    selection: () => ({ provider: 'test', model: 'test-model' }),
+    complete: async (input: { system: string; user: string }) => {
+      calls.push({ system: input.system, user: input.user })
+      const reply = replies[Math.min(index, replies.length - 1)]
+      index += 1
+      if (reply instanceof Error) throw reply
+      return reply
+    },
+    json: async () => { throw new Error('不应直接调用 json') },
+  } as unknown as LlmRunner
+  return { llm, calls }
+}
+
+const goodPlanJson = JSON.stringify({
+  title: '合规方案',
+  segments: [
+    { narration: '开场钩子', caption: '抓住注意力', durationSec: 3 },
+    { narration: '第二点', caption: '讲清卖点', durationSec: 3 },
+    { narration: '第三点', caption: '给出证据', durationSec: 2 },
+    { narration: '收尾号召', caption: '立即行动', durationSec: 2 },
+  ],
+})
+
+describe('AI 剪映自动化：分镜校验与自动修复', () => {
+  it('按契约列出问题：段数、时长、字幕长度、重复与空段', () => {
+    const input = textOnlyInput({ targetDurationSec: 10 })
+    const issues = checkRawPlan({
+      segments: [
+        { narration: '一', caption: '这是一条明显超过二十个字的超长字幕内容需要被截断检查', durationSec: 0.5 },
+        { narration: '', caption: '', durationSec: 3 },
+        { narration: '三', caption: '重复字幕', durationSec: 3 },
+        { narration: '四', caption: '重复字幕', durationSec: 3 },
+      ],
+    }, input)
+    expect(issues.some(issue => issue.includes('durationSec'))).toBe(true)
+    expect(issues.some(issue => issue.includes('超过 20 字'))).toBe(true)
+    expect(issues.some(issue => issue.includes('重复'))).toBe(true)
+    expect(issues.some(issue => issue.includes('都是空的'))).toBe(true)
+  })
+
+  it('空 segments 直接报没有返回分镜', () => {
+    expect(checkRawPlan({}, textOnlyInput())).toEqual(['没有返回 segments 数组（至少 4 段）。'])
+  })
+
+  it('首版不合规时自动修复一轮，并记录修复提示', async () => {
+    const { llm, calls } = sequencedLlm([
+      JSON.stringify({ segments: [{ narration: '只有一段', durationSec: 2 }] }),
+      goodPlanJson,
+    ])
+    const plan = await planAutomation(llm, textOnlyInput({ targetDurationSec: 10 }))
+    expect(calls).toHaveLength(2)
+    expect(calls[1]?.user).toContain('至少需要 4 段')
+    expect(plan.segments).toHaveLength(4)
+    expect(plan.warnings.some(warning => warning.includes('已自动修复分镜 1 轮'))).toBe(true)
+  })
+
+  it('首版合规时只调用一次', async () => {
+    const { llm, calls } = sequencedLlm([goodPlanJson])
+    const plan = await planAutomation(llm, textOnlyInput({ targetDurationSec: 10 }))
+    expect(calls).toHaveLength(1)
+    expect(plan.segments).toHaveLength(4)
+  })
+
+  it('修复轮失败时沿用首版并给出警告，不让任务失败', async () => {
+    const { llm, calls } = sequencedLlm([
+      JSON.stringify({ segments: [{ narration: '只有一段', durationSec: 2 }] }),
+      new Error('模型超时'),
+    ])
+    const plan = await planAutomation(llm, textOnlyInput({ targetDurationSec: 10 }))
+    expect(calls).toHaveLength(2)
+    expect(plan.segments).toHaveLength(1)
+    expect(plan.warnings.some(warning => warning.includes('自动修复失败'))).toBe(true)
+  })
+
+  it('首版 JSON 非法时带错误重问一次', async () => {
+    const { llm, calls } = sequencedLlm(['不是 JSON', goodPlanJson])
+    const plan = await planAutomation(llm, textOnlyInput({ targetDurationSec: 10 }))
+    expect(calls).toHaveLength(2)
+    expect(calls[1]?.user).toContain('不是合法 JSON')
+    expect(plan.segments).toHaveLength(4)
+  })
+
+  it('素材描述拼进提示词；单个素材理解失败只记警告', async () => {
+    const dir = await scratchDir('vcauto-vision-')
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+    const good = join(dir, 'good.png')
+    const bad = join(dir, 'bad.png')
+    await writeFile(good, png)
+    await writeFile(bad, png)
+    const { llm, calls } = sequencedLlm([goodPlanJson])
+    const seen: string[] = []
+    const plan = await planAutomation(llm, textOnlyInput({ targetDurationSec: 10, mediaPaths: [good, bad] }), undefined, {
+      describeAssets: async (asset) => {
+        seen.push(asset.name)
+        if (asset.name === 'bad.png') throw new Error('视觉模型不可用')
+        return '一杯咖啡放在木桌上'
+      },
+    })
+    expect(seen).toEqual(['good.png', 'bad.png'])
+    expect(calls[0]?.user).toContain('素材内容描述')
+    expect(calls[0]?.user).toContain('一杯咖啡放在木桌上')
+    expect(plan.warnings.some(warning => warning.includes('bad.png 内容理解失败'))).toBe(true)
+  })
+
+  it('没有配置描述器时不调用视觉模型，提示词保持原样', () => {
+    const prompt = buildPlanPrompt(textOnlyInput(), [])
+    expect(prompt.user).not.toContain('素材内容描述')
+  })
+
+  it('校验新字段：字幕过密与关键帧越界', () => {    const issues = checkRawPlan({
+    segments: [
+      { narration: 'a', caption: '一二三四五六七八九十一二三四五六七八九十', durationSec: 1, keyframes: [{ atMs: 500 }, { atMs: 5000 }] },
+    ],
+  }, textOnlyInput({ targetDurationSec: 1 }))
+  expect(issues.some(issue => issue.includes('太密'))).toBe(true)
+  expect(issues.some(issue => issue.includes('关键帧时间落在片段之外'))).toBe(true)
+  })
+
+  it('给了素材时长时检查越界与重复区间，否则不报', () => {
+    const raw = { segments: [
+      { narration: 'a', durationSec: 5, sourceStartSec: 2 },
+      { narration: 'b', durationSec: 5, sourceStartSec: 2 },
+    ] }
+    const input = textOnlyInput({ targetDurationSec: 10 })
+    expect(checkRawPlan(raw, input).some(issue => issue.includes('素材只有'))).toBe(false)
+    const issues = checkRawPlan(raw, input, [6000, 6000])
+    expect(issues.some(issue => issue.includes('素材只有'))).toBe(true)
+    expect(issues.some(issue => issue.includes('同一段素材区间'))).toBe(true)
+  })
+
+  it('归一化保留 emphasis/转场/关键帧，并钳制非法值', () => {
+    const plan = normalizePlan({
+      segments: [{
+        narration: '口播', caption: '重点词字幕', durationSec: 4,
+        emphasis: [0, 2, 2, 99], transition: { type: 'wipe', durationSec: 0.6 },
+        speed: 99, volume: -1, keyframes: [{ atMs: 0, scale: 1 }, { atMs: 3000, scale: 8 }],
+      }, { narration: '二', durationSec: 3 }, { narration: '三', durationSec: 3 }, { narration: '四', durationSec: 3 }],
+    }, textOnlyInput(), [])
+    const first = plan.segments[0]!
+    expect(first.emphasis).toEqual([0, 2])
+    expect(first.transition).toEqual({ type: 'wipe', durationMs: 600 })
+    expect(first.speed).toBe(10)
+    expect(first.volume).toBe(0)
+    expect(first.keyframes?.[1]?.scale).toBe(8)
+  })
+})
+
+describe('AI 剪映自动化：单段局部重写', () => {
+  const basePlan = () => normalizePlan({
+    title: '局部重写',
+    segments: [
+      { narration: '第一段原文', caption: '第一', durationSec: 2 },
+      { narration: '第二段原文', caption: '第二', durationSec: 3 },
+      { narration: '第三段原文', caption: '第三', durationSec: 2 },
+    ],
+  }, textOnlyInput({ generatePreview: false }), [])
+
+  it('只替换目标段，其余段逐字段保留并重算总时长', async () => {
+    const plan = basePlan()
+    const { llm } = sequencedLlm([JSON.stringify({ narration: '第二段改写', caption: '改写', durationSec: 5 })])
+    const next = await replanSegment(llm, textOnlyInput({ generatePreview: false }), plan, 2, '更短更口语')
+    expect(next.segments[0]).toEqual(plan.segments[0])
+    expect(next.segments[2]).toEqual(plan.segments[2])
+    expect(next.segments[1]?.narration).toBe('第二段改写')
+    expect(next.segments[1]?.durationMs).toBe(5000)
+    expect(next.totalDurationMs).toBe(2000 + 5000 + 2000)
+    expect(next.warnings.some(warning => warning.includes('第 2 段已按要求重写'))).toBe(true)
+  })
+
+  it('越界段号与空要求直接报错', async () => {
+    const { llm } = sequencedLlm([goodPlanJson])
+    await expect(replanSegment(llm, textOnlyInput(), basePlan(), 9, '改一下')).rejects.toThrow(/超出范围/)
+    await expect(replanSegment(llm, textOnlyInput(), basePlan(), 1, '  ')).rejects.toThrow(/具体要求/)
+  })
+
+  it('模型返回空文案时报错，不产出半成品', async () => {
+    const { llm } = sequencedLlm([JSON.stringify({ narration: '', caption: '' })])
+    await expect(replanSegment(llm, textOnlyInput(), basePlan(), 1, '重写')).rejects.toThrow(/有效文案/)
+  })
+})

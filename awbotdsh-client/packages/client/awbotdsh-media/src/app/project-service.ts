@@ -15,14 +15,14 @@ import {
   createProject,
   exportProject as exportProjectToDir,
   listProjects,
-  loadCanvas,
+  loadCanvasDocument,
   loadConfigs,
   loadProject,
   projectDir,
   projectSummary,
   readSource,
   removeProject,
-  saveCanvas,
+  saveCanvasDocument,
   saveConfigs,
   saveProject,
   writeSource,
@@ -96,10 +96,13 @@ export class ProjectService extends AppService {
   async projectDetail(id: string): Promise<Record<string, unknown>> {
     const project = await loadProject(this.workspaceDir, id)
     const jobProjects = this.deps.jobProjects
+    const canvas = await loadCanvasDocument(this.workspaceDir, project.id)
     return {
       project: projectSummary(project),
       detail: project,
-      canvas: await loadCanvas(this.workspaceDir, project.id),
+      canvas: canvas.positions,
+      // null 表示旧项目/从未编辑过连线，面板沿用内置主链默认边。
+      canvasEdges: canvas.edges,
       configs: await loadConfigs(this.workspaceDir, project.id),
       jobs: this.jobs?.list()
         .filter(job => jobProjects.projectIdOf(job.id) === project.id)
@@ -246,18 +249,23 @@ export class ProjectService extends AppService {
 
   async canvasOf(id: string): Promise<Record<string, unknown>> {
     await loadProject(this.workspaceDir, id)
-    return { projectId: id, positions: await loadCanvas(this.workspaceDir, id) }
+    const canvas = await loadCanvasDocument(this.workspaceDir, id)
+    return { projectId: id, positions: canvas.positions, edges: canvas.edges }
   }
 
-  async saveCanvasOf(id: string, positions: unknown, layoutVersion?: unknown): Promise<Record<string, unknown>> {
+  /**
+   * 保存画布：`edges` 缺省时保留磁盘上的连线；`null` 表示回到默认主链；数组整体覆盖。
+   * @param edges - 面板请求里的 `edges` 字段。
+   */
+  async saveCanvasOf(id: string, positions: unknown, layoutVersion?: unknown, edges?: unknown): Promise<Record<string, unknown>> {
     const project = await loadProject(this.workspaceDir, id)
-    const saved = await saveCanvas(this.workspaceDir, id, positions)
+    const saved = await saveCanvasDocument(this.workspaceDir, id, positions, edges)
     const version = Number(layoutVersion)
     if (Number.isFinite(version) && version >= 2 && project.canvasLayoutVersion !== version) {
       project.canvasLayoutVersion = version
       await saveProject(this.workspaceDir, project)
     }
-    return { projectId: id, positions: saved }
+    return { projectId: id, positions: saved.positions, edges: saved.edges }
   }
 
   /** 节点参数配置：画布配置层唯一的持久化出口。 */

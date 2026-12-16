@@ -1,0 +1,155 @@
+/**
+ * `platformComputeOnly` 与分类默认：
+ *
+ * ① 平台 model-config 新增 `platformComputeOnly`，缺省 false，并持久化到
+ *    model-providers.json 与本插件设置命名空间（仅值变化时写）。
+ * ② 为 true 时不再注册/保留 AIPDD 行，但用户已存的 AIPDD 凭据必须保留；
+ *    为 false 时恢复原有行为。
+ * ③ `awbotdshModelDefaults.get(kind)` 从同一命名空间的 `modelDefaults` 读取。
+ */
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { ModelChannelSync } from '../src/models/channels.ts'
+import { modelDefaultsOf } from '../src/models/types.ts'
+
+let home = ''
+let previousHome: string | undefined
+
+beforeAll(async () => {
+  previousHome = process.env.DSH_HOME
+  home = await mkdtemp(join(tmpdir(), 'awbotdsh-compute-only-'))
+  process.env.DSH_HOME = home
+})
+
+afterAll(async () => {
+  if (previousHome === undefined) delete process.env.DSH_HOME
+  else process.env.DSH_HOME = previousHome
+  await rm(home, { recursive: true, force: true })
+})
+
+beforeEach(async () => {
+  await rm(join(home, 'awbotdsh-link'), { recursive: true, force: true })
+})
+
+interface Harness {
+  sync: ModelChannelSync
+  settings: { providers: Record<string, Record<string, unknown>>; ns: Record<string, unknown> }
+  mutations: Array<{ ns: string; ops: unknown[] }>
+  credentials: Map<string, string>
+}
+
+/** Minimal host: one llm-pi-ai namespace plus this plugin's own namespace. */
+function harness(modelConfig: Record<string, unknown>, options: { aipddKey?: string; aipddRow?: boolean } = {}): Harness {
+  const settings: Harness['settings'] = {
+    providers: options.aipddRow === false
+      ? {}
+      : { aipdd: { displayName: 'AIPDD（AIworkin）', apiKeyEnv: 'AIPDD_API_KEY', baseURL: 'https://app.aipdd.work/v1', models: [{ id: 'aipdd-chat' }] } },
+    ns: { platformComputeOnly: false, modelDefaults: {} },
+  }
+  const mutations: Harness['mutations'] = []
+  const credentials = new Map<string, string>()
+  if (options.aipddKey !== undefined) credentials.set('AIPDD_API_KEY', options.aipddKey)
+  const host = {
+    settings: {
+      describe: () => [
+        { ns: 'llm-pi-ai', value: { providers: settings.providers } },
+        { ns: 'awbotdsh-api-link', value: settings.ns },
+      ],
+      mutate: async (ns: string, ops: Array<{ op: 'set' | 'unset'; path: string[]; value?: unknown }>) => {
+        mutations.push({ ns, ops })
+        if (ns === 'awbotdsh-api-link') {
+          for (const op of ops) {
+            const key = op.path[0]
+            if (op.op === 'set' && key !== undefined) settings.ns[key] = op.value
+          }
+        }
+        if (ns === 'llm-pi-ai') {
+          for (const op of ops) {
+            const [, id] = op.path
+            if (op.path[0] !== 'providers' || id === undefined) continue
+            if (op.op === 'set') settings.providers[id] = op.value as Record<string, unknown>
+            else delete settings.providers[id]
+          }
+        }
+      },
+    },
+    credentials: {
+      describe: async (ref: string) => ({ configured: credentials.has(ref), writable: true }),
+      set: async (ref: string, value: string) => { credentials.set(ref, value) },
+      unset: async (ref: string) => { credentials.delete(ref) },
+    },
+  } as unknown as Context
+  const account = {
+    session: () => ({ baseUrl: 'https://platform.test', hostToken: 'host-token', siteName: '测试站' }),
+    botCall: async () => modelConfig,
+  }
+  const sync = new ModelChannelSync({
+    account: account as never,
+    services: () => host,
+    logger: { warn: () => undefined },
+  })
+  return { sync, settings, mutations, credentials }
+}
+
+async function writeGrant(grant: Record<string, unknown>): Promise<void> {
+  const { mkdir } = await import('node:fs/promises')
+  await mkdir(join(home, 'awbotdsh-link'), { recursive: true })
+  await writeFile(join(home, 'awbotdsh-link', 'model.json'), JSON.stringify(grant), 'utf8')
+}
+
+describe('platformComputeOnly parsing', () => {
+  it('缺省为 false 并持久化到 manifest', async () => {
+    const { sync } = harness({ channels: [] })
+    const status = await sync.sync(true)
+    expect(status.platformComputeOnly).toBe(false)
+    const manifest = JSON.parse(await readFile(join(home, 'awbotdsh-link', 'model-providers.json'), 'utf8')) as Record<string, unknown>
+    expect(manifest.platformComputeOnly).toBe(false)
+  })
+
+  it('平台下发 true 时写入状态、manifest 与设置命名空间', async () => {
+    const { sync, settings, mutations } = harness({ channels: [], platformComputeOnly: true })
+    const status = await sync.sync(true)
+    expect(status.platformComputeOnly).toBe(true)
+    expect(settings.ns.platformComputeOnly).toBe(true)
+    expect(mutations.some(row => row.ns === 'awbotdsh-api-link')).toBe(true)
+    const manifest = JSON.parse(await readFile(join(home, 'awbotdsh-link', 'model-providers.json'), 'utf8')) as Record<string, unknown>
+    expect(manifest.platformComputeOnly).toBe(true)
+    // 值未变化时不再重复写。
+    await sync.sync(true)
+    const nsWrites = mutations.filter(row => row.ns === 'awbotdsh-api-link').length
+    expect(nsWrites).toBe(1)
+  })
+})
+
+describe('platformComputeOnly gating', () => {
+  it('开启时不注册 AIPDD 行，且保留用户已存的 AIPDD 凭据', async () => {
+    await writeGrant({ channelId: 0, baseUrl: 'https://app.aipdd.work/v1', apiKey: 'sk-grant', model: 'aipdd-chat' })
+    const { sync, settings, credentials } = harness({
+      channels: [{ key: 'aipdd', name: 'AIPDD', baseUrl: 'https://app.aipdd.work/v1', apiKey: 'sk-channel', protocol: 'openai', models: ['aipdd-chat'] }],
+      platformComputeOnly: true,
+    }, { aipddKey: 'sk-user-kept' })
+    const status = await sync.sync(true)
+    expect(status.providers.map(row => row.id)).not.toContain('aipdd')
+    expect(Object.hasOwn(settings.providers, 'aipdd')).toBe(false)
+    expect(credentials.get('AIPDD_API_KEY')).toBe('sk-user-kept')
+  })
+
+  it('关闭时恢复原有 AIPDD 行注册', async () => {
+    const { sync, settings } = harness({
+      channels: [{ key: 'aipdd', name: 'AIPDD', baseUrl: 'https://app.aipdd.work/v1', apiKey: 'sk-channel', protocol: 'openai', models: ['aipdd-chat'] }],
+      platformComputeOnly: false,
+    })
+    const status = await sync.sync(true)
+    expect(status.providers.map(row => row.id)).toContain('aipdd')
+    expect(settings.providers.aipdd?.apiKeyEnv).toBe('AIPDD_API_KEY')
+  })
+})
+
+describe('model defaults', () => {
+  it('只保留十个合法分类键中的已设置值', () => {
+    expect(modelDefaultsOf({ text: 'a', vision: 'b', other: 'x', asr: ' ' })).toEqual({ text: 'a', vision: 'b' })
+  })
+})

@@ -3,11 +3,10 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pluginRoot } from '../../settings.ts'
-import { importAxureRp } from './importer.ts'
 import { pdfFromJpegs } from './pdf.ts'
 import { rasterizeSvg } from './raster.ts'
 import { renderHtml, renderMarkdown, renderSvg, renderTextSheet, type RenderAsset } from './render.ts'
-import { writeZip } from '../mindmap/xmind/zip.ts'
+import { packPackage, readPackage } from './package.ts'
 import {
   applyPatch,
   findNode,
@@ -64,6 +63,23 @@ function countNodes(pages: PrototypePage[]): number {
 
 function mimeOf(ext: string): string {
   return ext === 'png' ? 'image/png' : 'image/jpeg'
+}
+
+/** AI 设计的输入与结果：设计器由日常工作域装配，服务不直接持有模型。 */
+export interface DesignInput {
+  prompt: string
+  pageId?: string
+  selectedNodeId?: string
+}
+
+export interface DesignResult {
+  doc: PrototypeDoc
+  reply: string
+  ops: number
+}
+
+export interface PrototypeDesignerLike {
+  turn(doc: PrototypeDoc, input: DesignInput, signal?: AbortSignal): Promise<{ reply: string; ops: PrototypeOp[] }>
 }
 
 export interface PrototypeServiceOptions {
@@ -214,19 +230,14 @@ export class PrototypeService {
     })
   }
 
-  importRp(bytes: Uint8Array, options: { fileName: string; title?: string; keepSource?: boolean }): Promise<PrototypeDoc> {
+  /** 导入 HTML 文件包（zip）：prototype.json 为文档，assets/ 为图片原件。 */
+  importPackage(bytes: Uint8Array, options: { title?: string } = {}): Promise<PrototypeDoc> {
     return this.enqueue(async () => {
-      const result = importAxureRp(bytes, options.fileName)
+      const id = randomUUID()
+      const result = readPackage(bytes, { id, ...(options.title ? { title: options.title } : {}) })
       const doc = result.doc
-      if (options.title?.trim()) doc.title = options.title.trim().slice(0, PROTOTYPE_LIMITS.title)
-      const dir = this.docDir(doc.id)
       await mkdir(this.assetsDir(doc.id), { recursive: true })
       for (const [name, asset] of result.assets) await writeFile(join(this.assetsDir(doc.id), name), asset.bytes)
-      if (options.keepSource) {
-        await mkdir(join(dir, 'sources'), { recursive: true })
-        await writeFile(join(dir, 'sources', safeFileName(options.fileName)), bytes)
-      }
-      if (doc.importReport) await this.atomicWrite(join(dir, 'import-report.json'), JSON.stringify(doc.importReport))
       await this.persist(doc.id, doc)
       await this.writeThumb(doc.id, doc)
       return doc
@@ -276,6 +287,26 @@ export class PrototypeService {
     return this.mutate(id, expectedRevision, (doc) => {
       ops.forEach((op, index) =>{  applyOp(doc, op, `ops[${index}]`) })
     })
+  }
+
+  /**
+   * AI 设计：模型给出 reply 与一组操作，操作在 revision 保护下整批应用；
+   * 没有操作时只返回说明，不改文档。
+   */
+  async design(
+    id: string,
+    designer: PrototypeDesignerLike,
+    input: DesignInput,
+    expectedRevision?: number,
+  ): Promise<DesignResult> {
+    const doc = await this.get(id)
+    if (expectedRevision !== undefined && doc.revision !== expectedRevision) {
+      throw new PrototypeError('revision_conflict', `文档已在别处更新（当前版本 ${doc.revision}，期望 ${expectedRevision}）；请先重新读取`, 'revision')
+    }
+    const result = await designer.turn(doc, input)
+    if (!result.ops.length) return { doc, reply: result.reply, ops: 0 }
+    const next = await this.apply(id, result.ops, expectedRevision)
+    return { doc: next, reply: result.reply, ops: result.ops.length }
   }
 
   textPatch(id: string, changes: TextChange[], expectedRevision?: number): Promise<PrototypeDoc> {
@@ -387,14 +418,8 @@ export class PrototypeService {
       return { filename: `${base}.html`, type: 'text/html; charset=utf-8', body: renderHtml(doc, assets.lookup, options) }
     }
     if (format === 'zip') {
-      const html = renderHtml(doc, assets.lookup, options)
       try {
-        const body = writeZip([
-          { name: 'index.html', data: Buffer.from(html, 'utf8') },
-          { name: 'prototype.json', data: Buffer.from(JSON.stringify(doc, null, 2), 'utf8') },
-          { name: 'README.txt', data: Buffer.from('AWBotDSH 原型导出：直接用浏览器打开 index.html。', 'utf8') },
-        ])
-        return { filename: `${base}.zip`, type: 'application/zip', body }
+        return { filename: `${base}.zip`, type: 'application/zip', body: packPackage(doc, assets.lookup) }
       } catch (error) {
         throw new PrototypeError('zip_failed', error instanceof Error ? error.message : String(error), 'zip')
       }

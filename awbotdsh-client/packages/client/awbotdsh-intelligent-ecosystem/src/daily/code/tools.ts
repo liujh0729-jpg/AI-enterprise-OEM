@@ -179,18 +179,22 @@ export function codeTools (service: CodeService): ToolDefinition[] {
     }),
     defineTool({
       name: 'daily_code_preview',
-      description: 'Return the local preview URL when a run has exposed a port, or take a headless Chrome screenshot of that page. 中文：运行输出里识别到本机端口后返回预览地址；screenshot=true 时用本机 Chrome/Chromium 无头截图并返回图片路径。',
+      description: 'Return the local preview URL when a run has exposed a port, take a headless Chrome screenshot of that page, or open the live preview inside the coding workbench. 中文：运行输出里识别到本机端口后返回预览地址；screenshot=true 时用本机 Chrome/Chromium 无头截图并返回图片路径；embed=true 时把该地址送进编程工作台的内嵌实时预览，让人在面板里直接看效果。',
       parameters: {
         runId: { type: 'number' as const, required: true, description: '运行 id。' },
         screenshot: { type: 'boolean' as const, description: 'true 时截取网页截图；需要环境监测里检测到 Chrome/Chromium。' },
+        embed: { type: 'boolean' as const, description: 'true 时在编程工作台内嵌预览该地址（只限本机 127.0.0.1）。' },
       },
       output,
       deferLoading: true,
-      execute: async (args: Record<string, unknown>) => jsonValue(
-        args.screenshot === true
-          ? await service.webScreenshot(num(args.runId))
-          : service.preview(num(args.runId)),
-      ),
+      execute: async (args: Record<string, unknown>) => {
+        const runId = num(args.runId)
+        if (args.screenshot === true) return jsonValue(await service.webScreenshot(runId))
+        const preview = service.preview(runId)
+        // embed=true 只是明确告诉模型：地址已可内嵌，工作台的「自动预览」会把运行中的端口直接显示出来。
+        if (args.embed === true) return jsonValue({ ...preview, embedded: true, hint: '编程工作台的自动预览会显示这个本机端口；没有打开「编程」卡片时先让人打开。' })
+        return jsonValue(preview)
+      },
     }),
     defineTool({
       name: 'daily_code_artifacts',
@@ -275,6 +279,42 @@ export function codeTools (service: CodeService): ToolDefinition[] {
         }
         const serial = text(args.serial)
         return jsonValue(await service.androidLook(num(args.projectId), serial || undefined))
+      },
+    }),
+    defineTool({
+      name: 'daily_code_ios',
+      description: 'Read or operate the iOS simulator on macOS (xcrun simctl): screenshot the simulator, boot a device, install and launch a built .app, tap a coordinate, type text, press home/back or scroll. 中文：在 macOS 上读取或操作 iOS 模拟器：截图、启动模拟器、安装并打开构建出的 .app、按坐标点按、输入文字、按 home/back 键或滚动。非 macOS 会明确报错。',
+      parameters: {
+        action: { type: 'string' as const, enum: ['look', 'boot', 'open', 'tap', 'type', 'key', 'scroll'], required: true, description: '要执行的动作。' },
+        x: { type: 'number' as const, description: 'tap 时的横坐标。' },
+        y: { type: 'number' as const, description: 'tap 时的纵坐标。' },
+        text: { type: 'string' as const, description: 'type 时要输入的文字。' },
+        key: { type: 'string' as const, enum: ['home', 'back'], description: 'key 时发送的按键。' },
+        direction: { type: 'string' as const, enum: ['up', 'down'], description: 'scroll 时的方向。' },
+        appPath: { type: 'string' as const, description: 'open 时要安装的 .app 目录；省略时用工程产物里最新的 .app。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => {
+        if (args.action === 'boot') return jsonValue(await service.iosBoot())
+        if (args.action === 'open') return jsonValue(await service.iosOpen(text(args.appPath)))
+        if (args.action === 'tap') {
+          await service.iosTap(Number(args.x), Number(args.y))
+          return jsonValue(await service.iosLook())
+        }
+        if (args.action === 'type') {
+          await service.iosType(text(args.text))
+          return jsonValue(await service.iosLook())
+        }
+        if (args.action === 'key') {
+          await service.iosKey(text(args.key) === 'back' ? 'back' : 'home')
+          return jsonValue(await service.iosLook())
+        }
+        if (args.action === 'scroll') {
+          await service.iosScroll(text(args.direction) === 'down' ? 'down' : 'up')
+          return jsonValue(await service.iosLook())
+        }
+        return jsonValue(await service.iosLook())
       },
     }),
   ]

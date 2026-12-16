@@ -4,18 +4,24 @@ AWBotDSH / DeepSeek Harness 的影视生产插件。侧边栏入口「创作」�
 
 **小说 → 设定集 → 分集 → 故事 → 剧本/分镜 → 人物卡/场景 → 首帧 → 视频 → 配音/字幕 → 成片**
 
+## Summary
+
+AWBotDSH 影视生产插件：把小说一路做成成片，覆盖设定集、分集、故事、剧本与分镜、人物卡、场景、首帧、逐镜视频、配音与字幕。画布按项目保存节点、连线与提示词预设；内置 30 个工具的原生工具箱覆盖文本、图片、视频与音频任务，不依赖 Python 后端；ComfyUI 工作台与 VectCut 剪辑草稿自动化在本机完成编辑。文本走宿主模型网关，图片 / 视频 / 语音阶段可选接入 AIPDD 多模态插件，所有产物都保存在本地项目目录。
+
 ## 界面入口
 
-首页是卡片式入口，与智慧分析保持一致：**5 个主入口**，另加 1 张「3D / 白模」素材卡（只做导入与预览），卡片总数 6。
+首页（创作工作台）是卡片式入口，与智慧分析保持一致，只有一个板块：
 
+**图像与音视频**（6 张卡）：
+
+- **AI图像创作**：全屏图层工作台 + 右侧「AI图像工具」5 项能力（文生图 / 图生图 / 去水印 / 修复放大 / 智能消除，见下文）。
 - **音视频工具**：直接打开插件内置的原生工具箱（30 个工具），不需要先建项目。
 - **影视画布**：只有画布需要先建 / 选择项目；进入项目后包含「画布 / 剧集 / 提示词预设」。
 - **AI 剪映自动化**：输入主题或口播稿，生成分镜并安装剪映 / CapCut 草稿（见下文与环境文档）。
-- **ComfyUI**：直接打开插件内置的 ComfyUI 工作台（节点编辑、AI 操作、改动历史、图片库、任务队列）；连接地址在面板的「连接设置」里配置。
-- **AI图像创作**：全屏图层工作台 + 右侧「AI图像工具」5 项能力（文生图 / 图生图 / 去水印 / 修复放大 / 智能消除，见下文）。
-- **3D / 白模**（素材卡）：导入本机 Blender 白模与 3D 预演视频统一查看，不做 3D 渲染。
+- **3D导演台**：同一页两个页签，「场景导演台」搭场景、摆人物骨骼、设机位与关键帧并导出运镜参考视频；「白模与预演」导入本机 Blender 白模与 3D 预演视频查看，不做 3D 渲染。
+- **ComfyUI**：直接打开插件内置的 ComfyUI 工作台（节点编辑、AI 操作、改动历史、图片库、任务队列）；连接地址在面板的「连接设置」里配置。它依赖本机服务，固定为最后一张卡。
 
-> 原首页「图像创作工具」卡片已移除，图像能力并入「AI图像创作」编辑器；内部 action `open-image-tools` 仅作为旧深链兼容保留。
+原「自媒体运营」三张卡（多平台内容分发、公众号长文创作、社媒多平台帖文）已下线并并入智慧生态插件的 AI Word/Markdown/HTML/社媒编辑器；本插件首页不再提供对应入口。
 
 ## 文档
 
@@ -31,7 +37,7 @@ AWBotDSH / DeepSeek Harness 的影视生产插件。侧边栏入口「创作」�
 - 项目级「提示词预设」：故事文风、分镜约束、首帧 / 人物 / 场景 / 视频画面风格可查看、编辑、恢复默认，保存在项目的 `project.json`，生成链路即时使用。
 - 文本走 DSH 模型网关；图片 / 视频 / 语音**可选**走 AWBotDSH AIPDD 多模态插件（`dsh-awbotdsh-aipdd`）网关。未安装该插件时，面板、项目存储、本地后端与文本链路照常工作，只有媒体阶段提示接入。本插件不保存模型 Key、不自建模型网关。
 - 所有图片、视频、配音、字幕、成片都下载/写入本地项目目录；项目里只保存本地相对路径。
-- 可选火山 TOS：需要公网 URL 的场景（如视频首帧）可自动上传并回传预签名 URL；也可以让 Agent 调 `drama_tos` 上传任意产物。
+- 资产主通道是数字资产：素材交给上游模型时优先走平台资产服务（`awbotdshPlatformAssets`，由 `awbotdsh-api-link` 提供）；该服务未接入时才用本机 IPv6 直连（需填写可被外部访问的公开地址）。阿里云 / 腾讯云 / TOS 等对象存储由数字资产管理在「设置 → 应用设置 → 数字资产」里显式选择，本插件只保留旧台账条目的签名兼容。需要公网 URL 的场景（如视频首帧）会先尝试平台资产上传；也可以让 Agent 调 `drama_tos` 上传任意产物。
 - 预留「原样画布」：设置页填写当前 AIPDD 画布地址后，项目页会出现「原样画布」tab，直接 iframe 嵌入当前系统的画布；留空则使用内置核心画布。
 
 ## 界面语言
@@ -56,16 +62,15 @@ AWBotDSH / DeepSeek Harness 的影视生产插件。侧边栏入口「创作」�
 
 ## AI 剪映自动化
 
-首页「AI 剪映自动化」卡片（纯本地）是三个页签的工作区：模板库（默认）/ 预设库 / 草稿库，右上角是页内「设置」。
+首页「AI 剪映自动化」卡片（纯本地）是三个页签的工作区：模板库（默认）/ 预设库 / 草稿库。
 
-- **模板库**：12 个内置精选模板与用户自建模板（「我的」）在同一个网格里混排，可按 全部 / 精选 / 我的 与品类筛选；顶部主按钮是「创建模板」。创建类型为口播模板（voiceover）/ 图文模板（storyboard）/ 混剪模板（montage）。
+- **模板库**：12 个内置精选模板与用户自建模板（「我的」）在同一个网格里混排，可按 全部 / 精选 / 我的 与品类筛选；顶部主按钮是「创建模板」。创建类型为口播模板（voiceover）/ 图文模板（storyboard）/ 混剪模板（montage）。精选模板卡片带 4 秒案例短片，短片随包存放在 `assets/template-previews/`，运行时只经本地接口 `/api/drama/vectcut/template/preview` 读取，不联网。
 - **深度制作**：点「创建模板」或模板卡上的「使用模板」后进入同一套表单——主题/口播稿、本机素材、画幅、风格、时长 → 生成分镜方案 → 生成草稿 → 预览并安装到剪映/CapCut；创建模板时填了模板名会先保存为「我的模板」（保存失败只提示，不阻断生成）。
-- **预设库**：内置 8 个文字预设（开场钩子、三点卖点、价格权益、片尾 CTA、对比测评、门店信息、教程步骤、剧情悬念）排在前面并标记「内置」，不可删除、不可改名，可直接 inspect/套用；用户自建预设在后面。新建入口是「从最近生成创建」，只列已完成（done）且带 projectId 的自动化记录；预设库没有「从项目提取」下拉。
+- **预设库**：内置 8 个文字预设（开场钩子、三点卖点、价格权益、片尾 CTA、对比测评、门店信息、教程步骤、剧情悬念）排在前面并标记「内置」，不可删除、不可改名，可直接 inspect/套用；用户自建预设在后面。新建入口是「从最近生成创建」，只列已完成（done）且带 projectId 的自动化记录；预设库没有「从项目提取」下拉。点「套用」后表单出现在预设库顶部。
 - **草稿库**：列出 `$DSH_HOME/awbotdsh-vectcut/drafts` 下的本地草稿（封面、时长、轨道/素材数），支持重命名、复制、删除、安装到剪映和导入已有剪映/CapCut 草稿目录。
 - **生成结果区**：安装到剪映、打开剪映 / CapCut、保存为我的模板、保存为预设、重新规划。
-- **页内设置**：剪辑草稿目录在这里配置；项目目录与素材同步在首页「设置 → 影视生产设置」。
 
-- 输入为本机绝对路径素材（视频/图片/音频），不接收 URL；任务记录在 `$DSH_HOME/awbotdsh-media/vectcut-automation/`；草稿目录取自「AI 剪映自动化 → 设置 → 剪辑草稿目录」，空则 `$DSH_HOME/awbotdsh-vectcut`。
+- 输入为本机绝对路径素材（视频/图片/音频），不接收 URL；任务记录在 `$DSH_HOME/awbotdsh-media/vectcut-automation/`；草稿目录取自「设置 → 创作 → AI 剪映自动化 → 剪辑草稿目录」，空则 `$DSH_HOME/awbotdsh-vectcut`。
 - 环境要求与降级：缺文本模型直接报错并提示配置位置；缺剪映/CapCut 时草稿仍保存、返回 `installError`；缺 ffmpeg 时跳过预览；缺 ffprobe 时规划阶段给出素材读取警告。探测器序、环境变量覆盖与验收步骤见 [docs/vectcut-automation-environment.md](docs/vectcut-automation-environment.md)。
 - 取消：运行中的自动化可在页面直接「取消任务」；后台任务由宿主任务管理承载，接口 `POST /api/drama/vectcut/automation/cancel` 同步把自动化记录置为 `cancelled`。
 - 不生成图片/视频/语音、不做剪映 UI 自动化、不访问网络。
@@ -74,24 +79,24 @@ AWBotDSH / DeepSeek Harness 的影视生产插件。侧边栏入口「创作」�
 
 设置页（`/drama/settings`）左侧固定 3 个分区：
 
-- **创作**（id 仍为 `production`）：外观、默认画幅、集数/每集 beat、音色与媒体并发、原样画布地址，以及「目录与同步」——工作区目录与产物同步（影视项目 / 本地 / 云）。
+- **创作**（id 仍为 `production`）：外观、默认画幅、集数/每集 beat、音色与媒体并发、原样画布地址；「AI 剪映自动化」小节配置剪辑草稿目录；「目录与同步」小节配置工作区目录与产物同步（影视项目 / 本地 / 云）。
 - **模型**：9 类模型目录与「创作默认 / 继承全局」；分区末尾只读展示文本模型与媒体网关连接状态。第三方模型提供商（含火山引擎 AI MediaKit）在「设置 → 模型 → 第三方提供商」里添加。
-- **资产（OSS）**：资产通道（本地 / 阿里云 / 腾讯云 / 火山 TOS）与 TOS 桶、AK/SK、公网地址等表单；通道选 TOS 时展开 TOS 表单。
+- **资产**：只有两个默认勾选的开关（IPv6 本机直连、AWBotDSH 数字资产管理）与 IPv6 公开地址输入，外加保存与「测试资产来源」。这里不再配置 OSS / TOS 的桶与密钥；数字资产管理未就绪时提示去「设置 → 应用设置 → 数字资产」配置。两项都不勾时保存被禁用并提示至少选一项。
 
-剪辑草稿目录在「AI 剪映自动化 → 设置 → 剪辑草稿目录」里配置。
+剪辑草稿目录在「设置 → 创作 → AI 剪映自动化 → 剪辑草稿目录」里配置；AI 剪映自动化工作区内不再有独立设置按钮。
 
-旧的「影视资产与目录 / MediaKit / 模型网关 / 资产外链 / 火山 TOS」已合并进这 3 个分区（「影视生产设置」仍作为第一个分区；「影视资产与目录」不再作为独立分区出现）；旧分区 id 会映射到新分区，升级后不会停在空页签。
+旧分区 id（`directory`、`gateway`、`mediakit`、`assetChannel`、`tos`）会映射到新分区，升级后不会停在空页签。
 
 ## 模型
 
-- 设置 → 模型：按「图片 / 视频 / 音频 / 音乐 / 文本 / 视觉理解 / 向量（Embedding）/ 超清 / 其它」9 类列出模型。系统不预置任何默认（含超清）；用户点「设为默认」才保存，不选就没有默认；「其它」分类不设默认。
-- 默认两层：创作默认留空时按分类继承宿主/平台的全局默认（文本、视觉理解、图片、视频、音频），可「恢复继承」清掉创作自己的值；音乐、Embedding、超清没有可继承的全局默认，只能由用户设为默认。
+- 设置 → 模型：按「图片 / 视频 / 音频 / 音乐 / 文本 / 视觉理解 / 分镜修复 / 向量（Embedding）/ 超清 / 其它」10 个页签列出模型；字幕识别（ASR）归在音频页签，不单独设页签。系统不预置任何默认（含超清）；用户点「设为默认」才保存，不选就没有默认；「其它」只展示，不持久化、不设默认。
+- 默认继承：顺序为**显式 → 创作默认 → 全局默认**，全局默认里 `awbotdshModelDefaults` 的分类默认（设置 → 模型的分类默认，可选服务，未接入时跳过）先于平台默认，文本再优先宿主默认模型选择。分类键为 text / vision / image / video / audio / asr / music / repair / embedding / enhance（不含 other）。可「恢复继承」清掉创作自己的值（空串即继承）。`repair` 除创作默认外也参与全局继承：修复步骤取创作 `repairSelection`，否则全局 repair 默认，最后回落主文本模型。
 - 来源：文本与视觉理解来自宿主 `ctx.llm` 目录；图片/视频/音频/音乐/ASR/Embedding/超清来自宿主模型目录的同能力分类。超清完全以宿主目录为准（配置 MediaKit 等超清模型后才列出）；未设默认时超清生成走 MediaKit 标准增强，不阻塞。
 - 文本：走宿主 `ctx.llm`。默认跟随 Harness 的默认模型；也可以在「设置 → 模型 → 文本」固定 provider/model。
 - 媒体（可选）：通过 `ctx.get('aipddMedia')?.api` 复用 AIPDD 网关客户端与 `AIPDD_API_KEY`；该服务来自其它插件，未接入时媒体能力明确不可用，不阻塞插件启动；图片生成/编辑、`/videos`、`/audio/speech` 都由 AIPDD 多模态插件负责。没有 Key 时媒体阶段会明确提示配置位置，不伪造产物。
 - MediaKit：火山 AI MediaKit 在「设置 → 模型 → 第三方提供商」里添加和配置；超清与成片增强复用同一套凭据。
 - 超清增强（可选）：视频节点选「超清（AI MediaKit）」后，逐镜视频生成完会再走 MediaKit 增强；节点与画布合成都复用同一套 MediaKit 凭据，未配置时会直接报错说明。凭据由「设置 → 模型 → 第三方模型提供商」里的「火山引擎 AI MediaKit」持有（档案只存引用，Key 只进凭据库），旧环境变量 `VOLCENGINE_MEDIAKIT_API_KEY` / `VOLCENGINE_API_KEY` 仍然兼容。成片增强：通过 `ctx.get('aipddMedia')?.volc` 复用 MediaKit 客户端；`drama_media(kind='enhance', engine='auto')` 有 MediaKit 凭据时走云端，否则用本机 ffmpeg 放大并轻度锐化。`engine='local'` 强制本机，`engine='volc'` 强制 MediaKit；MediaKit 是独立付费能力，调用前需用户确认。
-- OSS：可选火山 TOS，使用其 S3 兼容虚拟主机端点（`bucket.tos-s3-<region>.volces.com`，SigV4）。AK/SK 只存 DSH 凭据服务（`VOLC_TOS_ACCESS_KEY_ID` / `VOLC_TOS_SECRET_ACCESS_KEY` / `VOLC_TOS_SESSION_TOKEN`），不写 `settings.json`、不回显。
+- 对象存储（旧通道）：设置页不再提供 OSS / TOS 表单，资产去向由数字资产管理决定。已存在的火山 TOS 配置仍可被 `drama_tos` 与旧台账条目使用（S3 兼容虚拟主机端点 `bucket.tos-s3-<region>.volces.com`，SigV4）；AK/SK 只存 DSH 凭据服务（`VOLC_TOS_ACCESS_KEY_ID` / `VOLC_TOS_SECRET_ACCESS_KEY` / `VOLC_TOS_SESSION_TOKEN`），不写 `settings.json`、不回显。
 
 ## 环境检测
 
@@ -106,7 +111,7 @@ AWBotDSH / DeepSeek Harness 的影视生产插件。侧边栏入口「创作」�
 ## 白模 / 3D 预演
 
 - 白模 / Previz 视频支持导入、列表与删除：只接受本机绝对路径的 mp4/mov/webm/mkv（2GB 以内），复制到项目 `white-model/` 并记录来源路径；同名文件绝不覆盖，可经 `/drama-media/<projectId>/<file>` 预览。
-- 入口：首页「3D / 白模」素材卡，以及画布上的「白模素材」节点；对应接口 `POST /api/drama/white-model/import`、`/white-model/remove` 与 `GET /api/drama/white-model/list`。
+- 入口：首页「3D导演台」的「白模与预演」页签，以及画布上的「白模素材」节点；对应接口 `POST /api/drama/white-model/import`、`/white-model/remove` 与 `GET /api/drama/white-model/list`。
 - 不做 3D 渲染；Blender 与 ComfyUI 仅在「设置 → 环境检测」中检测并给下载链接，本插件不调用它们渲染，也不生成 3D 场景。
 
 ## 画布节点
@@ -154,7 +159,7 @@ AWBotDSH / DeepSeek Harness 的影视生产插件。侧边栏入口「创作」�
 
 - HTTP：规范前缀 `/api/creation/v1`（契约见 [docs/CONTRACT.md](docs/CONTRACT.md) §1、代码见 `src/api/v1-routes.ts` 与 `src/contract/http.ts`）。**已实现**的只读资源：`GET /projects`、`GET /projects/{id}`、`/projects/{id}/canvas`、`/projects/{id}/assets`、`GET /models`、`GET /jobs/{id}`，以及 SSE `/jobs/{id}/events`；**已实现**的写命令：`POST /projects`、`PATCH|DELETE /projects/{id}`、`PUT /projects/{id}/canvas`、`PUT /projects/{id}/canvas/configs`、`POST /projects/{id}/generation-runs`、`POST /projects/{id}/artifacts/{artifactId}/bind`、`POST /jobs/{id}/cancel|resume`。删除项目必须显式确认（`?confirm=true` 或 `{ "confirm": true }`，否则 409）；绑定要求 `groupId`/`episode`/`beat`/`slot` 四字段齐全；`resume` 尚未实现，已知任务恒 409 + `details.implemented=false`。写命令支持 `Idempotency-Key`（持久化、24h TTL、同 key 串行）。契约里列出的 `/source`、`/episodes`、`/beats`、`GET /artifacts`、`GET /jobs`、`/models/{ref}/capabilities`、`/settings` 仍是目标态，当前未在 v1 开放；旧 `/api/drama` 只作兼容适配层，不新增 action。v1 成功体统一 `{ data }`，失败统一 `{ error: { code, message, requestId, retryable, details? } }`，列表走 `cursor` + `limit` 游标分页，DTO 不泄漏本机路径。
 - 契约代码：`src/contract/` 只放类型与 schema（`project` / `artifact` / `job` / `model` / `http` / `ids` / `errors`），不含运行时业务；用例编排在 `src/app/`，产物存储在 `src/library/`。
-- **Artifact（产物）没有「状态」**：写入即终态、文件永不覆盖，重新生成产生新版本（`ArtifactVersion`）；同槽位候选归入 `ArtifactGroup`，主选由 `Binding` 记录。每条产物必须带 provenance（provider / model / channel / paramsHash / jobId…）与可选 cost，没有 provenance 不得进入候选组或绑定。落盘在项目 `artifacts/{files,records,groups,bindings}`，读取只认 `records/`，不完整的提交不可见。
+- **Artifact（产物）没有「状态」**：写入即终态、文件永不覆盖，重新生成产生新版本（`ArtifactVersion`）；同槽位候选归入 `ArtifactGroup`，主选由 `Binding` 记录。每条产物必须记录生成来源（provider / model / channel / paramsHash / jobId…）与可选 cost，缺少生成来源的产物不得进入候选组或绑定。落盘在项目 `artifacts/{files,records,groups,bindings}`，读取只认 `records/`，不完整的提交不可见。
 - **Job（任务）状态机**：`queued → running → succeeded | failed | cancelled`（`queued` 也可直接 `cancelled`），终态不可回退，非法迁移显式报错；一个 Job 含多个 Step 与检查点，取消传播到下游适配器。这是契约词表（`src/contract/job.ts`）；宿主任务注册表 `@deepseek-ai/dsh-jobs` 自己的状态是 `running`/`stopping`/`completed`/`killed`/`failed`，`/api/creation/v1` 与工具读到的宿主状态原样透传，映射留在适配层。事件按 `<上下文>.<过去式>` 命名（`job.succeeded`、`artifact.created` 等），先落盘再经 SSE 推送，`Last-Event-ID` 可重放。事件日志当前为 `$DSH_HOME/awbotdsh-media/jobs/events/<jobId>.jsonl`（append-only，尚未改 SQLite）。
 
 ## 原生工具箱（30 个工具）
@@ -167,7 +172,7 @@ AWBotDSH / DeepSeek Harness 的影视生产插件。侧边栏入口「创作」�
 - 本地渲染：白板动画、科普讲解、动效大片（随包 Chromium 逐帧截图 + ffmpeg 编码）。
 - 换脸直播：本机引擎控制面板（引擎未安装时在 设置 → 环境检测 中提示）。
 
-文本走 DSH 模型网关；图片/视频/语音/ASR/音乐走 AIPDD 多模态与算力网关；本地成片用 ffmpeg 和随包 Chromium。参考视频/音频等需要公网地址的云端能力会使用火山 TOS（在设置里配置）。同一套实现同时注册为 Agent 工具 `aipdd_drama_<kind>`，上传字段传本机绝对路径。
+文本走 DSH 模型网关；图片/视频/语音/ASR/音乐走 AIPDD 多模态与算力网关；本地成片用 ffmpeg 和随包 Chromium。参考视频/音频等需要公网地址的云端能力优先使用数字资产管理提供的外链；只有已配置的旧火山 TOS 通道才走 TOS。同一套实现同时注册为 Agent 工具 `aipdd_drama_<kind>`，上传字段传本机绝对路径。
 
 ## 提示词预设
 
@@ -200,12 +205,12 @@ AWBotDSH / DeepSeek Harness 的影视生产插件。侧边栏入口「创作」�
 
 - 本插件的 MCP 桥接只注册 `aipdd_drama_*` 前缀，**不桥接 `vectcut_*`**（如 `vectcut_add_text`、`vectcut_save_draft`），对外工具面与并入前一致。
 - `drama_media(compose)` 只做本机 ffmpeg 直连合成或写 `compose.json` 清单；需要可继续编辑的草稿时，用 `drama_assets` 取本地绝对路径后交给 `vectcut_*`。
-- 草稿存储根在「AI 剪映自动化 → 设置 → 剪辑草稿目录」（`settings.json` 的 `vectcutDir`），留空即 `$DSH_HOME/awbotdsh-vectcut`。
+- 草稿存储根在「设置 → 创作 → AI 剪映自动化 → 剪辑草稿目录」（`settings.json` 的 `vectcutDir`），留空即 `$DSH_HOME/awbotdsh-vectcut`。
 
 ## 资产同步与云资产前置校验
 
-- 新建影视项目、工具箱任务产物同步到云端前，先经 `awbotdshPlatformAssets.status()` 检查云数字资产管理（本站 OSS）是否就绪；未就绪直接阻断并提示配置入口。本机「本地直连」不算已配置，只有平台云资产或对象存储通道（阿里云 OSS / 腾讯云 COS / 火山 TOS）才算。
-- 工具箱任务成功后，产物按「产物同步」设置（`settings.json` 的 `artifactSync`，默认影视项目 / 本地 / 云全开、可逐项关闭）同步到影视项目资产库、本地数字资产管理（`<工作区>/_digital-assets/`）与云数字资产管理；单项失败只记入任务的 `artifactSync` 结果，不阻断其余目标。
+- 新建影视项目、工具箱任务产物同步到云端前，先经 `awbotdshPlatformAssets` 检查数字资产管理是否就绪；未就绪直接阻断并提示配置入口（启用 `awbotdsh-api-link`、完成平台绑定登录，存储未就绪由管理员在平台管理后台启用）。对象存储字段不再是判定依据。
+- 工具箱任务成功后，产物按「产物同步」设置（`settings.json` 的 `artifactSync`，默认影视项目 / 本地 / 云全开、可逐项关闭）同步到影视项目资产库、本地数字资产管理（`<工作区>/_digital-assets/`）与云数字资产管理；单项失败只记入任务的 `artifactSync` 结果，不阻断其余目标。云同步只经平台资产服务上传，未就绪时跳过并保留本地产物。
 
 ## 数据
 
@@ -270,13 +275,13 @@ pnpm --filter @aipdd/dsh-awbotdsh-media smoke
 - 客户端 HTTP 与轮询各收敛一份：`src/client/http.ts` 统一 fetch + JSON + 错误文案，`src/client/tasks.ts` 的 `pollTask` 统一任务轮询。
 - 面板 postMessage 消息名以 `src/client/protocol.ts` 为唯一来源；改动需与 `panel/*.js` 同步。
 - 环境检测不在本插件内自建：面板与客户端不保存环境字段，统一使用宿主「设置 → 环境检测」的结论。
-- 宿主模型目录只遍历一次：`src/toolbox/models.ts` 的 `readHostModels` 供能力目录、设置页与工具箱共用；分类与继承判定（`hostModelDefaults` / `creationDefaultOf`）也在同一文件。目录里列出的模型本身不构成默认：用户未设创作默认、宿主也没有全局默认时，生成阶段直接提示去「设置 → 模型」选择，不再静默取目录首项。
+- 宿主模型目录只遍历一次：`src/toolbox/models.ts` 的 `readHostModels` 供能力目录、设置页与工具箱共用；分类与继承判定（`hostModelDefaults` / `globalDefaultOf` / `creationDefaultOf`）也在同一文件，全局层先读可选的 `awbotdshModelDefaults` 分类默认再读平台默认。目录里列出的模型本身不构成默认：用户未设创作默认、全局也没有默认时，生成阶段直接提示去「设置 → 模型」选择，不再静默取目录首项。
 
 ## 已知限制
 
 - AI图像创作：未接入 RAW / ICC、16-bit 与 CMYK 编辑、GPU 渲染；PSD 的 Multichannel / Duotone / LAB 与部分专有混合模式、图层效果只能近似；图案叠加暂无选择器 UI。完整清单见 [docs/IMAGE_EDITOR_COMPLETION.md](docs/IMAGE_EDITOR_COMPLETION.md)。
 - AI 剪映自动化：尚未在未安装剪映/CapCut 的机器上做完整实机验收（验收步骤见 [docs/vectcut-automation-environment.md](docs/vectcut-automation-environment.md)）；Linux 不支持拉起编辑器。模板库 / 预设库 / 草稿库的改造只有面板单测与宿主侧单测证据，真实剪映/CapCut 安装与浏览器 e2e 仍属人工验收。
-- 白模 / 3D：首页「3D / 白模」面板可导入、预览和删除白模视频；不做 3D 场景生成，生成入口要等环境检测通过后才开放。
+- 白模 / 3D：首页「3D导演台」的「白模与预演」页签可导入、预览和删除白模视频，「场景导演台」页签只做运镜参考；不做 3D 场景渲染。
 
 ## 边界
 
@@ -284,5 +289,5 @@ pnpm --filter @aipdd/dsh-awbotdsh-media smoke
 - 文本模型调用消耗宿主模型额度；图片 / 视频 / 语音消耗 AIPDD 额度；执行 `drama_run(through=media|final)` 前先向用户确认。
 - 删除项目会等待该项目任务取消并落为 `cancelled` 后再删除本地产物，必须显式确认。
 - 插件卸载会取消并等待在途任务，关闭本插件启动的 MCP / 后端子进程，并撤回工具、路由、Skill 与 Client 槽位注册。
-- TOS 只用于需要公网 URL 的场景；默认返回预签名 URL，桶无需公开读。使用自定义域名时再填「公有访问基础 URL」。
+- 旧 TOS 通道只用于需要公网 URL 的场景；默认返回预签名 URL，桶无需公开读。使用自定义域名时再填「公有访问基础 URL」。
 - 内置画布是核心主链复刻；要做到与当前 AIPDD 画布 100% 一致，使用设置页的「原样画布」地址嵌入当前系统。

@@ -4,18 +4,34 @@
   var LOCALES = window.MarketingLocales || { zh: {}, en: {} }
   var SEO_PROSPECT_LABELS = { NEW: '新线索', CONTACTED: '已联系', REPLIED: '已回复', WON: '已获得', REJECTED: '已放弃' }
   var IS_SETTINGS = window.location.pathname === '/marketing/settings'
+  /* ── postMessage 协议 ───────────────────────────────────────
+   * 本面板收发的消息名只有这一份表，下面的监听与就绪通知都读它，不手写字面量。
+   * 与 awbotdsh-media 的 PANEL_MESSAGES 同名同义：那边发 openMarketingView，
+   * 这边收到后切到 view 指定的自媒体视图（distribution / wechat / social）。
+   */
+  var PROTOCOL = {
+    ready: 'awbotdsh-marketing:ready',
+    openMarketingView: 'awbotdsh-media:open-marketing-view',
+    locale: 'awbotdsh-marketing:locale',
+    theme: 'awbotdsh:theme'
+  }
+  // 跨插件消息可打开的自媒体视图：未知 view 一律忽略，不切页面。
+  var MARKETING_VIEWS = ['distribution', 'wechat', 'social']
   var S = {
     locale: 'zh',
     hostTheme: 'dark',
     appearance: 'follow',
     view: 'overview',
     feature: 'geo',
+    // 一层导航：卡片点开后进入的详情页。kind 决定渲染哪个页面，关闭即清空。
+    // 技能运行 / 结果 / 文章 / 编辑类页面都在这里，不再用弹层承载主流程。
+    detail: null,
+    // 迁移提示页：旧的自媒体运营深链（distribution / wechat / social）。
+    migrated: '',
+    // 主页技能卡的首个加载请求在途标记。
+    skillsPending: false,
     geoView: 'report',
-    skillsView: 'library',
     skillsData: null,
-    articleData: null,
-    articleQuery: '',
-    articleStatus: '',
     // 设置页左侧目录当前选中项：general 或某个功能卡片 id。
     settingsSection: 'general',
     settingsInitFor: '',
@@ -27,19 +43,20 @@
     seoSchemaResult: null,
     acqData: null,
     acqView: 'leads',
+    acqTasks: null,
+    acqTaskPoll: 0,
+    acqCatalog: null,
+    acqChannelPick: { region: 'cn', group: '', selected: [], keyword: '' },
     scrmData: null,
     scrmView: 'contacts',
     scrmCheckResult: null,
     navData: null,
     navQuery: '',
     navManage: false,
-    distributionData: null,
-    distributionQuery: '',
-    distributionMedia: '',
-    distributionStatus: '',
-    wechat: { data: null, loading: false, error: '', busy: false, busyId: 0 },
     objection: { data: null, view: 'diagnose', busy: false, query: '', objection: '', product: '', chatText: '' },
     growth: { KOL: null, GOOGLE: null },
+    // 渲染路径专用的在途请求：同一类型同时只发一次，入口与壳层共用。
+    growthPending: { KOL: null, GOOGLE: null },
     growthQuery: '',
     growthLevel: '',
     growthStatus: '',
@@ -58,6 +75,14 @@
       page: 1,
       pageSize: 9,
       loading: false,
+      metaLoading: false,
+      // 渲染路径专用的在途请求：入口与面板同时触发 meta 时只发一次。
+      metaPending: null,
+      // 正在新增到达人库的资源 id：按钮据此禁用，避免重复提交。
+      addingId: '',
+      // 请求序号守卫：快速切换分类 / 翻页 / 改筛选时，只有最新一次请求能写回结果。
+      seq: 0,
+      metaSeq: 0,
       error: '',
       category: 'marketing',
       keyword: '',
@@ -82,6 +107,22 @@
       detail: null
     },
     aiModel: '',
+    // 自媒体运营：素材库、文案拆解与发布台账共用一份本地状态，换页不重新拉取列表以外的数据。
+    creator: {
+      view: 'materials',
+      state: null,
+      query: { source: '', kind: '', from: '', to: '', keyword: '', page: 1, pageSize: 10 },
+      page: null,
+      preview: null,
+      analyze: { materialId: 0, text: '', preset: '', extra: '', result: '', model: '', busy: false, saving: false },
+      assets: [],
+      // 发布台账：筛选、分页、详情与导出共用的状态。
+      ledgerQuery: { status: '', platform: '', keyword: '', page: 1, pageSize: 10 },
+      ledgerPage: null,
+      ledgerError: '',
+      record: null,
+      recordError: ''
+    },
     state: null,
     projectId: null,
     projectData: null,
@@ -202,15 +243,6 @@
     }
   }
 
-  async function loadArticles () {
-    try {
-      S.articleData = await api('articles')
-    } catch (error) {
-      reportError(t('common.error'), error)
-      S.articleData = { articles: [], logs: [], platforms: [], meta: {}, loadError: true }
-    }
-  }
-
   async function loadScrm () {
     try {
       S.scrmData = await api('scrm')
@@ -227,6 +259,44 @@
       reportError(t('common.error'), error)
       S.acqData = { leads: [], outreach: [], profiles: [], playbooks: [], followUps: [], qcReviews: [], dashboard: null, meta: {}, loadError: true }
     }
+  }
+
+  async function loadAcqChannels () {
+    if (S.acqCatalog) return S.acqCatalog
+    try {
+      S.acqCatalog = await api('acq/channels')
+    } catch (error) {
+      reportError(t('common.error'), error)
+      S.acqCatalog = { groups: [], channels: [] }
+    }
+    return S.acqCatalog
+  }
+
+  async function loadAcqTasks () {
+    try {
+      var data = await api('acq/tasks')
+      S.acqTasks = data.tasks || []
+    } catch (error) {
+      reportError(t('common.error'), error)
+      S.acqTasks = []
+    }
+    scheduleAcqPoll()
+  }
+
+  /** 有进行中的任务时轮询刷新；全部结束即停止，避免常驻请求。 */
+  function scheduleAcqPoll () {
+    if (S.acqTaskPoll) { clearTimeout(S.acqTaskPoll); S.acqTaskPoll = 0 }
+    var running = (S.acqTasks || []).some(function (task) { return task.status === 'QUEUED' || task.status === 'RUNNING' })
+    if (!running) return
+    S.acqTaskPoll = setTimeout(function () {
+      S.acqTaskPoll = 0
+      if (!runningVisible()) return
+      void loadAcqTasks().then(render)
+    }, 2500)
+  }
+
+  function runningVisible () {
+    return S.view === 'feature' && (S.feature === 'acq' || S.feature === 'google-leads')
   }
 
   async function loadSeo () {
@@ -247,15 +317,6 @@
     }
   }
 
-  async function loadDistribution () {
-    try {
-      S.distributionData = await api('distribution')
-    } catch (error) {
-      reportError(t('common.error'), error)
-      S.distributionData = { meta: { platforms: [], mediaTypes: [], logStatuses: [], contentStatuses: [] }, contents: [], loadError: true }
-    }
-  }
-
   async function loadGrowth (type) {
     try {
       S.growth[type] = await api('growth?type=' + type)
@@ -272,38 +333,51 @@
     }
   }
 
+  /** 渲染路径用：同一类型已有请求在途时复用，避免入口与壳层重复发起。 */
+  function ensureGrowth (type) {
+    if (S.growthPending[type]) return S.growthPending[type]
+    var task = loadGrowth(type).then(function () {
+      if (S.growthPending[type] === task) S.growthPending[type] = null
+    })
+    S.growthPending[type] = task
+    return task
+  }
+
   async function openFeature (id) {
     S.view = 'feature'
     S.feature = id
+    S.detail = null
     if (id === 'geo') {
       if (S.projectId) await loadProject()
-    } else if (id === 'skills') {
-      S.skillsView = 'library'
-      await loadSkills()
-      await loadArticles()
     } else if (id === 'scrm') {
       S.scrmView = 'contacts'
       await loadScrm()
     } else if (id === 'acq') {
       S.acqView = 'leads'
       await loadAcq()
+      void loadAcqTasks()
     } else if (id === 'seo') {
       S.seoView = 'overview'
       await loadSeo()
     } else if (id === 'nav') {
       await loadNav()
-    } else if (id === 'distribution') {
-      await loadDistribution()
-    } else if (id === 'wechat-mp') {
-      await loadWechat()
     } else if (id === 'kol') {
       S.growthLevel = ''; S.growthStatus = ''; S.growthPlatform = ''; S.growthCategory = ''; S.growthQuery = ''
-      await loadGrowth('KOL')
-      await loadConnectionsMeta()
-      await loadConnections()
+      // 先渲染 loading 骨架再拉数据：growth 与 connections/meta 互不依赖，并行发起；
+      // 列表依赖 meta 里的 platformKey，在 meta 返回后紧跟。
+      S.conn.list = null
+      S.conn.total = 0
+      // 列表必然要等 meta，这里先置加载态，骨架从第一次 render 就可见。
+      S.conn.loading = true
+      render()
+      await Promise.all([
+        ensureGrowth('KOL'),
+        loadConnectionsMeta().then(function () { return loadConnections() })
+      ])
     } else if (id === 'google-leads') {
       S.growthLevel = ''; S.growthStatus = ''; S.growthPlatform = ''; S.growthCategory = ''
-      await loadGrowth('GOOGLE')
+      void loadAcqTasks()
+      await ensureGrowth('GOOGLE')
     } else if (id === 'objection') {
       S.objection.view = 'diagnose'
       await loadObjection()
@@ -313,13 +387,11 @@
 
   function featureShell () {
     if (!S.state) return h('main', { class: 'page' }, h('div', { class: 'notice' }, t('common.loading')))
-    if (S.feature === 'skills') return skillsShell()
+    if (S.migrated) return migratedShell()
     if (S.feature === 'scrm') return scrmShell()
     if (S.feature === 'acq') return acqShell()
     if (S.feature === 'seo') return seoShell()
     if (S.feature === 'nav') return navShell()
-    if (S.feature === 'distribution') return distributionShell()
-    if (S.feature === 'wechat-mp') return wechatShell()
     if (S.feature === 'kol') return growthShell('KOL')
     if (S.feature === 'google-leads') return growthShell('GOOGLE')
     if (S.feature === 'objection') return objectionShell()
@@ -455,31 +527,31 @@
   function openObjectionDetail (id) {
     var row = objectionRecordOf(id)
     if (!row) return
-    var root = document.getElementById('modal-root')
-    clear(root)
-    var close = function () { clear(root) }
+    // 已在栈里就刷新它，避免重复压栈。
+    var existing = findDetail(function (node) { return node.kind === 'objection' && node.row && node.row.id === id })
+    if (existing) revealDetail(Object.assign(existing, { row: row }))
+    else pushDetail({ kind: 'objection', row: row, openId: '' })
+  }
+
+  function objectionDetailPage (detail) {
+    var row = detail.row
     var body = function (label, value) {
       return value ? h('div', { style: 'margin-top:10px' }, h('strong', null, label), h('div', { class: 'excerpt', style: 'white-space:pre-wrap' }, value)) : null
     }
-    var openId = h('input', { type: 'text', placeholder: t('obj.openId') })
-    var backdrop = h('div', { class: 'modal-backdrop' },
-      h('div', { class: 'modal' },
-        h('h3', null, row.customer || t('obj.title')),
-        h('div', { class: 'muted' }, row.stage + ' · ' + row.objection),
-        body(t('obj.diagnosis'), row.diagnosis),
-        body(t('obj.script'), row.script),
-        body(t('obj.evidence'), row.evidence),
-        body(t('obj.followUp'), row.followUp),
-        h('div', { class: 'field', style: 'margin-top:12px' }, h('label', null, t('obj.openId')), openId),
-        h('div', { class: 'modal-actions' },
-          h('button', { class: 'btn', onclick: function () { void pushObjection(row, 'wecom') } }, t('obj.pushWecom')),
-          h('button', { class: 'btn', onclick: function () { void pushObjection(row, 'wechat', openId.value) } }, t('obj.pushWechat')),
-          h('button', { class: 'btn primary', onclick: close }, t('common.close'))
-        )
+    var openId = h('input', { type: 'text', placeholder: t('obj.openId'), oninput: function (event) { detail.openId = event.target.value } })
+    openId.value = detail.openId || ''
+    return h('div', { class: 'panel' },
+      h('div', { class: 'muted' }, row.stage + ' · ' + row.objection),
+      body(t('obj.diagnosis'), row.diagnosis),
+      body(t('obj.script'), row.script),
+      body(t('obj.evidence'), row.evidence),
+      body(t('obj.followUp'), row.followUp),
+      h('div', { class: 'field', style: 'margin-top:12px' }, h('label', null, t('obj.openId')), openId),
+      h('div', { class: 'toolbar', style: 'margin-top:16px' },
+        h('button', { class: 'btn', onclick: function () { void pushObjection(row, 'wecom') } }, t('obj.pushWecom')),
+        h('button', { class: 'btn', onclick: function () { void pushObjection(row, 'wechat', detail.openId) } }, t('obj.pushWechat'))
       )
     )
-    backdrop.addEventListener('click', function (event) { if (event.target === backdrop) close() })
-    root.appendChild(backdrop)
   }
 
   async function pushObjection (row, channel, openId) {
@@ -487,6 +559,7 @@
       var result = await api('objection/push', { id: row.id, channel: channel, openId: openId || '' })
       toast((result && result.note) || t('common.saved'), result && result.ok ? 'ok' : 'error')
       await loadObjection()
+      render()
     } catch (error) { reportError(t('common.error'), error) }
   }
 
@@ -612,12 +685,70 @@
     render()
   }
 
+  // 旧深链的别名（技能库 / 技能 / 营销技能库）都归到主页的技能卡：
+  // 技能已经平铺在营销工具主页，不再有独立的「营销技能」详情页。
+  var SKILLS_FEATURE_ID = 'skills'
+  var FEATURE_ALIASES = {
+    skills: SKILLS_FEATURE_ID,
+    'skills-library': SKILLS_FEATURE_ID,
+    'marketing-skills': SKILLS_FEATURE_ID,
+    skill: SKILLS_FEATURE_ID
+  }
+  // 已迁往创作工作台的自媒体视图与文章工作台：深链只给迁移提示，不自动跳转。
+  var MIGRATED_VIEWS = {
+    distribution: true,
+    wechat: true,
+    social: true,
+    'wechat-mp': true,
+    article: true,
+    articles: true,
+    'article-publish': true
+  }
+
+  /** 从 ?feature= 或 #feature / #/feature 读取深链目标，不做别名归一。 */
+  function rawRequestedFeature () {
+    var value = ''
+    try {
+      value = new URLSearchParams(window.location.search).get('feature') || ''
+      if (!value) {
+        var hash = String(window.location.hash || '').replace(/^#\/?/, '')
+        value = new URLSearchParams(hash).get('feature') || hash.split('/')[0] || ''
+      }
+    } catch (error) { value = '' }
+    return value
+  }
+
+  /** 深链目标：旧别名（技能库 / 技能 / 营销技能库）归一到现有 id。 */
+  function requestedFeature () {
+    var value = rawRequestedFeature()
+    return value ? (FEATURE_ALIASES[value] || value) : ''
+  }
+
+  /** ?skill=<key>：营销技能页要直接打开的技能（长文 / 社媒等），无则空串。 */
+  function requestedSkill () {
+    try { return new URLSearchParams(window.location.search).get('skill') || '' } catch (error) { return '' }
+  }
+
   function currentFeature () {
     return ((S.state && S.state.features) || []).filter(function (feature) { return feature.id === S.feature })[0] || null
   }
 
+  function featureLabel (feature) {
+    return feature ? feature.name : ''
+  }
+
+  function featureDescription (feature) {
+    return feature.description
+  }
+
+  function featureTags (feature) {
+    return feature.tags || []
+  }
+
   function backToOverview () {
     S.view = 'overview'
+    S.detail = null
+    S.migrated = ''
     if (IS_SETTINGS) window.history.replaceState({}, '', '/marketing')
     render()
   }
@@ -631,7 +762,7 @@
         h('div', null, h('h1', { text: t('title') }), h('p', { text: inSettings ? t('settings.title') : t('subtitle') }))
       ),
       h('div', { class: 'topnav' },
-        S.view === 'feature' && feature && !inSettings ? h('span', { class: 'muted' }, feature.name) : null,
+        S.view === 'feature' && feature && !inSettings ? h('span', { class: 'muted' }, featureLabel(feature)) : null,
         (S.view === 'feature' || S.view === 'settings')
           ? h('button', { class: 'btn small', onclick: backToOverview }, '← ' + t('common.back'))
           : null,
@@ -644,14 +775,94 @@
     )
   }
 
+  // 营销技能平铺到主页：技能分类并入营销工具现有四组，不再单独一层「营销技能」页。
+  // CONTENT / SEO / ADS → 内容与搜索增长；SOCIAL / EMAIL → 触达与客户运营；
+  // RESEARCH → 数据与线索挖掘；SALES → 获客与转化。
+  var SKILL_CATEGORY_GROUP = {
+    CONTENT: 'content',
+    SEO: 'content',
+    ADS: 'content',
+    SOCIAL: 'touch',
+    EMAIL: 'touch',
+    RESEARCH: 'data',
+    SALES: 'acquisition'
+  }
+  // 已迁往创作工作台 / 已平铺为技能卡的功能不再作为主页功能卡出现。
+  var HIDDEN_FEATURE_IDS = [SKILLS_FEATURE_ID, 'distribution', 'wechat-mp']
+  // 长文创作与社媒多平台帖文已并入智慧生态 AI Word/Markdown/HTML/社媒编辑器，不再作为技能卡展示。
+  var HIDDEN_SKILL_KEYS = ['content-blog', 'social-post']
+
+  // 技能库周边的平铺入口：内容资产、品牌上下文、渠道连接、定时任务。
+  // 渠道连接归触达与客户运营，其余是内容生产的配套工具。
+  var SKILL_TOOL_ENTRIES = [
+    { kind: 'artifacts', nameKey: 'skills.artifacts', descKey: 'skills.artifactsHint', tagKey: 'skills.artifacts', group: 'content' },
+    { kind: 'context', nameKey: 'skills.context', descKey: 'skills.contextHint', tagKey: 'skills.context', group: 'content' },
+    { kind: 'capabilities', nameKey: 'skills.capabilities', descKey: 'skills.capabilitiesHint', tagKey: 'skills.capabilities', group: 'touch' },
+    { kind: 'loops', nameKey: 'skills.loops', descKey: 'skills.loopsHint', tagKey: 'skills.loops', group: 'content' }
+  ]
+
+  /** 打开平铺入口：技能 / 工具卡都进入一层详情页（S.detail），不再有第二层页签。 */
+  function openSkillTool (kind) {
+    // 技能类入口的数据来自技能库。
+    var needsSkills = ['artifacts', 'context', 'capabilities', 'loops'].indexOf(kind) >= 0
+    var pending = !S.skillsData && needsSkills ? loadSkills() : Promise.resolve()
+    pushDetail({ kind: kind })
+    void pending.then(function () { if (S.detail && S.detail.kind === kind) render() })
+  }
+
   function overview () {
-    var features = (S.state && S.state.features) || []
+    // 技能卡直接平铺在主页：首次进入时按需拉取技能库，在途期间不重复请求。
+    if (!S.skillsData && !S.skillsPending) {
+      S.skillsPending = true
+      void loadSkills().then(function () { S.skillsPending = false; render() })
+    }
+    var features = ((S.state && S.state.features) || []).filter(function (feature) {
+      return HIDDEN_FEATURE_IDS.indexOf(feature.id) < 0
+    })
     var groups = [
       { key: 'acquisition', label: t('group.acquisition'), desc: t('group.acquisitionDesc') },
       { key: 'content', label: t('group.content'), desc: t('group.contentDesc') },
       { key: 'data', label: t('group.data'), desc: t('group.dataDesc') },
       { key: 'touch', label: t('group.touch'), desc: t('group.touchDesc') }
     ]
+    var skills = (S.skillsData && S.skillsData.skills) || []
+    var cardsFor = function (groupKey) {
+      var cards = features.filter(function (feature) { return (feature.group || 'content') === groupKey }).map(function (feature) {
+        return {
+          id: feature.id,
+          name: featureLabel(feature),
+          description: featureDescription(feature),
+          tags: featureTags(feature),
+          tagline: feature.status === 'ready' ? 'READY' : feature.status,
+          actionLabel: t('overview.open'),
+          open: function () { void openFeature(feature.id) }
+        }
+      })
+      skills.filter(function (skill) { return HIDDEN_SKILL_KEYS.indexOf(skill.key) < 0 && (SKILL_CATEGORY_GROUP[skill.category] || 'content') === groupKey }).forEach(function (skill) {
+        cards.push({
+          id: 'skill-' + skill.key,
+          skill: skill.key,
+          name: skill.name,
+          description: skill.description,
+          tags: [skillCategoryLabel(skill.category), t('skills.runs', { count: skill.runCount || 0 })],
+          tagline: skill.builtin ? t('skills.builtin') : t('skills.custom'),
+          actionLabel: t('skills.run'),
+          open: function () { openSkillRun(skill) }
+        })
+      })
+      SKILL_TOOL_ENTRIES.filter(function (entry) { return entry.group === groupKey }).forEach(function (entry) {
+        cards.push({
+          id: entry.kind,
+          name: t(entry.nameKey),
+          description: t(entry.descKey),
+          tags: [t(entry.tagKey)],
+          tagline: t('skills.toolTag'),
+          actionLabel: t('overview.open'),
+          open: function () { openSkillTool(entry.kind) }
+        })
+      })
+      return cards
+    }
     return h('main', { class: 'page' },
       h('section', { class: 'hero' },
         h('h2', { text: t('overview.heroTitle') }),
@@ -662,27 +873,28 @@
         )
       ),
       h('div', { class: 'card-groups' }, groups.map(function (group) {
-        var rows = features.filter(function (feature) { return (feature.group || 'content') === group.key })
+        var cards = cardsFor(group.key)
         var collapsed = !!MKT_GROUP_COLLAPSED[group.key]
-        return h('section', { key: group.key, class: 'card-group' },
+        return h('section', { key: group.key, class: 'card-group', 'data-group': group.key },
           h('button', { class: 'group-head', onclick: function () { toggleMktGroup(group.key) } },
             h('span', { class: 'group-caret' }, collapsed ? '▸' : '▾'),
             h('span', { class: 'group-title' }, group.label),
-            h('span', { class: 'group-count' }, String(rows.length)),
+            h('span', { class: 'group-count' }, String(cards.length)),
             h('span', { class: 'muted', style: 'margin-left:2px' }, group.desc)
           ),
-          collapsed ? null : rows.length
-            ? h('div', { class: 'feature-grid' }, rows.map(function (feature) {
-              return h('article', { class: 'feature-card' },
-                h('div', { class: 'tagline' }, feature.status === 'ready' ? 'READY' : feature.status),
-                h('h3', { text: feature.name }),
-                h('p', { text: feature.description }),
-                h('div', { class: 'tags' }, (feature.tags || []).map(function (tag) { return h('span', { class: 'pill' }, tag) })),
+          collapsed ? null : cards.length
+            ? h('div', { class: 'feature-grid' }, cards.map(function (card) {
+              return h('article', {
+                class: 'feature-card',
+                'data-feature': card.skill ? undefined : card.id,
+                'data-skill': card.skill
+              },
+                h('div', { class: 'tagline' }, card.tagline),
+                h('h3', { text: card.name }),
+                h('p', { text: card.description }),
+                h('div', { class: 'tags' }, card.tags.filter(Boolean).map(function (tag) { return h('span', { class: 'pill' }, tag) })),
                 h('div', { class: 'actions' },
-                  h('button', {
-                    class: 'btn primary',
-                    onclick: function () { void openFeature(feature.id) }
-                  }, t('overview.open'))
+                  h('button', { class: 'btn primary', onclick: card.open }, card.actionLabel)
                 )
               )
             }))
@@ -1519,7 +1731,7 @@
     ensureBindingDraft()
     var features = (S.state && S.state.features) || []
     var sections = [{ key: 'general', label: t('settings.general') }].concat(features.map(function (feature) {
-      return { key: feature.id, label: feature.name }
+      return { key: feature.id, label: featureLabel(feature) }
     }))
     if (!sections.some(function (item) { return item.key === S.settingsSection })) S.settingsSection = 'general'
     return h('div', { class: 'settings-layout' },
@@ -1542,7 +1754,7 @@
     if (S.settingsSection === 'google-leads') return serpSettingsPanel()
     var feature = features.filter(function (item) { return item.id === S.settingsSection })[0]
     return h('div', { class: 'panel' },
-      h('h3', null, feature ? feature.name : ''),
+      h('h3', null, feature ? featureLabel(feature) : ''),
       h('p', { class: 'muted' }, t('settings.noConfig'))
     )
   }
@@ -1738,16 +1950,102 @@
     return select
   }
 
-  function openForm (options) {
-    var root = document.getElementById('modal-root')
-    clear(root)
-    var getters = {}
-    var grid = h('div', { class: 'form-grid' })
-    var errorBox = h('div', { class: 'notice error', style: 'display:none' })
+  /* ── 一层导航：S.detail 堆栈 ───────────────────────────────
+   * 卡片点开进入一个页面（page），页面里的下一步再开一页时压栈，
+   * 「← 返回」出栈。只有破坏性确认、toast 与图片放大仍用弹层。
+   */
+  function pushDetail (detail) {
+    detail.parent = S.detail || null
+    S.detail = detail
+    render()
+  }
 
-    ;(options.fields || []).forEach(function (field) {
+  /** 当前页自身刷新（例如保存后重读详情）：保留它下面的栈。 */
+  function replaceDetail (detail) {
+    detail.parent = S.detail ? S.detail.parent : null
+    S.detail = detail
+    render()
+  }
+
+  /** 回到栈里已有的页（刷新它并丢弃它上面的页）。 */
+  function revealDetail (detail) {
+    S.detail = detail
+    render()
+  }
+
+  function popDetail () {
+    if (S.detail) S.detail = S.detail.parent
+    render()
+  }
+
+  /** 在栈里找已有的同类页（例如线索详情刷新），找到就退回到它。 */
+  function findDetail (predicate) {
+    var node = S.detail
+    while (node) {
+      if (predicate(node)) return node
+      node = node.parent
+    }
+    return null
+  }
+
+  function detailTitle (detail) {
+    if (detail.kind === 'form') return detail.options.title || ''
+    if (detail.kind === 'skill') return detail.skill.name
+    if (detail.kind === 'artifact') return detail.artifact.title || t('skills.artifacts')
+    if (detail.kind === 'artifacts') return t('skills.artifacts')
+    if (detail.kind === 'context') return t('skills.context')
+    if (detail.kind === 'capabilities') return t('skills.capabilities')
+    if (detail.kind === 'loops') return t('skills.loops')
+    if (detail.kind === 'objection') return detail.row ? (detail.row.customer || t('obj.title')) : t('obj.title')
+    if (detail.kind === 'lead' && detail.data) return detail.data.name
+    if (detail.kind === 'connection') return detail.row.name
+    if (detail.kind === 'acq-lead') return detail.data ? detail.data.nickname : t('acq.detail')
+    if (detail.kind === 'seo-report') return detail.report.title
+    return ''
+  }
+
+  function detailShell () {
+    var detail = S.detail
+    return h('main', { class: 'page' },
+      h('div', { class: 'toolbar', style: 'margin-bottom:12px' },
+        h('button', { class: 'btn small', onclick: popDetail }, '← ' + t('common.back')),
+        h('h2', { style: 'margin:0;font-size:18px' }, detailTitle(detail))
+      ),
+      detailContent(detail)
+    )
+  }
+
+  function detailContent (detail) {
+    if (detail.kind === 'form') return formPage(detail.options, detail)
+    if (detail.kind === 'skill') return skillRunPage(detail)
+    if (detail.kind === 'artifact') return artifactPage(detail)
+    if (MIGRATED_VIEWS[detail.kind]) return migratedShell()
+    if (detail.kind === 'artifacts') return skillsArtifactsView()
+    if (detail.kind === 'context') return skillsContextView()
+    if (detail.kind === 'capabilities') return capabilitiesView()
+    if (detail.kind === 'loops') return loopsView()
+    if (detail.kind === 'objection') return objectionDetailPage(detail)
+    if (detail.kind === 'lead') return leadDetailPage(detail)
+    if (detail.kind === 'connection') return connectionDetailPage(detail)
+    if (detail.kind === 'acq-lead') return acqLeadDetailPage(detail)
+    if (detail.kind === 'seo-report') return seoReportPage(detail)
+    return h('div', { class: 'notice' }, t('common.none'))
+  }
+
+  /** 表单字段：页面与页面内的小表单共用同一套控件。 */
+  function formFieldNodes (fields, grid, getters) {
+    var values = {}
+    ;(fields || []).forEach(function (field) {
       var wrap = h('div', { class: 'field' + (field.full ? ' full' : '') })
-      wrap.appendChild(h('label', null, field.label))
+      // collapsed：字段收进 <details>，作为「高级」入口，展开前不占版面。
+      var host = wrap
+      if (field.collapsed) {
+        host = h('details', { class: 'field-details' })
+        host.appendChild(h('summary', null, field.label))
+        wrap.appendChild(host)
+      } else {
+        wrap.appendChild(h('label', null, field.label))
+      }
       var input
       var getter
       if (field.type === 'textarea') {
@@ -1781,60 +2079,79 @@
         grid.appendChild(wrap)
         getters[field.name] = getter
         return
+      } else if (field.type === 'custom') {
+        // custom：由调用方渲染控件并给出取值函数（例如级联选择器）；重渲染时保留最新值。
+        (function (fieldRef) {
+          var host = h('div', null, fieldRef.render ? fieldRef.render() : null)
+          input = host
+          getter = function () { return fieldRef.getter ? fieldRef.getter() : null }
+        })(field)
       } else {
         input = h('input', { type: 'text', placeholder: field.placeholder || '' })
         input.value = field.value === undefined || field.value === null ? '' : String(field.value)
         getter = function () { return input.value }
       }
-      wrap.appendChild(input)
-      if (field.hint) wrap.appendChild(h('div', { class: 'hint' }, field.hint))
+      host.appendChild(input)
+      if (field.hint) host.appendChild(h('div', { class: 'hint' }, field.hint))
       grid.appendChild(wrap)
       getters[field.name] = getter
+      values[field.name] = field.value
     })
+    return values
+  }
 
-    var submit = h('button', { class: 'btn primary' }, options.submitText || t('common.save'))
-    var cancel = h('button', { class: 'btn' }, t('common.cancel'))
-    var backdrop = h('div', { class: 'modal-backdrop' },
-      h('div', { class: 'modal' },
-        h('h3', null, options.title || ''),
-        options.notice ? h('div', { class: 'notice' }, options.notice) : null,
-        errorBox,
-        grid,
-        h('div', { class: 'modal-actions' }, cancel, submit)
-      )
-    )
-    backdrop.addEventListener('click', function (event) {
-      if (event.target === backdrop) close()
+  function readFormValues (fields, getters) {
+    var values = {}
+    var missing = false
+    ;(fields || []).forEach(function (field) {
+      var value = getters[field.name] ? getters[field.name]() : ''
+      if (field.required && (value === null || value === undefined || String(value).trim() === '')) missing = true
+      values[field.name] = value
     })
-    cancel.addEventListener('click', close)
+    return { values: values, missing: missing }
+  }
+
+  /** 一层表单页：原来的 openForm 弹层改为整页，提交成功回到上一页。错误存在 store 上，重渲染后仍可见。 */
+  function formPage (options, store) {
+    // 由 detailContent 直接调用时，detail 本身就是错误与导航状态的宿主。
+    if (!store) store = options
+    var getters = {}
+    var grid = h('div', { class: 'form-grid' })
+    formFieldNodes(options.fields, grid, getters)
+    var errorBox = store.error
+      ? h('div', { class: 'notice error' }, store.error)
+      : null
+    var submit = h('button', { class: 'btn primary' }, options.submitText || t('common.save'))
+    var cancel = h('button', { class: 'btn', onclick: popDetail }, t('common.cancel'))
     submit.addEventListener('click', function () {
-      var values = {}
-      var missing = false
-      ;(options.fields || []).forEach(function (field) {
-        var value = getters[field.name] ? getters[field.name]() : ''
-        if (field.required && (value === null || value === undefined || String(value).trim() === '')) missing = true
-        values[field.name] = value
-      })
-      if (missing) {
-        errorBox.textContent = t('modal.required')
-        errorBox.style.display = ''
+      var read = readFormValues(options.fields, getters)
+      if (read.missing) {
+        store.error = t('modal.required')
+        render()
         return
       }
       submit.disabled = true
       cancel.disabled = true
-      Promise.resolve(options.onSubmit(values)).then(function () {
-        close()
+      Promise.resolve(options.onSubmit(read.values)).then(function () {
+        // onSubmit 可能已经替换 / 退出了当前页（例如生成后直接进文章页），此时不再出栈。
+        if (S.detail === store) popDetail()
       }).catch(function (error) {
-        errorBox.textContent = error && error.message ? error.message : String(error)
-        errorBox.style.display = ''
-        submit.disabled = false
-        cancel.disabled = false
+        if (S.detail !== store) return
+        store.error = error && error.message ? error.message : String(error)
+        render()
       })
     })
-    function close () { clear(root) }
-    root.appendChild(backdrop)
-    var first = grid.querySelector('input, textarea, select')
-    if (first) first.focus()
+    return h('div', { class: 'panel' },
+      options.notice ? h('div', { class: 'notice' }, options.notice) : null,
+      errorBox,
+      grid,
+      h('div', { class: 'toolbar', style: 'margin-top:16px;justify-content:flex-end' }, cancel, submit)
+    )
+  }
+
+  function openForm (options) {
+    var detail = { kind: 'form', options: options, error: '' }
+    pushDetail(detail)
   }
 
   function confirmDialog (title, message) {
@@ -1868,448 +2185,7 @@
     return hit ? hit.label : key
   }
 
-  function skillsShell () {
-    if (!S.skillsData) {
-      if (!S.busy) {
-        S.busy = true
-        void loadSkills().then(function () { S.busy = false; render() })
-      }
-      return h('main', { class: 'page' }, h('div', { class: 'notice' }, t('common.loading')))
-    }
-    var tabs = [
-      ['library', t('skills.library')],
-      ['articles', t('skills.articles')],
-      ['artifacts', t('skills.artifacts')],
-      ['context', t('skills.context')],
-      ['capabilities', t('skills.capabilities')],
-      ['loops', t('skills.loops')]
-    ]
-    return h('main', { class: 'page' },
-      S.skillsData.loadError ? h('div', { class: 'notice error' }, t('common.error')) : null,
-      h('section', { class: 'hero' },
-        h('h2', { text: t('skills.title') }),
-        h('p', { text: t('skills.libraryHint') })
-      ),
-      h('div', { class: 'tabs' }, tabs.map(function (item) {
-        return h('button', {
-          class: 'tab' + (S.skillsView === item[0] ? ' active' : ''),
-          onclick: function () { S.skillsView = item[0]; render() }
-        }, item[1])
-      })),
-      S.skillsView === 'articles'
-        ? articlesView()
-        : S.skillsView === 'artifacts'
-          ? skillsArtifactsView()
-          : S.skillsView === 'context'
-            ? skillsContextView()
-            : S.skillsView === 'capabilities'
-              ? capabilitiesView()
-              : S.skillsView === 'loops'
-                ? loopsView()
-                : skillsLibraryView()
-    )
-  }
-
-  function skillsLibraryView () {
-    var data = S.skillsData
-    var groups = (data.categories || []).map(function (category) {
-      return {
-        category: category,
-        rows: (data.skills || []).filter(function (skill) { return skill.category === category.key })
-      }
-    }).filter(function (group) { return group.rows.length })
-    return h('div', null,
-      h('div', { class: 'toolbar' },
-        h('span', { class: 'muted' }, t('skills.libraryHint')),
-        h('div', { class: 'spacer' }),
-        h('button', { class: 'btn primary', onclick: function () { openCustomSkillForm(null) } }, '＋ ' + t('skills.customAdd'))
-      ),
-      groups.length ? groups.map(function (group) {
-        return h('div', { key: group.category.key },
-          h('h3', { class: 'section-title' }, group.category.label),
-          h('div', { class: 'feature-grid' }, group.rows.map(function (skill) {
-            return h('article', { class: 'feature-card' },
-              h('div', { class: 'tagline' }, skill.channel || skillCategoryLabel(skill.category)),
-              h('h3', null, skill.name + ' ',
-                badge(skill.builtin ? t('skills.builtin') : t('skills.custom'), skill.builtin ? 'sky' : 'green')),
-              h('p', { text: skill.description }),
-              h('div', { class: 'tags' },
-                h('span', { class: 'pill' }, t('skills.runs', { count: skill.runCount || 0 })),
-                skill.outputFormat ? h('span', { class: 'pill' }, skill.outputFormat) : null
-              ),
-              h('div', { class: 'actions' },
-                h('button', { class: 'btn primary', onclick: function () { openSkillRun(skill) } }, t('skills.run')),
-                skill.builtin
-                  ? null
-                  : h('button', { class: 'btn small', onclick: function () { openCustomSkillForm(skill) } }, t('common.edit')),
-                skill.builtin
-                  ? null
-                  : h('button', { class: 'btn small danger', onclick: function () { void deleteCustomSkill(skill) } }, t('common.delete'))
-              )
-            )
-          }))
-        )
-      }) : h('div', { class: 'notice' }, t('skills.noSkills'))
-    )
-  }
-
-  // ---------- 文章工作台（长文创作）：富文本编辑 + 文章列表 + 修改 + 多平台发布 ----------
-
-  function articleStatusBadge (row) {
-    if (row.status === 'PUBLISHED') return badge(t('article.published'), 'green')
-    if (row.reviewStatus === 'APPROVED') return badge(t('article.approved'), 'sky')
-    if (row.reviewStatus === 'PENDING') return badge(t('article.pending'), 'orange')
-    return badge(t('article.draft'), 'gray')
-  }
-
-  function articlesView () {
-    var data = S.articleData || { articles: [], logs: [] }
-    var query = (S.articleQuery || '').toLowerCase()
-    var rows = (data.articles || []).filter(function (row) {
-      if (S.articleStatus && row.status !== S.articleStatus) return false
-      if (!query) return true
-      return ((row.title || '') + ' ' + (row.tags || []).join(' ') + ' ' + (row.summary || '')).toLowerCase().indexOf(query) >= 0
-    })
-    return h('div', null,
-      h('div', { class: 'notice' }, t('article.hint')),
-      h('div', { class: 'toolbar' },
-        h('input', {
-          type: 'search',
-          placeholder: t('article.search'),
-          value: S.articleQuery,
-          style: 'min-width:200px',
-          onchange: function (event) { S.articleQuery = event.target.value.trim(); render() }
-        }),
-        singleSelect([
-          { value: '', label: t('article.allStatuses') },
-          { value: 'DRAFT', label: t('article.draft') },
-          { value: 'READY', label: t('article.ready') },
-          { value: 'PUBLISHED', label: t('article.published') }
-        ], S.articleStatus, function (value) { S.articleStatus = value; render() }),
-        h('div', { class: 'spacer' }),
-        h('button', { class: 'btn primary', onclick: function () { openArticleEditor(null) } }, '＋ ' + t('article.new'))
-      ),
-      rows.length ? table([
-        { title: t('article.titleCol'), key: 'title', class: 'cell-wrap cell-strong' },
-        { title: t('article.status'), render: articleStatusBadge },
-        { title: t('article.words'), render: function (row) { return row.wordCount || 0 } },
-        { title: t('article.platformsCol'), render: function (row) { return (row.publishedPlatforms || []).length ? String((row.publishedPlatforms || []).length) : '—' } },
-        { title: t('article.updatedAt'), render: function (row) { return row.updatedAt ? new Date(row.updatedAt).toLocaleString() : '—' } },
-        {
-          title: t('common.actions'),
-          class: 'actions-cell',
-          render: function (row) {
-            return h('div', { class: 'toolbar', style: 'margin:0' },
-              h('button', { class: 'btn small primary', onclick: function () { openArticleEditor(row) } }, t('common.edit')),
-              h('button', { class: 'btn small', onclick: function () { openArticlePublish(row) } }, t('article.publish')),
-              h('button', { class: 'btn small danger', onclick: function () { void deleteArticle(row) } }, t('common.delete'))
-            )
-          }
-        }
-      ], rows) : h('div', { class: 'notice' }, t('article.empty'))
-    )
-  }
-
-  async function deleteArticle (row) {
-    if (!(await confirmDialog(t('confirm.deleteTitle'), t('article.deleteConfirm', { title: row.title })))) return
-    try {
-      await api('article/delete', { id: row.id })
-      await loadArticles()
-      toast(t('common.deleted'), 'ok')
-      render()
-    } catch (error) { reportError(t('common.error'), error) }
-  }
-
-  /** 文章编辑器：新建时先填生成表单，已有文章直接编辑富文本。 */
-  function openArticleEditor (row) {
-    if (!row) { openArticleGenerateForm(); return }
-    var root = document.getElementById('modal-root')
-    clear(root)
-    var close = function () { clear(root) }
-    var title = h('input', { type: 'text' })
-    title.value = row.title || ''
-    var summary = h('input', { type: 'text' })
-    summary.value = row.summary || ''
-    var tags = h('input', { type: 'text' })
-    tags.value = (row.tags || []).join(',')
-    var editor = richTextEditor(row.htmlBody || '', 240)
-    var save = h('button', { class: 'btn primary' }, t('common.save'))
-    save.addEventListener('click', async function () {
-      save.disabled = true
-      try {
-        await api('article/save', {
-          id: row.id,
-          title: title.value,
-          summary: summary.value,
-          tags: tags.value,
-          htmlBody: editor.value()
-        })
-        await loadArticles()
-        toast(t('common.saved'), 'ok')
-        close()
-        render()
-      } catch (error) {
-        reportError(t('common.error'), error)
-      } finally { save.disabled = false }
-    })
-    var backdrop = h('div', { class: 'modal-backdrop' },
-      h('div', { class: 'modal', style: 'width:min(1000px,96vw)' },
-        h('h3', null, t('article.edit')),
-        h('div', { class: 'form-grid' },
-          h('div', { class: 'field' }, h('label', null, t('article.titleCol')), title),
-          h('div', { class: 'field' }, h('label', null, t('article.summary')), summary),
-          h('div', { class: 'field' }, h('label', null, t('article.tags')), tags)
-        ),
-        h('div', { class: 'field full', style: 'margin-top:10px' }, h('label', null, t('article.body')), editor.node),
-        h('div', { class: 'modal-actions' },
-          h('button', { class: 'btn', onclick: close }, t('common.cancel')),
-          save
-        )
-      )
-    )
-    backdrop.addEventListener('click', function (event) { if (event.target === backdrop) close() })
-    root.appendChild(backdrop)
-  }
-
-  /** AI 生成表单：主题、读者必填，其余可选（对齐长文创作技能输入）。 */
-  function openArticleGenerateForm () {
-    openForm({
-      title: t('article.generateTitle'),
-      submitText: t('article.generate'),
-      notice: t('skills.runningHint'),
-      fields: [
-        { name: 'topic', label: t('article.topic'), required: true, full: true, placeholder: '例如：中小企业如何做年度内容规划' },
-        { name: 'audience', label: t('article.audience'), required: true, placeholder: '例如：市场负责人' },
-        { name: 'words', label: t('article.wordsInput'), type: 'number', value: 1500 },
-        { name: 'tone', label: t('article.tone'), type: 'select', value: '', options: ['', '专业理性', '亲切口语', '犀利观点', '故事化'].map(function (item) { return { value: item, label: item || t('common.none') } }) },
-        { name: 'keywords', label: t('article.keywords'), placeholder: '逗号分隔' },
-        { name: 'structure', label: t('article.structure'), type: 'textarea', full: true, placeholder: '例如：总分总 + 3 个小标题' },
-        modelField()
-      ],
-      onSubmit: async function (values) {
-        var model = pickedModel(values)
-        var payload = Object.assign({}, values, { model: model })
-        delete payload.model
-        payload.model = model
-        var article = await api('article/create', payload)
-        await loadArticles()
-        toast(t('common.saved'), 'ok')
-        render()
-        if (article) setTimeout(function () { openArticleEditor(article) }, 0)
-      }
-    })
-  }
-
-  /**
-   * 受限 HTML 的 contenteditable 富文本编辑器。
-   * 工具栏对齐平台编辑器（行内样式、标题/引用、列表、颜色、链接、清除格式）；
-   * 进入编辑区前先过白名单，粘贴同样清洗，保存由服务端再清洗一次。
-   */
-  function richTextEditor (initialHtml, minHeight) {
-    var editor = h('div', {
-      contenteditable: 'true',
-      class: 'rt-editor',
-      style: 'min-height:' + (minHeight || 200) + 'px;overflow:auto;padding:10px 12px;border:1px solid var(--mk-border-strong);border-radius:0 0 8px 8px;background:var(--mk-field);outline:none'
-    })
-    editor.innerHTML = sanitizeHtml(initialHtml || '')
-    var buttons = []
-    function exec (command, arg) {
-      editor.focus()
-      document.execCommand(command, false, arg)
-      sync()
-    }
-    function sync () {
-      var empty = !editor.textContent || !editor.textContent.trim()
-      buttons.forEach(function (item) { if (item.dataset.requiresSelection) item.disabled = empty && item.dataset.requiresSelection === '1' })
-    }
-    editor.addEventListener('input', sync)
-    editor.addEventListener('paste', function (event) {
-      event.preventDefault()
-      var html = event.clipboardData.getData('text/html')
-      var text = event.clipboardData.getData('text/plain')
-      if (html) document.execCommand('insertHTML', false, sanitizeHtml(html))
-      else document.execCommand('insertText', false, text)
-    })
-    editor.addEventListener('blur', function () {
-      var clean = sanitizeHtml(editor.innerHTML)
-      if (clean !== editor.innerHTML) editor.innerHTML = clean
-    })
-    var tool = function (label, title, onClick, requiresSelection) {
-      var button = h('button', { class: 'btn small', title: title }, label)
-      if (requiresSelection) button.dataset.requiresSelection = '1'
-      button.addEventListener('mousedown', function (event) { event.preventDefault() })
-      button.addEventListener('click', onClick)
-      buttons.push(button)
-      return button
-    }
-    var headingSelect = singleSelect([
-      { value: 'p', label: t('rt.paragraph') },
-      { value: 'h2', label: t('rt.h2') },
-      { value: 'h3', label: t('rt.h3') },
-      { value: 'blockquote', label: t('rt.quote') }
-    ], 'p', function (value) { exec('formatBlock', value === 'p' ? '<p>' : '<' + value + '>') })
-    var colorSelect = singleSelect([
-      { value: '', label: t('rt.defaultColor') },
-      { value: '#f5222d', label: '红' },
-      { value: '#fa8c16', label: '橙' },
-      { value: '#52c41a', label: '绿' },
-      { value: '#1677ff', label: '蓝' },
-      { value: '#722ed1', label: '紫' }
-    ], '', function (value) { if (value) exec('foreColor', value) })
-    var linkUrl = h('input', { type: 'text', placeholder: 'https://', style: 'width:160px' })
-    var toolbar = h('div', { class: 'rt-toolbar' },
-      tool('B', t('rt.bold'), function () { exec('bold') }, 1),
-      tool('I', t('rt.italic'), function () { exec('italic') }, 1),
-      tool('U', t('rt.underline'), function () { exec('underline') }, 1),
-      tool('S', t('rt.strike'), function () { exec('strikeThrough') }, 1),
-      headingSelect,
-      tool('• ' + t('rt.ul'), t('rt.ul'), function () { exec('insertUnorderedList') }),
-      tool('1. ' + t('rt.ol'), t('rt.ol'), function () { exec('insertOrderedList') }),
-      colorSelect,
-      linkUrl,
-      tool(t('rt.link'), t('rt.link'), function () {
-        var url = linkUrl.value.trim()
-        if (!url) return
-        exec('createLink', /^(https?:\/\/|mailto:)/i.test(url) ? url : 'https://' + url)
-        linkUrl.value = ''
-      }, 1),
-      tool(t('rt.clear'), t('rt.clear'), function () { exec('removeFormat') })
-    )
-    var count = h('div', { class: 'muted', style: 'margin-top:4px;text-align:right' })
-    function updateCount () {
-      var text = editor.textContent || ''
-      count.textContent = t('rt.count', { count: text.length, max: 20000 })
-    }
-    editor.addEventListener('input', updateCount)
-    updateCount()
-    sync()
-    return {
-      node: h('div', null, toolbar, editor, count),
-      value: function () { return editor.innerHTML }
-    }
-  }
-
-  /** 前端白名单清洗：与宿主/平台同口径的简化版，最终以服务端清洗为准。 */
-  function sanitizeHtml (html) {
-    var allowed = {
-      p: [], div: [], br: [], span: ['style'], b: [], strong: [], i: [], em: [], u: [], s: [],
-      strike: [], del: [], sub: [], sup: [], mark: [], h2: [], h3: [], h4: [], ul: [], ol: [],
-      li: [], blockquote: [], a: ['href'], code: [], pre: [], font: ['color']
-    }
-    var doc = document.createElement('div')
-    doc.innerHTML = String(html || '')
-      .replace(/<!--[\s\S]*?-->/g, '')
-      .replace(/<(script|style|iframe|object|embed|form|input|textarea|select|option|button|link|meta|base|audio|video|canvas)[\s\S]*?<\/\1\s*>/gi, '')
-      .replace(/<(script|style|iframe|object|embed|form|input|textarea|select|option|button|link|meta|base|audio|video|canvas)\b[^>]*\/?>/gi, '')
-    function walk (node) {
-      var children = Array.prototype.slice.call(node.childNodes)
-      children.forEach(function (child) {
-        if (child.nodeType === 3) return
-        if (child.nodeType !== 1) { child.remove(); return }
-        var tag = child.tagName.toLowerCase()
-        walk(child)
-        if (!allowed[tag]) {
-          var parent = child.parentNode
-          while (child.firstChild) parent.insertBefore(child.firstChild, child)
-          child.remove()
-          return
-        }
-        Array.prototype.slice.call(child.attributes).forEach(function (attr) {
-          var name = attr.name.toLowerCase()
-          if (allowed[tag].indexOf(name) < 0) { child.removeAttribute(attr.name); return }
-          if (name === 'href' && !/^(https?:|mailto:|[#/?.])/i.test(attr.value.trim())) child.removeAttribute(attr.name)
-          if (name === 'style' && /url\(|expression|javascript:/i.test(attr.value)) child.removeAttribute(attr.name)
-        })
-      })
-    }
-    walk(doc)
-    return doc.innerHTML
-  }
-
-  /** 文章多平台发布：选平台 → 逐平台接口优先、否则半自动 → 回写结果。 */
-  function openArticlePublish (row) {
-    var platforms = (S.articleData && S.articleData.platforms) || []
-    var logs = ((S.articleData && S.articleData.logs) || []).filter(function (log) { return log.articleId === row.id })
-    var boxes = {}
-    var picker = h('div', { class: 'check-list' }, platforms.map(function (platform) {
-      var box = h('input', { type: 'checkbox' })
-      boxes[platform.code] = box
-      return h('label', { class: 'check' }, box, platform.name + '（' + (platform.mediaType === 'ARTICLE' ? t('article.kindArticle') : t('article.kindMoment')) + '）')
-    }))
-    var root = document.getElementById('modal-root')
-    clear(root)
-    var close = function () { clear(root) }
-    var copied = []
-    var copySelected = h('button', { class: 'btn' }, t('article.copySelected'))
-    copySelected.addEventListener('click', async function () {
-      copied = Object.keys(boxes).filter(function (code) { return boxes[code].checked })
-      if (!copied.length) { toast(t('article.pickFirst'), 'error'); return }
-      var text = row.title + '\n\n' + (row.plainText || '')
-      try { await navigator.clipboard.writeText(text); toast(t('dist.copied'), 'ok') } catch (error) { toast(t('report.copyFailed'), 'error') }
-    })
-    var openPlatforms = h('button', { class: 'btn primary' }, t('article.openSelected'))
-    openPlatforms.addEventListener('click', function () {
-      var selected = Object.keys(boxes).filter(function (code) { return boxes[code].checked })
-      if (!selected.length) { toast(t('article.pickFirst'), 'error'); return }
-      selected.forEach(function (code) {
-        var platform = platforms.find(function (item) { return item.code === code })
-        if (platform && platform.publishUrl) window.open(platform.publishUrl, '_blank', 'noopener,noreferrer')
-      })
-    })
-    var logTable = logs.length ? table([
-      { title: t('dist.platform'), key: 'platformName' },
-      { title: t('dist.logStatus'), render: function (log) { return log.status === 'SUCCESS' ? badge(t('dist.success'), 'green') : log.status === 'FILLED' ? badge(t('dist.filled'), 'sky') : badge(t('dist.failed'), 'red') } },
-      { title: t('dist.metrics'), render: function (log) { return log.views + ' / ' + log.likes + ' / ' + log.comments } },
-      {
-        title: t('common.actions'),
-        render: function (log) {
-          return h('button', { class: 'btn small', onclick: function () { openArticleLogForm(row, log) } }, t('article.recordResult'))
-        }
-      }
-    ], logs) : h('div', { class: 'notice' }, t('article.noLogs'))
-    var backdrop = h('div', { class: 'modal-backdrop' },
-      h('div', { class: 'modal', style: 'width:min(960px,96vw)' },
-        h('div', { class: 'toolbar' },
-          h('h3', { style: 'margin:0' }, t('article.publishTitle') + ' · ' + row.title),
-          h('div', { class: 'spacer' }),
-          h('button', { class: 'btn', onclick: close }, t('common.close'))
-        ),
-        h('div', { class: 'notice' }, t('article.publishHint')),
-        h('div', { class: 'field full' }, h('label', null, t('article.platforms')), picker),
-        h('div', { class: 'toolbar' },
-          copySelected,
-          openPlatforms
-        ),
-        h('h3', { class: 'section-title' }, t('article.publishLogs')),
-        logTable
-      )
-    )
-    backdrop.addEventListener('click', function (event) { if (event.target === backdrop) close() })
-    root.appendChild(backdrop)
-  }
-
-  function openArticleLogForm (article, log) {
-    var platforms = (S.articleData && S.articleData.platforms) || []
-    openForm({
-      title: t('article.recordResult') + ' · ' + (log ? log.platformName : ''),
-      submitText: t('common.save'),
-      fields: [
-        { name: 'platformCode', label: t('dist.platform'), type: 'select', value: log ? log.platformCode : '', options: platforms.map(function (item) { return { value: item.code, label: item.name } }) },
-        { name: 'status', label: t('dist.logStatus'), type: 'select', value: log ? log.status : 'SUCCESS', options: [{ value: 'SUCCESS', label: t('dist.success') }, { value: 'FILLED', label: t('dist.filled') }, { value: 'FAILED', label: t('dist.failed') }] },
-        { name: 'publishedUrl', label: t('dist.publishedUrl'), value: log ? log.publishedUrl : '' },
-        { name: 'views', label: t('dist.views'), type: 'number', value: log ? log.views : 0 },
-        { name: 'likes', label: t('dist.likes'), type: 'number', value: log ? log.likes : 0 },
-        { name: 'comments', label: t('dist.comments'), type: 'number', value: log ? log.comments : 0 },
-        { name: 'errorMsg', label: t('dist.errorMsg'), value: log ? log.errorMsg : '' }
-      ],
-      onSubmit: async function (values) {
-        await api('article/publish-log', Object.assign({ articleId: article.id, metricsSource: 'MANUAL' }, values))
-        await loadArticles()
-        toast(t('common.saved'), 'ok')
-        render()
-      }
-    })
-  }
+  // 技能库不再有独立的详情页与页签：技能卡平铺在营销工具主页，点开即进入运行页。
 
   // ---------- 渠道连接 / 定时任务（对齐平台技能库的同名视图） ----------
 
@@ -2425,7 +2301,13 @@
     } catch (error) { reportError(t('common.error'), error) }
   }
 
+  /** 技能卡点开即进入它的运行页（一层页面，不是弹层）。 */
   function openSkillRun (skill) {
+    pushDetail({ kind: 'skill', skill: skill })
+  }
+
+  function skillRunPage (detail) {
+    var skill = detail.skill
     var fields = (skill.inputs || []).map(function (field) {
       var type = field.type === 'TEXTAREA'
         ? 'textarea'
@@ -2444,7 +2326,8 @@
         full: field.type === 'TEXTAREA'
       }
     })
-    openForm({
+    // 表单页的错误写回技能页本身，重渲染后仍能显示；提交成功的跳转由 onSubmit 决定。
+    return formPage({
       title: skill.name,
       submitText: t('skills.run'),
       notice: t('skills.runningHint'),
@@ -2453,29 +2336,23 @@
         var model = pickedModel(values)
         var inputs = Object.assign({}, values)
         delete inputs.model
-        if (skill.key === 'content-blog') {
-          var article = await api('article/create', Object.assign({ model: model }, inputs))
-          await loadArticles()
-          S.skillsView = 'articles'
-          toast(t('common.saved'), 'ok')
-          render()
-          if (article) setTimeout(function () { openArticleEditor(article) }, 0)
-          return
-        }
         var result = await api('skill/run', { skillKey: skill.key, inputs: inputs, model: model })
         await loadSkills()
-        S.skillsView = 'artifacts'
         toast(t('common.saved'), 'ok')
-        render()
-        if (result && result.artifact) setTimeout(function () { openArtifactModal(result.artifact) }, 0)
+        // 运行结果直接打开结果页；返回时回到主页的技能卡。
+        if (result && result.artifact) replaceDetail({ kind: 'artifact', artifact: result.artifact })
+        else popDetail()
       }
-    })
+    }, detail)
   }
 
-  function openArtifactModal (artifact) {
-    var root = document.getElementById('modal-root')
-    clear(root)
-    var close = function () { clear(root) }
+  /** 技能结果：内容资产正文 + 复制 + 配图生成，整页展示。 */
+  function openArtifactPage (artifact) {
+    pushDetail({ kind: 'artifact', artifact: artifact })
+  }
+
+  function artifactPage (detail) {
+    var artifact = detail.artifact
     var copy = h('button', {
       class: 'btn',
       onclick: async function () {
@@ -2499,17 +2376,12 @@
         ))
       }
     }, t('skills.imageAction'))
-    var backdrop = h('div', { class: 'modal-backdrop' },
-      h('div', { class: 'modal' },
-        h('h3', null, artifact.title || ''),
-        h('div', { class: 'muted', style: 'margin-bottom:8px' }, (artifact.kind || '') + ' · ' + (artifact.createdAt || '')),
-        h('div', { class: 'excerpt', style: 'white-space:pre-wrap;max-height:60vh;overflow:auto' }, artifact.body || ''),
-        imageBox,
-        h('div', { class: 'modal-actions' }, imageBtn, copy, h('button', { class: 'btn primary', onclick: close }, t('common.close')))
-      )
+    return h('div', { class: 'panel' },
+      h('div', { class: 'muted', style: 'margin-bottom:8px' }, (artifact.kind || '') + ' · ' + (artifact.createdAt || '')),
+      h('div', { class: 'excerpt', style: 'white-space:pre-wrap' }, artifact.body || ''),
+      imageBox,
+      h('div', { class: 'toolbar', style: 'margin-top:16px' }, imageBtn, copy)
     )
-    backdrop.addEventListener('click', function (event) { if (event.target === backdrop) close() })
-    root.appendChild(backdrop)
   }
 
   async function runArtifactImage (artifact, box) {
@@ -2545,7 +2417,7 @@
           class: 'actions-cell',
           render: function (row) {
             return h('div', { class: 'toolbar', style: 'margin:0' },
-              h('button', { class: 'btn small', onclick: function () { openArtifactModal(row) } }, t('skills.view')),
+              h('button', { class: 'btn small', onclick: function () { openArtifactPage(row) } }, t('skills.view')),
               h('button', { class: 'btn small danger', onclick: function () { void deleteArtifact(row) } }, t('common.delete'))
             )
           }
@@ -3085,6 +2957,7 @@
       h('div', { class: 'toolbar' },
         h('button', { class: 'btn primary', onclick: function () { openAcqImportForm() } }, '＋ ' + t('acq.importLeads'))
       ),
+      acqTaskList(),
       leads.length ? table([
         { title: t('acq.nickname'), render: function (row) { return h('div', null, h('div', { class: 'cell-strong' }, row.nickname), h('div', { class: 'muted' }, row.platform || row.profileUrl || '—')) } },
         { title: t('acq.score'), render: function (row) { return h('strong', null, String(row.intentScore || 0) + ' ') } },
@@ -3105,26 +2978,182 @@
     return item ? item.label : status
   }
 
-  function openAcqImportForm () {
-    openForm({
-      title: t('acq.importLeads'),
-      submitText: t('common.save'),
-      fields: [{
-        name: 'json',
-        label: t('acq.importHint'),
-        type: 'textarea',
-        full: true,
-        placeholder: '[{"nickname":"某某","platform":"小红书","profileUrl":"https://…","excerpt":"…","contacts":[{"field":"wechat","value":"abc"}]}]'
-      }],
-      onSubmit: async function (values) {
-        var parsed
-        try { parsed = JSON.parse(values.json || '[]') } catch (error) { throw new Error(t('acq.importBadJson')) }
-        if (!Array.isArray(parsed) || !parsed.length) throw new Error(t('acq.importBadJson'))
-        var result = await api('acq/lead/import', { leads: parsed })
-        await loadAcq()
-        toast(t('acq.imported', { created: result.created || 0, duplicate: result.duplicate || 0 }), 'ok')
-        render()
+  /**
+   * 获客渠道级联选择：区域 → 类型 → 平台，避免一次铺开上百个平台；
+   * 搜索框可跳过层级直接过滤。结果写入 S.acqChannelPick.selected。
+   * 控件常嵌在弹窗里，因此只局部重绘自己，不触发整页 render。
+   */
+  function acqChannelPicker () {
+    var pick = S.acqChannelPick
+    var catalog = S.acqCatalog || { groups: [], channels: [] }
+    var root = h('div', { class: 'panel', style: 'margin:8px 0' })
+    var draw = function () {
+      clear(root)
+      var regionGroups = (catalog.groups || []).filter(function (item) { return item.region === pick.region })
+      var groups = regionGroups.length ? regionGroups[0].groups : []
+      if (!pick.group && groups.length) pick.group = groups[0].key
+      var kw = pick.keyword.toLowerCase()
+      var platforms = (catalog.channels || []).filter(function (channel) {
+        if (kw) return (channel.label + ' ' + channel.key).toLowerCase().indexOf(kw) >= 0
+        return channel.region === pick.region && channel.group === pick.group
+      })
+      var selectedLabels = pick.selected.map(function (key) {
+        var hit = (catalog.channels || []).filter(function (channel) { return channel.key === key })[0]
+        return hit ? hit.label : key
+      })
+      var toggle = function (key) {
+        var index = pick.selected.indexOf(key)
+        if (index >= 0) pick.selected.splice(index, 1)
+        else pick.selected.push(key)
+        draw()
       }
+      root.appendChild(h('div', { class: 'toolbar' },
+        h('button', { class: 'tab' + (pick.region === 'cn' ? ' active' : ''), onclick: function () { pick.region = 'cn'; pick.group = ''; pick.keyword = ''; draw() } }, t('acq.regionCn')),
+        h('button', { class: 'tab' + (pick.region === 'intl' ? ' active' : ''), onclick: function () { pick.region = 'intl'; pick.group = ''; pick.keyword = ''; draw() } }, t('acq.regionIntl')),
+        h('div', { class: 'spacer' }),
+        h('input', {
+          type: 'search',
+          placeholder: t('acq.channelSearch'),
+          value: pick.keyword,
+          style: 'min-width:180px',
+          oninput: function (event) { pick.keyword = event.target.value.trim(); draw() }
+        })))
+      root.appendChild(h('div', { class: 'tabs' }, groups.map(function (group) {
+        var count = (catalog.channels || []).filter(function (channel) { return channel.region === pick.region && channel.group === group.key }).length
+        return h('button', {
+          class: 'tab' + (pick.group === group.key ? ' active' : ''),
+          onclick: function () { pick.group = group.key; pick.keyword = ''; draw() }
+        }, group.label + ' (' + count + ')')
+      })))
+      root.appendChild(h('div', { class: 'tags', style: 'margin:8px 0' }, platforms.map(function (channel) {
+        var on = pick.selected.indexOf(channel.key) >= 0
+        return h('button', {
+          class: 'pill' + (on ? ' active' : ''),
+          style: on ? 'outline:2px solid var(--accent,#3b82f6)' : '',
+          onclick: function () { toggle(channel.key) }
+        }, channel.label + (channel.method === 'media' ? ' · 接口' : ''))
+      })))
+      root.appendChild(h('div', { class: 'toolbar' },
+        h('span', { class: 'muted' }, pick.selected.length ? t('acq.selectedCount', { count: pick.selected.length, list: selectedLabels.join('、') }) : t('acq.selectNone')),
+        h('div', { class: 'spacer' }),
+        h('button', { class: 'btn small', onclick: function () { platforms.forEach(function (channel) { if (pick.selected.indexOf(channel.key) < 0) pick.selected.push(channel.key) }); draw() } }, t('acq.selectAllGroup')),
+        h('button', { class: 'btn small', onclick: function () { pick.selected = []; draw() } }, t('acq.clearSelection'))))
+    }
+    draw()
+    return root
+  }
+
+  function acqTaskStatusLabel (status) {
+    var map = { QUEUED: t('acq.taskQueued'), RUNNING: t('acq.taskRunning'), DONE: t('acq.taskDone'), FAILED: t('acq.taskFailed'), CANCELLED: t('acq.taskCancelled') }
+    return map[status] || status
+  }
+
+  /** 任务卡片：进行中显示阶段与渠道进度，完成后可导入候选或查看结果。 */
+  function acqTaskList () {
+    var tasks = S.acqTasks || []
+    if (!tasks.length) return null
+    return h('div', { class: 'panel', style: 'margin:12px 0' },
+      h('h3', { style: 'margin:0 0 8px' }, t('acq.tasks')),
+      tasks.map(function (task) {
+        var running = task.status === 'QUEUED' || task.status === 'RUNNING'
+        return h('div', { class: 'notice', style: 'margin-bottom:8px' },
+          h('div', { class: 'toolbar' },
+            badge(acqTaskStatusLabel(task.status), task.status === 'DONE' ? 'green' : task.status === 'FAILED' ? 'orange' : task.status === 'CANCELLED' ? 'gray' : 'sky'),
+            h('strong', null, (task.kind === 'GOOGLE_PROSPECT' ? t('acq.taskGoogle') : t('acq.taskKindImport')) + ' #' + task.id),
+            h('span', { class: 'muted' }, task.stage),
+            h('div', { class: 'spacer' }),
+            running ? h('button', { class: 'btn small', onclick: function () { void cancelAcqTask(task.id) } }, t('acq.taskCancel')) : null,
+            task.status === 'DONE' && (task.candidates || []).length ? h('button', { class: 'btn small primary', onclick: function () { void importAcqTask(task.id) } }, t('acq.taskImport', { count: task.candidates.length })) : null),
+          h('div', { class: 'muted', style: 'margin:4px 0' }, task.prompt.slice(0, 160)),
+          h('div', { class: 'tags' }, (task.channels || []).map(function (channel) {
+            return h('span', { class: 'pill' }, channel.label + ' · ' + channel.status + (channel.found ? ' · ' + t('acq.taskFound', { count: channel.found }) : ''))
+          })),
+          (task.warnings || []).length ? h('div', { class: 'muted' }, task.warnings.slice(0, 3).join('；')) : null,
+          task.error ? h('div', { class: 'muted' }, task.error) : null)
+      }))
+  }
+
+  async function cancelAcqTask (id) {
+    try {
+      await api('acq/task/cancel', { id: id })
+      await loadAcqTasks()
+      render()
+    } catch (error) { reportError(t('common.error'), error) }
+  }
+
+  async function importAcqTask (id) {
+    try {
+      var result = await api('acq/task/import', { id: id })
+      await Promise.all([loadAcq(), loadAcqTasks()])
+      toast(t('acq.imported', { created: result.created || 0, duplicate: result.duplicate || 0 }), 'ok')
+      render()
+    } catch (error) { reportError(t('common.error'), error) }
+  }
+
+  /** 导入线索：提示词 + 级联渠道选择 + 模型/数量，提交后变成后台任务持续执行。 */
+  function openAcqImportForm () {
+    void loadAcqChannels().then(function () {
+      S.acqChannelPick.selected = []
+      openForm({
+        title: t('acq.importLeads'),
+        submitText: t('acq.importSubmit'),
+        notice: t('acq.importPromptNotice'),
+        fields: [{
+          name: 'prompt',
+          label: t('acq.importPromptHint'),
+          type: 'textarea',
+          full: true,
+          required: true,
+          placeholder: t('acq.importPromptPlaceholder')
+        }, {
+          name: 'channels',
+          label: t('acq.importChannels'),
+          type: 'custom',
+          full: true,
+          render: function () { return acqChannelPicker() },
+          getter: function () { return S.acqChannelPick.selected.slice() }
+        }, {
+          name: 'maxResults',
+          label: t('acq.importCount'),
+          type: 'number',
+          value: 10,
+          min: 1,
+          max: 20
+        }, modelField(), {
+          name: 'json',
+          label: t('acq.importAdvanced'),
+          type: 'textarea',
+          full: true,
+          collapsed: true,
+          placeholder: '[{"nickname":"某某","platform":"小红书","profileUrl":"https://…","excerpt":"…","contacts":[{"field":"wechat","value":"abc"}]}]',
+          hint: t('acq.importAdvancedHint')
+        }],
+        onSubmit: async function (values) {
+          if (String(values.json || '').trim()) {
+            var parsed
+            try { parsed = JSON.parse(values.json) } catch (error) { throw new Error(t('acq.importBadJson')) }
+            if (!Array.isArray(parsed) || !parsed.length) throw new Error(t('acq.importBadJson'))
+            var direct = await api('acq/lead/import', { leads: parsed })
+            await loadAcq()
+            toast(t('acq.imported', { created: direct.created || 0, duplicate: direct.duplicate || 0 }), 'ok')
+            render()
+            return
+          }
+          var model = pickedModel(values)
+          if (!model) throw new Error(t('ai.modelMissing'))
+          if (!values.channels.length) throw new Error(t('acq.selectAtLeastOne'))
+          await api('acq/task/start', {
+            kind: 'LEAD_IMPORT',
+            prompt: values.prompt,
+            channelKeys: values.channels,
+            maxResults: values.maxResults || 10,
+            model: model
+          })
+          await loadAcqTasks()
+          toast(t('acq.taskStarted'), 'ok')
+          render()
+        }
+      })
     })
   }
 
@@ -3141,47 +3170,39 @@
   async function openAcqLeadDetail (id) {
     try {
       var detail = await api('acq/lead?id=' + id)
-      acqLeadDetailModal(detail)
+      var existing = findDetail(function (node) { return node.kind === 'acq-lead' && node.data && node.data.id === id })
+      if (existing) revealDetail(Object.assign(existing, { data: detail }))
+      else pushDetail({ kind: 'acq-lead', data: detail })
     } catch (error) { reportError(t('common.error'), error) }
   }
 
-  function acqLeadDetailModal (lead) {
-    var root = document.getElementById('modal-root')
-    clear(root)
-    var close = function () { clear(root) }
-    var backdrop = h('div', { class: 'modal-backdrop' },
-      h('div', { class: 'modal', style: 'width:min(900px,96vw)' },
-        h('div', { class: 'toolbar' },
-          h('h3', { style: 'margin:0' }, lead.nickname),
-          growthLevelBadge(lead.intentLevel),
-          h('span', { class: 'muted' }, lead.platform),
-          h('div', { class: 'spacer' }),
-          h('button', { class: 'btn', onclick: close }, t('common.close'))
-        ),
-        lead.scoreReason ? h('div', { class: 'notice' }, lead.scoreReason) : null,
-        h('h4', { class: 'section-title' }, t('acq.contacts')),
-        (lead.contacts || []).length ? h('div', { class: 'tags' }, lead.contacts.map(function (contact, index) { return h('span', { class: 'pill', key: index }, contact.field + ': ' + contact.value + (contact.visibility === 'BIO_PUBLIC' ? '（简介公开）' : '（主页公开）')) })) : h('p', { class: 'muted' }, t('common.none')),
-        h('h4', { class: 'section-title' }, t('acq.evidence')),
-        h('div', { class: 'excerpt', style: 'max-height:240px;overflow:auto' },
-          (lead.evidence || []).map(function (item, index) {
-            return h('div', { key: index, style: 'margin-bottom:8px' }, h('div', { class: 'muted' }, item.sourceType + ' · ' + item.url), h('div', null, item.excerpt || item.summary || '—'))
-          })),
-        h('h4', { class: 'section-title' }, t('acq.outreachHistory')),
-        (lead.outreach || []).length ? table([
-          { title: t('acq.channel'), key: 'channel' },
-          { title: t('acq.status'), key: 'status' },
-          { title: t('acq.receipt'), key: 'receiptStatus' },
-          { title: t('acq.message'), key: 'finalText', class: 'cell-wrap' }
-        ], lead.outreach) : h('p', { class: 'muted' }, t('common.none')),
-        h('div', { class: 'modal-actions' },
-          h('button', { class: 'btn', onclick: function () { openAcqOutreachForm(lead) } }, t('acq.createOutreach')),
-          h('button', { class: 'btn', onclick: function () { void promoteAcqLead(lead) } }, t('acq.promote')),
-          h('button', { class: 'btn primary', onclick: close }, t('common.close'))
-        )
+  function acqLeadDetailPage (detail) {
+    var lead = detail.data
+    return h('div', { class: 'panel' },
+      h('div', { class: 'toolbar' },
+        growthLevelBadge(lead.intentLevel),
+        h('span', { class: 'muted' }, lead.platform)
+      ),
+      lead.scoreReason ? h('div', { class: 'notice' }, lead.scoreReason) : null,
+      h('h4', { class: 'section-title' }, t('acq.contacts')),
+      (lead.contacts || []).length ? h('div', { class: 'tags' }, lead.contacts.map(function (contact, index) { return h('span', { class: 'pill', key: index }, contact.field + ': ' + contact.value + (contact.visibility === 'BIO_PUBLIC' ? '（简介公开）' : '（主页公开）')) })) : h('p', { class: 'muted' }, t('common.none')),
+      h('h4', { class: 'section-title' }, t('acq.evidence')),
+      h('div', { class: 'excerpt' },
+        (lead.evidence || []).map(function (item, index) {
+          return h('div', { key: index, style: 'margin-bottom:8px' }, h('div', { class: 'muted' }, item.sourceType + ' · ' + item.url), h('div', null, item.excerpt || item.summary || '—'))
+        })),
+      h('h4', { class: 'section-title' }, t('acq.outreachHistory')),
+      (lead.outreach || []).length ? table([
+        { title: t('acq.channel'), key: 'channel' },
+        { title: t('acq.status'), key: 'status' },
+        { title: t('acq.receipt'), key: 'receiptStatus' },
+        { title: t('acq.message'), key: 'finalText', class: 'cell-wrap' }
+      ], lead.outreach) : h('p', { class: 'muted' }, t('common.none')),
+      h('div', { class: 'toolbar', style: 'margin-top:16px' },
+        h('button', { class: 'btn', onclick: function () { openAcqOutreachForm(lead) } }, t('acq.createOutreach')),
+        h('button', { class: 'btn', onclick: function () { void promoteAcqLead(lead) } }, t('acq.promote'))
       )
     )
-    backdrop.addEventListener('click', function (event) { if (event.target === backdrop) close() })
-    root.appendChild(backdrop)
   }
 
   function openAcqOutreachForm (lead) {
@@ -3919,18 +3940,14 @@
   }
 
   function openReportModal (report) {
-    var root = document.getElementById('modal-root')
-    clear(root)
-    var close = function () { clear(root) }
-    var backdrop = h('div', { class: 'modal-backdrop' },
-      h('div', { class: 'modal', style: 'width:min(900px,96vw)' },
-        h('h3', null, report.title),
-        h('div', { class: 'excerpt', style: 'white-space:pre-wrap;max-height:65vh;overflow:auto' }, report.body || ''),
-        h('div', { class: 'modal-actions' }, h('button', { class: 'btn primary', onclick: close }, t('common.close')))
-      )
+    pushDetail({ kind: 'seo-report', report: report })
+  }
+
+  function seoReportPage (detail) {
+    var report = detail.report
+    return h('div', { class: 'panel' },
+      h('div', { class: 'excerpt', style: 'white-space:pre-wrap' }, report.body || '')
     )
-    backdrop.addEventListener('click', function (event) { if (event.target === backdrop) close() })
-    root.appendChild(backdrop)
   }
 
   async function deleteSeoReport (row) {
@@ -4207,539 +4224,6 @@
     } catch (error) { reportError(t('common.error'), error) }
   }
 
-  function distributionPlatform (code) {
-    var platforms = (S.distributionData && S.distributionData.meta && S.distributionData.meta.platforms) || []
-    return platforms.find(function (item) { return item.code === code }) || { code: code, name: code, mediaType: 'MOMENT', publishUrl: '', homepage: '' }
-  }
-
-  function distributionStatus (row) {
-    return row.status === 'DISTRIBUTED'
-      ? badge(t('dist.distributed'), 'green')
-      : badge(t('dist.draft'), 'gray')
-  }
-
-  function distributionShell () {
-    if (!S.distributionData) {
-      if (!S.busy) {
-        S.busy = true
-        void loadDistribution().then(function () { S.busy = false; render() })
-      }
-      return h('main', { class: 'page' }, h('div', { class: 'notice' }, t('common.loading')))
-    }
-    var meta = S.distributionData.meta || {}
-    var query = S.distributionQuery.toLowerCase()
-    var rows = (S.distributionData.contents || []).filter(function (row) {
-      if (S.distributionMedia && row.mediaType !== S.distributionMedia) return false
-      if (S.distributionStatus && row.status !== S.distributionStatus) return false
-      if (!query) return true
-      return (row.title + ' ' + row.tags).toLowerCase().indexOf(query) >= 0
-    })
-    return h('main', { class: 'page' },
-      S.distributionData.loadError ? h('div', { class: 'notice error' }, t('common.error')) : null,
-      h('section', { class: 'hero' },
-        h('h2', { text: t('dist.title') }),
-        h('p', { text: t('dist.hint') })
-      ),
-      h('div', { class: 'toolbar' },
-        h('input', {
-          type: 'search',
-          placeholder: t('dist.search'),
-          value: S.distributionQuery,
-          style: 'min-width:200px',
-          onchange: function (event) { S.distributionQuery = event.target.value.trim(); render() }
-        }),
-        singleSelect([{ value: '', label: t('dist.allTypes') }].concat((meta.mediaTypes || []).map(function (item) {
-          return { value: item.value, label: item.label }
-        })), S.distributionMedia, function (value) { S.distributionMedia = value; render() }),
-        singleSelect([{ value: '', label: t('dist.allStatuses') }].concat((meta.contentStatuses || [])), S.distributionStatus, function (value) {
-          S.distributionStatus = value
-          render()
-        }),
-        h('div', { class: 'spacer' }),
-        h('button', { class: 'btn primary', onclick: function () { openDistributionForm(null) } }, '＋ ' + t('dist.add'))
-      ),
-      rows.length ? table([
-        { title: t('dist.contentTitle').replace(' *', ''), key: 'title', class: 'cell-wrap cell-strong' },
-        { title: t('dist.mediaType'), render: function (row) { return row.mediaType === 'ARTICLE' ? '文章' : '动态/图文' } },
-        { title: t('dist.platforms'), render: function (row) { return (row.platformNames || []).join(' / ') } },
-        { title: t('dist.status'), render: function (row) { return distributionStatus(row) } },
-        { title: t('dist.metrics'), render: function (row) { return (row.totalViews || 0) + ' / ' + (row.totalLikes || 0) + ' / ' + (row.totalComments || 0) } },
-        { title: t('dist.lastDistributed'), render: function (row) { return row.lastDistributedAt ? new Date(row.lastDistributedAt).toLocaleString() : '—' } },
-        {
-          title: t('common.actions'),
-          class: 'actions-cell',
-          render: function (row) {
-            return h('div', { class: 'toolbar', style: 'margin:0' },
-              h('button', { class: 'btn small primary', onclick: function () { void openDistributionDetail(row.id) } }, t('dist.dispatch')),
-              h('button', { class: 'btn small', onclick: function () { openDistributionForm(row) } }, t('common.edit')),
-              h('button', { class: 'btn small danger', onclick: function () { void deleteDistribution(row) } }, t('common.delete'))
-            )
-          }
-        }
-      ], rows) : h('div', { class: 'notice' }, t('nav.empty'))
-    )
-  }
-
-  function openDistributionForm (row) {
-    var meta = S.distributionData.meta || {}
-    var platformOptions = (meta.platforms || []).map(function (item) {
-      return { value: item.code, label: item.name + '（' + (item.mediaType === 'ARTICLE' ? '文章' : '动态/图文') + '）' }
-    })
-    openForm({
-      title: row ? t('dist.edit') : t('dist.add'),
-      submitText: t('common.save'),
-      fields: [
-        { name: 'title', label: t('dist.contentTitle'), value: row ? row.title : '', required: true, placeholder: t('dist.titlePlaceholder') },
-        { name: 'mediaType', label: t('dist.mediaType'), type: 'select', value: row ? row.mediaType : 'MOMENT', options: (meta.mediaTypes || []).map(function (item) { return { value: item.value, label: item.label } }) },
-        { name: 'tags', label: t('dist.tags'), value: row ? row.tags : '' },
-        { name: 'platformCodes', label: t('dist.platforms'), type: 'multiselect', value: row ? row.platformCodes : [], options: platformOptions },
-        { name: 'content', label: t('dist.content'), type: 'textarea', value: row ? row.content : '', required: true, full: true, placeholder: t('dist.contentPlaceholder') },
-        {
-          name: 'images',
-          label: t('dist.images'),
-          type: 'textarea',
-          value: row ? (row.images || []).map(function (item) { return item.url }).join('\n') : '',
-          hint: t('dist.imagesHint'),
-          full: true
-        },
-        { name: 'autoPublish', label: t('dist.autoPublish'), type: 'checkbox', value: row ? row.autoPublish : false, hint: t('dist.autoPublishHint') }
-      ],
-      onSubmit: async function (values) {
-        var images = String(values.images || '').split(/\n+/).map(function (url) { return url.trim() }).filter(Boolean).map(function (url) {
-          return { name: url.split('/').pop() || 'image', url: url }
-        })
-        await api('distribution/save', {
-          id: row ? row.id : 0,
-          title: values.title,
-          mediaType: values.mediaType,
-          tags: values.tags,
-          platformCodes: values.platformCodes,
-          content: values.content,
-          images: images,
-          autoPublish: Boolean(values.autoPublish)
-        })
-        await loadDistribution()
-        toast(t('common.saved'), 'ok')
-        render()
-      }
-    })
-  }
-
-  async function deleteDistribution (row) {
-    if (!(await confirmDialog(t('confirm.deleteTitle'), t('dist.deleteConfirm', { title: row.title })))) return
-    try {
-      await api('distribution/delete', { id: row.id })
-      await loadDistribution()
-      toast(t('common.deleted'), 'ok')
-      render()
-    } catch (error) { reportError(t('common.error'), error) }
-  }
-
-  async function openDistributionDetail (id) {
-    try {
-      var detail = await api('distribution/detail?id=' + id)
-      renderDistributionDetail(detail)
-    } catch (error) { reportError(t('common.error'), error) }
-  }
-
-  function renderDistributionDetail (detail) {
-    var content = detail.content
-    var logs = detail.logs || []
-    var meta = S.distributionData.meta || {}
-    var root = document.getElementById('modal-root')
-    clear(root)
-    var close = function () { clear(root) }
-    var regenModel = singleSelect(aiModelOptions(), S.aiModel, function (value) { S.aiModel = value })
-    var generate = h('button', {
-      class: 'btn',
-      onclick: async function () {
-        if (generate.disabled) return
-        generate.disabled = true
-        var old = generate.textContent
-        generate.textContent = t('dist.regenerating')
-        try {
-          await api('distribution/variants', { id: content.id, platformCodes: content.platformCodes, model: regenModel.value })
-          toast(t('dist.generated'), 'ok')
-          await loadDistribution()
-          await openDistributionDetail(content.id)
-        } catch (error) {
-          reportError(t('common.error'), error)
-          generate.disabled = false
-          generate.textContent = old
-        }
-      }
-    }, t('dist.generate'))
-    var mark = h('button', {
-      class: 'btn primary',
-      onclick: async function () {
-        try {
-          await api('distribution/mark', { id: content.id })
-          await loadDistribution()
-          toast(t('dist.marked'), 'ok')
-          await openDistributionDetail(content.id)
-        } catch (error) { reportError(t('common.error'), error) }
-      }
-    }, t('dist.markDistributed'))
-    var cards = (content.platformCodes || []).map(function (code) {
-      var platform = distributionPlatform(code)
-      var variant = content.variants && content.variants[code]
-      var log = logs.find(function (item) { return item.platformCode === code })
-      var tone = !log ? 'gray' : log.status === 'SUCCESS' ? 'green' : log.status === 'FILLED' ? 'sky' : 'red'
-      var label = !log ? '—' : log.status === 'SUCCESS' ? t('dist.success') : log.status === 'FILLED' ? t('dist.filled') : t('dist.failed')
-      return h('article', { class: 'feature-card', key: code },
-        h('div', { class: 'tagline' }, platform.mediaType === 'ARTICLE' ? '文章' : '动态/图文'),
-        h('h3', null, platform.name + ' ', badge(label, tone)),
-        h('p', { class: 'muted' }, variant ? variant.title : (content.title + ' · ' + t('dist.baseContent'))),
-        h('div', { class: 'excerpt', style: 'max-height:120px' }, (variant ? variant.content : content.content).slice(0, 600)),
-        (content.images || []).length ? h('div', { class: 'muted', style: 'margin-top:4px' }, t('dist.imagesLabel') + '：', (content.images || []).map(function (image) { return image.url }).join(' ')) : null,
-        h('div', { class: 'actions' },
-          h('button', {
-            class: 'btn small',
-            onclick: function () { if (platform.publishUrl) window.open(platform.publishUrl, '_blank', 'noopener,noreferrer') }
-          }, t('dist.open')),
-          h('button', {
-            class: 'btn small',
-            onclick: async function () {
-              try {
-                var text = (variant ? variant.title : content.title) + '\n\n' + (variant ? variant.content : content.content)
-                if ((content.images || []).length) text += '\n\n' + content.images.map(function (image) { return image.url }).join('\n')
-                await navigator.clipboard.writeText(text)
-                toast(t('dist.copied'), 'ok')
-              } catch (error) { toast(t('report.copyFailed'), 'error') }
-            }
-          }, t('dist.copy')),
-          h('button', {
-            class: 'btn small primary',
-            onclick: function () { openDistributionLogForm(content, code, log || null) }
-          }, t('dist.record')),
-          log && log.publishedUrl && mediaPlatforms().indexOf(code) >= 0 ? h('button', {
-            class: 'btn small',
-            onclick: function () { void refreshDistributionPerformance(log, content.id) }
-          }, t('dist.refresh')) : null,
-          log ? h('button', {
-            class: 'btn small danger',
-            onclick: function () { void deleteDistributionLog(log, content.id) }
-          }, t('dist.deleteLog')) : null
-        )
-      )
-    })
-    var logTable = logs.length ? table([
-      { title: t('dist.platform'), render: function (row) { return distributionPlatform(row.platformCode).name } },
-      { title: t('dist.logStatus'), render: function (row) { return badge(row.status === 'SUCCESS' ? t('dist.success') : row.status === 'FILLED' ? t('dist.filled') : t('dist.failed'), row.status === 'SUCCESS' ? 'green' : row.status === 'FILLED' ? 'sky' : 'red') } },
-      { title: t('dist.publishedUrl'), render: function (row) { return row.publishedUrl || '—' } },
-      { title: t('dist.metrics'), render: function (row) { return row.views + ' / ' + row.likes + ' / ' + row.comments } },
-      { title: t('dist.errorMsg'), render: function (row) { return row.errorMsg || '—' } }
-    ], logs) : h('div', { class: 'notice' }, t('dist.noLogs'))
-    var backdrop = h('div', { class: 'modal-backdrop' },
-      h('div', { class: 'modal', style: 'width:min(1100px,96vw)' },
-        h('div', { class: 'toolbar' },
-          h('h3', { style: 'margin:0' }, content.title),
-          distributionStatus(content),
-          h('div', { class: 'spacer' }),
-          regenModel,
-          generate,
-          mark,
-          h('button', { class: 'btn', onclick: close }, t('common.close'))
-        ),
-        h('div', { class: 'notice' }, t('dist.manualHint')),
-        h('div', { class: 'feature-grid' }, cards),
-        h('h3', { class: 'section-title' }, t('dist.logs')),
-        logTable
-      )
-    )
-    backdrop.addEventListener('click', function (event) { if (event.target === backdrop) close() })
-    root.appendChild(backdrop)
-  }
-
-  function openDistributionLogForm (content, code, log) {
-    var platform = distributionPlatform(code)
-    openForm({
-      title: t('dist.record') + ' · ' + platform.name,
-      submitText: t('dist.saveLog'),
-      fields: [
-        { name: 'status', label: t('dist.logStatus'), type: 'select', value: log ? log.status : 'SUCCESS', options: [
-          { value: 'FILLED', label: t('dist.filled') },
-          { value: 'SUCCESS', label: t('dist.success') },
-          { value: 'FAILED', label: t('dist.failed') }
-        ] },
-        { name: 'publishedUrl', label: t('dist.publishedUrl'), value: log ? log.publishedUrl : '' },
-        { name: 'views', label: t('dist.views'), type: 'number', value: log ? log.views : 0, min: 0 },
-        { name: 'likes', label: t('dist.likes'), type: 'number', value: log ? log.likes : 0, min: 0 },
-        { name: 'comments', label: t('dist.comments'), type: 'number', value: log ? log.comments : 0, min: 0 },
-        { name: 'errorMsg', label: t('dist.errorMsg'), type: 'textarea', value: log ? log.errorMsg : '', full: true }
-      ],
-      onSubmit: async function (values) {
-        await api('distribution/log', {
-          contentId: content.id,
-          platformCode: code,
-          status: values.status,
-          publishedUrl: values.publishedUrl,
-          errorMsg: values.errorMsg,
-          views: values.views,
-          likes: values.likes,
-          comments: values.comments
-        })
-        await loadDistribution()
-        toast(t('dist.logSaved'), 'ok')
-        await openDistributionDetail(content.id)
-      }
-    })
-  }
-
-  async function deleteDistributionLog (log, contentId) {
-    if (!(await confirmDialog(t('confirm.deleteTitle'), t('dist.deleteLogConfirm')))) return
-    try {
-      await api('distribution/log/delete', { id: log.id })
-      await loadDistribution()
-      toast(t('common.deleted'), 'ok')
-      await openDistributionDetail(contentId)
-    } catch (error) { reportError(t('common.error'), error) }
-  }
-
-  function mediaPlatforms () {
-    return (S.distributionData && S.distributionData.meta && S.distributionData.meta.mediaPlatforms) || []
-  }
-
-  async function refreshDistributionPerformance (log, contentId) {
-    if (!(await confirmDialog(t('dist.refresh'), t('dist.refreshConfirm')))) return
-    try {
-      var result = await api('distribution/refresh', { contentId: contentId, platformCode: log.platformCode })
-      var updated = result.updated || {}
-      var message = t('dist.refreshed')
-        .replace('{views}', String(updated.views))
-        .replace('{likes}', String(updated.likes))
-        .replace('{comments}', String(updated.comments))
-      if (result.costNote) message += ' · ' + result.costNote
-      if (result.warning) message += ' · ' + result.warning
-      toast(message, result.warning ? 'error' : 'ok')
-      await loadDistribution()
-      await openDistributionDetail(contentId)
-    } catch (error) { reportError(t('common.error'), error) }
-  }
-
-  /* ------------------------------------------------------------ 公众号内容 */
-
-  async function loadWechat () {
-    S.wechat.loading = true
-    S.wechat.error = ''
-    render()
-    try {
-      S.wechat.data = await api('wechat')
-    } catch (error) {
-      S.wechat.error = error.message || String(error)
-      S.wechat.data = null
-    } finally {
-      S.wechat.loading = false
-      render()
-    }
-  }
-
-  function wechatFeature () {
-    return ((S.state && S.state.features) || []).find(function (item) { return item.id === 'wechat-mp' }) || { name: t('wechat.title'), description: t('wechat.desc') }
-  }
-
-  function wechatShell () {
-    var feature = wechatFeature()
-    var data = S.wechat.data
-    return h('main', { class: 'page' },
-      h('section', { class: 'hero' },
-        h('h2', { text: feature.name }),
-        h('p', { text: feature.description })),
-      S.wechat.error ? h('div', { class: 'notice error' }, S.wechat.error) : null,
-      !data && S.wechat.loading ? h('div', { class: 'notice' }, t('common.loading')) : null,
-      data ? wechatConfigPanel(data) : null,
-      data ? wechatCreatePanel() : null,
-      data ? wechatArticleList(data) : null
-    )
-  }
-
-  function wechatConfigPanel (data) {
-    var config = data.config || {}
-    var secret = data.secret || {}
-    return h('div', { class: 'panel' },
-      h('h3', null, t('wechat.config')),
-      h('p', { class: 'muted' }, t('wechat.configHint')),
-      h('div', { class: secret.configured ? 'notice' : 'notice warn' },
-        secret.configured ? t('wechat.secretReady', { masked: secret.masked || '' }) : t('wechat.secretMissing')),
-      h('div', { class: 'form-grid' },
-        h('div', { class: 'field' }, h('label', null, t('wechat.appId')), h('input', { id: 'wx-appid', type: 'text', value: config.appId || '', placeholder: 'wx...' })),
-        h('div', { class: 'field' }, h('label', null, t('wechat.secret')), h('input', { id: 'wx-secret', type: 'password', autocomplete: 'off', placeholder: secret.configured ? t('wechat.secretKeep') : t('wechat.secretPlaceholder') })),
-        h('div', { class: 'field' }, h('label', null, t('wechat.author')), h('input', { id: 'wx-author', type: 'text', value: config.author || '', placeholder: t('wechat.authorPlaceholder') })),
-        h('div', { class: 'field' }, h('label', null, t('wechat.thumb')), h('input', { id: 'wx-thumb', type: 'text', value: config.thumbMediaId || '', placeholder: t('wechat.thumbPlaceholder') })),
-        h('div', { class: 'field full' },
-          h('div', { class: 'toolbar', style: 'margin:0' },
-            h('button', { class: 'btn primary', disabled: S.wechat.busy, onclick: function () { void saveWechatConfig() } }, t('wechat.saveConfig')),
-            h('button', { class: 'btn', disabled: S.wechat.busy, onclick: function () { void testWechat() } }, t('wechat.test')),
-            h('label', { class: 'check' }, h('input', { id: 'wx-clear-secret', type: 'checkbox' }), t('wechat.clearSecret')))))
-    )
-  }
-
-  function wechatCreatePanel () {
-    return h('div', { class: 'panel' },
-      h('h3', null, t('wechat.create')),
-      h('p', { class: 'muted' }, t('wechat.createHint')),
-      h('div', { class: 'form-grid' },
-        h('div', { class: 'field full' }, h('label', null, t('ai.model')), inlineModelSelect()),
-        h('div', { class: 'field full' }, h('label', null, t('wechat.topic')), h('input', { id: 'wx-topic', type: 'text', placeholder: t('wechat.topicPlaceholder') })),
-        h('div', { class: 'field' }, h('label', null, t('wechat.audience')), h('input', { id: 'wx-audience', type: 'text', placeholder: t('wechat.audiencePlaceholder') })),
-        h('div', { class: 'field' }, h('label', null, t('wechat.tone')), h('input', { id: 'wx-tone', type: 'text', placeholder: t('wechat.tonePlaceholder') })),
-        h('div', { class: 'field' }, h('label', null, t('wechat.words')), h('input', { id: 'wx-words', type: 'number', min: 300, max: 4000, value: '800' })),
-        h('div', { class: 'form-actions' }, h('button', { class: 'btn primary', disabled: S.wechat.busy, onclick: function () { void runWechatCreate() } }, S.wechat.busy ? t('wechat.generating') : t('wechat.generate'))))
-    )
-  }
-
-  function wechatStatusLabel (data, status) {
-    var hit = (data.statuses || []).find(function (item) { return item.value === status })
-    return hit ? hit.label : status
-  }
-
-  function wechatStatusBadge (data, status) {
-    var tone = status === 'PUBLISHED' ? 'green' : status === 'SENT' ? 'sky' : status === 'FAILED' ? 'red' : 'gray'
-    return badge(wechatStatusLabel(data, status), tone)
-  }
-
-  function wechatArticleList (data) {
-    var rows = data.articles || []
-    return h('div', { class: 'panel' },
-      h('div', { class: 'toolbar' },
-        h('h3', { style: 'margin:0' }, t('wechat.articles')),
-        h('div', { class: 'spacer' }),
-        h('button', { class: 'btn', onclick: function () { void loadWechat() } }, t('common.refresh'))),
-      rows.length ? table([
-        { title: t('wechat.articleTitle'), key: 'title', class: 'cell-wrap cell-strong' },
-        { title: t('wechat.status'), render: function (row) { return wechatStatusBadge(data, row.status) } },
-        { title: t('wechat.updatedAt'), render: function (row) { return row.updatedAt ? new Date(row.updatedAt).toLocaleString() : '—' } },
-        { title: t('wechat.error'), render: function (row) { return row.error || '—' }, class: 'cell-wrap' },
-        {
-          title: t('common.actions'),
-          class: 'actions-cell',
-          render: function (row) {
-            return h('div', { class: 'toolbar', style: 'margin:0' },
-              h('button', { class: 'btn small', onclick: function () { openWechatArticleForm(row) } }, t('common.edit')),
-              h('button', { class: 'btn small primary', disabled: S.wechat.busyId === row.id, onclick: function () { void sendWechat(row, false) } }, t('wechat.sendDraft')),
-              h('button', { class: 'btn small', disabled: S.wechat.busyId === row.id, onclick: function () { void sendWechat(row, true) } }, t('wechat.publish')),
-              h('button', { class: 'btn small danger', onclick: function () { void deleteWechatArticle(row) } }, t('common.delete')))
-          }
-        }
-      ], rows) : h('div', { class: 'notice' }, t('wechat.empty'))
-    )
-  }
-
-  async function saveWechatConfig () {
-    var value = function (id) {
-      var node = document.getElementById(id)
-      return node ? node.value : ''
-    }
-    var clear = document.getElementById('wx-clear-secret')
-    S.wechat.busy = true
-    render()
-    try {
-      await api('wechat/config', {
-        appId: value('wx-appid'),
-        author: value('wx-author'),
-        thumbMediaId: value('wx-thumb'),
-        secret: value('wx-secret'),
-        clearSecret: Boolean(clear && clear.checked)
-      })
-      toast(t('wechat.configSaved'), 'ok')
-      await loadWechat()
-    } catch (error) {
-      reportError(t('common.error'), error)
-    } finally {
-      S.wechat.busy = false
-      render()
-    }
-  }
-
-  async function testWechat () {
-    S.wechat.busy = true
-    render()
-    try {
-      await api('wechat/test', {})
-      toast(t('wechat.testOk'), 'ok')
-    } catch (error) {
-      reportError(t('common.error'), error)
-    } finally {
-      S.wechat.busy = false
-      render()
-    }
-  }
-
-  async function runWechatCreate () {
-    var value = function (id) {
-      var node = document.getElementById(id)
-      return node ? node.value : ''
-    }
-    var topic = value('wx-topic').trim()
-    if (!topic) { toast(t('modal.required'), 'error'); return }
-    if (!S.aiModel) { toast(t('ai.modelMissing'), 'error'); return }
-    S.wechat.busy = true
-    render()
-    try {
-      var article = await api('wechat/create', {
-        model: S.aiModel,
-        topic: topic,
-        audience: value('wx-audience'),
-        tone: value('wx-tone'),
-        words: Number(value('wx-words')) || 800
-      })
-      await loadWechat()
-      openWechatArticleForm(article)
-    } catch (error) {
-      reportError(t('common.error'), error)
-    } finally {
-      S.wechat.busy = false
-      render()
-    }
-  }
-
-  function openWechatArticleForm (row) {
-    openForm({
-      title: row ? t('wechat.editArticle') : t('wechat.newArticle'),
-      submitText: t('common.save'),
-      fields: [
-        { name: 'title', label: t('wechat.articleTitle'), value: row ? row.title : '', required: true, full: true },
-        { name: 'digest', label: t('wechat.digest'), value: row ? row.digest : '', full: true },
-        { name: 'author', label: t('wechat.author'), value: row ? row.author : '' },
-        { name: 'thumbMediaId', label: t('wechat.thumb'), value: row ? row.thumbMediaId : '' },
-        { name: 'content', label: t('wechat.content'), type: 'textarea', value: row ? row.content : '', required: true, full: true }
-      ],
-      onSubmit: async function (values) {
-        await api('wechat/article', Object.assign({ id: row ? row.id : 0 }, values))
-        await loadWechat()
-        toast(t('common.saved'), 'ok')
-        render()
-      }
-    })
-  }
-
-  async function sendWechat (row, publish) {
-    if (S.wechat.busyId) return
-    var ok = await confirmDialog(publish ? t('wechat.publishConfirmTitle') : t('wechat.sendConfirmTitle'), publish ? t('wechat.publishConfirm', { title: row.title }) : t('wechat.sendConfirm', { title: row.title }))
-    if (!ok) return
-    S.wechat.busyId = row.id
-    render()
-    try {
-      await api('wechat/send', { id: row.id, publish: publish })
-      toast(publish ? t('wechat.published') : t('wechat.sent'), 'ok')
-    } catch (error) {
-      reportError(t('common.error'), error)
-    } finally {
-      S.wechat.busyId = 0
-      await loadWechat()
-      render()
-    }
-  }
-
-  async function deleteWechatArticle (row) {
-    if (!(await confirmDialog(t('confirm.deleteTitle'), t('wechat.deleteConfirm', { title: row.title })))) return
-    try {
-      await api('wechat/article/delete', { id: row.id })
-      await loadWechat()
-      toast(t('common.deleted'), 'ok')
-    } catch (error) { reportError(t('common.error'), error) }
-  }
-
   function growthFeature (type) {
     var key = type === 'KOL' ? 'kol' : 'google-leads'
     return ((S.state && S.state.features) || []).find(function (item) { return item.id === key }) || { name: '', description: '' }
@@ -4762,11 +4246,18 @@
   function growthShell (type) {
     var data = S.growth[type]
     if (!data) {
-      if (!S.busy) {
-        S.busy = true
-        void loadGrowth(type).then(function () { S.busy = false; render() })
+      if (!S.growthPending[type]) {
+        void ensureGrowth(type).then(function () { render() })
       }
-      return h('main', { class: 'page' }, h('div', { class: 'notice' }, t('common.loading')))
+      // KOL 的建联资源独立于 growth 数据：growth 未到时先给出该面板自己的加载态。
+      var loadingFeature = growthFeature(type)
+      return h('main', { class: 'page' },
+        h('section', { class: 'hero' },
+          h('h2', { text: loadingFeature.name }),
+          h('p', { text: type === 'KOL' ? t('growth.kolHint') : t('growth.googleHint') })),
+        type === 'KOL' ? connectionsPanel() : null,
+        h('div', { class: 'notice' }, type === 'KOL' ? t('growth.kolSearching') : t('common.loading'))
+      )
     }
     var feature = growthFeature(type)
     var query = S.growthQuery.toLowerCase()
@@ -4960,11 +4451,19 @@
     var data = S.growth[type]
     var lead = ((data && data.leads) || []).find(function (item) { return item.id === id })
     if (!lead) return
-    var outreach = ((data.outreach) || []).filter(function (item) { return item.leadId === id })
-    var followUps = ((data.followUps) || []).filter(function (item) { return item.leadId === id })
-    var root = document.getElementById('modal-root')
-    clear(root)
-    var close = function () { clear(root) }
+    // 已在栈里就刷新那一页（评分、生成话术等操作后会重进），否则压入新页。
+    var existing = findDetail(function (node) { return node.kind === 'lead' && node.data && node.data.id === id })
+    if (existing) revealDetail(Object.assign(existing, { data: lead, type: type }))
+    else pushDetail({ kind: 'lead', data: lead, type: type })
+  }
+
+  function leadDetailPage (detail) {
+    var lead = detail.data
+    var type = detail.type
+    var data = S.growth[type]
+    var id = lead.id
+    var outreach = ((data && data.outreach) || []).filter(function (item) { return item.leadId === id })
+    var followUps = ((data && data.followUps) || []).filter(function (item) { return item.leadId === id })
     var scoreModel = singleSelect(aiModelOptions(), S.aiModel, function (value) { S.aiModel = value })
     var scoreButton = h('button', {
       class: 'btn',
@@ -5043,36 +4542,30 @@
         }
       }
     ], followUps) : h('div', { class: 'notice' }, t('growth.noFollowUps'))
-    var backdrop = h('div', { class: 'modal-backdrop' },
-      h('div', { class: 'modal', style: 'width:min(1000px,96vw)' },
-        h('div', { class: 'toolbar' },
-          h('h3', { style: 'margin:0' }, lead.name),
-          growthLevelBadge(lead.level),
-          growthStatusBadge(data, lead.status),
-          h('div', { class: 'spacer' }),
-          scoreModel,
-          scoreButton,
-          h('button', { class: 'btn', onclick: close }, t('common.close'))
-        ),
-        info,
-        lead.scoreReason ? h('div', { class: 'notice' }, h('strong', null, t('growth.scoreReason')), h('div', null, lead.scoreReason), lead.opening ? h('div', { style: 'margin-top:6px' }, h('strong', null, t('growth.opening')), ' ', lead.opening) : null, lead.risk ? h('div', { class: 'muted', style: 'margin-top:6px' }, h('strong', null, t('growth.risk')), ' ', lead.risk) : null) : null,
-        evidence,
-        h('div', { class: 'toolbar', style: 'margin-top:16px' },
-          h('h3', { style: 'margin:0' }, t('growth.outreach')),
-          h('div', { class: 'spacer' }),
-          h('button', { class: 'btn primary', onclick: function () { openOutreachForm(lead, type) } }, t('growth.generateOutreach'))
-        ),
-        h('div', { class: 'feature-grid' }, outreachCards),
-        h('div', { class: 'toolbar', style: 'margin-top:16px' },
-          h('h3', { style: 'margin:0' }, t('growth.followUps')),
-          h('div', { class: 'spacer' }),
-          h('button', { class: 'btn', onclick: function () { openFollowUpForm(lead, type) } }, t('growth.addFollowUp'))
-        ),
-        followRows
-      )
+    return h('div', { class: 'panel' },
+      h('div', { class: 'toolbar' },
+        growthLevelBadge(lead.level),
+        growthStatusBadge(data, lead.status),
+        h('div', { class: 'spacer' }),
+        scoreModel,
+        scoreButton
+      ),
+      info,
+      lead.scoreReason ? h('div', { class: 'notice' }, h('strong', null, t('growth.scoreReason')), h('div', null, lead.scoreReason), lead.opening ? h('div', { style: 'margin-top:6px' }, h('strong', null, t('growth.opening')), ' ', lead.opening) : null, lead.risk ? h('div', { class: 'muted', style: 'margin-top:6px' }, h('strong', null, t('growth.risk')), ' ', lead.risk) : null) : null,
+      evidence,
+      h('div', { class: 'toolbar', style: 'margin-top:16px' },
+        h('h3', { style: 'margin:0' }, t('growth.outreach')),
+        h('div', { class: 'spacer' }),
+        h('button', { class: 'btn primary', onclick: function () { openOutreachForm(lead, type) } }, t('growth.generateOutreach'))
+      ),
+      h('div', { class: 'feature-grid' }, outreachCards),
+      h('div', { class: 'toolbar', style: 'margin-top:16px' },
+        h('h3', { style: 'margin:0' }, t('growth.followUps')),
+        h('div', { class: 'spacer' }),
+        h('button', { class: 'btn', onclick: function () { openFollowUpForm(lead, type) } }, t('growth.addFollowUp'))
+      ),
+      followRows
     )
-    backdrop.addEventListener('click', function (event) { if (event.target === backdrop) close() })
-    root.appendChild(backdrop)
   }
 
   function infoField (label, value) {
@@ -5177,29 +4670,32 @@
           h('div', { class: 'toolbar', style: 'margin:8px 0 0' },
             h('button', { class: 'btn', onclick: openSettingsView }, t('growth.serpGoSettings')),
             h('a', { class: 'btn', href: 'https://serpapi.com/manage-api-key', target: '_blank', rel: 'noreferrer' }, t('growth.serpOpenSite')))),
-      h('div', { class: 'toolbar' },
-        h('input', {
-          type: 'search',
+      h('div', { class: 'field full' },
+        h('textarea', {
+          rows: 5,
           placeholder: t('growth.googleQueryPlaceholder'),
           value: S.googleQuery,
-          style: 'flex:1;min-width:240px',
-          onchange: function (event) { S.googleQuery = event.target.value.trim() }
-        }),
-        h('input', {
-          type: 'number',
-          min: 1,
-          max: 20,
-          value: S.googleMax,
-          style: 'width:84px',
-          onchange: function (event) { S.googleMax = Math.max(1, Math.min(20, Number(event.target.value) || 10)) }
-        }),
+          oninput: function (event) { S.googleQuery = event.target.value }
+        })),
+      h('div', { class: 'toolbar', style: 'margin-top:12px' },
+        h('label', { class: 'ai-model' }, t('growth.googleMax'),
+          h('input', {
+            type: 'number',
+            min: 1,
+            max: 20,
+            value: S.googleMax,
+            style: 'width:84px',
+            onchange: function (event) { S.googleMax = Math.max(1, Math.min(20, Number(event.target.value) || 10)) }
+          })),
         inlineModelSelect(),
+        h('div', { class: 'spacer' }),
         h('button', {
           class: 'btn primary',
           disabled: S.googleLoading,
           onclick: function () { void runGoogleProspect() }
         }, S.googleLoading ? t('growth.googleSearching') : t('growth.googleSearch'))
       ),
+      acqTaskList(),
       S.googleResults ? googleResultsView() : null
     )
   }
@@ -5213,20 +4709,51 @@
     render()
   }
 
+  /** 提交 Google 潜客任务：变成后台持续执行的任务卡，面板轮询进度。 */
   async function runGoogleProspect () {
     if (!S.googleQuery.trim()) { toast(t('modal.required'), 'error'); return }
     if (!S.aiModel) { toast(t('ai.modelMissing'), 'error'); return }
+    var serp = (S.state && S.state.serpKey) || {}
+    if (!serp.configured) { toast(t('growth.serpNeedKey'), 'error'); return }
     S.googleLoading = true
     render()
     try {
-      S.googleResults = await api('google/prospect', { query: S.googleQuery, maxResults: S.googleMax, model: S.aiModel })
+      await api('acq/task/start', {
+        kind: 'GOOGLE_PROSPECT',
+        prompt: S.googleQuery,
+        channelKeys: ['google'],
+        maxResults: S.googleMax,
+        model: S.aiModel
+      })
+      S.googleResults = null
+      await loadAcqTasks()
+      toast(t('acq.taskStarted'), 'ok')
     } catch (error) {
       reportError(t('common.error'), error)
-      S.googleResults = null
     } finally {
       S.googleLoading = false
       render()
     }
+  }
+
+  function googleProcessView (result) {
+    var queries = result.searchQueries || []
+    var pages = result.pagesReadSummary || []
+    if (!queries.length && !pages.length) return null
+    return h('div', { class: 'panel', style: 'margin-bottom:12px' },
+      h('h3', { style: 'margin:0 0 6px' }, t('growth.googleProcess')),
+      queries.length
+        ? h('div', null,
+          h('strong', null, t('growth.googleSearchQueries')),
+          h('ul', { class: 'summary-list' }, queries.map(function (query) { return h('li', null, query) })))
+        : null,
+      h('div', null, t('growth.googlePagesRead', { count: result.pagesRead || 0 })),
+      pages.length
+        ? h('ul', { class: 'summary-list' }, pages.map(function (page) {
+          return h('li', null, (page.title || page.url) + ' · ' + t('growth.googlePageChars', { count: page.chars || 0 }))
+        }))
+        : null
+    )
   }
 
   function googleResultsView () {
@@ -5235,6 +4762,7 @@
     var sources = result.sources || []
     return h('div', null,
       result.warning ? h('div', { class: 'notice warn' }, t('growth.googleWarning', { message: result.warning })) : null,
+      googleProcessView(result),
       result.answer ? h('div', { class: 'notice' }, h('strong', null, t('growth.answer')), h('div', null, result.answer)) : null,
       candidates.length ? h('div', null,
         h('div', { class: 'toolbar' },
@@ -5282,19 +4810,22 @@
 
   function connectionsPanel () {
     var meta = S.conn.meta
-    if (!meta) return h('div', { class: 'panel' }, h('div', { class: 'notice' }, t('conn.loadingMeta')))
+    if (!meta) {
+      if (!S.conn.metaLoading) void loadConnectionsMeta()
+      return h('div', { class: 'panel' }, h('div', { class: 'notice' }, t('conn.loadingMeta')))
+    }
     var platformKey = meta.platformKey || {}
     if (meta.error) {
       return h('div', { class: 'panel' },
         h('h3', null, t('conn.title')),
         h('div', { class: 'notice error' }, meta.error),
-        h('div', { class: 'toolbar' }, h('button', { class: 'btn', onclick: function () { void reloadConnectionsMeta() } }, t('common.refresh'))))
+        h('div', { class: 'toolbar' }, h('button', { class: 'btn', disabled: S.conn.metaLoading, onclick: function () { void reloadConnectionsMeta() } }, S.conn.metaLoading ? t('conn.loadingMeta') : t('common.refresh'))))
     }
     if (!platformKey.configured) {
       return h('div', { class: 'panel' },
         h('h3', null, t('conn.title')),
         h('div', { class: 'notice warn' }, t('conn.needKey')),
-        h('div', { class: 'toolbar' }, h('button', { class: 'btn', onclick: function () { void reloadConnectionsMeta() } }, t('common.refresh'))))
+        h('div', { class: 'toolbar' }, h('button', { class: 'btn', disabled: S.conn.metaLoading, onclick: function () { void reloadConnectionsMeta() } }, S.conn.metaLoading ? t('conn.loadingMeta') : t('common.refresh'))))
     }
     var categories = meta.categories || []
     var dictionaryIssues = (meta.dictionaries && meta.dictionaries.issues) || []
@@ -5302,10 +4833,12 @@
       h('div', { class: 'toolbar' },
         h('h3', { style: 'margin:0' }, t('conn.title')),
         h('div', { class: 'spacer' }),
+        S.conn.loading ? h('span', { class: 'muted' }, t('conn.loading')) : null,
         h('span', { class: 'muted' }, t('conn.total', { count: S.conn.total || 0 }))),
       h('div', { class: 'tabs' }, categories.map(function (item) {
         return h('button', {
           class: 'tab ' + (S.conn.category === item.value ? 'active' : ''),
+          disabled: S.conn.loading,
           onclick: function () { void switchConnectionCategory(item.value) }
         }, item.label)
       })),
@@ -5332,7 +4865,7 @@
     var locations = meta.locations || []
     var cities = ((locations.filter(function (row) { return row.value === S.conn.province })[0] || {}).children) || []
     var isMarketing = S.conn.category === 'marketing'
-    return h('div', { class: 'form-grid', style: 'margin:12px 0' },
+    var node = h('div', { class: 'form-grid', style: 'margin:12px 0' },
       h('div', { class: 'field' },
         h('label', null, t('conn.province')),
         singleSelect([{ value: '', label: t('conn.allProvinces') }].concat(locations.map(function (row) { return { value: row.value, label: row.label } })), S.conn.province, function (value) {
@@ -5378,7 +4911,10 @@
         })),
       h('div', { class: 'field full' },
         h('div', { class: 'toolbar', style: 'margin:0' },
-          h('button', { class: 'btn', onclick: clearConnectionFilters }, t('conn.clearFilters')))))
+          h('button', { class: 'btn', disabled: S.conn.loading, onclick: clearConnectionFilters }, t('conn.clearFilters')))))
+    // 筛选变化会立即触发列表请求；请求在途时整组控件禁用，避免重复触发。
+    ;(node.querySelectorAll('select, input, button')).forEach(function (control) { control.disabled = Boolean(S.conn.loading) })
+    return node
   }
 
   function dictionaryOptions (items) {
@@ -5434,7 +4970,7 @@
         class: 'actions-cell',
         render: function (row) {
           return h('div', { class: 'toolbar', style: 'margin:0' },
-            h('button', { class: 'btn small primary', onclick: function () { void addConnectionCreator(row) } }, t('conn.add')),
+            h('button', { class: 'btn small primary', disabled: Boolean(S.conn.addingId), onclick: function () { void addConnectionCreator(row) } }, S.conn.addingId === row.id ? t('conn.adding') : t('conn.add')),
             h('button', { class: 'btn small', onclick: function () { void openConnectionDetail(row) } }, t('growth.detail')))
         }
       }
@@ -5444,17 +4980,19 @@
   function connectionPager () {
     var pageSize = S.conn.pageSize || 9
     var pages = Math.max(1, Math.ceil((S.conn.total || 0) / pageSize))
+    var sizeSelect = singleSelect([{ value: '9', label: '9' }, { value: '18', label: '18' }, { value: '36', label: '36' }], String(pageSize), function (value) {
+      S.conn.pageSize = Number(value) || 9
+      S.conn.page = 1
+      void loadConnections()
+    })
+    sizeSelect.disabled = Boolean(S.conn.loading)
     return h('div', { class: 'toolbar', style: 'margin-top:12px' },
       h('button', { class: 'btn', disabled: S.conn.loading || S.conn.page <= 1, onclick: function () { S.conn.page -= 1; void loadConnections() } }, t('conn.prev')),
-      h('span', { class: 'muted' }, S.conn.page + ' / ' + pages),
+      h('span', { class: 'muted' }, S.conn.loading ? t('conn.loading') : S.conn.page + ' / ' + pages),
       h('button', { class: 'btn', disabled: S.conn.loading || S.conn.page >= pages, onclick: function () { S.conn.page += 1; void loadConnections() } }, t('conn.next')),
       h('div', { class: 'spacer' }),
       h('span', { class: 'muted' }, t('conn.perPage')),
-      singleSelect([{ value: '9', label: '9' }, { value: '18', label: '18' }, { value: '36', label: '36' }], String(pageSize), function (value) {
-        S.conn.pageSize = Number(value) || 9
-        S.conn.page = 1
-        void loadConnections()
-      }))
+      sizeSelect)
   }
 
   async function reloadConnectionsMeta () {
@@ -5468,6 +5006,7 @@
     S.conn.page = 1
     S.conn.list = null
     S.conn.total = 0
+    // loadConnections 先置 loading 并立即 render，切换分类马上就能看到加载态。
     await loadConnections()
   }
 
@@ -5483,17 +5022,37 @@
     void loadConnections()
   }
 
-  async function loadConnectionsMeta () {
-    try {
-      S.conn.meta = await api('connections/meta')
-    } catch (error) {
+  function loadConnectionsMeta () {
+    if (S.conn.metaPending) return S.conn.metaPending
+    var seq = ++S.conn.metaSeq
+    S.conn.metaLoading = true
+    var task = api('connections/meta').then(function (meta) {
+      if (seq !== S.conn.metaSeq) return
+      S.conn.meta = meta
+    }, function (error) {
+      if (seq !== S.conn.metaSeq) return
       S.conn.meta = { categories: [], dictionaries: { options: {}, issues: [] }, locations: [], platformKey: { configured: false }, error: error.message || String(error) }
-    }
-    render()
+    }).then(function () {
+      if (seq !== S.conn.metaSeq) return
+      S.conn.metaLoading = false
+      S.conn.metaPending = null
+      render()
+    })
+    S.conn.metaPending = task
+    return task
   }
 
   async function loadConnections () {
-    if (!S.conn.meta || !(S.conn.meta.platformKey && S.conn.meta.platformKey.configured)) return
+    if (!S.conn.meta || !(S.conn.meta.platformKey && S.conn.meta.platformKey.configured)) {
+      // 没有可查询的身份时不留下永久加载态。
+      if (S.conn.loading) {
+        S.conn.loading = false
+        render()
+      }
+      return
+    }
+    // 请求序号守卫：晚返回的旧请求不得覆盖新结果。
+    var seq = ++S.conn.seq
     S.conn.loading = true
     S.conn.error = ''
     render()
@@ -5519,19 +5078,27 @@
     })
     try {
       var result = await api('connections?' + params.toString())
+      if (seq !== S.conn.seq) return
       S.conn.list = result.list || []
       S.conn.total = result.total || 0
     } catch (error) {
+      if (seq !== S.conn.seq) return
       S.conn.error = error.message || String(error)
       S.conn.list = []
       S.conn.total = 0
     } finally {
-      S.conn.loading = false
-      render()
+      if (seq === S.conn.seq) {
+        S.conn.loading = false
+        render()
+      }
     }
   }
 
   async function addConnectionCreator (row) {
+    // 同一资源在途时不再重复提交。
+    if (S.conn.addingId) return
+    S.conn.addingId = row.id
+    render()
     try {
       var result = await api('connections/add', {
         resourceId: row.id,
@@ -5548,43 +5115,47 @@
       await loadGrowth('KOL')
       if (result.warning) toast(t('conn.addedWithWarning', { message: result.warning }), 'warn')
       else toast(t('conn.added', { name: row.name }), 'ok')
+    } catch (error) { reportError(t('common.error'), error) } finally {
+      S.conn.addingId = ''
       render()
-    } catch (error) { reportError(t('common.error'), error) }
+    }
   }
 
   async function openConnectionDetail (row) {
-    var root = document.getElementById('modal-root')
-    clear(root)
-    var body = h('div', null, h('div', { class: 'notice' }, t('conn.contactLoading')))
-    var backdrop = h('div', { class: 'modal-backdrop' },
-      h('div', { class: 'modal', style: 'width:min(720px,96vw)' },
-        h('div', { class: 'toolbar' },
-          h('h3', { style: 'margin:0' }, row.name),
-          h('div', { class: 'spacer' }),
-          h('button', { class: 'btn', onclick: function () { clear(root) } }, t('common.close'))),
-        h('div', { class: 'form-grid' },
-          infoField(t('growth.platform'), row.channel),
-          infoField(t('growth.category'), (row.tags || []).join(' / ')),
-          infoField(t('conn.region'), [row.province, row.city].filter(Boolean).join(' · ')),
-          h('div', { class: 'field full' }, h('label', null, t('growth.notes')), h('div', { class: 'muted' }, row.description || row.headline || '—'))),
-        body,
-        h('div', { class: 'toolbar', style: 'margin-top:12px' },
-          h('button', { class: 'btn primary', onclick: function () { void addConnectionCreator(row) } }, t('conn.add'))))
-    )
-    backdrop.addEventListener('click', function (event) { if (event.target === backdrop) clear(root) })
-    root.appendChild(backdrop)
+    pushDetail({ kind: 'connection', row: row, contact: null, error: '' })
+    var page = S.detail
     try {
       var contact = await api('connections/contact?sourceType=' + encodeURIComponent(row.sourceType) + '&resourceId=' + encodeURIComponent(row.id))
-      clear(body)
-      body.appendChild(h('div', { class: 'form-grid' },
+      page.contact = contact
+    } catch (error) {
+      page.error = error.message || String(error)
+    }
+    // 页面可能已被返回关掉；只在它还开着时重绘。
+    if (S.detail === page) render()
+  }
+
+  function connectionDetailPage (detail) {
+    var row = detail.row
+    var contact = detail.contact
+    var body = contact
+      ? h('div', { class: 'form-grid' },
         infoField('微信', contact.wechat),
         infoField(t('growth.phone'), contact.phone),
-        infoField(t('growth.email'), contact.email)))
-      if (!contact.wechat && !contact.phone && !contact.email) body.appendChild(h('div', { class: 'notice' }, t('conn.noContact')))
-    } catch (error) {
-      clear(body)
-      body.appendChild(h('div', { class: 'notice warn' }, error.message || String(error)))
-    }
+        infoField(t('growth.email'), contact.email),
+        (!contact.wechat && !contact.phone && !contact.email) ? h('div', { class: 'notice' }, t('conn.noContact')) : null)
+      : detail.error
+        ? h('div', { class: 'notice warn' }, detail.error)
+        : h('div', { class: 'notice' }, t('conn.contactLoading'))
+    return h('div', { class: 'panel' },
+      h('div', { class: 'form-grid' },
+        infoField(t('growth.platform'), row.channel),
+        infoField(t('growth.category'), (row.tags || []).join(' / ')),
+        infoField(t('conn.region'), [row.province, row.city].filter(Boolean).join(' · ')),
+        h('div', { class: 'field full' }, h('label', null, t('growth.notes')), h('div', { class: 'muted' }, row.description || row.headline || '—'))),
+      body,
+      h('div', { class: 'toolbar', style: 'margin-top:12px' },
+        h('button', { class: 'btn primary', disabled: Boolean(S.conn.addingId), onclick: function () { void addConnectionCreator(row) } }, S.conn.addingId === row.id ? t('conn.adding') : t('conn.add')))
+    )
   }
 
   async function importGoogleLeads (rows, type) {
@@ -5596,6 +5167,721 @@
       toast(t('growth.imported', { created: result.created || 0, skipped: result.skipped || 0 }), 'ok')
       render()
     } catch (error) { reportError(t('common.error'), error) }
+  }
+
+  /**
+   * 自媒体运营面板视图（素材库 / 文案提取与 AI 拆解）。
+   *
+   * 以脚本形式并入 marketing-app.js 的 IIFE：依赖同一作用域里的 S、h、api、t、
+   * toast、reportError、downloadText、confirmDialog、openForm、render。
+   * 样式只用 marketing-panel.css 已有的 class 体系。
+   */
+
+  function creatorState () { return S.creator }
+
+  function creatorData () {
+    var creator = creatorState()
+    return creator.state || {
+      presets: [],
+      modelCatalog: { providers: [] },
+      counts: { materials: 0, assets: 0, records: 0 },
+      publishStatuses: [
+        { value: 'draft', label: '草稿' },
+        { value: 'ready', label: '待发布' },
+        { value: 'published', label: '已发布' },
+        { value: 'archived', label: '已归档' }
+      ],
+      platforms: []
+    }
+  }
+
+  /** ISO 时间 → datetime-local 输入框的值（按本机时区显示，提交时再转回 ISO）。 */
+  function datetimeLocal (iso) {
+    if (!iso) return ''
+    var at = new Date(iso)
+    if (isNaN(at.getTime())) return ''
+    var pad = function (value) { return String(value).padStart(2, '0') }
+    return at.getFullYear() + '-' + pad(at.getMonth() + 1) + '-' + pad(at.getDate()) + 'T' + pad(at.getHours()) + ':' + pad(at.getMinutes())
+  }
+
+  async function creatorBootstrap () {
+    var creator = creatorState()
+    try {
+      creator.state = await api('creator/state')
+      if (!creator.analyze.preset && creator.state.presets && creator.state.presets.length) {
+        creator.analyze.preset = creator.state.presets[0].key
+      }
+    } catch (error) {
+      reportError(t('common.error'), error)
+    }
+    await Promise.all([loadCreatorMaterials(), loadCreatorAssets(), loadCreatorRecords()])
+  }
+
+  function creatorQueryString () {
+    var query = creatorState().query
+    var parts = []
+    ;['source', 'kind', 'from', 'to', 'keyword'].forEach(function (key) {
+      if (query[key]) parts.push(key + '=' + encodeURIComponent(query[key]))
+    })
+    parts.push('page=' + query.page)
+    parts.push('pageSize=' + query.pageSize)
+    return parts.join('&')
+  }
+
+  async function loadCreatorMaterials () {
+    var creator = creatorState()
+    try {
+      creator.page = await api('creator/materials?' + creatorQueryString())
+    } catch (error) {
+      reportError(t('common.error'), error)
+    }
+  }
+
+  async function loadCreatorAssets () {
+    var creator = creatorState()
+    try {
+      var result = await api('creator/assets')
+      creator.assets = (result && result.items) || []
+    } catch (error) {
+      creator.assets = []
+    }
+  }
+
+  async function creatorRefresh () {
+    await Promise.all([loadCreatorMaterials(), loadCreatorAssets()])
+    render()
+  }
+
+  // ── 发布台账 ────────────────────────────────────────────────────────────
+  // 一条记录只保存平台 code/label、素材 id 与拆解结果 id；平台账号与
+  // 发布地址仍由分发模块管理，这里只登记「发什么、发到哪、结果如何」。
+
+  function creatorLedgerQueryString () {
+    var query = creatorState().ledgerQuery
+    var parts = []
+    ;['status', 'platform', 'keyword'].forEach(function (key) {
+      if (query[key]) parts.push(key + '=' + encodeURIComponent(query[key]))
+    })
+    parts.push('page=' + query.page)
+    parts.push('pageSize=' + query.pageSize)
+    return parts.join('&')
+  }
+
+  async function loadCreatorRecords () {
+    var creator = creatorState()
+    creator.ledgerError = ''
+    try {
+      var result = await api('creator/records?' + creatorLedgerQueryString())
+      // 宿主旧版本可能还没有这个接口：响应不是分页结果时按「不支持」提示，不留白屏。
+      if (!result || !Array.isArray(result.items)) throw new Error(t('creator.ledgerUnavailable'))
+      creator.ledgerPage = result
+    } catch (error) {
+      // 列表失败保留可操作提示，不把整页打成白屏。
+      creator.ledgerError = error && error.message ? error.message : String(error)
+      creator.ledgerPage = { items: [], total: 0, page: 1, pages: 1 }
+    }
+  }
+
+  async function creatorLedgerRefresh () {
+    await loadCreatorRecords()
+    render()
+  }
+
+  function creatorPlatformOptions (withAll) {
+    var platforms = creatorData().platforms || []
+    return (withAll ? [{ value: '', label: t('common.all') }] : []).concat(platforms.map(function (item) {
+      return { value: item.code, label: item.label || item.code }
+    }))
+  }
+
+  function creatorStatusOptions (withAll) {
+    var statuses = creatorData().publishStatuses || []
+    return (withAll ? [{ value: '', label: t('common.all') }] : []).concat(statuses.map(function (item) {
+      return { value: item.value, label: t('creator.status.' + item.value) || item.label }
+    }))
+  }
+
+  function creatorStatusBadge (status) {
+    var tone = status === 'published' ? 'green' : status === 'ready' ? 'sky' : status === 'archived' ? 'gray' : 'orange'
+    return badge(t('creator.status.' + status) || status, tone)
+  }
+
+  /** 记录详情：完整字段 + 编辑 / 删除 / 导出。 */
+  function openCreatorRecord (id) {
+    var creator = creatorState()
+    creator.record = null
+    creator.recordError = ''
+    var root = document.getElementById('modal-root')
+    clear(root)
+    var body = h('div', null, h('div', { class: 'notice' }, t('creator.loading')))
+    var backdrop = h('div', { class: 'modal-backdrop' },
+      h('div', { class: 'modal', style: 'max-width:720px' },
+        h('div', { class: 'toolbar' },
+          h('h3', { style: 'margin:0' }, t('creator.recordDetail')),
+          h('div', { class: 'spacer' }),
+          h('button', { class: 'btn', onclick: function () { clear(root) } }, t('common.close'))),
+        body))
+    backdrop.addEventListener('click', function (event) { if (event.target === backdrop) clear(root) })
+    root.appendChild(backdrop)
+    api('creator/record?id=' + id).then(function (detail) {
+      creator.record = detail
+      clear(body)
+      body.appendChild(h('div', { class: 'form-grid' },
+        infoField(t('creator.recordTitle'), detail.title),
+        infoField(t('creator.platform'), detail.platform && (detail.platform.label || detail.platform.code) || t('common.none')),
+        infoField(t('creator.status'), creatorStatusBadge(detail.status)),
+        infoField(t('creator.plannedAt'), detail.plannedAt || t('common.none')),
+        infoField(t('creator.materialRef'), detail.materialId ? '#' + detail.materialId + (detail.materialTitle ? ' ' + detail.materialTitle : '') : t('common.none')),
+        infoField(t('creator.assetRef'), detail.assetId ? '#' + detail.assetId + (detail.assetTitle ? ' ' + detail.assetTitle : '') : t('common.none')),
+        infoField(t('creator.publishUrl'), detail.url
+          ? h('a', { href: detail.url, target: '_blank', rel: 'noreferrer noopener' }, detail.url)
+          : t('common.none')),
+        infoField(t('creator.updatedAt'), detail.updatedAt)))
+      body.appendChild(h('div', { class: 'field full', style: 'margin-top:12px' },
+        h('label', null, t('creator.summary')),
+        h('div', { class: 'muted', style: 'white-space:pre-wrap' }, detail.summary || t('common.none'))))
+      if (detail.note) {
+        body.appendChild(h('div', { class: 'notice' }, t('creator.note') + '：' + detail.note))
+      }
+      body.appendChild(h('div', { class: 'toolbar', style: 'margin-top:12px' },
+        h('button', { class: 'btn primary', onclick: function () { clear(root); openCreatorRecordForm(detail) } }, t('common.edit')),
+        h('button', { class: 'btn danger', onclick: function () {
+          confirmDialog(t('common.delete'), detail.title).then(function (ok) {
+            if (!ok) return null
+            return api('creator/record/delete', { id: detail.id }).then(function () { toast(t('creator.recordDeleted'), 'ok'); clear(root); return creatorLedgerRefresh() })
+          }).catch(function (error) { reportError(t('common.error'), error) })
+        } }, t('common.delete')),
+        h('div', { class: 'spacer' }),
+        ['md', 'txt', 'json', 'csv'].map(function (format) {
+          return h('button', {
+            class: 'btn small',
+            onclick: function () {
+              api('creator/record/export', { id: detail.id, format: format })
+                .then(function (file) { downloadText(file.fileName, file.content, 'text/plain;charset=utf-8') })
+                .catch(function (error) { reportError(t('common.error'), error) })
+            }
+          }, t('creator.export') + ' ' + format.toUpperCase())
+        })))
+    }).catch(function (error) {
+      clear(body)
+      creator.recordError = error && error.message ? error.message : String(error)
+      body.appendChild(h('div', null,
+        h('div', { class: 'notice error' }, creator.recordError),
+        h('button', { class: 'btn', onclick: function () { openCreatorRecord(id) } }, t('common.retry'))))
+    })
+  }
+
+  /** 新建 / 编辑一条发布记录。 */
+  function openCreatorRecordForm (row) {
+    var editing = row || null
+    var platformOptions = creatorPlatformOptions(false)
+    var current = editing && editing.platform ? editing.platform : null
+    // 已用过的平台来自台账本身；平台清单随记录增长，不读分发模块的配置。
+    // 旧记录里的平台若已不在清单中，仍保留为可选项，编辑时不丢平台。
+    if (current && current.code && !platformOptions.some(function (item) { return item.value === current.code })) {
+      platformOptions = platformOptions.concat([{ value: current.code, label: current.label || current.code }])
+    }
+    var formState = { plannedInput: null }
+    var fields = [
+      { name: 'title', label: t('creator.recordTitle'), value: editing ? editing.title : '', required: true },
+      { name: 'platform', label: t('creator.platform'), type: 'select', value: current ? current.code : '', options: [{ value: '', label: t('common.none') }].concat(platformOptions) },
+      { name: 'status', label: t('creator.status'), type: 'select', value: editing ? editing.status : 'draft', options: creatorStatusOptions(false) },
+      { name: 'plannedAt', label: t('creator.plannedAt'), type: 'custom', render: function () {
+        var input = h('input', { type: 'datetime-local' })
+        if (editing && editing.plannedAt) input.value = datetimeLocal(editing.plannedAt)
+        formState.plannedInput = input
+        return input
+      }, getter: function () { return formState.plannedInput ? formState.plannedInput.value : '' } },
+      { name: 'url', label: t('creator.publishUrl'), value: editing ? editing.url : '', placeholder: 'https://' },
+      { name: 'summary', label: t('creator.summary'), type: 'textarea', value: editing ? editing.summary : '', full: true },
+      { name: 'note', label: t('creator.note'), type: 'textarea', value: editing ? editing.note : '', full: true }
+    ]
+    openForm({
+      title: editing ? t('creator.recordEdit') : t('creator.recordNew'),
+      fields: fields,
+      submitText: t('common.save'),
+      onSubmit: function (values) {
+        var platform = platformOptions.filter(function (item) { return item.value === values.platform })[0]
+        var payload = {
+          title: values.title,
+          platform: platform ? { code: platform.value, label: platform.label } : { code: '', label: '' },
+          status: values.status,
+          plannedAt: values.plannedAt,
+          url: values.url,
+          summary: values.summary,
+          note: values.note
+        }
+        var request = editing
+          ? api('creator/record/update', Object.assign({ id: editing.id }, payload))
+          : api('creator/record/create', payload)
+        return request.then(function () {
+          toast(t('common.saved'), 'ok')
+          return creatorLedgerRefresh()
+        })
+      }
+    })
+  }
+
+  /** 一键导出当前筛选结果。 */
+  function creatorExportRecords (format) {
+    var query = creatorState().ledgerQuery
+    api('creator/record/export', { format: format, status: query.status, platform: query.platform, keyword: query.keyword })
+      .then(function (file) { downloadText(file.fileName, file.content, 'text/plain;charset=utf-8') })
+      .catch(function (error) { reportError(t('common.error'), error) })
+  }
+
+  /** 发布台账：筛选条 + 分页表格 + 详情 + 导出；空态 / 加载 / 错误都可操作。 */
+  function creatorLedgerShell () {
+    var creator = creatorState()
+    var page = creator.ledgerPage
+    var query = creator.ledgerQuery
+    var error = creator.ledgerError
+    var exportButtons = ['md', 'txt', 'json', 'csv'].map(function (format) {
+      return h('button', { class: 'btn small', disabled: !page || !page.total, onclick: function () { creatorExportRecords(format) } },
+        t('creator.export') + ' ' + format.toUpperCase())
+    })
+    return h('main', { class: 'page' },
+      h('section', { class: 'hero' },
+        h('h2', { text: t('creator.ledgerTitle') }),
+        h('p', { text: t('creator.ledgerHint') })),
+      h('div', { class: 'toolbar' },
+        h('input', {
+          type: 'search',
+          placeholder: t('creator.recordKeyword'),
+          value: query.keyword,
+          style: 'min-width:200px',
+          onchange: function (event) { query.keyword = event.target.value.trim(); query.page = 1; void creatorLedgerRefresh() }
+        }),
+        singleSelect(creatorStatusOptions(true), query.status, function (value) { query.status = value; query.page = 1; void creatorLedgerRefresh() }),
+        singleSelect(creatorPlatformOptions(true), query.platform, function (value) { query.platform = value; query.page = 1; void creatorLedgerRefresh() }),
+        h('div', { class: 'spacer' }),
+        h('button', { class: 'btn', disabled: !creator.assets.length, onclick: function () {
+          if (!creator.assets.length) { toast(t('creator.noAssets'), 'error'); return }
+          // 拆解结果放在「文案提取与 AI 拆解」页；这里直接列出最新的几条供选择。
+          openForm({
+            title: t('creator.draftFromAsset'),
+            fields: [{
+              name: 'assetId',
+              label: t('creator.assets'),
+              type: 'select',
+              required: true,
+              options: creator.assets.map(function (item) { return { value: String(item.id), label: item.title + ' · ' + (item.presetLabel || '') } })
+            }],
+            submitText: t('creator.draftFromAsset'),
+            onSubmit: function (values) {
+              var asset = creator.assets.filter(function (item) { return String(item.id) === String(values.assetId) })[0]
+              if (!asset) throw new Error(t('creator.noAssets'))
+              return api('creator/record/draft', { assetId: asset.id, title: asset.title }).then(function (row) {
+                toast(t('creator.draftSaved'), 'ok')
+                return creatorLedgerRefresh().then(function () { openCreatorRecord(row.id) })
+              })
+            }
+          })
+        } }, t('creator.draftFromAsset')),
+        h('button', { class: 'btn primary', onclick: function () { openCreatorRecordForm(null) } }, '＋ ' + t('creator.recordNew'))),
+      h('div', { class: 'toolbar', style: 'margin-top:8px' },
+        h('span', { class: 'muted' }, t('creator.exportHint')),
+        h('div', { class: 'spacer' }),
+        exportButtons),
+      error
+        ? h('div', { class: 'notice error' },
+          h('div', null, error),
+          h('button', { class: 'btn small', style: 'margin-top:8px', onclick: function () { void creatorLedgerRefresh() } }, t('common.retry')))
+        : !page
+          ? h('div', { class: 'notice' }, t('common.loading'))
+          : h('div', null,
+            table([
+              { title: t('creator.recordTitle'), render: function (row) { return h('div', null, h('div', { class: 'cell-strong' }, row.title), h('div', { class: 'muted' }, (row.platform && (row.platform.label || row.platform.code)) || t('common.none'))) } },
+              { title: t('creator.status'), render: function (row) { return creatorStatusBadge(row.status) } },
+              { title: t('creator.plannedAt'), render: function (row) { return row.plannedAt ? row.plannedAt.slice(0, 16).replace('T', ' ') : t('common.none') } },
+              { title: t('creator.publishUrl'), render: function (row) { return row.url ? h('a', { href: row.url, target: '_blank', rel: 'noreferrer noopener' }, t('creator.openLink')) : t('common.none') } },
+              { title: t('common.actions'), class: 'actions-cell', render: function (row) {
+                return h('div', { class: 'toolbar' },
+                  h('button', { class: 'btn small', onclick: function () { openCreatorRecord(row.id) } }, t('creator.recordDetail')))
+              } }
+            ], page.items),
+            h('div', { class: 'toolbar', style: 'margin-top:12px' },
+              h('span', { class: 'muted' }, t('creator.page', { page: page.page, pages: page.pages, total: page.total })),
+              h('div', { class: 'spacer' }),
+              h('button', {
+                class: 'btn small', disabled: page.page <= 1,
+                onclick: function () { query.page = page.page - 1; void creatorLedgerRefresh() }
+              }, t('creator.prev')),
+              h('button', {
+                class: 'btn small', disabled: page.page >= page.pages,
+                onclick: function () { query.page = page.page + 1; void creatorLedgerRefresh() }
+              }, t('creator.next'))),
+            page.items.length ? null : h('div', { class: 'empty' }, t('creator.ledgerEmpty')))
+    )
+  }
+
+  /** 上传文件：面板只上传内容，不读本机任意路径。 */
+  function openCreatorUpload () {
+    var root = document.getElementById('modal-root')
+    clear(root)
+    var fileInput = h('input', { type: 'file' })
+    var titleInput = h('input', { type: 'text', placeholder: t('creator.pasteTitle') })
+    var errorBox = h('div', { class: 'notice error', style: 'display:none' })
+    var submit = h('button', { class: 'btn primary' }, t('creator.upload'))
+    var cancel = h('button', { class: 'btn' }, t('common.cancel'))
+    var backdrop = h('div', { class: 'modal-backdrop' },
+      h('div', { class: 'modal', style: 'max-width:560px' },
+        h('h3', null, t('creator.upload')),
+        errorBox,
+        h('div', { class: 'form-grid' },
+          h('div', { class: 'field full' }, h('label', null, t('creator.upload')), fileInput),
+          h('div', { class: 'field full' }, h('label', null, t('creator.pasteTitle')), titleInput)),
+        h('div', { class: 'modal-actions' }, cancel, submit))
+    )
+    function close () { clear(root) }
+    backdrop.addEventListener('click', function (event) { if (event.target === backdrop) close() })
+    cancel.addEventListener('click', close)
+    submit.addEventListener('click', function () {
+      var file = fileInput.files && fileInput.files[0]
+      if (!file) { errorBox.textContent = t('creator.needSource'); errorBox.style.display = ''; return }
+      submit.disabled = true
+      var reader = new FileReader()
+      reader.onerror = function () {
+        submit.disabled = false
+        errorBox.textContent = t('common.error')
+        errorBox.style.display = ''
+      }
+      reader.onload = function () {
+        var raw = String(reader.result || '')
+        var data = raw.slice(raw.indexOf(',') + 1)
+        api('creator/register', { name: file.name, mime: file.type || '', data: data, title: titleInput.value })
+          .then(function () { close(); toast(t('common.created'), 'ok'); return creatorRefresh() })
+          .catch(function (error) {
+            submit.disabled = false
+            errorBox.textContent = error && error.message ? error.message : String(error)
+            errorBox.style.display = ''
+          })
+      }
+      reader.readAsDataURL(file)
+    })
+    root.appendChild(backdrop)
+    fileInput.focus()
+  }
+
+  /** 粘贴文案：直接作为一条文本素材登记。 */
+  function openCreatorPaste () {
+    openForm({
+      title: t('creator.paste'),
+      fields: [
+        { name: 'title', label: t('creator.pasteTitle') },
+        { name: 'text', label: t('creator.editText'), type: 'textarea', required: true }
+      ],
+      submitText: t('creator.paste'),
+      onSubmit: async function (values) {
+        await api('creator/register', { name: (values.title || t('creator.pasteTitle')) + '.txt', mime: 'text/plain', text: values.text, title: values.title })
+        toast(t('common.created'), 'ok')
+        await creatorRefresh()
+      }
+    })
+  }
+
+  function openCreatorMaterial (row) {
+    var creator = creatorState()
+    creator.preview = null
+    var root = document.getElementById('modal-root')
+    clear(root)
+    var body = h('div', null, h('div', { class: 'notice' }, t('creator.loading')))
+    var backdrop = h('div', { class: 'modal-backdrop' },
+      h('div', { class: 'modal' },
+        h('div', { class: 'toolbar' },
+          h('h3', { style: 'margin:0' }, row.title),
+          h('div', { class: 'spacer' }),
+          h('button', { class: 'btn', onclick: function () { clear(root) } }, t('common.close'))),
+        body)
+    )
+    backdrop.addEventListener('click', function (event) { if (event.target === backdrop) clear(root) })
+    root.appendChild(backdrop)
+    api('creator/material?id=' + row.id).then(function (detail) {
+      creator.preview = detail
+      clear(body)
+      body.appendChild(h('div', { class: 'form-grid' },
+        infoField(t('creator.materials'), row.fileName),
+        infoField(t('common.all'), ((detail.file && detail.file.bytes) || row.bytes || 0) + ' B')))
+      if (detail.file && row.kind === 'image') {
+        body.appendChild(h('img', {
+          src: '/api/marketing/creator/file?id=' + row.id,
+          alt: row.fileName,
+          style: 'max-width:100%;border-radius:12px;margin:12px 0'
+        }))
+      } else if (detail.file && (row.kind === 'video' || row.kind === 'audio')) {
+        body.appendChild(h(row.kind === 'video' ? 'video' : 'audio', {
+          src: '/api/marketing/creator/file?id=' + row.id,
+          controls: '',
+          style: 'width:100%;margin:12px 0'
+        }))
+      } else if (!detail.file) {
+        body.appendChild(h('div', { class: 'notice' }, t('creator.noFile')))
+      }
+      var textArea = h('textarea', { rows: '12' })
+      textArea.value = detail.text || ''
+      body.appendChild(h('div', { class: 'field full' },
+        h('label', null, t('creator.editText')),
+        textArea))
+      body.appendChild(h('div', { class: 'toolbar', style: 'margin-top:12px' },
+        h('button', {
+          class: 'btn primary',
+          onclick: function () {
+            api('creator/text', { id: row.id, text: textArea.value })
+              .then(function () { toast(t('creator.textSaved'), 'ok'); clear(root); return creatorRefresh() })
+              .catch(function (error) { reportError(t('common.error'), error) })
+          }
+        }, t('common.save')),
+        h('button', {
+          class: 'btn',
+          onclick: function () {
+            api('creator/extract', { id: row.id })
+              .then(function (result) { textArea.value = result.text || ''; toast(t('common.updated'), 'ok') })
+              .catch(function (error) { reportError(t('common.error'), error) })
+          }
+        }, t('creator.extract')),
+        h('button', {
+          class: 'btn danger',
+          onclick: function () {
+            confirmDialog(t('common.delete'), t('creator.confirmDelete')).then(function (ok) {
+              if (!ok) return
+              api('creator/delete', { id: row.id })
+                .then(function () { toast(t('creator.deleted'), 'ok'); clear(root); return creatorRefresh() })
+                .catch(function (error) { reportError(t('common.error'), error) })
+            })
+          }
+        }, t('common.delete')),
+        h('div', { class: 'spacer' }),
+        h('button', {
+          class: 'btn',
+          onclick: function () {
+            creatorState().analyze.materialId = row.id
+            creatorState().analyze.text = textArea.value
+            clear(root)
+            S.feature = 'creator-transcript'
+            creatorState().view = 'transcript'
+            render()
+          }
+        }, t('creator.analyzeTitle'))))
+    }).catch(function (error) {
+      clear(body)
+      body.appendChild(h('div', { class: 'notice error' }, error.message || String(error)))
+    })
+  }
+
+  /** 素材库：筛选条 + 分页表格 + 预览 / 删除。 */
+  function creatorMaterialsShell () {
+    var creator = creatorState()
+    var page = creator.page
+    var query = creator.query
+    return h('main', { class: 'page' },
+      h('section', { class: 'hero' },
+        h('h2', { text: t('creator.libraryTitle') }),
+        h('p', { text: t('creator.libraryHint') })),
+      h('div', { class: 'toolbar' },
+        h('input', {
+          type: 'search',
+          placeholder: t('creator.keyword'),
+          value: query.keyword,
+          style: 'min-width:200px',
+          onchange: function (event) { query.keyword = event.target.value.trim(); query.page = 1; void creatorRefresh() }
+        }),
+        singleSelect([
+          { value: '', label: t('common.all') },
+          { value: 'UPLOAD', label: t('creator.upload') },
+          { value: 'PROJECT', label: '项目素材' },
+          { value: 'CONTENT', label: '内容资产' }
+        ], query.source, function (value) { query.source = value; query.page = 1; void creatorRefresh() }),
+        singleSelect([
+          { value: '', label: t('common.all') },
+          { value: 'video', label: '视频' },
+          { value: 'audio', label: '音频' },
+          { value: 'image', label: '图片' },
+          { value: 'text', label: '文案' },
+          { value: 'document', label: '文档' }
+        ], query.kind, function (value) { query.kind = value; query.page = 1; void creatorRefresh() }),
+        h('input', { type: 'date', value: query.from, onchange: function (event) { query.from = event.target.value; query.page = 1; void creatorRefresh() } }),
+        h('input', { type: 'date', value: query.to, onchange: function (event) { query.to = event.target.value; query.page = 1; void creatorRefresh() } }),
+        h('div', { class: 'spacer' }),
+        h('button', { class: 'btn', onclick: openCreatorPaste }, t('creator.paste')),
+        h('button', { class: 'btn primary', onclick: openCreatorUpload }, '＋ ' + t('creator.upload'))),
+      !page
+        ? h('div', { class: 'notice' }, t('common.loading'))
+        : h('div', null,
+          table([
+            { title: t('creator.materials'), render: function (row) { return h('div', null, h('div', { class: 'cell-strong' }, row.title), h('div', { class: 'muted' }, row.fileName)) } },
+            { title: t('common.all'), render: function (row) { return badge(row.kind, 'sky') } },
+            { title: t('nav.overview'), render: function (row) { return badge(row.textStatus === 'READY' ? '有文本' : row.textStatus === 'FAILED' ? '提取失败' : '无文本', row.textStatus === 'READY' ? 'green' : row.textStatus === 'FAILED' ? 'red' : 'gray') } },
+            { title: t('common.actions'), class: 'actions-cell', render: function (row) {
+              return h('div', { class: 'toolbar' },
+                h('button', { class: 'btn small', onclick: function () { openCreatorMaterial(row) } }, t('creator.preview')))
+            } }
+          ], page.items),
+          h('div', { class: 'toolbar', style: 'margin-top:12px' },
+            h('span', { class: 'muted' }, t('creator.page', { page: page.page, pages: page.pages, total: page.total })),
+            h('div', { class: 'spacer' }),
+            h('button', {
+              class: 'btn small', disabled: page.page <= 1,
+              onclick: function () { query.page = page.page - 1; void creatorRefresh() }
+            }, t('creator.prev')),
+            h('button', {
+              class: 'btn small', disabled: page.page >= page.pages,
+              onclick: function () { query.page = page.page + 1; void creatorRefresh() }
+            }, t('creator.next'))),
+          page.items.length ? null : h('div', { class: 'empty' }, t('creator.empty')))
+    )
+  }
+
+  function creatorModelOptions () {
+    var catalog = creatorData().modelCatalog || { providers: [] }
+    var options = []
+    ;(catalog.providers || []).forEach(function (provider) {
+      ;(provider.models || []).forEach(function (model) {
+        options.push({ value: provider.id + '::' + model.id, label: (provider.name || provider.id) + ' / ' + (model.name || model.id) })
+      })
+    })
+    return options
+  }
+
+  /** 文案提取与 AI 拆解：选素材或粘贴文案 → 选模板 → 拆解 → 编辑 / 存资产 / 导出。 */
+  function creatorTranscriptShell () {
+    var creator = creatorState()
+    var analyze = creator.analyze
+    var presets = creatorData().presets || []
+    var materialOptions = [{ value: '', label: t('common.none') }].concat(((creator.page && creator.page.items) || []).map(function (row) {
+      return { value: String(row.id), label: row.title }
+    }))
+    var models = creatorModelOptions()
+    var resultArea = h('textarea', { rows: '16' })
+    resultArea.value = analyze.result || ''
+    resultArea.addEventListener('input', function () { analyze.result = resultArea.value })
+    var extraInput = h('input', { type: 'text', placeholder: t('creator.extra') })
+    extraInput.value = analyze.extra || ''
+    extraInput.addEventListener('input', function () { analyze.extra = extraInput.value })
+    return h('main', { class: 'page' },
+      h('section', { class: 'hero' },
+        h('h2', { text: t('creator.analyzeTitle') }),
+        h('p', { text: t('creator.analyzeHint') })),
+      h('div', { class: 'panel' },
+        h('div', { class: 'form-grid' },
+          h('div', { class: 'field' },
+            h('label', null, t('creator.pickMaterial')),
+            singleSelect(materialOptions, analyze.materialId ? String(analyze.materialId) : '', function (value) { analyze.materialId = Number(value) || 0 })),
+          h('div', { class: 'field' },
+            h('label', null, t('creator.preset')),
+            singleSelect(presets.map(function (item) { return { value: item.key, label: item.label } }), analyze.preset, function (value) { analyze.preset = value })),
+          h('div', { class: 'field full' },
+            h('label', null, t('creator.pasteHere')),
+            (function () {
+              var area = h('textarea', { rows: '6' })
+              area.value = analyze.text || ''
+              area.addEventListener('input', function () { analyze.text = area.value })
+              return area
+            })()),
+          h('div', { class: 'field full' }, extraInput),
+          h('div', { class: 'field' },
+            h('label', null, t('creator.model')),
+            models.length
+              ? singleSelect([{ value: '', label: t('creator.modelMissing') }].concat(models), analyze.model, function (value) { analyze.model = value })
+              : h('span', { class: 'muted' }, t('creator.modelMissing')))),
+        h('div', { class: 'toolbar', style: 'margin-top:12px' },
+          h('button', {
+            class: 'btn primary',
+            disabled: analyze.busy,
+            onclick: function () {
+              if (!analyze.text.trim() && !analyze.materialId) { toast(t('creator.needSource'), 'error'); return }
+              analyze.busy = true
+              render()
+              api('creator/analyze', {
+                materialId: analyze.materialId,
+                text: analyze.text,
+                preset: analyze.preset,
+                extra: analyze.extra,
+                model: analyze.model
+              }).then(function (result) {
+                analyze.result = result.result || ''
+                toast(t('common.updated') + ' · ' + (result.model || ''), 'ok')
+              }).catch(function (error) {
+                reportError(t('common.error'), error)
+              }).then(function () {
+                analyze.busy = false
+                render()
+              })
+            }
+          }, analyze.busy ? t('creator.analyzing') : t('creator.analyze')))),
+      h('div', { class: 'panel' },
+        h('h3', null, t('creator.result')),
+        resultArea,
+        h('div', { class: 'toolbar', style: 'margin-top:12px' },
+          h('button', {
+            class: 'btn primary',
+            disabled: analyze.saving || !analyze.result.trim(),
+            onclick: function () {
+              analyze.saving = true
+              api('creator/asset/save', {
+                materialId: analyze.materialId,
+                preset: analyze.preset,
+                sourceText: analyze.text,
+                result: analyze.result,
+                model: analyze.model
+              }).then(function () { toast(t('creator.assetSaved'), 'ok'); return loadCreatorAssets() })
+                .catch(function (error) { reportError(t('common.error'), error) })
+                .then(function () { analyze.saving = false; render() })
+            }
+          }, t('creator.saveAsset')),
+          ['txt', 'srt', 'md', 'json'].map(function (format) {
+            return h('button', {
+              class: 'btn small',
+              onclick: function () {
+                if (!analyze.result.trim()) { toast(t('creator.exportEmpty'), 'error'); return }
+                api('creator/export', { format: format, text: analyze.result, title: analyze.preset || '文案' })
+                  .then(function (file) { downloadText(file.fileName, file.content, 'text/plain;charset=utf-8') })
+                  .catch(function (error) { reportError(t('common.error'), error) })
+              }
+            }, t('creator.export') + ' ' + format.toUpperCase())
+          }))),
+      h('div', { class: 'panel' },
+        h('h3', null, t('creator.assets')),
+        creator.assets.length
+          ? table([
+            { title: t('creator.assets'), render: function (row) { return h('span', { class: 'cell-strong' }, row.title) } },
+            { title: t('creator.preset'), key: 'presetLabel' },
+            { title: t('creator.model'), render: function (row) { return row.model || t('common.none') } },
+            { title: t('common.actions'), class: 'actions-cell', render: function (row) {
+              return h('div', { class: 'toolbar' },
+                h('button', {
+                  class: 'btn small',
+                  onclick: function () {
+                    analyze.result = row.result
+                    analyze.text = row.sourceText
+                    analyze.materialId = row.materialId
+                    if (row.preset) analyze.preset = row.preset
+                    render()
+                  }
+                }, t('common.edit')),
+                h('button', {
+                  class: 'btn small',
+                  onclick: function () {
+                    api('creator/record/draft', { assetId: row.id, title: row.title })
+                      .then(function (record) {
+                        toast(t('creator.draftSaved'), 'ok')
+                        return loadCreatorRecords().then(function () { openCreatorRecord(record.id) })
+                      })
+                      .catch(function (error) { reportError(t('common.error'), error) })
+                  }
+                }, t('creator.draftFromAsset')),
+                h('button', {
+                  class: 'btn small danger',
+                  onclick: function () {
+                    confirmDialog(t('common.delete'), row.title).then(function (ok) {
+                      if (!ok) return
+                      return api('creator/asset/delete', { id: row.id }).then(function () { return loadCreatorAssets() })
+                    }).then(function () { render() }).catch(function (error) { reportError(t('common.error'), error) })
+                  }
+                }, t('common.delete')))
+            } }
+          ], creator.assets)
+          : h('div', { class: 'empty' }, t('creator.noAssets')))
+    )
   }
 
   function render () {
@@ -5610,7 +5896,8 @@
       return
     }
     app.appendChild(header())
-    app.appendChild(S.view === 'feature' ? featureShell() : overview())
+    if (S.detail) app.appendChild(detailShell())
+    else app.appendChild(S.view === 'feature' ? featureShell() : overview())
   }
 
   function poll () {
@@ -5698,29 +5985,107 @@
     applyTheme()
   }
 
+  /**
+   * 打开自媒体运营的一项：这些能力已迁往创作工作台，这里只显示迁移提示，不自动跳转。
+   * 未知 view 返回 false，由调用方忽略。
+   */
+  function openSelfMediaView (view) {
+    if (!MIGRATED_VIEWS[view]) return Promise.resolve(false)
+    S.view = 'feature'
+    S.migrated = view
+    S.detail = null
+    render()
+    return Promise.resolve(true)
+  }
+
+  /** 迁移提示页：说明能力已迁走，并给出去创作工作台的按钮。 */
+  function migratedShell () {
+    return h('main', { class: 'page' },
+      h('section', { class: 'hero' },
+        h('h2', { text: t('migrated.title') }),
+        h('p', { text: t('migrated.desc') })
+      ),
+      h('div', { class: 'notice' },
+        S.locale === 'en' ? 'Moved to Daily work → AI Word/Markdown/HTML/Social' : '该功能已迁移到「日常工作 → AI Word/Markdown/HTML/社媒」'),
+      h('div', { class: 'panel' },
+        h('p', { class: 'muted' }, t('migrated.hint')),
+        h('div', { class: 'toolbar', style: 'margin-top:12px' },
+          h('button', { class: 'btn primary', onclick: openCreationWorkbench }, t('migrated.open')),
+          h('button', { class: 'btn', onclick: backToOverview }, t('common.back'))
+        )
+      )
+    )
+  }
+
+  /**
+   * 去创作工作台：awbotdsh-media 的面板挂在 /drama，与本面板同源。
+   * 在当前面板内打开该页；没有可跳转的地址时提示用户从侧栏进入。
+   */
+  function openCreationWorkbench () {
+    try {
+      window.location.href = '/drama'
+    } catch (error) {
+      toast(t('migrated.openHint'), 'warn')
+    }
+  }
+
+  /** 按技能 key 打开运行页；技能未加载时先拉技能库。 */
+  async function openSkillByKey (key) {
+    if (!S.skillsData) await loadSkills()
+    var skill = ((S.skillsData && S.skillsData.skills) || []).find(function (item) { return item.key === key })
+    if (!skill) return
+    openSkillRun(skill)
+  }
+
   window.addEventListener('message', function (event) {
     if (event.origin !== window.location.origin || event.source !== window.parent) return
     var data = event.data
     if (!data || typeof data !== 'object') return
-    if (data.type === 'awbotdsh-marketing:locale') {
+    if (data.type === PROTOCOL.openMarketingView) {
+      // view 只认已迁移的三项；其余（含缺省）忽略，不改变当前页面。
+      if (MARKETING_VIEWS.indexOf(data.view) < 0) return
+      S.view = 'feature'
+      void openSelfMediaView(data.view)
+      return
+    }
+    if (data.type === PROTOCOL.locale) {
       S.locale = data.locale === 'en' ? 'en' : 'zh'
       render()
       return
     }
-    if (data.type === 'awbotdsh:theme' && (data.appearance === 'light' || data.appearance === 'dark')) {
+    if (data.type === PROTOCOL.theme && (data.appearance === 'light' || data.appearance === 'dark')) {
       S.hostTheme = data.appearance
       applyTheme()
     }
   })
 
   try {
-    window.parent.postMessage({ type: 'awbotdsh-marketing:ready' }, window.location.origin)
+    window.parent.postMessage({ type: PROTOCOL.ready }, window.location.origin)
   } catch (error) {
     // 独立打开面板时没有父窗口
   }
 
   if (IS_SETTINGS) S.view = 'settings'
+  // 深链：?feature=<id>（或 #feature）。
+  // - distribution / wechat / social：能力已迁往创作工作台，只显示迁移提示，不跳转；
+  // - skills（及旧别名）：技能已平铺在主页，回到主页；?skill=<key> 直接打开该技能运行页；
+  // - nav 保持独立功能页（唯一的例外）；
+  // - 不存在的 id 回落到主页，避免停在空壳页。
+  var DEEP_LINK_FEATURE = IS_SETTINGS ? '' : rawRequestedFeature()
+  var DEEP_LINK_SKILL = IS_SETTINGS ? '' : requestedSkill()
+  if (DEEP_LINK_FEATURE && !MIGRATED_VIEWS[DEEP_LINK_FEATURE] && DEEP_LINK_FEATURE !== SKILLS_FEATURE_ID) S.feature = DEEP_LINK_FEATURE
   render()
-  void loadState()
+  void loadState().then(function () {
+    if (!DEEP_LINK_FEATURE) return
+    if (MIGRATED_VIEWS[DEEP_LINK_FEATURE]) return openSelfMediaView(DEEP_LINK_FEATURE)
+    if (DEEP_LINK_FEATURE === SKILLS_FEATURE_ID) {
+      S.view = 'overview'
+      render()
+      if (DEEP_LINK_SKILL) return openSkillByKey(DEEP_LINK_SKILL)
+      return null
+    }
+    if (!currentFeature()) { S.feature = 'geo'; return }
+    return openFeature(DEEP_LINK_FEATURE)
+  })
   setInterval(poll, 30000)
 })()
