@@ -366,3 +366,33 @@ describe('设备绑定必填项校验', () => {
     await waitFor(() => { expect(calls).toContain('claim') })
   })
 })
+
+describe('已绑定隐藏表单与平台充值入口', () => {
+  it('已绑定时不显示绑定表单，只显示当前绑定、充值和解绑', async () => {
+    stubBoundFetch()
+    render(h(await panel()))
+    await waitFor(() => { expect(screen.getByText(/当前：张三/)).toBeTruthy() })
+    expect(screen.queryByRole('button', { name: '账号密码登录' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '绑定码登录' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '登录' })).toBeNull()
+    expect(screen.queryByPlaceholderText('https://your-platform.example.com')).toBeNull()
+    const recharge = screen.getByRole('link', { name: '充值' })
+    expect(recharge.getAttribute('href')).toBe('https://platform.test')
+    expect(recharge.getAttribute('target')).toBe('_blank')
+    expect(screen.getByRole('button', { name: '解绑' })).toBeTruthy()
+  })
+
+  it('解绑后重新显示绑定表单', async () => {
+    let bound = true
+    vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
+      const action = String(input).split('/').pop() ?? ''
+      if (action === 'unbind') bound = false
+      return jsonOf(bound ? BOUND : UNBOUND)
+    }))
+    render(h(await panel()))
+    fireEvent.click(await screen.findByRole('button', { name: '解绑' }))
+    await waitFor(() => { expect(screen.getByPlaceholderText('https://your-platform.example.com')).toBeTruthy() })
+    expect(screen.getByRole('button', { name: '账号密码登录' })).toBeTruthy()
+    expect(screen.queryByRole('link', { name: '充值' })).toBeNull()
+  })
+})

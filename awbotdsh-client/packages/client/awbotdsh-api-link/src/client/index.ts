@@ -251,6 +251,8 @@ function Panel({ t }: { t: TranslateLink }): ReturnType<typeof h> {
     onClick: () => { setMethod(value); setMessage(''); setMissing({}) },
   }, text)
 
+  // 一台设备只绑定一个平台：已绑定只展示当前绑定与解绑/退出，解绑后才出现绑定表单。
+  const bound = Boolean(currentBase) || servers.length > 0 || signedIn
   return h(
     'div',
     { style: { display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 680 } },
@@ -265,15 +267,18 @@ function Panel({ t }: { t: TranslateLink }): ReturnType<typeof h> {
       h('div', { style: row },
         h('strong', { style: { fontSize: 16 } }, t('account.panel.title')),
         h('span', { style: muted }, t('account.panel.hint'))),
-      h('div', { style: row }, tab('account', t('account.panel.tabAccount')), tab('code', t('account.panel.tabCode'))),
-      field(t('account.panel.baseUrl'), 'baseUrl', h('input', {
+      message
+        ? h('div', { style: { fontSize: 12, color: good ? 'var(--dsw-alias-state-success-primary,#047857)' : 'var(--dsw-alias-state-error-primary,#b91c1c)' } }, message)
+        : null,
+      bound ? null : h('div', { style: row }, tab('account', t('account.panel.tabAccount')), tab('code', t('account.panel.tabCode'))),
+      bound ? null : field(t('account.panel.baseUrl'), 'baseUrl', h('input', {
         style: input,
         value: baseUrl,
         placeholder: 'https://your-platform.example.com',
         'aria-invalid': missing.baseUrl !== undefined,
         onChange: edit('baseUrl', setBaseUrl),
       })),
-      method === 'account'
+      bound ? null : method === 'account'
         ? h('div', { style: column },
           field(t('account.panel.username'), 'username', h('input', {
             style: input,
@@ -305,13 +310,12 @@ function Panel({ t }: { t: TranslateLink }): ReturnType<typeof h> {
           })),
           h('div', { style: muted }, t('account.panel.codeHint')),
         ),
-      h('div', { style: row },
+      bound ? null : h('div', { style: row },
         h('button', {
           style: primary,
           disabled: !!busy,
           onClick: submit,
         }, busy === 'login' ? t('account.panel.loggingIn') : busy === 'claim' ? t('account.panel.binding') : method === 'account' ? t('account.panel.login') : t('account.panel.bindCode'))),
-      h('div', { style: { fontSize: 12, color: good ? 'var(--dsw-alias-state-success-primary,#047857)' : 'var(--dsw-alias-state-error-primary,#b91c1c)' } }, message || ''),
       servers.length
         ? h('div', { style: { ...row, alignItems: 'stretch', flexDirection: 'column' as const, borderTop: '1px solid var(--dsw-alias-border-l2,#e5e7eb)', paddingTop: 10 } },
           h('div', { style: muted }, t('account.panel.servers')),
@@ -320,8 +324,15 @@ function Panel({ t }: { t: TranslateLink }): ReturnType<typeof h> {
             const serverBase = strOf(fields.baseUrl)
             const serverLabel = labelOf(fields)
             const active = Boolean(fields.active)
+            const rechargeUrl = /^https?:\/\//i.test(serverBase) ? serverBase : ''
             return h('div', { key: serverBase, style: row },
               h('span', { style: { flex: 1, minWidth: 0 } }, `${serverLabel} · ${serverBase}`),
+              rechargeUrl
+                ? h('a', {
+                  href: rechargeUrl, target: '_blank', rel: 'noopener noreferrer',
+                  style: { ...button, textDecoration: 'none', display: 'inline-block' },
+                }, t('account.panel.recharge'))
+                : null,
               active
                 ? h('span', { style: { fontSize: 12, color: 'var(--dsw-alias-state-success-primary,#047857)' } }, t('account.panel.current'))
                 : h('button', { style: button, disabled: !!busy, onClick: () => void run('switch', { baseUrl: serverBase }, () => t('account.panel.switched')) }, t('account.panel.switch')),

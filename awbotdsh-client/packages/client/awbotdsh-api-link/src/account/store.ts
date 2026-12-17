@@ -82,7 +82,8 @@ export class AccountStore {
       siteName: this.state.siteName,
       pairedAt: this.state.pairedAt,
     }
-    this.state.servers = { ...this.state.servers, [profile.baseUrl]: profile }
+    // One device binds one platform: a new profile replaces every previous profile.
+    this.state.servers = { [profile.baseUrl]: profile }
     this.state.active = profile.baseUrl
   }
 
@@ -417,25 +418,13 @@ export class AccountStore {
     return this.status()
   }
 
-  /** Remove the active server profile; activate the first remaining one if any. */
+  /** Unbind this device: tell the platform the host is offline and clear the whole binding. */
   async unbind() {
-    this.stateEpoch += 1
-    const base = this.state.baseUrl
-    if (base) {
-      const next = { ...this.state.servers }
-      // oxlint-disable-next-line typescript/no-dynamic-delete -- keys are user-entered server URLs.
-      delete next[base]
-      this.state.servers = next
-    }
-    const first = Object.values(this.state.servers)[0]
+    await this.goPlatformOffline()
     const control = this.options.remote()
     if (typeof control?.logout === 'function') await control.logout().catch(() => undefined)
-    if (first) {
-      this.activateProfile(first.baseUrl)
-      if (typeof control?.activateServer === 'function') await control.activateServer(first.baseUrl)
-    } else {
-      this.state = emptyState()
-    }
+    this.stateEpoch += 1
+    this.state = emptyState()
     await this.persist()
     return this.status()
   }
