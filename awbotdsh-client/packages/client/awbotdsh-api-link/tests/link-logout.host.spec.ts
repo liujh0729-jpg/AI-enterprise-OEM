@@ -139,32 +139,34 @@ describe('设备绑定解绑', () => {
   })
 })
 
-describe('重新提交绑定自动替换旧绑定', () => {
-  it('账号冲突时先解除旧绑定并重试成功，旧主机标记离线', async () => {
+describe('重新提交绑定', () => {
+  it('账号冲突时解除旧绑定且不重复使用已消费的绑定码', async () => {
     let attempts = 0
     const cleared: number[] = []
-    const calls: string[] = []
-    const invoke = await boot(async (input) => {
-      calls.push(String(input))
-      return new Response(JSON.stringify({ ok: true, code: 0, data: {} }), { status: 200 })
-    }, {
+    const invoke = await boot(async () => new Response(JSON.stringify({ ok: true, code: 0, data: {} }), { status: 200 }), {
       logout: async () => { cleared.push(1) },
       claimBinding: async () => {
         attempts += 1
-        if (attempts === 1) throw new Error('PAIRING_ACCOUNT_CONFLICT')
-        return {
-          account: 'u2', displayName: '李四', siteName: '测试站', platformToken: 'pt-2',
-          bot: { token: 'bot-2', hostId: 9, hostName: 'PC · AWBotDSH' },
-        }
+        throw new Error('PAIRING_ACCOUNT_CONFLICT')
       },
     })
     const response = await invoke('claim', { baseUrl: 'https://platform.test', code: 'AB12-CD34' })
-    expect(response.status).toBe(200)
-    expect(attempts).toBe(2)
+    expect(attempts).toBe(1)
     expect(cleared).toHaveLength(1)
-    expect(calls).toContain('https://platform.test/api/public/awbotdsh/logout')
-    expect(response.body).toMatchObject({ username: '李四', loggedIn: true, paired: true })
-    expect(await readSaved()).toMatchObject({ username: '李四', userToken: 'pt-2', token: 'bot-2', hostId: 9 })
+    expect(String(response.body.error)).toContain('已解除本机旧绑定')
+    expect(String(response.body.error)).toContain('重新生成配对码')
+    expect(await readSaved()).toMatchObject({ baseUrl: '', userToken: '', token: '', servers: {}, active: '' })
+  })
+
+  it('平台返回绑定码已使用时给出可操作的中文提示，不显示原始错误码', async () => {
+    const invoke = await boot(async () => new Response(JSON.stringify({ ok: true, code: 0, data: {} }), { status: 200 }), {
+      claimBinding: async () => { throw new Error('BIND_CODE_USED') },
+    })
+    const response = await invoke('claim', { baseUrl: 'https://platform.test', code: 'AB12-CD34' })
+    const error = String(response.body.error)
+    expect(error).toContain('绑定码已被使用')
+    expect(error).toContain('重新生成配对码')
+    expect(error).not.toContain('BIND_CODE_USED')
   })
 })
 

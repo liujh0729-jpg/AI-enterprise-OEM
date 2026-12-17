@@ -216,17 +216,13 @@ export class AccountStore {
     try {
       result = await claimOnce()
     } catch (reason) {
-      if (!String(reason).includes('PAIRING_ACCOUNT_CONFLICT')) throw reason
-      // Re-submitting a binding replaces the previous one: drop the old local binding and retry once.
-      await this.retireRemoteBinding()
-      try {
-        result = await claimOnce()
-      } catch (last) {
-        if (String(last).includes('PAIRING_ACCOUNT_CONFLICT')) {
-          throw new Error('平台仍拒绝本次绑定：设备身份与其他账号冲突，请重新生成绑定码后再试')
-        }
-        throw last
+      // A binding code is single-use: the platform consumes it before the remote registers the
+      // device, so retrying the same code after a rejection can only return BIND_CODE_USED.
+      if (String(reason).includes('PAIRING_ACCOUNT_CONFLICT')) {
+        await this.retireRemoteBinding()
+        throw new Error('已解除本机旧绑定；当前服务器拒绝直接更换账号，请重新生成配对码后再绑定')
       }
+      throw this.claimError(reason)
     }
     const bot = recordOf(result.bot)
     this.stateEpoch += 1
@@ -261,6 +257,20 @@ export class AccountStore {
     if (typeof control?.logout === 'function') await control.logout().catch(() => undefined)
     this.state = emptyState()
     await this.persist().catch(() => undefined)
+  }
+
+  /** Turn a binding claim rejection into an actionable message instead of a raw server code. */
+  private claimError(reason: unknown): Error {
+    const code = typeof reason === 'object' && reason !== null
+      ? stringOf((reason as { code?: unknown }).code)
+      : ''
+    const text = `${code} ${reason instanceof Error ? reason.message : String(reason)}`
+    if (text.includes('BIND_CODE_USED')) return new Error('绑定码已被使用，请在平台重新生成配对码后再绑定')
+    if (text.includes('BIND_CODE_INVALID')) return new Error('绑定码无效或已过期，请在平台重新生成配对码后再绑定')
+    if (text.includes('BINDING_DENIED')) return new Error('平台拒绝了本次绑定，请确认平台地址与绑定码匹配后重试')
+    if (text.includes('DEVICE_SCOPE_REQUIRED')) return new Error('该绑定码不支持桌面端绑定，请在平台重新生成桌面端配对码')
+    if (text.includes('BIND_DEVICE_CONFLICT')) return new Error('本机设备身份与平台登记冲突，请在平台重新生成配对码后再试')
+    return reason instanceof Error ? reason : new Error(String(reason))
   }
 
   /** Platform account/password login; a remote-host authorization failure is non-fatal. */
