@@ -296,3 +296,35 @@ describe('RemoteBindService.resolve', () => {
     });
   });
 });
+
+describe('RemoteBindService.confirm', () => {
+  it('confirms a valid claim and consumes the code', async () => {
+    const result = await service.confirm(input());
+    expect(result.platformToken).toEqual(expect.any(String));
+    expect(prisma.remoteBindCode.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not consume the code when the target account is inactive', async () => {
+    prisma.account.findUnique.mockResolvedValue({
+      id: 42,
+      username: 'u',
+      role: 'USER',
+      status: 'DISABLED',
+      tokenVersion: 0,
+    });
+    await expect(service.confirm(input())).rejects.toMatchObject({
+      code: 'BINDING_DENIED',
+    });
+    expect(prisma.remoteBindCode.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('does not consume the code when a device role is not allowed', async () => {
+    prisma.remoteBindCode.findUnique.mockResolvedValue(
+      row({ roles: ['client'] }),
+    );
+    await expect(service.confirm(input())).rejects.toMatchObject({
+      code: 'BIND_ROLE_DENIED',
+    });
+    expect(prisma.remoteBindCode.updateMany).not.toHaveBeenCalled();
+  });
+});

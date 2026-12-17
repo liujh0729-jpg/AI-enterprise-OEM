@@ -294,7 +294,14 @@ export function createRemoteServer(config: Config) {
       const claim = bindClaimSchema.parse(await jsonBody(req))
       if (new Set(claim.devices.map(device => device.role)).size !== claim.devices.length) throw new ApiError('INVALID_MESSAGE', 409)
       if (new Set(claim.devices.map(device => device.deviceId)).size !== claim.devices.length) throw new ApiError('INVALID_MESSAGE', 409)
-      const response = await fetch(`${config.platformUrl.replace(/\/+$/, '')}/api/public/awbotdsh/bind/resolve`, {
+      // Validate local devices before asking the platform to consume the one-time code.
+      try {
+        for (const device of claim.devices) store.preflight(device as AccountDeviceDescriptor)
+      } catch (error) {
+        if (error instanceof ApiError && error.code === 'PEER_IDENTITY_MISMATCH') throw new ApiError('BIND_DEVICE_CONFLICT', 409)
+        throw error
+      }
+      const response = await fetch(`${config.platformUrl.replace(/\/+$/, '')}/api/public/awbotdsh/bind/confirm`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-awbot-remote-secret': internalSecret },
         body: JSON.stringify({ v: 1, code: claim.code, serverUrl: url.origin, devices: claim.devices }),

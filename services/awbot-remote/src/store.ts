@@ -65,12 +65,18 @@ export class Store {
     return Object.values(this.state.devices).filter(d => !d.revoked && d.account === account)
   }
 
-  register(account: string, descriptor: AccountDeviceDescriptor): ReturnType<Store['issue']> {
+  /** Check a device descriptor without mutating state, so a failed check never burns a one-time code. */
+  preflight(descriptor: AccountDeviceDescriptor): void {
     const old = this.state.devices[descriptor.deviceId]
     if (old && (old.descriptor.identityKey !== descriptor.identityKey || old.descriptor.role !== descriptor.role)) {
       throw new ApiError('PEER_IDENTITY_MISMATCH', 409)
     }
     if (!old && Object.keys(this.state.devices).length >= 4096) throw new ApiError('RATE_LIMITED', 429)
+  }
+
+  register(account: string, descriptor: AccountDeviceDescriptor): ReturnType<Store['issue']> {
+    this.preflight(descriptor)
+    const old = this.state.devices[descriptor.deviceId]
     // A new pairing code rebinds the same device: the previous account/revocation is replaced
     // and its tokens are invalidated instead of refusing the claim.
     this.state.devices[descriptor.deviceId] = { descriptor, revoked: false, lastSeenAt: old?.lastSeenAt ?? 0, account }

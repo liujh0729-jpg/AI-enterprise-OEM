@@ -169,6 +169,18 @@ export class RemoteBindService {
 
   /** 平台内部消费：校验账号/角色/origin，一次性标记后签发平台会话。 */
   async resolve(input: RemoteBindResolveRequest) {
+    return this.exchange(input);
+  }
+
+  /**
+   * 两阶段兑换的确认步：调用方（awbot-remote）先完成本地设备预检再调用，
+   * 校验失败不消费绑定码，确认成功后平台才标记一次性码并签发会话。
+   */
+  async confirm(input: RemoteBindResolveRequest) {
+    return this.exchange(input);
+  }
+
+  private async exchange(input: RemoteBindResolveRequest) {
     const now = Date.now();
     const row = await this.prisma.remoteBindCode.findUnique({
       where: { codeHash: hashCode(input.code) },
@@ -202,6 +214,16 @@ export class RemoteBindService {
     ) {
       throw new RemoteBindError('BIND_CODE_INVALID', 422);
     }
+    const accountId = Number(row.userId);
+    if (!Number.isSafeInteger(accountId) || accountId <= 0) {
+      throw new RemoteBindError('BINDING_DENIED', 403);
+    }
+    const account = await this.prisma.account.findUnique({
+      where: { id: accountId },
+    });
+    if (!account || account.status !== 'ACTIVE') {
+      throw new RemoteBindError('BINDING_DENIED', 403);
+    }
     const consumed = await this.prisma.remoteBindCode.updateMany({
       where: { id: row.id, consumedAt: null },
       data: {
@@ -215,17 +237,6 @@ export class RemoteBindService {
       },
     });
     if (consumed.count !== 1) throw new RemoteBindError('BIND_CODE_USED', 409);
-
-    const accountId = Number(row.userId);
-    if (!Number.isSafeInteger(accountId) || accountId <= 0) {
-      throw new RemoteBindError('BINDING_DENIED', 403);
-    }
-    const account = await this.prisma.account.findUnique({
-      where: { id: accountId },
-    });
-    if (!account || account.status !== 'ACTIVE') {
-      throw new RemoteBindError('BINDING_DENIED', 403);
-    }
     const role = account.role === 'PLATFORM_ADMIN' ? 'admin' : 'user';
     const platformToken = issueSsoSession(
       String(account.id),
