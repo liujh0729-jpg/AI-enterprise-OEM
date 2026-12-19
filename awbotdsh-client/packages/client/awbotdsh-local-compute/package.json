@@ -1,7 +1,7 @@
 {
   "name": "@aipdd/dsh-awbotdsh-local-compute",
   "description": "AWBotDSH 本地算力：按 AIPDD API Key 接入共享算力，托管 Ollama / ComfyUI 等本机运行时，为创作插件提供统一的 ComfyUI 服务",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -20,7 +20,7 @@
   "dsh": {
     "id": "awbotdsh-local-compute",
     "name": "本地算力",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "permissions": "读取凭据库中的 AIPDD_API_KEY 并以它向 api.aipdd.work 发起共享算力会话、心跳与任务上报（积分由平台计算，本插件不展示、不记账）；探测、启动和停止本机 Ollama（127.0.0.1:11434）与 ComfyUI（127.0.0.1:8188 等回环端口），只连接回环地址；启动随包自带的证据签名 sidecar 子进程（经 stdin 随机 token 与该进程 127.0.0.1 随机端口的本机 IPC 通信，子进程读取任务原始日志与产物目录并签名证据；设备 Ed25519 私钥保存在 $DSH_HOME/awbotdsh-local-compute/sidecar（0600））；在 $DSH_HOME/awbotdsh-local-compute 保存设备身份、运行时与接单意图状态（0600）；向创作插件提供统一的 ComfyUI 运行地址。",
     "client": {
       "inject": [

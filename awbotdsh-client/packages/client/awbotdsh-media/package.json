@@ -1,7 +1,7 @@
 {
   "name": "@aipdd/dsh-awbotdsh-media",
   "description": "AWBotDSH 创作：小说/剧集/画布与提示词预设，内置 ComfyUI 工作台（节点编辑、AI 操作、改动历史与图片库），并内置 VectCut 本地剪辑草稿（剪映/CapCut）",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -20,7 +20,7 @@
   "dsh": {
     "id": "awbotdsh-media",
     "name": "创作",
-    "version": "0.6.0",
+    "version": "0.6.1",
     "permissions": "读取用户导入的小说与本地文本；调用宿主已配置的文本模型生成设定、分集、故事、剧本与分镜提示词；在 $DSH_HOME/awbotdsh-media 保存项目与产物；在用户指定的剪辑草稿目录（默认 $DSH_HOME/awbotdsh-vectcut）读写本地素材并生成剪映/CapCut 草稿，不访问网络；内置 ComfyUI 工作台连接本机 ComfyUI 服务并在 $DSH_HOME/comfyui 保存配置与任务；不保存任何模型密钥。",
     "client": {
       "inject": [

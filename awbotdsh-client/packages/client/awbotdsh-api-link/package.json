@@ -1,7 +1,7 @@
 {
   "name": "@aipdd/dsh-awbotdsh-api-link",
   "description": "AWBotDSH 平台接入与 AI 处理面：配对与远程连接码、模型渠道同步、AIPDD 多模态、API 广场新媒体接口、MCP 网关，把任意功能页一键移入右栏并让 Agent 观察和操作页面的 AI 处理面，以及指纹窗口、Chrome 扩展桥接、截图与统一 RPA 路由（原独立 Browser & RPA 插件）",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -19,7 +19,7 @@
   "dsh": {
     "id": "awbotdsh-api-link",
     "name": "API 与平台连接",
-    "version": "0.3.0",
+    "version": "0.3.1",
     "permissions": "登录并配对 AWBot 平台（密码只用一次，会话与主机令牌存本机 0600 文件 ~/.dsh/awbotdsh-link/link.json）；读写本机凭据库中的 AIPDD_API_KEY / AWBOTDSH_PLATFORM_KEY / AWBOTDSH_API_PLAZA_KEY，界面只回显掩码（AIPDD Key 明文只经已加密的已配对手机连接下发）；把平台「模型设置」渠道注册为 DSH 模型供应商（设置命名空间 llm-pi-ai，Key 只进凭据库）；向平台站点或 app.aipdd.work 发起查询与多模态请求（出站地址只来自配对档案、平台下发配置与环境变量，不接受调用方传入 URL）；在本地 Web 端口提供 /mcp 端点把 DSH 工具暴露给外部 MCP 客户端；在 $DSH_HOME 下保存配对档案、广场状态缓存与调用计量（不含返回正文与凭据）；AI 处理面只在当前会话内观察和操作宿主所有者在右栏用「AI 处理」按钮打开的功能页：读取有界页面文本与带稳定选择器的可交互元素，执行闭集 DOM 动作（click/fill/press/scroll/select/check/submit/focus/wait），永不读取密码框或凭据，不登记自有页面；本地 Web 路由 /api/awbotdsh-ai-surface 仅供该页面同源长轮询取指令与回传结果（仅宿主所有者可访问）；浏览器与 RPA：控制随包指纹浏览器与受管扩展，运行经用户授权的 Automa 工作流，启用后使用原生 Computer Use 提供方，把截图与浏览器档案存在 $DSH_HOME/awbotdsh-browser，不保存模型密钥；本地 Web 路由 /api/awbotdsh-browser 与 /api/browser 仅供宿主所有者访问。",
     "client": {
       "inject": [
