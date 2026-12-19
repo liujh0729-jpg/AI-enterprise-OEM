@@ -1,0 +1,448 @@
+/**
+ * 合成器节点编辑器样式：左侧节点画布、右侧属性面板。
+ * 颜色沿用组件库主题变量（`--bui-*`，见 `blender-ui.module.css`）。
+ */
+
+.root {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 296px;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  background: var(--bui-bg, #1d1d1d);
+  color: var(--bui-fg, #e6e6e6);
+  font: var(--bui-font, 12px/1.4 'Segoe UI', system-ui, sans-serif);
+}
+
+.toolbar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  background: var(--bui-bg-header, #282828);
+  border-bottom: 1px solid var(--bui-border, #111111);
+  flex-wrap: wrap;
+}
+
+.toolbarGroup {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 6px;
+  margin-right: 2px;
+  border-right: 1px solid var(--bui-border-soft, #454545);
+}
+
+.toolbarGroup:last-child {
+  border-right: 0;
+}
+
+.toolbarLabel {
+  color: var(--bui-fg-faint, #7d7d7d);
+  font-size: 11px;
+  padding: 0 4px 0 2px;
+  white-space: nowrap;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--bui-fg, #e6e6e6);
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.button:hover {
+  background: var(--bui-bg-hover, #3a3a3a);
+}
+
+.button:disabled {
+  color: var(--bui-fg-faint, #7d7d7d);
+  cursor: default;
+  background: transparent;
+}
+
+.buttonActive {
+  background: var(--bui-accent-soft, #2c4a75);
+  border-color: var(--bui-accent, #4772b3);
+}
+
+.buttonDanger:hover {
+  background: var(--bui-danger, #c75454);
+  color: #ffffff;
+}
+
+.canvas {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background-color: var(--bui-bg-deep, #161616);
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+  background-size: 80px 80px, 80px 80px, 16px 16px, 16px 16px;
+  cursor: default;
+  touch-action: none;
+  user-select: none;
+}
+
+.canvasPanning {
+  cursor: grabbing;
+}
+
+.svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.link {
+  fill: none;
+  stroke: rgba(190, 190, 190, 0.65);
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+.linkSelected {
+  stroke: var(--bui-accent, #4772b3);
+  stroke-width: 3;
+}
+
+.linkPending {
+  fill: none;
+  stroke: var(--bui-accent, #4772b3);
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+  pointer-events: none;
+}
+
+.linkHit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 12;
+  cursor: pointer;
+}
+
+.node {
+  position: absolute;
+  left: 0;
+  top: 0;
+  box-sizing: border-box;
+  width: 168px;
+  background: var(--bui-bg-panel, #303030);
+  border: 1px solid var(--bui-border, #111111);
+  border-radius: 5px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  color: var(--bui-fg, #e6e6e6);
+  cursor: grab;
+  will-change: transform;
+}
+
+.nodeSelected {
+  border-color: var(--bui-accent, #4772b3);
+  box-shadow: 0 0 0 1px var(--bui-accent, #4772b3), 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+.nodeBoxed {
+  border-style: dashed;
+  border-color: var(--bui-accent, #4772b3);
+}
+
+.nodeHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--bui-border, #111111);
+  border-radius: 4px 4px 0 0;
+  background: var(--bui-bg-header, #282828);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nodeType {
+  color: var(--bui-fg-faint, #7d7d7d);
+  font-weight: 400;
+  font-size: 10px;
+  margin-left: auto;
+}
+
+.nodeTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nodeBody {
+  padding: 8px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.socketRow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 18px;
+  padding: 0 10px;
+  font-size: 11px;
+  color: var(--bui-fg-dim, #b0b0b0);
+}
+
+.socketSpacer {
+  flex: 1;
+  min-width: 0;
+}
+
+.socketDot {
+  position: absolute;
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  margin-top: -4.5px;
+  border-radius: 50%;
+  border: 1px solid var(--bui-border, #111111);
+  background: var(--bui-fg-dim, #b0b0b0);
+  cursor: crosshair;
+}
+
+.socketDotInput {
+  left: -5px;
+}
+
+.socketDotOutput {
+  right: -5px;
+}
+
+.socketImage {
+  background: #a8b8d8;
+}
+
+.socketMask {
+  background: #b7b7b7;
+}
+
+.socketColor {
+  background: #d8b07a;
+}
+
+.socketConnected {
+  box-shadow: 0 0 0 2px var(--bui-accent-soft, #2c4a75);
+}
+
+.selectionBox {
+  position: absolute;
+  border: 1px dashed var(--bui-accent, #4772b3);
+  background: rgba(71, 114, 179, 0.14);
+  pointer-events: none;
+}
+
+.hud {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  gap: 4px;
+  padding: 2px 4px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.45);
+  color: var(--bui-fg-dim, #b0b0b0);
+  font: var(--bui-font-mono, 11px/1.4 'Cascadia Mono', Consolas, monospace);
+  pointer-events: none;
+}
+
+.empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--bui-fg-faint, #7d7d7d);
+  pointer-events: none;
+  text-align: center;
+  line-height: 1.7;
+}
+
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  border-left: 1px solid var(--bui-border, #111111);
+  background: var(--bui-bg, #1d1d1d);
+}
+
+.sidebarTitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 8px;
+  background: var(--bui-bg-header, #282828);
+  border-bottom: 1px solid var(--bui-border, #111111);
+  font-weight: 600;
+}
+
+.sidebarEmpty {
+  padding: 16px 12px;
+  color: var(--bui-fg-faint, #7d7d7d);
+  line-height: 1.7;
+}
+
+.socketList {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 0 8px;
+}
+
+.socketSection {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 8px;
+}
+
+.socketSectionTitle {
+  color: var(--bui-fg-faint, #7d7d7d);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 2px 0;
+}
+
+.socketItem {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: 11px;
+}
+
+.socketItem:hover {
+  background: var(--bui-bg-hover, #3a3a3a);
+}
+
+.socketItemName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.socketItemKind {
+  color: var(--bui-fg-faint, #7d7d7d);
+  font-size: 10px;
+}
+
+.socketItemLink {
+  color: var(--bui-fg-dim, #b0b0b0);
+  font-family: var(--bui-font-mono, monospace);
+  font-size: 10px;
+}
+
+.socketItemClear {
+  border: 0;
+  background: transparent;
+  color: var(--bui-fg-faint, #7d7d7d);
+  cursor: pointer;
+  padding: 0 2px;
+  font: inherit;
+}
+
+.socketItemClear:hover {
+  color: var(--bui-danger, #c75454);
+}
+
+.params {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px 10px;
+}
+
+.paramRow {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+}
+
+.paramLabel {
+  color: var(--bui-fg-dim, #b0b0b0);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.paramValue {
+  min-width: 0;
+}
+
+.nodeMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--bui-border, #111111);
+  color: var(--bui-fg-faint, #7d7d7d);
+  font-size: 11px;
+}
+
+.nodeMetaRow {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.nodeMetaValue {
+  color: var(--bui-fg-dim, #b0b0b0);
+  font-family: var(--bui-font-mono, monospace);
+}
+
+.selectedNodes {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+}
+
+.selectedNodeRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--bui-bg-panel, #303030);
+}
+
+.selectedNodeName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

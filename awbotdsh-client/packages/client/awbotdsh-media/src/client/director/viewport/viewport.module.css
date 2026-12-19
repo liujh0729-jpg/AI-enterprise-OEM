@@ -1,0 +1,69 @@
+/**
+ * 3D 视口编辑器的样式。
+ *
+ * 视口本身是 three.js 画布（挂载在根节点里），画框/安全框/HUD/框选矩形是叠加层。
+ */
+
+.viewport {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  outline: none;
+  background: #1b1b19;
+  cursor: default;
+}
+
+.viewport canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.frameGuide {
+  position: absolute;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.cameraFrame {
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4);
+}
+
+.safeFrame {
+  border: 1px dashed rgba(255, 255, 255, 0.25);
+}
+
+.referenceVideo {
+  position: absolute;
+  object-fit: contain;
+  pointer-events: none;
+  z-index: 2;
+  mix-blend-mode: screen;
+}
+
+.selectionRect {
+  position: absolute;
+  z-index: 4;
+  border: 1px dashed #4772b3;
+  background: rgba(71, 114, 179, 0.12);
+  pointer-events: none;
+}
+
+.hud {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  z-index: 5;
+  display: flex;
+  gap: 12px;
+  padding: 2px 8px;
+  font-size: 11px;
+  color: #cfcfcf;
+  background: rgba(20, 20, 20, 0.6);
+  border-radius: 3px;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

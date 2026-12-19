@@ -1,0 +1,34 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/client/awbotdsh-market/README.md
+/awbotdsh-market:
+  en: fe72f07af8eb078b
+  zh: 890b48d6e5904e77
+/awbotdsh-market/summary:
+  en: d8a9e1f874446bbe
+  zh: f80ceb8b55eb30e6
+/awbotdsh-market/market-data-sources:
+  en: b957be1936328909
+  zh: b950b0240de4a771
+/awbotdsh-market/configuration:
+  en: 0ff47c9138af4e8d
+  zh: 0b591c2f71edd827
+/awbotdsh-market/model-experience:
+  en: 215e7ba838619b7b
+  zh: 215e7ba838619b7b
+/awbotdsh-market/model-experience/market-tool-results:
+  en: f8433cab20b5a040
+  zh: f8433cab20b5a040
+/awbotdsh-market/model-experience/market-tool-results/what-the-model-sees:
+  en: 6441567f438a6762
+  zh: 325b1125dc81ca65
+/awbotdsh-market/model-experience/market-tool-results/token-effect:
+  en: 0e085d0c0cbfba38
+  zh: 0ef24749b9d85ae9
+/awbotdsh-market/model-experience/market-tool-results/kv-cache-effect:
+  en: 4bb3d2776df21e1d
+  zh: c53798aa18dea485
+/awbotdsh-market/known-limitations-and-deferred-work:
+  en: 514f1195f2d18640
+  zh: 260d12e05a50ade4

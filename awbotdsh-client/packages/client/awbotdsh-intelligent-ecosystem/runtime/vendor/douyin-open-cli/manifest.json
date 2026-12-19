@@ -1,0 +1,11 @@
+{
+  "name": "douyin-open-cli",
+  "guide": "https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli/douyin-open-cli-installation-guide.md",
+  "releaseBase": "https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli",
+  "versionUrl": "https://open.douyin.com/api/douyin/v1/cli/version/",
+  "layout": [
+    "douyin-open-cli.exe  (Windows)",
+    "douyin-open-cli      (macOS / Linux)"
+  ],
+  "note": "打包前把对应平台的可执行文件放到本目录；pnpm douyin:vendor:check 会校验存在性、平台与 SHA-256 清单。"
+}

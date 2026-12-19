@@ -1,0 +1,384 @@
+/**
+ * 时间轴编辑器组的样式：共用深色 Blender 风格外观。
+ * 颜色取自 `blender-ui.module.css` 的主题变量，缺省时回退。
+ */
+
+.transport {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border-bottom: 1px solid var(--bui-border, #3a3a3a);
+  background: var(--bui-panel, #262626);
+  flex: none;
+}
+
+.iconButton {
+  min-width: 24px;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--bui-text, #d4d4d4);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.iconButton:hover {
+  background: var(--bui-hover, #333);
+}
+
+.iconActive {
+  color: var(--bui-accent, #4772b3);
+  border-color: var(--bui-accent, #4772b3);
+}
+
+.scrub {
+  flex: 1;
+  accent-color: var(--bui-accent, #4772b3);
+}
+
+.frameLabel {
+  color: var(--bui-text-dim, #8a8a8a);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sheet {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  outline: none;
+  background: var(--bui-bg, #1d1d1d);
+}
+
+.ruler {
+  position: relative;
+  height: 18px;
+  flex: none;
+  border-bottom: 1px solid var(--bui-border, #3a3a3a);
+  background: var(--bui-panel, #262626);
+  overflow: hidden;
+}
+
+.tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 9px;
+  color: var(--bui-text-dim, #8a8a8a);
+  padding-left: 2px;
+  white-space: nowrap;
+}
+
+.rows {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  user-select: none;
+}
+
+.row {
+  display: flex;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+.rowLabel {
+  flex: none;
+  padding: 0 6px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--bui-text-dim, #8a8a8a);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-right: 1px solid var(--bui-border, #3a3a3a);
+  background: var(--bui-panel, #262626);
+}
+
+.rowTrack {
+  position: relative;
+  flex: 1;
+  height: 100%;
+  background:
+    repeating-linear-gradient(to right, transparent 0 9px, rgba(255, 255, 255, 0.03) 9px 10px);
+}
+
+.keyDot {
+  position: absolute;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  background: var(--bui-accent, #4772b3);
+  border: 1px solid #fff3;
+  border-radius: 1px;
+  transform: rotate(45deg);
+  cursor: grab;
+}
+
+.keySelected {
+  background: #ffb45c;
+  border-color: #fff;
+}
+
+.selectionRect {
+  position: absolute;
+  border: 1px dashed var(--bui-accent, #4772b3);
+  background: rgba(71, 114, 179, 0.15);
+  pointer-events: none;
+}
+
+.playheadLine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: #e05c5c;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.playheadLabel {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform: translateX(-50%);
+  background: #e05c5c;
+  color: #fff;
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 0 0 2px 2px;
+  white-space: nowrap;
+}
+
+.curveEditor {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bui-bg, #1d1d1d);
+}
+
+.curveCanvas {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  background: #161616;
+}
+
+.gridLine {
+  stroke: rgba(255, 255, 255, 0.06);
+  stroke-width: 1;
+}
+
+.currentFrameLine {
+  stroke: #e05c5c;
+  stroke-width: 1;
+}
+
+.curveKey {
+  cursor: move;
+}
+
+.handleLine {
+  stroke: rgba(255, 255, 255, 0.4);
+  stroke-width: 1;
+}
+
+.handleDot {
+  fill: #eee;
+  cursor: move;
+}
+
+.curveLegend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 6px;
+  border-top: 1px solid var(--bui-border, #3a3a3a);
+  font-size: 11px;
+  color: var(--bui-text-dim, #8a8a8a);
+  flex: none;
+}
+
+.legendItem {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.legendSwatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.sequencer,
+.nla,
+.markers {
+  position: relative;
+  height: 100%;
+  overflow: auto;
+  background: var(--bui-bg, #1d1d1d);
+  user-select: none;
+}
+
+.seqRow,
+.nlaRow {
+  display: flex;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.seqTrack {
+  position: relative;
+  flex: 1;
+  height: 100%;
+  background:
+    repeating-linear-gradient(to right, transparent 0 29px, rgba(255, 255, 255, 0.04) 29px 30px);
+}
+
+.strip {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  border-radius: 2px;
+  color: #fff;
+  font-size: 10px;
+  overflow: hidden;
+  white-space: nowrap;
+  cursor: grab;
+  display: flex;
+  align-items: center;
+  min-width: 4px;
+}
+
+.stripLabel {
+  padding: 0 8px;
+  pointer-events: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stripSelected {
+  outline: 1px solid #fff;
+}
+
+.stripMuted {
+  opacity: 0.4;
+}
+
+.stripHandle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 5px;
+  cursor: ew-resize;
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.stripHandleLeft {
+  left: 0;
+}
+
+.stripHandleRight {
+  right: 0;
+}
+
+.miniToggle {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid var(--bui-border, #3a3a3a);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--bui-text-dim, #8a8a8a);
+  font-size: 9px;
+  cursor: pointer;
+}
+
+.nlaName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.markerBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--bui-border, #3a3a3a);
+  background: var(--bui-panel, #262626);
+}
+
+.markerTrack {
+  position: relative;
+  height: 28px;
+  border-bottom: 1px solid var(--bui-border, #3a3a3a);
+  overflow: hidden;
+}
+
+.marker {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-left: 2px solid;
+  padding: 0 2px 0 4px;
+  font-size: 10px;
+  white-space: nowrap;
+  color: var(--bui-text, #d4d4d4);
+}
+
+.markerLabel {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.markerClose {
+  border: none;
+  background: transparent;
+  color: var(--bui-text-dim, #8a8a8a);
+  cursor: pointer;
+  font-size: 11px;
+  padding: 0 2px;
+}
+
+.markerList {
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.markerRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.markerFrame {
+  width: 48px;
+  text-align: right;
+  color: var(--bui-text-dim, #8a8a8a);
+  font-variant-numeric: tabular-nums;
+}
+
+.markerInput {
+  flex: 1;
+  background: var(--bui-button, #333);
+  color: var(--bui-text, #d4d4d4);
+  border: 1px solid var(--bui-border, #3a3a3a);
+  border-radius: 3px;
+  padding: 2px 6px;
+}

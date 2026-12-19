@@ -1,6 +1,6 @@
 {
   "name": "@aipdd/dsh-awbotdsh-host-kit",
-  "version": "1.8.4",
+  "version": "1.8.5",
   "description": "AWBotDSH 面板宿主共享件：所有者校验、面板 HTML 头、静态文件白名单、JSON 请求体读取",
   "type": "module",
   "main": "lib/types/index.js",

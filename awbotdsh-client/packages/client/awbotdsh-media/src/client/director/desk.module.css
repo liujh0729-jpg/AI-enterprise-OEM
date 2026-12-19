@@ -1,0 +1,347 @@
+/**
+ * 导演台主界面的样式：顶栏 + 区域树 + 状态栏的纵向骨架，
+ * 以及各编辑器内容的通用外观。主题变量来自 `blender-ui.module.css`。
+ */
+
+/* 主题宿主：占满挂载容器，保证内部 100% 高度链不断。 */
+.host {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.root {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  background: var(--bui-bg, #1d1d1d);
+  color: var(--bui-text, #d4d4d4);
+  font-size: 12px;
+  overflow: hidden;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--bui-border, #3a3a3a);
+  background: var(--bui-panel, #262626);
+  flex: none;
+}
+
+.workspaceTabs {
+  display: flex;
+  gap: 1px;
+  margin-left: 6px;
+}
+
+.workspaceTab {
+  padding: 4px 10px;
+  border: none;
+  background: transparent;
+  color: var(--bui-text-dim, #8a8a8a);
+  cursor: pointer;
+  font-size: 12px;
+  border-bottom: 2px solid transparent;
+}
+
+.workspaceTab:hover {
+  color: var(--bui-text, #d4d4d4);
+}
+
+.workspaceTabActive {
+  color: var(--bui-text, #d4d4d4);
+  border-bottom-color: var(--bui-accent, #4772b3);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.topActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.iconButton {
+  min-width: 24px;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--bui-text, #d4d4d4);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.iconButton:hover:not(:disabled) {
+  background: var(--bui-hover, #333);
+}
+
+.iconButton:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.recordOn {
+  color: #e05c5c;
+  border-color: #e05c5c;
+}
+
+.main {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+
+.editor {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* 内嵌的完整编辑器（渲染工作区、合成器）：撑满区域并允许内部滚动。 */
+.editorBody {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  position: relative;
+}
+
+.placeholder {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--bui-text-dim, #8a8a8a);
+  text-align: center;
+  padding: 16px;
+  line-height: 1.6;
+}
+
+.placeholderTitle {
+  font-size: 13px;
+  color: var(--bui-text, #d4d4d4);
+}
+
+.startScreen {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(420px, 90%);
+}
+
+.projectRow {
+  display: flex;
+  gap: 6px;
+}
+
+.projectRow select {
+  flex: 1;
+  background: var(--bui-button, #333);
+  color: var(--bui-text, #d4d4d4);
+  border: 1px solid var(--bui-border, #3a3a3a);
+  border-radius: 3px;
+  padding: 3px 6px;
+}
+
+.button {
+  padding: 4px 10px;
+  background: var(--bui-button, #333);
+  color: var(--bui-text, #d4d4d4);
+  border: 1px solid var(--bui-border, #3a3a3a);
+  border-radius: 3px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.button:hover:not(:disabled) {
+  background: var(--bui-button-hover, #3d3d3d);
+}
+
+.button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.buttonPrimary {
+  background: var(--bui-accent, #4772b3);
+  border-color: var(--bui-accent, #4772b3);
+  color: #fff;
+}
+
+.error {
+  color: #e08a8a;
+}
+
+.toastInline {
+  color: #b9d48a;
+}
+
+.outlinerStage {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.outlinerStage > :first-child {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.shotFooter {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-top: 1px solid var(--bui-border, #3a3a3a);
+  flex: none;
+}
+
+.propsBody {
+  height: 100%;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.propsRow {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  padding: 2px 6px;
+}
+
+.propsSection {
+  padding: 4px 6px;
+  color: var(--bui-text-dim, #8a8a8a);
+  text-transform: none;
+  font-size: 11px;
+  border-bottom: 1px solid var(--bui-border, #3a3a3a);
+}
+
+.timelineEditor {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.timelineTransport {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  border-bottom: 1px solid var(--bui-border, #3a3a3a);
+  background: var(--bui-panel, #262626);
+  flex: none;
+}
+
+.timelineScrub {
+  flex: 1;
+  accent-color: var(--bui-accent, #4772b3);
+}
+
+.timelineCanvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background:
+    repeating-linear-gradient(to right, transparent 0 30px, rgba(255, 255, 255, 0.04) 30px 31px);
+}
+
+.timelineRow {
+  display: flex;
+  align-items: center;
+  height: 22px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+.timelineRowLabel {
+  width: 110px;
+  flex: none;
+  padding: 0 6px;
+  color: var(--bui-text-dim, #8a8a8a);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-right: 1px solid var(--bui-border, #3a3a3a);
+}
+
+.timelineRowTrack {
+  position: relative;
+  flex: 1;
+  height: 100%;
+}
+
+.keyDot {
+  position: absolute;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  margin-top: -4px;
+  background: var(--bui-accent, #4772b3);
+  border: 1px solid #fff3;
+  transform: rotate(45deg);
+  border-radius: 1px;
+}
+
+.playheadLine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: #e05c5c;
+  pointer-events: none;
+}
+
+.playheadLabel {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  background: #e05c5c;
+  color: #fff;
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 0 0 2px 2px;
+  pointer-events: none;
+}
+
+.strip {
+  position: absolute;
+  height: 16px;
+  top: 3px;
+  border-radius: 2px;
+  opacity: 0.85;
+  font-size: 10px;
+  color: #fff;
+  padding: 0 4px;
+  overflow: hidden;
+  white-space: nowrap;
+  cursor: grab;
+}
+
+.searchOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 12vh;
+  background: rgba(0, 0, 0, 0.35);
+}

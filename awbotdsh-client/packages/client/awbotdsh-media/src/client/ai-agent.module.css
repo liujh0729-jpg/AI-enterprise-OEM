@@ -1,0 +1,12 @@
+/**
+ * AI Agent 按钮在页头的统一位置：靠右，排在页头末尾，且与页头里的其它元素
+ * 保持间距。页头必须是 flex 行（三个原生页的页头都是），所以这里只声明
+ * 自动外边距与不收缩，不依赖绝对定位，也不会压住下面的按钮。
+ */
+.headerSlot {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  margin-left: auto;
+  padding-left: 8px;
+}

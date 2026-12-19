@@ -1,0 +1,17 @@
+GPT代码生成视频技能包 (GPT-code-video-skills / video-code-studio)
+
+Third-Party Attributions & Notices:
+
+1. Video Reverse-Engineering Methodology, Taxonomy, Audio/Materials Audit Rules,
+   and VIDEO.md Output/Remake Templates in `references/11-video-reverse-workflow.md`,
+   `references/12-visual-taxonomy-and-audio.md`, `references/13-videomd-prompt-and-remake.md`,
+   and the design of `scripts/reverse_video_probe.py` are adapted from:
+   - rea-video (https://github.com/JuneYaooo/rea-video)
+   - Copyright 2026 JuneYaooo
+   - Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0)
+
+2. The 662-skill catalog, 10-category taxonomy, security grades, and 16 end-to-end
+   benchmark results in `resources/skills_catalog.json` and `references/00..10-*.md`
+   are curated and structured from:
+   - awesome-claude-video-skills (https://github.com/zhuyansen/awesome-claude-video-skills)
+   - Agent Skills Hub (https://agentskillshub.top/best/claude-video-skills/)

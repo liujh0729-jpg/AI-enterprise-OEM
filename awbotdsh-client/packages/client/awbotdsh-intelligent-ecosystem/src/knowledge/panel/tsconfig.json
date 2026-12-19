@@ -1,0 +1,23 @@
+{
+  // 知识面板脚本由 scripts/build-knowledge-panel.ts 以浏览器 IIFE 打包，只做类型检查、不产出 lib：
+  // tsconfig.host.json 排除本目录，src/knowledge/tsconfig.json 也排除 panel，因此需要独立入口。
+  // 与 panel/tsconfig.json 同一档位：面板是浏览器脚本，节点字段是自由对象，匿名回调参数不强制标注；
+  // noUncheckedIndexedAccess / exactOptionalPropertyTypes 关闭（面板代码大量按索引取值），其余严格检查保持开启。
+  "extends": "../../../../../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "incremental": false,
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false,
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "noImplicitAny": false,
+    "noUncheckedIndexedAccess": false,
+    "exactOptionalPropertyTypes": false,
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "useUnknownInCatchVariables": false
+  },
+  "include": ["**/*.ts"]
+}

@@ -1,0 +1,302 @@
+/**
+ * 渲染工作区与「导出设置」对话框的样式。
+ * 颜色全部取自 `blender-ui.module.css` 的主题变量（`--bui-*`）。
+ */
+
+.root {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 8px;
+  height: 100%;
+  min-height: 0;
+  padding: 8px;
+  background: var(--bui-bg, #1d1d1d);
+  color: var(--bui-fg, #e6e6e6);
+  font-size: 12px;
+}
+
+.main {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 4px;
+}
+
+.summaryItem {
+  padding: 4px 6px;
+  background: var(--bui-bg-panel, #303030);
+  border: 1px solid var(--bui-border-soft, #454545);
+  border-radius: var(--bui-radius, 3px);
+}
+
+.summaryName {
+  font-size: 10px;
+  color: var(--bui-fg-faint, #7d7d7d);
+}
+
+.summaryValue {
+  font-variant-numeric: tabular-nums;
+  color: var(--bui-fg, #e6e6e6);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.progressRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.progressBar {
+  flex: 1;
+  height: 6px;
+  background: var(--bui-border, #111111);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.progressFill {
+  height: 100%;
+  background: var(--bui-accent, #4772b3);
+  transition: width 120ms linear;
+}
+
+.progressLabel {
+  min-width: 96px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--bui-fg-dim, #b0b0b0);
+}
+
+.historyList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.historyRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: 3px;
+  background: var(--bui-bg-panel, #303030);
+}
+
+.historyRow:hover {
+  background: var(--bui-bg-hover, #3a3a3a);
+}
+
+.historyName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.historyMeta {
+  color: var(--bui-fg-faint, #7d7d7d);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+}
+
+.status {
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 2px;
+  border: 1px solid var(--bui-border-soft, #454545);
+}
+
+.statusDone {
+  color: var(--bui-ok, #66a86b);
+  border-color: var(--bui-ok, #66a86b);
+}
+
+.statusFailed {
+  color: var(--bui-danger, #c75454);
+  border-color: var(--bui-danger, #c75454);
+}
+
+.statusRunning {
+  color: var(--bui-warn, #d69a3a);
+  border-color: var(--bui-warn, #d69a3a);
+}
+
+.empty {
+  padding: 12px;
+  color: var(--bui-fg-faint, #7d7d7d);
+  text-align: center;
+  line-height: 1.6;
+}
+
+.button {
+  padding: 4px 10px;
+  background: var(--bui-bg-panel, #303030);
+  color: var(--bui-fg, #e6e6e6);
+  border: 1px solid var(--bui-border-soft, #454545);
+  border-radius: var(--bui-radius, 3px);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.button:hover {
+  background: var(--bui-bg-hover, #3a3a3a);
+}
+
+.button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.buttonPrimary {
+  background: var(--bui-accent, #4772b3);
+  border-color: var(--bui-accent, #4772b3);
+  color: #fff;
+}
+
+.buttonPrimary:hover {
+  background: var(--bui-accent-soft, #2c4a75);
+}
+
+/* ---------- 导出设置对话框 ---------- */
+
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgb(0 0 0 / 55%);
+}
+
+.dialog {
+  width: min(760px, 92vw);
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bui-bg-panel, #303030);
+  color: var(--bui-fg, #e6e6e6);
+  border: 1px solid var(--bui-border, #111111);
+  border-radius: var(--bui-radius-lg, 5px);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 45%);
+  font-size: 12px;
+}
+
+.dialogHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--bui-border-soft, #454545);
+  background: var(--bui-bg-header, #282828);
+}
+
+.dialogTitle {
+  font-weight: 600;
+}
+
+.dialogBody {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.dialogFooter {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--bui-border-soft, #454545);
+  background: var(--bui-bg-header, #282828);
+}
+
+.fieldRow {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+}
+
+.fieldLabel {
+  color: var(--bui-fg-dim, #b0b0b0);
+}
+
+.fieldControl {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.textInput {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 6px;
+  background: var(--bui-bg-input, #212121);
+  color: var(--bui-fg, #e6e6e6);
+  border: 1px solid var(--bui-border-soft, #454545);
+  border-radius: var(--bui-radius, 3px);
+  font-size: 12px;
+  font-family: var(--bui-font-mono, monospace);
+}
+
+.textInput:focus {
+  outline: 1px solid var(--bui-accent, #4772b3);
+}
+
+.checkGroup {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.hint {
+  color: var(--bui-fg-faint, #7d7d7d);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.warn {
+  color: var(--bui-warn, #d69a3a);
+  font-size: 11px;
+}
+
+.preview {
+  font-family: var(--bui-font-mono, monospace);
+  color: var(--bui-fg-dim, #b0b0b0);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

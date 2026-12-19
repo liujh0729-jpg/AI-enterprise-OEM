@@ -1,0 +1,16 @@
+{
+  "name": "lark-cli",
+  "version": "1.0.101",
+  "platform": "win32",
+  "arch": "x64",
+  "source": "https://github.com/larksuite/cli/releases/download/v1.0.101/lark-cli-1.0.101-windows-amd64.zip",
+  "checksum": "3263e8368bd24c8ec523cd4757b23cff0c8c78de11d9b77cf7eb41c7d22bffde",
+  "expectedVersion": "lark-cli version 1.0.101",
+  "license": "MIT",
+  "binarySha256": "88948b28a21ca51decf0cbeeaf15de3caa04280099ff864c906cfbba50898c73",
+  "layout": [
+    "lark-cli.exe  (Windows)",
+    "lark-cli      (macOS / Linux)"
+  ],
+  "note": "打包前把对应平台的可执行文件放到本目录；pnpm lark:vendor:check 会校验存在性、平台与 SHA-256 清单。"
+}

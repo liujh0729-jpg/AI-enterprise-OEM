@@ -1,0 +1,1 @@
+{"code":"const DESKTOP_HOST_PROTOCOL_VERSION=5;export{DESKTOP_HOST_PROTOCOL_VERSION};\n","warnings":[],"map":{"version":3,"mappings":"AAGO,MAAM,8BAAgC","names":[],"ignoreList":[],"sources":["E:\\wwwroot\\oem-enterprise\\awbotdsh-client\\apps\\desktop\\src\\host-protocol.ts"],"sourcesContent":[null]}}
