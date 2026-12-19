@@ -567,7 +567,11 @@ const post = <B extends z.ZodType, R extends z.ZodType>(
   response: envelope(response),
 });
 function envelope<T extends z.ZodType>(response: T) {
-  return z.object({ code: z.number(), message: z.string(), data: response });
+  return z.object({
+    code: z.number(),
+    message: z.string(),
+    data: response.nullable(),
+  });
 }
 
 const shopQuery = z.object({ shopId: z.coerce.number().int().positive() });

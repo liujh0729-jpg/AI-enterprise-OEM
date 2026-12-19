@@ -283,6 +283,7 @@
   "engineProvidersSigningIn": "Signing in…",
   "engineProvidersSignInOrKey": "Scan to sign in or enter an AIPDD API key",
   "engineProvidersOfficial": "Official",
+  "engineProvidersDeepSeekModel": "DeepSeek model",
   "engineProvidersAipdd": "AIPDD models",
   "engineProvidersAipddHint": "Synced automatically after QR sign-in",
   "engineProvidersAipddNone": "QR sign-in to the platform to match automatically",

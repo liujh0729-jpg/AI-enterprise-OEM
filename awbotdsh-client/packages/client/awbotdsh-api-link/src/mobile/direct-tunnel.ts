@@ -297,10 +297,14 @@ export class DirectTunnel implements DirectTunnelPort {
         this.post(peerId, { t: 'pong' })
         return
       case 'req':
-        void this.serve(peerId, frame.id, frame)
+        void this.serve(peerId, frame.id, frame).catch((error: unknown) => {
+          this.options.logger?.warn(`直连隧道一元请求处理失败（peer=${peerId}）：${reasonOf(error)}`)
+        })
         return
       case 'open':
-        void this.openStream(peerId, frame.id, frame.path, frame.payload)
+        void this.openStream(peerId, frame.id, frame.path, frame.payload).catch((error: unknown) => {
+          this.options.logger?.warn(`直连隧道开流失败（peer=${peerId}, stream=${frame.id}）：${reasonOf(error)}`)
+        })
         return
       case 'op':
         this.uplink(peerId, frame.id, frame.data)
@@ -493,7 +497,12 @@ export class DirectTunnel implements DirectTunnelPort {
       return
     }
     channel.streams.add(id)
-    socket.send(JSON.stringify({ type: 'open', streamId: id, endpoint, payload: payloadOf(payload) }))
+    // 套接字可能已处于 CONNECTING/CLOSED：send 会同步抛错，按已有 err 帧答，不能让流悬着。
+    if (!this.sendMux(socket, { type: 'open', streamId: id, endpoint, payload: payloadOf(payload) })) {
+      channel.streams.delete(id)
+      this.post(peerId, { t: 'err', id, code: 'mux_unavailable' })
+      return
+    }
     this.post(peerId, { t: 'opened', id })
   }
 
@@ -522,7 +531,10 @@ export class DirectTunnel implements DirectTunnelPort {
       this.post(peerId, { t: 'err', id, code: 'invalid_item' })
       return
     }
-    socket.send(JSON.stringify({ type: 'item', streamId: id, value }))
+    if (!this.sendMux(socket, { type: 'item', streamId: id, value })) {
+      channel.streams.delete(id)
+      this.post(peerId, { t: 'err', id, code: 'mux_unavailable' })
+    }
   }
 
   private finishStream(peerId: string, id: string, kind: 'end' | 'cancel'): void {
@@ -532,7 +544,25 @@ export class DirectTunnel implements DirectTunnelPort {
       this.post(peerId, { t: 'err', id, code: 'no_stream' })
       return
     }
-    channel.socket?.send(JSON.stringify({ type: kind, streamId: id }))
+    const socket = channel.socket
+    if (socket !== null) this.sendMux(socket, { type: kind, streamId: id })
+  }
+
+  /**
+   * 向本机 mux 套接字发一帧：套接字处于 CONNECTING/CLOSED 时 `send` 同步抛错，
+   * 这里收住并返回 false，由调用方按协议回 err 帧。
+   * @param socket - 本机 mux 套接字。
+   * @param frame - mux 帧（`open / item / end / cancel`）。
+   * @returns 已发出为 true；套接字不可写为 false。
+   */
+  private sendMux(socket: TunnelSocket, frame: Record<string, unknown>): boolean {
+    try {
+      socket.send(JSON.stringify(frame))
+      return true
+    } catch (error) {
+      this.options.logger?.warn(`直连隧道 mux 发送失败（stream=${textOf(frame.streamId)}）：${reasonOf(error)}`)
+      return false
+    }
   }
 
   /** 取（必要时打开）本机 mux 套接字；同一台手机只保持一条。 */

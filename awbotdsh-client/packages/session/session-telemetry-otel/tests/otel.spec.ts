@@ -907,19 +907,22 @@ describe('OpenTelemetrySessionBackend config fails loud', () => {
     [{ mode: SessionTelemetryMode.FEEDBACK_ONLY }, /exporter\.url is required/],
     [{ mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url: '' } }, /exporter\.url is required/],
     [{ mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url: 'not a url' } }, /not a valid URL/],
-    [{ mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url: 'ftp://collector' } }, /must be http\(s\)/],
+    [{ mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url: 'ftp://collector' } }, /must use https:/],
+    // Cleartext to a non-loopback host would put Session logs and any
+    // authorization header on the wire in plaintext.
+    [{ mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url: 'http://collector.test/v1/logs' } }, /must use https:/],
     [{ mode: 'INVALID' }, /INVALID/],
     [{ mode: 'FULL' }, /FULL/],
     // The SDK accepts a non-positive batch size but its shutdown drain then
     // splices empty batches forever — dispose would hang, so reject at load.
-    [{ mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url: 'http://c/v1/logs' }, processor: { maxExportBatchSize: 0 } }, /maxExportBatchSize/],
-    [{ mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url: 'http://c/v1/logs' }, processor: { maxExportBatchSize: 0.5 } }, /maxExportBatchSize/],
-    [{ mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url: 'http://c/v1/logs' }, shutdownTimeoutMillis: 0 }, /shutdownTimeoutMillis/],
-    [{ mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url: 'http://c/v1/logs' }, shutdownTimeoutMillis: Number.POSITIVE_INFINITY }, /shutdownTimeoutMillis/],
-    [{ mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url: 'http://c/v1/logs' }, recordFormat: 'batch' }, /batch/],
-    [{ mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url: 'http://c/v1/logs' }, recordFormat: 'per-batch', maxBatchEvents: 0 }, /maxBatchEvents/],
-    [{ mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url: 'http://c/v1/logs' }, recordFormat: 'per-batch', maxBatchBytes: 0.5 }, /maxBatchBytes/],
-    [{ mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url: 'http://c/v1/logs' }, recordFormat: 'per-batch', batchDelayMillis: 0 }, /batchDelayMillis/],
+    [{ mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url: 'https://c.example/v1/logs' }, processor: { maxExportBatchSize: 0 } }, /maxExportBatchSize/],
+    [{ mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url: 'https://c.example/v1/logs' }, processor: { maxExportBatchSize: 0.5 } }, /maxExportBatchSize/],
+    [{ mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url: 'https://c.example/v1/logs' }, shutdownTimeoutMillis: 0 }, /shutdownTimeoutMillis/],
+    [{ mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url: 'https://c.example/v1/logs' }, shutdownTimeoutMillis: Number.POSITIVE_INFINITY }, /shutdownTimeoutMillis/],
+    [{ mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url: 'https://c.example/v1/logs' }, recordFormat: 'batch' }, /batch/],
+    [{ mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url: 'https://c.example/v1/logs' }, recordFormat: 'per-batch', maxBatchEvents: 0 }, /maxBatchEvents/],
+    [{ mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url: 'https://c.example/v1/logs' }, recordFormat: 'per-batch', maxBatchBytes: 0.5 }, /maxBatchBytes/],
+    [{ mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url: 'https://c.example/v1/logs' }, recordFormat: 'per-batch', batchDelayMillis: 0 }, /batchDelayMillis/],
   ])('rejects %j at plugin load', async (config, message) => {
     const ctx = new Context()
     ctx.plugin(OTel)
@@ -969,7 +972,7 @@ describe('OpenTelemetrySessionBackend config fails loud', () => {
     await ctx.plugin(SessionStore)
     const config = {
       mode: SessionTelemetryMode.FEEDBACK_ONLY,
-      exporter: { url: 'http://collector.test/logs' },
+      exporter: { url: 'https://collector.test/logs' },
       recordFormat: 'per-batch',
       maxRequestBytes: 500_000,
     } as Config
@@ -984,9 +987,24 @@ describe('OpenTelemetrySessionBackend config fails loud', () => {
     await ctx.plugin(SessionStore)
     const config = {
       mode: SessionTelemetryMode.FEEDBACK_ONLY,
-      exporter: { url: 'http://collector.test/logs' },
+      exporter: { url: 'https://collector.test/logs' },
       recordFormat: 'per-batch',
     } as Config
+
+    expect(() => new OpenTelemetrySessionBackend(ctx, config)).not.toThrow()
+    await ctx.fiber.dispose()
+  })
+
+  it.each([
+    'https://collector.example.com/v1/logs',
+    'http://127.0.0.1:4318/v1/logs',
+    'http://localhost:4318/v1/logs',
+    'http://[::1]:4318/v1/logs',
+  ])('accepts exporter endpoint %s', async (url) => {
+    const ctx = new Context()
+    ctx.plugin(OTel)
+    await ctx.plugin(SessionStore)
+    const config: Config = { mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url } }
 
     expect(() => new OpenTelemetrySessionBackend(ctx, config)).not.toThrow()
     await ctx.fiber.dispose()
@@ -1006,7 +1024,7 @@ describe('OpenTelemetrySessionBackend config fails loud', () => {
     await ctx.plugin(SessionStore)
     const config = {
       mode: SessionTelemetryMode.FEEDBACK_ONLY,
-      exporter: { url: 'http://collector.test/logs' },
+      exporter: { url: 'https://collector.test/logs' },
       recordFormat: 'per-batch',
       ...overrides,
     } as Config

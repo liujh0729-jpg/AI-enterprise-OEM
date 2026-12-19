@@ -203,9 +203,7 @@ function setup(input: {
     issuedToken: '',
     deviceInfo: {},
   });
-  // 心跳会查平台模型授权；默认没有授权（各用例不关心时就是「没下发」）。
-  const workbuddyHostModelGrant = table([]);
-  // 没有独立授权时主机跟随平台「模型设置 → 文本」默认槽位；缺省就是「平台没配默认模型」。
+  // 主机只读镜像账号「模型设置 → 文本」槽位；缺省就是「账号没配模型」，回落到平台默认。
   const contentModelSlot = table([]);
   const contentModelChannel = table([]);
   // 渠道算力开关与平台 AIPDD Key 都挂在 system_settings 上；缺省行＝全部支持、平台没配 Key。
@@ -222,7 +220,6 @@ function setup(input: {
     workbuddyHostConversation,
     workbuddyHostChannel,
     workbuddyHostPairCode,
-    workbuddyHostModelGrant,
     contentModelSlot,
     contentModelChannel,
     systemSetting,
@@ -246,9 +243,7 @@ function setup(input: {
     workbuddyHostCommand,
     workbuddyHostSchedule,
     workbuddyHostPairCode,
-    workbuddyHostModelGrant,
     contentModelSlot,
-    contentModelChannel,
     systemSetting,
     contentAgentMessage,
   };
@@ -700,7 +695,7 @@ describe('BotHostService', () => {
     expect(command.status).toBe('PENDING');
   });
 
-  it('平台模型授权：没默认模型时心跳不下发；AIPDD 默认模型用平台 Key 自动下发', async () => {
+  it('账号当前模型：没默认模型时心跳不下发；AIPDD 默认模型用平台 Key 自动下发', async () => {
     const { service } = setup({ hosts: [hostRow] });
     const beat = await service.heartbeat(
       { id: 1, userId: 'u1', name: '测试主机', clientKind: 'DESKTOP' },
@@ -761,42 +756,6 @@ describe('BotHostService', () => {
         apiKey: 'sk-platform-test',
       });
       expect(retried.grantUnchanged).toBe(false);
-    } finally {
-      if (env.platform === undefined) delete process.env.AIPDD_PLATFORM_KEY;
-      else process.env.AIPDD_PLATFORM_KEY = env.platform;
-      if (env.credKey === undefined) delete process.env.EXTERNAL_CRED_KEY;
-      else process.env.EXTERNAL_CRED_KEY = env.credKey;
-    }
-  });
-
-  it('模型授权保存：channelId=0 没可用 Key 时给可执行提示，配好平台 Key 后可保存', async () => {
-    const { service } = setup({ hosts: [hostRow] });
-    await expect(
-      service.saveModelGrant(user, '1', {
-        channelId: 0,
-        model: 'ap-deepseek-v4-flash',
-      }),
-    ).rejects.toMatchObject({ errorCode: ErrorCode.BAD_REQUEST });
-
-    const env = {
-      platform: process.env.AIPDD_PLATFORM_KEY,
-      credKey: process.env.EXTERNAL_CRED_KEY,
-    };
-    process.env.AIPDD_PLATFORM_KEY = 'sk-platform-test';
-    process.env.EXTERNAL_CRED_KEY = 'unit-test-cred-key';
-    try {
-      await expect(
-        service.saveModelGrant(user, '1', {
-          channelId: 0,
-          model: 'ap-deepseek-v4-flash',
-        }),
-      ).resolves.toMatchObject({
-        grant: {
-          channelId: 0,
-          source: 'platform',
-          model: 'ap-deepseek-v4-flash',
-        },
-      });
     } finally {
       if (env.platform === undefined) delete process.env.AIPDD_PLATFORM_KEY;
       else process.env.AIPDD_PLATFORM_KEY = env.platform;
@@ -872,11 +831,14 @@ describe('BotHostService', () => {
       peerName: '小明的手机',
       platform: 'android',
     });
+    const settledAt = Date.now();
     // 与站内/桌面扫码配对同一台机器：QR 前缀码，公开兑换接口才认。
     expect(claim.claimCode).toMatch(/^QR[A-Z2-9]{10}$/);
-    const ttl = new Date(claim.expiresAt).getTime() - mintedAt;
-    expect(ttl).toBeGreaterThan(0);
-    expect(ttl).toBeLessThanOrEqual(5 * 60_000);
+    // 5 分钟有效期从签发时刻起算，签发落在 [mintedAt, settledAt] 区间内，
+    // 所以到期时间必须落在对应的 [mintedAt+5min, settledAt+5min] 区间。
+    const expiresAtMs = new Date(claim.expiresAt).getTime();
+    expect(expiresAtMs).toBeGreaterThanOrEqual(mintedAt + 5 * 60_000);
+    expect(expiresAtMs).toBeLessThanOrEqual(settledAt + 5 * 60_000);
     expect(workbuddyHostPairCode.rows[0]).toMatchObject({
       code: claim.claimCode,
       clientKind: 'AWBOT',
@@ -998,8 +960,8 @@ describe('BotHostService', () => {
     });
   });
 
-  it('模型设置来源：客户端同步的覆盖项可见，清掉后回到跟随平台默认文本模型', async () => {
-    const { service, workbuddyHostModelGrant, contentModelSlot } = setup({
+  it('模型设置：主机只镜像账号当前默认槽位', async () => {
+    const { service, contentModelSlot } = setup({
       hosts: [hostRow],
       commands: [],
     });
@@ -1011,51 +973,15 @@ describe('BotHostService', () => {
       model: 'platform-default',
     });
 
-    const inherited = await service.modelGrant(user, '1');
-    expect(inherited.grant).toMatchObject({
-      source: 'default',
-      model: 'platform-default',
-    });
-
-    workbuddyHostModelGrant.rows.push({
-      id: 1,
-      userId: 'u1',
-      hostId: 1,
-      channelId: 7,
-      model: 'local-choice',
-      enabled: true,
-      source: 'client',
-      updatedAt: new Date(),
-    });
-    const overridden = await service.modelGrant(user, '1');
-    expect(overridden.grant).toMatchObject({
-      source: 'client',
-      model: 'local-choice',
-    });
-
-    const principal = {
-      id: 1,
-      userId: 'u1',
-      name: 'PC',
-      clientKind: 'DESKTOP' as const,
-    };
-    await expect(service.clearClientModel(principal)).resolves.toEqual({
-      removed: true,
-    });
-    const back = await service.modelGrant(user, '1');
-    expect(back.grant).toMatchObject({
+    const grant = await service.modelGrant(user, '1');
+    expect(grant.grant).toMatchObject({
       source: 'default',
       model: 'platform-default',
     });
   });
 
-  it('平台限定只用平台算力：model-config 带标志，客户端同步的外部渠道不落库', async () => {
-    const {
-      service,
-      workbuddyHostModelGrant,
-      contentModelChannel,
-      systemSetting,
-    } = setup({ hosts: [hostRow] });
+  it('平台限定只用平台算力：model-config 带标志', async () => {
+    const { service, systemSetting } = setup({ hosts: [hostRow] });
     const principal = {
       id: 1,
       userId: 'u1',
@@ -1078,45 +1004,6 @@ describe('BotHostService', () => {
     });
     const gated = await service.modelChannels(principal);
     expect(gated.platformComputeOnly).toBe(true);
-
-    const before = {
-      grants: workbuddyHostModelGrant.rows.length,
-      channels: contentModelChannel.rows.length,
-    };
-    await expect(
-      service.syncModelFromClient(principal, {
-        baseUrl: 'https://api.example.com/v1',
-        model: 'gpt-x',
-        apiKey: 'sk-client',
-      }),
-    ).resolves.toMatchObject({ synced: false, skipped: true });
-    expect(workbuddyHostModelGrant.rows).toHaveLength(before.grants);
-    expect(contentModelChannel.rows).toHaveLength(before.channels);
-  });
-
-  it('平台没限定算力时，客户端同步的外部渠道照常落库并授权给本机', async () => {
-    const { service, workbuddyHostModelGrant, contentModelChannel } = setup({
-      hosts: [hostRow],
-    });
-    const principal = {
-      id: 1,
-      userId: 'u1',
-      name: 'PC',
-      clientKind: 'DESKTOP' as const,
-    };
-    const saved = await service.syncModelFromClient(principal, {
-      baseUrl: 'https://api.example.com/v1',
-      model: 'gpt-x',
-      apiKey: 'sk-client',
-    });
-    expect(saved).toMatchObject({ synced: true, model: 'gpt-x' });
-    expect(contentModelChannel.rows).toHaveLength(1);
-    expect(workbuddyHostModelGrant.rows).toHaveLength(1);
-    expect(workbuddyHostModelGrant.rows[0]).toMatchObject({
-      source: 'client',
-      channelId: saved.channelId,
-      model: 'gpt-x',
-    });
   });
 
   it('令牌鉴权：前缀不符直接拒绝；账号不在册则吊销主机令牌', async () => {

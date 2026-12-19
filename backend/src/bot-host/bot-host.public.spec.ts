@@ -138,6 +138,28 @@ describe('AWBotDSH 通道 · D1 proxy-claim', () => {
   });
 });
 
+describe('AWBotDSH 通道 · 已下线的模型设置写端点', () => {
+  it('POST/DELETE model-settings 统一 410，带可读提示且不碰服务', async () => {
+    const { app, botHost } = build({});
+    for (const method of ['POST', 'DELETE']) {
+      const res = await app.request('/api/public/awbotdsh/model-settings', {
+        method,
+        headers: {
+          'content-type': 'application/json',
+          [BOT_HOST_TOKEN_HEADER]: 'bot_token',
+        },
+        ...(method === 'POST' ? { body: JSON.stringify({ model: 'x' }) } : {}),
+      });
+      expect(res.status).toBe(410);
+      expect(await res.json()).toEqual({
+        ok: false,
+        message: '该接口已下线：请在「模型设置 → 文本」配置账号模型',
+      });
+    }
+    expect(botHost.hostByToken).not.toHaveBeenCalled();
+  });
+});
+
 describe('AWBotDSH 通道 · D2 host-claim-ticket', () => {
   it('手机令牌可签主机绑定票据，账号归属取令牌主体', async () => {
     const spy = jest.fn().mockResolvedValue({

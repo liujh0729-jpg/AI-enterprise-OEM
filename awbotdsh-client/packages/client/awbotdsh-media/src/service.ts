@@ -9,7 +9,7 @@ import { JobProjects, jobSummary } from './jobs-adapters.js'
 import type { JobEventLog } from './jobs/event-log.js'
 import { JobStepJournal } from './jobs/step-journal.js'
 import { createLlmRunner, type LlmRunner } from './llm.js'
-import { loadSettings, pluginRoot } from './settings.js'
+import { loadSettingsReport, pluginRoot } from './settings.js'
 import { bindRoot } from './tools/vectcut/paths.js'
 import { DramaToolbox } from './toolbox/service.js'
 import { ToolTaskManager } from './toolbox/tasks.js'
@@ -24,6 +24,7 @@ import type { DramaDeps } from './app/deps.js'
 import { AssetService } from './app/asset-service.js'
 import { BeatService } from './app/beat-service.js'
 import { GenerationService } from './app/generation-service.js'
+import { HarnessService } from './app/harness-service.js'
 import { ModelService } from './app/model-service.js'
 import { ProjectService } from './app/project-service.js'
 import { StageService } from './app/stage-service.js'
@@ -57,6 +58,8 @@ export class CreationService {
   private generationCache: GenerationService | undefined
   private vectcutCache: VectcutService | undefined
   private toolboxCache: ToolboxService | undefined
+  /** 桌面软件 harness 服务；测试经 static create 的选项预置。 */
+  harnessCache: HarnessService | undefined
   private systemCache: SystemService | undefined
   private stageCache: StageService | undefined
 
@@ -65,6 +68,8 @@ export class CreationService {
     private readonly jobs: JobStarter | null,
     toolTasks: ToolTaskManager,
     settings: DramaSettings,
+    /** settings.json 读取提示（版本较新或非法）；设置页据此显示提示，不阻止加载。 */
+    private readonly settingsWarnings: readonly string[] = [],
   ) {
     this.settings = settings
     bindRoot(settings.vectcutDir)
@@ -72,12 +77,30 @@ export class CreationService {
     this.toolbox = new DramaToolbox(ctx, () => this.workspaceDir, () => this.settings, this.llm, toolTasks)
   }
 
-  static async create(ctx: Context): Promise<CreationService> {
-    const settings = await loadSettings()
+  /**
+   * 组装一份创作服务。
+   * @param ctx - 宿主上下文。
+   * @param options - 可选的覆盖项；`harnessCollectionsDir` 只在测试里指向临时目录。
+   */
+  static async create(ctx: Context, options: { readonly harnessCollectionsDir?: string } = {}): Promise<CreationService> {
+    const { settings, warnings } = await loadSettingsReport()
+    for (const warning of warnings) ctx.logger.warn(`创作设置：${warning}`)
     const jobs = ctx.get('jobs') as JobStarter | undefined
     const toolTasks = new ToolTaskManager(join(pluginRoot(), 'tool-tasks.json'), jobs ?? null, ctx.logger)
     await toolTasks.init()
-    return new CreationService(ctx, jobs ?? null, toolTasks, settings)
+    const service = new CreationService(ctx, jobs ?? null, toolTasks, settings, warnings)
+    if (options.harnessCollectionsDir !== undefined) service.harnessCache = new HarnessService({ collectionsDir: options.harnessCollectionsDir })
+    return service
+  }
+
+  /** settings.json 读取提示；正常文件为空数组。 */
+  getSettingsWarnings(): readonly string[] {
+    return this.settingsWarnings
+  }
+
+  /** 创作工作区根目录：项目、产物与剪辑草稿都在其下。 */
+  get workspaceDirectory(): string {
+    return this.workspaceDir
   }
 
   private get workspaceDir(): string {
@@ -147,6 +170,12 @@ export class CreationService {
   private get toolboxApp(): ToolboxService {
     this.toolboxCache ??= new ToolboxService(this.deps())
     return this.toolboxCache
+  }
+
+  /** 桌面软件 harness：能力发现与 OBS 场景集合读写（API 层只经这里调用）。 */
+  harness(): HarnessService {
+    this.harnessCache ??= new HarnessService()
+    return this.harnessCache
   }
 
   private get system(): SystemService {
@@ -289,6 +318,11 @@ export class CreationService {
 
   async vectcutTemplateAction(body: Record<string, unknown>): Promise<Record<string, unknown>> {
     return this.vectcut.vectcutTemplateAction(body)
+  }
+
+  /** 自建模板封面文件（视频或图片）；没有封面返回 null。 */
+  async vectcutTemplateCover(id: string): Promise<{ file: string; kind: 'video' | 'image' } | null> {
+    return this.vectcut.vectcutTemplateCover(id)
   }
 
   async vectcutPresetAction(body: Record<string, unknown>): Promise<Record<string, unknown>> {

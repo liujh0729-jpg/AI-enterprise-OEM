@@ -1,5 +1,5 @@
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
-import { isAborted } from '../../browser/narrow.ts'
+import { flag, isAborted, num, records, text } from '../../browser/narrow.ts'
 
 export interface BrowserProfile {
   id: string
@@ -15,6 +15,8 @@ export interface BrowserProfile {
 export interface BrowserState {
   profiles: BrowserProfile[]
   open: Array<{ profileId: string; name?: string; pid?: number; openedAt?: string; cdpPort?: number }>
+  /** Maximum windows the Host keeps open at once; absent when the Host does not report it. */
+  maxOpen?: number
   defaultProfileId: string
   platform: string
   extensions: Array<{ id: string; name: string; version: string; builtin?: boolean; disabled?: boolean }>
@@ -65,6 +67,109 @@ function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
     : {}
+}
+
+/** 保留有限数字，其余（含字符串数字与缺失）得到 undefined。 */
+function finite(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+function noise(value: unknown): BrowserProfile['canvasNoise'] {
+  return value === 'off' || value === 'light' || value === 'strict' ? value : undefined
+}
+
+function profile(value: Record<string, unknown>): BrowserProfile {
+  const proxy = record(value.proxy)
+  return {
+    id: text(value.id),
+    name: text(value.name),
+    seed: num(value.seed),
+    platform: text(value.platform),
+    proxyEnabled: flag(value.proxyEnabled),
+    proxy: { host: text(proxy.host), port: num(proxy.port), username: text(proxy.username) },
+    canvasNoise: noise(value.canvasNoise) ?? 'off',
+    audioNoise: noise(value.audioNoise) ?? 'off',
+  }
+}
+
+function openWindow(value: Record<string, unknown>): BrowserState['open'][number] {
+  return {
+    profileId: text(value.profileId),
+    name: text(value.name),
+    pid: num(value.pid),
+    openedAt: text(value.openedAt),
+    cdpPort: num(value.cdpPort),
+  }
+}
+
+function extension(value: Record<string, unknown>): BrowserState['extensions'][number] {
+  return {
+    id: text(value.id),
+    name: text(value.name),
+    version: text(value.version),
+    builtin: flag(value.builtin),
+    disabled: flag(value.disabled),
+  }
+}
+
+function kernel(value: Record<string, unknown>): BrowserState['kernels'][number] {
+  return { id: text(value.id), name: text(value.name), path: text(value.path) }
+}
+
+function rpaState(value: unknown): NonNullable<BrowserState['rpa']> {
+  const source = record(value)
+  const last = record(source.last)
+  const channels = record(source.channels)
+  const managed = record(channels.managed)
+  const desktop = record(channels.desktop)
+  return {
+    auto: flag(source.auto),
+    last: { status: text(last.status), message: text(last.message) },
+    tasks: records(source.tasks).map(task => ({
+      id: text(task.id),
+      title: text(task.title),
+      done: flag(task.done),
+      running: flag(task.running),
+    })),
+    channels: {
+      managed: { ready: flag(managed.ready), profiles: num(managed.profiles) },
+      desktop: {
+        provider: text(desktop.provider),
+        installed: flag(desktop.installed),
+        enabled: flag(desktop.enabled),
+        providerReady: flag(desktop.providerReady),
+        permissionReady: flag(desktop.permissionReady),
+        error: text(desktop.error),
+      },
+    },
+  }
+}
+
+/**
+ * 把 Host 回报的 JSON 归一化成面板可安全渲染的状态。
+ * @param value - 原始回报。
+ * @returns 归一化状态；缺少 profiles/open/extensions 数组时说明这不是一份状态回报，返回 null。
+ */
+function browserState(value: unknown): BrowserState | null {
+  const source = record(value)
+  if (!Array.isArray(source.profiles) || !Array.isArray(source.open) || !Array.isArray(source.extensions)) {
+    return null
+  }
+  const maxOpen = finite(source.maxOpen)
+  return {
+    profiles: records(source.profiles).map(profile),
+    open: records(source.open).map(openWindow),
+    ...(maxOpen !== undefined ? { maxOpen } : {}),
+    defaultProfileId: text(source.defaultProfileId),
+    platform: text(source.platform),
+    extensions: records(source.extensions).map(extension),
+    kernels: records(source.kernels).map(kernel),
+    currentKernel: text(source.currentKernel),
+    kernelRoot: text(source.kernelRoot),
+    kernelError: text(source.kernelError),
+    dataDir: text(source.dataDir),
+    rpa: rpaState(source.rpa),
+  }
 }
 
 function message(error: unknown): string {
@@ -128,11 +233,9 @@ export class BrowserSettingsController {
     this.set({ status: 'loading', error: null, errorCode: null })
     try {
       const value: unknown = await this.request('state', undefined, 'GET', this.lifecycle.signal)
-      const data = record(value)
-      if (!Array.isArray(data.profiles) || !Array.isArray(data.open) || !Array.isArray(data.extensions)) {
-        throw new Error('The browser settings response is invalid.')
-      }
-      this.set({ status: 'ready', data: value as BrowserState })
+      const data = browserState(value)
+      if (!data) throw new Error('The browser settings response is invalid.')
+      this.set({ status: 'ready', data })
     } catch (error) {
       if (!this.lifecycle.signal.aborted) this.set({ status: 'error', error: message(error), errorCode: errorCode(error) })
     }

@@ -24,14 +24,17 @@ class FakePty {
   private readonly dataListeners = new Set<(data: string) => void>()
   private readonly exitListeners = new Set<(event: { exitCode: number; signal?: number }) => void>()
 
+  readonly dataDisposals = vi.fn()
+  readonly exitDisposals = vi.fn()
+
   readonly onData = (listener: (data: string) => void): IDisposable => {
     this.dataListeners.add(listener)
-    return { dispose: () => { this.dataListeners.delete(listener) } }
+    return { dispose: () => { this.dataDisposals(); this.dataListeners.delete(listener) } }
   }
 
   readonly onExit = (listener: (event: { exitCode: number; signal?: number }) => void): IDisposable => {
     this.exitListeners.add(listener)
-    return { dispose: () => { this.exitListeners.delete(listener) } }
+    return { dispose: () => { this.exitDisposals(); this.exitListeners.delete(listener) } }
   }
 
   emitData(data: string): void {
@@ -671,6 +674,32 @@ describe('LocalTerminalHandle', () => {
     expect(retry).not.toBe(first)
     await retry
     expect(inspector.processes).toEqual([[late.pid, 'SIGTERM'], [late.pid, 'SIGKILL']])
+  })
+
+  it('releases the PTY listeners only once across a failed cleanup and its retry', async () => {
+    vi.useFakeTimers()
+    const pty = new FakePty()
+    const inspector = new FakeInspector()
+    const late = { pid: 124, started: 'shell-term-survivor' }
+    inspector.removeOnSignal = false
+    pty.onKill = () => {
+      inspector.sessionMembers = [late]
+      inspector.alive.add(late.pid)
+    }
+    const handle = makeHandle(pty, inspector, 10)
+
+    const failed = expect(handle.terminate()).rejects.toThrow('surviving pids: 124')
+    await vi.advanceTimersByTimeAsync(25)
+    await failed
+    // The shell exited, so `done` settled and released the listeners exactly once.
+    expect(pty.dataDisposals).toHaveBeenCalledOnce()
+    expect(pty.exitDisposals).toHaveBeenCalledOnce()
+
+    inspector.alive.delete(late.pid)
+    await handle.terminate()
+    // The retry reuses the released listeners instead of disposing them again.
+    expect(pty.dataDisposals).toHaveBeenCalledOnce()
+    expect(pty.exitDisposals).toHaveBeenCalledOnce()
   })
 
   it('retains captured descendants after reparenting', async () => {

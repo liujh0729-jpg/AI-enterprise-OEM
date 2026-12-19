@@ -5,6 +5,7 @@ const api = require("../../utils/api");
 const auth = require("../../utils/auth");
 const format = require("../../utils/format");
 const session = require("../../utils/session");
+const richHtml = require("../../utils/rich-html");
 
 Page({
   data: {
@@ -160,7 +161,12 @@ Page({
       return;
     }
     this.setData({
-      popup: { visible: true, title: isFaq ? "使用说明" : "关于我们", content: content },
+      popup: {
+        visible: true,
+        title: isFaq ? "使用说明" : "关于我们",
+        // 站点配置里的说明是富文本，先过端上白名单再交给 rich-text。
+        content: richHtml.sanitize(content),
+      },
     });
   },
 

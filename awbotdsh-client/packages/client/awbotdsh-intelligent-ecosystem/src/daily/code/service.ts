@@ -9,11 +9,32 @@ import { CodeStore } from './store.ts'
 import { detectProject } from './detect.ts'
 import { createProjectFromTemplate, listTemplates } from './templates.ts'
 import { gitDiffStat, gitInit as gitInitOf, gitStatus as gitStatusOf } from './git.ts'
+import { createWorktree, listWorktrees, removeWorktree, type WorktreeCreateResult, type WorktreeListResult, type WorktreeOptions, type WorktreeRemoveResult } from './worktrees.ts'
 import { androidKey as androidKeyDevice, androidLogcat, androidLook, androidOpen, androidScroll as androidScrollDevice, androidTap as androidTapDevice, androidType as androidTypeDevice, ensureAndroidSerial } from './android.ts'
 import { lookWechatDevtools, openWechatDevtools } from './wechat.ts'
 import { bootIosDevice, keyIos, lookIos, openIosApp, scrollIos, tapIos, typeIos } from './ios.ts'
-import type { CodeArtifact, CodeCapabilities, CodeEnvItem, CodeGitState, CodeProject, CodeRun, CodeRunKind, CodeState } from './types.ts'
+import type {
+  CodeArtifact,
+  CodeCapabilities,
+  CodeEnvItem,
+  CodeGitState,
+  CodePlanTask,
+  CodePlanTaskStatus,
+  CodePlanVerification,
+  CodeProject,
+  CodeRun,
+  CodeRunKind,
+  CodeState,
+  CodeWorkflowPlan,
+} from './types.ts'
+import { findSkill, parsePlanMarkdown, skillSummaries, type SuperpowersSkill } from './superpowers.ts'
 import { assertSafeRepoUrl, shellQuote } from './shell-quote.ts'
+import {
+  buildReversePrompt,
+  normalizeReverseMode,
+  ReverseMcpService,
+  type ReverseMcpState,
+} from './reverse.ts'
 
 export interface CodeRunHandle {
   kill(): boolean
@@ -73,9 +94,11 @@ export interface CodeServiceOptions {
   executor?: CodeExecutor
   env?: CodeEnvProvider
   store?: CodeStore
+  reverse?: ReverseMcpService
 }
 
 export class CodeService {
+  readonly reverse: ReverseMcpService
   private readonly store: CodeStore
   private readonly executor: CodeExecutor | undefined
   private readonly env: CodeEnvProvider | undefined
@@ -87,6 +110,7 @@ export class CodeService {
     this.store = options.store ?? new CodeStore()
     this.executor = options.executor
     this.env = options.env
+    this.reverse = options.reverse ?? new ReverseMcpService()
   }
 
   async init (): Promise<void> {
@@ -114,6 +138,315 @@ export class CodeService {
     return listTemplates()
   }
 
+  /* ------------------------------ Superpowers 研发流程 ------------------------------ */
+
+  superpowersSkills (): ReturnType<typeof skillSummaries> {
+    return skillSummaries()
+  }
+
+  superpowersSkill (id: string): SuperpowersSkill {
+    const skill = findSkill(id.trim())
+    if (!skill) throw new Error(`Superpowers 技能不存在：${id}`)
+    return skill
+  }
+
+  workflowState (projectId: number): {
+    projectId: number
+    skills: ReturnType<typeof skillSummaries>
+    plans: CodeWorkflowPlan[]
+  } {
+    this.store.getProject(projectId)
+    return { projectId, skills: skillSummaries(), plans: this.store.listPlans(projectId) }
+  }
+
+  listPlans (projectId: number): CodeWorkflowPlan[] {
+    this.store.getProject(projectId)
+    return this.store.listPlans(projectId)
+  }
+
+  getPlan (projectId: number, planId: number): CodeWorkflowPlan {
+    const plan = this.store.getPlan(planId)
+    if (plan.projectId !== projectId) throw new Error(`研发计划 #${planId} 不属于工程 #${projectId}`)
+    return plan
+  }
+
+  async createPlan (projectId: number, input: Record<string, unknown>): Promise<CodeWorkflowPlan> {
+    this.store.getProject(projectId)
+    const title = textField(input.title, 200) || '未命名计划'
+    const goal = textField(input.goal, 2000) || title
+    let tasks = normalizePlanTasks(input.tasks)
+    if (!tasks.length && typeof input.planText === 'string') {
+      tasks = parsePlanMarkdown(input.planText).map((item, index) => normalizePlanTask({
+        ...item,
+        id: `task-${index + 1}`,
+      }, index)).filter((task): task is CodePlanTask => Boolean(task))
+    }
+    if (!tasks.length) throw new Error('计划至少需要一个任务：请填写任务数组，或粘贴包含 Task 标题 / - [ ] 清单的计划文本')
+    const executionMode = input.executionMode === 'subagent' ? 'subagent' : 'inline'
+    const status = input.status === 'active' || input.status === 'draft' ? input.status : 'draft'
+    return await this.store.addPlan({
+      projectId,
+      title,
+      goal,
+      ...(textField(input.architecture, 4000) ? { architecture: textField(input.architecture, 4000) } : {}),
+      ...(textField(input.spec, 20000) ? { spec: textField(input.spec, 20000) } : {}),
+      ...(stringList(input.constraints).length ? { constraints: stringList(input.constraints) } : {}),
+      ...(stringList(input.reviewFocus).length ? { reviewFocus: stringList(input.reviewFocus) } : {}),
+      executionMode,
+      status,
+      tasks,
+    })
+  }
+
+  async updatePlan (projectId: number, planId: number, patch: Record<string, unknown>): Promise<CodeWorkflowPlan> {
+    this.getPlan(projectId, planId)
+    return await this.store.updatePlan(planId, (plan) => {
+      if (typeof patch.title === 'string' && patch.title.trim()) plan.title = patch.title.trim().slice(0, 200)
+      if (typeof patch.goal === 'string' && patch.goal.trim()) plan.goal = patch.goal.trim().slice(0, 2000)
+      if (patch.architecture !== undefined) {
+        const value = typeof patch.architecture === 'string' ? patch.architecture.trim().slice(0, 4000) : ''
+        if (value) plan.architecture = value
+        else delete plan.architecture
+      }
+      if (patch.spec !== undefined) {
+        const value = typeof patch.spec === 'string' ? patch.spec.slice(0, 20000) : ''
+        if (value) plan.spec = value
+        else delete plan.spec
+      }
+      if (patch.constraints !== undefined) {
+        const list = stringList(patch.constraints)
+        if (list.length) plan.constraints = list
+        else delete plan.constraints
+      }
+      if (patch.reviewFocus !== undefined) {
+        const list = stringList(patch.reviewFocus)
+        if (list.length) plan.reviewFocus = list
+        else delete plan.reviewFocus
+      }
+      if (patch.executionMode !== undefined) plan.executionMode = patch.executionMode === 'subagent' ? 'subagent' : 'inline'
+      if (typeof patch.status === 'string' && ['draft', 'active', 'completed', 'archived'].includes(patch.status)) {
+        plan.status = patch.status as CodeWorkflowPlan['status']
+      }
+      if (Array.isArray(patch.tasks)) {
+        const tasks = normalizePlanTasks(patch.tasks)
+        if (tasks.length) plan.tasks = tasks
+      }
+    })
+  }
+
+  async removePlan (projectId: number, planId: number): Promise<{ removed: boolean }> {
+    this.getPlan(projectId, planId)
+    return await this.store.removePlan(planId)
+  }
+
+  async startPlanTask (projectId: number, planId: number, taskId: string, input: Record<string, unknown> = {}): Promise<{
+    plan: CodeWorkflowPlan
+    task: CodePlanTask
+    worktree?: WorktreeCreateResult
+  }> {
+    const existing = this.getPlan(projectId, planId)
+    const target = existing.tasks.find(task => task.id === taskId)
+    if (!target) throw new Error(`任务 ${taskId} 不存在`)
+    if (target.status === 'done') throw new Error('任务已经完成；如需重做请先重置为待办')
+    let worktree: WorktreeCreateResult | undefined
+    if (input.worktree === true) {
+      worktree = await this.worktreeCreate(projectId, `plan-${planId}-${taskId}`)
+      if (!worktree.ok) throw new Error(worktree.error || '创建工作树失败')
+    }
+    const plan = await this.store.updatePlan(planId, (draft) => {
+      const task = draft.tasks.find(item => item.id === taskId)
+      if (!task) throw new Error(`任务 ${taskId} 不存在`)
+      draft.status = 'active'
+      task.status = 'in_progress'
+      task.startedAt = new Date().toISOString()
+      delete task.completedAt
+      if (worktree?.ok && worktree.path) task.worktreePath = worktree.path
+    })
+    return {
+      plan,
+      task: plan.tasks.find(task => task.id === taskId) as CodePlanTask,
+      ...(worktree ? { worktree } : {}),
+    }
+  }
+
+  async updatePlanTask (projectId: number, planId: number, taskId: string, patch: Record<string, unknown>): Promise<{
+    plan: CodeWorkflowPlan
+    task: CodePlanTask
+  }> {
+    const existing = this.getPlan(projectId, planId)
+    if (!existing.tasks.some(task => task.id === taskId)) throw new Error(`任务 ${taskId} 不存在`)
+    if (patch.status === 'done') throw new Error('任务完成前必须运行 verify-task 并取得成功证据')
+    const plan = await this.store.updatePlan(planId, (draft) => {
+      const task = draft.tasks.find(item => item.id === taskId)
+      if (!task) throw new Error(`任务 ${taskId} 不存在`)
+      if (typeof patch.title === 'string' && patch.title.trim()) task.title = patch.title.trim().slice(0, 300)
+      if (patch.description !== undefined) {
+        const value = typeof patch.description === 'string' ? patch.description.trim().slice(0, 4000) : ''
+        if (value) task.description = value
+        else delete task.description
+      }
+      if (patch.testCommand !== undefined) {
+        const value = typeof patch.testCommand === 'string' ? patch.testCommand.trim().slice(0, 500) : ''
+        if (value) task.testCommand = value
+        else delete task.testCommand
+      }
+      if (patch.acceptance !== undefined) {
+        const value = typeof patch.acceptance === 'string' ? patch.acceptance.trim().slice(0, 1000) : ''
+        if (value) task.acceptance = value
+        else delete task.acceptance
+      }
+      if (patch.notes !== undefined) {
+        const value = typeof patch.notes === 'string' ? patch.notes.trim().slice(0, 4000) : ''
+        if (value) task.notes = value
+        else delete task.notes
+      }
+      if (Array.isArray(patch.files)) {
+        const files = stringList(patch.files)
+        if (files.length) task.files = files
+        else delete task.files
+      }
+      if (typeof patch.status === 'string' && ['pending', 'in_progress', 'blocked'].includes(patch.status)) {
+        task.status = patch.status as CodePlanTaskStatus
+        if (task.status === 'pending') {
+          delete task.startedAt
+          delete task.completedAt
+        }
+        if (task.status === 'in_progress' && !task.startedAt) task.startedAt = new Date().toISOString()
+      }
+    })
+    return { plan, task: plan.tasks.find(task => task.id === taskId) as CodePlanTask }
+  }
+
+  /**
+   * 完成前验证：真实执行任务测试命令并记录证据；只有退出码 0 才把任务标记完成。
+   * 自定义命令与现有运行一致：非已知脚本必须带 confirm: true。
+   */
+  async verifyPlanTask (projectId: number, planId: number, taskId: string, input: Record<string, unknown>): Promise<{
+    plan: CodeWorkflowPlan
+    task: CodePlanTask
+    verification: CodePlanVerification
+  }> {
+    if (!this.executor) throw new Error('当前客户端未挂载终端能力，无法运行验证命令；请使用桌面客户端')
+    const project = this.store.getProject(projectId)
+    const existing = this.getPlan(projectId, planId)
+    const target = existing.tasks.find(task => task.id === taskId)
+    if (!target) throw new Error(`任务 ${taskId} 不存在`)
+    const command = (typeof input.command === 'string' ? input.command.trim() : '')
+      || target.testCommand
+      || project.scripts.test
+      || ''
+    if (!command) throw new Error('该任务没有测试命令：请先填写 testCommand，或在调用里传入 command')
+    assertCommandText(command)
+    if (input.confirm !== true && !await this.isKnownCommand(project, command)) {
+      throw new Error(`验证命令需要二次确认：${command}；确认后带 confirm: true 重试`)
+    }
+    const timeoutMs = runTimeoutMinutes(input.timeoutMinutes) * 60_000
+    let output = ''
+    let timedOut = false
+    const handle = await this.executor.start({
+      command,
+      cwd: project.path,
+      onData: (chunk) => { output = (output + chunk).slice(-12000) },
+    })
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const expired = new Promise<false>((resolve) => { timer = setTimeout(() => { resolve(false) }, timeoutMs) })
+    const outcome = await Promise.race([handle.done, expired])
+    if (timer !== undefined) clearTimeout(timer)
+    let exitCode: number | null
+    if (outcome === false) {
+      timedOut = true
+      handle.kill()
+      exitCode = null
+      output = `${output}\n[验证超时，已停止]`.slice(-12000)
+    } else {
+      exitCode = outcome.exitCode
+    }
+    const passed = exitCode === 0 && !timedOut
+    const verification: CodePlanVerification = {
+      command, passed, exitCode, output: redactLogText(output).slice(-12000), at: new Date().toISOString(),
+    }
+    const plan = await this.store.updatePlan(planId, (draft) => {
+      const task = draft.tasks.find(item => item.id === taskId)
+      if (!task) throw new Error(`任务 ${taskId} 不存在`)
+      task.verification = verification
+      if (passed) {
+        task.status = 'done'
+        task.completedAt = verification.at
+        if (!task.startedAt) task.startedAt = verification.at
+        draft.status = draft.status === 'draft' ? 'active' : draft.status
+      } else {
+        task.status = 'in_progress'
+        delete task.completedAt
+      }
+    })
+    return { plan, task: plan.tasks.find(task => task.id === taskId) as CodePlanTask, verification }
+  }
+
+  /** 完成计划门禁：所有任务必须已完成且带有通过的真实验证证据。 */
+  async completePlan (projectId: number, planId: number): Promise<CodeWorkflowPlan> {
+    const existing = this.getPlan(projectId, planId)
+    const blockers: string[] = []
+    for (const task of existing.tasks) {
+      if (task.status !== 'done') blockers.push(`${task.id} ${task.title}：状态为 ${task.status}`)
+      else if (task.verification?.passed !== true) blockers.push(`${task.id} ${task.title}：缺少通过的验证证据`)
+    }
+    if (blockers.length) {
+      throw new Error(`计划还不能完成，存在 ${blockers.length} 个阻塞项：\n- ${blockers.join('\n- ')}`)
+    }
+    return await this.store.updatePlan(planId, (plan) => { plan.status = 'completed' })
+  }
+
+  /** 生成可直接复制给 AI 的 Superpowers 任务提示词：技能规则 + 计划上下文 + 待办任务。 */
+  planPrompt (projectId: number, input: Record<string, unknown> = {}): { prompt: string; planId: number | null } {
+    const project = this.store.getProject(projectId)
+    const plans = this.store.listPlans(projectId)
+    const wantedPlanId = Math.floor(Number(input.planId) || 0)
+    const plan = wantedPlanId
+      ? this.getPlan(projectId, wantedPlanId)
+      : plans.find(item => item.status === 'active') ?? plans.find(item => item.status === 'draft') ?? plans[0]
+    const skillIds = Array.isArray(input.skillIds) && input.skillIds.length
+      ? input.skillIds.flatMap(item => typeof item === 'string' && findSkill(item) ? [item] : [])
+      : ['using-superpowers']
+    const skills = skillIds.map(id => findSkill(id)).filter((skill): skill is SuperpowersSkill => Boolean(skill))
+    const lines: string[] = [
+      `请在工程 ${project.name}（${project.path}）中完成研发任务，并严格使用下面启用的 Superpowers 技能与验证门禁。`,
+      '',
+      '## 启用的技能',
+    ]
+    for (const skill of skills.length ? skills : [findSkill('using-superpowers') as SuperpowersSkill]) {
+      lines.push(`### ${skill.name}（${skill.id}）`, skill.content, '')
+    }
+    if (plan) {
+      lines.push(`## 当前计划 #${plan.id}：${plan.title}`, `目标：${plan.goal}`)
+      if (plan.architecture) lines.push(`架构：${plan.architecture}`)
+      if (plan.constraints?.length) lines.push('全局约束：', ...plan.constraints.map(item => `- ${item}`))
+      if (plan.reviewFocus?.length) lines.push('重点复查：', ...plan.reviewFocus.map(item => `- ${item}`))
+      lines.push(`执行方式：${plan.executionMode === 'subagent' ? '子代理驱动开发（每任务实现 + 审查 + 最后整分支复审）' : '内联执行（按任务逐项 TDD，最后统一审查）'}`)
+      const pending = plan.tasks.filter(task => task.status !== 'done')
+      const current = plan.tasks.find(task => task.status === 'in_progress') ?? pending[0]
+      if (current) {
+        lines.push('', `### 当前任务（${current.id}）：${current.title}`)
+        if (current.description) lines.push(current.description)
+        if (current.files?.length) lines.push(`涉及文件：${current.files.join('、')}`)
+        if (current.testCommand) lines.push(`测试命令：${current.testCommand}`)
+        if (current.acceptance) lines.push(`验收标准：${current.acceptance}`)
+      } else {
+        lines.push('', '所有任务已完成：请生成整分支审查包，运行完成前验证，再执行收尾检查。')
+      }
+      if (plan.tasks.length) {
+        lines.push('', '### 任务清单')
+        for (const task of plan.tasks) {
+          const mark = task.status === 'done' ? 'x' : ' '
+          lines.push(`- [${mark}] ${task.id}：${task.title}${task.testCommand ? `（验证：${task.testCommand}）` : ''}`)
+        }
+      }
+      lines.push('', `请使用 daily_code_superpowers 工具更新计划 #${plan.id} 的任务状态并调用 verify-task 运行真实验证；只有退出码为 0 才能标记完成。`)
+    } else {
+      lines.push('当前工程还没有研发计划。请先用 daily_code_superpowers 的 create-plan 创建计划，再按任务执行并验证。')
+    }
+    return { prompt: lines.join('\n').trim() + '\n', planId: plan?.id ?? null }
+  }
+
   async createProject (input: { template: string; path: string; name?: string }): Promise<{ project: CodeProject; template: string }> {
     const created = await createProjectFromTemplate(input)
     const project = await this.openProject({
@@ -139,6 +472,30 @@ export class CodeService {
     if (!this.executor) throw new Error('当前客户端未挂载终端能力，无法读取 Git 改动；请使用桌面客户端')
     const project = this.store.getProject(projectId)
     return { stat: await gitDiffStat(this.executor, project.path) }
+  }
+
+  /** 为一个任务创建工作树（独立目录 + awbotdsh/<slug> 分支）；失败以 ok:false 的可读句子返回。 */
+  async worktreeCreate (projectId: number, name: string, options: WorktreeOptions = {}): Promise<WorktreeCreateResult> {
+    if (!this.executor) return { ok: false, error: '当前客户端未挂载终端能力，无法创建工作树；请使用桌面客户端' }
+    const project = this.store.getProject(projectId)
+    const clean = name.trim()
+    if (!clean) return { ok: false, error: '请填写工作树名称' }
+    return await createWorktree(this.executor, project.path, clean, options)
+  }
+
+  /** 列出工程的全部工作树（含主工作树）。 */
+  async worktreeList (projectId: number): Promise<WorktreeListResult> {
+    if (!this.executor) return { ok: false, worktrees: [], error: '当前客户端未挂载终端能力，无法读取工作树；请使用桌面客户端' }
+    const project = this.store.getProject(projectId)
+    return await listWorktrees(this.executor, project.path)
+  }
+
+  /** 删除一个工作树：主工作树永不删除，脏工作树需 force。 */
+  async worktreeRemove (projectId: number, path: string, force = false): Promise<WorktreeRemoveResult> {
+    if (!this.executor) return { ok: false, removed: false, error: '当前客户端未挂载终端能力，无法删除工作树；请使用桌面客户端' }
+    const project = this.store.getProject(projectId)
+    if (!path.trim()) return { ok: false, removed: false, reason: '请指定要删除的工作树路径' }
+    return await removeWorktree(this.executor, project.path, path, { force })
   }
 
   getProject (id: number): CodeProject {
@@ -692,7 +1049,47 @@ export class CodeService {
     ])
   }
 
+  reverseState (): Promise<ReverseMcpState> {
+    return Promise.resolve(this.reverse.state())
+  }
+
+  async reverseProbe (): Promise<{ ok: true; result: unknown; state: ReverseMcpState }> {
+    return await this.reverse.probe()
+  }
+
+  async reverseRestart (): Promise<{ ok: true; state: ReverseMcpState }> {
+    return await this.reverse.restart()
+  }
+
+  /** 生成逆向工程任务提示词：目标默认取绑定工程目录，可指定任意本机绝对路径。 */
+  reversePrompt (input: {
+    projectId?: number
+    targetPath?: string
+    question?: string
+    mode?: unknown
+  }): { prompt: string; targetPath: string; mode: string; state: ReverseMcpState } {
+    const project = input.projectId ? this.store.getProject(input.projectId) : undefined
+    const targetPath = (input.targetPath?.trim() || project?.path || '').trim()
+    if (!targetPath) throw new Error('请填写逆向目标路径，或先绑定一个工程')
+    const state = this.reverse.state()
+    const mode = normalizeReverseMode(input.mode)
+    return {
+      targetPath,
+      mode,
+      state,
+      prompt: buildReversePrompt({
+        targetPath,
+        ...(input.question ? { question: input.question } : {}),
+        mode,
+        ...(project ? { projectPath: project.path } : {}),
+        mcpReady: state.ready,
+        ...(state.detail || state.message ? { mcpDetail: state.detail || state.message } : {}),
+      }),
+    }
+  }
+
   dispose (): void {
+    this.reverse.dispose()
     for (const id of [...this.deadlines.keys()]) this.disarmDeadline(id)
     for (const handle of this.active.values()) {
       try {
@@ -950,4 +1347,57 @@ function safeName (name: string): string {
 
 function quote (value: string): string {
   return shellQuote(value)
+}
+
+function textField (value: unknown, max: number): string {
+  return typeof value === 'string' ? value.trim().slice(0, max) : ''
+}
+
+function stringList (value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return [...new Set(value.flatMap(item => typeof item === 'string' && item.trim() ? [item.trim().slice(0, 500)] : []))].slice(0, 50)
+  }
+  if (typeof value === 'string') {
+    return stringList(value.split(/\r?\n/).map(line => line.replace(/^\s*[-*]\s*/, '').trim()).filter(Boolean))
+  }
+  return []
+}
+
+function normalizePlanTask (raw: unknown, index: number): CodePlanTask | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const row = raw as Record<string, unknown>
+  const title = textField(row.title, 300) || textField(row.name, 300)
+  if (!title) return null
+  const id = textField(row.id, 80) || `task-${index + 1}`
+  const files = stringList(row.files ?? row.paths).slice(0, 40)
+  const description = textField(row.description, 4000)
+  const testCommand = textField(row.testCommand, 500)
+  const acceptance = textField(row.acceptance, 1000)
+  const status = typeof row.status === 'string' && ['pending', 'in_progress', 'blocked'].includes(row.status)
+    ? row.status as CodePlanTaskStatus : 'pending'
+  return {
+    id, title, status,
+    ...(description ? { description } : {}),
+    ...(files.length ? { files } : {}),
+    ...(testCommand ? { testCommand } : {}),
+    ...(acceptance ? { acceptance } : {}),
+  }
+}
+
+function normalizePlanTasks (raw: unknown): CodePlanTask[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const tasks: CodePlanTask[] = []
+  raw.slice(0, 200).forEach((item, index) => {
+    let task: CodePlanTask | null
+    if (typeof item === 'string') task = normalizePlanTask({ title: item }, index)
+    else task = normalizePlanTask(item, index)
+    if (!task) return
+    let id = task.id
+    let suffix = 2
+    while (seen.has(id)) { id = `${task.id}-${suffix++}` }
+    seen.add(id)
+    tasks.push({ ...task, id })
+  })
+  return tasks
 }

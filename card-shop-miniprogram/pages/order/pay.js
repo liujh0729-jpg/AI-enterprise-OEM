@@ -97,13 +97,27 @@ Page({
       this.offlineHint();
       return;
     }
-    const params = this.data.payParams;
+    const params = this.data.payParams || {};
+    // signType 由后端下发：端上不回落默认值，缺字段直接说明缺什么。
+    const missing = [];
+    if (!params.timeStamp) missing.push("timeStamp");
+    if (!params.nonceStr) missing.push("nonceStr");
+    if (!params.package) missing.push("package");
+    if (!params.signType) missing.push("signType");
+    if (!params.paySign) missing.push("paySign");
+    if (missing.length) {
+      wx.showToast({
+        title: "支付参数不完整（缺少 " + missing.join("、") + "），请返回订单页重新发起支付",
+        icon: "none",
+      });
+      return;
+    }
     this.setData({ paying: true });
     wx.requestPayment({
       timeStamp: params.timeStamp,
       nonceStr: params.nonceStr,
       package: params.package,
-      signType: params.signType || "RSA",
+      signType: params.signType,
       paySign: params.paySign,
       success: () => {
         this.setData({ paying: false, checking: true });
@@ -111,12 +125,16 @@ Page({
       },
       fail: (err) => {
         this.setData({ paying: false });
-        const message = (err && err.errMsg) || "支付未完成";
-        if (message.indexOf("cancel") >= 0) {
+        // 用户主动取消不算失败：留在收银台，可以稍后再付。
+        const raw = (err && err.errMsg) || "";
+        if (raw.indexOf("cancel") >= 0) {
           wx.showToast({ title: "已取消支付", icon: "none" });
           return;
         }
-        auth.showError(err, "支付失败");
+        const error = new Error("支付未完成，请重试");
+        // 微信原文只挂在错误对象上供排查，不直接回显给用户。
+        error.errMsg = raw;
+        auth.showError(error, "支付失败");
       },
     });
   },

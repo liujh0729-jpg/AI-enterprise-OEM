@@ -192,8 +192,11 @@ export class McpOAuthAuthorization {
         // The authorization server's redirect is a cross-site navigation, which route admission refuses,
         // so the callback answers before route selection and only for the redirect URI's own authority and path.
         const remove = this.ctx.on('webserver/request', async (req, res, next) => {
+          // The redirect authority is already known; compare the Host header to it directly rather than
+          // parsing the client-supplied value into a URL.
+          if (req.headers.host !== redirect.host) { await next(); return }
           let received: URL
-          try { received = new URL(req.url ?? '/', `${redirect.protocol}//${req.headers.host ?? ''}`) }
+          try { received = new URL(req.url ?? '/', redirect) }
           catch { await next(); return }
           if (received.origin !== redirect.origin || received.pathname !== redirect.pathname) { await next(); return }
           const reply = (status: number, page: keyof typeof CALLBACK_PAGES = 'incomplete'): void => {

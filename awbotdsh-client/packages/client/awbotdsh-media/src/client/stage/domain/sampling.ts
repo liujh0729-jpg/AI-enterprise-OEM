@@ -11,11 +11,15 @@
 import type {
   StageActor,
   StageActorKeyframe,
+  StageAnimation,
   StageCamera,
   StageCameraKeyframe,
+  StageFCurve,
   StageInterpolation,
+  StageShot,
   Vec3,
 } from '../../../contract/stage.ts'
+import { evaluateFCurve, keypointFrames, toStageInterpolation } from './fcurve.ts'
 
 export const vec3 = (value: Vec3): Vec3 => [value[0], value[1], value[2]]
 
@@ -122,6 +126,100 @@ const jointsLerp = (
 /** 同帧合并、排序，并钳制到 [0, maxFrame]。 */
 export function clampKeyframes<K extends { readonly frame: number }>(keys: readonly K[], maxFrame: number): K[] {
   return sortedKeys(keys.map(key => ({ ...key, frame: Math.min(maxFrame, Math.max(0, Math.round(key.frame))) })))
+}
+
+/** 与 v1 关键帧一致的插值：v2 的 constant/linear/bezier 映射回 hold/linear/smooth。 */
+export function interpolationOf(curve: StageFCurve, frame: number): StageInterpolation {
+  let kind = curve.keypoints?.[0]?.interpolation ?? 'linear'
+  for (const key of [...(curve.keypoints ?? [])].sort((a, b) => a.frame - b.frame)) {
+    if (key.frame > frame) break
+    kind = key.interpolation
+  }
+  return toStageInterpolation(kind)
+}
+
+/**
+ * 从 v2 文档的动画派生 v1 轨道（文档没有对应 Action 时返回 undefined）。
+ *
+ * v2 的 F-Curve 是唯一真源；UI 与导出仍按 v1 轨道消费，所以这里把同一份
+ * 动画数据投影回轨道形状，采样结果与 F-Curve 求值一致。
+ */
+export function cameraTrackFromAnimation(animation: StageAnimation | undefined, shot: StageShot): StageCameraKeyframe[] | undefined {
+  const action = animation?.actions[`camera:${shot.id}`]
+  if (!action || action.fcurves.length === 0) return undefined
+  const curveOf = (path: string, index: number): StageFCurve | undefined =>
+    action.fcurves.find(curve => curve.dataPath === path && (curve.index ?? 0) === index)
+  const curves = [
+    curveOf('location', 0), curveOf('location', 1), curveOf('location', 2),
+    curveOf('rotation_euler', 0), curveOf('rotation_euler', 1), curveOf('rotation_euler', 2),
+    curveOf('lens', 0),
+  ]
+  const present = curves.filter((curve): curve is StageFCurve => Boolean(curve))
+  if (present.length === 0) return undefined
+  const frames = keypointFrames(present)
+  const at = (curve: StageFCurve | undefined, frame: number, fallback: number): number =>
+    curve ? evaluateFCurve(curve, frame) : fallback
+  return frames.map((frame) => ({
+    frame,
+    interpolation: interpolationOf(curves[0] ?? present[0] as StageFCurve, frame),
+    position: [at(curves[0], frame, 0), at(curves[1], frame, 0), at(curves[2], frame, 0)] as Vec3,
+    rotation: [at(curves[3], frame, 0), at(curves[4], frame, 0), at(curves[5], frame, 0)] as Vec3,
+    focalLength: at(curves[6], frame, shot.camera.focalLength),
+  }))
+}
+
+/** 从 v2 文档的动画派生某个角色的轨道（没有对应 Action 时返回 undefined）。 */
+export function actorTrackFromAnimation(animation: StageAnimation | undefined, actorId: string): StageActorKeyframe[] | undefined {
+  const action = animation?.actions[`armature:${actorId}`]
+  if (!action || action.fcurves.length === 0) return undefined
+  const curveOf = (path: string, index?: number): StageFCurve | undefined =>
+    action.fcurves.find(curve => curve.dataPath === path && (index === undefined || (curve.index ?? 0) === index))
+  const transform = [
+    curveOf('location', 0), curveOf('location', 1), curveOf('location', 2),
+    curveOf('rotation_euler', 0), curveOf('rotation_euler', 1), curveOf('rotation_euler', 2),
+    curveOf('scale', 0), curveOf('scale', 1), curveOf('scale', 2),
+    curveOf('pose.bones.root.location', 0), curveOf('pose.bones.root.location', 1), curveOf('pose.bones.root.location', 2),
+  ]
+  const phase = curveOf('pose.phase')
+  const continuous = curveOf('pose.continuousMotion')
+  const joints = [...new Set(action.fcurves
+    .map(curve => /^pose\.bones\.(.+)\.rotation_euler$/u.exec(curve.dataPath)?.[1])
+    .filter((joint): joint is string => Boolean(joint)))]
+  const present = action.fcurves.filter(curve => curve.keypoints.length > 0)
+  if (present.length === 0) return undefined
+  const frames = keypointFrames(present)
+  const at = (curve: StageFCurve | undefined, frame: number, fallback: number): number =>
+    curve ? evaluateFCurve(curve, frame) : fallback
+  return frames.map((frame) => {
+    const jointRecord: Record<string, Vec3> = {}
+    for (const joint of joints) {
+      jointRecord[joint] = [
+        at(curveOf(`pose.bones.${joint}.rotation_euler`, 0), frame, 0),
+        at(curveOf(`pose.bones.${joint}.rotation_euler`, 1), frame, 0),
+        at(curveOf(`pose.bones.${joint}.rotation_euler`, 2), frame, 0),
+      ]
+    }
+    const clipCurves = action.fcurves.filter(curve => curve.dataPath.startsWith('pose.clip['))
+    let pose = 'idle'
+    for (const curve of clipCurves) {
+      if (evaluateFCurve(curve, frame) >= 0.5) {
+        pose = /^pose\.clip\["(.*)"\]$/u.exec(curve.dataPath)?.[1] ?? curve.dataPath
+        break
+      }
+    }
+    return {
+      frame,
+      interpolation: interpolationOf(transform[0] ?? present[0] as StageFCurve, frame),
+      position: [at(transform[0], frame, 0), at(transform[1], frame, 0), at(transform[2], frame, 0)] as Vec3,
+      rotation: [at(transform[3], frame, 0), at(transform[4], frame, 0), at(transform[5], frame, 0)] as Vec3,
+      scale: [at(transform[6], frame, 1), at(transform[7], frame, 1), at(transform[8], frame, 1)] as Vec3,
+      pose,
+      poseTime: at(phase, frame, 0),
+      continuousMotion: at(continuous, frame, 0) >= 0.5,
+      rigRoot: [at(transform[9], frame, 0), at(transform[10], frame, 0), at(transform[11], frame, 0)] as Vec3,
+      joints: jointRecord,
+    }
+  })
 }
 
 /**

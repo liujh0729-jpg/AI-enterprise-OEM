@@ -989,7 +989,10 @@ class CurrentSessionController extends Notifier<String?> {
       // Its null ID also wins if removing a leftover legacy key fails.
       await prefs.setString(_selectionKey, jsonEncode({'host': _hostKey(host), 'sessionId': sessionId}));
       await prefs.remove(_key);
-    } catch (_) {}
+    } catch (_) {
+      // Best effort: a failed preferences write is dropped silently. The next
+      // select() writes again; startup otherwise falls back to a new chat.
+    }
   }
 }
 

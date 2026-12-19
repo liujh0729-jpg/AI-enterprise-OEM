@@ -92,21 +92,20 @@ function summaryOf(check: VersionCheck | undefined, t: Translate): Summary {
   const candidate = updateCandidate(list)
   if (candidate !== undefined) {
     const date = publishedDate(candidate)
+    // A version the running DSH may reject is still offered; the warning says what it requires.
+    const risky = candidate.incompatible !== undefined
     return {
-      tone: 'info', glyph: <IconDownloadOutlineRegular size={14} />, title: t('versionsAvailable', { version: candidate.version }),
+      tone: risky ? 'warn' : 'info',
+      glyph: risky ? <IconWarningOutlineRegular size={14} /> : <IconDownloadOutlineRegular size={14} />,
+      title: t('versionsAvailable', { version: candidate.version }),
       ...date === undefined ? {} : { sub: t('versionsPublished', { date }) }, newer: list.versions.length,
     }
   }
   if (list.versions.length === 0) {
     return { tone: 'success', glyph: <IconCheckOutlineRegular size={14} />, title: t('versionsLatest'), sub: t('versionsCheckedAt', { time: checkedTime(check.checkedAt) }), newer: 0 }
   }
-  const blocked = list.versions.find(version => !version.prerelease && version.incompatible !== undefined)?.incompatible
-  return blocked === undefined
-    ? { tone: 'warn', glyph: <IconWarningOutlineRegular size={14} />, title: t('versionsNoneInstallable'), sub: t('versionsNoneInstallableDetail'), newer: list.versions.length }
-    : {
-      tone: 'warn', glyph: <IconWarningOutlineRegular size={14} />, title: t('versionsBlocked'), newer: list.versions.length,
-      sub: t('versionsBlockedDetail', { version: blocked.version, peers: peersText(blocked), runtime: blocked.runtimeVersion }),
-    }
+  // A version the running DSH may reject is still offered above; here only the ones no installation can use remain.
+  return { tone: 'warn', glyph: <IconWarningOutlineRegular size={14} />, title: t('versionsNoneInstallable'), sub: t('versionsNoneInstallableDetail'), newer: list.versions.length }
 }
 
 /** How emphatically one version's update action is drawn: a plain release is the ordinary action, a superseded one is quieter. */
@@ -137,8 +136,12 @@ function VersionRow({ version, installed, t, busy, onUpdate }: {
     )
   }
   const usable = installable(version)
-  const note = version.incompatible !== undefined ? t('versionsNeedsDsh', { peers: peersText(version.incompatible) })
-    : !version.bundle ? t('versionsNotBundle') : version.deprecated
+  // Why this version is risky or unusable: a DSH mismatch still installs, a missing bundle does not.
+  const note = [
+    ...version.incompatible === undefined ? [] : [t('versionsNeedsDsh', { peers: peersText(version.incompatible) })],
+    ...version.bundle ? [] : [t('versionsNotBundle')],
+    ...version.deprecated === undefined ? [] : [version.deprecated],
+  ].join(t('sentenceSeparator')) || undefined
   const date = publishedDate(version)
   return (
     <li className={css.versionRow} data-plugin-version={version.version} {...usable ? {} : { 'data-blocked': '' }}>
@@ -149,7 +152,7 @@ function VersionRow({ version, installed, t, busy, onUpdate }: {
           {version.prerelease ? <Tag className={css.statusTag} tone="outline">{t('versionsPrereleaseTag')}</Tag> : null}
           {version.deprecated === undefined ? null : <Tag className={css.statusTag} tone="warning">{t('versionsDeprecatedTag')}</Tag>}
         </div>
-        {note === undefined ? null : <span className={css.versionNote} data-tone={usable && version.deprecated !== undefined ? 'warn' : undefined}>{note}</span>}
+        {note === undefined ? null : <span className={css.versionNote} data-tone={version.incompatible !== undefined || usable && version.deprecated !== undefined ? 'warn' : undefined}>{note}</span>}
       </div>
       {date === undefined ? null : <span className={css.versionDate}>{date}</span>}
       <span className={css.versionAction}>

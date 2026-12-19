@@ -92,6 +92,94 @@ export const AI_TOOL_RULES: Readonly<Record<AiImageToolKind, AiToolRule>> = {
     maskFromSelection: true,
     boxFromSelection: false,
   },
+  // 图层拆分总是处理整张画布：每层输出与源图同尺寸，区域没有意义。
+  'image-layer-split': {
+    needsSource: true,
+    regions: ['whole'],
+    defaultRegion: 'whole',
+    maskFromSelection: false,
+    boxFromSelection: false,
+  },
+  // 抠图、换脸、换装：整图处理，选区没有语义。
+  'image-cutout': {
+    needsSource: true,
+    regions: ['whole'],
+    defaultRegion: 'whole',
+    maskFromSelection: false,
+    boxFromSelection: false,
+  },
+  'image-face-swap': {
+    needsSource: true,
+    regions: ['whole'],
+    defaultRegion: 'whole',
+    maskFromSelection: false,
+    boxFromSelection: false,
+  },
+  'image-outfit': {
+    needsSource: true,
+    regions: ['whole'],
+    defaultRegion: 'whole',
+    maskFromSelection: false,
+    boxFromSelection: false,
+  },
+  // 扩图会改变画布尺寸：只接受整图，结果作为新文档而不是叠加层。
+  'image-expand': {
+    needsSource: true,
+    regions: ['whole'],
+    defaultRegion: 'whole',
+    maskFromSelection: false,
+    boxFromSelection: false,
+  },
+  // 局部重绘必须依附选区：选区就是蒙版。
+  'image-inpaint': {
+    needsSource: true,
+    regions: ['selection'],
+    defaultRegion: 'selection',
+    maskFromSelection: true,
+    boxFromSelection: false,
+  },
+  'image-style': {
+    needsSource: true,
+    regions: ['whole'],
+    defaultRegion: 'whole',
+    maskFromSelection: false,
+    boxFromSelection: false,
+  },
+  'image-bg-replace': {
+    needsSource: true,
+    regions: ['whole'],
+    defaultRegion: 'whole',
+    maskFromSelection: false,
+    boxFromSelection: false,
+  },
+  'image-colorize': {
+    needsSource: true,
+    regions: ['whole'],
+    defaultRegion: 'whole',
+    maskFromSelection: false,
+    boxFromSelection: false,
+  },
+  'image-product-shot': {
+    needsSource: true,
+    regions: ['whole'],
+    defaultRegion: 'whole',
+    maskFromSelection: false,
+    boxFromSelection: false,
+  },
+  'image-id-photo': {
+    needsSource: true,
+    regions: ['whole'],
+    defaultRegion: 'whole',
+    maskFromSelection: false,
+    boxFromSelection: false,
+  },
+  'image-sketch-to-image': {
+    needsSource: true,
+    regions: ['whole'],
+    defaultRegion: 'whole',
+    maskFromSelection: false,
+    boxFromSelection: false,
+  },
 }
 
 /** Rules for one tool; unknown ids fall back to image-to-image. */

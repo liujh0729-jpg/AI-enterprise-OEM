@@ -70,7 +70,7 @@ export interface PetHostSeams {
       maxTokens?: number
     }): AsyncIterable<PetStreamChunk>
     listConfigurableProviders?(): { provider: string; displayName: string }[]
-    listModels?(provider: string): Promise<{ provider: string; id: string; name?: string }[]>
+    listModels?(provider: string): Promise<{ provider: string; id: string; name?: string; inputModalities?: readonly string[] }[]>
   } | undefined
   cuaAccess?: { systemStatus?(): unknown } | undefined
   userQuestions?: { ask?(request: Record<string, unknown>): Promise<unknown> } | undefined
@@ -215,7 +215,13 @@ async function defaultModel(llm: NonNullable<PetHostSeams['llm']>): Promise<{ pr
   for (const entry of providers) {
     try {
       const models = await llm.listModels?.(entry.provider)
-      const first = models?.[0]
+      // 灵宠对话是纯文本任务：跳过图片、视频、语音等媒体模型。
+      const first = models?.find((item) => {
+        const modalities = item.inputModalities ?? []
+        const value = item.id.toLowerCase()
+        if (modalities.length > 0 && !modalities.includes('text')) return false
+        return !/image|video|veo|sora|kling|seedream|flux|dall|whisper|tts|speech|audio|music|suno|embed|upscale/i.test(value)
+      })
       if (first) return { provider: first.provider || entry.provider, model: first.id }
     } catch {
       // A provider that cannot list models is not usable for a one-shot call; try the next one.

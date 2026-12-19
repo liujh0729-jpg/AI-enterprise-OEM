@@ -100,4 +100,35 @@ describe('SubprocessRuntime seam', () => {
       delete process.env.SCRUB_PROBE_PLAIN
     }
   })
+
+  it('scrubbedParentEnv covers common credential naming families and URL-embedded credentials', () => {
+    const names = [
+      'SCRUB_PROBE_KEY',
+      'SCRUB_PROBE_SECRET',
+      'SCRUB_PROBE_PASS',
+      'SCRUB_PROBE_PWD',
+      'SCRUB_PROBE_PASSWD',
+      'SCRUB_PROBE_CREDENTIALS',
+      'SCRUB_PROBE_COOKIE',
+      'AWS_SECRET_ACCESS_KEY',
+      'AZURE_STORAGE_KEY',
+      'GITHUB_TOKEN',
+      'DATABASE_DSN',
+      'SCRUB_PROBE_CONNECTION_STRING',
+      'SCRUB_PROBE_URL',
+    ]
+    const values: Record<string, string> = {
+      SCRUB_PROBE_URL: 'postgres://user:hunter2@db.example.com:5432/app',
+    }
+    for (const name of names) process.env[name] = values[name] ?? 'secret'
+    try {
+      const env = scrubbedParentEnv()
+      for (const name of names) expect(env[name], name).toBeUndefined()
+      // A credential-free URL survives: only embedded userinfo is dropped.
+      process.env.SCRUB_PROBE_MIRROR = 'https://mirror.example.com/npm'
+      expect(scrubbedParentEnv().SCRUB_PROBE_MIRROR).toBe('https://mirror.example.com/npm')
+    } finally {
+      for (const name of [...names, 'SCRUB_PROBE_MIRROR']) delete process.env[name]
+    }
+  })
 })

@@ -230,7 +230,8 @@ export class TypertGatewaySwitch {
       return this.localInvoke(request)
     }
     if (this.remoteSupport[request.method]) return this.remoteInvoke(request)
-    if (request.method === 'list') return Promise.resolve([])
+    // An unadvertised command falls back to the local gateway, which answers
+    // with its real error (or its real list) instead of a silently empty one.
     return this.localInvoke(request)
   }
 

@@ -17,11 +17,9 @@ import {
   createRuntimeResolution,
   DEFAULT_PROFILE_BUNDLES,
   DEFAULT_PROFILE_PLUGINS,
-  getDshRuntimeVersion,
   initProfile,
   loadProfile,
   loadProfileDirectory,
-  PROFILE_COMPATIBILITY_FILENAME,
   PROFILE_PATCH_FILENAME,
   readProfileManifest,
   readProfilePatches,
@@ -545,7 +543,7 @@ describe('loadProfile', () => {
     },
   )
 
-  it('skips a bundle whose own dsh peers are incompatible until the profile exempts that exact pair', () => {
+  it('loads a bundle whose own dsh peers are incompatible and reports it instead of skipping', () => {
     const anchor = stageInstallation({
       guarded: { patch: '- insert: [{ id: a, name: pkg-a }]\n' },
       kept: { patch: '- insert: [{ id: b, name: pkg-b }]\n' },
@@ -556,13 +554,13 @@ describe('loadProfile', () => {
     }))
     const dir = resolveProfileDir('demo', tmp())
     initProfile(dir, ['guarded', 'kept'])
-    const denied = loadProfileDirectory('dsh', dir, anchor)
-    expect(denied.layers.map(layer => layer.packageName)).toEqual(['kept'])
-    expect(denied.skippedBundles).toEqual([{ packageName: 'guarded', reason: expect.stringContaining(
-      `Error: Plugin guarded@0.0.0 is incompatible with dsh ${getDshRuntimeVersion()}`,
-    ) as string }])
-    writeFileSync(join(dir, PROFILE_COMPATIBILITY_FILENAME), JSON.stringify({ 'guarded@0.0.0': [getDshRuntimeVersion()] }))
-    expect(loadProfileDirectory('dsh', dir, anchor).layers.map(layer => layer.packageName)).toEqual(['guarded', 'kept'])
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    onTestFinished(() => { stderr.mockRestore() })
+    const loaded = loadProfileDirectory('dsh', dir, anchor)
+    // A version mismatch is reported, never a reason to skip the bundle.
+    expect(loaded.layers.map(layer => layer.packageName)).toEqual(['guarded', 'kept'])
+    expect(loaded.skippedBundles).toEqual([])
+    expect(stderr.mock.calls.map(([text]) => String(text)).join('')).toContain('Plugin guarded@0.0.0 is incompatible with dsh')
   })
 
   it('still rejects invalid profile manifests and user patches', () => {

@@ -9,8 +9,8 @@
  * 地址不合格时不带出任何令牌，调用方拿到的 userToken 为空，自然不会附带 Bearer。
  * 服务给的地址同样过这道口，服务不是绕过校验的捷径。
  *
- * 与 `knowledge/device-binding.ts` 同源：知识库是独立 tsconfig 子工程（rootDir 限定在
- * `src/knowledge`），不能反向依赖 `shared`；非知识域一律从本文件取用。
+ * 这是设备绑定的唯一实现：知识库子工程（`src/knowledge/tsconfig.json`）把本文件纳入编译，
+ * 知识域与其它域都从这里取用，不再各存一份副本。
  */
 import { readFile } from 'node:fs/promises'
 import { isIP } from 'node:net'

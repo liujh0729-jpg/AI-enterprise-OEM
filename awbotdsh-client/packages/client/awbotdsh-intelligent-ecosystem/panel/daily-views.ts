@@ -233,6 +233,17 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       codeTapText: '',
       codeWechatPage: '',
       codeTaskDetail: '',
+      codeUseUx: true,
+      codeSkills: null,
+      codePlans: null,
+      codeSkillId: '',
+      codePlanId: 0,
+      codeVerifyCmd: {},
+      codePlanBusy: false,
+      codePlanTitle: '',
+      codePlanGoal: '',
+      codePlanText: '',
+      codePlanMode: 'inline',
       codeApkPath: '',
       codeMessage: '',
       codeOpen: {},
@@ -247,6 +258,15 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       codePreviewRunId: 0,
       codePreviewUrl: '',
       codeAutoPreview: true,
+      codeReverse: null,
+      codeReverseOpen: false,
+      codeReverseLoading: false,
+      codeReverseBusy: false,
+      codeReverseError: '',
+      codeReverseTarget: '',
+      codeReverseQuestion: '',
+      codeReverseMode: 'auto',
+      codeReversePrompt: '',
       wsFileFilter: '',
       sessionId: '',
       wsPath: '',
@@ -307,6 +327,40 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       flowSearchQuery: '',
       flowSearchIndex: 0,
       flowSearchMatches: [],
+      // AI 科研：项目列表与详情、页签、文献勾选与各页签的输入缓存；全部挂在 D 上，不建模块级单例。
+      researchProjects: null,
+      researchProject: null,
+      researchTab: 'topic',
+      researchBusy: false,
+      researchError: '',
+      researchQuery: '',
+      researchLitResults: null,
+      researchLitIds: [],
+      researchSectionPrompt: {},
+      researchFocusQuery: false,
+      // 全能格式转换：批量队列里每一项 { name, from, to, status, error, outputs }。
+      convertTarget: '',
+      convertQueue: [],
+      convertBusy: false,
+      convertCatalog: null,
+      // AI PDF：文档库、当前打开的文档、页选择与文本预览。
+      pdfDocs: null,
+      pdfId: 0,
+      pdfPages: [],
+      pdfText: null,
+      pdfBusy: false,
+      pdfMergeIds: [],
+      pdfImporting: false,
+      pdfSortMode: 'booklet',
+      pdfNupCols: 2,
+      pdfNupRows: 2,
+      pdfPaper: 'A4',
+      pdfScaleFactor: 1,
+      pdfInfo: null,
+      pdfExtra: null,
+      pdfHits: null,
+      pdfCompare: null,
+      pdfLabels: null,
     }
     var codePollTimer: any = null
     var wsPollTimer: any = null
@@ -360,6 +414,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       render()
       if (page === 'home') void loadMeta().then(function () { render() })
       if (page === 'bid-suite') void (D.suiteTab === 'bid' ? loadProjects() : loadTender())
+      if (page === 'research') void loadResearchProjects()
       if (page === 'tables') void loadTables()
       if (page === 'mindmap') void loadMindmaps()
       if (page === 'flowchart') void loadFlowcharts()
@@ -375,7 +430,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
     /** 错误提示条：可关闭；列表类页面额外给「重试」，重试即重跑当前页取数。 */
     function notice () {
       if (!D.error) return null
-      var retryable = ['bid-suite', 'tables', 'ppt', 'word', 'excel', 'code', 'diagrams', 'mindmap', 'flowchart'].indexOf(D.page) >= 0
+      var retryable = ['bid-suite', 'tables', 'ppt', 'word', 'excel', 'code', 'diagrams', 'mindmap', 'flowchart', 'research', 'research-project'].indexOf(D.page) >= 0
       return h('div', { class: 'notice error has-actions', role: 'alert' },
         h('div', { class: 'notice-text' }, D.error),
         h('div', { class: 'notice-actions' },
@@ -441,7 +496,9 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
           { tag: 'WORD', title: t('daily.wordTitle'), desc: t('daily.wordDesc'), id: 'word' },
           { tag: 'PPT', title: t('daily.pptTitle'), desc: t('daily.pptDesc'), id: 'ppt' },
           { tag: 'XLS', title: t('daily.excelTitle'), desc: t('daily.excelDesc'), id: 'excel' },
+          { tag: 'PDF', title: t('daily.pdfTitle'), desc: t('daily.pdfDesc'), id: 'pdf' },
           { tag: 'TABLE', title: t('daily.tableTitle'), desc: t('daily.tableDesc'), id: 'tables' },
+          { tag: 'CONV', title: t('daily.convertTitle'), desc: t('daily.convertDesc'), id: 'convert' },
         ] },
         { title: t('daily.groupEfficiency'), cards: [
           { tag: 'CODE', title: t('daily.codeTitle'), desc: t('daily.codeDesc'), id: 'code' },
@@ -461,6 +518,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         // 专业类（招投标 / 标书）放在最后：它是低频的重头业务，先给常用工具让位。
         { title: t('daily.groupProfessional'), cards: [
           { tag: 'BID', title: t('daily.bidSuiteTitle'), desc: t('daily.bidSuiteDesc'), id: 'bid-suite' },
+          { tag: 'RSCH', title: t('daily.researchTitle'), desc: t('daily.researchDesc'), id: 'research' },
         ] },
       ]
       return h('div', { class: 'page' },
@@ -837,6 +895,466 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       window.location.href = '/api/intelligent-work/daily/download?what=bid&id=' + D.project.id + '&format=' + format
     }
 
+    /* ------------------------------------------------ AI 科研 */
+
+    // 详情页签：[键, 文案键]；顺序与界面一致。
+    var RESEARCH_TABS = [
+      ['topic', 'daily.researchTabTopic'],
+      ['literature', 'daily.researchTabLiterature'],
+      ['experiment', 'daily.researchTabExperiment'],
+      ['paper', 'daily.researchTabPaper'],
+      ['review', 'daily.researchTabReview'],
+      ['archive', 'daily.researchTabArchive'],
+    ]
+
+    function researchError (error) {
+      D.researchError = error && error.message ? error.message : String(error)
+    }
+
+    /** 长任务包装：按钮禁用 + 提示条；完成后统一重绘，失败把错误留在页面上。 */
+    function researchRun (promise) {
+      D.researchBusy = true
+      D.researchError = ''
+      renderKeepScroll()
+      return promise.then(function (result) {
+        toast(t('msg.saved'), 'ok')
+        return result
+      }).catch(function (error) {
+        researchError(error)
+        toast(t('common.error') + ': ' + (error && error.message ? error.message : String(error)), 'error')
+      }).finally(function () {
+        D.researchBusy = false
+        renderKeepScroll()
+      })
+    }
+
+    function loadResearchProjects () {
+      return apiGet('research/projects').then(function (rows) {
+        D.researchProjects = rows || []
+      }).catch(function (error) {
+        D.researchProjects = []
+        D.error = error && error.message ? error.message : String(error)
+      }).then(function () { render() })
+    }
+
+    function openResearchProject (id) {
+      D.page = 'research-project'
+      D.researchProject = null
+      D.researchTab = 'topic'
+      D.error = ''
+      D.researchError = ''
+      D.researchLitResults = null
+      D.researchLitIds = []
+      D.researchSectionPrompt = {}
+      render()
+      loadResearchProject(id)
+    }
+
+    function loadResearchProject (id?) {
+      var target = id || (D.researchProject && D.researchProject.id)
+      if (!target) return Promise.resolve()
+      return apiGet('research/project', { id: target }).then(function (project) {
+        D.researchProject = project
+        render()
+      }).catch(function (error) {
+        D.error = error && error.message ? error.message : String(error)
+        render()
+      })
+    }
+
+    function researchInputValue (id) {
+      var node = document.getElementById(id) as any
+      return node ? node.value : ''
+    }
+
+    function researchProjectsPage () {
+      var rows = D.researchProjects || []
+      var columns = [
+        { title: t('daily.researchProjectTitle'), render: function (row) { return h('a', { class: 'link', href: '#', onclick: function (event) { event.preventDefault(); openResearchProject(row.id) } }, row.title) } },
+        { title: t('daily.researchField'), render: function (row) { return row.field || t('common.none') } },
+        { title: t('daily.researchKind'), render: function (row) { return row.kind || t('common.none') } },
+        { title: t('daily.progress'), render: function (row) { return (row.doneCount || 0) + ' / ' + (row.sectionCount || 0) } },
+        { title: t('daily.updated'), render: function (row) { return formatTime(row.updatedAt) } },
+        { title: t('common.actions'), render: function (row) {
+          return h('button', { class: 'btn small', onclick: function () { openResearchProject(row.id) } }, t('home.open'))
+        } },
+      ]
+      return h('div', { class: 'page' },
+        h('section', { class: 'hero' },
+          h('h2', null, t('daily.researchTitle')),
+          h('p', null, t('daily.researchDesc'))),
+        notice(),
+        h('div', { class: 'panel' },
+          h('h3', null, t('daily.researchNew')),
+          h('div', { class: 'form-grid' },
+            field(t('daily.researchProjectTitle'), 'research-new-title', h('input', { type: 'text', id: 'research-new-title' }), { required: true }),
+            field(t('daily.researchField'), 'research-new-field', h('input', { type: 'text', id: 'research-new-field', placeholder: t('daily.researchFieldHint') })),
+            field(t('daily.researchKind'), 'research-new-kind', h('select', { id: 'research-new-kind' },
+              h('option', { value: 'paper' }, t('daily.researchKindPaper')),
+              h('option', { value: 'review' }, t('daily.researchKindReview')),
+              h('option', { value: 'patent' }, t('daily.researchKindPatent')),
+              h('option', { value: 'report' }, t('daily.researchKindReport')))),
+            field(t('daily.researchGoal'), 'research-new-goal', h('textarea', { id: 'research-new-goal', rows: 3, placeholder: t('daily.researchGoalHint') }), { full: true }),
+            field(t('daily.researchSeed'), 'research-new-seed', h('textarea', { id: 'research-new-seed', rows: 3, placeholder: t('daily.researchSeedHint') }), { full: true })),
+          h('div', { class: 'toolbar' },
+            h('button', { class: 'btn primary', disabled: D.researchBusy, onclick: createResearchProject }, D.researchBusy ? t('common.loading') : t('daily.researchCreate')))),
+        h('div', { class: 'panel' },
+          h('h3', null, t('daily.researchMyProjects')),
+          table(columns, rows, t('daily.researchNoProjects'))))
+    }
+
+    function createResearchProject () {
+      var title = researchInputValue('research-new-title')
+      if (!String(title).trim()) {
+        D.error = t('daily.researchTitleRequired')
+        renderKeepScroll()
+        return
+      }
+      var body = {
+        title: title,
+        field: researchInputValue('research-new-field'),
+        kind: researchInputValue('research-new-kind'),
+        goal: researchInputValue('research-new-goal'),
+        seed: researchInputValue('research-new-seed'),
+      }
+      researchRun(api('research/project/create', body)).then(function (project) {
+        if (project && project.id) openResearchProject(project.id)
+      })
+    }
+
+    /** 项目基本信息（课题页签）：可改标题、领域、研究目标与种子材料。 */
+    function researchTopicTab (project) {
+      return h('div', { class: 'panel' },
+        h('h3', null, t('daily.researchTabTopic')),
+        h('div', { class: 'form-grid' },
+          field(t('daily.researchProjectTitle'), 'research-edit-title', h('input', { type: 'text', id: 'research-edit-title', value: project.title || '' }), { required: true }),
+          field(t('daily.researchField'), 'research-edit-field', h('input', { type: 'text', id: 'research-edit-field', value: project.field || '' })),
+          field(t('daily.researchGoal'), 'research-edit-goal', h('textarea', { id: 'research-edit-goal', rows: 4 }, project.goal || ''), { full: true }),
+          field(t('daily.researchSeed'), 'research-edit-seed', h('textarea', { id: 'research-edit-seed', rows: 4 }, project.seed || ''), { full: true })),
+        h('div', { class: 'toolbar' },
+          h('button', { class: 'btn primary', disabled: D.researchBusy, onclick: function () { saveResearchProject(project.id) } }, t('common.save')),
+          h('button', { class: 'btn danger', disabled: D.researchBusy, onclick: function () {
+            if (!window.confirm(t('daily.researchDeleteConfirm'))) return
+            researchRun(api('research/project/remove', { id: project.id })).then(function () { go('research') })
+          } }, t('common.delete'))))
+    }
+
+    function saveResearchProject (id) {
+      researchRun(api('research/project/update', {
+        id: id,
+        title: researchInputValue('research-edit-title'),
+        field: researchInputValue('research-edit-field'),
+        goal: researchInputValue('research-edit-goal'),
+        seed: researchInputValue('research-edit-seed'),
+      })).then(function (project) {
+        D.researchProject = project || D.researchProject
+        renderKeepScroll()
+      })
+    }
+
+    /** 文献页签：关键词检索（接口未收录时退回本地筛选）+ 结果表（勾选、标题链接、来源、摘要）。 */
+    function researchLiteratureTab (project) {
+      var all = project.literature || []
+      var keyword = String(D.researchQuery || '').trim().toLowerCase()
+      var rows = keyword && !D.researchLitResults
+        ? all.filter(function (item) {
+          return String(item.title || '').toLowerCase().indexOf(keyword) >= 0
+            || String(item.source || '').toLowerCase().indexOf(keyword) >= 0
+            || String(item.abstract || '').toLowerCase().indexOf(keyword) >= 0
+        })
+        : (D.researchLitResults || all)
+      var columns = [
+        { title: '', render: function (row) {
+          var picked = D.researchLitIds.indexOf(row.id) >= 0
+          return h('input', {
+            type: 'checkbox',
+            checked: picked,
+            'aria-label': t('daily.researchPick'),
+            onchange: function (event) {
+              var id = row.id
+              if (event.target.checked) { if (D.researchLitIds.indexOf(id) < 0) D.researchLitIds.push(id) }
+              else D.researchLitIds = D.researchLitIds.filter(function (item) { return item !== id })
+            },
+          })
+        } },
+        { title: t('daily.researchLitTitle'), render: function (row) {
+          return row.url
+            ? h('a', { class: 'link', href: row.url, target: '_blank', rel: 'noreferrer' }, row.title)
+            : row.title
+        } },
+        { title: t('daily.source'), render: function (row) { return row.source || t('common.none') } },
+        { title: t('daily.researchLitAbstract'), render: function (row) {
+          var text = row.abstract || ''
+          return h('span', { class: 'muted', title: text }, text.length > 160 ? text.slice(0, 160) + '…' : text)
+        } },
+      ]
+      return h('div', null,
+        h('div', { class: 'panel' },
+          h('div', { class: 'toolbar' },
+            h('input', {
+              type: 'search',
+              id: 'research-lit-query',
+              placeholder: t('daily.researchLitSearch'),
+              'aria-label': t('daily.researchLitSearch'),
+              value: D.researchQuery || '',
+              onchange: function (event) { D.researchQuery = event.target.value },
+              onkeydown: function (event) { if (event.key === 'Enter') searchResearchLiterature(project.id) },
+            }),
+            h('button', { class: 'btn', disabled: D.researchBusy, onclick: function () { searchResearchLiterature(project.id) } }, t('common.search')),
+            h('button', {
+              class: 'btn primary',
+              disabled: D.researchBusy || !D.researchLitIds.length,
+              onclick: function () { pickResearchLiterature(project.id) },
+            }, t('daily.researchPickInto', { count: D.researchLitIds.length }))),
+          table(columns, rows, t('daily.researchLitEmpty')))),
+        h('div', { class: 'panel' },
+          h('h3', null, t('daily.researchLitAdded')),
+          (project.pickedLiterature || []).length
+            ? h('ul', null, (project.pickedLiterature || []).map(function (item) { return h('li', null, item.title || item.id) }))
+            : h('div', { class: 'muted' }, t('daily.researchLitNone')))
+    }
+
+    /** 检索：优先调接口；接口未就绪时保留本地筛选结果并把错误写进页面。 */
+    function searchResearchLiterature (id) {
+      D.researchLitResults = null
+      D.researchBusy = true
+      D.researchError = ''
+      renderKeepScroll()
+      apiGet('research/literature', { id: id, query: D.researchQuery || '' }).then(function (result) {
+        D.researchLitResults = (result && result.items) || result || []
+      }).catch(function (error) {
+        researchError(error)
+      }).finally(function () {
+        D.researchBusy = false
+        renderKeepScroll()
+      })
+    }
+
+    function pickResearchLiterature (id) {
+      if (!D.researchLitIds.length) return
+      researchRun(api('research/literature/pick', { id: id, ids: D.researchLitIds })).then(function (project) {
+        if (project && project.id) { D.researchProject = project; D.researchLitIds = [] }
+        renderKeepScroll()
+      })
+    }
+
+    /** 实验页签：标题与计划输入、生成脚本、运行、状态徽标、日志与产物。 */
+    function researchExperimentTab (project) {
+      var experiment = project.experiment || {}
+      var status = experiment.status || 'pending'
+      var statusText = experiment.statusLabel || statusLabel(status)
+      return h('div', null,
+        h('div', { class: 'panel' },
+          h('h3', null, t('daily.researchTabExperiment')),
+          h('div', { class: 'form-grid' },
+            field(t('daily.researchExpTitle'), 'research-exp-title', h('input', { type: 'text', id: 'research-exp-title', value: experiment.title || '' }), { full: true }),
+            field(t('daily.researchExpPlan'), 'research-exp-plan', h('textarea', { id: 'research-exp-plan', rows: 5 }, experiment.plan || ''), { full: true })),
+          h('div', { class: 'toolbar' },
+            h('span', { class: 'badge ' + statusBadgeClass(status) }, t('daily.researchExpStatus') + '：' + statusText),
+            h('button', { class: 'btn', disabled: D.researchBusy, onclick: function () { planResearchExperiment(project.id) } }, t('daily.researchExpPlanBtn')),
+            h('button', { class: 'btn primary', disabled: D.researchBusy || status === 'generating', onclick: function () { runResearchExperiment(project.id) } }, t('daily.researchExpRun')))),
+        experiment.script ? h('div', { class: 'panel' },
+          h('h3', null, t('daily.researchExpScript')),
+          h('div', { class: 'excerpt' }, experiment.script)) : null,
+        experiment.log ? h('div', { class: 'panel' },
+          h('h3', null, t('daily.researchExpLog')),
+          h('pre', { class: 'excerpt' }, experiment.log)) : null,
+        (experiment.artifacts || []).length ? h('div', { class: 'panel' },
+          h('h3', null, t('daily.researchExpArtifacts')),
+          h('ul', null, experiment.artifacts.map(function (item) {
+            return h('li', null, typeof item === 'string' ? item : (item.name || item.path || JSON.stringify(item)))
+          }))) : null)
+    }
+
+    function planResearchExperiment (id) {
+      researchRun(api('research/experiment/plan', {
+        id: id,
+        title: researchInputValue('research-exp-title'),
+        plan: researchInputValue('research-exp-plan'),
+      })).then(function (project) {
+        if (project && project.id) D.researchProject = project
+        renderKeepScroll()
+      })
+    }
+
+    function runResearchExperiment (id) {
+      researchRun(api('research/experiment/run', { id: id })).then(function (project) {
+        if (project && project.id) D.researchProject = project
+        renderKeepScroll()
+      })
+    }
+
+    /** 论文页：与标书同构的可编辑大纲、确认、逐节生成、全部生成与导出。 */
+    function researchPaperTab (project) {
+      var locked = !!project.outlineConfirmed
+      var sections = project.sections || []
+      return h('div', null,
+        h('div', { class: 'panel' },
+          h('div', { class: 'toolbar' },
+            h('h3', null, t('daily.researchTabPaper')),
+            h('span', { class: 'spacer' }),
+            h('button', { class: 'btn primary', disabled: D.researchBusy, onclick: function () { generateResearchOutline(project.id) } }, sections.length ? t('daily.researchOutlineRefresh') : t('daily.researchOutlineGen'))),
+          h('div', { class: 'muted' }, t('daily.researchOutlineHint')),
+          !sections.length ? emptyState(t('daily.researchOutlineEmpty'), { desc: t('daily.researchOutlineEmptyDesc') }) : null,
+          sections.map(function (section, index) {
+            return researchSectionRow(project, section, index, locked)
+          }),
+          sections.length ? h('div', { class: 'toolbar', style: 'margin-top:14px' },
+            locked
+              ? h('button', { class: 'btn primary', disabled: D.researchBusy, onclick: function () { generateAllResearchSections(project.id) } }, t('daily.genAll'))
+              : h('button', { class: 'btn primary', disabled: D.researchBusy, onclick: function () { confirmResearchOutline(project) } }, t('daily.confirmOutline')),
+            locked ? h('button', { class: 'btn', onclick: function () { downloadResearch(project.id, 'markdown') } }, t('daily.exportMd')) : null,
+            locked ? h('button', { class: 'btn', onclick: function () { downloadResearch(project.id, 'tex') } }, t('daily.researchExportTex')) : null,
+            locked ? h('button', { class: 'btn', onclick: function () { downloadResearch(project.id, 'word') } }, t('daily.exportWord')) : null) : null))
+    }
+
+    /** 大纲里的一节：标题、权重、目标字数、提示词、技能与知识库绑定、生成按钮与正文摘要。 */
+    function researchSectionRow (project, section, index, locked) {
+      var promptValue = D.researchSectionPrompt[section.id] === undefined ? section.prompt : D.researchSectionPrompt[section.id]
+      var inputId = 'research-sec-' + section.id
+      return h('div', { class: 'panel', style: 'margin-top:10px' },
+        h('div', { class: 'row' },
+          h('input', { type: 'text', value: section.title, style: 'flex:1', disabled: locked, 'aria-label': t('daily.researchSectionTitle'), onchange: function (event) { section.title = event.target.value } }),
+          h('span', { class: 'badge ' + statusBadgeClass(section.status) }, statusLabel(section.status)),
+          h('input', { type: 'number', value: section.weight, title: t('daily.weight'), 'aria-label': t('daily.weight'), style: 'width:80px', disabled: locked, onchange: function (event) { section.weight = Number(event.target.value) || 1 } }),
+          h('input', { type: 'number', value: section.targetChars || '', title: t('daily.targetChars'), 'aria-label': t('daily.targetChars'), style: 'width:110px', disabled: locked, onchange: function (event) { section.targetChars = Number(event.target.value) || 0 } }),
+          h('button', { class: 'btn small', disabled: locked, onclick: function () { project.sections.splice(index, 1); renderKeepScroll() } }, t('common.delete'))),
+        field(t('daily.prompt'), inputId + '-prompt',
+          h('textarea', { id: inputId + '-prompt', rows: 3, onchange: function (event) { D.researchSectionPrompt[section.id] = event.target.value } }, promptValue),
+          { full: true }),
+        h('div', { class: 'row' },
+          field(t('daily.bindSkills'), inputId + '-skills',
+            h('select', { id: inputId + '-skills', multiple: true, size: 3, onchange: function (event) { section.skills = Array.from((event.target as HTMLSelectElement).selectedOptions).map(function (option) { return option.value }) } }, skillOptions(section.skills))),
+          field(t('daily.bindKnowledge'), inputId + '-knowledge',
+            h('select', { id: inputId + '-knowledge', multiple: true, size: 3, onchange: function (event) { section.knowledge = Array.from((event.target as HTMLSelectElement).selectedOptions).map(function (option) { return option.value }) } }, projectOptions(section.knowledge)))),
+        h('div', { class: 'row', style: 'margin-top:8px' },
+          h('button', { class: 'btn small primary', disabled: locked || D.researchBusy, onclick: function () { generateResearchSection(project.id, section.id) } }, section.content ? t('daily.regen') : t('daily.generate')),
+          section.content ? h('span', { class: 'muted' }, t('daily.chars', { count: section.content.length })) : null,
+          section.error ? h('span', { class: 'badge red' }, section.error) : null),
+        section.content ? h('div', { class: 'excerpt', style: 'margin-top:8px' }, section.content.slice(0, 1200)) : null)
+    }
+
+    function generateResearchOutline (id) {
+      researchRun(api('research/outline', { id: id })).then(function (project) {
+        D.researchProject = project || D.researchProject
+        renderKeepScroll()
+      })
+    }
+
+    function confirmResearchOutline (project) {
+      var sections = (project.sections || []).map(function (section) {
+        return D.researchSectionPrompt[section.id] === undefined ? section : Object.assign({}, section, { prompt: D.researchSectionPrompt[section.id] })
+      })
+      researchRun(api('research/outline/save', { id: project.id, sections: sections, confirm: true })).then(function (saved) {
+        D.researchProject = saved || D.researchProject
+        renderKeepScroll()
+      })
+    }
+
+    function generateResearchSection (id, sectionId) {
+      researchRun(api('research/section/generate', { id: id, sectionId: sectionId, prompt: D.researchSectionPrompt[sectionId] })).then(function (project) {
+        D.researchProject = project || D.researchProject
+        renderKeepScroll()
+      })
+    }
+
+    function generateAllResearchSections (id) {
+      researchRun(api('research/generate-all', { id: id })).then(function (result) {
+        D.researchProject = (result && result.project) || D.researchProject
+        var failures = (result && result.failures) || []
+        toast(failures.length ? t('daily.genAllPartial', { count: failures.length }) : t('daily.genAllDone'), failures.length ? 'error' : 'ok')
+        renderKeepScroll()
+      })
+    }
+
+    function downloadResearch (id, format) {
+      window.location.href = '/api/intelligent-work/daily/download?what=research&id=' + id + '&format=' + format
+    }
+
+    /** 评审页签：发起评审、总分与逐项结论。 */
+    function researchReviewTab (project) {
+      var review = project.review || null
+      return h('div', { class: 'panel' },
+        h('div', { class: 'toolbar' },
+          h('h3', null, t('daily.researchTabReview')),
+          h('span', { class: 'spacer' }),
+          h('button', { class: 'btn primary', disabled: D.researchBusy, onclick: function () { runResearchReview(project.id) } }, review ? t('daily.researchReviewAgain') : t('daily.researchReviewRun'))),
+        !review
+          ? emptyState(t('daily.researchReviewEmpty'), { desc: t('daily.researchReviewEmptyDesc') })
+          : h('div', null,
+            h('div', { class: 'meta' }, h('span', { class: 'badge sky' }, t('daily.researchScore') + '：' + (review.score === undefined || review.score === null ? t('common.none') : review.score))),
+            h('div', { class: 'muted', style: 'margin-top:8px' }, review.summary || ''),
+            h('div', { class: 'stack', style: 'margin-top:10px' }, (review.items || []).map(function (item) {
+              return h('div', { class: 'row-between' },
+                h('div', null,
+                  h('strong', null, item.title || item.name || ''),
+                  h('div', { class: 'muted' }, item.comment || item.detail || '')),
+                h('span', { class: 'badge ' + (item.pass === false ? 'red' : 'green') }, item.score === undefined ? (item.pass === false ? t('daily.researchReviewFail') : t('daily.researchReviewPass')) : String(item.score)))
+            }))))
+    }
+
+    function runResearchReview (id) {
+      researchRun(api('research/review', { id: id })).then(function (project) {
+        D.researchProject = project || D.researchProject
+        renderKeepScroll()
+      })
+    }
+
+    /** 成果页签：归档并显示返回的目录路径。 */
+    function researchArchiveTab (project) {
+      var archive = project.archive || null
+      return h('div', { class: 'panel' },
+        h('h3', null, t('daily.researchTabArchive')),
+        h('p', { class: 'muted' }, t('daily.researchArchiveHint')),
+        h('div', { class: 'toolbar' },
+          h('button', { class: 'btn primary', disabled: D.researchBusy, onclick: function () { archiveResearch(project.id) } }, archive ? t('daily.researchArchiveAgain') : t('daily.researchArchive'))),
+        archive
+          ? h('div', { class: 'kv-row', style: 'margin-top:10px' },
+            h('div', { class: 'muted' }, t('daily.researchArchivePath')),
+            h('div', null, h('code', null, archive.path || archive.dir || String(archive))))
+          : emptyState(t('daily.researchArchiveEmpty'), { desc: t('daily.researchArchiveEmptyDesc') }))
+    }
+
+    function archiveResearch (id) {
+      researchRun(api('research/archive', { id: id })).then(function (project) {
+        D.researchProject = project || D.researchProject
+        renderKeepScroll()
+      })
+    }
+
+    function researchProjectPage () {
+      if (!D.researchProject) return h('div', { class: 'page' }, notice(), h('div', { class: 'panel' }, t('common.loading')))
+      var project = D.researchProject
+      var tab = RESEARCH_TABS.some(function (item) { return item[0] === D.researchTab }) ? D.researchTab : 'topic'
+      var body = tab === 'literature' ? researchLiteratureTab(project)
+        : tab === 'experiment' ? researchExperimentTab(project)
+          : tab === 'paper' ? researchPaperTab(project)
+            : tab === 'review' ? researchReviewTab(project)
+              : tab === 'archive' ? researchArchiveTab(project)
+                : researchTopicTab(project)
+      return h('div', { class: 'page' },
+        h('section', { class: 'hero' },
+          h('h2', null, project.title),
+          h('p', null, project.field || t('daily.researchDesc')),
+          h('div', { class: 'meta' },
+            h('span', { class: 'pill' }, project.kind || t('daily.researchKindPaper')),
+            h('span', { class: 'pill' }, project.outlineConfirmed ? t('daily.confirmed') : t('daily.unconfirmed')))),
+        notice(),
+        D.researchError ? h('div', { class: 'notice error has-actions', role: 'alert' },
+          h('div', { class: 'notice-text' }, D.researchError),
+          h('div', { class: 'notice-actions' },
+            h('button', { class: 'btn small ghost', 'aria-label': t('common.close'), onclick: function () { D.researchError = ''; render() } }, '×'))) : null,
+        D.researchBusy ? h('div', { class: 'notice' }, t('common.working')) : null,
+        h('div', { class: 'tabs' }, RESEARCH_TABS.map(function (item) {
+          return h('button', {
+            class: 'tab ' + (item[0] === tab ? 'active' : ''),
+            'aria-selected': item[0] === tab ? 'true' : 'false',
+            onclick: function () { D.researchTab = item[0]; D.researchError = ''; D.researchFocusQuery = item[0] === 'literature'; renderKeepScroll() },
+          }, t(item[1]))
+        })),
+        body)
+    }
+
     /* ------------------------------------------------ 多维表格 */
 
     function loadTables () {
@@ -988,6 +1506,681 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       if (!window.confirm(t('daily.rowDeleteConfirm'))) return
       var action = D.tableTab === 'cloud' ? 'table/cloud/row/remove' : 'table/local/row/remove'
       api(action, { id: D.tableId, rowId: rowId }).then(function () { return loadRows() }).catch(reportError)
+    }
+
+    /* ------------------------------------------------ 全能格式转换 */
+
+    /** 附件扩展名（小写、无点）。 */
+    function convertExt (name) {
+      var match = /\.([A-Za-z0-9]{1,10})$/.exec(String(name || ''))
+      return match ? match[1].toLowerCase() : ''
+    }
+
+    function convertStem (name) {
+      return String(name || '').replace(/\.[A-Za-z0-9]{1,10}$/, '') || 'file'
+    }
+
+    /** 目标格式下拉的候选：内置转换矩阵的目标 + 媒体目标格式，去重排序。 */
+    function convertTargets () {
+      var set = {}
+      var catalog = D.convertCatalog
+      ;((catalog && catalog.pairs) || []).forEach(function (pair) { set[pair.to] = true })
+      ;((catalog && catalog.mediaTargets) || []).forEach(function (ext) { set[ext] = true })
+      return Object.keys(set).sort()
+    }
+
+    function loadConvertCatalog () {
+      if (D.convertCatalog) return Promise.resolve()
+      return apiGet('convert/catalog').then(function (catalog) {
+        D.convertCatalog = catalog || { pairs: [], mediaTargets: [] }
+        render()
+      }).catch(reportError)
+    }
+
+    /** 选择文件：读成 base64 放进队列，默认目标格式先猜一个（同扩展名除外）。 */
+    function addConvertFiles (files: FileList | null) {
+      var list = Array.prototype.slice.call(files || []) as File[]
+      list.forEach(function (file: File) {
+        var reader = new FileReader()
+        reader.onload = function () {
+          var dataUrl = String(reader.result || '')
+          var base64 = dataUrl.indexOf(',') >= 0 ? dataUrl.slice(dataUrl.indexOf(',') + 1) : ''
+          D.convertQueue.push({ name: file.name, from: convertExt(file.name), to: D.convertTarget || '', status: 'pending', error: '', outputs: [], base64: base64 })
+          render()
+        }
+        reader.readAsDataURL(file)
+      })
+    }
+
+    /** 逐个转换队列里待处理的文件；每项独立成败，不因单个失败中断队列。 */
+    function runConvertQueue () {
+      if (D.convertBusy) return
+      var pending = D.convertQueue.filter(function (item) { return item.status === 'pending' && item.to })
+      if (!pending.length) { toast(t('daily.convertNothing'), 'warn'); return }
+      D.convertBusy = true
+      renderKeepScroll()
+      var chain = Promise.resolve()
+      pending.forEach(function (item) {
+        chain = chain.then(function () {
+          item.status = 'running'
+          renderKeepScroll()
+          return api('convert/file', { name: item.name, from: item.from, to: item.to, base64: item.base64 }).then(function (result) {
+            item.status = result && result.ok ? 'done' : 'failed'
+            item.engine = result && result.engine ? result.engine : ''
+            item.outputs = (result && result.outputs) || []
+            item.error = result && result.error ? result.error : ''
+          }).catch(function (error) {
+            item.status = 'failed'
+            item.error = error && error.message ? error.message : String(error)
+          }).then(function () { renderKeepScroll() })
+        })
+      })
+      return chain.then(function () {
+        D.convertBusy = false
+        renderKeepScroll()
+      })
+    }
+
+    function base64ToBlob (base64: string, mime: string): Blob {
+      var binary = window.atob(base64)
+      var bytes = new Uint8Array(binary.length)
+      for (var index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+      return new Blob([bytes], { type: mime || 'application/octet-stream' })
+    }
+
+    function downloadConvertOutput (item, out) {
+      downloadBlob(base64ToBlob(out.base64, out.mime), out.name || (convertStem(item.name) + '.' + item.to))
+    }
+    function removeConvertItem (index) {
+      D.convertQueue.splice(index, 1)
+      render()
+    }
+
+    function convertStatusLabel (status) {
+      if (status === 'running') return t('daily.convertRunning')
+      if (status === 'done') return t('daily.convertDone')
+      if (status === 'failed') return t('daily.convertFailed')
+      return t('daily.convertPending')
+    }
+
+    function convertPage () {
+      void loadConvertCatalog()
+      var targets = convertTargets()
+      var options = targets.map(function (ext) { return h('option', { value: ext }, ext.toUpperCase()) })
+      if (D.convertTarget && targets.indexOf(D.convertTarget) < 0) options.unshift(h('option', { value: D.convertTarget }, D.convertTarget.toUpperCase()))
+      if (!D.convertTarget) options.unshift(h('option', { value: '' }, t('daily.convertPickTarget')))
+      var done = D.convertQueue.filter(function (item) { return item.status === 'done' }).length
+      return h('div', { class: 'page' },
+        h('section', { class: 'hero' },
+          h('h2', null, t('daily.convertTitle')),
+          h('p', null, t('daily.convertDesc'))),
+        notice(),
+        h('div', { class: 'panel' },
+          h('div', { class: 'toolbar' },
+            h('input', {
+              type: 'file', multiple: true, 'aria-label': t('daily.convertAddFiles'),
+              onchange: function (event) { addConvertFiles(event.target.files); event.target.value = '' },
+            }),
+            h('label', { class: 'field' },
+              h('span', null, t('daily.convertTarget')),
+              h('select', { onchange: function (event) { D.convertTarget = event.target.value } }, options)),
+            h('button', { class: 'btn primary', disabled: D.convertBusy || !D.convertQueue.length, onclick: runConvertQueue }, D.convertBusy ? t('common.working') : t('daily.convertStart')),
+            h('span', { class: 'spacer' }),
+            h('span', { class: 'muted' }, t('daily.convertSummary', { total: D.convertQueue.length, done: done })))),
+        h('div', { class: 'panel' },
+          D.convertQueue.length
+            ? h('div', { class: 'stack' }, D.convertQueue.map(function (item, index) {
+              return h('div', { class: 'row-between convert-item' },
+                h('div', { class: 'convert-item-main' },
+                  h('strong', null, item.name),
+                  h('span', { class: 'muted' }, ' · ' + (item.from || '?') + ' → ' + (item.to || '?')),
+                  h('span', { class: 'pill' }, convertStatusLabel(item.status)),
+                  item.error ? h('div', { class: 'notice error' }, item.error) : null,
+                  item.outputs.length
+                    ? h('div', { class: 'toolbar mt-10' }, item.outputs.map(function (out) {
+                      return h('button', { class: 'btn small', onclick: function () { downloadConvertOutput(item, out) } }, t('common.download') + ' ' + out.name)
+                    }))
+                    : null),
+                h('button', { class: 'btn small danger', disabled: item.status === 'running', onclick: function () { removeConvertItem(index) } }, t('common.delete')))
+            }))
+            : emptyState(t('daily.convertEmpty'), { desc: t('daily.convertEmptyDesc') })))
+    }
+
+    /* ------------------------------------------------ AI PDF */
+
+    /** 换行符：单独常量，避免把转义序列写进模板字符串。 */
+    var STRING_NEWLINE = String.fromCharCode(10)
+
+    /** 新建空白 PDF：生成一页 A4 空白文档并直接进入详情页。 */
+    function createBlankPdf () {
+      if (D.pdfBusy || D.pdfImporting) return
+      D.pdfBusy = true
+      D.error = ''
+      renderKeepScroll()
+      api('pdf/create', { name: t('daily.pdfBlankName') }).then(function (created) {
+        D.pdfBusy = false
+        return loadPdfDocs(true).then(function () {
+          if (created && created.id) openPdfDoc(created.id)
+        })
+      }).catch(function (error) {
+        D.pdfBusy = false
+        D.error = error && error.message ? error.message : String(error)
+        reportError(error)
+        renderKeepScroll()
+      })
+    }
+
+    /** 打开 / 导入本地 PDF：读成 base64 交给文档库，单文件打开时直接进入详情页。 */
+    function importPdfFiles (files: FileList | null) {
+      var list = Array.prototype.slice.call(files || []) as File[]
+      if (!list.length) return
+      D.pdfImporting = true
+      D.error = ''
+      renderKeepScroll()
+      var openedId = 0
+      var chain = Promise.resolve()
+      list.forEach(function (file: File) {
+        chain = chain.then(function () {
+          return new Promise<void>(function (resolve) {
+            var reader = new FileReader()
+            reader.onload = function () {
+              var dataUrl = String(reader.result || '')
+              var base64 = dataUrl.indexOf(',') >= 0 ? dataUrl.slice(dataUrl.indexOf(',') + 1) : ''
+              api('pdf/import', { name: file.name, base64: base64 }).then(function (created) {
+                if (created && created.id) openedId = created.id
+                return loadPdfDocs(true)
+              }).catch(reportError).then(function () { resolve() })
+            }
+            reader.onerror = function () { reportError({ message: t('daily.pdfReadFailed') }); resolve() }
+            reader.readAsDataURL(file)
+          })
+        })
+      })
+      chain.then(function () {
+        D.pdfImporting = false
+        if (openedId && list.length === 1) openPdfDoc(openedId)
+        else renderKeepScroll()
+      })
+    }
+
+    function loadPdfDocs (refresh) {
+      if (D.pdfDocs && !refresh) return Promise.resolve()
+      return apiGet('pdf/list').then(function (items) { D.pdfDocs = items || [] }).catch(function (error) {
+        D.pdfDocs = []
+        D.error = error && error.message ? error.message : String(error)
+      }).then(function () { renderKeepScroll() })
+    }
+
+    function openPdfDoc (id) {
+      D.pdfId = id
+      D.pdfPages = []
+      D.pdfText = null
+      D.pdfInfo = null
+      D.pdfExtra = null
+      D.error = ''
+      render()
+      loadPdfText(id)
+      api('pdf/info', { id: id }).then(function (info) { D.pdfInfo = info || {}; render() }).catch(function () { D.pdfInfo = {} })
+      loadPdfExtra(id)
+    }
+
+    /** 目录 / 附件 / 表单字段：三项并行读取，任一项失败只留空，不挡住页面。 */
+    function loadPdfExtra (id) {
+      var keep = function (promise) { return promise.catch(function () { return [] }) }
+      Promise.all([
+        keep(api('pdf/bookmarks', { id: id })),
+        keep(api('pdf/attachments', { id: id })),
+        keep(api('pdf/fields', { id: id })),
+      ]).then(function (values) {
+        if (D.pdfId !== id) return
+        D.pdfExtra = { bookmarks: values[0] || [], attachments: values[1] || [], fields: values[2] || [] }
+        render()
+      })
+    }
+
+    function currentPdf () {
+      return (D.pdfDocs || []).filter(function (item) { return item.id === D.pdfId })[0] || null
+    }
+
+    /** 当前文档的名称主干：导出文件名用。 */
+    function currentPdfName () {
+      var record = currentPdf()
+      return String(record && record.name ? record.name : 'document').replace(/\.pdf$/i, '')
+    }
+
+    /** 读取逐页文字（详情页的文本预览）。 */
+    function loadPdfText (id) {
+      D.pdfBusy = true
+      renderKeepScroll()
+      return apiGet('pdf/text', { id: id }).then(function (result) {
+        D.pdfText = result && Array.isArray(result.pages) ? result.pages : []
+      }).catch(function (error) {
+        D.pdfText = null
+        D.error = error && error.message ? error.message : String(error)
+      }).then(function () {
+        D.pdfBusy = false
+        renderKeepScroll()
+      })
+    }
+
+    /** 页面操作：整理（保留选中页）、提取、拆分；成功后刷新列表。 */
+    function runPdfAction (action: string, extra?: Record<string, unknown>) {
+      if (D.pdfBusy) return
+      D.pdfBusy = true
+      D.error = ''
+      renderKeepScroll()
+      api(action, Object.assign({ id: D.pdfId, pages: D.pdfPages }, extra || {})).then(function (result) {
+        if (action === 'pdf/organize' || action === 'pdf/delete-pages' || action === 'pdf/insert-blank') {
+          D.pdfPages = []
+          D.pdfText = null
+          toast(t('msg.saved'), 'ok')
+          return loadPdfDocs(true).then(function () { return loadPdfText(D.pdfId) })
+        }
+        if (action === 'pdf/export-images') {
+          var images = Array.isArray(result) ? result : []
+          images.forEach(function (out) { downloadBlob(base64ToBlob(out.base64, 'image/jpeg'), out.name) })
+          toast(t('daily.pdfCreated', { count: images.length }), 'ok')
+          return
+        }
+        var created = Array.isArray(result) ? result.length : 1
+        toast(t('daily.pdfCreated', { count: created }), 'ok')
+        return loadPdfDocs(true)
+      }).catch(reportError).then(function () {
+        D.pdfBusy = false
+        renderKeepScroll()
+      })
+    }
+
+    function removePdfDoc (id) {
+      if (!window.confirm(t('daily.pdfRemoveConfirm'))) return
+      api('pdf/remove', { id: id }).then(function () {
+        if (D.pdfId === id) { D.pdfId = 0; D.pdfText = null; D.pdfPages = [] }
+        toast(t('msg.saved'), 'ok')
+        return loadPdfDocs(true)
+      }).catch(reportError)
+    }
+
+    function mergePdfs () {
+      if (D.pdfMergeIds.length < 2) { toast(t('daily.pdfMergeHint'), 'warn'); return }
+      D.pdfBusy = true
+      renderKeepScroll()
+      api('pdf/merge', { ids: D.pdfMergeIds.slice(), name: 'merged.pdf' }).then(function () {
+        D.pdfMergeIds = []
+        toast(t('msg.saved'), 'ok')
+        return loadPdfDocs(true)
+      }).catch(reportError).then(function () {
+        D.pdfBusy = false
+        renderKeepScroll()
+      })
+    }
+
+    function toggleMergeId (id) {
+      var index = D.pdfMergeIds.indexOf(id)
+      if (index >= 0) D.pdfMergeIds.splice(index, 1)
+      else D.pdfMergeIds.push(id)
+      render()
+    }
+
+    function formatBytes (value) {
+      var size = Number(value) || 0
+      if (size < 1024) return size + ' B'
+      if (size < 1024 * 1024) return (size / 1024).toFixed(1) + ' KB'
+      return (size / 1024 / 1024).toFixed(1) + ' MB'
+    }
+
+    function pdfPage () {
+      void loadPdfDocs(false)
+      if (D.pdfId) return pdfDetailPage()
+      var docs = D.pdfDocs
+      return h('div', { class: 'page' },
+        h('section', { class: 'hero' },
+          h('h2', null, t('daily.pdfTitle')),
+          h('p', null, t('daily.pdfDesc'))),
+        notice(),
+        h('div', { class: 'panel' },
+          h('div', { class: 'toolbar' },
+            h('button', { class: 'btn primary', disabled: D.pdfBusy || D.pdfImporting, onclick: createBlankPdf }, t('daily.pdfNew')),
+            h('label', { class: 'btn' },
+              D.pdfImporting ? t('daily.pdfImporting') : t('daily.pdfOpen'),
+              h('input', { type: 'file', accept: 'application/pdf,.pdf', multiple: true, style: 'display:none', onchange: function (event) { importPdfFiles(event.target.files); event.target.value = '' } })),
+            h('button', { class: 'btn', disabled: D.pdfBusy || D.pdfMergeIds.length < 2, onclick: mergePdfs },
+              t('daily.pdfMerge') + (D.pdfMergeIds.length ? ' (' + D.pdfMergeIds.length + ')' : '')))),
+        h('div', { class: 'panel' },
+          docs === null
+            ? h('div', { class: 'muted' }, t('common.loading'))
+            : docs.length
+              ? h('div', { class: 'stack' }, docs.map(function (item) {
+                return h('div', { class: 'row-between' },
+                  h('label', { class: 'check-row' },
+                    h('input', { type: 'checkbox', checked: D.pdfMergeIds.indexOf(item.id) >= 0, onchange: function () { toggleMergeId(item.id) } }),
+                    h('a', { class: 'link', href: '#', onclick: function (event) { event.preventDefault(); openPdfDoc(item.id) } }, item.name),
+                    h('span', { class: 'muted' }, ' · ' + t('daily.pdfPageCount', { count: item.pages }) + ' · ' + formatBytes(item.bytes)),
+                    item.encrypted ? h('span', { class: 'pill' }, t('daily.pdfEncrypted')) : null),
+                  h('span', null,
+                    h('a', { class: 'btn small', href: '/api/intelligent-work/daily/download?what=pdf&id=' + item.id }, t('common.download')),
+                    h('button', { class: 'btn small danger', onclick: function () { removePdfDoc(item.id) } }, t('common.delete'))))
+              }))
+              : emptyState(t('daily.pdfEmpty'), { desc: t('daily.pdfEmptyDesc') })))
+    }
+
+    function pdfDetailPage () {
+      var record = currentPdf()
+      var pageCount = record ? record.pages : 0
+      var pages: number[] = []
+      for (var page = 1; page <= pageCount; page += 1) pages.push(page)
+      var selected = D.pdfPages.length ? D.pdfPages : pages
+      var text = D.pdfText || []
+      return h('div', { class: 'page' },
+        h('section', { class: 'hero' },
+          h('h2', null, record ? record.name : t('daily.pdfTitle')),
+          h('p', null, t('daily.pdfDetailDesc'))),
+        notice(),
+        h('div', { class: 'panel' },
+          h('div', { class: 'toolbar' },
+            h('button', { class: 'btn', onclick: function () { D.pdfId = 0; D.pdfText = null; D.pdfPages = []; render() } }, '← ' + t('home.back')),
+            h('span', { class: 'spacer' }),
+            h('button', { class: 'btn', disabled: D.pdfBusy, onclick: function () { D.pdfPages = selected.length === pageCount ? [] : pages.slice(); render() } }, selected.length === pageCount ? t('daily.pdfSelectNone') : t('daily.pdfSelectAll')),
+            h('button', { class: 'btn primary', disabled: D.pdfBusy || !selected.length, onclick: function () { runPdfAction('pdf/organize') } }, t('daily.pdfOrganize')),
+            h('button', { class: 'btn', disabled: D.pdfBusy || !selected.length, onclick: function () { runPdfAction('pdf/extract') } }, t('daily.pdfExtract')),
+            h('button', { class: 'btn', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/split') } }, t('daily.pdfSplit')),
+            h('button', {
+              class: 'btn danger', disabled: D.pdfBusy || !selected.length || selected.length === pageCount,
+              onclick: function () {
+                if (!window.confirm(t('daily.pdfDeleteSelectedConfirm'))) return
+                runPdfAction('pdf/delete-pages', { pages: selected })
+              },
+            }, t('daily.pdfDeleteSelected')))),
+        h('div', { class: 'panel' },
+          h('div', { class: 'toolbar' },
+            h('span', { class: 'muted' }, t('daily.pdfConvertTitle')),
+            h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { convertPdfTo('word') } }, t('daily.pdfToWord')),
+            h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { convertPdfTo('excel') } }, t('daily.pdfToExcel')),
+            h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { convertPdfTo('ppt') } }, t('daily.pdfToPpt')))),
+        h('div', { class: 'panel' },
+          h('h3', null, t('daily.pdfPagesTitle')),
+          h('div', { class: 'pdf-page-grid' }, pages.map(function (page) {
+            var on = selected.indexOf(page) >= 0
+            return h('button', { class: 'pdf-page-chip' + (on ? ' active' : ''), onclick: function () { togglePdfPageInDetail(page) } }, String(page))
+          }))),
+        pdfToolsPanel(),
+        pdfContentPanel(),
+        pdfAdvancedPanel(),
+        pdfInspectPanel(),
+        pdfTextPanel())
+    }
+
+    /** 检索与对比：全文查找、范围内拆分、页码标签、附件提取、与另一份文档对比。 */
+    function pdfInspectPanel () {
+      var hits = D.pdfHits
+      var diff = D.pdfCompare
+      var labels = D.pdfLabels
+      return h('div', { class: 'panel' },
+        h('h3', null, t('daily.pdfInspectTitle')),
+        h('div', { class: 'toolbar' },
+          h('input', { type: 'search', id: 'pdf-find', placeholder: t('daily.pdfFindPlaceholder'), 'aria-label': t('daily.pdfFind') }),
+          h('button', {
+            class: 'btn small', disabled: D.pdfBusy,
+            onclick: function () {
+              var el = document.getElementById('pdf-find') as any
+              var query = el ? el.value : ''
+              D.pdfBusy = true
+              renderKeepScroll()
+              api('pdf/find', { id: D.pdfId, query: query }).then(function (items) { D.pdfHits = items || [] }).catch(reportError).then(function () { D.pdfBusy = false; renderKeepScroll() })
+            },
+          }, t('daily.pdfFind'))),
+        hits
+          ? h('div', { class: 'stack' }, hits.length
+            ? hits.slice(0, 50).map(function (item) {
+              return h('div', { class: 'row-between' }, h('span', { class: 'muted' }, t('daily.pdfPageLabel', { page: item.page }) + ' · ' + item.line), h('span', null, item.text))
+            })
+            : h('div', { class: 'muted' }, t('daily.pdfFindNone')))
+          : null,
+        h('div', { class: 'toolbar' },
+          h('input', { type: 'text', id: 'pdf-ranges', placeholder: '1-3,5,8-', 'aria-label': t('daily.pdfRanges') }),
+          h('button', {
+            class: 'btn small', disabled: D.pdfBusy,
+            onclick: function () {
+              var el = document.getElementById('pdf-ranges') as any
+              runPdfAction('pdf/split-ranges', { ranges: el ? el.value : '' })
+            },
+          }, t('daily.pdfSplitRanges')),
+          h('input', { type: 'number', min: '1', id: 'pdf-compare-id', placeholder: t('daily.pdfCompareId'), class: 'w-110', 'aria-label': t('daily.pdfCompareId') }),
+          h('button', {
+            class: 'btn small', disabled: D.pdfBusy,
+            onclick: function () {
+              var el = document.getElementById('pdf-compare-id') as any
+              var otherId = Number(el ? el.value : 0)
+              D.pdfBusy = true
+              renderKeepScroll()
+              api('pdf/compare', { id: D.pdfId, otherId: otherId }).then(function (result) { D.pdfCompare = result }).catch(reportError).then(function () { D.pdfBusy = false; renderKeepScroll() })
+            },
+          }, t('daily.pdfCompare')),
+          h('button', {
+            class: 'btn small', disabled: D.pdfBusy,
+            onclick: function () {
+              if (!window.confirm(t('daily.pdfOcrConfirm'))) return
+              runPdfAction('pdf/ocr', { pages: [] })
+            },
+          }, D.pdfBusy ? t('common.loading') : t('daily.pdfOcr')),
+          h('button', {
+            class: 'btn small', disabled: D.pdfBusy,
+            onclick: function () {
+              api('pdf/page-labels', { id: D.pdfId }).then(function (items) { D.pdfLabels = items || [] }).catch(reportError)
+            },
+          }, t('daily.pdfPageLabels')),
+          h('button', {
+            class: 'btn small', disabled: D.pdfBusy,
+            onclick: function () {
+              api('pdf/attachments/extract', { id: D.pdfId }).then(function (items) {
+                (items || []).forEach(function (item) { downloadBlob(base64ToBlob(item.base64, 'application/octet-stream'), item.name) })
+                toast(t('daily.pdfCreated', { count: (items || []).length }), 'ok')
+              }).catch(reportError)
+            },
+          }, t('daily.pdfExtractAttachments')),
+          h('button', {
+            class: 'btn small', disabled: D.pdfBusy,
+            onclick: function () {
+              api('pdf/to-markdown', { id: D.pdfId }).then(function (result) {
+                downloadBlob(new Blob([String((result && result.markdown) || '')], { type: 'text/markdown' }), currentPdfName() + '.md')
+              }).catch(reportError)
+            },
+          }, t('daily.pdfToMarkdown')),
+          h('button', {
+            class: 'btn small', disabled: D.pdfBusy,
+            onclick: function () {
+              api('pdf/to-jsonl', { id: D.pdfId }).then(function (result) {
+                downloadBlob(new Blob([String((result && result.jsonl) || '')], { type: 'application/x-ndjson' }), currentPdfName() + '.jsonl')
+              }).catch(reportError)
+            },
+          }, t('daily.pdfToJsonl')),
+          h('button', {
+            class: 'btn small', disabled: D.pdfBusy,
+            onclick: function () {
+              api('pdf/to-tsv', { id: D.pdfId }).then(function (result) {
+                downloadBlob(new Blob([String((result && result.tsv) || '')], { type: 'text/tab-separated-values' }), currentPdfName() + '.tsv')
+              }).catch(reportError)
+            },
+          }, t('daily.pdfToTsv'))),
+        diff
+          ? h('div', { class: 'notice' + (diff.sameText ? ' ok' : ' warn') },
+            diff.sameText
+              ? t('daily.pdfCompareSame')
+              : t('daily.pdfCompareDiff', { detail: diff.firstDiff || '-' }) + ' · ' + t('daily.pdfComparePages', { left: diff.pages[0], right: diff.pages[1] }))
+          : null,
+        labels
+          ? h('details', { class: 'pdf-text-page' },
+            h('summary', null, t('daily.pdfPageLabels') + ' (' + labels.length + ')'),
+            h('div', { class: 'muted' }, labels.join(' · ')))
+          : null)
+    }
+
+    /** 页面工具：旋转、重排、拼版、缩放、海报切分。参数行内可调，动作逐个执行。 */
+    function pdfToolsPanel () {
+      var record = currentPdf()
+      var paperOptions = ['A4', 'A3', 'A5', 'Letter', 'Legal', 'Tabloid'].map(function (name) { return h('option', { value: name }, name) })
+      return h('div', { class: 'panel' },
+        h('h3', null, t('daily.pdfToolsTitle')),
+        h('div', { class: 'toolbar' },
+          h('span', { class: 'muted' }, t('daily.pdfInsertBlank')),
+          h('input', {
+            type: 'number', id: 'pdf-blank-after', min: '0', max: String((record && record.pages) || 1),
+            value: String((record && record.pages) || 1), class: 'w-70', 'aria-label': t('daily.pdfInsertAfter'),
+          }),
+          h('button', {
+            class: 'btn small', disabled: D.pdfBusy,
+            onclick: function () {
+              var el = document.getElementById('pdf-blank-after') as any
+              var after = el ? Math.max(0, Number(el.value) || 0) : ((record && record.pages) || 0)
+              runPdfAction('pdf/insert-blank', { after: after, count: 1 })
+            },
+          }, t('daily.pdfInsertAfterAction')),
+          h('span', { class: 'muted' }, t('daily.pdfRotate')),
+          [-90, 90, 180].map(function (angle) {
+            return h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/rotate', { angle: angle }) } }, angle + '°')
+          })),
+        h('div', { class: 'toolbar' },
+          h('span', { class: 'muted' }, t('daily.pdfReorder')),
+          h('select', { onchange: function (event) { D.pdfSortMode = event.target.value } }, ['booklet', 'side-stitch', 'duplex', 'reverse', 'odd-even-split', 'odd-even-merge', 'remove-first', 'remove-last', 'remove-first-last', 'duplicate'].map(function (mode) {
+            return h('option', { value: mode, selected: D.pdfSortMode === mode }, t('daily.pdfSort.' + mode))
+          })),
+          h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/reorder', { mode: D.pdfSortMode }) } }, t('daily.pdfApply'))),        h('div', { class: 'toolbar' },
+          h('span', { class: 'muted' }, t('daily.pdfNup')),
+          h('input', { type: 'number', min: '1', max: '4', value: String(D.pdfNupCols), class: 'w-70', 'aria-label': t('daily.pdfCols'), onchange: function (event) { D.pdfNupCols = Number(event.target.value) || 2 } }),
+          h('span', null, '×'),
+          h('input', { type: 'number', min: '1', max: '4', value: String(D.pdfNupRows), class: 'w-70', 'aria-label': t('daily.pdfRows'), onchange: function (event) { D.pdfNupRows = Number(event.target.value) || 2 } }),
+          h('select', { onchange: function (event) { D.pdfPaper = event.target.value } }, paperOptions),
+          h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/nup', { cols: D.pdfNupCols, rows: D.pdfNupRows, pageSize: D.pdfPaper }) } }, t('daily.pdfApply'))),
+        h('div', { class: 'toolbar' },
+          h('span', { class: 'muted' }, t('daily.pdfScale')),
+          h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/scale', { pageSize: D.pdfPaper }) } }, t('daily.pdfScaleToPaper', { paper: D.pdfPaper })),
+          [-1, -0.5, 0.5, 1].map(function (delta) {
+            return h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/scale', { factor: Math.max(0.1, Math.min(4, D.pdfScaleFactor + delta)) }) } }, delta > 0 ? '+' + Math.round(delta * 100) + '%' : Math.round(delta * 100) + '%')
+          }),
+          h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/poster', { cols: D.pdfNupCols, rows: D.pdfNupRows, pageSize: D.pdfPaper }) } }, t('daily.pdfPoster'))))
+    }
+
+    /** 高级工具：表单/注释/清理/修复/空白页/装订/长图/目录/附件/字段/图片。 */
+    function pdfAdvancedPanel () {
+      var info = D.pdfExtra || {}
+      var bookmarks = info.bookmarks || []
+      var attachments = info.attachments || []
+      var fields = info.fields || []
+      var section = function (title, items, renderItem) {
+        return h('details', { class: 'pdf-text-page' },
+          h('summary', null, title + ' (' + items.length + ')'),
+          items.length ? h('div', { class: 'stack' }, items.map(renderItem)) : h('div', { class: 'muted' }, t('common.none')))
+      }
+      return h('div', { class: 'panel' },
+        h('h3', null, t('daily.pdfAdvancedTitle')),
+        h('div', { class: 'toolbar' },
+          h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/flatten') } }, t('daily.pdfFlatten')),
+          h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/remove-annotations') } }, t('daily.pdfRemoveAnnots')),
+          h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/clean') } }, t('daily.pdfClean')),
+          h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/repair') } }, t('daily.pdfRepair')),
+          h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/remove-blank-pages') } }, t('daily.pdfRemoveBlank'))),
+        h('div', { class: 'toolbar' },
+          h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/insert-blank-pages', { at: 1, count: 1 }) } }, t('daily.pdfInsertBlank')),
+          h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/booklet', { sheet: D.pdfPaper }) } }, t('daily.pdfBooklet')),
+          h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/single-page') } }, t('daily.pdfSinglePage')),
+          h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/split-by-bookmarks') } }, t('daily.pdfSplitByBookmarks')),
+          h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/export-images', { page: 1 }) } }, t('daily.pdfExportImages'))),
+        section(t('daily.pdfOutline'), bookmarks, function (item) {
+          return h('div', { class: 'row-between' },
+            h('span', { style: 'padding-left:' + (item.level - 1) * 12 + 'px' }, item.title || t('common.none')),
+            h('span', { class: 'muted' }, item.page ? t('daily.pdfPageLabel', { page: item.page }) : ''))
+        }),
+        section(t('daily.pdfAttachments'), attachments, function (item) {
+          return h('div', { class: 'row-between' }, h('span', null, item.name), h('span', { class: 'muted' }, formatBytes(item.size)))
+        }),
+        section(t('daily.pdfFields'), fields, function (item) {
+          return h('div', { class: 'row-between' }, h('span', null, item.name + ' · ' + item.type), h('span', { class: 'muted' }, item.value || t('common.none')))
+        }))
+    }
+
+    /** 文字内容面板：加载中 / 逐页折叠 / 无可提取文字 三种状态。 */
+    function pdfTextPanel () {
+      var text = D.pdfText || []
+      var body = D.pdfBusy && !text.length
+        ? h('div', { class: 'muted' }, t('common.loading'))
+        : text.length
+          ? h('div', { class: 'stack' }, text.map(function (lines, index) {
+            return h('details', { class: 'pdf-text-page' },
+              h('summary', null, t('daily.pdfPageLabel', { page: index + 1 })),
+              h('pre', { class: 'pdf-text' }, (lines || []).join(STRING_NEWLINE) || t('daily.pdfNoText')))
+          }))
+          : h('div', { class: 'muted' }, t('daily.pdfNoText'))
+      return h('div', { class: 'panel' }, h('h3', null, t('daily.pdfTextTitle')), body)
+    }
+
+    /** 页选择：点页码切换选中；默认全选。 */
+    function togglePdfPageInDetail (page) {
+      var index = D.pdfPages.indexOf(page)
+      if (index >= 0) D.pdfPages.splice(index, 1)
+      else D.pdfPages.push(page)
+      render()
+    }
+
+    /** 内容与元数据：水印、页眉、页码、裁剪、压缩、按大小拆分、元数据。 */
+    function pdfContentPanel () {
+      var info = D.pdfInfo || {}
+      var rows = ['Title', 'Author', 'Subject', 'Keywords'].map(function (key) {
+        return h('div', { class: 'row-between' },
+          h('span', { class: 'muted' }, t('daily.pdfMeta.' + key)),
+          h('span', null, info[key] || t('common.none')))
+      })
+      return h('div', { class: 'panel' },
+        h('h3', null, t('daily.pdfContentTitle')),
+        h('div', { class: 'toolbar' },
+          h('input', { type: 'text', id: 'pdf-watermark', placeholder: t('daily.pdfWatermarkPlaceholder'), 'aria-label': t('daily.pdfWatermark') }),
+          h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { var el = document.getElementById('pdf-watermark') as any; runPdfAction('pdf/watermark', { text: el ? el.value : '' }) } }, t('daily.pdfWatermark'))),
+        h('div', { class: 'toolbar' },
+          h('input', { type: 'text', id: 'pdf-header', placeholder: t('daily.pdfHeaderPlaceholder'), 'aria-label': t('daily.pdfHeader') }),
+          h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { var el = document.getElementById('pdf-header') as any; runPdfAction('pdf/header', { text: el ? el.value : '' }) } }, t('daily.pdfHeader'))),
+        h('div', { class: 'toolbar' },
+          h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/page-numbers', { position: 'bottom' }) } }, t('daily.pdfPageNumbers')),
+          h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/compress') } }, t('daily.pdfCompress')),
+          h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/split-by-size', { sizeMb: 5 }) } }, t('daily.pdfSplitBySize')),
+          h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/crop', { box: { x: 0, y: 0, width: 420, height: 595 } }) } }, t('daily.pdfCropA5'))),
+        h('div', { class: 'toolbar' },
+          h('input', { type: 'text', id: 'pdf-meta-title', value: info.Title || '', placeholder: t('daily.pdfMeta.Title'), 'aria-label': t('daily.pdfMeta.Title') }),
+          h('input', { type: 'text', id: 'pdf-meta-author', value: info.Author || '', placeholder: t('daily.pdfMeta.Author'), 'aria-label': t('daily.pdfMeta.Author') }),
+          h('button', {
+            class: 'btn small', disabled: D.pdfBusy,
+            onclick: function () {
+              var title = (document.getElementById('pdf-meta-title') as any).value
+              var author = (document.getElementById('pdf-meta-author') as any).value
+              runPdfAction('pdf/metadata', { metadata: { Title: title, Author: author } })
+            },
+          }, t('daily.pdfSaveMetadata'))),
+        h('div', { class: 'stack' }, rows))
+    }
+
+    /** PDF 转 Office：转换为对应项目后在编辑器里直接打开。 */
+    function convertPdfTo (target: string) {
+      if (!D.pdfId || D.pdfBusy || D.pdfImporting) return
+      D.pdfBusy = true
+      D.error = ''
+      renderKeepScroll()
+      api('pdf/to-' + target, { id: D.pdfId }).then(function (result) {
+        var doc = result && result.doc
+        if (!doc || doc.id === undefined) throw new Error(t('daily.pdfConvertFailed'))
+        D.pdfBusy = false
+        D.pdfId = 0
+        D.pdfPages = []
+        D.pdfText = null
+        D.pdfInfo = null
+        var editor = target === 'word' ? wordEditor : target === 'excel' ? excelEditor : pptEditor
+        D.page = target + '-project'
+        if (editor && typeof editor.openById === 'function') editor.openById(doc.id)
+        else render()
+        var label = target === 'word' ? 'Word' : target === 'excel' ? 'Excel' : 'PPT'
+        toast(t('daily.pdfConverted', { target: label }), 'ok')
+      }).catch(function (error) {
+        D.pdfBusy = false
+        D.error = error && error.message ? error.message : String(error)
+        reportError(error)
+        renderKeepScroll()
+      })
     }
 
     /* ------------------------------------------------ 总调度 */
@@ -1304,6 +2497,33 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       })
     }
 
+    /** 读取工程绑定的 Superpowers 技能库与研发计划。 */
+    function loadSuperpowers (projectId) {
+      if (!projectId) return
+      apiGet('code/superpowers/plans', { projectId: projectId }).then(function (state) {
+        D.codeSkills = (state && state.skills) || []
+        D.codePlans = (state && state.plans) || []
+        if (!D.codeSkillId && D.codeSkills.length) D.codeSkillId = 'using-superpowers'
+        if (!D.codePlanId && D.codePlans.length) {
+          var active = D.codePlans.filter(function (plan) { return plan.status === 'active' })[0]
+          D.codePlanId = active ? active.id : D.codePlans[0].id
+        }
+        if (D.codeProject && D.codeProject.id === projectId) renderKeepScroll()
+      }).catch(function (error) {
+        D.codeMessage = error && error.message ? error.message : String(error)
+      })
+    }
+
+    function replaceLocalPlan (plan) {
+      if (!plan || !plan.id) return
+      var list = Array.isArray(D.codePlans) ? D.codePlans.slice() : []
+      var index = -1
+      for (var i = 0; i < list.length; i += 1) if (list[i] && list[i].id === plan.id) index = i
+      if (index >= 0) list[index] = plan
+      else list.unshift(plan)
+      D.codePlans = list
+    }
+
     function pollCode () {
       if (D.page !== 'code') return
       var running = (D.codeRuns || []).some(function (run) { return run.status === 'running' })
@@ -1339,6 +2559,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         D.wsText = ''
         toast(t('daily.codeOpened'), 'ok')
         void loadWorkspace('.')
+        loadSuperpowers(project.id)
         return loadCode()
       }).catch(function (error) {
         D.codeMessage = error && error.message ? error.message : String(error)
@@ -1360,6 +2581,25 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       D.codeGitDiff = ''
       D.codeScripts = null
       D.codeScript = ''
+      D.codeReverse = null
+      D.codeReverseOpen = false
+      D.codeReverseLoading = false
+      D.codeReverseBusy = false
+      D.codeReverseError = ''
+      D.codeReverseTarget = ''
+      D.codeReverseQuestion = ''
+      D.codeReverseMode = 'auto'
+      D.codeReversePrompt = ''
+      D.codeSkills = null
+      D.codePlans = null
+      D.codeSkillId = ''
+      D.codePlanId = 0
+      D.codeVerifyCmd = {}
+      D.codePlanBusy = false
+      D.codePlanTitle = ''
+      D.codePlanGoal = ''
+      D.codePlanText = ''
+      D.codePlanMode = 'inline'
       D.codeMessage = ''
       D.wsPath = '.'
       D.wsFile = ''
@@ -1367,9 +2607,190 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       D.wsEntries = null
       render()
       void loadWorkspace('.')
+      loadSuperpowers(project.id)
       loadArtifacts(project)
       loadGit(project)
       loadScripts(project)
+      if (D.codeOutputTab === 'reverse') loadCodeReverse()
+    }
+
+    /* ------------------------------------------------ 逆向工程 MCP（REA） */
+
+    var CODE_REVERSE_MODES = [
+      ['auto', 'daily.codeReverseModeAuto'],
+      ['binary', 'daily.codeReverseModeBinary'],
+      ['javascript', 'daily.codeReverseModeJavascript'],
+      ['android', 'daily.codeReverseModeAndroid'],
+      ['archive', 'daily.codeReverseModeArchive'],
+      ['managed', 'daily.codeReverseModeManaged'],
+      ['compare', 'daily.codeReverseModeCompare'],
+      ['crash', 'daily.codeReverseModeCrash'],
+      ['runtime', 'daily.codeReverseModeRuntime'],
+    ]
+
+    function reverseStatusText (st) {
+      if (!st || !st.managerAvailable) return t('daily.codeReverseStatusUnavailable')
+      if (st.ready) return t('daily.codeReverseStatusReady')
+      if (st.statusState === 'connecting') return t('daily.codeReverseStatusConnecting')
+      if (st.statusState === 'failed' || st.statusState === 'error') return t('daily.codeReverseStatusFailed')
+      if (st.external) return t('daily.codeReverseStatusExternal')
+      if (st.statusState === 'waiting') return t('daily.codeReverseStatusWaiting')
+      return t('daily.codeReverseStatusIdle')
+    }
+
+    function reverseStatusClass (st) {
+      if (!st || !st.managerAvailable) return 'muted'
+      if (st.ready) return 'status-completed'
+      if (st.statusState === 'connecting' || st.statusState === 'waiting') return 'status-running'
+      if (st.statusState === 'failed' || st.statusState === 'error') return 'status-failed'
+      return 'muted'
+    }
+
+    function loadCodeReverse (force?) {
+      if (D.codeReverseLoading && !force) return
+      D.codeReverseLoading = true
+      D.codeReverseError = ''
+      apiGet('code/reverse/state').then(function (state) {
+        D.codeReverse = state && typeof state === 'object' ? state : null
+        if (D.codeOutputTab === 'reverse' || D.codeReverseOpen) renderKeepScroll()
+      }).catch(function (error) {
+        D.codeReverseError = error && error.message ? error.message : String(error)
+        if (D.codeOutputTab === 'reverse' || D.codeReverseOpen) renderKeepScroll()
+      }).finally(function () {
+        D.codeReverseLoading = false
+      })
+    }
+
+    function probeCodeReverse () {
+      D.codeReverseBusy = true
+      renderKeepScroll()
+      api('code/reverse/probe', {}).then(function (res) {
+        if (res && res.state) D.codeReverse = res.state
+        var count = res && res.state && typeof res.state.toolCount === 'number' ? res.state.toolCount : 0
+        toast(t('daily.codeReverseProbeOk', { count: count }), 'ok')
+      }).catch(reportError).finally(function () {
+        D.codeReverseBusy = false
+        renderKeepScroll()
+      })
+    }
+
+    function restartCodeReverse () {
+      D.codeReverseBusy = true
+      renderKeepScroll()
+      api('code/reverse/restart', {}).then(function (res) {
+        if (res && res.state) D.codeReverse = res.state
+        toast(t('daily.codeReverseRestarted'), 'ok')
+        loadCodeReverse(true)
+      }).catch(reportError).finally(function () {
+        D.codeReverseBusy = false
+        renderKeepScroll()
+      })
+    }
+
+    function copyReversePromptText (value) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(value).then(function () { toast(t('daily.codeReversePromptCopied'), 'ok') }).catch(function () { toast(value, 'ok') })
+      } else {
+        toast(value, 'ok')
+      }
+    }
+
+    function copyReversePrompt (project) {
+      var target = String(D.codeReverseTarget || (project && project.path) || '').trim()
+      if (!target) { toast(t('daily.codeReverseTargetRequired'), 'error'); return }
+      D.codeReverseBusy = true
+      D.codeReverseError = ''
+      renderKeepScroll()
+      api('code/reverse/prompt', {
+        projectId: project && project.id ? project.id : 0,
+        targetPath: target,
+        question: D.codeReverseQuestion || '',
+        mode: D.codeReverseMode || 'auto',
+      }).then(function (res) {
+        var prompt = res && res.prompt ? String(res.prompt) : ''
+        D.codeReversePrompt = prompt
+        if (res && res.state) D.codeReverse = res.state
+        if (prompt) copyReversePromptText(prompt)
+      }).catch(function (error) {
+        D.codeReverseError = error && error.message ? error.message : String(error)
+        reportError(error)
+      }).finally(function () {
+        D.codeReverseBusy = false
+        renderKeepScroll()
+      })
+    }
+
+    function codeReversePanel (project) {
+      var st = D.codeReverse
+      var managerOk = Boolean(st && st.managerAvailable)
+      var configured = Boolean(st && st.configured)
+      var busy = D.codeReverseBusy || D.codeReverseLoading
+      var hint = !st
+        ? (D.codeReverseError || t('daily.codeReverseLoading'))
+        : !managerOk
+          ? t('daily.codeReverseNoManager')
+          : st.external
+            ? t('daily.codeReverseExternalHint')
+            : st.ready
+              ? t('daily.codeReverseReadyHint')
+              : t('daily.codeReverseNotReadyHint', { detail: st.detail || st.message || st.statusState || 'connecting' })
+      var command = st && st.command ? st.command + ' ' + (st.args || []).join(' ') : '—'
+      return h('div', { class: 'code-reverse-panel' },
+        h('div', { class: 'toolbar' },
+          h('strong', null, t('daily.codeReverseTitle')),
+          h('span', { class: 'pill ' + reverseStatusClass(st), id: 'code-reverse-status' }, reverseStatusText(st)),
+          st && st.toolLoading ? h('span', { class: 'pill' }, t('daily.codeReverseOnDemand')) : null,
+          st && st.toolCount ? h('span', { class: 'pill' }, t('daily.codeReverseTools', { count: st.toolCount })) : null,
+          h('span', { class: 'spacer' }),
+          h('button', { class: 'btn small', disabled: busy, onclick: function () { loadCodeReverse(true) } }, t('daily.codeReverseRefresh')),
+          h('button', { class: 'btn small', id: 'code-reverse-probe', disabled: busy || !managerOk || !configured, onclick: probeCodeReverse }, t('daily.codeReverseProbe')),
+          h('button', { class: 'btn small', id: 'code-reverse-restart', disabled: busy || !managerOk || !configured, onclick: restartCodeReverse }, t('daily.codeReverseRestart'))),
+        h('div', { class: 'code-reverse-meta' },
+          h('div', null, t('daily.codeReverseServer') + '：' + ((st && st.serverName) || 'rea')),
+          h('div', null, t('daily.codeReverseCommand') + '：' + command)),
+        h('div', { class: 'notice code-reverse-hint' + (managerOk && configured && !D.codeReverseError ? '' : ' warn') }, hint),
+        st && st.ready === false && st.statusState === 'failed' && st.detail
+          ? h('div', { class: 'notice error code-reverse-hint' }, st.detail)
+          : null,
+        D.codeReverseError ? h('div', { class: 'notice error code-reverse-hint' }, D.codeReverseError) : null,
+        h('div', { class: 'code-reverse-form' },
+          field(t('daily.codeReverseTarget'), 'code-reverse-target', h('input', {
+            type: 'text',
+            id: 'code-reverse-target',
+            placeholder: t('daily.codeReverseTargetHint'),
+            value: D.codeReverseTarget || (project && project.path) || '',
+            class: 'grow-input',
+            onchange: function (event) { D.codeReverseTarget = event.target.value },
+          })),
+          h('div', { class: 'toolbar' },
+            field(t('daily.codeReverseMode'), 'code-reverse-mode', h('select', {
+              id: 'code-reverse-mode',
+              onchange: function (event) { D.codeReverseMode = event.target.value },
+            }, CODE_REVERSE_MODES.map(function (item) {
+              return h('option', { value: item[0], selected: (D.codeReverseMode || 'auto') === item[0] }, t(item[1]))
+            }))),
+            field(t('daily.codeReverseQuestion'), 'code-reverse-question', h('input', {
+              type: 'text',
+              id: 'code-reverse-question',
+              placeholder: t('daily.codeReverseQuestionHint'),
+              value: D.codeReverseQuestion,
+              class: 'grow-input',
+              onchange: function (event) { D.codeReverseQuestion = event.target.value },
+            })),
+            h('button', {
+              class: 'btn primary',
+              id: 'code-reverse-copy',
+              disabled: D.codeReverseBusy,
+              onclick: function () { copyReversePrompt(project) },
+            }, t('daily.codeReverseCopyTask')))),
+        D.codeReversePrompt
+          ? h('div', null,
+            h('div', { class: 'toolbar' },
+              h('span', { class: 'muted' }, t('daily.codeReversePromptPreview')),
+              h('span', { class: 'spacer' }),
+              h('button', { class: 'btn small', onclick: function () { copyReversePromptText(D.codeReversePrompt) } }, t('daily.codeCopyPath'))),
+            h('pre', { class: 'code-ux-preview code-reverse-prompt' }, D.codeReversePrompt))
+          : null)
     }
 
     function removeCodeProject (project) {
@@ -1920,16 +3341,78 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       })
     }
 
-    function copyCodePrompt (project) {
+    function codeUxRequest (project) {
       var preset = D.codeTaskPreset || 'fix'
-      var taskKey = 'daily.codeTask' + preset.charAt(0).toUpperCase() + preset.slice(1)
       var detail = D.codeTaskDetail.trim()
-      var prompt = t('daily.codePrompt', { name: project.name, path: project.path }) + t(taskKey) + (detail ? '\n\n' + detail : '')
+      var kind = project && project.kind ? String(project.kind) : ''
+      var path = project && project.path ? String(project.path) : ''
+      var lower = (kind + ' ' + path).toLowerCase()
+      var stack = /flutter|dart/.test(lower) ? 'flutter'
+        : /next\.?js|nextjs/.test(lower) ? 'nextjs'
+          : /react/.test(lower) ? 'react'
+            : /vue/.test(lower) ? 'vue'
+              : /html|tailwind|web/.test(lower) ? 'html-tailwind' : ''
+      var taskWord = preset === 'ui' ? 'modern polished user interface design tokens layout'
+        : preset === 'feature' ? 'web application interface'
+          : preset === 'fix' ? 'clean usable interface'
+            : ''
+      var query = [project && project.name ? String(project.name) : '', detail, taskWord, kind].filter(Boolean).join(' ').trim()
+      return {
+        query: query || 'modern web application',
+        projectName: project && project.name ? String(project.name) : '',
+        stack: stack,
+      }
+    }
+
+    function codeUxParams (context) {
+      var params: Record<string, unknown> = { query: context.query, projectName: context.projectName }
+      if (context.stack) params.stack = context.stack
+      return params
+    }
+
+    function copyCodeText (prompt) {
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(prompt).then(function () { toast(t('daily.codePromptCopied'), 'ok') }).catch(function () { toast(prompt, 'ok') })
       } else {
         toast(prompt, 'ok')
       }
+    }
+
+    function previewCodeUx (project) {
+      var context = codeUxRequest(project)
+      apiGet('ui-ux/guidance', codeUxParams(context)).then(function (res) {
+        var guidance = res && res.guidance ? String(res.guidance) : ''
+        showModal(t('daily.codeUxPreview'), h('pre', { class: 'code-ux-preview' }, guidance || t('daily.codeUxEmpty')),
+          [{ label: t('common.close'), kind: 'ghost' }], true)
+      }).catch(reportError)
+    }
+
+    function copyCodePrompt (project) {
+      var preset = D.codeTaskPreset || 'fix'
+      var taskKey = 'daily.codeTask' + preset.charAt(0).toUpperCase() + preset.slice(1)
+      var detail = D.codeTaskDetail.trim()
+      var base = t('daily.codePrompt', { name: project.name, path: project.path }) + t(taskKey) + (detail ? '\n\n' + detail : '')
+      var finishPrompt = function (text) {
+        if (!D.codeSkillId && !D.codePlanId) { copyCodeText(text); return }
+        var params: Record<string, unknown> = { projectId: project.id }
+        if (D.codePlanId) params.planId = D.codePlanId
+        if (D.codeSkillId) params.skillIds = [D.codeSkillId]
+        apiGet('code/superpowers/prompt', params).then(function (res) {
+          var extra = res && res.prompt ? String(res.prompt) : ''
+          copyCodeText(extra ? text + '\n\n' + extra : text)
+        }).catch(function () { copyCodeText(text) })
+      }
+      if (D.codeUseUx === false || preset === 'explain') {
+        finishPrompt(base + '\n\n' + t('daily.codeUxOfflineHint'))
+        return
+      }
+      var context = codeUxRequest(project)
+      apiGet('ui-ux/guidance', codeUxParams(context)).then(function (res) {
+        var guidance = res && res.guidance ? String(res.guidance) : ''
+        finishPrompt(base + (guidance ? '\n\n' + guidance + '\n\n' + t('daily.codeUxFollowRule') : '\n\n' + t('daily.codeUxOfflineHint')))
+      }).catch(function () {
+        finishPrompt(base + '\n\n' + t('daily.codeUxOfflineHint'))
+      })
     }
 
     function codeProjectRow (project) {
@@ -1943,6 +3426,265 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         h('div', { class: 'toolbar' },
           h('button', { class: 'btn small primary', disabled: D.codeBusy, onclick: function () { selectCodeProject(project) } }, t('daily.codeSelect')),
           h('button', { class: 'btn small', disabled: D.codeBusy, onclick: function () { openProjectFolder(project) } }, t('daily.codeOpenFolder'))))
+    }
+
+    function skillPhaseLabel (phase) {
+      var key = phase ? phase.charAt(0).toUpperCase() + phase.slice(1) : 'Discover'
+      return t('daily.codeSkillPhase' + key)
+    }
+
+    function openSuperpowersSkillsDialog () {
+      var show = function (skills) {
+        var modal = showModal(t('daily.codeSkillLibrary'), h('div', { class: 'code-skill-list' },
+          (skills || []).map(function (skill) {
+            return h('details', { class: 'code-skill-card' },
+              h('summary', null,
+                h('strong', null, skill.name),
+                ' ',
+                h('span', { class: 'pill' }, skillPhaseLabel(skill.phase)),
+                h('div', { class: 'muted' }, skill.summary)),
+              h('div', { class: 'muted code-skill-triggers' }, t('daily.codeSkillTriggers') + '：' + (skill.triggers || []).join(' / ')),
+              h('pre', { class: 'code-skill-content' }, skill.content || ''),
+              h('div', { class: 'toolbar' },
+                h('button', {
+                  class: 'btn small primary',
+                  onclick: function () {
+                    D.codeSkillId = skill.id
+                    modal.close()
+                    toast(t('daily.codeSkillUsed', { name: skill.name }), 'ok')
+                    renderKeepScroll()
+                  },
+                }, t('daily.codeUseSkill')),
+                h('button', { class: 'btn small', onclick: function () { copyCodeText(skill.content || '') } }, t('daily.codeCopySkill'))))
+          })), [{ label: t('common.close'), kind: 'ghost' }], true)
+      }
+      if (D.codeSkills && D.codeSkills.length) show(D.codeSkills)
+      else apiGet('code/superpowers/skills').then(function (skills) {
+        D.codeSkills = skills || []
+        if (!D.codeSkillId && D.codeSkills.length) D.codeSkillId = 'using-superpowers'
+        show(D.codeSkills)
+      }).catch(reportError)
+    }
+
+    function openCreatePlanDialog (project) {
+      var title = h('input', { type: 'text', class: 'grow-input', placeholder: t('daily.codeNewPlan'), value: '' })
+      var goal = h('input', { type: 'text', class: 'grow-input', value: D.codeTaskDetail || '', placeholder: t('daily.codePlanGoal') })
+      var planText = h('textarea', {
+        class: 'code-plan-textarea', rows: '8',
+        placeholder: '### Task 1: 添加功能\n- [ ] 先写失败测试\n- [ ] 最小实现并通过\nRun: npm test',
+        'aria-label': t('daily.codePlanText'),
+      })
+      var mode = h('select', { class: 'grow-input', 'aria-label': t('daily.codePlanMode') }, [
+        ['inline', t('daily.codePlanInline')],
+        ['subagent', t('daily.codePlanSubagent')],
+      ].map(function (item) { return h('option', { value: item[0] }, item[1]) }))
+      var constraints = h('textarea', { class: 'code-plan-textarea', rows: '2', placeholder: t('daily.codePlanConstraints'), 'aria-label': t('daily.codePlanConstraints') })
+      var review = h('textarea', { class: 'code-plan-textarea', rows: '2', placeholder: t('daily.codePlanReview'), 'aria-label': t('daily.codePlanReview') })
+      showModal(t('daily.codeNewPlan'), h('div', { class: 'office-modal-grid code-plan-modal' },
+        h('p', { class: 'muted' }, t('daily.codePlanHint')),
+        field(t('daily.codePlanTitle'), 'code-plan-title', title),
+        field(t('daily.codePlanGoal'), 'code-plan-goal', goal),
+        field(t('daily.codePlanText'), 'code-plan-text', planText),
+        field(t('daily.codePlanMode'), 'code-plan-mode', mode),
+        field(t('daily.codePlanConstraints'), 'code-plan-constraints', constraints),
+        field(t('daily.codePlanReview'), 'code-plan-review', review)), [
+        { label: t('common.cancel'), onClick: function (close: () => void) { close() } },
+        { label: t('daily.codePlanCreate'), kind: 'primary', onClick: function (close: () => void) {
+          if (D.codePlanBusy) return
+          if (!String(title.value || '').trim() && !String(planText.value || '').trim()) {
+            toast(t('daily.codePlanNeedTask'), 'error')
+            return
+          }
+          D.codePlanBusy = true
+          api('code/superpowers/plan/create', {
+            projectId: project.id,
+            title: String(title.value || '').trim() || t('daily.codeNewPlan'),
+            goal: String(goal.value || '').trim(),
+            planText: String(planText.value || ''),
+            executionMode: String(mode.value || 'inline'),
+            constraints: String(constraints.value || ''),
+            reviewFocus: String(review.value || ''),
+          }).then(function (plan) {
+            D.codePlanBusy = false
+            replaceLocalPlan(plan)
+            D.codePlanId = plan.id
+            close()
+            toast(t('daily.codePlanCreated', { id: plan.id }), 'ok')
+            render()
+          }).catch(function (error) {
+            D.codePlanBusy = false
+            D.codeMessage = error && error.message ? error.message : String(error)
+            toast(error && error.message ? error.message : String(error), 'error')
+            reportError(error)
+          })
+        } },
+      ], true)
+    }
+
+    function codePlanTaskRow (project, plan, task, runAction, updatePlan) {
+      var statusKey = task.status === 'in_progress' ? 'InProgress' : task.status === 'done' ? 'Done' : task.status === 'blocked' ? 'Blocked' : 'Pending'
+      var verifyKey = plan.id + ':' + task.id
+      var initialCmd = Object.prototype.hasOwnProperty.call(D.codeVerifyCmd, verifyKey)
+        ? D.codeVerifyCmd[verifyKey]
+        : (task.testCommand || (project.scripts && project.scripts.test) || '')
+      var verifyInput = h('input', {
+        type: 'text', class: 'grow-input code-sp-verify-cmd',
+        placeholder: t('daily.codeTaskVerifyPrompt'),
+        value: initialCmd,
+        onchange: function (event) { D.codeVerifyCmd[verifyKey] = event.target.value },
+      })
+      var verification = task.verification || null
+      return h('div', { class: 'code-sp-task code-sp-task-' + task.status },
+        h('div', { class: 'code-sp-task-head' },
+          h('span', { class: 'pill code-sp-task-status-' + task.status }, t('daily.codeTaskStatus' + statusKey)),
+          h('strong', null, task.id + ' · ' + task.title)),
+        task.description ? h('div', { class: 'muted code-sp-task-desc' }, task.description) : null,
+        task.files && task.files.length ? h('div', { class: 'muted' }, t('daily.codePlanFiles') + '：' + task.files.join('、')) : null,
+        task.acceptance ? h('div', { class: 'muted' }, t('daily.codePlanAcceptance') + '：' + task.acceptance) : null,
+        task.worktreePath ? h('div', { class: 'muted' }, t('daily.codePlanWorktree') + '：' + task.worktreePath) : null,
+        task.status !== 'done'
+          ? h('div', { class: 'toolbar code-sp-task-actions' },
+            task.status !== 'in_progress' ? h('button', {
+              class: 'btn small', disabled: D.codePlanBusy,
+              onclick: function () {
+                runAction('code/superpowers/task/start', { planId: plan.id, taskId: task.id }, function (res) {
+                  if (res && res.plan) updatePlan(res.plan)
+                })
+              },
+            }, t('daily.codeTaskStart')) : null,
+            task.status !== 'in_progress' ? h('button', {
+              class: 'btn small', disabled: D.codePlanBusy, title: t('daily.codeTaskStartWorktree'),
+              onclick: function () {
+                runAction('code/superpowers/task/start', { planId: plan.id, taskId: task.id, worktree: true }, function (res) {
+                  if (res && res.plan) updatePlan(res.plan)
+                  if (res && res.worktree && res.worktree.path) toast(t('daily.codeTaskWorktreeCreated', { path: res.worktree.path }), 'ok')
+                })
+              },
+            }, t('daily.codeTaskStartWorktree')) : null,
+            verifyInput,
+            h('button', {
+              class: 'btn small primary', disabled: D.codePlanBusy,
+              onclick: function () {
+                var command = String(verifyInput.value || '').trim() || task.testCommand || (project.scripts && project.scripts.test) || ''
+                if (!command) { toast(t('daily.codeTaskVerifyPrompt'), 'error'); return }
+                runAction('code/superpowers/task/verify', {
+                  planId: plan.id, taskId: task.id, command: command, confirm: true,
+                }, function (res) {
+                  if (res && res.plan) updatePlan(res.plan)
+                  var ok = Boolean(res && res.verification && res.verification.passed)
+                  toast(t(ok ? 'daily.codeTaskVerified' : 'daily.codeTaskVerifyFailed'), ok ? 'ok' : 'error')
+                })
+              },
+            }, D.codePlanBusy ? t('daily.codeTaskVerifyRunning') : t('daily.codeTaskVerify'))) : null,
+        verification
+          ? h('div', { class: 'code-sp-verification ' + (verification.passed ? 'pass' : 'fail') },
+            h('div', null,
+              h('strong', null, t(verification.passed ? 'daily.codeTaskVerified' : 'daily.codeTaskVerifyFailed')),
+              ' ',
+              h('span', { class: 'muted' }, verification.command + ' · exit ' + (verification.exitCode === null ? '-' : verification.exitCode))),
+            h('details', null,
+              h('summary', null, t('daily.codeTaskEvidence')),
+              h('pre', { class: 'code-pre' }, verification.output || '')))
+          : null)
+    }
+
+    function codeSuperpowersPanel (project) {
+      var plans = Array.isArray(D.codePlans) ? D.codePlans : []
+      var updatePlan = function (plan) {
+        replaceLocalPlan(plan)
+        if (plan && plan.id) D.codePlanId = plan.id
+        renderKeepScroll()
+      }
+      var runAction = function (action, body, after) {
+        if (D.codePlanBusy) return
+        D.codePlanBusy = true
+        D.codeMessage = ''
+        renderKeepScroll()
+        api(action, Object.assign({ projectId: project.id }, body || {})).then(function (res) {
+          D.codePlanBusy = false
+          if (after) after(res)
+          renderKeepScroll()
+        }).catch(function (error) {
+          D.codePlanBusy = false
+          D.codeMessage = error && error.message ? error.message : String(error)
+          toast(D.codeMessage, 'error')
+          reportError(error)
+          renderKeepScroll()
+        })
+      }
+      var copyPlanPrompt = function (plan) {
+        var params: Record<string, unknown> = {
+          projectId: project.id,
+          planId: plan.id,
+          skillIds: D.codeSkillId ? [D.codeSkillId] : ['using-superpowers'],
+        }
+        apiGet('code/superpowers/prompt', params).then(function (res) {
+          copyCodeText(res && res.prompt ? String(res.prompt) : '')
+        }).catch(reportError)
+      }
+      return h('div', { class: 'panel code-superpowers' },
+        h('div', { class: 'code-task-head' },
+          h('strong', null, t('daily.codeSuperpowers')),
+          h('span', { class: 'muted' }, t('daily.codeSuperpowersHint')),
+          h('span', { class: 'spacer' }),
+          h('button', { class: 'btn small', onclick: openSuperpowersSkillsDialog }, t('daily.codeSkillLibrary')),
+          h('button', { class: 'btn small primary', disabled: D.codePlanBusy, onclick: function () { openCreatePlanDialog(project) } }, t('daily.codeNewPlan'))),
+        plans.length
+          ? h('div', { class: 'code-sp-plans' }, plans.map(function (plan) {
+            var done = (plan.tasks || []).filter(function (task) { return task.status === 'done' }).length
+            var total = (plan.tasks || []).length
+            var statusKey = plan.status ? plan.status.charAt(0).toUpperCase() + plan.status.slice(1) : 'Draft'
+            return h('details', { class: 'code-sp-plan', open: plan.status === 'active' || plan.status === 'draft' },
+              h('summary', null,
+                h('strong', null, '#' + plan.id + ' ' + plan.title),
+                ' ',
+                h('span', { class: 'pill code-sp-plan-status-' + plan.status }, t('daily.codePlanStatus' + statusKey)),
+                h('span', { class: 'muted' }, t('daily.codePlanProgress', { done: done, total: total }) + ' · ' + t(plan.executionMode === 'subagent' ? 'daily.codePlanSubagent' : 'daily.codePlanInline'))),
+              h('div', { class: 'code-sp-plan-body' },
+                h('div', { class: 'code-sp-goal' }, plan.goal || ''),
+                plan.constraints && plan.constraints.length
+                  ? h('div', { class: 'muted' }, t('daily.codePlanConstraintsLabel') + '：' + plan.constraints.join('；'))
+                  : null,
+                plan.reviewFocus && plan.reviewFocus.length
+                  ? h('div', { class: 'muted' }, t('daily.codePlanReviewLabel') + '：' + plan.reviewFocus.join('；'))
+                  : null,
+                h('div', { class: 'toolbar' },
+                  plan.status === 'draft'
+                    ? h('button', {
+                      class: 'btn small', disabled: D.codePlanBusy,
+                      onclick: function () {
+                        runAction('code/superpowers/plan/update', { id: plan.id, status: 'active' }, function (updated) { if (updated) updatePlan(updated) })
+                      },
+                    }, t('daily.codePlanActivate'))
+                    : null,
+                  h('button', { class: 'btn small', onclick: function () { copyPlanPrompt(plan) } }, t('daily.codePlanCopyPrompt')),
+                  h('button', {
+                    class: 'btn small primary', disabled: D.codePlanBusy || plan.status === 'completed',
+                    onclick: function () {
+                      runAction('code/superpowers/plan/complete', { planId: plan.id }, function (updated) {
+                        if (updated) updatePlan(updated)
+                        toast(t('daily.codePlanCompleted'), 'ok')
+                      })
+                    },
+                  }, t('daily.codePlanComplete')),
+                  h('button', {
+                    class: 'btn small danger', disabled: D.codePlanBusy,
+                    onclick: function () {
+                      if (!window.confirm(t('daily.codePlanRemoveConfirm', { title: plan.title }))) return
+                      runAction('code/superpowers/plan/remove', { id: plan.id }, function () {
+                        D.codePlans = (D.codePlans || []).filter(function (item) { return item.id !== plan.id })
+                        if (D.codePlanId === plan.id) D.codePlanId = D.codePlans.length ? D.codePlans[0].id : 0
+                        toast(t('common.saved'), 'ok')
+                      })
+                    },
+                  }, t('common.delete'))),
+                (plan.tasks || []).length
+                  ? h('div', { class: 'code-sp-tasks' }, plan.tasks.map(function (task) {
+                    return codePlanTaskRow(project, plan, task, runAction, updatePlan)
+                  }))
+                  : h('div', { class: 'muted' }, t('daily.codePlanEmptyTasks'))))
+          }))
+          : h('p', { class: 'muted' }, t('daily.codeNoPlans')))
     }
 
     function codeTaskPanel (project) {
@@ -1965,7 +3707,34 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
               class: 'grow-input',
               onchange: function (event) { D.codeTaskDetail = event.target.value },
             })),
-          h('button', { class: 'btn primary', disabled: D.codeBusy, onclick: function () { copyCodePrompt(project) } }, t('daily.codeCopyTask'))))
+          h('label', { class: 'check-row code-ux-toggle', title: t('daily.codeUseUxHint') },
+            h('input', {
+              type: 'checkbox',
+              id: 'code-use-ux',
+              checked: D.codeUseUx !== false,
+              onchange: function (event) { D.codeUseUx = event.target.checked },
+            }),
+            h('span', null, t('daily.codeUseUx'))),
+          h('button', { class: 'btn', disabled: D.codeBusy, onclick: function () { previewCodeUx(project) } }, t('daily.codePreviewUx')),
+          h('button', { class: 'btn primary', disabled: D.codeBusy, onclick: function () { copyCodePrompt(project) } }, t('daily.codeCopyTask'))),
+        h('div', { class: 'toolbar code-task-superpowers' },
+          field(t('daily.codeSkill'), 'code-task-skill',
+            h('select', {
+              id: 'code-task-skill',
+              onchange: function (event) { D.codeSkillId = event.target.value },
+            }, h('option', { value: '', selected: !D.codeSkillId }, t('daily.codeNoSkill')),
+            (D.codeSkills || []).map(function (skill) {
+              return h('option', { value: skill.id, selected: D.codeSkillId === skill.id }, skill.name)
+            }))),
+          field(t('daily.codePlanSelect'), 'code-task-plan',
+            h('select', {
+              id: 'code-task-plan',
+              onchange: function (event) { D.codePlanId = Number(event.target.value) || 0 },
+            }, h('option', { value: '0', selected: !D.codePlanId }, t('daily.codeNoPlan')),
+            (D.codePlans || []).map(function (plan) {
+              return h('option', { value: String(plan.id), selected: D.codePlanId === plan.id }, '#' + plan.id + ' ' + plan.title)
+            }))),
+          h('button', { class: 'btn small', onclick: openSuperpowersSkillsDialog }, t('daily.codeSkillLibrary'))))
     }
 
     function codeScriptsPanel (project) {
@@ -2237,6 +4006,21 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
               h('button', { class: 'btn small danger', disabled: D.codeBusy, onclick: function () { removeCodeProject(project) } }, t('common.delete')))),
           primary.length ? h('div', { class: 'toolbar code-primary-actions' }, primary) : null),
         codeTaskPanel(project),
+        codeSuperpowersPanel(project),
+        h('div', { class: 'panel code-output-card code-reverse-card' },
+          h('div', { class: 'toolbar' },
+            h('button', {
+              class: 'btn small' + (D.codeReverseOpen ? ' primary' : ''),
+              id: 'code-reverse-toggle',
+              'aria-expanded': D.codeReverseOpen ? 'true' : 'false',
+              onclick: function () {
+                D.codeReverseOpen = !D.codeReverseOpen
+                if (D.codeReverseOpen) loadCodeReverse(true)
+                renderKeepScroll()
+              },
+            }, t('daily.codeReverse')),
+            h('span', { class: 'muted' }, t('daily.codeReverseEntryHint'))),
+          D.codeReverseOpen ? codeReversePanel(project) : null),
         h('div', { class: 'code-split-main' },
           h('div', { class: 'code-col-tree' }, workspacePanel()),
           h('div', { class: 'code-col-output' },
@@ -2650,7 +4434,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
 
     /** 工程输出区：运行、预览、日志与设备调试各是一个页签，避免一长列折叠。 */
     function codeOutputPanel (project) {
-      var tabs = [['runs', t('daily.codeRuns')], ['scripts', t('daily.codeScriptsSection')], ['git', t('daily.codeGit')], ['artifacts', t('daily.codeArtifactsSection')]]
+      var tabs = [['runs', t('daily.codeRuns')], ['scripts', t('daily.codeScriptsSection')], ['git', t('daily.codeGit')], ['artifacts', t('daily.codeArtifactsSection')], ['reverse', t('daily.codeReverse')]]
       if (codeDevicePanel(project)) tabs.splice(1, 0, ['devices', t('daily.codeDevices')])
       var current = D.codeOutputTab
       if (!tabs.some(function (tab) { return tab[0] === current })) current = 'runs'
@@ -2658,7 +4442,8 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         : current === 'git' ? codeGitPanel(project)
           : current === 'artifacts' ? codeArtifactsPanel(project)
             : current === 'devices' ? codeDevicePanel(project)
-              : codeRunsPanel(project)
+              : current === 'reverse' ? codeReversePanel(project)
+                : codeRunsPanel(project)
       return h('div', null,
         h('div', { class: 'code-tabs', role: 'tablist' },
           tabs.map(function (tab) {
@@ -2666,7 +4451,11 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
               class: 'code-tab' + (tab[0] === current ? ' active' : ''),
               role: 'tab',
               'aria-selected': tab[0] === current ? 'true' : 'false',
-              onclick: function () { D.codeOutputTab = tab[0]; renderKeepScroll() },
+              onclick: function () {
+                D.codeOutputTab = tab[0]
+                if (tab[0] === 'reverse') loadCodeReverse()
+                renderKeepScroll()
+              },
             }, tab[1])
           })),
         h('div', { class: 'code-tab-body' }, body))
@@ -5913,6 +7702,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
               h('button', { class: 'btn small', disabled: D.flowBusy || D.flowHistoryIndex <= 0, onclick: flowUndo }, t('daily.flowchartUndo')),
               h('button', { class: 'btn small', disabled: D.flowBusy || D.flowHistoryIndex >= D.flowHistory.length - 1, onclick: flowRedo }, t('daily.flowchartRedo')),
               h('span', { class: 'fc-divider' }),
+              h('button', { class: 'btn small', disabled: D.flowBusy, onclick: function () { void applyFlowOps([{ op: 'autoLayout' }], t('daily.flowchartUpdated')) } }, t('daily.flowchartAutoLayout')),
               h('button', { class: 'btn small', onclick: flowStylePanel }, t('daily.flowchartStyleBtn')),
               h('button', { class: 'btn small', onclick: flowGroupSelected }, t('daily.flowchartGroup')),
               h('button', { class: 'btn small', onclick: flowUngroupSelected }, t('daily.flowchartUngroup')),
@@ -5947,8 +7737,8 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
               h('span', { class: 'fc-divider' }),
               h('span', { class: 'fc-export-group' },
                 h('strong', { class: 'fc-group-label' }, t('daily.flowchartExport')),
-                ['json', 'svg', 'png', 'jpg', 'pdf'].map(function (format) {
-                  return h('button', { class: 'btn small', onclick: function () { exportFlow(doc.id, format) } }, format.toUpperCase())
+                ['json', 'svg', 'png', 'jpg', 'pdf', 'html'].map(function (format) {
+                  return h('button', { class: 'btn small', onclick: function () { exportFlow(doc.id, format) } }, format === 'html' ? t('daily.flowchartExportViewer') : format.toUpperCase())
                 })))),
           h('div', { class: 'fc-toolrow' },
             h('input', {
@@ -5980,6 +7770,8 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       var view = viewParam()
       if (view === 'workspace') return h('div', { class: 'page code-page code-embed' }, workspaceOnly())
       if (view === 'project') return h('div', { class: 'page code-page code-embed' }, projectOnly())
+      if (view === 'workspace') return h('div', { class: 'page code-page code-embed' }, workspaceOnly())
+      if (view === 'project') return h('div', { class: 'page code-page code-embed' }, projectOnly())
       if (D.page === 'meeting' && meetingViews) return meetingViews.page()
       // 文档 / 表格 / 演示三件套只由独立编辑器脚本渲染；旧表单页已移除。
       if (D.page === 'word' || D.page === 'word-project') return wordEditor ? wordEditor.page() : editorMissing('word')
@@ -5988,7 +7780,11 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       if (D.page === 'prototype') return prototypeViews ? prototypeViews.page() : h('div', { class: 'notice error' }, t('daily.protoScriptMissing'))
       if (D.page === 'bid-suite') return bidSuitePage()
       if (D.page === 'tables') return tablesPage()
+      if (D.page === 'convert') return convertPage()
+      if (D.page === 'pdf') return pdfPage()
       if (D.page === 'bid-project') return bidProjectPage()
+      if (D.page === 'research') return researchProjectsPage()
+      if (D.page === 'research-project') return researchProjectPage()
       if (D.page === 'code') return codePage()
       if (D.page === 'mindmap') return mindmapPage()
       if (D.page === 'mindmap-editor') return mindmapEditorPage()
@@ -6010,6 +7806,12 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
     function afterRender () {
       if (D.page === 'flowchart-editor' && D.flowDoc) { overlayFlowSelection(); attachFlowResizeHandle(document.getElementById('fc-canvas')) }
       if (D.page === 'mindmap-editor') filterMapTree()
+      // 科研文献检索：进入页签或搜索后把焦点交给关键词输入框，一次即清标记。
+      if (D.page === 'research-project' && D.researchFocusQuery) {
+        D.researchFocusQuery = false
+        var queryInput = document.getElementById('research-lit-query')
+        if (queryInput) queryInput.focus()
+      }
     }
 
     /** 二级页先退回本域首页；已在本域一级页时返回 false，交给 app 回工具首页。 */
@@ -6027,6 +7829,8 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         return true
       }
       if (D.page === 'bid-project') { D.project = null; D.suiteTab = 'bid'; go('bid-suite'); return true }
+      if (D.page === 'research-project') { D.researchProject = null; D.researchError = ''; go('research'); return true }
+      if (D.page === 'research') { D.researchProjects = null; go('home'); return true }
       if (D.page === 'ppt-project') {
         if (pptEditor && pptEditor.back()) return true
         go('ppt'); return true
@@ -6044,7 +7848,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       if (D.page === 'mindmap' || D.page === 'flowchart') { D.page = 'home'; render(); return true }
       if (D.page === 'tables' && D.tableId) { D.tableId = 0; D.tableRows = null; render(); return true }
       if (D.page === 'code') { D.page = 'home'; stopCodePoll(); stopWorkspacePoll(); render(); return true }
-      if (D.page === 'bid-suite' || D.page === 'tables' || D.page === 'ppt' || D.page === 'word' || D.page === 'excel' || D.page === 'mindmap') { D.page = 'home'; render(); return true }
+      if (D.page === 'bid-suite' || D.page === 'tables' || D.page === 'convert' || D.page === 'pdf' || D.page === 'ppt' || D.page === 'word' || D.page === 'excel' || D.page === 'mindmap') { D.page = 'home'; render(); return true }
       return false
     }
 

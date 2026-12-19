@@ -596,6 +596,7 @@
   "remoteAwbotEmpty": "还没有连接电脑：用手机 AWBot 扫描电脑上的直连码即可",
   "remoteAwbotActive": "当前主机",
   "remoteAwbotPaired": "已配对，点按切换",
+  "remoteDirectPlaintextHint": "局域网直连使用明文传输（HTTP），令牌可能被同一网络内的设备嗅探；仅建议在可信网络使用。",
   "remoteDirectTunnelFailed": "直连隧道没连上：这台电脑没有给出可用的通道",
   "remoteSshHosts": "SSH 主机",
   "remoteSshRequirements": "需要那台主机开着 SSH，并装好 DSH",
@@ -1063,5 +1064,25 @@
   "remoteCompactHistory": "精简历史",
   "remoteErrHistoryModeChanged": "主机已不支持精简历史，请切换到其他主机后再连回来，或重启 App，重新加载历史",
   "remoteCompactHistoryHint": "支持的 DSH Remote 主机会精简历史工具详情，实时回复和审批不变。切换主机或重启 App 后生效；旧主机仍传输完整历史。",
-  "searchKwRemoteCompactHistory": "精简 简洁 历史 工具 传输 流量 远程 compact slim lite"
+  "searchKwRemoteCompactHistory": "精简 简洁 历史 工具 传输 流量 远程 compact slim lite",
+  "remoteUnbindTitle": "解绑服务器？",
+  "remoteUnbindBody": "解绑后这台手机将无法再连接 {origin}。",
+  "@remoteUnbindBody": {
+    "placeholders": {
+      "origin": {
+        "type": "String"
+      }
+    }
+  },
+  "remoteUnbind": "解绑",
+  "remoteRemove": "移除",
+  "remoteSwitch": "切换",
+  "remoteCurrentServer": "当前服务器",
+  "remoteBoundServers": "已绑定服务器",
+  "remoteBindCodeLabel": "绑定码",
+  "remoteBindCodeHint": "XXXX-XXXX（平台「我的设备」生成）",
+  "remoteBindWithCode": "用绑定码绑定",
+  "remoteClaimInvalid": "请输入服务器地址和 XXXX-XXXX 绑定码",
+  "remoteUnbindFailed": "解绑失败",
+  "remoteOrAccountLogin": "或使用账号登录（备用）"
 }

@@ -49,8 +49,10 @@ export function createSessionDeletion(ctx, { readBody, send }) {
     async handle(req, res, path) {
       if (path !== `${ROOT}/deletion` && path !== `${ROOT}/delete`) return false;
       if (path === `${ROOT}/deletion`) {
-        if (req.method !== "GET") send(res, 405, errorBody("unavailable", "Use GET."));
-        else send(res, 200, { supported: await seam() !== undefined, version: 1 });
+        if (req.method !== "GET") {
+          req.resume();
+          send(res, 405, errorBody("unavailable", "Use GET."));
+        } else send(res, 200, { supported: await seam() !== undefined, version: 1 });
         return true;
       }
       if (req.method !== "POST") {

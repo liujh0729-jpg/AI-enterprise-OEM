@@ -9,6 +9,7 @@ import {
 import { text as readText } from '../common/api';
 import { BusinessException } from '../common/business.exception';
 import { ErrorCode } from '../common/error-code';
+import { assertOutboundUrlSync } from '../http/outbound-guard';
 
 /** AIPDD 网关：与 RPA / 潜客挖掘共用同一通道，Key 是「API Key 管理」里的 sk- Key。 */
 export function aipddBaseUrl() {
@@ -78,12 +79,9 @@ export function assertBaseUrl(value: unknown, provider: string) {
   if (!text) {
     throw new BusinessException(ErrorCode.BAD_REQUEST, '请填写渠道地址');
   }
-  if (!/^https?:\/\/[^\s]+$/i.test(text)) {
-    throw new BusinessException(
-      ErrorCode.BAD_REQUEST,
-      '渠道地址必须是以 http(s):// 开头的完整地址',
-    );
-  }
+  // 渠道地址会把渠道 Key 一起发出去：只收 https 公网地址（开发环境仅回环可用 http），
+  // 并拒绝内嵌账号密码，避免 Key 被送到明文或内网地址。
+  assertOutboundUrlSync(text, '渠道地址');
   if (provider === 'aipdd') return aipddBaseUrl();
   return text;
 }

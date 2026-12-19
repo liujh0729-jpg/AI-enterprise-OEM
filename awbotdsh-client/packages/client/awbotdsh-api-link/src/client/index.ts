@@ -122,10 +122,7 @@ function failureOf(error: unknown): string {
 
 function Panel({ t }: { t: TranslateLink }): ReturnType<typeof h> {
   const [status, setStatus] = useState<LinkRecord | null>(null)
-  const [method, setMethod] = useState<'account' | 'code'>('account')
   const [baseUrl, setBaseUrl] = useState('')
-  const [username, setUsername] = useState('')
-  const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState('')
   const [message, setMessage] = useState('')
@@ -160,8 +157,7 @@ function Panel({ t }: { t: TranslateLink }): ReturnType<typeof h> {
       setMessage(ok(data))
       setGood(true)
       setMissing({})
-      if (action === 'login') setPassword('')
-      if (action === 'logout') { setUsername(''); setPassword(''); setCode('') }
+      if (action === 'logout') setCode('')
     } catch (error: unknown) {
       setMessage(failureOf(error))
       setGood(false)
@@ -198,12 +194,7 @@ function Panel({ t }: { t: TranslateLink }): ReturnType<typeof h> {
     const address = baseUrl.trim()
     if (!address) reasons.baseUrl = t('account.panel.required.baseUrl')
     else if (!/^https?:\/\//i.test(address)) reasons.baseUrl = t('account.panel.required.protocol')
-    if (method === 'account') {
-      if (!username.trim()) reasons.username = t('account.panel.required.username')
-      if (!password) reasons.password = t('account.panel.required.password')
-    } else if (!codeValid) {
-      reasons.code = t('account.panel.required.code')
-    }
+    if (!codeValid) reasons.code = t('account.panel.required.code')
     return reasons
   }
   const submit = (): void => {
@@ -215,9 +206,7 @@ function Panel({ t }: { t: TranslateLink }): ReturnType<typeof h> {
       setGood(false)
       return
     }
-    void (method === 'account'
-      ? run('login', { baseUrl, username, password }, data => t('account.panel.loggedIn', { name: labelOf(data) }))
-      : run('claim', { baseUrl, code }, data => t('account.panel.claimed', { name: labelOf(data) })))
+    void run('claim', { baseUrl, code }, data => t('account.panel.claimed', { name: labelOf(data) }))
   }
   /** 清掉一个字段的缺项提示，其余字段的提示保持可见。 */
   const clearMissing = (key: string): void => {
@@ -243,13 +232,6 @@ function Panel({ t }: { t: TranslateLink }): ReturnType<typeof h> {
     if (!window.confirm(t('account.panel.signOutConfirm'))) return
     void run('logout', {}, () => t('account.panel.signedOut'))
   }
-  const tab = (value: 'account' | 'code', text: string) => h('button', {
-    type: 'button',
-    style: value === method
-      ? { ...button, background: 'var(--dsw-alias-button-primary-fill,#111827)', color: 'var(--dsw-alias-label-primary-inverted,#fff)', borderColor: 'transparent' }
-      : button,
-    onClick: () => { setMethod(value); setMessage(''); setMissing({}) },
-  }, text)
 
   // 一台设备只绑定一个平台：已绑定只展示当前绑定与解绑/退出，解绑后才出现绑定表单。
   const bound = Boolean(currentBase) || servers.length > 0 || signedIn
@@ -270,7 +252,6 @@ function Panel({ t }: { t: TranslateLink }): ReturnType<typeof h> {
       message
         ? h('div', { style: { fontSize: 12, color: good ? 'var(--dsw-alias-state-success-primary,#047857)' : 'var(--dsw-alias-state-error-primary,#b91c1c)' } }, message)
         : null,
-      bound ? null : h('div', { style: row }, tab('account', t('account.panel.tabAccount')), tab('code', t('account.panel.tabCode'))),
       bound ? null : field(t('account.panel.baseUrl'), 'baseUrl', h('input', {
         style: input,
         value: baseUrl,
@@ -278,44 +259,24 @@ function Panel({ t }: { t: TranslateLink }): ReturnType<typeof h> {
         'aria-invalid': missing.baseUrl !== undefined,
         onChange: edit('baseUrl', setBaseUrl),
       })),
-      bound ? null : method === 'account'
-        ? h('div', { style: column },
-          field(t('account.panel.username'), 'username', h('input', {
-            style: input,
-            value: username,
-            autoComplete: 'username',
-            placeholder: t('account.panel.usernamePlaceholder'),
-            'aria-invalid': missing.username !== undefined,
-            onChange: edit('username', setUsername),
-          })),
-          field(t('account.panel.password'), 'password', h('input', {
-            style: input, type: 'password', value: password, autoComplete: 'current-password', placeholder: t('account.panel.passwordPlaceholder'),
-            'aria-invalid': missing.password !== undefined,
-            onChange: edit('password', setPassword),
-            onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
-              if (event.key === 'Enter') submit()
-            },
-          })),
-          h('div', { style: muted }, t('account.panel.passwordHint')),
-        )
-        : h('div', { style: column },
-          field(t('account.panel.code'), 'code', h('input', {
-            style: input, value: code, maxLength: 9, autoComplete: 'one-time-code',
-            placeholder: t('account.panel.codePlaceholder'),
-            'aria-invalid': missing.code !== undefined,
-            onChange: edit('code', (value) => { setCode(value.toUpperCase().replace(/[^A-Z0-9-]/g, '')) }),
-            onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
-              if (event.key === 'Enter') submit()
-            },
-          })),
-          h('div', { style: muted }, t('account.panel.codeHint')),
-        ),
+      bound ? null : h('div', { style: column },
+        field(t('account.panel.code'), 'code', h('input', {
+          style: input, value: code, maxLength: 9, autoComplete: 'one-time-code',
+          placeholder: t('account.panel.codePlaceholder'),
+          'aria-invalid': missing.code !== undefined,
+          onChange: edit('code', (value) => { setCode(value.toUpperCase().replace(/[^A-Z0-9-]/g, '')) }),
+          onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
+            if (event.key === 'Enter') submit()
+          },
+        })),
+        h('div', { style: muted }, t('account.panel.codeHint')),
+      ),
       bound ? null : h('div', { style: row },
         h('button', {
           style: primary,
           disabled: !!busy,
           onClick: submit,
-        }, busy === 'login' ? t('account.panel.loggingIn') : busy === 'claim' ? t('account.panel.binding') : method === 'account' ? t('account.panel.login') : t('account.panel.bindCode'))),
+        }, busy === 'claim' ? t('account.panel.binding') : t('account.panel.bindCode'))),
       servers.length
         ? h('div', { style: { ...row, alignItems: 'stretch', flexDirection: 'column' as const, borderTop: '1px solid var(--dsw-alias-border-l2,#e5e7eb)', paddingTop: 10 } },
           h('div', { style: muted }, t('account.panel.servers')),

@@ -82,7 +82,11 @@ export class StdioAcpAdapter {
               } else if (m.method && onNotification) {
                 await onNotification(m.params)
               }
-            } catch {}
+            } catch (error) {
+              // A partial or non-JSON line, or a failing notification listener: the
+              // pending call stays open and the next line is still read.
+              console.warn('ACP stdio bridge: dropped one output line:', error)
+            }
           }
         }).catch(() => undefined)
       }

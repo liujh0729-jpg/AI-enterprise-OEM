@@ -21,7 +21,7 @@ import type { BotHostPrincipal } from './bot-host.service';
  * （与硬件设备、本地 Chrome 插件同一套），免登录、不进功能开关。
  *
  * 两种身份分开：
- *  - 账号会话（Bearer <SSO JWT>）：只在登录、会话续期、申请/轮询配对码与模型设置同步时用；
+ *  - 账号会话（Bearer <SSO JWT>）：只在登录、会话续期、申请/轮询配对码时用；
  *  - 主机令牌（x-bot-token: bot_...）：配对成功后心跳/进度/回执沿用，账号退出不影响已配对的主机。
  *
  * 与设备通道同一条底线（D3-A 的等价约束）：本机凭据与目标站点口令永不出站，
@@ -445,15 +445,23 @@ export function registerBotHostPublic(
     handle(c, (host, body) => hosts.result(host, body)),
   );
 
-  // 本机改完模型设置同步到平台（平台侧落一条「AWBotDSH · 主机名」渠道并授权给本机）。
-  app.post(basePath + '/model-settings', (c) =>
-    handle(c, (host, body) => hosts.syncModelFromClient(host, body)),
-  );
-
-  // 本机清空模型设置：撤掉客户端同步的覆盖项，主机回到跟随平台默认模型。
-  app.delete(basePath + '/model-settings', (c) =>
-    handle(c, (host) => hosts.clearClientModel(host)),
-  );
+  /**
+   * 已下线的旧公开写端点（平台模型授权）：只回 410 与可读提示，
+   * 不读令牌、不读请求体、不碰业务；旧客户端据此引导到「模型设置 → 文本」。
+   * 请求体仍要排空，否则连接上的未读字节会卡住后续复用。
+   */
+  const gone = (c: Context<ApiEnv>) => {
+    const env = c.env as
+      | { incoming?: { resume?: () => void } }
+      | undefined;
+    env?.incoming?.resume?.();
+    return c.json(
+      denied('该接口已下线：请在「模型设置 → 文本」配置账号模型'),
+      410,
+    );
+  };
+  app.post(basePath + '/model-settings', gone);
+  app.delete(basePath + '/model-settings', gone);
 
   /**
    * AI 调用账号（本设备）：客户端按「Agent 绑定账号」取第三方平台凭据。
@@ -638,7 +646,7 @@ export function registerBotHostPublic(
 }
 
 /**
- * AWBot 手机通道：与 Bot 主机共用登录、配对、心跳、指令与模型授权实现；
+ * AWBot 手机通道：与 Bot 主机共用登录、配对、心跳、指令与模型配置实现；
  * 独立前缀 + 强制 AWBOT 设备类型，桌面令牌进不来、AWBot 令牌也进不了桌面通道。
  */
 export function registerAWBotPublic(

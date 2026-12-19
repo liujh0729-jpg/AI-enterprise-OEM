@@ -86,7 +86,10 @@ export function apply(ctx: Context, config: Config = {}): void {
       ? REQUESTED
       : { kind: 'error', text: 'The Web /export command does not accept a path.' }),
   }), 'session-log-download: command')
-  connectionOf(ctx).fetch.register({
+  // Registrations are effects: the returned disposer must be owned by this
+  // plugin's ctx so hot reload removes the route instead of leaving it bound to
+  // the connection service (a re-register would then fail as a duplicate).
+  ctx.effect(() => connectionOf(ctx).fetch.register({
     path: SESSION_LOG_EXPORT_PATH,
     methods: ['GET', 'HEAD'],
     requestBody: 'buffered',
@@ -100,8 +103,8 @@ export function apply(ctx: Context, config: Config = {}): void {
       await response.body?.cancel()
       return new Response(null, { status: response.status, headers: response.headers })
     },
-  })
-  connectionOf(ctx).fetch.register({
+  }), 'session-log-export: zip route')
+  ctx.effect(() => connectionOf(ctx).fetch.register({
     path: SESSION_MARKDOWN_EXPORT_PATH,
     methods: ['GET', 'HEAD'],
     requestBody: 'buffered',
@@ -111,7 +114,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       await response.body?.cancel()
       return new Response(null, { status: response.status, headers: response.headers })
     },
-  })
+  }), 'session-log-export: markdown route')
 }
 
 function connectionOf(ctx: Context): SessionLogConnection {

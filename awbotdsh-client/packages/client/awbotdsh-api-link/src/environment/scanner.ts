@@ -1,5 +1,5 @@
 import { constants as fsConstants } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { access, readFile, readdir, statfs } from 'node:fs/promises'
 import { totalmem } from 'node:os'
 import type { BilingualText, EnvCheckItem, EnvGroup, EnvReport, EnvStatus, Ipv6Check } from './types.js'
@@ -30,6 +30,30 @@ export interface ScanOptions {
   ollamaModels?: () => Promise<string[]>
   /** 模型页添加的 MediaKit 提供商声明的凭据引用；未添加时返回 undefined。 */
   mediakitRef?: () => Promise<string | undefined>
+  /** 共享算力插件当前使用的 ComfyUI 源码目录；未提供时回退默认数据目录。 */
+  comfyuiSourceDir?: () => string | null | undefined | Promise<string | null | undefined>
+  /** 共享算力插件当前的 ComfyUI 来源：bundled 或 external。 */
+  comfyuiMode?: () => string | null | undefined | Promise<string | null | undefined>
+}
+
+/** 从 ComfyUI 源码目录读取版本号（comfyui_version.py 优先，其次 pyproject.toml）。 */
+async function readComfySourceVersion(dir: string): Promise<string> {
+  try {
+    const text = await readFile(join(dir, 'comfyui_version.py'), 'utf8')
+    const match = /__version__\s*=\s*["']([^"']+)["']/.exec(text)
+    if (match?.[1]) return match[1].trim().replace(/^v/i, '')
+  } catch {
+    // 继续尝试 pyproject.toml。
+  }
+  try {
+    const text = await readFile(join(dir, 'pyproject.toml'), 'utf8')
+    const section = /\[project\]([\s\S]*?)(?:\n\[|$)/.exec(text)?.[1] ?? ''
+    const match = /^\s*version\s*=\s*["']([^"']+)["']/m.exec(section)
+    if (match?.[1]) return match[1].trim().replace(/^v/i, '')
+  } catch {
+    // 读不到版本时返回空串。
+  }
+  return ''
 }
 
 interface PythonHit {
@@ -348,6 +372,33 @@ export async function scanEnvironment(options: ScanOptions = {}): Promise<EnvRep
   // ComfyUI 由创作面板安装与启动；这里只读它保存的配置（或环境变量）确认服务与 custom_nodes 状态。
   const comfyuiConfig = await readComfyuiConfig(dshHome)
   const comfyuiUrl = (env.AWBOTDSH_COMFYUI_URL || env.COMFYUI_URL || comfyuiConfig.url || 'http://127.0.0.1:8188').replace(/\/+$/, '')
+  let comfyuiSourceFromPlugin: string | null | undefined
+  try {
+    comfyuiSourceFromPlugin = await options.comfyuiSourceDir?.()
+  } catch {
+    comfyuiSourceFromPlugin = undefined
+  }
+  const comfyuiSourceCandidates = [
+    env.COMFYUI_DIR || '',
+    comfyuiSourceFromPlugin || '',
+    join(dshHome, 'awbotdsh-local-compute', 'runtimes', 'comfyui', 'source'),
+  ].filter(Boolean)
+  let comfyuiSourceDir = ''
+  for (const candidate of comfyuiSourceCandidates) {
+    if (await existsFile(join(candidate, 'main.py'))) {
+      comfyuiSourceDir = candidate
+      break
+    }
+  }
+  const comfyuiSourceVersion = comfyuiSourceDir ? await readComfySourceVersion(comfyuiSourceDir) : ''
+  let comfyuiMode = 'bundled'
+  try {
+    const mode = await options.comfyuiMode?.()
+    if (mode === 'external') comfyuiMode = 'external'
+  } catch {
+    // 模式读取失败按内置处理。
+  }
+  const comfyExternal = comfyuiMode === 'external'
   const editorSpecs = editorAppSpecs(home, platform, env)
   const blender = blenderSpec(home, platform, env)
   /**
@@ -391,6 +442,53 @@ export async function scanEnvironment(options: ScanOptions = {}): Promise<EnvRep
     probe(localProbeUrl(faceswapUrl, '/state'), 1200),
     probe(localProbeUrl(comfyuiUrl, '/system_stats'), 1500),
   ])
+  let comfyuiTorchVersion = ''
+  let comfyPython = python
+  const comfyPythonCandidates = [
+    join(
+      dshHome, 'awbotdsh-local-compute', 'runtimes', 'comfyui', 'venv',
+      platform === 'win32' ? 'Scripts' : 'bin',
+      platform === 'win32' ? 'python.exe' : 'python',
+    ),
+  ]
+  if (comfyuiSourceDir) {
+    const roots = [...new Set([comfyuiSourceDir, dirname(comfyuiSourceDir)])]
+    const relativePythons = [
+      ['python_embeded', 'python.exe'],
+      ['python_embedded', 'python.exe'],
+      ['python', 'python.exe'],
+      ['venv', 'Scripts', 'python.exe'],
+      ['.venv', 'Scripts', 'python.exe'],
+      ['venv', 'bin', 'python'],
+      ['.venv', 'bin', 'python'],
+    ]
+    for (const root of roots) {
+      for (const parts of relativePythons) comfyPythonCandidates.push(join(root, ...parts))
+    }
+  }
+  for (const candidate of [...new Set(comfyPythonCandidates)]) {
+    if (!await existsFile(candidate)) continue
+    const candidateVersion = await tryRun(run, candidate, ['--version'], 5000)
+    const matched = /Python\s+(\d+)\.(\d+)(?:\.(\d+))?/i.exec(`${candidateVersion?.stdout ?? ''}\n${candidateVersion?.stderr ?? ''}`)
+    if (candidateVersion?.ok && matched) {
+      comfyPython = {
+        version: `${matched[1]}.${matched[2]}${matched[3] ? `.${matched[3]}` : ''}`,
+        command: candidate,
+      }
+      break
+    }
+  }
+  if (comfyPython !== null) {
+    const torchProbe = await tryRun(
+      run, comfyPython.command,
+      ['-c', 'import torch, torchvision, torchaudio; print(torch.__version__)'],
+      20_000,
+    )
+    if (torchProbe?.ok) {
+      const line = firstLine(torchProbe)
+      if (/^\d+(?:\.\d+)+/.test(line)) comfyuiTorchVersion = line
+    }
+  }
 
   const items: EnvCheckItem[] = []
   const nodeVersion = process.version
@@ -554,9 +652,77 @@ export async function scanEnvironment(options: ScanOptions = {}): Promise<EnvRep
       text('ComfyUI 服务未运行', 'The ComfyUI service is not running'),
       {
         path: comfyuiUrl,
-        hint: text('ComfyUI 工作流与图片/视频生成需要本机 ComfyUI；请在「创作 → ComfyUI」面板安装并启动（地址也在那里改），或从官方 Release 手动安装后重新检测', 'ComfyUI workflows and image/video generation need a local ComfyUI; install and start it in the Create → ComfyUI panel (its address is set there too), or install it from the official releases and rescan'),
+        hint: comfyuiSourceDir
+          ? comfyExternal
+            ? text(
+              `检测到已有 ComfyUI${comfyuiSourceVersion ? ` v${comfyuiSourceVersion}` : ''}；请在「本地算力」面板启动它，或先在本机手动启动`,
+              `Existing ComfyUI${comfyuiSourceVersion ? ` v${comfyuiSourceVersion}` : ''} was detected; start it in the Local compute panel or run it manually first`,
+            )
+            : text(
+              `ComfyUI 源码${comfyuiSourceVersion ? ` v${comfyuiSourceVersion}` : ''}已随包安装；请在「本地算力」面板启动（地址也在那里改）`,
+              `ComfyUI source${comfyuiSourceVersion ? ` v${comfyuiSourceVersion}` : ''} is bundled; start it in the Local compute panel (its address is set there too)`,
+            )
+          : text('ComfyUI 工作流与图片/视频生成需要本机 ComfyUI；请在「本地算力」面板检查环境并启动，或从官方 Release 手动安装后重新检测', 'ComfyUI workflows and image/video generation need a local ComfyUI; check the environment and start it in the Local compute panel, or install from the official releases and rescan'),
         downloadUrl: 'https://github.com/Comfy-Org/ComfyUI/releases',
       }))
+
+  if (comfyuiSourceDir && comfyuiSourceVersion) {
+    items.push(item('comfyui-source', 'render', 'ok', true,
+      comfyExternal
+        ? text(`已有 ComfyUI v${comfyuiSourceVersion} 已检测到`, `Existing ComfyUI v${comfyuiSourceVersion} detected`)
+        : text(`ComfyUI 源码 v${comfyuiSourceVersion} 已安装`, `ComfyUI source v${comfyuiSourceVersion} is installed`),
+      { version: comfyuiSourceVersion, path: comfyuiSourceDir }))
+  } else if (comfyuiSourceDir) {
+    items.push(item('comfyui-source', 'render', 'warn', true,
+      text('ComfyUI 源码已存在，但读取版本失败', 'ComfyUI source exists but its version could not be read'),
+      {
+        path: comfyuiSourceDir,
+        hint: text('检查源码目录中的 comfyui_version.py 或 pyproject.toml，或更新源码', 'Check comfyui_version.py or pyproject.toml in the source directory, or update the source'),
+      }))
+  } else {
+    items.push(item('comfyui-source', 'render', 'missing', true,
+      text('未找到 ComfyUI 源码', 'ComfyUI source was not found'),
+      {
+        hint: text('本地算力插件随包提供 ComfyUI 源码并在首次使用时安装到可写目录；若缺失请重新安装或更新插件', 'The Local compute plugin bundles ComfyUI source and installs it to a writable directory on first use; reinstall or update the plugin if missing'),
+        downloadUrl: 'https://github.com/Comfy-Org/ComfyUI/releases',
+      }))
+  }
+
+  if (comfyPython === null) {
+    items.push(item('comfyui-python', 'render', 'missing', true,
+      text('未找到 ComfyUI 所需 Python', 'Python required by ComfyUI was not found'),
+      {
+        hint: text('ComfyUI 需要 Python 3.10 及以上；安装 Python 后重新检测', 'ComfyUI requires Python 3.10 or newer; install Python and rescan'),
+        installable: 'python',
+      }))
+  } else {
+    const pyRange = pythonRange(comfyPython.version)
+    const supported = pyRange !== null && pyRange.major === 3 && pyRange.minor >= 10
+    items.push(item('comfyui-python', 'render', supported ? 'ok' : 'warn', true,
+      text(`Python ${comfyPython.version}（ComfyUI 需要 ≥3.10）`, `Python ${comfyPython.version} (ComfyUI needs ≥3.10)`),
+      {
+        version: comfyPython.version,
+        path: comfyPython.command,
+        ...(!supported ? { hint: text('请安装 Python 3.10 或更高版本', 'Install Python 3.10 or newer') } : {}),
+      }))
+  }
+
+  if (comfyPython === null) {
+    items.push(item('comfyui-torch', 'render', 'missing', true,
+      text('Python 未安装，无法检查 PyTorch', 'PyTorch cannot be checked because Python is missing')))
+  } else if (comfyuiTorchVersion) {
+    items.push(item('comfyui-torch', 'render', 'ok', true,
+      text(`PyTorch ${comfyuiTorchVersion}（torchvision / torchaudio 已安装）`, `PyTorch ${comfyuiTorchVersion} (torchvision / torchaudio installed)`),
+      { version: comfyuiTorchVersion, path: comfyPython.command }))
+  } else {
+    items.push(item('comfyui-torch', 'render', 'missing', true,
+      text('缺少 ComfyUI 所需的 PyTorch / torchvision / torchaudio', 'PyTorch / torchvision / torchaudio required by ComfyUI are missing'),
+      {
+        path: comfyPython.command,
+        hint: text('按 ComfyUI 官方手动安装指南，在当前 Python 环境执行：pip install torch torchvision torchaudio 与 pip install -r requirements.txt', 'Follow the official ComfyUI manual install guide and run pip install torch torchvision torchaudio and pip install -r requirements.txt in the ComfyUI Python environment'),
+        downloadUrl: 'https://docs.comfy.org/zh/installation/manual_install',
+      }))
+  }
 
   {
     // 桥接扩展安装到配置的 custom_nodes（或 frontendExtensionsDir）；只读配置并检查写权限。

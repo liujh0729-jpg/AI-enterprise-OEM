@@ -1550,6 +1550,7 @@ it('delegates other callback authorities and paths, and rejects malformed callba
   for (const input of [
     { url: f.callback(), host: undefined },
     { url: f.callback(), host: '[' },
+    { url: f.callback(), host: 'untrusted.invalid' },
     { url: 'http://untrusted.invalid/oauth/callback?code=test' },
     { url: undefined },
     { url: 'http://[' },

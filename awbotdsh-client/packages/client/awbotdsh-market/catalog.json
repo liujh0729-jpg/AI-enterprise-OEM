@@ -54,8 +54,8 @@
     },
     {
       "name": "@aipdd/dsh-awbotdsh-market",
-      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-market-0.2.6.tgz",
-      "version": "0.2.6",
+      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-market-0.2.7.tgz",
+      "version": "0.2.7",
       "description": "AIPDD 技能与插件市场：搜索、安装、管理 DSH 插件与 SkillHub 技能",
       "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
       "tags": [
@@ -116,12 +116,11 @@
       "name": "@aipdd/dsh-awbotdsh-local-compute",
       "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-local-compute-0.1.0.tgz",
       "version": "0.1.0",
-      "description": "AWBotDSH 共享算力：按 AIPDD API Key 接入共享算力，托管 Ollama / ComfyUI，为创作插件提供统一的 ComfyUI 服务",
+      "description": "AWBotDSH 本地算力：按 AIPDD API Key 接入共享算力，托管 Ollama / ComfyUI，为创作插件提供统一的 ComfyUI 服务",
       "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
       "tags": [
         "内置",
         "本地算力",
-        "共享算力",
         "Ollama",
         "ComfyUI"
       ],

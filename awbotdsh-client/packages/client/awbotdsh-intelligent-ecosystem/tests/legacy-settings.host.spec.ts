@@ -202,6 +202,19 @@ describe('normalizeSettings', () => {
     expect(normalizeSettings({ mediaApiEnabled: true }, base).mediaApiEnabled).toBe(true)
     expect(normalizeSettings({ mediaApiEnabled: undefined }, base).mediaApiEnabled).toBe(false)
   })
+
+  it('treats null as absent for boolean fields instead of resetting them', () => {
+    const base: InsightSettings = {
+      appearance: 'follow',
+      parserSelection: null,
+      collectionEnabled: false,
+      autoCollectEnabled: false,
+      maxItemsPerRun: 7,
+      mediaApiEnabled: true,
+    }
+    expect(normalizeSettings({ collectionEnabled: null, autoCollectEnabled: null, mediaApiEnabled: null, maxItemsPerRun: null }, base))
+      .toEqual(base)
+  })
 })
 
 describe('loadSettings / saveSettings', () => {
@@ -380,6 +393,29 @@ describe('InsightStore', () => {
     expect(store.nextId(db, 'reports')).toBe(1)
     expect(store.nextId(db, 'reports')).toBe(2)
     expect(store.nextId(db, 'runs')).toBe(1)
+  })
+
+  it('repairs counters that are behind the stored rows or not numeric', async () => {
+    const file = join(root, 'stale-counters.json')
+    await writeFile(file, JSON.stringify({
+      counters: { sources: 1, reports: '3', contents: -5, products: 1.9 },
+      sources: [{ id: 1 }, { id: 7 }],
+      reports: [{ id: 2 }],
+      contents: [{ id: 4 }],
+      products: [],
+    }), 'utf8')
+    const store = new InsightStore(file)
+    await store.init()
+    const db = store.snapshot()
+    // 计数器落后于现存最大 id 会重号：按最大 id 补齐。
+    expect(db.counters.sources).toBe(7)
+    // 字符串 "3" 曾让 `+ 1` 拼成 "31"。
+    expect(db.counters.reports).toBe(3)
+    expect(store.nextId(db, 'reports')).toBe(4)
+    // 负值与小数收敛为非负整数。
+    expect(db.counters.contents).toBe(4)
+    expect(db.counters.products).toBe(1)
+    expect(store.nextId(db, 'sources')).toBe(8)
   })
 })
 

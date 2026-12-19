@@ -42,7 +42,10 @@ export interface ContextLike {
   get(name: string): unknown
 }
 
-/** 依赖解析失败：调用方据此进入阻塞态，而不是假装能运行。 */
+/**
+ * 依赖解析问题：`ok: false` 时表示服务确实缺失；`ok: true` 时它只是一条降级提示，
+ * 页面照常打开，只有依赖缺失能力的子功能会失败并给出可见错误。
+ */
 export interface EcosystemProblem {
   code: 'ECOSYSTEM_REQUIRED' | 'ECOSYSTEM_INCOMPATIBLE'
   message: string
@@ -59,12 +62,16 @@ export interface EcosystemServices {
   info: EcosystemInfo
 }
 
+/**
+ * 解析结果。服务齐备时总是 `ok: true`：版本过低或缺少能力只进 `warnings`，
+ * 不阻止本地玩法；只有生态服务本身不存在时才 `ok: false`。
+ */
 export type EcosystemResolution =
-  | { ok: true; services: EcosystemServices }
+  | { ok: true; services: EcosystemServices; warnings: readonly EcosystemProblem[] }
   | { ok: false; problem: EcosystemProblem }
 
-/** 游戏运行所需的最小能力面；缺一项即阻塞。 */
-const REQUIRED_CAPABILITIES = ['p2p.records', 'tickets', 'reciprocity', 'ledger', 'world.social'] as const satisfies readonly EcosystemCapability[]
+/** 游戏联网玩法依赖的最小能力面；缺一项只让对应功能失败并提示，不阻塞页面。 */
+export const REQUIRED_CAPABILITIES = ['p2p.records', 'tickets', 'reciprocity', 'ledger', 'world.social'] as const satisfies readonly EcosystemCapability[]
 
 // oxlint-disable-next-line typescript/no-unnecessary-type-parameters -- 该类型参数是调用点的契约（serviceOf<EcosystemP2P>），删掉就要在每个调用点重复断言
 function serviceOf<T>(ctx: ContextLike, name: string, methods: readonly string[]): T | null {
@@ -126,34 +133,32 @@ export function resolveEcosystem(ctx: ContextLike): EcosystemResolution {
     }
   }
 
+  // 版本过低或缺能力都不阻止加载：生态仍提供服务，本地玩法照常，
+  // 只有真正依赖缺失能力的联网子功能在调用时失败并显示错误。
   const resolvedInfo = info as EcosystemInfo
+  const warnings: EcosystemProblem[] = []
   if (resolvedInfo.version < MIN_ECOSYSTEM_API_VERSION) {
-    return {
-      ok: false,
-      problem: {
-        code: 'ECOSYSTEM_INCOMPATIBLE',
-        message: `智慧生态契约版本过低：需要 ${MIN_ECOSYSTEM_API_VERSION}，当前 ${resolvedInfo.version}`,
-        missing: [],
-        minVersion: MIN_ECOSYSTEM_API_VERSION,
-      },
-    }
+    warnings.push({
+      code: 'ECOSYSTEM_INCOMPATIBLE',
+      message: `智慧生态契约版本较低：建议 ${MIN_ECOSYSTEM_API_VERSION}，当前 ${resolvedInfo.version}；部分联网功能可能不可用`,
+      missing: [],
+      minVersion: MIN_ECOSYSTEM_API_VERSION,
+    })
   }
 
   const absent = REQUIRED_CAPABILITIES.filter(capability => !resolvedInfo.capabilities.includes(capability))
   if (absent.length > 0) {
-    return {
-      ok: false,
-      problem: {
-        code: 'ECOSYSTEM_INCOMPATIBLE',
-        message: `智慧生态缺少能力：${absent.join('、')}`,
-        missing: absent,
-        minVersion: MIN_ECOSYSTEM_API_VERSION,
-      },
-    }
+    warnings.push({
+      code: 'ECOSYSTEM_INCOMPATIBLE',
+      message: `智慧生态缺少能力：${absent.join('、')}；依赖它们的联网功能会失败`,
+      missing: absent,
+      minVersion: MIN_ECOSYSTEM_API_VERSION,
+    })
   }
 
   return {
     ok: true,
+    warnings,
     services: {
       p2p: p2p as EcosystemP2P,
       tickets: tickets as EcosystemTickets,

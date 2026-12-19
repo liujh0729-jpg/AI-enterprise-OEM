@@ -5,6 +5,9 @@ import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { stepExpression, type Step, type StepResult } from './browser-step.ts'
 import { jsonText, num, record, strOf } from './narrow.ts'
 import { callExtension } from './extension-runtime.ts'
+import { parseCandidates, parseFingerprint, rankRelocation, type ElementFingerprint } from './adaptive.ts'
+import { chunkText, fitText } from './budget.ts'
+import { HostThrottle, hostOf, retryDelay, shouldRetry, type ThrottleOptions } from './throttle.ts'
 
 export interface BrowserProfile {
   id: string
@@ -54,6 +57,17 @@ export interface BrowserServiceDeps {
     setEnabled(id: string, enabled: boolean): unknown
     runtimeId(id: string): string
   }
+  readonly throttle?: ThrottleOptions | undefined
+  /**
+   * 可选：把长操作登记进「我的任务 → 系统任务」。
+   * 由宿主在任务板就绪时注入；缺省时执行照常、只是不登记。
+   */
+  readonly executions?: {
+    track<T>(
+      spec: { key: string; title: string; sourceLabel: string; signal?: AbortSignal },
+      run: (signal: AbortSignal, report: (line: string) => void) => Promise<T>,
+    ): Promise<T>
+  } | undefined
   kernelReady(): boolean
 }
 
@@ -266,8 +280,14 @@ export class BrowserAutomationService {
   private queue: Promise<void> = Promise.resolve()
   private readonly lastTargets = new Map<string, string>()
   private readonly lifecycle = new AbortController()
+  private readonly throttle: HostThrottle
+  /** 选择器指纹缓存：键含会话/动作/选择器，按插入顺序淘汰最旧的，避免长会话无限增长。 */
+  private readonly fingerprints = new Map<string, ElementFingerprint>()
+  private static readonly FINGERPRINT_LIMIT = 512
 
-  constructor(private readonly deps: BrowserServiceDeps) {}
+  constructor(private readonly deps: BrowserServiceDeps) {
+    this.throttle = new HostThrottle(deps.throttle)
+  }
 
   private operationSignal(signal?: AbortSignal): AbortSignal {
     return signal ? AbortSignal.any([signal, this.lifecycle.signal]) : this.lifecycle.signal
@@ -354,6 +374,36 @@ export class BrowserAutomationService {
     return this.deps.wsClient.browserSession(target.cdpPort, 10_000, target.targetId, signal)
   }
 
+  /**
+   * Navigate with per-host pacing and bounded retries.
+   * A failed attempt is retried while attempts remain; the throttle delay grows
+   * on slow responses and doubles after a failure, so a blocked host backs off.
+   */
+  private async navigate(session: BrowserSession, url: string, signal?: AbortSignal): Promise<string> {
+    const host = hostOf(url)
+    const maxAttempts = 3
+    for (let attempt = 0; ; attempt += 1) {
+      if (host) await abortableSleep(this.throttle.delayFor(host), signal)
+      const startedAt = Date.now()
+      const navigated = await session.call('Page.navigate', { url }, 20_000, signal)
+      const errorText = strOf(navigated.errorText)
+      const ok = !errorText
+      const delay = host ? this.throttle.record(host, Date.now() - startedAt, ok) : 0
+      if (!ok) {
+        if (!shouldRetry(attempt, maxAttempts)) {
+          throw new BrowserServiceError(`Navigation failed: ${errorText.slice(0, 300)}`, 'BROWSER_NAVIGATION_FAILED')
+        }
+        await abortableSleep(retryDelay(attempt, delay), signal)
+        continue
+      }
+      await abortableSleep(500, signal)
+      const current = await session.call('Runtime.evaluate', { expression: 'location.href', returnByValue: true }, 5000, signal)
+      const resolvedUrl = strOf(record(current.result).value) || url
+      if (!/^https?:|^about:blank$/i.test(resolvedUrl)) throw new BrowserServiceError('Navigation reached a blocked URL scheme.', 'BROWSER_URL_BLOCKED')
+      return resolvedUrl
+    }
+  }
+
   capabilities(): Record<string, unknown> {
     const open = new Set(this.deps.launch.listOpen().map(item => item.profileId))
     const extensions = this.deps.extensions.list().map(item => ({
@@ -374,8 +424,13 @@ export class BrowserAutomationService {
       extensions,
       actions: {
         manage: ['open', 'close', 'close_all', 'list_tabs', 'open_tab', 'close_tab', 'activate_tab', 'navigate'],
-        read: ['text', 'all', 'html', 'attribute', 'count', 'snapshot'],
+        read: ['text', 'all', 'html', 'attribute', 'count', 'snapshot', 'markdown'],
         act: ['click', 'fill', 'press', 'scroll', 'wait', 'select', 'check', 'submit', 'focus'],
+      },
+      resilience: {
+        adaptiveRelocation: 'A repeated act on a stale selector relocates the element by fingerprint similarity; the result reports relocated.from and relocated.score.',
+        navigationThrottle: 'Navigations are paced per host, retried up to 3 attempts, and back off after failures.',
+        markdownRead: 'read mode=markdown converts the main content to Markdown and cuts it at a natural boundary; the result reports truncated and remaining.',
       },
       rpa: {
         automaInstalled: Boolean(automaId),
@@ -462,11 +517,7 @@ export class BrowserAutomationService {
       try {
         if (action === 'navigate') {
           const url = normalizeBrowserUrl(args.url)
-          await session.call('Page.navigate', { url }, 20_000, signal)
-          await abortableSleep(500, signal)
-          const current = await session.call('Runtime.evaluate', { expression: 'location.href', returnByValue: true }, 5000, signal)
-          const resolvedUrl = strOf(record(current.result).value) || url
-          if (!/^https?:|^about:blank$/i.test(resolvedUrl)) throw new BrowserServiceError('Navigation reached a blocked URL scheme.', 'BROWSER_URL_BLOCKED')
+          const resolvedUrl = await this.navigate(session, url, signal)
           return { action, profileId, targetId: target.targetId, url: resolvedUrl }
         }
         if (action === 'activate_tab') {
@@ -491,7 +542,7 @@ export class BrowserAutomationService {
     signal = this.operationSignal(signal)
     return this.exclusive(signal, async () => {
       const mode = strOf(args.mode) || 'text'
-      if (!['text', 'all', 'html', 'attribute', 'count', 'snapshot'].includes(mode)) throw new BrowserServiceError(`Unsupported read mode "${mode}".`, 'BROWSER_ACTION_UNSUPPORTED')
+      if (!['text', 'all', 'html', 'attribute', 'count', 'snapshot', 'markdown'].includes(mode)) throw new BrowserServiceError(`Unsupported read mode "${mode}".`, 'BROWSER_ACTION_UNSUPPORTED')
       const maxChars = Math.max(1000, Math.min(MAX_TEXT, Math.floor(num(args.maxChars) || 12_000)))
       const selector = (strOf(args.selector) || 'body').trim().slice(0, 2000)
       if (!selector) throw new BrowserServiceError('A CSS selector is required.', 'BROWSER_SELECTOR_INVALID')
@@ -513,6 +564,7 @@ export class BrowserAutomationService {
         }
         let step: Step
         if (mode === 'snapshot') step = { op: 'snapshot', selectors: [selector], maxElements: 100 }
+        else if (mode === 'markdown') step = { op: 'read', selectors: [selector], mode: 'markdown', maxChars, main: args.main !== false }
         else if (mode === 'attribute') step = { op: 'read', selectors: [selector], mode: 'attribute', attribute: strOf(args.attribute).slice(0, 100) || 'value' }
         else if (mode === 'count') step = { op: 'count', selectors: [selector] }
         else if (mode === 'all') step = { op: 'read', selectors: [selector], mode: 'all' }
@@ -528,8 +580,14 @@ export class BrowserAutomationService {
         if (value.error) throw new BrowserServiceError(value.error, 'BROWSER_PAGE_ERROR')
         const out: Record<string, unknown> = { profileId: target.profileId, targetId: target.targetId, url: target.page.url, mode }
         if (typeof value.value === 'string') {
-          out.text = value.value.slice(0, maxChars)
-          out.truncated = value.value.length > maxChars
+          const fitted = mode === 'markdown' ? fitText(value.value, maxChars) : { text: value.value.slice(0, maxChars), truncated: value.value.length > maxChars }
+          out.text = fitted.text
+          out.truncated = fitted.truncated
+          if (mode === 'markdown' && fitted.truncated) {
+            // 截断点已落在自然边界；剩余部分可以按 chunkChars 继续分段读取，不再丢在半个词上。
+            out.remaining = value.value.length - fitted.text.length
+            out.chunks = chunkText(value.value, maxChars).length
+          }
         }
         if (Array.isArray(value.values)) {
           out.values = value.values.slice(0, 100).map(item => (item || '').slice(0, maxChars))
@@ -566,22 +624,77 @@ export class BrowserAutomationService {
       else if (action === 'scroll') step = { op: 'scroll', direction: args.direction === 'up' ? 'up' : 'down' }
       else step = { op: action, selectors: [selector] } as Step
       const target = await this.resolveTarget(args.profileId, args.targetId, signal)
-      const session = await this.sessionFor(target, signal)
-      try {
-        const evaluated = await session.call(
-          'Runtime.evaluate',
-          { expression: stepExpression(step), awaitPromise: true, returnByValue: true },
-          25_000,
-          signal,
-        )
-        if (evaluated.exceptionDetails) throw new BrowserServiceError('The page rejected the browser action.', 'BROWSER_PAGE_ERROR')
-        const result = stepResultOf(record(evaluated.result).value)
-        if (result.ok === false || result.error) throw new BrowserServiceError(result.error || 'The browser action did not take effect.', 'BROWSER_ACTION_FAILED')
-        return { action, profileId: target.profileId, targetId: target.targetId, result }
-      } finally {
-        session.close()
+      const resolved = selector
+        ? await this.resolveSelector(target, `${target.profileId}:${target.targetId}:${action}:${selector}`, [selector], signal)
+        : { selectors: [] as string[] }
+      if (resolved.relocated !== undefined) {
+        step = { ...step, selectors: resolved.selectors } as Step
+      }
+      const result = await this.runStep(target, step, signal)
+      if (result.ok === false || result.error) throw new BrowserServiceError(result.error || 'The browser action did not take effect.', 'BROWSER_ACTION_FAILED')
+      return {
+        action,
+        profileId: target.profileId,
+        targetId: target.targetId,
+        result,
+        ...(resolved.relocated === undefined ? {} : { relocated: resolved.relocated }),
       }
     })
+  }
+
+  /**
+   * Run one page step and return its bounded result.
+   */
+  private async runStep(target: { cdpPort: number; targetId: string }, step: Step, signal?: AbortSignal): Promise<StepResult> {
+    const session = await this.sessionFor(target, signal)
+    try {
+      const evaluated = await session.call(
+        'Runtime.evaluate',
+        { expression: stepExpression(step), awaitPromise: true, returnByValue: true },
+        25_000,
+        signal,
+      )
+      if (evaluated.exceptionDetails) throw new BrowserServiceError('The page rejected the browser action.', 'BROWSER_PAGE_ERROR')
+      return stepResultOf(record(evaluated.result).value)
+    } finally {
+      session.close()
+    }
+  }
+
+  /**
+   * Resolve a selector through the stored fingerprint when it no longer matches.
+   * The first successful match stores its fingerprint under the caller's key, and
+   * a later miss relocates by similarity instead of failing outright.
+   */
+  private async resolveSelector(
+    target: { cdpPort: number; targetId: string },
+    key: string,
+    selectors: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<{ selectors: string[]; relocated?: { from: string; score: number } }> {
+    const direct = await this.runStep(target, { op: 'count', selectors }, signal)
+    if ((direct.count ?? 0) > 0) {
+      const stored = this.fingerprints.get(key)
+      if (stored === undefined) {
+        const captured = await this.runStep(target, { op: 'fingerprint', selectors, candidates: 1 }, signal)
+        const fingerprint = parseFingerprint(captured.fingerprint)
+        if (fingerprint !== undefined) {
+          this.fingerprints.set(key, fingerprint)
+          if (this.fingerprints.size > BrowserAutomationService.FINGERPRINT_LIMIT) {
+            const oldest = this.fingerprints.keys().next().value
+            if (oldest !== undefined) this.fingerprints.delete(oldest)
+          }
+        }
+      }
+      return { selectors: [...selectors] }
+    }
+    const stored = this.fingerprints.get(key)
+    if (stored === undefined) return { selectors: [...selectors] }
+    const captured = await this.runStep(target, { op: 'fingerprint', selectors: [stored.path.join(' > ') || stored.tag], candidates: 120 }, signal)
+    const ranked = rankRelocation(stored, parseCandidates(captured.candidates))
+    const best = ranked[0]
+    if (best === undefined) return { selectors: [...selectors] }
+    return { selectors: [best.selector, ...selectors], relocated: { from: selectors[0] ?? '', score: best.score } }
   }
 
   async screenshot(args: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
@@ -635,7 +748,20 @@ export class BrowserAutomationService {
       if (Buffer.byteLength(serialized ?? '', 'utf8') > MAX_WORKFLOW_BYTES) throw new BrowserServiceError('The workflow exceeds the 1 MiB limit.', 'BROWSER_WORKFLOW_TOO_LARGE')
       const startUrl = args.startUrl ? normalizeBrowserUrl(args.startUrl) : ''
       const timeoutSeconds = Math.max(30, Math.min(3600, Math.floor(num(args.timeoutSeconds) || 600)))
-      const outcome = await this.deps.rpa.run({ workflow, profileId, startUrl, timeoutSeconds, params: args.params && typeof args.params === 'object' ? args.params : {} }, { signal })
+      const task = { workflow, profileId, startUrl, timeoutSeconds, params: args.params && typeof args.params === 'object' ? args.params : {} }
+      const runOnce = (runSignal?: AbortSignal) =>
+        this.deps.rpa.run(task, runSignal ? { signal: runSignal } : {})
+      // 长任务登记进「系统任务」：执行中可见，用户关掉即中止。
+      const executions = this.deps.executions
+      const outcome = executions
+        ? await executions.track(
+          { key: `browser-rpa:${randomUUID()}`, title: strOf(workflow.name) || '浏览器自动化', sourceLabel: '浏览器自动化', ...(signal ? { signal } : {}) },
+          async (trackSignal, report) => {
+            report(`运行工作流 · ${profileId}`)
+            return await runOnce(trackSignal)
+          },
+        )
+        : await runOnce(signal)
       throwIfAborted(signal)
       return { action, profileId, ...outcome }
     })
@@ -722,11 +848,11 @@ export class BrowserAutomationService {
         throwIfAborted(signal)
         await abortableSleep(1_000, signal)
         const pending = await callExtension(this.deps, profileId, extensionId, 'sidepanel.html', { type: 'AIPDD_PENDING_RECEIPTS' }, signal)
-        const items = Array.isArray(pending.items) ? pending.items : []
+        const items: unknown[] = Array.isArray(pending.items) ? pending.items : []
         const found = items.find(item => record(item).jobId === jobId)
         if (!found) continue
         const item = record(found)
-        const logs = (Array.isArray(item.logs) ? item.logs : []).map(rawLog => {
+        const logs = (Array.isArray(item.logs) ? item.logs : []).map((rawLog) => {
           const log = record(rawLog)
           return {
             platformCode: strOf(log.platformCode),

@@ -13,6 +13,8 @@ export interface Config {
   ollamaUrl: Volatile<string>
   /** ComfyUI 服务地址，只允许回环主机。 */
   comfyuiUrl: Volatile<string>
+  /** ComfyUI 来源：内置（本插件随包源码）或 external（使用用户已有 ComfyUI）。 */
+  comfyuiMode: Volatile<'bundled' | 'external'>
   /** 共享算力接单意图；真正上报可接单还要会话与能力健康通过。 */
   accepting: Volatile<boolean>
   /** 一次最多并发执行的任务数。 */
@@ -25,7 +27,7 @@ export interface Config {
   lightx2vUrl: Volatile<string>
   /** VectCutAPI 剪辑服务地址（回环）。 */
   vectcutUrl: Volatile<string>
-  /** ComfyUI 安装目录：安装/移除自定义节点时使用；空串表示未配置。 */
+  /** ComfyUI 安装目录：external 模式下使用用户已有目录；空串表示自动探测。 */
   comfyuiDir: Volatile<string>
   /** 上报给平台的设备名。 */
   deviceName: Volatile<string>
@@ -38,6 +40,7 @@ export interface Config {
 export const Config = z.object({
   ollamaUrl: z.string().default('http://127.0.0.1:11434').volatile(),
   comfyuiUrl: z.string().default('http://127.0.0.1:8188').volatile(),
+  comfyuiMode: z.union([z.const('bundled'), z.const('external')]).default('bundled').volatile(),
   accepting: z.boolean().default(false).volatile(),
   maxConcurrency: z.number().min(1).max(8).default(1).volatile(),
   defaultModel: z.string().default('qwen2.5:0.5b').volatile(),

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -49,7 +50,7 @@ class _SelfHostedLoginSheetState extends ConsumerState<SelfHostedLoginSheet> {
     FocusManager.instance.primaryFocus?.unfocus();
     final code = _code.text.trim().toUpperCase();
     if (_server.text.trim().isEmpty || !RegExp(r'^[A-Z0-9]{4}-[A-Z0-9]{4}$').hasMatch(code)) {
-      setState(() => _error = '请输入服务器地址和 XXXX-XXXX 绑定码');
+      setState(() => _error = context.l10n.remoteClaimInvalid);
       return;
     }
     setState(() {
@@ -72,16 +73,16 @@ class _SelfHostedLoginSheetState extends ConsumerState<SelfHostedLoginSheet> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('解绑服务器？'),
-        content: Text('解绑后这台手机将无法再连接 $origin。'),
+        title: Text(ctx.l10n.remoteUnbindTitle),
+        content: Text(ctx.l10n.remoteUnbindBody(origin)),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
+            child: Text(ctx.l10n.commonCancel),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('解绑'),
+            child: Text(ctx.l10n.remoteUnbind),
           ),
         ],
       ),
@@ -96,8 +97,11 @@ class _SelfHostedLoginSheetState extends ConsumerState<SelfHostedLoginSheet> {
       if (mounted) Navigator.of(context).pop(true);
     } on HostLinkError catch (e) {
       if (mounted) setState(() => _error = e.message);
-    } catch (_) {
-      if (mounted) setState(() => _error = '解绑失败');
+    } catch (error) {
+      // 服务端拒绝与网络失败需要可区分：只记错误类型（异常文本可能带服务端内容或地址），
+      // 界面给可执行提示。
+      debugPrint('remote unbind failed: ${error.runtimeType}');
+      if (mounted) setState(() => _error = context.l10n.remoteUnbindFailed);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -180,20 +184,20 @@ class _SelfHostedLoginSheetState extends ConsumerState<SelfHostedLoginSheet> {
                       textCapitalization: TextCapitalization.characters,
                       textInputAction: TextInputAction.done,
                       onSubmitted: (_) => _claim(),
-                      decoration: const InputDecoration(
-                        labelText: '绑定码',
-                        hintText: 'XXXX-XXXX（平台「我的设备」生成）',
+                      decoration: InputDecoration(
+                        labelText: l10n.remoteBindCodeLabel,
+                        hintText: l10n.remoteBindCodeHint,
                       ),
                     ),
                     FilledButton(
                       onPressed: _busy ? null : _claim,
                       child: _busy
                           ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                          : const Text('用绑定码绑定'),
+                          : Text(l10n.remoteBindWithCode),
                     ),
                     if (servers.isNotEmpty) ...[
                       const Divider(height: 20),
-                      Text('已绑定服务器', style: theme.textTheme.labelLarge),
+                      Text(l10n.remoteBoundServers, style: theme.textTheme.labelLarge),
                       for (final item in servers)
                         ListTile(
                           dense: true,
@@ -206,7 +210,7 @@ class _SelfHostedLoginSheetState extends ConsumerState<SelfHostedLoginSheet> {
                             overflow: TextOverflow.ellipsis,
                           ),
                           subtitle: item.origin == active
-                              ? const Text('当前服务器')
+                              ? Text(l10n.remoteCurrentServer)
                               : null,
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
@@ -222,11 +226,11 @@ class _SelfHostedLoginSheetState extends ConsumerState<SelfHostedLoginSheet> {
                                               .useServer(item.origin);
                                           if (mounted) navigator.pop(true);
                                         },
-                                  child: const Text('切换'),
+                                  child: Text(l10n.remoteSwitch),
                                 ),
                               TextButton(
                                 onPressed: _busy ? null : () => _unbind(item.origin),
-                                child: Text(item.origin == active ? '解绑' : '移除'),
+                                child: Text(item.origin == active ? l10n.remoteUnbind : l10n.remoteRemove),
                               ),
                             ],
                           ),
@@ -235,7 +239,7 @@ class _SelfHostedLoginSheetState extends ConsumerState<SelfHostedLoginSheet> {
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 4),
                       child: Text(
-                        '或使用账号登录（备用）',
+                        l10n.remoteOrAccountLogin,
                         textAlign: TextAlign.center,
                         style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
                       ),

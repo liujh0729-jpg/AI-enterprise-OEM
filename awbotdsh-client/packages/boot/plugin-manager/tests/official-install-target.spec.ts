@@ -70,12 +70,19 @@ it.each(['missing', 'duplicate'])('refuses a %s workspace package without offeri
 })
 
 it.each([
-  { version: '0.1.0' }, { private: true }, { dsh: {} },
+  { private: true }, { dsh: {} },
 ])('refuses a workspace package with invalid release or bundle metadata: %j', (changes) => {
   const { anchor, directory } = fixture()
   const file = join(directory, 'package.json')
   writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), ...changes }))
   expect(() => officialBundleInstallTarget(name, anchor, version)).toThrow('must declare a public bundle at DSH version')
+})
+
+it('still offers a workspace package built for another DSH version, so the installation run reports the mismatch', () => {
+  const { anchor, directory } = fixture()
+  const file = join(directory, 'package.json')
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), version: '9.9.9' }))
+  expect(officialBundleInstallTarget(name, anchor, version)).toEqual({ spec: `link:${directory}`, version })
 })
 
 it.each(['missing-main', 'missing-output', 'directory-output'])('refuses an unbuilt workspace package: %s', (kind) => {

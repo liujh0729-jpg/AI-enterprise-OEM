@@ -2049,7 +2049,8 @@ export interface Config {
    * for example the container's own Pod address from `hostname -i`. A loopback
    * literal (any address in 127/8, `::1`, or a mapped form of either) keeps the
    * server on this machine; any other literal serves the network that address
-   * belongs to, over plain HTTP unless `tls` is set. The unspecified address —
+   * belongs to, over HTTPS when `tls` is set and over plain HTTP only with
+   * `allowPlaintextLan`. The unspecified address —
    * IPv4 any, IPv6 any, and the IPv4-mapped forms of IPv4 any — is rejected at
    * load: it would expose the port on every interface at once.
    */
@@ -2065,6 +2066,12 @@ export interface Config {
    * over plain HTTP.
    */
   tls?: TlsConfig
+  /**
+   * Allow plain HTTP on a non-loopback address. Without `tls`, binding any
+   * address outside loopback serves cookies and request bodies to the network
+   * in cleartext, so activation rejects it unless this is true. @default false
+   */
+  allowPlaintextLan?: boolean
   /** Response compression for socket-backed HTTP requests. @default 'none' */
   compression?: 'none' | 'gzip'
   /** Gzip DEFLATE level from 0 through 9. @default 1 */

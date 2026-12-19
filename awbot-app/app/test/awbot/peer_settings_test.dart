@@ -109,11 +109,5 @@ void main() {
       expect(current, '');
       expect(applied, isFalse);
     });
-
-    test('日志里的密钥只留末四位', () {
-      expect(maskSecret('sk-1234567890'), '*********7890');
-      expect(maskSecret(''), '空');
-      expect(maskSecret('ab'), '**');
-    });
   });
 }

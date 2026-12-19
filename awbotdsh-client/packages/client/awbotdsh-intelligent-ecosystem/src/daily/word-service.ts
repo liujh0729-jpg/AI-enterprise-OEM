@@ -7,34 +7,62 @@
  * 旧版「章节 + Markdown」库文件整体忽略，不做内容迁移。
  */
 import { randomUUID } from 'node:crypto'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { parseJsonReply, type LlmRunner } from '../llm.ts'
 import { pluginRoot } from '../settings.ts'
 import { JsonDatabase } from '../shared/json-database.ts'
-import { buildRichDocx, importDocxParagraphs, type DocxPageSettings, type DocxRichBlock } from './docx.ts'
+import { buildRichDocx, importDocxFootnotes, importDocxPageSettings, importDocxParagraphs, importDocxRichBlocks, type DocxPageSettings, type DocxRichBlock } from './docx.ts'
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import { extractEntry, readCentralDirectory } from './xlsx-codec.ts'
+import { buildCheckResult, isPlaceholder, stripXmlInvalid, type IssueDraft } from './office/checks.ts'
+import { formatWordDocument, type WordFormatOptions, type WordFormatResult } from './office/word-format.ts'
+import {
+  aiToneRewritePlan,
+  applyAiToneRewrites,
+  detectAiTone,
+  selectedAiToneLevels,
+  type AiToneReport,
+  type AiToneRewriteOptions,
+  type AiToneRewriteResult,
+} from './office/ai-tone.ts'
+import { AI_TONE_REWRITE_PROMPT, OFFICE_EDIT_RULES, WORD_WRITING_GUIDE } from './office/prompts.ts'
+import type { OfficeDocumentAdapter } from './office-adapter.ts'
+import type { OfficeCheckResult } from './office/types.ts'
 import type {
   WordAlign,
   WordApplyResult,
   WordBlock,
+  WordBookmarkBlock,
+  WordComment,
   WordDatabase,
   WordDoc,
   WordExport,
+  WordFootnote,
+  WordFootnoteRefBlock,
   WordGenerateResult,
   WordOperation,
   WordOutlineItem,
   WordPage,
   WordParagraphBlock,
   WordParagraphStyle,
+  WordProperties,
+  WordRevision,
+  WordRevisionKind,
   WordRun,
   WordSelection,
   WordSummary,
+  WordTableStyle,
+  WordTocBlock,
+  WordTocEntry,
 } from './word-types.ts'
+import { patchZip } from './office/zip-patch.ts'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 
 export type {
   WordAlign,
   WordApplyResult,
   WordBlock,
+  WordComment,
   WordDatabase,
   WordDoc,
   WordExport,
@@ -44,11 +72,17 @@ export type {
   WordPage,
   WordParagraphBlock,
   WordParagraphStyle,
+  WordProperties,
+  WordRevision,
+  WordRevisionKind,
   WordRun,
   WordSelection,
   WordSummary,
   WordTableBlock,
+  WordTableStyle,
   WordPageBreakBlock,
+  WordTocBlock,
+  WordTocEntry,
 } from './word-types.ts'
 
 const MAX_DOCS = 200
@@ -70,7 +104,7 @@ const MAX_IMAGE_WIDTH = 900
 export const DEFAULT_PAGE: WordPage = { size: 'a4', marginTop: 72, marginRight: 72, marginBottom: 72, marginLeft: 72 }
 
 /** 段落样式闭集，供校验与界面样式库使用。 */
-export const PARAGRAPH_STYLES: readonly WordParagraphStyle[] = ['normal', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'quote', 'bullet', 'number']
+export const PARAGRAPH_STYLES: readonly WordParagraphStyle[] = ['normal', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'quote', 'bullet', 'number', 'toc1', 'toc2', 'toc3']
 
 /** 对齐闭集。 */
 export const PARAGRAPH_ALIGNS: readonly WordAlign[] = ['left', 'center', 'right', 'justify']
@@ -79,16 +113,21 @@ export const PARAGRAPH_ALIGNS: readonly WordAlign[] = ['left', 'center', 'right'
 export const WORD_OPS_PROMPT = [
   '你是 Word 文档编辑助手。根据用户指令，只输出要执行的编辑操作，不要重写整篇文档。',
   '输出 JSON 对象：{ "summary": "一句话说明改了什么", "operations": [ ... ] }。',
-  'operations 只允许以下五种（blockId / index 必须来自给定的文档结构）：',
+  'operations 只允许以下操作（blockId / index 必须来自给定的文档结构）：',
   '- { "op": "replaceBlock", "blockId": "块 id", "block": { 完整的新块 } }',
-  '- { "op": "insertBlock", "index": 插入位置（0 起，等于块数即末尾）, "block": { 新块 } }',
+  '- { "op": "insertBlock", "index": 插入位置（0 起，范围 0 到当前块数，等于块数即末尾）, "block": { 新块 } }',
   '- { "op": "removeBlock", "blockId": "块 id" }',
   '- { "op": "setRuns", "blockId": "段落块 id", "runs": [ { "text": "...", "bold": true } ] }',
   '- { "op": "setStyle", "blockId": "段落块 id", "style": "normal|h1|h2|h3|h4|h5|h6|quote|bullet|number" }',
+  '- { "op": "setTable", "blockId": "表格块 id", "rows": [ ["表头"], ["值"] ] }',
+  '- { "op": "setParagraphFormat", "blockId": "段落块 id", "style"?: "样式", "align"?: "left|center|right|justify|null", "indent"?: 0-360 或 null }',
+  '- { "op": "findReplace", "find": "原文", "replace": "新文", "blockId"?: "只在该块内替换", "matchCase"?: false, "all"?: true }',
+  '操作按数组顺序依次生效；同一回复里多次插入时，每次的 index 按前面插入后的最新块序列计算。',
   '块格式：段落 { "type": "paragraph", "style": "normal", "runs": [ { "text": "..." } ] }；',
   '表格 { "type": "table", "rows": [ ["表头", "表头"], ["值", "值"] ] }；分页 { "type": "page-break" }。',
   '行内格式字段：bold / italic / underline / strike / color（RRGGBB）/ highlight / fontFamily / fontSize / href（http、https 或 mailto 链接）。不要输出图片块。',
-  '只输出 JSON，不要解释。',
+  WORD_WRITING_GUIDE,
+  ...OFFICE_EDIT_RULES,
 ].join('\n')
 
 /** 起草提示词：按主题或要求生成整篇文档的块。 */
@@ -97,7 +136,8 @@ export const WORD_DRAFT_PROMPT = [
   '输出 JSON 对象：{ "title": "文档标题", "blocks": [ ... ] }。',
   'blocks 是块数组，按阅读顺序：段落 { "type": "paragraph", "style": "normal|h1|h2|h3|h4|h5|h6|quote|bullet|number", "runs": [ { "text": "..." } ] }；',
   '表格 { "type": "table", "rows": [ ["表头"], ["值"] ] }。用 h1 作章节标题、h2 / h3 作小节，表格只放对比与指标。',
-  '不编造数据、编号或引用，缺少信息时写「【待补充】」。只输出 JSON，不要解释。',
+  '不编造数据、编号或引用，缺少信息时写「待补充」。只输出 JSON，不要解释。',
+  WORD_WRITING_GUIDE,
 ].join('\n')
 
 function wordFile(): string {
@@ -148,7 +188,7 @@ export function hrefOf(value: unknown): string | undefined {
 export function normalizeRun(raw: unknown): WordRun | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const row = raw as Record<string, unknown>
-  const text = textOf(row.text, MAX_RUN_CHARS)
+  const text = stripXmlInvalid(textOf(row.text, MAX_RUN_CHARS))
   if (!text) return null
   const run: WordRun = { text }
   for (const key of ['bold', 'italic', 'underline', 'strike'] as const) {
@@ -185,11 +225,33 @@ function normalizeRows(value: unknown): string[][] | null {
   if (!Array.isArray(value)) return null
   const rows = value
     .slice(0, MAX_TABLE_ROWS)
-    .map(row => (Array.isArray(row) ? row.slice(0, MAX_TABLE_COLUMNS).map(cell => (typeof cell === 'string' ? cell.slice(0, 2000) : String(cell ?? ''))) : []))
+    .map(row => (Array.isArray(row) ? row.slice(0, MAX_TABLE_COLUMNS).map(cell => stripXmlInvalid(typeof cell === 'string' ? cell.slice(0, 2000) : String(cell ?? ''))) : []))
     .filter(row => row.length > 0)
   if (!rows.length) return null
   const columns = Math.max(1, ...rows.map(row => row.length))
   return rows.map(row => Array.from({ length: columns }, (_, index) => row[index] ?? ''))
+}
+
+/** 表格样式归一：只保留合法字体、字号、对齐与颜色。 */
+function normalizeTableStyle(raw: unknown): WordTableStyle | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const input = raw as Record<string, unknown>
+  const fontFamily = textOf(input.fontFamily, 100).trim()
+  const headerFontFamily = textOf(input.headerFontFamily, 100).trim()
+  const alignment = input.alignment === 'left' || input.alignment === 'center' || input.alignment === 'right' || input.alignment === 'smart'
+    ? input.alignment
+    : undefined
+  const borderColor = colorOf(input.borderColor)
+  const style: WordTableStyle = {
+    ...(fontFamily ? { fontFamily } : {}),
+    ...(input.fontSize !== undefined ? { fontSize: Math.round(clampNumber(input.fontSize, 6, 72, 12) * 10) / 10 } : {}),
+    ...(headerFontFamily ? { headerFontFamily } : {}),
+    ...(typeof input.headerBold === 'boolean' ? { headerBold: input.headerBold } : {}),
+    ...(input.lineSpacing !== undefined ? { lineSpacing: Math.round(clampNumber(input.lineSpacing, 8, 120, 22) * 10) / 10 } : {}),
+    ...(alignment ? { alignment } : {}),
+    ...(borderColor ? { borderColor } : {}),
+  }
+  return Object.keys(style).length ? style : undefined
 }
 
 /**
@@ -206,11 +268,15 @@ export function normalizeBlock(raw: unknown, id: string = randomUUID()): WordBlo
     const align = alignOf(row.align)
     if (align) block.align = align
     if (row.indent !== undefined) block.indent = clampNumber(row.indent, 0, 360, 0)
+    if (row.firstLineIndent !== undefined) block.firstLineIndent = Math.round(clampNumber(row.firstLineIndent, 0, 360, 0) * 10) / 10
+    if (row.lineSpacing !== undefined) block.lineSpacing = Math.round(clampNumber(row.lineSpacing, 8, 120, 24) * 10) / 10
     return block
   }
   if (type === 'table') {
     const rows = normalizeRows(row.rows)
-    return rows ? { id, type: 'table', rows } : null
+    if (!rows) return null
+    const style = normalizeTableStyle(row.style)
+    return { id, type: 'table', rows, ...(style ? { style } : {}) }
   }
   if (type === 'image') {
     const base64 = textOf(row.base64, MAX_IMAGE_BASE64).replace(/^data:[^,]*,/, '').replace(/\s+/g, '')
@@ -218,19 +284,123 @@ export function normalizeBlock(raw: unknown, id: string = randomUUID()): WordBlo
     const mime = textOf(row.mime, 100).trim().toLowerCase() || 'image/png'
     return { id, type: 'image', mime, base64, width: Math.round(clampNumber(row.width, 16, MAX_IMAGE_WIDTH, 480)) }
   }
+  if (type === 'toc') {
+    const entries = Array.isArray(row.entries)
+      ? row.entries.flatMap((item): WordTocEntry[] => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return []
+        const entry = item as Record<string, unknown>
+        const level = Math.min(6, Math.max(1, Math.floor(Number(entry.level) || 1)))
+        const text = stripXmlInvalid(typeof entry.text === 'string' ? entry.text : '').trim().slice(0, 500)
+        if (!text) return []
+        const blockId = typeof entry.blockId === 'string' ? entry.blockId.slice(0, 80) : ''
+        return [{ level, text, ...(blockId ? { blockId } : {}) }]
+      }).slice(0, 500)
+      : []
+    const minLevel = Math.min(6, Math.max(1, Math.floor(Number(row.minLevel) || 1)))
+    const maxLevel = Math.min(6, Math.max(minLevel, Math.floor(Number(row.maxLevel) || 3)))
+    return {
+      id, type: 'toc',
+      title: stripXmlInvalid(typeof row.title === 'string' ? row.title : '').trim().slice(0, 200) || '目录',
+      minLevel, maxLevel, entries,
+    }
+  }
+  if (type === 'footnote-ref') {
+    const footnoteId = stripXmlInvalid(typeof row.footnoteId === 'string' ? row.footnoteId : '').trim().slice(0, 80)
+    return footnoteId ? { id, type: 'footnote-ref', footnoteId } : null
+  }
+  if (type === 'bookmark') {
+    const name = typeof row.name === 'string' ? row.name.trim().slice(0, 40) : ''
+    if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(name)) return null
+    const target = typeof row.target === 'string' ? row.target.trim().slice(0, 40) : ''
+    const text = stripXmlInvalid(typeof row.text === 'string' ? row.text : '').trim().slice(0, 500)
+    return {
+      id, type: 'bookmark', name,
+      ...(target ? { target } : {}),
+      ...(text ? { text } : {}),
+    }
+  }
   if (type === 'page-break') return { id, type: 'page-break' }
   return null
 }
 
-/** 页面设置归一：只认 A4，页边距 0-360 磅。 */
+function normalizeProperties(raw: unknown): WordProperties | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const input = raw as Record<string, unknown>
+  const pick = (key: string): string | undefined => {
+    const value = input[key]
+    return typeof value === 'string' && value.trim() ? stripXmlInvalid(value).trim().slice(0, 500) : undefined
+  }
+  const props: WordProperties = {}
+  const assign = (key: keyof WordProperties): void => {
+    const value = pick(key)
+    if (value) props[key] = value
+  }
+  assign('subject')
+  assign('author')
+  assign('keywords')
+  assign('category')
+  assign('company')
+  assign('description')
+  assign('lastModifiedBy')
+  return Object.keys(props).length ? props : undefined
+}
+
+function normalizeComments(raw: unknown): WordComment[] {
+  if (!Array.isArray(raw)) return []
+  return raw.flatMap((item): WordComment[] => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return []
+    const row = item as Record<string, unknown>
+    const blockId = typeof row.blockId === 'string' ? row.blockId.slice(0, 80) : ''
+    const text = stripXmlInvalid(typeof row.text === 'string' ? row.text : '').trim().slice(0, 2000)
+    if (!blockId || !text) return []
+    const quote = typeof row.quote === 'string' ? stripXmlInvalid(row.quote).trim().slice(0, 500) : ''
+    return [{
+      id: typeof row.id === 'string' && row.id ? row.id.slice(0, 80) : randomUUID(),
+      blockId, text,
+      author: stripXmlInvalid(typeof row.author === 'string' && row.author.trim() ? row.author : '批注者').trim().slice(0, 80) || '批注者',
+      createdAt: typeof row.createdAt === 'string' ? row.createdAt : nowIso(),
+      ...(quote ? { quote } : {}),
+      ...(row.resolved === true ? { resolved: true } : {}),
+    }]
+  }).slice(0, 500)
+}
+
+function normalizeRevisions(raw: unknown): WordRevision[] {
+  if (!Array.isArray(raw)) return []
+  return raw.flatMap((item): WordRevision[] => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return []
+    const row = item as Record<string, unknown>
+    const blockId = typeof row.blockId === 'string' ? row.blockId.slice(0, 80) : ''
+    if (!blockId) return []
+    const kind: WordRevisionKind = row.kind === 'insert' || row.kind === 'delete' || row.kind === 'replace' || row.kind === 'format' ? row.kind : 'replace'
+    const status = row.status === 'accepted' || row.status === 'rejected' ? row.status : 'pending'
+    const before = normalizeBlock(row.before, blockId)
+    const after = normalizeBlock(row.after, blockId)
+    return [{
+      id: typeof row.id === 'string' && row.id ? row.id.slice(0, 80) : randomUUID(),
+      blockId, kind, status,
+      summary: stripXmlInvalid(typeof row.summary === 'string' ? row.summary : '').trim().slice(0, 300) || '修改块内容',
+      ...(before ? { before } : {}),
+      ...(after ? { after } : {}),
+      author: stripXmlInvalid(typeof row.author === 'string' && row.author.trim() ? row.author : 'AI').trim().slice(0, 80) || 'AI',
+      createdAt: typeof row.createdAt === 'string' ? row.createdAt : nowIso(),
+    }]
+  }).slice(0, 500)
+}
+
+/** 页面设置归一：只认 A4，页边距 0-360 磅；页眉页脚为纯文本。 */
 export function normalizePage(raw: unknown): WordPage {
   const row = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {}
+  const header = typeof row.header === 'string' ? stripXmlInvalid(row.header).slice(0, 2000) : ''
+  const footer = typeof row.footer === 'string' ? stripXmlInvalid(row.footer).slice(0, 2000) : ''
   return {
     size: 'a4',
     marginTop: Math.round(clampNumber(row.marginTop, 0, 360, DEFAULT_PAGE.marginTop)),
     marginRight: Math.round(clampNumber(row.marginRight, 0, 360, DEFAULT_PAGE.marginRight)),
     marginBottom: Math.round(clampNumber(row.marginBottom, 0, 360, DEFAULT_PAGE.marginBottom)),
     marginLeft: Math.round(clampNumber(row.marginLeft, 0, 360, DEFAULT_PAGE.marginLeft)),
+    ...(header ? { header } : {}),
+    ...(footer ? { footer } : {}),
   }
 }
 
@@ -260,14 +430,42 @@ function normalizeDoc(raw: unknown): WordDoc | null {
   const id = Math.floor(Number(row.id) || 0)
   if (id <= 0) return null
   const blocks = normalizeBlocks(row.blocks)
+  const comments = normalizeComments(row.comments)
+  const revisions = normalizeRevisions(row.revisions)
+  const properties = normalizeProperties(row.properties)
+  const footnotes = normalizeFootnotes(row.footnotes)
+  const blockIds = new Set(blocks.flatMap(block => block.type === 'footnote-ref' ? [block.footnoteId] : []))
+  const keptFootnotes = footnotes.filter(footnote => blockIds.has(footnote.id))
   return {
     id,
     title: textOf(row.title, MAX_TITLE).trim() || `文档 ${id}`,
     blocks: blocks.length ? blocks : blankBlocks(),
     page: normalizePage(row.page),
+    ...(comments.length ? { comments } : {}),
+    ...(revisions.length ? { revisions } : {}),
+    ...(properties ? { properties } : {}),
+    ...(keptFootnotes.length ? { footnotes: keptFootnotes } : {}),
+    ...(row.trackChanges === true ? { trackChanges: true } : {}),
     createdAt: textOf(row.createdAt, 40) || nowIso(),
     updatedAt: textOf(row.updatedAt, 40) || nowIso(),
   }
+}
+
+function normalizeFootnotes(value: unknown): WordFootnote[] {
+  if (!Array.isArray(value)) return []
+  const seen = new Set<string>()
+  const out: WordFootnote[] = []
+  for (const item of value.slice(0, 500)) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const row = item as Record<string, unknown>
+    const id = typeof row.id === 'string' ? row.id.trim().slice(0, 80) : ''
+    const text = stripXmlInvalid(typeof row.text === 'string' ? row.text : '').trim().slice(0, 5000)
+    if (!id || !text || seen.has(id)) continue
+    seen.add(id)
+    const author = typeof row.author === 'string' ? stripXmlInvalid(row.author).trim().slice(0, 100) : ''
+    out.push({ id, text, ...(author ? { author } : {}) })
+  }
+  return out
 }
 
 function emptyDb(): WordDatabase {
@@ -289,6 +487,9 @@ export function blockText(block: WordBlock): string {
   if (block.type === 'paragraph') return block.runs.map(run => run.text).join('')
   if (block.type === 'table') return block.rows.map(row => row.join(' | ')).join(' / ')
   if (block.type === 'image') return `[图片 ${block.mime} ${block.width}px]`
+  if (block.type === 'toc') return `${block.title}: ${block.entries.map(entry => entry.text).join(' / ')}`
+  if (block.type === 'footnote-ref') return `[脚注 ${block.footnoteId}]`
+  if (block.type === 'bookmark') return block.target ? `[交叉引用 ${block.target}: ${block.text ?? ''}]` : `[书签 ${block.name}]`
   return '[分页]'
 }
 
@@ -300,7 +501,8 @@ function charCount(doc: WordDoc): number {
 function outlinePrompt(doc: WordDoc): string {
   return doc.blocks
     .map((block, index) => {
-      const head = block.type === 'paragraph' ? `[${index}] ${block.id} 段落/${block.style}` : `[${index}] ${block.id} ${block.type === 'table' ? '表格' : block.type === 'image' ? '图片' : '分页'}`
+      const head = block.type === 'paragraph' ? `[${index}] ${block.id} 段落/${block.style}`
+        : `[${index}] ${block.id} ${block.type === 'table' ? '表格' : block.type === 'image' ? '图片' : block.type === 'toc' ? '目录' : '分页'}`
       const body = blockText(block).replace(/\s+/g, ' ').slice(0, 120)
       return body ? `${head}：${body}` : `${head}：（空）`
     })
@@ -311,6 +513,10 @@ function outlinePrompt(doc: WordDoc): string {
 interface HistoryEntry {
   blocks: WordBlock[]
   title: string
+  comments?: WordComment[]
+  revisions?: WordRevision[]
+  properties?: WordProperties
+  trackChanges?: boolean
   label?: string
   instruction?: string
   at?: string
@@ -323,12 +529,26 @@ interface History {
 }
 
 function snapshot(doc: WordDoc): HistoryEntry {
-  return { blocks: structuredClone(doc.blocks), title: doc.title }
+  return {
+    blocks: structuredClone(doc.blocks), title: doc.title,
+    ...(doc.comments ? { comments: structuredClone(doc.comments) } : {}),
+    ...(doc.revisions ? { revisions: structuredClone(doc.revisions) } : {}),
+    ...(doc.properties ? { properties: structuredClone(doc.properties) } : {}),
+    ...(doc.trackChanges ? { trackChanges: true } : {}),
+  }
 }
 
 function restore(doc: WordDoc, entry: HistoryEntry): void {
   doc.blocks = structuredClone(entry.blocks)
   doc.title = entry.title
+  if (entry.comments) doc.comments = structuredClone(entry.comments)
+  else delete doc.comments
+  if (entry.revisions) doc.revisions = structuredClone(entry.revisions)
+  else delete doc.revisions
+  if (entry.properties) doc.properties = structuredClone(entry.properties)
+  else delete doc.properties
+  if (entry.trackChanges) doc.trackChanges = true
+  else delete doc.trackChanges
   doc.updatedAt = nowIso()
 }
 
@@ -355,6 +575,8 @@ export interface WordDeps {
   knowledge(project: string, query: string, limit: number): string
   /** 按技能名取技能正文；未知技能返回空串。 */
   skill(name: string): Promise<string>
+  /** 桌面端 Office 引擎：用于打开旧版 .doc 等格式。 */
+  office?: OfficeDocumentAdapter
 }
 
 /**
@@ -420,6 +642,7 @@ export function parseWordOperations(reply: unknown, doc: WordDoc): WordOperation
   if (list.length > 50) throw new Error(`操作条数 ${list.length} 超过单次 50 条的上限`)
   const known = new Set(doc.blocks.map(block => block.id))
   const operations: WordOperation[] = []
+  let virtualLength = doc.blocks.length
   for (const [index, item] of list.entries()) {
     const label = `第 ${index + 1} 条操作`
     if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error(`${label}：操作必须是对象`)
@@ -437,11 +660,16 @@ export function parseWordOperations(reply: unknown, doc: WordDoc): WordOperation
           break
         }
         case 'insertBlock': {
-          const index = Math.floor(Number(row.index))
-          if (!Number.isInteger(index) || index < 0 || index > doc.blocks.length) throw new Error(`index 必须是 0 到 ${doc.blocks.length} 之间的整数`)
+          // 模型偶尔按 1 起或按顺序累计下标：插入位置收敛到当前序列末尾，避免单条越界让整次编辑失败。
+          const parsed = Number(row.index)
+          const rawIndex = row.index === undefined || row.index === null || !Number.isFinite(parsed)
+            ? virtualLength
+            : Math.trunc(parsed)
+          const index = Math.max(0, Math.min(virtualLength, rawIndex))
           const block = normalizeBlock(row.block)
           if (!block) throw new Error('block 不是合法的块')
           operations.push({ op: 'insertBlock', index, block })
+          virtualLength += 1
           break
         }
         case 'removeBlock': {
@@ -470,8 +698,72 @@ export function parseWordOperations(reply: unknown, doc: WordDoc): WordOperation
           operations.push({ op: 'setStyle', blockId, style: style as WordParagraphStyle })
           break
         }
+        case 'setTable': {
+          if (!blockId) throw new Error('缺少 blockId')
+          const target = doc.blocks.find(block => block.id === blockId)
+          if (!target) throw new Error(`块 ${blockId} 不存在`)
+          if (target.type !== 'table') throw new Error(`块 ${blockId} 不是表格，不能用 setTable`)
+          const rows = normalizeRows(row.rows)
+          if (!rows) throw new Error('rows 必须是非空二维数组')
+          operations.push({ op: 'setTable', blockId, rows })
+          break
+        }
+        case 'setParagraphFormat': {
+          if (!blockId) throw new Error('缺少 blockId')
+          const target = doc.blocks.find(block => block.id === blockId)
+          if (!target) throw new Error(`块 ${blockId} 不存在`)
+          if (target.type !== 'paragraph') throw new Error(`块 ${blockId} 不是段落，不能设置段落格式`)
+          const next: Extract<WordOperation, { op: 'setParagraphFormat' }> = { op: 'setParagraphFormat', blockId }
+          if (row.style !== undefined) {
+            const style = typeof row.style === 'string' ? row.style : ''
+            if (!(PARAGRAPH_STYLES as readonly string[]).includes(style)) throw new Error(`不支持的段落样式「${style}」`)
+            next.style = style as WordParagraphStyle
+          }
+          if (row.align !== undefined) {
+            if (row.align === null || row.align === '') next.align = null
+            else {
+              const align = alignOf(row.align)
+              if (!align) {
+                const label = typeof row.align === 'string' ? row.align : JSON.stringify(row.align)
+                throw new Error(`不支持的对齐方式「${label}」`)
+              }
+              next.align = align
+            }
+          }
+          if (row.indent !== undefined) {
+            if (row.indent === null || row.indent === '') next.indent = null
+            else {
+              const parsed = Number(row.indent)
+              if (!Number.isFinite(parsed)) throw new Error('indent 必须是 0-360 的数字')
+              next.indent = Math.round(Math.min(360, Math.max(0, parsed)))
+            }
+          }
+          if (next.style === undefined && next.align === undefined && next.indent === undefined) throw new Error('至少提供 style / align / indent 其中之一')
+          operations.push(next)
+          break
+        }
+        case 'findReplace': {
+          const find = typeof row.find === 'string' ? stripXmlInvalid(row.find) : ''
+          if (!find) throw new Error('find 不能为空')
+          if (find.length > 2000) throw new Error('find 超过 2000 字符上限')
+          const replace = typeof row.replace === 'string' ? stripXmlInvalid(row.replace).slice(0, MAX_RUN_CHARS) : ''
+          let targetBlockId: string | undefined
+          if (row.blockId !== undefined && row.blockId !== null && row.blockId !== '') {
+            targetBlockId = typeof row.blockId === 'string' ? row.blockId.trim() : ''
+            const target = doc.blocks.find(block => block.id === targetBlockId)
+            if (!target) throw new Error(`块 ${targetBlockId} 不存在`)
+            if (target.type === 'image' || target.type === 'page-break') throw new Error(`块 ${targetBlockId} 不支持文本替换`)
+          }
+          operations.push({
+            op: 'findReplace', find, replace,
+            ...(targetBlockId ? { blockId: targetBlockId } : {}),
+            ...(row.matchCase === true ? { matchCase: true } : {}),
+            ...(row.all === false ? { all: false } : {}),
+          })
+          break
+        }
         default:
-          throw new Error(`不支持的操作类型「${op || '空'}」（可用 replaceBlock/insertBlock/removeBlock/setRuns/setStyle）`)
+          throw new Error(`不支持的操作类型「${op || '空'}」（可用 replaceBlock/insertBlock/removeBlock/setRuns/setStyle/setTable/setParagraphFormat/findReplace）`)
       }
     } catch (error) {
       throw new Error(`${label}：${error instanceof Error ? error.message : String(error)}`)
@@ -522,6 +814,62 @@ export function applyWordOperations(blocks: WordBlock[], operations: WordOperati
         const target = paragraphAt(draft, operation.blockId, fail)
         target.style = operation.style
         changes.push(`第 ${draft.indexOf(target) + 1} 段样式改为 ${operation.style}`)
+        break
+      }
+      case 'setTable': {
+        const at = draft.findIndex(block => block.id === operation.blockId)
+        if (at < 0) fail(`块 ${operation.blockId} 不存在`)
+        const target = draft[at]
+        if (!target || target.type !== 'table') fail(`块 ${operation.blockId} 不是表格`)
+        if (at >= 0) draft[at] = { id: operation.blockId, type: 'table', rows: operation.rows.map(row => [...row]) }
+        changes.push(`替换第 ${at + 1} 块表格（${operation.rows.length} 行 × ${operation.rows[0]?.length ?? 0} 列）`)
+        break
+      }
+      case 'setParagraphFormat': {
+        const target = paragraphAt(draft, operation.blockId, fail)
+        if (operation.style !== undefined) target.style = operation.style
+        if (operation.align === null) delete target.align
+        else if (operation.align !== undefined) target.align = operation.align
+        if (operation.indent === null) delete target.indent
+        else if (operation.indent !== undefined) target.indent = operation.indent
+        changes.push(`第 ${draft.indexOf(target) + 1} 段格式已更新`)
+        break
+      }
+      case 'findReplace': {
+        const matchCase = operation.matchCase === true
+        const needle = matchCase ? operation.find : operation.find.toLowerCase()
+        let remaining = operation.all === false ? 1 : Number.POSITIVE_INFINITY
+        let replaced = 0
+        const replaceInText = (input: string): string => {
+          if (remaining <= 0) return input
+          let out = ''
+          let rest = input
+          while (rest) {
+            const haystack = matchCase ? rest : rest.toLowerCase()
+            const at = haystack.indexOf(needle)
+            if (at < 0) { out += rest; break }
+            out += rest.slice(0, at) + operation.replace
+            rest = rest.slice(at + operation.find.length)
+            replaced += 1
+            remaining -= 1
+            if (remaining <= 0) { out += rest; break }
+          }
+          return out
+        }
+        const targets = operation.blockId
+          ? draft.filter(block => block.id === operation.blockId)
+          : draft
+        if (operation.blockId && !targets.length) fail(`块 ${operation.blockId} 不存在`)
+        for (const block of targets) {
+          if (block.type === 'paragraph') {
+            for (const run of block.runs) run.text = replaceInText(run.text)
+          } else if (block.type === 'table') {
+            block.rows = block.rows.map(row => row.map(cell => replaceInText(cell)))
+          }
+        }
+        changes.push(replaced
+          ? `替换 ${replaced} 处「${operation.find.slice(0, 20)}」→「${operation.replace.slice(0, 20)}」`
+          : `未找到「${operation.find.slice(0, 20)}」，未产生替换`)
         break
       }
     }
@@ -633,7 +981,7 @@ function paragraphBlock(
  */
 export function inlineRuns(text: string): WordRun[] {
   const runs: WordRun[] = []
-  const pattern = /(\*\*[^*]+\*\*|__[^_]+__|\*[^*\s][^*]*\*|_[^_\s][^_]*_|~~[^~]+~~|`[^`]+`|\[([^\]]+)\]\([^)]*\))/
+  const pattern = /(\*\*[^*]+\*\*|__[^_]+__|\*[^*\s][^*]*\*|_[^_\s][^_]*_|~~[^~]+~~|`[^`]+`|\[([^\]]+)\]\(([^)]*)\))/
   let rest = text
   while (rest) {
     const match = rest.match(pattern)
@@ -643,8 +991,10 @@ export function inlineRuns(text: string): WordRun[] {
     }
     if (match.index > 0) runs.push({ text: rest.slice(0, match.index) })
     const token = match[0]
-    if (match[2] !== undefined) runs.push({ text: match[2] })
-    else if (token.startsWith('**') || token.startsWith('__')) runs.push({ text: token.slice(2, -2), bold: true })
+    if (match[2] !== undefined) {
+      const href = hrefOf(match[3] ?? '')
+      runs.push({ text: match[2], ...(href ? { href } : {}) })
+    } else if (token.startsWith('**') || token.startsWith('__')) runs.push({ text: token.slice(2, -2), bold: true })
     else if (token.startsWith('~~')) runs.push({ text: token.slice(2, -2), strike: true })
     else if (token.startsWith('`')) runs.push(codeRun(token.slice(1, -1)))
     else runs.push({ text: token.slice(1, -1), italic: true })
@@ -689,7 +1039,9 @@ export function markdownFromBlocks(blocks: WordBlock[]): string {
       continue
     }
     if (block.type === 'image') parts.push(`![图片](data:${block.mime};base64,${block.base64.slice(0, 32)}…)`)
-    else parts.push('---')
+    else if (block.type === 'toc') {
+      parts.push([`**${block.title}**`, ...block.entries.map(entry => `${'  '.repeat(Math.max(0, entry.level - 1))}- ${entry.text}`)].join('\n'))
+    } else parts.push('---')
   }
   return parts.join('\n\n')
 }
@@ -752,6 +1104,8 @@ function paragraphAttrs(block: WordParagraphBlock): string {
   const styles: string[] = []
   if (block.align) styles.push(`text-align:${block.align}`)
   if (block.indent) styles.push(`margin-left:${block.indent}pt`)
+  if (block.firstLineIndent) styles.push(`text-indent:${block.firstLineIndent}pt`)
+  if (block.lineSpacing) styles.push(`line-height:${block.lineSpacing}pt`)
   return styles.length ? ` style="${escapeHtml(styles.join(';'))}"` : ''
 }
 
@@ -791,13 +1145,35 @@ export function htmlFromBlocks(doc: WordDoc): string {
     }
     if (block.type === 'table') {
       const [header, ...rows] = block.rows
-      const head = header && header.length ? `<thead><tr>${header.map(cell => `<th>${escapeHtml(cell)}</th>`).join('')}</tr></thead>` : ''
-      const body = rows.length ? `<tbody>${rows.map(row => `<tr>${row.map(cell => `<td>${escapeHtml(cell)}</td>`).join('')}</tr>`).join('')}</tbody>` : ''
-      parts.push(`<table>${head}${body}</table>`)
+      const style = block.style
+      const tableStyle = [
+        'border-collapse:collapse;width:100%;margin:12px 0',
+        style?.fontFamily ? `font-family:${style.fontFamily}` : '',
+        style?.fontSize ? `font-size:${style.fontSize}pt` : '',
+        style?.borderColor ? `border-color:#${style.borderColor}` : '',
+      ].filter(Boolean).join(';')
+      const cellAlign = (rowIndex: number, columnIndex: number, cell: string): string => {
+        if (!style?.alignment || style.alignment === 'left') return 'left'
+        if (style.alignment === 'center') return 'center'
+        if (style.alignment === 'right') return 'right'
+        if (rowIndex === 0) return 'center'
+        if (cell.includes('合计') || cell.includes('总计')) return 'center'
+        if (header && (header[columnIndex] ?? '').includes('序号')) return 'center'
+        if (/^[-+]?(?:\d+(?:\.\d+)?|\.\d+)%?$/.test(cell.trim())) return 'right'
+        return cell.trim().length <= 4 ? 'center' : 'left'
+      }
+      const head = header && header.length ? `<thead><tr>${header.map((cell, columnIndex) => `<th style="text-align:${cellAlign(0, columnIndex, cell)}">${escapeHtml(cell)}</th>`).join('')}</tr></thead>` : ''
+      const body = rows.length ? `<tbody>${rows.map((row, rowOffset) => `<tr>${row.map((cell, columnIndex) => `<td style="text-align:${cellAlign(rowOffset + 1, columnIndex, cell)}">${escapeHtml(cell)}</td>`).join('')}</tr>`).join('')}</tbody>` : ''
+      parts.push(`<table style="${escapeHtml(tableStyle)}">${head}${body}</table>`)
       continue
     }
     if (block.type === 'image') {
       parts.push(`<img src="data:${escapeHtml(block.mime)};base64,${block.base64}" alt="" style="width:${block.width}px">`)
+      continue
+    }
+    if (block.type === 'toc') {
+      const items = block.entries.map(entry => `<li style="margin-left:${Math.max(0, entry.level - 1) * 20}px">${escapeHtml(entry.text)}</li>`).join('')
+      parts.push(`<nav class="toc"><strong>${escapeHtml(block.title)}</strong><ul>${items}</ul></nav>`)
       continue
     }
     parts.push('<hr>')
@@ -826,36 +1202,196 @@ function safeFilename(title: string, fallback: string): string {
 
 /** 文档 → DOCX 富文本块（图片按宽度换算，页面设置单独传）。 */
 function richBlocks(doc: WordDoc): DocxRichBlock[] {
+  const commentIdsByBlock = new Map<string, string[]>()
+  for (const comment of doc.comments ?? []) {
+    const list = commentIdsByBlock.get(comment.blockId) ?? []
+    list.push(comment.id)
+    commentIdsByBlock.set(comment.blockId, list)
+  }
   return doc.blocks.map((block): DocxRichBlock => {
     if (block.type === 'paragraph') {
+      const commentIds = commentIdsByBlock.get(block.id)
       return {
         kind: 'paragraph',
         style: block.style,
         runs: block.runs,
+        ...(commentIds?.length ? { commentIds } : {}),
         ...(block.align ? { align: block.align } : {}),
         ...(block.indent ? { indent: block.indent } : {}),
+        ...(block.firstLineIndent ? { firstLineIndent: block.firstLineIndent } : {}),
+        ...(block.lineSpacing ? { lineSpacing: block.lineSpacing } : {}),
       }
     }
-    if (block.type === 'table') return { kind: 'table', rows: block.rows }
+    if (block.type === 'table') return { kind: 'table', rows: block.rows, ...(block.style ? { style: block.style } : {}) }
     if (block.type === 'image') return { kind: 'image', image: { mime: block.mime, base64: block.base64, width: block.width } }
+    if (block.type === 'toc') {
+      return {
+        kind: 'toc', title: block.title,
+        minLevel: block.minLevel ?? 1, maxLevel: block.maxLevel ?? 3,
+        entries: block.entries.map(entry => ({ level: entry.level, text: entry.text })),
+      }
+    }
+    if (block.type === 'footnote-ref') return { kind: 'footnote-ref', footnoteId: block.footnoteId }
+    if (block.type === 'bookmark') {
+      return block.target
+        ? { kind: 'bookmark-ref', target: block.target, ...(block.text ? { text: block.text } : {}) }
+        : { kind: 'bookmark', name: block.name }
+    }
     return { kind: 'page-break' }
   })
 }
 
 function pageSettings(page: WordPage): DocxPageSettings {
-  return { marginTop: page.marginTop, marginRight: page.marginRight, marginBottom: page.marginBottom, marginLeft: page.marginLeft }
+  return {
+    marginTop: page.marginTop, marginRight: page.marginRight, marginBottom: page.marginBottom, marginLeft: page.marginLeft,
+    ...(page.header ? { header: page.header } : {}),
+    ...(page.footer ? { footer: page.footer } : {}),
+  }
+}
+
+/**
+ * 文档检查：标题跳级、重复标题、占位文本、空表、过长段落与空段落堆积。
+ * 纯函数，供界面、Agent 工具与测试共用。
+ */
+export function checkWordDocument(doc: WordDoc): OfficeCheckResult {
+  const drafts: IssueDraft[] = []
+  const hasContent = doc.blocks.some((block) => {
+    if (block.type === 'paragraph') return blockText(block).trim().length > 0
+    return block.type !== 'page-break'
+  })
+  if (!hasContent) {
+    drafts.push({
+      level: 'warning', code: 'WORD_EMPTY_DOCUMENT', path: '文档',
+      message: '文档还没有内容，可以先写标题或正文，或让 AI 起草初稿。',
+    })
+  }
+  let lastHeadingLevel = 0
+  let lastHeadingText = ''
+  let blankRun = 0
+  doc.blocks.forEach((block, index) => {
+    const path = `第 ${index + 1} 块`
+    if (block.type === 'paragraph') {
+      const text = blockText(block)
+      const trimmed = text.trim()
+      if (/^h[1-6]$/.test(block.style)) {
+        const level = Number(block.style.slice(1))
+        if ((lastHeadingLevel === 0 && level > 1) || (lastHeadingLevel > 0 && level > lastHeadingLevel + 1)) {
+          drafts.push({
+            level: 'warning', code: 'WORD_HEADING_SKIP', path,
+            blockId: block.id,
+            message: lastHeadingLevel === 0
+              ? `文档从 h${level} 开始，建议先使用 h1 作为文档标题或一级标题。`
+              : `标题层级从 h${lastHeadingLevel} 跳到 h${level}，中间缺少标题层级。`,
+          })
+        }
+        if (trimmed && trimmed === lastHeadingText) {
+          drafts.push({
+            level: 'warning', code: 'WORD_DUPLICATE_HEADING', path,
+            blockId: block.id, message: `标题「${trimmed.slice(0, 30)}」与上一个标题重复。`,
+          })
+        }
+        lastHeadingLevel = level
+        lastHeadingText = trimmed
+      }
+      if (isPlaceholder(text)) {
+        drafts.push({
+          level: 'warning', code: 'WORD_PLACEHOLDER', path,
+          blockId: block.id, message: `段落中包含未完成占位内容：${trimmed.slice(0, 40)}`,
+        })
+      }
+      if (trimmed.length > 1500) {
+        drafts.push({
+          level: 'info', code: 'WORD_LONG_PARAGRAPH', path,
+          blockId: block.id, message: `段落长 ${trimmed.length} 字，建议拆分为多段或列表。`,
+        })
+      }
+      if (!trimmed) {
+        blankRun += 1
+        if (blankRun === 3) {
+          drafts.push({
+            level: 'info', code: 'WORD_BLANK_RUN', path,
+            blockId: block.id, message: '连续出现多个空段落，建议删除多余空行。',
+          })
+        }
+      } else {
+        blankRun = 0
+      }
+      return
+    }
+    if (block.type === 'table') {
+      const empty = block.rows.every(row => row.every(cell => !cell.trim()))
+      if (empty) {
+        drafts.push({
+          level: 'warning', code: 'WORD_EMPTY_TABLE', path,
+          blockId: block.id, message: '表格没有任何内容，建议填写或删除。',
+        })
+      } else if (block.rows.some(row => row.some(cell => isPlaceholder(cell)))) {
+        drafts.push({
+          level: 'warning', code: 'WORD_TABLE_PLACEHOLDER', path,
+          blockId: block.id, message: '表格中包含待补充或占位文本。',
+        })
+      }
+      blankRun = 0
+      return
+    }
+    blankRun = 0
+  })
+  return buildCheckResult(drafts)
 }
 
 /**
  * Word 文档服务：块模型的增删改排、Markdown 导入、AI 指令编辑（可预演）、整篇起草、导出与撤销重做。
  * 所有写操作先复制草稿、校验通过才落盘；数据文件由 {@link JsonDatabase} 串行写。
  */
+/** HTML 片段 → Markdown 行内文本（支持标题 / 粗体 / 斜体 / 下划线 / 删除线 / 链接 / 代码 / 列表 / 表格）。 */
+function htmlInlineToMarkdown(fragment: string): string {
+  return fragment
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, '`$1`')
+    .replace(/<(?:strong|b)\b[^>]*>([\s\S]*?)<\/(?:strong|b)>/gi, '**$1**')
+    .replace(/<(?:em|i)\b[^>]*>([\s\S]*?)<\/(?:em|i)>/gi, '*$1*')
+    .replace(/<(?:del|s|strike)\b[^>]*>([\s\S]*?)<\/(?:del|s|strike)>/gi, '~~$1~~')
+    .replace(/<a\b[^>]*href\s*=\s*"([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi, '[$2]($1)')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, '&')
+}
+
+/** HTML → Word 块：先把常见结构转成 Markdown，再复用 Markdown 解析；图片与非文本标签安全忽略。 */
+export function blocksFromHtml(html: string): WordBlock[] {
+  let source = html.replace(/<style\b[\s\S]*?<\/style>/gi, '').replace(/<script\b[\s\S]*?<\/script>/gi, '')
+  source = source.replace(/<table\b[^>]*>([\s\S]*?)<\/table>/gi, (_match, table: string) => {
+    const rows: string[][] = []
+    for (const rowMatch of table.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
+      const cells = [...(rowMatch[1] ?? '').matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)]
+        .map(cell => htmlInlineToMarkdown(cell[1] ?? '').replace(/\s+/g, ' ').replace(/\|/g, '\\|').trim())
+      if (cells.length) rows.push(cells)
+    }
+    if (!rows.length) return '\n\n'
+    const columns = Math.max(1, ...rows.map(row => row.length))
+    const tableRows = rows.map(row => `| ${Array.from({ length: columns }, (_, index) => row[index] ?? '').join(' | ')} |`)
+    tableRows.splice(1, 0, `| ${Array.from({ length: columns }, () => '---').join(' | ')} |`)
+    return `\n\n${tableRows.join('\n')}\n\n`
+  })
+  source = source.replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_match, level: string, body: string) => `\n\n${'#'.repeat(Number(level))} ${htmlInlineToMarkdown(body).trim()}\n\n`)
+  source = source.replace(/<li\b[^>]*>([\s\S]*?)<\/li>/gi, (_match, body: string) => `\n- ${htmlInlineToMarkdown(body).trim()}\n`)
+  source = source.replace(/<\/(?:p|div|section|article|header|footer|blockquote|ul|ol)>/gi, '\n\n')
+  source = source.replace(/<blockquote\b[^>]*>/gi, '\n\n> ')
+  source = htmlInlineToMarkdown(source)
+  return blocksFromHtmlMarkdown(source)
+}
+
+function blocksFromHtmlMarkdown(markdown: string): WordBlock[] {
+  return blocksFromMarkdown(markdown.replace(/\n{3,}/g, '\n\n'))
+}
+
 export class WordService {
   private readonly db: JsonDatabase<WordDatabase>
   /** 每个文档一份有界撤销栈（只在进程内，不落盘）。 */
   private readonly history = new Map<number, History>()
+  private readonly sourceDir: string
 
   constructor(private readonly deps: WordDeps, file: string = wordFile()) {
+    this.sourceDir = join(dirname(file), 'word-sources')
     this.db = new JsonDatabase<WordDatabase>({
       file,
       label: 'Word 文档库',
@@ -895,6 +1431,26 @@ export class WordService {
     return structuredClone(found)
   }
 
+  /** 把其他文档的块追加到当前文档末尾（保留原块 id 冲突时重新生成）。 */
+  async appendDocument(id: number, otherId: number): Promise<WordDoc> {
+    if (id === otherId) throw new Error('不能把文档追加到自己')
+    const other = this.get(otherId)
+    return this.db.mutate((db) => {
+      const target = db.docs.find(doc => doc.id === id)
+      if (!target) throw new Error(`Word 文档 #${id} 不存在`)
+      const ids = new Set(target.blocks.map(block => block.id))
+      const incoming = other.blocks.map(block => {
+        if (!ids.has(block.id)) { ids.add(block.id); return structuredClone(block) }
+        const copy = { ...structuredClone(block), id: randomUUID() }
+        ids.add(copy.id)
+        return copy
+      })
+      target.blocks = [...target.blocks, ...incoming].slice(0, MAX_BLOCKS)
+      target.updatedAt = nowIso()
+      return structuredClone(target)
+    })
+  }
+
   /** 新建空白 A4 文档：一个空段落；标题缺省为「文档 N」。 */
   create(input: { title?: unknown } = {}): Promise<WordDoc> {
     return this.db.mutate((db) => {
@@ -909,6 +1465,51 @@ export class WordService {
         updatedAt: now,
       }
       db.docs.push(doc)
+      return structuredClone(doc)
+    })
+  }
+
+  /** 添加脚注引用块，并把脚注正文写进文档的 footnotes。 */
+  addFootnote(id: number, input: { text?: unknown; index?: unknown; author?: unknown } = {}): Promise<WordDoc> {
+    const body = stripXmlInvalid(textOf(input.text, 5000)).trim()
+    if (!body) throw new Error('脚注正文不能为空')
+    return this.db.mutate((db) => {
+      const doc = db.docs.find(item => item.id === id)
+      if (!doc) throw new Error(`Word 文档 #${id} 不存在`)
+      if (doc.blocks.length >= MAX_BLOCKS) throw new Error(`单个文档最多 ${MAX_BLOCKS} 块`)
+      const footnoteId = randomUUID()
+      const block: WordFootnoteRefBlock = { id: randomUUID(), type: 'footnote-ref', footnoteId }
+      const index = input.index === undefined ? doc.blocks.length : Math.floor(Number(input.index))
+      if (!Number.isInteger(index) || index < 0 || index > doc.blocks.length) throw new Error(`插入位置 ${String(input.index)} 越界（0-${doc.blocks.length}）`)
+      doc.blocks.splice(index, 0, block)
+      const author = textOf(input.author, 100).trim()
+      doc.footnotes = [...(doc.footnotes ?? []), { id: footnoteId, text: body, ...(author ? { author } : {}) }]
+      doc.updatedAt = nowIso()
+      return structuredClone(doc)
+    })
+  }
+
+  /** 添加书签块；传 target 时变成交叉引用块（引用目标书签）。 */
+  addBookmark(id: number, input: { name?: unknown; target?: unknown; text?: unknown; index?: unknown } = {}): Promise<WordDoc> {
+    const name = typeof input.name === 'string' ? input.name.trim().slice(0, 40) : ''
+    if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(name)) throw new Error('书签名必须以字母开头，只能包含字母、数字与下划线（最长 40）')
+    const target = typeof input.target === 'string' ? input.target.trim().slice(0, 40) : ''
+    const text = stripXmlInvalid(typeof input.text === 'string' ? input.text : '').trim().slice(0, 500)
+    return this.db.mutate((db) => {
+      const doc = db.docs.find(item => item.id === id)
+      if (!doc) throw new Error(`Word 文档 #${id} 不存在`)
+      if (doc.blocks.length >= MAX_BLOCKS) throw new Error(`单个文档最多 ${MAX_BLOCKS} 块`)
+      if (!target && doc.blocks.some(block => block.type === 'bookmark' && block.name === name)) throw new Error(`书签「${name}」已存在`)
+      if (target && !doc.blocks.some(block => block.type === 'bookmark' && block.name === target)) throw new Error(`交叉引用的目标书签「${target}」不存在`)
+      const block: WordBookmarkBlock = {
+        id: randomUUID(), type: 'bookmark', name,
+        ...(target ? { target } : {}),
+        ...(text ? { text } : {}),
+      }
+      const index = input.index === undefined ? doc.blocks.length : Math.floor(Number(input.index))
+      if (!Number.isInteger(index) || index < 0 || index > doc.blocks.length) throw new Error(`插入位置 ${String(input.index)} 越界（0-${doc.blocks.length}）`)
+      doc.blocks.splice(index, 0, block)
+      doc.updatedAt = nowIso()
       return structuredClone(doc)
     })
   }
@@ -935,6 +1536,326 @@ export class WordService {
     })
   }
 
+  /** 目录域：按当前标题层级生成条目并插入（缺省插到开头）。 */
+  insertToc(id: number, input: { index?: unknown; title?: unknown; minLevel?: unknown; maxLevel?: unknown } = {}): Promise<WordDoc> {
+    return this.withHistory(id, (doc) => {
+      const minLevel = Math.min(6, Math.max(1, Math.floor(Number(input.minLevel) || 1)))
+      const maxLevel = Math.min(6, Math.max(minLevel, Math.floor(Number(input.maxLevel) || 3)))
+      const entries = tocEntriesOf(doc, minLevel, maxLevel)
+      const block: WordTocBlock = {
+        id: randomUUID(), type: 'toc',
+        title: textOf(input.title, 200).trim() || '目录',
+        minLevel, maxLevel, entries,
+      }
+      const index = input.index === undefined ? 0 : Math.floor(Number(input.index))
+      if (!Number.isInteger(index) || index < 0 || index > doc.blocks.length) throw new Error(`插入位置 ${String(input.index)} 越界（0-${doc.blocks.length}）`)
+      if (doc.blocks.length >= MAX_BLOCKS) throw new Error(`单个文档最多 ${MAX_BLOCKS} 块`)
+      doc.blocks.splice(index, 0, block)
+      return doc
+    }, { label: '插入目录' })
+  }
+
+  /** 更新目录域缓存条目（指定块或全部目录）。 */
+  updateToc(id: number, blockId?: unknown): Promise<WordDoc> {
+    return this.withHistory(id, (doc) => {
+      const targetId = typeof blockId === 'string' && blockId ? blockId : ''
+      const targets = doc.blocks.filter((block): block is WordTocBlock => block.type === 'toc' && (!targetId || block.id === targetId))
+      if (!targets.length) throw new Error(targetId ? `目录块 ${targetId} 不存在` : '文档里没有目录块')
+      for (const block of targets) {
+        block.entries = tocEntriesOf(doc, block.minLevel ?? 1, block.maxLevel ?? 3, block.id)
+      }
+      return doc
+    }, { label: '更新目录' })
+  }
+
+  /** 添加批注：可引用段落中的文本片段，默认引用整段前 200 字。 */
+  addComment(id: number, input: { blockId?: unknown; text?: unknown; author?: unknown; quote?: unknown }): Promise<WordDoc> {
+    return this.withHistory(id, (doc) => {
+      const blockId = typeof input.blockId === 'string' ? input.blockId : ''
+      const target = doc.blocks.find(block => block.id === blockId)
+      if (!target) throw new Error(`块 ${blockId || '（空）'} 不存在`)
+      const text = stripXmlInvalid(typeof input.text === 'string' ? input.text : '').trim()
+      if (!text) throw new Error('批注内容不能为空')
+      const quote = typeof input.quote === 'string' && input.quote.trim()
+        ? stripXmlInvalid(input.quote).trim().slice(0, 500)
+        : blockText(target).slice(0, 200)
+      const comment: WordComment = {
+        id: randomUUID(), blockId, text: text.slice(0, 2000),
+        author: stripXmlInvalid(typeof input.author === 'string' && input.author.trim() ? input.author : '批注者').trim().slice(0, 80),
+        createdAt: nowIso(), ...(quote ? { quote } : {}),
+      }
+      doc.comments = [...(doc.comments ?? []), comment]
+      return doc
+    }, { label: '添加批注' })
+  }
+
+  updateComment(id: number, commentId: string, patch: { text?: unknown; resolved?: unknown }): Promise<WordDoc> {
+    return this.withHistory(id, (doc) => {
+      const target = (doc.comments ?? []).find(comment => comment.id === commentId)
+      if (!target) throw new Error(`批注 ${commentId} 不存在`)
+      if (patch.text !== undefined) {
+        const text = stripXmlInvalid(typeof patch.text === 'string' ? patch.text : '').trim()
+        if (!text) throw new Error('批注内容不能为空')
+        target.text = text.slice(0, 2000)
+      }
+      if (patch.resolved !== undefined) {
+        if (patch.resolved === true) target.resolved = true
+        else delete target.resolved
+      }
+      return doc
+    }, { label: '更新批注' })
+  }
+
+  removeComment(id: number, commentId: string): Promise<WordDoc> {
+    return this.withHistory(id, (doc) => {
+      const list = doc.comments ?? []
+      if (!list.some(comment => comment.id === commentId)) throw new Error(`批注 ${commentId} 不存在`)
+      const next = list.filter(comment => comment.id !== commentId)
+      if (next.length) doc.comments = next
+      else delete doc.comments
+      return doc
+    }, { label: '删除批注' })
+  }
+
+  /** 开启或关闭修订模式：开启后 AI/手动修改会生成待审阅修订记录。 */
+  setTrackChanges(id: number, enabled: unknown): Promise<WordDoc> {
+    return this.db.mutate((db) => {
+      const doc = db.docs.find(item => item.id === id)
+      if (!doc) throw new Error(`Word 文档 #${id} 不存在`)
+      if (enabled === true) doc.trackChanges = true
+      else delete doc.trackChanges
+      doc.updatedAt = nowIso()
+      return structuredClone(doc)
+    })
+  }
+
+  trackedRevisions(id: number): WordRevision[] {
+    return this.get(id).revisions ?? []
+  }
+
+  /** 接受修订：保留当前新内容，标记 accepted。 */
+  acceptRevision(id: number, revisionId: string): Promise<WordDoc> {
+    return this.withHistory(id, (doc) => {
+      const target = (doc.revisions ?? []).find(revision => revision.id === revisionId)
+      if (!target) throw new Error(`修订 ${revisionId} 不存在`)
+      target.status = 'accepted'
+      return doc
+    }, { label: '接受修订' })
+  }
+
+  /** 拒绝修订：恢复修订前的块内容（插入类修订删除该块）。 */
+  rejectRevision(id: number, revisionId: string): Promise<WordDoc> {
+    return this.withHistory(id, (doc) => {
+      const target = (doc.revisions ?? []).find(revision => revision.id === revisionId)
+      if (!target) throw new Error(`修订 ${revisionId} 不存在`)
+      target.status = 'rejected'
+      const index = doc.blocks.findIndex(block => block.id === target.blockId)
+      if (target.before) {
+        if (index >= 0) doc.blocks[index] = structuredClone(target.before)
+        else doc.blocks.push(structuredClone(target.before))
+      } else if (index >= 0) {
+        doc.blocks.splice(index, 1)
+        if (!doc.blocks.length) doc.blocks.push(...blankBlocks())
+      }
+      return doc
+    }, { label: '拒绝修订' })
+  }
+
+  /** 文档属性（作者、主题、关键词、分类、公司、备注）。 */
+  updateProperties(id: number, patch: Record<string, unknown>): Promise<WordDoc> {
+    return this.withHistory(id, (doc) => {
+      const current = doc.properties ?? {}
+      const read = (key: keyof WordProperties): string => {
+        if (patch[key] === undefined) return current[key] ?? ''
+        return typeof patch[key] === 'string' ? stripXmlInvalid(patch[key]).trim().slice(0, 500) : ''
+      }
+      const next: WordProperties = {}
+      const keys: Array<keyof WordProperties> = ['subject', 'author', 'keywords', 'category', 'company', 'description', 'lastModifiedBy']
+      for (const key of keys) {
+        const value = read(key)
+        if (value) next[key] = value
+      }
+      if (Object.keys(next).length) doc.properties = next
+      else delete doc.properties
+      return doc
+    }, { label: '更新文档属性' })
+  }
+
+  /** 邮件合并：用行数据替换 {{字段}}，返回预览；commit=true 时把结果保存为新文档。 */
+  async mailMerge(id: number, input: { rows?: unknown; commit?: unknown }): Promise<{
+    fields: string[]
+    documents: Array<{ row: number; title: string; docId?: number; blocks: WordBlock[] }>
+    missing: string[]
+  }> {
+    const template = this.get(id)
+    const rows = Array.isArray(input.rows)
+      ? input.rows.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object' && !Array.isArray(item))
+      : []
+    if (!rows.length) throw new Error('邮件合并需要至少一行数据（rows 为对象数组）')
+    if (rows.length > 500) throw new Error('邮件合并单次最多 500 行')
+    const fields = new Set<string>()
+    for (const block of template.blocks) collectMergeFields(block, fields)
+    if (!fields.size) throw new Error('文档里没有 {{字段}} 占位符，请先插入合并字段')
+    const missing = new Set<string>()
+    const rendered = rows.map((row, index) => {
+      const replaceText = (text: string): string => text.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (_match, rawKey: string) => {
+        const key = rawKey.trim()
+        const value = row[key]
+        if (value === undefined || value === null || value === '') {
+          missing.add(key)
+          return ''
+        }
+        const rendered = typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+          ? String(value)
+          : JSON.stringify(value)
+        return rendered.slice(0, 2000)
+      })
+      const title = replaceText(template.title)
+      const blocks = template.blocks.map(block => replaceMergeInBlock(block, replaceText))
+      return { row: index + 1, title, blocks }
+    })
+    const documents: Array<{ row: number; title: string; docId?: number; blocks: WordBlock[] }> = rendered
+    if (input.commit === true) {
+      const created = await this.db.mutate((db) => {
+        const now = nowIso()
+        const ids: number[] = []
+        for (const item of rendered) {
+          if (db.docs.length >= MAX_DOCS) throw new Error(`文档数量已达 ${MAX_DOCS} 份上限`)
+          const docId = db.nextId++
+          const doc: WordDoc = {
+            id: docId, title: item.title || `${template.title} ${item.row}`, blocks: item.blocks,
+            page: structuredClone(template.page),
+            ...(template.properties ? { properties: structuredClone(template.properties) } : {}),
+            createdAt: now, updatedAt: now,
+          }
+          db.docs.push(doc)
+          ids.push(docId)
+        }
+        return ids
+      })
+      documents.forEach((item, index) => {
+        const docId = created[index]
+        if (docId !== undefined) item.docId = docId
+      })
+    }
+    return { fields: [...fields], documents, missing: [...missing] }
+  }
+
+  /** 直接执行全文或块内查找替换（不调用模型），返回更新后的文档。 */
+  findReplace(id: number, input: { find?: unknown; replace?: unknown; blockId?: unknown; matchCase?: unknown }): Promise<WordDoc> {
+    const doc = this.get(id)
+    const operations = parseWordOperations({
+      operations: [{
+        op: 'findReplace', find: input.find, replace: input.replace,
+        ...(input.blockId ? { blockId: input.blockId } : {}),
+        ...(input.matchCase === true ? { matchCase: true } : {}),
+      }],
+    }, doc)
+    const applied = applyWordOperations(doc.blocks, operations)
+    return this.withHistory(id, (draft) => {
+      draft.blocks = applied.blocks
+      return draft
+    }, { label: '查找替换' })
+  }
+
+  /** 检测 AI 写作痕迹：机械句式、建议改写项、结构分布、标点指纹与排除项。 */
+  aiToneDetect(id: number): AiToneReport {
+    return detectAiTone(this.get(id))
+  }
+
+  /** 按检测报告受控改写 AI 味段落；dryRun 返回预览，正式应用记入撤销历史。 */
+  async rewriteAiTone(id: number, input: AiToneRewriteOptions = {}): Promise<AiToneRewriteResult> {
+    const before = this.get(id)
+    const reportBefore = detectAiTone(before)
+    const levels = selectedAiToneLevels(input.levels)
+    const plan = aiToneRewritePlan(before, reportBefore, levels)
+    const dryRun = input.dryRun === true
+    if (!plan.blockIds.length) {
+      return {
+        doc: before, reportBefore, reportAfter: reportBefore,
+        changes: ['没有需要改写的 AI 味问题'], dryRun,
+      }
+    }
+    const limit = Math.min(80, Math.max(1, Math.floor(Number(input.maxBlocks) || 40)))
+    const targets = plan.blockIds.slice(0, limit).flatMap((blockId) => {
+      const index = before.blocks.findIndex(block => block.id === blockId)
+      const block = before.blocks[index]
+      if (!block || block.type !== 'paragraph') return []
+      return [{
+        blockId,
+        index: index + 1,
+        text: blockText(block),
+        issues: (plan.issuesByBlock.get(blockId) ?? []).map(issue => ({
+          level: issue.level, label: issue.label, advice: issue.advice, excerpt: issue.excerpt,
+        })),
+      }]
+    })
+    const reply = await this.deps.llm.complete({
+      system: AI_TONE_REWRITE_PROMPT,
+      user: JSON.stringify({ blocks: targets }),
+      maxTokens: 4000,
+      signal: input.signal,
+    })
+    const parsed = parseJsonReply(reply)
+    const list = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === 'object' && Array.isArray((parsed as Record<string, unknown>).blocks)
+        ? (parsed as Record<string, unknown>).blocks as unknown[]
+        : []
+    const known = new Set(targets.map(item => item.blockId))
+    const originalById = new Map(targets.map(item => [item.blockId, item.text]))
+    const rewrites = new Map<string, string>()
+    for (const item of list) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+      const row = item as Record<string, unknown>
+      const blockId = typeof row.blockId === 'string' ? row.blockId : ''
+      const text = typeof row.text === 'string' ? stripXmlInvalid(row.text).trim() : ''
+      if (!blockId || !known.has(blockId) || !text) continue
+      const original = originalById.get(blockId) ?? ''
+      if (text.length > Math.max(original.length * 3, 6000)) continue
+      rewrites.set(blockId, text)
+    }
+    if (!rewrites.size) throw new Error('模型没有返回可应用的改写结果，请重试')
+    const applied = applyAiToneRewrites(before, rewrites, plan.issuesByBlock)
+    const changes = applied.changes
+    if (!changes.length) {
+      return { doc: before, reportBefore, reportAfter: reportBefore, changes, dryRun }
+    }
+    if (dryRun) {
+      return {
+        doc: before, previewDoc: applied.doc, reportBefore,
+        reportAfter: detectAiTone(applied.doc), changes, dryRun: true,
+      }
+    }
+    const updated = await this.withHistory(id, (draft) => {
+      draft.blocks = applied.doc.blocks
+      return draft
+    }, { label: '去AI味' })
+    return {
+      doc: updated, reportBefore, reportAfter: detectAiTone(updated), changes, dryRun: false,
+    }
+  }
+
+  /** 智能排版：按预设或自定义参数梳理标题层级、正文、表格、附件、落款与页面设置。 */
+  async format(id: number, options: WordFormatOptions = {}): Promise<WordFormatResult> {
+    const before = this.get(id)
+    const result = formatWordDocument(before, options)
+    const changed = JSON.stringify(before.blocks) !== JSON.stringify(result.doc.blocks)
+      || JSON.stringify(before.page) !== JSON.stringify(result.doc.page)
+    if (!changed) return { doc: before, changes: result.changes, preset: result.preset }
+    const updated = await this.withHistory(id, (draft) => {
+      draft.blocks = result.doc.blocks
+      draft.page = result.doc.page
+      return draft
+    }, { label: '智能排版' })
+    return { doc: updated, changes: result.changes, preset: result.preset }
+  }
+
+  /** 检查文档质量：标题层级、占位文本、空表、过长段落与空段落堆积。 */
+  check(id: number): OfficeCheckResult {
+    return checkWordDocument(this.get(id))
+  }
+
   /** 大纲：标题块（h1-h6）的层级与文字，供大纲侧栏。 */
   outline(id: number): WordOutlineItem[] {
     const doc = this.get(id)
@@ -956,6 +1877,18 @@ export class WordService {
     })
   }
 
+  /**
+   * 整篇替换块列表：连续编辑器一次提交全部段落、表格与图片。
+   * 保留合法 id，空列表补一个空段落。
+   */
+  replaceBlocks(id: number, input: { blocks?: unknown }): Promise<WordDoc> {
+    return this.withHistory(id, (doc) => {
+      const blocks = normalizeBlocks(input.blocks)
+      doc.blocks = blocks.length ? blocks : blankBlocks()
+      return doc
+    })
+  }
+
   /** 修改一块：段落可改样式 / 片段 / 对齐 / 缩进，表格可改行，图片可改宽度。 */
   updateBlock(id: number, blockId: string, patch: unknown): Promise<WordDoc> {
     return this.withHistory(id, (doc) => {
@@ -973,11 +1906,22 @@ export class WordService {
           else delete current.align
         }
         if (row.indent !== undefined) current.indent = clampNumber(row.indent, 0, 360, 0)
+        if (row.firstLineIndent !== undefined) {
+          current.firstLineIndent = Math.round(clampNumber(row.firstLineIndent, 0, 360, 0) * 10) / 10
+        }
+        if (row.lineSpacing !== undefined) {
+          current.lineSpacing = Math.round(clampNumber(row.lineSpacing, 8, 120, 24) * 10) / 10
+        }
       } else if (current.type === 'table') {
         if (row.rows !== undefined) {
           const rows = normalizeRows(row.rows)
           if (!rows) throw new Error('表格至少需要一行')
           current.rows = rows
+        }
+        if (row.style !== undefined) {
+          const style = normalizeTableStyle(row.style)
+          if (style) current.style = style
+          else delete current.style
         }
       } else if (current.type === 'image') {
         if (row.width !== undefined) current.width = Math.round(clampNumber(row.width, 16, MAX_IMAGE_WIDTH, current.width))
@@ -1055,28 +1999,154 @@ export class WordService {
    * @returns 导入后的文档
    */
   /**
-   * 导入一个已有 DOCX 文件的内容：只取正文文字与标题层级，按块写入（替换或追加）。
-   * @param id 文档 id。
-   * @param input 文件字节与追加模式。
-   * @returns 更新后的文档。
+   * 导入一个已有 DOCX 文件：保留标题、对齐、缩进、引用、行内格式、超链接、表格、内联图片、分页与页面边距。
+   * 旧文件若没有可识别的富文本块，则回退到纯文本段落解析。
    */
-  importDocx(id: number, input: { bytes: Uint8Array; mode?: unknown }): Promise<WordDoc> {
-    const bytes = input.bytes
+  async importDocx(id: number, input: { bytes: Uint8Array; mode?: unknown; filename?: unknown }): Promise<WordDoc> {
+    let bytes = input.bytes
     if (!bytes.length) throw new Error('请选择要导入的 .docx 文件')
     if (bytes.length > MAX_DOCX_BYTES) throw new Error(`文件超过 ${Math.floor(MAX_DOCX_BYTES / 1024 / 1024)} MB 上限`)
+    const filename = typeof input.filename === 'string' ? input.filename.trim() : ''
+    const isZip = bytes[0] === 0x50 && bytes[1] === 0x4b
+    if (/\.doc$/i.test(filename) || (!isZip && !/\.docx$/i.test(filename))) {
+      if (!this.deps.office?.convertOffice) throw new Error('不支持旧版 .doc：请在桌面端启用 LibreOffice 引擎，或另存为 .docx 后重试')
+      bytes = await this.deps.office.convertOffice(bytes, filename || 'document.doc', 'docx')
+    }
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
     const parts = new Map<string, Uint8Array>()
     for (const entry of readCentralDirectory(bytes)) parts.set(entry.name, extractEntry(bytes, view, entry))
-    const paragraphs = importDocxParagraphs(parts)
-    if (!paragraphs.length) throw new Error('DOCX 里没有可识别的正文段落')
-    const headingStyles = ['normal', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const
-    const blocks: WordBlock[] = paragraphs.map(paragraph => ({
-      id: randomUUID(),
-      type: 'paragraph',
-      style: headingStyles[Math.min(6, Math.max(0, paragraph.heading))] ?? 'normal',
-      runs: [{ text: paragraph.text }],
-      updatedAt: new Date().toISOString(),
-    }))
+    const rich = importDocxRichBlocks(parts)
+    let blocks: WordBlock[]
+    if (rich.length) {
+      blocks = rich.flatMap((block): WordBlock[] => {
+        if (block.kind === 'paragraph') return [{
+          id: randomUUID(), type: 'paragraph', style: block.style, runs: normalizeRuns(block.runs),
+          ...(block.align ? { align: block.align } : {}),
+          ...(block.indent ? { indent: block.indent } : {}),
+        }]
+        if (block.kind === 'table') return [{ id: randomUUID(), type: 'table', rows: block.rows }]
+        if (block.kind === 'image') return [{ id: randomUUID(), type: 'image', mime: block.image.mime, base64: block.image.base64, width: block.image.width }]
+        if (block.kind === 'footnote-ref') return [{ id: randomUUID(), type: 'footnote-ref', footnoteId: block.footnoteId }]
+        if (block.kind === 'bookmark') return [{ id: randomUUID(), type: 'bookmark', name: block.name }]
+        if (block.kind === 'bookmark-ref') return [{ id: randomUUID(), type: 'bookmark', name: block.target, target: block.target, ...(block.text ? { text: block.text } : {}) }]
+        return [{ id: randomUUID(), type: 'page-break' }]
+      })
+      if (blocks.length > MAX_BLOCKS) throw new Error(`导入内容超过 ${MAX_BLOCKS} 块上限`)
+    } else {
+      const paragraphs = importDocxParagraphs(parts)
+      if (!paragraphs.length) throw new Error('DOCX 里没有可识别的正文段落')
+      const headingStyles = ['normal', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const
+      blocks = paragraphs.map(paragraph => ({
+        id: randomUUID(),
+        type: 'paragraph',
+        style: headingStyles[Math.min(6, Math.max(0, paragraph.heading))] ?? 'normal',
+        runs: [{ text: stripXmlInvalid(paragraph.text) }],
+      }))
+    }
+    if (!blocks.length) blocks = blankBlocks()
+    const importedPage = importDocxPageSettings(parts)
+    const updated = await this.withHistory(id, (doc) => {
+      if (doc.blocks.length + blocks.length > MAX_BLOCKS) throw new Error(`导入后超过 ${MAX_BLOCKS} 块上限`)
+      doc.blocks = input.mode === 'append' ? [...doc.blocks, ...blocks] : blocks
+      const importedFootnotes = normalizeFootnotes(importDocxFootnotes(parts))
+      if (importedFootnotes.length) doc.footnotes = [...(input.mode === 'append' ? doc.footnotes ?? [] : []), ...importedFootnotes]
+      if (importedPage && input.mode !== 'append') doc.page = normalizePage({ ...doc.page, ...importedPage })
+      return doc
+    })
+    await this.saveSource(id, bytes)
+    return updated
+  }
+
+  private async saveSource(id: number, bytes: Uint8Array): Promise<void> {
+    try {
+      await mkdir(this.sourceDir, { recursive: true })
+      await writeFile(join(this.sourceDir, `${id}.docx`), bytes)
+    } catch {
+      // 原包缓存失败不影响文档编辑；补丁保存会回退为完整导出。
+    }
+  }
+
+  /** 在原 DOCX 包上做字节级补丁保存：只更新正文/样式/元数据，保留原包批注、图表等未知部件。 */
+  async exportPatched(id: number): Promise<WordExport> {
+    const doc = this.get(id)
+    const safe = safeFilename(doc.title, `文档-${doc.id}`)
+    const generated = this.export(id, 'docx')
+    if (!(generated.body instanceof Uint8Array)) return generated
+    let original: Uint8Array | null = null
+    try {
+      original = new Uint8Array(await readFile(join(this.sourceDir, `${id}.docx`)))
+    } catch {
+      original = null
+    }
+    if (!original) return { ...generated, filename: `${safe}-patch.docx` }
+    const generatedParts = unpackZipParts(generated.body)
+    const originalParts = unpackZipParts(original)
+    const updates: Record<string, Uint8Array> = {}
+    for (const name of ['word/document.xml', 'word/styles.xml', 'word/_rels/document.xml.rels', '[Content_Types].xml', '_rels/.rels']) {
+      const data = generatedParts.get(name)
+      if (data && originalParts.has(name)) updates[name] = data
+    }
+    const overwritable = new Set([
+      '[Content_Types].xml', '_rels/.rels', 'word/document.xml', 'word/styles.xml', 'word/_rels/document.xml.rels',
+      'word/comments.xml', 'word/header1.xml', 'word/footer1.xml', 'docProps/core.xml', 'docProps/app.xml',
+    ])
+    const hasCustom = [...originalParts.keys()].some(name =>
+      !overwritable.has(name) && !name.startsWith('word/media/'))
+    if (!hasCustom) {
+      for (const [name, data] of generatedParts) updates[name] = data
+    }
+    return {
+      filename: `${safe}-patch.docx`,
+      type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      body: patchZip(original, { updates }),
+    }
+  }
+
+  /** 导入 PDF 的文字层为段落块；扫描件（没有文字层）直接报错。 */
+  async importPdf(id: number, input: { bytes: Uint8Array; mode?: unknown }): Promise<WordDoc> {
+    const bytes = input.bytes
+    if (!bytes.length) throw new Error('请选择要导入的 PDF 文件')
+    if (bytes.length > 40 * 1024 * 1024) throw new Error('文件超过 40 MB 上限')
+    const task = getDocument({ data: bytes.slice(), useSystemFonts: true, disableFontFace: true })
+    let pdf: Awaited<typeof task.promise>
+    try {
+      pdf = await task.promise
+    } catch (error) {
+      throw new Error(`不是有效的 PDF：${error instanceof Error ? error.message : String(error)}`)
+    }
+    const blocks: WordBlock[] = []
+    let chars = 0
+    try {
+      const pages = Math.min(pdf.numPages, 60)
+      for (let pageNumber = 1; pageNumber <= pages; pageNumber += 1) {
+        const page = await pdf.getPage(pageNumber)
+        const content = await page.getTextContent()
+        let line = ''
+        const lines: string[] = []
+        for (const item of content.items) {
+          if ('str' in item) line += item.str
+          if ((item as { hasEOL?: boolean }).hasEOL) {
+            if (line.trim()) lines.push(line.trim())
+            line = ''
+          }
+        }
+        if (line.trim()) lines.push(line.trim())
+        for (const value of lines) {
+          const text = stripXmlInvalid(value).slice(0, 60_000)
+          if (!text.trim()) continue
+          chars += text.length
+          if (chars > 2_000_000) break
+          blocks.push(paragraphBlock('normal', [{ text }]))
+        }
+        if (pageNumber < pages && blocks.length && chars <= 2_000_000) blocks.push({ id: randomUUID(), type: 'page-break' })
+        if (chars > 2_000_000) break
+      }
+    } finally {
+      await task.destroy()
+    }
+    if (!blocks.some(block => block.type === 'paragraph' && blockText(block).trim())) {
+      throw new Error('PDF 没有可读取的文字层（可能是扫描件或纯图片 PDF），请先 OCR 后再导入')
+    }
     return this.withHistory(id, (doc) => {
       if (doc.blocks.length + blocks.length > MAX_BLOCKS) throw new Error(`导入后超过 ${MAX_BLOCKS} 块上限`)
       doc.blocks = input.mode === 'append' ? [...doc.blocks, ...blocks] : blocks
@@ -1087,7 +2157,9 @@ export class WordService {
   importText(id: number, input: { text?: unknown; format?: unknown; mode?: unknown }): Promise<WordDoc> {
     const text = textOf(input.text, 2_000_000)
     if (!text.trim()) throw new Error('导入内容为空：请粘贴 Markdown 或纯文本')
-    const blocks = input.format === 'text' ? blocksFromText(text) : blocksFromMarkdown(text)
+    const blocks = input.format === 'text'
+      ? blocksFromText(text)
+      : input.format === 'html' ? blocksFromHtml(text) : blocksFromMarkdown(text)
     if (!blocks.length) throw new Error('导入内容里没有可识别的段落')
     return this.withHistory(id, (doc) => {
       if (doc.blocks.length + blocks.length > MAX_BLOCKS) throw new Error(`导入后超过 ${MAX_BLOCKS} 块上限`)
@@ -1154,14 +2226,21 @@ export class WordService {
     const applied = applyWordOperations(doc.blocks, effective)
     const changes = applied.changes
     const summary = changes.length ? changes.join('；') : '没有产生变更'
+    const pendingRevisions = doc.trackChanges === true ? buildPendingRevisions(doc.blocks, applied.blocks) : []
+    const previewDoc: WordDoc = {
+      ...doc, blocks: applied.blocks,
+      ...(pendingRevisions.length ? { revisions: [...(doc.revisions ?? []), ...pendingRevisions] } : {}),
+    }
+    const issues = checkWordDocument(previewDoc).issues
     if (input.dryRun === true) {
-      return { doc, summary, dryRun: true }
+      return { doc, summary, dryRun: true, changes, issues }
     }
     const updated = await this.withHistory(id, (draft) => {
       draft.blocks = applied.blocks
+      if (pendingRevisions.length) draft.revisions = [...(draft.revisions ?? []), ...pendingRevisions]
       return draft
     }, { label: 'AI 修改', instruction })
-    return { doc: updated, summary, dryRun: false }
+    return { doc: updated, summary, dryRun: false, changes, issues }
   }
 
   /**
@@ -1216,7 +2295,7 @@ export class WordService {
       if (title && !instruction) draft.title = title
       return draft
     })
-    return { doc: updated, failures }
+    return { doc: updated, failures, issues: checkWordDocument(updated).issues }
   }
 
   /** 导出：DOCX 字节、HTML 全文、Markdown 全文或 v2 JSON。 */
@@ -1235,7 +2314,22 @@ export class WordService {
     return {
       filename: `${safe}.docx`,
       type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      body: buildRichDocx(richBlocks(doc), pageSettings(doc.page)),
+      body: buildRichDocx(richBlocks(doc), pageSettings(doc.page), {
+        title: doc.title,
+        ...(doc.properties?.subject ? { subject: doc.properties.subject } : {}),
+        ...(doc.properties?.author ? { author: doc.properties.author } : {}),
+        ...(doc.properties?.keywords ? { keywords: doc.properties.keywords } : {}),
+        ...(doc.properties?.category ? { category: doc.properties.category } : {}),
+        ...(doc.properties?.company ? { company: doc.properties.company } : {}),
+        ...(doc.properties?.description ? { description: doc.properties.description } : {}),
+        ...(doc.properties?.lastModifiedBy ? { lastModifiedBy: doc.properties.lastModifiedBy } : {}),
+        ...(doc.comments?.length
+          ? { comments: doc.comments.map(comment => ({ id: comment.id, text: comment.text, author: comment.author })) }
+          : {}),
+        ...(doc.footnotes?.length
+          ? { footnotes: doc.footnotes.map(footnote => ({ id: footnote.id, text: footnote.text, ...(footnote.author ? { author: footnote.author } : {}) })) }
+          : {}),
+      }),
     }
   }
 
@@ -1306,6 +2400,88 @@ export class WordService {
       return structuredClone(result)
     })
   }
+}
+
+function tocEntriesOf(doc: WordDoc, minLevel: number, maxLevel: number, excludeId?: string): WordTocEntry[] {
+  const entries: WordTocEntry[] = []
+  for (const block of doc.blocks) {
+    if (block.id === excludeId || block.type !== 'paragraph') continue
+    if (!/^h[1-6]$/.test(block.style)) continue
+    const level = Number(block.style.slice(1))
+    if (level < minLevel || level > maxLevel) continue
+    const text = blockText(block).trim()
+    if (!text) continue
+    entries.push({ level, text, blockId: block.id })
+  }
+  return entries
+}
+
+function collectMergeFields(block: WordBlock, fields: Set<string>): void {
+  const scan = (text: string): void => {
+    for (const match of text.matchAll(/\{\{\s*([^{}]+?)\s*\}\}/g)) {
+      const key = match[1]?.trim()
+      if (key) fields.add(key)
+    }
+  }
+  if (block.type === 'paragraph') scan(blockText(block))
+  else if (block.type === 'table') {
+    block.rows.forEach((row) => { row.forEach((cell) => { scan(cell) }) })
+  } else if (block.type === 'toc') {
+    block.entries.forEach((entry) => { scan(entry.text) })
+  }
+}
+
+function replaceMergeInBlock(block: WordBlock, replaceText: (text: string) => string): WordBlock {
+  const next = structuredClone(block)
+  if (next.type === 'paragraph') next.runs = next.runs.map(run => ({ ...run, text: replaceText(run.text) }))
+  else if (next.type === 'table') next.rows = next.rows.map(row => row.map(cell => replaceText(cell)))
+  else if (next.type === 'toc') next.entries = next.entries.map(entry => ({ ...entry, text: replaceText(entry.text) }))
+  return next
+}
+
+function buildPendingRevisions(before: WordBlock[], after: WordBlock[], author = 'AI'): WordRevision[] {
+  const revisions: WordRevision[] = []
+  const beforeById = new Map(before.map(block => [block.id, block]))
+  const afterById = new Map(after.map(block => [block.id, block]))
+  for (const block of after) {
+    const previous = beforeById.get(block.id)
+    if (!previous) {
+      revisions.push({
+        id: randomUUID(), blockId: block.id, kind: 'insert', summary: `新增${block.type === 'paragraph' ? '段落' : block.type === 'table' ? '表格' : '块'}：${blockText(block).slice(0, 60)}`,
+        after: structuredClone(block), author, createdAt: nowIso(), status: 'pending',
+      })
+      continue
+    }
+    if (JSON.stringify(previous) === JSON.stringify(block)) continue
+    const kind: WordRevisionKind = previous.type !== block.type ? 'replace'
+      : blockText(previous) !== blockText(block) ? 'replace' : 'format'
+    revisions.push({
+      id: randomUUID(), blockId: block.id, kind,
+      summary: `${kind === 'format' ? '格式调整' : '内容修改'}：${blockText(previous).slice(0, 30)} → ${blockText(block).slice(0, 30)}`,
+      before: structuredClone(previous), after: structuredClone(block), author, createdAt: nowIso(), status: 'pending',
+    })
+  }
+  for (const block of before) {
+    if (afterById.has(block.id)) continue
+    revisions.push({
+      id: randomUUID(), blockId: block.id, kind: 'delete', summary: `删除：${blockText(block).slice(0, 60)}`,
+      before: structuredClone(block), author, createdAt: nowIso(), status: 'pending',
+    })
+  }
+  return revisions
+}
+
+function unpackZipParts(bytes: Uint8Array): Map<string, Uint8Array> {
+  const parts = new Map<string, Uint8Array>()
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  for (const entry of readCentralDirectory(bytes)) {
+    try {
+      parts.set(entry.name, extractEntry(bytes, view, entry))
+    } catch {
+      // 保留原包未知部件，补丁阶段原样复制。
+    }
+  }
+  return parts
 }
 
 /** 按 id 取段落块；不存在或不是段落时用调用方的 fail 抛出（fail 返回 never）。 */

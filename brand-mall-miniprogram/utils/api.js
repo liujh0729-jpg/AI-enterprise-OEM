@@ -150,6 +150,14 @@ module.exports = {
           } catch (error) {
             data = {};
           }
+          // 401 由此处统一收口：清会话并抛出带 code=401 的错误，页面据此重登。
+          if (res.statusCode === 401 || data.code === 401) {
+            session.clearToken();
+            var expired = new Error("登录已过期，请重新进入小程序");
+            expired.code = 401;
+            reject(expired);
+            return;
+          }
           if (res.statusCode >= 400 || (typeof data.code === "number" && data.code !== 0)) {
             reject(new Error(data.message || "图片上传失败"));
             return;

@@ -25,7 +25,7 @@ import type { ToolDefinition, ToolExecution, ToolExecutionResult } from '@deepse
 import { assertSupportedJsonSchema } from '@deepseek-ai/dsh-tools'
 import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
-import { describeError, McpLocalError, mcpRequestError, McpToolError } from './diagnostic.ts'
+import { errorText, McpLocalError, mcpRequestError, McpToolError } from './diagnostic.ts'
 import type { McpToolRegistrar } from './status.ts'
 import type { McpToolLoader } from './tool-loading.ts'
 
@@ -355,7 +355,7 @@ function compileOutputCheck(validators: AjvJsonSchemaValidator, tool: Tool): Out
     // The listed schema is the wire object the SDK passes to the same provider; only its optional `$schema` typing differs.
     validate = validators.getValidator(tool.outputSchema as JsonSchemaType)
   } catch (error) {
-    return { compileError: describeError(error) }
+    return { compileError: errorText(error) }
   }
   return {
     check(structured) {
@@ -364,7 +364,7 @@ function compileOutputCheck(validators: AjvJsonSchemaValidator, tool: Tool): Out
         const result = validate(structured)
         return result.valid ? undefined : `structured content does not match the output schema: ${result.errorMessage}`
       } catch (error) {
-        return `structured content could not be validated: ${describeError(error)}`
+        return `structured content could not be validated: ${errorText(error)}`
       }
     },
   }

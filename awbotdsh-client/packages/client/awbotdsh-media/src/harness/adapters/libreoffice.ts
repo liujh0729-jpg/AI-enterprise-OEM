@@ -58,7 +58,13 @@ const INSTALL_HINT = '安装 LibreOffice（libreoffice.org）；Windows 下可�
  * @returns 命令参数、预期输出与提示。
  */
 export function buildConvertPlan (
-  options: { readonly input: string; readonly outputDir: string; readonly format: string; readonly filter?: string; readonly overwrite?: boolean },
+  options: {
+    readonly input: string
+    readonly outputDir: string
+    readonly format: string
+    readonly filter?: string
+    readonly overwrite?: boolean
+  },
   root: string,
 ): ConvertPlan {
   const input = insideRoot(options.input, root, 'input')
@@ -105,8 +111,13 @@ export async function detectLibreOffice (signal?: AbortSignal): Promise<LibreOff
  * @param options - 取消信号。
  * @returns 预期输出路径与实际是否存在。
  */
-export async function executeConvert (plan: ConvertPlan, executable: string, options: { readonly signal?: AbortSignal } = {}): Promise<{ outputPath: string; produced: boolean; stderr: string }> {
-  const result = await runProcess(executable, [...plan.args], { ...options.signal === undefined ? {} : { signal: options.signal }, timeoutMs: 5 * 60_000 })
+export async function executeConvert (
+  plan: ConvertPlan,
+  executable: string,
+  options: { readonly signal?: AbortSignal } = {},
+): Promise<{ outputPath: string; produced: boolean; stderr: string }> {
+  const runOptions = { ...options.signal === undefined ? {} : { signal: options.signal }, timeoutMs: 5 * 60_000 }
+  const result = await runProcess(executable, [...plan.args], runOptions)
   if (result.code !== 0) throw new HarnessError('backend-failed', `LibreOffice 转换失败：${(result.stderr || result.stdout).trim().slice(-400)}`)
   return { outputPath: plan.expectedOutput, produced: existsSync(plan.expectedOutput), stderr: result.stderr.slice(-400) }
 }

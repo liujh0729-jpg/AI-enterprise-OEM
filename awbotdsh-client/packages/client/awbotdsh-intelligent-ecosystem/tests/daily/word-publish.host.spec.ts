@@ -105,6 +105,33 @@ describe('publishWordDoc', () => {
     expect(cdpPublish).toHaveBeenCalledTimes(2)
   })
 
+  it('prefers the configured WeChat Official API and still uses the browser for other channels', async () => {
+    const distribute = vi.fn<BrowserPublishBridge['distribute']>(async () => ({
+      logs: [{ platformCode: 'weibo', status: 'SUCCESS', publishedUrl: 'https://weibo.com/1' }],
+    }))
+    const cdpPublish = vi.fn<BrowserPublishBridge['cdpPublish']>()
+    const publish = vi.fn(async () => ({
+      platform: 'weixin',
+      name: '微信公众号',
+      status: 'SUCCESS' as const,
+      method: 'api' as const,
+      publishedUrl: 'https://mp.weixin.qq.com/s/api',
+      errorMsg: '',
+      note: '发布成功',
+    }))
+    const wechat = { configured: vi.fn(async () => true), publish }
+    const result = await publishWordDoc(sampleDoc(), '发布标题', ['weixin', 'weibo'], { distribute, cdpPublish }, wechat)
+    expect(result.ok).toBe(true)
+    expect(publish).toHaveBeenCalledWith({ doc: sampleDoc(), title: '发布标题' })
+    expect(distribute).toHaveBeenCalledWith(expect.objectContaining({ platformCodes: ['weibo'] }))
+    expect(cdpPublish).not.toHaveBeenCalled()
+    expect(result.results.find(item => item.platform === 'weixin')).toMatchObject({ method: 'api', status: 'SUCCESS' })
+
+    // 只发公众号且接口已配置时，不依赖浏览器桥也能发送。
+    const onlyWechat = await publishWordDoc(sampleDoc(), '发布标题', ['weixin'], undefined, wechat)
+    expect(onlyWechat.ok).toBe(true)
+  })
+
   it('validates the title, platforms and browser bridge', async () => {
     const bridge = {
       distribute: vi.fn<BrowserPublishBridge['distribute']>(async () => ({})),

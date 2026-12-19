@@ -241,6 +241,7 @@ describe('settings.acp.installOrConfigure endpoint & workflow', () => {
     const res = await handler('settings.acp.installOrConfigure', { backend: 'malicious-agent' }, signal())
     expect(res.ok).toBe(false)
     if (res.ok) return
+    if (res.error === undefined) throw new Error('expected a control error')
     expect(res.error.message).toContain('A valid built-in ACP backend is required')
   })
 

@@ -105,6 +105,7 @@
 .conversation, .conversationActive { display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; padding: 12px; border: 0; border-radius: var(--dsw-radius-lg); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .conversationActive { background: var(--dsw-alias-bg-layer-3); }
 .conversationAvatar { display: grid; flex: 0 0 38px; width: 38px; height: 38px; place-items: center; border-radius: var(--dsw-radius-round); corner-shape: round; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-link); font-size: 14px; font-weight: 500; }
+.avatarImage { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
 .conversationMeta { display: grid; gap: 3px; min-width: 0; }
 .conversationMeta strong { overflow: hidden; font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .conversationMeta span { overflow: hidden; color: var(--dsw-alias-label-secondary); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }

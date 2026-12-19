@@ -1,7 +1,7 @@
 import { constants } from 'node:fs'
 import { copyFile, mkdir, realpath, stat, statfs, rm } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
-import { basename, extname, isAbsolute, join, resolve, sep } from 'node:path'
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { loadProject, projectDir, saveProject } from '../store.js'
 import type { ProjectState, WhiteModelAsset } from '../types.js'
 
@@ -58,7 +58,10 @@ async function findImported(workspaceDir: string, project: ProjectState, sourceP
   const wanted = resolve(sourcePath)
   for (const entry of assetsOf(project)) {
     if (!entry.sourcePath || resolve(entry.sourcePath) !== wanted) continue
-    const file = join(projectDir(workspaceDir, project.id), entry.file)
+    const root = projectDir(workspaceDir, project.id)
+    const file = join(root, entry.file)
+    const within = relative(resolve(root), resolve(file))
+    if (within === '' || within.startsWith('..') || isAbsolute(within)) continue
     const info = await stat(file).catch(() => null)
     if (info?.isFile()) return entry
   }

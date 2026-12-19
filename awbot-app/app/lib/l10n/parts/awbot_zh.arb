@@ -116,6 +116,14 @@
   "awbotDirectUnpair": "断开直连",
   "awbotDirectEmpty": "暂无消息。电脑发来的消息会显示在这里。",
   "awbotDirectPaired": "直连已建立，可与电脑互发消息",
+  "awbotMachineCode": "本机机器码 {code}",
+  "@awbotMachineCode": {
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
+  },
   "awbotDirectReplyFailed": "本机引擎未运行，消息已收到但未执行",
   "awbotPeerLinked": "消息经电脑的 DSH Remote 连接传输",
   "awbotPeerConnecting": "正在接入电脑的 DSH Remote 连接…",

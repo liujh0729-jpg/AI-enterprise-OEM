@@ -82,9 +82,11 @@ describe('insight client entry', () => {
   it('keeps the world settings out of the host application settings: they live in the world shell', () => {
     const registrations: Registered[] = []
     apply(fakeCtx(registrations) as never)
-    // 主题、开放上线与备份恢复都在小世界自己的导航壳里，不再占宿主的应用设置卡片。
+    // 主题、开放上线与备份恢复都在小世界自己的导航壳里，不再占宿主的应用设置卡片；
+    // 飞书设置是有独立后端的应用卡片，保留在 settings.app.application。
     const settings = registrations.filter(item => item.name === 'settings.app.application')
-    expect(settings).toEqual([])
+    expect(settings.map(item => item.id)).toEqual(['awbotdsh-intelligent-work-feishu'])
+    expect(settings.some(item => String(item.id).includes('world'))).toBe(false)
     const world = registrations.filter(item => item.id === WORLD_PANEL_ID || item.key === WORLD_PANEL_ID)
     expect(world.map(item => item.name).sort()).toEqual(['main', 'sidebar.panellist'])
   })

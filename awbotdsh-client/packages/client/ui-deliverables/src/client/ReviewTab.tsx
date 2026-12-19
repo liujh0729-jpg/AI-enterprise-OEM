@@ -19,9 +19,9 @@ import type { ChangesDiffStore } from './changes-diff.ts'
 import type { ChangesSummaryStore } from './changes-summary.ts'
 import type { PresentedOpenController } from './present-open.ts'
 import type { ChangesReviewParams } from './review-definition.ts'
-import type { createReviewStore } from './review-store.ts'
+import { annotationsOf, resolvedKey, type createReviewStore } from './review-store.ts'
 import type { NS } from './locales.ts'
-import { FileDiff } from './FileDiff.tsx'
+import { FileDiff, type DiffAnnotationFace } from './FileDiff.tsx'
 import diffCss from './FileDiff.module.css'
 import css from './ReviewTab.module.css'
 
@@ -68,7 +68,7 @@ function Counts({ file, t }: { file: WorkspaceChangedFile } & PropsLocale<typeof
  */
 export function ReviewTab({
   useTabInfo, sessionId, useSessions, useStore, actions, useChangesSummary, useChangesDiff, usePresentedOpen, usePresentedHost,
-  loadChangesSummary, loadChangesDiff, reloadPresentedHost, openChanged, t, renderSlot,
+  loadChangesSummary, loadChangesDiff, reloadPresentedHost, openChanged, inputActions, t, renderSlot,
 }: ReviewTabProps): ReactNode {
   const { tab } = useTabInfo()
   const { navigation, signal } = tab
@@ -117,6 +117,33 @@ export function ReviewTab({
     setMenuOpen(false)
   }, [actions, tab.id])
   const retryDiff = useCallback((): void => { void loadChangesDiff(sessionId, seq, index) }, [loadChangesDiff, sessionId, seq, index])
+  // 批注面：行级备注存在本标签的 store 里；「发送给 Agent」把整批按行锚定组成一条提示词写进对话草稿。
+  const notes = state?.annotations[index] ?? {}
+  const resolved = state?.resolved ?? {}
+  const annotation: DiffAnnotationFace | undefined = state === undefined ? undefined : {
+    fileIndex: index,
+    notes,
+    resolved,
+    save: (entry) => { actions.annotated(tab.id, index, entry) },
+    remove: (side, line) => { actions.unannotated(tab.id, index, side, line) },
+  }
+  const unsent = state === undefined ? [] : annotationsOf(state, index).filter(entry => resolved[resolvedKey(index, entry.side, entry.line)] !== true)
+  const sendNotes = useCallback((): void => {
+    if (unsent.length === 0 || file === undefined) return
+    const lines = unsent.map((entry) => {
+      const label = entry.side === 'new' ? `+${String(entry.line)}` : `-${String(entry.line)}`
+      return `- ${file.display}:${label} ${entry.text}`
+    })
+    // 在光标处追加而不是整体替换草稿，保留用户已写内容；插入失败（草稿已变或被提交锁住）时不标记已发送。
+    const block = [
+      `请按下面的行级批注修改 ${file.display}（行号以文件为准）：`,
+      ...lines,
+      '',
+      '改完后逐条说明处理结果；未处理的批注请说明原因。',
+    ].join('\n')
+    if (!inputActions.insertText(block, inputActions.captureInsertion())) return
+    actions.batchSent(tab.id, index)
+  }, [unsent, file, inputActions, actions, tab.id, index])
   return (
     <div className={`${diffCss.root} ${css.root}`} data-changes-review data-review-state={summaryState}>
       <div className={diffCss.header}>
@@ -155,6 +182,9 @@ export function ReviewTab({
               <IconInspectOutlineRegular />
             </button>
           </Tooltip>}
+          {unsent.length > 0 && <button type="button" className={css.sendNotes} data-review-send-notes
+            aria-label={t('review.sendNotesAria', { count: String(unsent.length) })}
+            onClick={sendNotes}>{t('review.sendNotes', { count: String(unsent.length) })}</button>}
           {file !== undefined && renderSlot('deliverables.review.file.actions', {
             actionUrl: changedFileUrl(sessionId, seq, index), available: native,
             pending: phase === 'opening' || phase === 'revealing',
@@ -165,7 +195,7 @@ export function ReviewTab({
       {summaryState === 'loading' && <p className={diffCss.status} role="status">{t('diff.loading')}</p>}
       {summaryState === 'missing' && <p className={diffCss.status}>{t('diff.missing')}</p>}
       {file !== undefined && <FileDiff state={diffState} split={split} wrap={wrap} t={t}
-        retry={retryDiff} />}
+        retry={retryDiff} {...annotation === undefined ? {} : { annotation }} />}
     </div>
   )
 }

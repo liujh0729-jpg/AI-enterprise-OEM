@@ -2,6 +2,7 @@
  * 自定义单页：关于我们 / 用户协议 / 活动说明，正文按富文本渲染。
  */
 const api = require("../../utils/api");
+const richHtml = require("../../utils/rich-html");
 
 Page({
   data: {
@@ -23,7 +24,10 @@ Page({
     return api
       .pageDetail({ id: id || undefined, slug: slug || undefined })
       .then((data) => {
-        this.setData({ page: data || {}, loading: false, error: "" });
+        const page = data || {};
+        // 正文是后端富文本，先过端上白名单再交给 rich-text。
+        page.content = richHtml.sanitize(page.content);
+        this.setData({ page: page, loading: false, error: "" });
         if (data && data.title) wx.setNavigationBarTitle({ title: data.title });
       })
       .catch((error) => {

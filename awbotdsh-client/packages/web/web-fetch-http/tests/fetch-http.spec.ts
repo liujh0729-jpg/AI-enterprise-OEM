@@ -61,6 +61,34 @@ describe('policy helpers', () => {
     expect(() => validateFetchUrl(`${exact}a`)).toThrow(expect.objectContaining({ code: 'WEB_INVALID_URL' }))
   })
 
+  it.each(['file:///etc/passwd', 'javascript:alert(1)'])('rejects the non-http(s) scheme %s', (input) => {
+    expect(() => validateFetchUrl(input)).toThrow(expect.objectContaining({
+      code: 'WEB_INVALID_URL',
+      message: `unsupported URL scheme "${new URL(input).protocol}" (only http and https are allowed)`,
+    }))
+  })
+
+  it('rejects a URL with a username but no password', () => {
+    expect(() => validateFetchUrl('https://user@example.com/')).toThrow(expect.objectContaining({
+      code: 'WEB_BLOCKED_URL', message: 'credentials in URLs are not allowed',
+    }))
+  })
+
+  it('accepts private, loopback, link-local, and metadata addresses (no SSRF protection by design)', () => {
+    // Documents the deliberate policy: validateFetchUrl checks URL shape only. A
+    // deployment that must block these needs its own network policy or tool guard.
+    for (const input of [
+      'http://127.0.0.1/',
+      'http://localhost/',
+      'http://10.0.0.1/',
+      'http://192.168.1.1/',
+      'http://169.254.169.254/latest/meta-data/',
+      'http://[::1]/',
+    ]) {
+      expect(validateFetchUrl(input).href).toBe(new URL(input).href)
+    }
+  })
+
   it('classifies content types', () => {
     expect(classifyContentType('text/html; charset=utf-8')).toBe('html')
     expect(classifyContentType('application/xhtml+xml')).toBe('html')

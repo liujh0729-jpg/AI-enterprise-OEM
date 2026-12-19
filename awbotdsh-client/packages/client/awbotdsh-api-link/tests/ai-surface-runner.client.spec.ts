@@ -71,6 +71,16 @@ describe('runSurface act', () => {
   })
 })
 
+describe('runSurface inspect', () => {
+  it('explains that picking needs an interactive browser in a layout-less environment', async () => {
+    const root = mount('<div data-ai-surface="demo"><button aria-label="确定">确定</button></div>')
+    const result = await runSurface({ op: 'inspect', kind: 'demo' }, root, { inspectTimeoutMs: 5_000 })
+    // jsdom 没有 PointerEvent：不挂监听，直接返回可读说明而不是挂起到超时。
+    expect(result.inspection).toBeUndefined()
+    expect(result.note).toMatch(/interactive browser/)
+  })
+})
+
 describe('runSurface press scope', () => {
   it('refuses to send keys to a focused element outside the page root', async () => {
     mount('<div id="outside"><input id="chat" autofocus></div><div data-ai-surface="demo"><button>内</button></div>')

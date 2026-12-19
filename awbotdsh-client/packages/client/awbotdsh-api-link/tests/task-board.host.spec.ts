@@ -120,4 +120,47 @@ describe('我的任务', () => {
     board.registerSystem({ key: 'agent:s1', title: 'Agent 会话', sourceLabel: 'Agent 运行', status: 'done' })
     expect(board.get(first!.id)?.status).toBe('canceled')
   })
+
+  it('trackExecution 包装长执行：执行中可见、完成收口', async () => {
+    const board = await fresh()
+    const seen: string[] = []
+    const off = board.subscribe((tasks) => { seen.push(tasks.find(task => task.commandCode === 'rpa:1')?.status ?? '') })
+    const value = await board.trackExecution(
+      { key: 'rpa:1', title: '浏览器自动化', sourceLabel: '浏览器自动化' },
+      async (_signal, report) => {
+        report('运行工作流')
+        return 'ok'
+      },
+    )
+    off()
+    expect(value).toBe('ok')
+    expect(seen).toContain('running')
+    expect(board.list().find(task => task.commandCode === 'rpa:1')?.status).toBe('done')
+    expect(board.listByGroup('system')).toHaveLength(1)
+  })
+
+  it('trackExecution 失败收口为失败并保留原因', async () => {
+    const board = await fresh()
+    await expect(board.trackExecution(
+      { key: 'rpa:2', title: '浏览器自动化', sourceLabel: '浏览器自动化' },
+      async () => { throw new Error('工作流超时') },
+    )).rejects.toThrow('工作流超时')
+    expect(board.list().find(task => task.commandCode === 'rpa:2')).toMatchObject({ status: 'failed', detail: '工作流超时' })
+  })
+
+  it('trackExecution 中用户关闭任务会中止执行信号', async () => {
+    const board = await fresh()
+    let aborted = false
+    const running = board.trackExecution(
+      { key: 'rpa:3', title: '浏览器自动化', sourceLabel: '浏览器自动化' },
+      (signal) => new Promise<string>((resolve) => {
+        signal.addEventListener('abort', () => { aborted = true; resolve('aborted') })
+      }),
+    )
+    const row = board.list().find(task => task.commandCode === 'rpa:3')
+    board.close(row!.id)
+    await running
+    expect(aborted).toBe(true)
+    expect(board.get(row!.id)?.status).toBe('canceled')
+  })
 })

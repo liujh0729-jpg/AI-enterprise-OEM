@@ -165,6 +165,39 @@ describe('models catalog', () => {
       ])
     } finally { await ctx.fiber.dispose() }
   })
+
+  it('carries modalities, capacity, and conversation update modes from both registry reads', async () => {
+    const { ctx, models } = await boot()
+    ctx.llm.registerAdapter(['rich'], new class extends CatalogAdapter {
+      override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
+        return Promise.resolve({
+          provider, id: model, name: `${model} resolved`, description: 'Resolved detail',
+          inputModalities: ['text', 'image'],
+          context: { contextWindow: 128_000 },
+          defaultMaxTokens: 8_192,
+          systemPromptUpdate: 'in-history',
+          toolUpdate: 'addition-only',
+        })
+      }
+    }('Rich', [{ provider: 'rich', id: 'listed', name: 'Listed' }]))
+    try {
+      expect(await models.catalog()).toMatchObject({
+        groups: [{
+          id: 'rich',
+          models: [{
+            id: 'listed',
+            name: 'Listed',
+            description: 'Resolved detail',
+            inputModalities: ['text', 'image'],
+            contextWindow: 128_000,
+            defaultMaxTokens: 8_192,
+            systemPromptUpdate: 'in-history',
+            toolUpdate: 'addition-only',
+          }],
+        }],
+      })
+    } finally { await ctx.fiber.dispose() }
+  })
 })
 
 describe('models initializeDefaultModel', () => {

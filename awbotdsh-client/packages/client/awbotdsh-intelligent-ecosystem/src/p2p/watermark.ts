@@ -19,19 +19,25 @@ export class Watermarker {
     const { DatabaseSync } = await import('node:sqlite')
     await mkdir(dirname(this.file), { recursive: true, mode: 0o700 })
     const db = new DatabaseSync(this.file)
-    db.exec('PRAGMA journal_mode = WAL')
-    db.exec('PRAGMA synchronous = NORMAL')
-    db.exec(`CREATE TABLE IF NOT EXISTS wm_served (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      dataset TEXT NOT NULL,
-      requester TEXT NOT NULL,
-      scene TEXT NOT NULL DEFAULT '',
-      filter_hash TEXT NOT NULL,
-      row_count INTEGER NOT NULL,
-      row_ids TEXT NOT NULL,
-      code TEXT NOT NULL,
-      served_at TEXT NOT NULL
-    )`)
+    // 初始化失败时关掉已打开句柄再抛出，避免半个连接泄漏（this.db 尚未赋值，close() 管不到）
+    try {
+      db.exec('PRAGMA journal_mode = WAL')
+      db.exec('PRAGMA synchronous = NORMAL')
+      db.exec(`CREATE TABLE IF NOT EXISTS wm_served (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        dataset TEXT NOT NULL,
+        requester TEXT NOT NULL,
+        scene TEXT NOT NULL DEFAULT '',
+        filter_hash TEXT NOT NULL,
+        row_count INTEGER NOT NULL,
+        row_ids TEXT NOT NULL,
+        code TEXT NOT NULL,
+        served_at TEXT NOT NULL
+      )`)
+    } catch (error) {
+      db.close()
+      throw error
+    }
     this.db = db
     return db
   }
@@ -64,7 +70,8 @@ export class Watermarker {
   /** 回溯：按水印码或请求方查询最近的应答记录。 */
   async traces(input: { code?: string; requester?: string; limit?: number }): Promise<Array<Record<string, unknown>>> {
     const db = await this.open()
-    const limit = Math.min(200, Math.max(1, input.limit ?? 20))
+    const requested = Number(input.limit ?? 20)
+    const limit = Math.min(200, Math.max(1, Number.isFinite(requested) ? Math.floor(requested) : 20))
     if (input.code) return db.prepare('SELECT * FROM wm_served WHERE code = ? ORDER BY id DESC LIMIT ?').all(input.code, limit)
     if (input.requester) return db.prepare('SELECT * FROM wm_served WHERE requester = ? ORDER BY id DESC LIMIT ?').all(input.requester, limit)
     return db.prepare('SELECT * FROM wm_served ORDER BY id DESC LIMIT ?').all(limit)

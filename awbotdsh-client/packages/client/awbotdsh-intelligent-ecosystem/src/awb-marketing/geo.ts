@@ -249,6 +249,12 @@ export function buildReport(db: MarketingDatabase, projectId: number, batchId = 
   ].map((platform) => {
     const own = rows.filter(item => item.platform === platform)
     const ownMetrics = own.length ? computeMetrics(own) : null
+    const prevOwn = prevRows.filter(item => item.platform === platform)
+    const prevMentionRate = prevOwn.length ? computeMetrics(prevOwn).mentionRate : null
+    const mentionRate = ownMetrics ? ownMetrics.mentionRate : 0
+    const momRate = prevMentionRate === null ? null : round1((mentionRate - prevMentionRate) * 100)
+    const taskRuns = Array.isArray(db.geoTaskRuns) ? db.geoTaskRuns : []
+    const investmentCount = taskRuns.filter(run => run.projectId === projectId && run.platform === platform).length
     const counts = new Map<string, number>()
     for (const item of own) {
       if (item.citationGenre === '无') continue
@@ -259,6 +265,10 @@ export function buildReport(db: MarketingDatabase, projectId: number, batchId = 
       platform,
       total: own.length,
       mentioned: ownMetrics?.mentioned || 0,
+      mentionRate,
+      prevMentionRate,
+      momRate,
+      investmentCount,
       listed: ownMetrics?.listed || 0,
       avgRank: ownMetrics?.avgRank ?? null,
       topCitation: own.length ? top : '—',
@@ -280,6 +290,10 @@ export function buildReport(db: MarketingDatabase, projectId: number, batchId = 
       listRate: null,
       avgRank: null,
       exposureScore: null,
+      topics: questions
+        .filter(question => rows.some(row => row.questionId === question.id && row.answerExcerpt.includes(name)))
+        .map(question => question.text)
+        .slice(0, 10),
     }
   })
   const byQuestion = new Map<number, GeoObservation[]>()

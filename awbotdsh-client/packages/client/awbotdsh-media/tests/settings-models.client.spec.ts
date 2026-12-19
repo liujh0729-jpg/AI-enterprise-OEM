@@ -371,6 +371,31 @@ describe('设置 → 分区与模型分类', () => {
     expect(other.textContent).toContain('不设默认')
   })
 
+  it('文本页签只列聊天模型，不混入图像、视频、音频、向量等模型', () => {
+    const { dp } = boot({ mediaModels: CATALOG })
+    dp.state.models = {
+      providers: [{
+        id: 'mixed', name: 'Mixed', models: [
+          { id: 'deepseek-chat-9', name: 'Chat 9' },
+          { id: 'qwen-vl-max', name: 'Qwen VL' },
+          { id: 'dall-e-3', name: 'DALL-E' },
+          { id: 'sora-2', name: 'Sora' },
+          { id: 'tts-1', name: 'TTS' },
+          { id: 'text-embedding-3-large', name: 'Embedding' },
+        ],
+      }],
+    }
+    const text = modelRoot(dp, 'text')
+    expect(text.textContent).toContain('Chat 9')
+    expect(text.textContent).not.toContain('dall-e-3')
+    expect(text.textContent).not.toContain('sora-2')
+    expect(text.textContent).not.toContain('tts-1')
+    expect(text.textContent).not.toContain('text-embedding-3-large')
+    const vision = modelRoot(dp, 'vision')
+    expect(vision.textContent).toContain('Qwen VL')
+    expect(vision.textContent).not.toContain('dall-e-3')
+  })
+
   it('用户选过的默认显示徽章；目录外的历史值保留为当前值', () => {
     const { dp } = boot({ mediaModels: { media: { groups: { image: [{ id: 'ap-seedream-4.0' }] } } } })
     dp.state.data.settings.imageModel = 'ap-legacy'

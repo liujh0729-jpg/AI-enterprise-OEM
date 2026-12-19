@@ -9,6 +9,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Button, IconChevronDownOutlineRegular, IconPlusOutlineRegular, IconSkillOutlineRegular, SegmentedTabs } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
+import { McpHub, type McpHubFace } from './mcp-hub.tsx'
+import { createMcpHubFace } from './mcp-hub-face.ts'
+import { AppCenter } from './app-center.tsx'
+import { createAppCenterFace, type AppCenterFace } from './app-center-face.ts'
+import { mergeMarketRows, nextRetryDelay, SKELETON_CARDS, sortMarketRows } from './market-order.ts'
 
 export const inject = ['slots']
 
@@ -25,9 +30,28 @@ const CSS = `
 .adm-btn.primary{background:var(--dsw-alias-button-primary-fill,#111827);color:var(--dsw-alias-label-primary-inverted,#fff);border-color:transparent}
 .adm-btn:disabled{opacity:.55;cursor:default}
 .adm-body{flex:1;min-height:0;overflow:auto;padding:14px 18px 22px}
-.adm-grid{display:grid;grid-template-columns:1fr;gap:8px}
-@media (max-width:720px){.adm-grid{grid-template-columns:1fr}}
-.adm-card{border:1px solid var(--dsw-alias-border-l3,#e5e7eb);border-radius:var(--dsw-radius-md,10px);padding:12px 14px;display:flex;flex-direction:column;gap:6px;background:var(--dsw-alias-bg-layer-2,#fff);min-width:0}
+.adm-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+@media (max-width:960px){.adm-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:600px){.adm-grid{grid-template-columns:1fr}}
+.adm-card{border:1px solid var(--dsw-alias-border-l3,#e5e7eb);border-radius:var(--dsw-radius-md,10px);padding:12px 14px;display:flex;flex-direction:column;gap:6px;background:var(--dsw-alias-bg-layer-2,#fff);min-width:0;height:168px;box-sizing:border-box;overflow:hidden}
+.adm-name-btn{border:0;background:transparent;padding:0;margin:0;font:inherit;font-size:14px;font-weight:600;color:inherit;text-align:left;cursor:pointer;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adm-name-btn:hover{color:var(--dsw-alias-state-info-primary,#2563eb);text-decoration:underline}
+.adm-card .adm-desc{-webkit-line-clamp:3;flex:1}
+.adm-modal-mask{position:fixed;inset:0;background:rgba(15,23,42,.42);display:flex;align-items:center;justify-content:center;z-index:120;padding:24px}
+.adm-modal{width:min(620px,100%);max-height:min(82vh,760px);overflow:auto;background:var(--dsw-alias-bg-layer-2,#fff);color:var(--dsw-alias-label-primary,inherit);border-radius:16px;box-shadow:0 24px 64px rgba(15,23,42,.32);padding:24px 26px;display:flex;flex-direction:column;gap:14px}
+.adm-modal-head{display:flex;align-items:flex-start;gap:12px}
+.adm-modal-ico{width:48px;height:48px;border-radius:12px;background:var(--dsw-alias-bg-module-platform,#f3f4f6);display:flex;align-items:center;justify-content:center;flex:none;color:var(--dsw-alias-state-info-primary,#2563eb)}
+.adm-modal-title{font-size:20px;font-weight:600;line-height:28px;min-width:0;overflow-wrap:anywhere}
+.adm-modal-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.adm-modal-actions .adm-btn.primary{background:var(--dsw-alias-button-primary-fill,#111827);color:var(--dsw-alias-label-primary-inverted,#fff);border-color:transparent}
+.adm-modal-close{margin-left:auto;border:0;background:transparent;font-size:18px;line-height:1;cursor:pointer;color:var(--dsw-alias-label-tertiary,#6b7280);padding:4px}
+.adm-modal-desc{font-size:13px;line-height:22px;color:var(--dsw-alias-label-secondary,#4b5563);white-space:pre-wrap;overflow-wrap:anywhere;max-height:280px;overflow:auto}
+.adm-modal-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--dsw-alias-border-l3,#e5e7eb);border-bottom:1px solid var(--dsw-alias-border-l3,#e5e7eb);padding:14px 0}
+.adm-stat{display:flex;flex-direction:column;align-items:center;gap:2px;min-width:0;padding:0 6px}
+.adm-stat-value{font-size:15px;font-weight:600;display:flex;align-items:center;gap:4px;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adm-stat-label{font-size:12px;color:var(--dsw-alias-label-tertiary,#9ca3af)}
+.adm-modal-more{font-size:12px;color:var(--dsw-alias-label-tertiary,#9ca3af);display:flex;flex-direction:column;gap:6px}
+.adm-modal-more code{display:block;background:var(--dsw-alias-bg-module-platform,#f3f4f6);border-radius:8px;padding:8px 12px;font-size:12px;color:var(--dsw-alias-label-secondary,#4b5563);overflow-wrap:anywhere}
 .adm-row{display:flex;align-items:center;gap:8px;min-width:0}
 .adm-name{font-size:14px;font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .adm-badge{font-size:11px;padding:1px 7px;border-radius:999px;background:var(--dsw-alias-state-success-tertiary,#ecfdf5);color:var(--dsw-alias-state-success-primary,#047857);flex:none}
@@ -37,6 +61,15 @@ const CSS = `
 .adm-note{font-size:12px;color:var(--dsw-alias-label-caption,#9ca3af);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .adm-status{padding:8px 18px;border-top:1px solid var(--dsw-alias-border-l3,#e5e7eb);font-size:12px;color:var(--dsw-alias-label-tertiary,#6b7280);min-height:34px;display:flex;align-items:center;gap:8px}
 .adm-empty{padding:40px 0;text-align:center;color:var(--dsw-alias-label-caption,#9ca3af);font-size:13px}
+.adm-skeleton{position:relative;overflow:hidden;border-radius:6px;background:var(--dsw-alias-bg-module-platform,#f3f4f6)}
+.adm-skeleton::after{content:'';position:absolute;inset:0;transform:translateX(-100%);background:linear-gradient(90deg,transparent,rgba(255,255,255,.55),transparent);animation:adm-shimmer 1.4s ease-in-out infinite}
+@keyframes adm-shimmer{100%{transform:translateX(100%)}}
+.adm-skeleton-title{height:14px;width:62%}
+.adm-skeleton-line{height:10px;width:100%}
+.adm-skeleton-line.short{width:74%}
+.adm-skeleton-note{height:10px;width:40%}
+.adm-skeleton-btn{height:24px;width:56px;border-radius:999px}
+@media (prefers-reduced-motion:reduce){.adm-skeleton::after{animation:none}}
 .adm-btn.danger{color:var(--dsw-alias-state-error-primary,#b91c1c);border-color:var(--dsw-alias-state-error-primary,#b91c1c)}
 .bs-tabs{display:flex;gap:6px;flex-wrap:wrap}
 .bs-tab{border:0;background:transparent;font:inherit;font-size:13px;padding:6px 12px;border-radius:999px;cursor:pointer;color:var(--dsw-alias-label-tertiary,#6b7280)}
@@ -45,6 +78,8 @@ const CSS = `
 
 /** 与 Web 端技能中心一致：默认推荐关键词。 */
 const DEFAULT_SKILL_KEYWORD = 'AIPDD'
+/** 技能广场默认展示条数。 */
+const SKILL_MARKET_LIMIT = 60
 let clientCtx: Context | undefined
 
 /** One market row: the endpoint returns heterogeneous JSON, so every field is optional and loosely typed at this boundary. */
@@ -60,6 +95,7 @@ interface Card {
   updatedAt?: string
   downloads?: number
   stars?: number
+  pageUrl?: string
   installed?: boolean
   builtin?: boolean
   managed?: boolean
@@ -86,15 +122,15 @@ async function api(method: string, payload: Record<string, unknown> = {}): Promi
   return data
 }
 
-function SkillCard(props: { item: Card; busy: boolean; onInstall: () => void }): ReturnType<typeof h> {
-  const { item, busy } = props
+function SkillCard(props: { item: Card; busy: boolean; onOpen: () => void }): ReturnType<typeof h> {
+  const { item } = props
   return h(
     'div',
     { className: 'adm-card' },
     h(
       'div',
       { className: 'adm-row' },
-      h('span', { className: 'adm-name', title: String(item.name) }, String(item.name ?? item.slug)),
+      h('button', { type: 'button', className: 'adm-name-btn', title: String(item.name ?? item.slug), onClick: props.onOpen }, String(item.name ?? item.slug)),
       item.installed ? h('span', { className: 'adm-badge' }, '已安装') : null,
       item.category ? h('span', { className: 'adm-badge plain' }, item.category) : null,
     ),
@@ -103,9 +139,68 @@ function SkillCard(props: { item: Card; busy: boolean; onInstall: () => void }):
       'div',
       { className: 'adm-foot' },
       h('span', { className: 'adm-note' }, `↓ ${item.downloads || 0} · ${item.slug}`),
-      item.installed
-        ? null
-        : h('button', { className: 'adm-btn primary', disabled: busy, onClick: props.onInstall }, busy ? '安装中…' : '安装'),
+      h('button', { className: 'adm-btn', onClick: props.onOpen }, '详情'),
+    ),
+  )
+}
+
+/** 打开外部链接：优先用侧栏浏览器（Chromium），不可用时退回新标签页。 */
+function openExternal(url: string): void {
+  const sidebar = clientCtx?.get('sidebarRight', false) as { openTab?(id: string, options: { params: { url: string } }): void } | undefined
+  if (sidebar?.openTab) sidebar.openTab('browser', { params: { url } })
+  else window.open(url, '_blank', 'noopener,noreferrer')
+}
+
+/** 在 Agent 中打开新会话并加载该技能：把技能名写进草稿，由 Agent 读取技能完成用户需求。 */
+function tryInAgent(item: Card): void {
+  const skill = item.slug ?? item.name ?? ''
+  const prompt = `使用技能「${skill}」完成任务：`
+  const workspace = clientCtx?.get('uiWorkspace', false) as { startSession?(id: undefined, options: { prompt: string; whenDraftExists: 'append' }): void } | undefined
+  if (workspace?.startSession) workspace.startSession(undefined, { prompt, whenDraftExists: 'append' })
+  else void navigator.clipboard.writeText(prompt)
+}
+
+/** 技能详情弹层：标题、操作（安装 / 去试试 / 详细）、描述、统计与来源信息。 */
+function SkillDetail(props: { item: Card; busy: boolean; onInstall: () => void; onClose: () => void }): ReturnType<typeof h> {
+  const { item, busy } = props
+  const stats: Array<[string, string]> = [
+    ['版本', item.version ? `v${item.version}` : '—'],
+    ['下载量', String(item.downloads || 0)],
+    ['分类', item.category || '未分类'],
+    ['来源', 'SkillHub'],
+  ]
+  return h(
+    'div',
+    { className: 'adm-modal-mask', onClick: (event: React.MouseEvent) => { if (event.target === event.currentTarget) props.onClose() } },
+    h(
+      'div',
+      { className: 'adm-modal', role: 'dialog', 'aria-modal': true, 'aria-label': String(item.name ?? item.slug) },
+      h(
+        'div',
+        { className: 'adm-modal-head' },
+        h('div', { className: 'adm-modal-ico' }, h(IconSkillOutlineRegular, { size: 26 })),
+        h('div', { style: { flex: 1, minWidth: 0 } },
+          h('div', { className: 'adm-modal-title' }, String(item.name ?? item.slug)),
+          h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-tertiary,#9ca3af)', marginTop: 2 } }, item.slug ?? ''),
+        ),
+        h('button', { type: 'button', className: 'adm-modal-close', 'aria-label': '关闭', onClick: props.onClose }, '×'),
+      ),
+      h(
+        'div',
+        { className: 'adm-modal-actions' },
+        item.installed
+          ? h('button', { className: 'adm-btn primary', onClick: () => { props.onClose(); tryInAgent(item) } }, '去试试')
+          : h('button', { className: 'adm-btn primary', disabled: busy, onClick: props.onInstall }, busy ? '安装中…' : '安装'),
+        item.pageUrl ? h('button', { className: 'adm-btn', onClick: () => { openExternal(String(item.pageUrl)) } }, '详细') : null,
+      ),
+      h('div', { className: 'adm-modal-desc' }, item.description || '暂无描述'),
+      h('div', { className: 'adm-modal-stats' },
+        ...stats.map(([label, value]) => h('div', { className: 'adm-stat', key: label },
+          h('span', { className: 'adm-stat-value', title: value }, value),
+          h('span', { className: 'adm-stat-label' }, label),
+        )),
+      ),
+      h('div', { className: 'adm-modal-more' }, '更多', h('code', null, `ID: ${item.slug ?? ''}`)),
     ),
   )
 }
@@ -148,13 +243,14 @@ function SkillsPanel(): ReturnType<typeof h> {
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState('')
   const [status, setStatus] = useState('')
+  const [detail, setDetail] = useState<Card | null>(null)
 
   const load = async (next: string = query): Promise<void> => {
     setLoading(true)
     setStatus('')
     try {
       const keyword = next.trim() || DEFAULT_SKILL_KEYWORD
-      const data = await api('skills.search', { query: keyword, limit: 24 })
+      const data = await api('skills.search', { query: keyword, limit: SKILL_MARKET_LIMIT })
       const list = Array.isArray(data.items) ? data.items : []
       setItems(list)
       setStatus(list.length ? '' : '没有匹配结果')
@@ -176,6 +272,7 @@ function SkillsPanel(): ReturnType<typeof h> {
     try {
       const data = await api('skills.install', { slug: item.slug, version: item.version || undefined })
       setStatus(`已安装：${String(data.name ?? item.slug)}`)
+      setDetail(current => current && current.slug === item.slug ? { ...current, installed: true } : current)
       await load(query)
     } catch (err) {
       setStatus(err instanceof Error ? err.message : String(err))
@@ -208,8 +305,16 @@ function SkillsPanel(): ReturnType<typeof h> {
         : h(
           'div',
           { className: 'adm-grid' },
-          ...items.map(item => h(SkillCard, { key: item.slug, item, busy: busy === item.slug, onInstall: () => void install(item) })),
+          ...items.map(item => h(SkillCard, { key: item.slug, item, busy: busy === item.slug, onOpen: () => { setDetail(item) } })),
         ),
+    detail
+      ? h(SkillDetail, {
+        item: detail,
+        busy: busy === detail.slug,
+        onInstall: () => void install(detail),
+        onClose: () => { setDetail(null) },
+      })
+      : null,
     h('div', { className: 'adm-status', style: { borderTop: 0, padding: '0 2px' } }, status || '技能安装到 $DSH_HOME/skills'),
   )
 }
@@ -219,6 +324,7 @@ function InstalledSkills(): ReturnType<typeof h> {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState('')
   const [status, setStatus] = useState('')
+  const [detail, setDetail] = useState<Card | null>(null)
 
   const load = async (): Promise<void> => {
     setLoading(true)
@@ -246,6 +352,7 @@ function InstalledSkills(): ReturnType<typeof h> {
     try {
       await api('skills.uninstall', { slug: item.slug, source: item.source })
       setStatus(`已卸载：${label}`)
+      setDetail(null)
       await load()
     } catch (err) {
       setStatus(err instanceof Error ? err.message : String(err))
@@ -261,6 +368,7 @@ function InstalledSkills(): ReturnType<typeof h> {
   return h(
     'div',
     { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+    h('style', null, CSS),
     h(
       'div',
       { className: 'adm-grid' },
@@ -268,7 +376,7 @@ function InstalledSkills(): ReturnType<typeof h> {
         'div',
         { className: 'adm-card', key: item.slug },
         h('div', { className: 'adm-row' },
-          h('span', { className: 'adm-name', title: item.name || item.slug }, item.name || item.slug),
+          h('button', { type: 'button', className: 'adm-name-btn', title: item.name || item.slug, onClick: () => { setDetail(item) } }, item.name || item.slug),
           h('span', { className: 'adm-badge plain' }, item.managed === false ? (item.source || '系统') : item.slug),
         ),
         h('div', { className: 'adm-desc' }, item.description || ''),
@@ -282,12 +390,20 @@ function InstalledSkills(): ReturnType<typeof h> {
         ),
       )),
     ),
+    detail
+      ? h(SkillDetail, {
+        item: { ...detail, installed: true },
+        busy: busy === detail.slug,
+        onInstall: () => undefined,
+        onClose: () => { setDetail(null) },
+      })
+      : null,
     status ? h('div', { className: 'adm-status', style: { borderTop: 0, padding: '0 2px' } }, status) : null,
   )
 }
 
-function SkillsPage(): ReturnType<typeof h> {
-  const [tab, setTab] = useState<'market' | 'installed'>('market')
+function SkillsPage({ mcpHub, appCenter }: { mcpHub: McpHubFace; appCenter: AppCenterFace }): ReturnType<typeof h> {
+  const [tab, setTab] = useState<'market' | 'installed' | 'mcp' | 'apps'>('market')
   const [uploading, setUploading] = useState(false)
   const [message, setMessage] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
@@ -338,9 +454,9 @@ function SkillsPage(): ReturnType<typeof h> {
     'div',
     { style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 } },
     h('div', null,
-      h('h1', { style: { margin: 0, fontSize: 20, fontWeight: 500, lineHeight: '28px' } }, '技能'),
+      h('h1', { style: { margin: 0, fontSize: 20, fontWeight: 500, lineHeight: '28px' } }, '技能-MCP-应用中心'),
       h('p', { style: { margin: '4px 0 0', fontSize: 13, lineHeight: '20px', color: 'var(--dsw-alias-label-secondary,#6b7280)' } },
-        '搜索并安装 SkillHub 技能，安装后可在会话中调用。'),
+        '搜索并安装 SkillHub 技能，或在 MCP Hub 里添加、启用和测试 MCP 服务器。'),
     ),
     h('div', { ref: menuRef, style: { display: 'flex', alignItems: 'center', paddingTop: 4, position: 'relative' } },
       h('input', {
@@ -394,13 +510,15 @@ function SkillsPage(): ReturnType<typeof h> {
         className: 'adm-tabs',
         label: '技能页签',
         value: tab,
-        onChange: (next: string) =>{  setTab(next === 'installed' ? 'installed' : 'market') },
+        onChange: (next: string) =>{  setTab(next === 'installed' ? 'installed' : next === 'mcp' ? 'mcp' : next === 'apps' ? 'apps' : 'market') },
         items: [
           { value: 'market', label: '技能广场', id: 'skills-market-tab', panelId: 'skills-market-panel' },
           { value: 'installed', label: '已安装', id: 'skills-installed-tab', panelId: 'skills-installed-panel' },
+          { value: 'mcp', label: 'MCP Hub', id: 'skills-mcp-tab', panelId: 'skills-mcp-panel' },
+          { value: 'apps', label: '应用中心', id: 'skills-apps-tab', panelId: 'skills-apps-panel' },
         ],
       }),
-      h('div', { style: { marginTop: 16 } }, tab === 'market' ? h(SkillsPanel) : h(InstalledSkills)),
+      h('div', { style: { marginTop: 16 } }, tab === 'market' ? h(SkillsPanel) : tab === 'installed' ? h(InstalledSkills) : tab === 'apps' ? h(AppCenter, { face: appCenter }) : h(McpHub, { face: mcpHub })),
     ),
   )
 }
@@ -408,31 +526,109 @@ function SkillsIcon({ size = 18 }: { size?: number }): ReturnType<typeof h> {
   return h(IconSkillOutlineRegular, { size })
 }
 
+/** 插件卡片骨架：3 列网格里与 PluginCard 同尺寸的占位。 */
+function PluginCardSkeleton({ index }: { index: number }): ReturnType<typeof h> {
+  return h(
+    'div',
+    { className: 'adm-card', 'aria-hidden': true, 'data-skeleton': String(index) },
+    h('div', { className: 'adm-row' },
+      h('div', { className: 'adm-skeleton adm-skeleton-title' }),
+      h('div', { className: 'adm-skeleton', style: { width: 34, height: 16, borderRadius: 999, flex: 'none' } }),
+    ),
+    h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, flex: 1 } },
+      h('div', { className: 'adm-skeleton adm-skeleton-line' }),
+      h('div', { className: 'adm-skeleton adm-skeleton-line short' }),
+    ),
+    h('div', { className: 'adm-row', style: { justifyContent: 'flex-end' } },
+      h('div', { className: 'adm-skeleton adm-skeleton-note' }),
+      h('div', { className: 'adm-skeleton adm-skeleton-btn' }),
+    ),
+  )
+}
+
+/** 骨架网格：整行 3 列，行数与真实卡片一致。 */
+function MarketSkeleton(): ReturnType<typeof h> {
+  return h(
+    'div',
+    { className: 'adm-grid', role: 'status', 'aria-label': '加载中', 'aria-busy': true },
+    ...Array.from({ length: SKELETON_CARDS }, (_, index) => h(PluginCardSkeleton, { key: index, index })),
+  )
+}
+
 function MarketPanel({ openPackage }: { openPackage?: (name: string) => void }): ReturnType<typeof h> {
   const [query, setQuery] = useState('')
   const [items, setItems] = useState<Card[]>([])
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState('')
   const [status, setStatus] = useState('')
+  const [githubNote, setGithubNote] = useState('')
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const retryAttempt = useRef(0)
+  const mounted = useRef(true)
 
+  // 首屏：先拿本地目录（缓存优先），有内容立即渲染；GitHub 数据后到再合并到最前。
   const load = async (nextQuery: string = query): Promise<void> => {
     setLoading(true)
     setStatus('')
+    let local: Card[] = []
     try {
+      const quick = await api('plugins.searchLocal', { query: nextQuery })
+      local = Array.isArray(quick.items) ? quick.items as Card[] : []
+      if (mounted.current && local.length) {
+        setItems(sortMarketRows(local))
+        setLoading(false)
+      }
       const data = await api('plugins.search', { query: nextQuery })
-      const list = Array.isArray(data.items) ? data.items : []
-      setItems(list)
-      setStatus(list.length ? '' : '没有匹配结果')
+      const list = Array.isArray(data.items) ? data.items as Card[] : []
+      const catalog = (data.catalog ?? {}) as { github?: { error?: string | null } }
+      if (!mounted.current) return
+      setItems(mergeMarketRows(local, list))
+      setStatus(list.length || local.length ? '' : '没有匹配结果')
+      if (catalog.github?.error) scheduleGithubRetry(nextQuery)
+      else {
+        setGithubNote('')
+        retryAttempt.current = 0
+      }
     } catch (err) {
-      setItems([])
+      if (!mounted.current) return
       setStatus(err instanceof Error ? err.message : String(err))
     } finally {
-      setLoading(false)
+      if (mounted.current) setLoading(false)
     }
   }
 
+  // GitHub 不通时后台退避重试；成功后重新合并，失败保持一行不显眼提示。
+  const scheduleGithubRetry = (nextQuery: string): void => {
+    setGithubNote('GitHub 插件目录暂时不可用，正在后台重试')
+    if (retryTimer.current !== undefined) return
+    const wait = nextRetryDelay(retryAttempt.current, 5)
+    retryAttempt.current += 1
+    retryTimer.current = setTimeout(() => {
+      retryTimer.current = undefined
+      if (!mounted.current) return
+      void (async () => {
+        try {
+          const data = await api('plugins.search', { query: nextQuery })
+          const list = Array.isArray(data.items) ? data.items as Card[] : []
+          const catalog = (data.catalog ?? {}) as { github?: { error?: string | null } }
+          if (!mounted.current) return
+          setItems(previous => mergeMarketRows(previous, list))
+          if (catalog.github?.error) scheduleGithubRetry(nextQuery)
+          else { setGithubNote(''); retryAttempt.current = 0 }
+        } catch {
+          scheduleGithubRetry(nextQuery)
+        }
+      })()
+    }, wait)
+  }
+
   useEffect(() => {
+    mounted.current = true
     void load('')
+    return () => {
+      mounted.current = false
+      if (retryTimer.current !== undefined) clearTimeout(retryTimer.current)
+    }
   }, [])
 
   const installPlugin = async (item: Card): Promise<void> => {
@@ -469,10 +665,11 @@ function MarketPanel({ openPackage }: { openPackage?: (name: string) => void }):
           let note = ''
           try {
             const data = await api('plugins.refreshCatalog')
-            const catalog = (data.catalog ?? {}) as { error?: string; remote?: number }
+            const catalog = (data.catalog ?? {}) as { error?: string; remote?: number; github?: { error?: string } }
             note = catalog.error
               ? `目录刷新失败：${catalog.error}`
               : `目录已刷新（远程 ${catalog.remote ?? 0} 项）`
+            if (catalog.github?.error) scheduleGithubRetry(query)
           } catch (error) {
             note = error instanceof Error ? error.message : String(error)
           }
@@ -482,8 +679,8 @@ function MarketPanel({ openPackage }: { openPackage?: (name: string) => void }):
       } }, '刷新目录'),
       h('button', { className: 'adm-btn', onClick: () => { setQuery(''); void load('') } }, '重置'),
     ),
-    loading
-      ? h('div', { className: 'adm-empty' }, '加载中…')
+    loading && items.length === 0
+      ? h(MarketSkeleton)
       : items.length === 0
         ? h('div', { className: 'adm-empty' }, status || '没有内容')
         : h(
@@ -497,7 +694,7 @@ function MarketPanel({ openPackage }: { openPackage?: (name: string) => void }):
             onOpen: () => openPackage?.(item.name ?? ''),
           })),
         ),
-    h('div', { className: 'adm-status', style: { borderTop: 0, padding: '0 2px' } }, status || '插件安装到当前 profile'),
+    h('div', { className: 'adm-status', style: { borderTop: 0, padding: '0 2px' } }, status || githubNote || '插件安装到当前 profile'),
   )
 }
 
@@ -509,11 +706,13 @@ export function apply(ctx: Context): void {
   style.textContent = '.sh-plaza-wrap,.sh-plaza-trigger,.dwmc-scrim{display:none!important}'
   document.head.appendChild(style)
   ctx.effect(() => () =>{  style.remove() })
+  const mcpHub = createMcpHubFace(ctx)
+  const appCenter = createAppCenterFace()
   ctx.slots.inject('main', () =>
-    ctx.slots.register({ name: 'main', key: 'awbotdsh-skills' }, SkillsPage),
+    ctx.slots.register({ name: 'main', key: 'awbotdsh-skills', inject: () => ({ mcpHub, appCenter }) }, SkillsPage),
   )
   ctx.slots.inject('sidebar.panellist', () =>
-    ctx.slots.register({ name: 'sidebar.panellist', id: 'awbotdsh-skills', order: 5, label: '技能' }, SkillsIcon),
+    ctx.slots.register({ name: 'sidebar.panellist', id: 'awbotdsh-skills', order: 5, label: '技能-MCP-应用中心' }, SkillsIcon),
   )
   // The plugin-manager owns the `plugins.tab` slot declaration; this package does not reference it.
   ;(ctx.slots as { inject(key: string, callback: () => unknown): void }).inject('plugins.tab', () =>

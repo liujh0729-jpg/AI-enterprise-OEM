@@ -43,6 +43,7 @@ import { TaskBoard } from './tasks/board.ts'
 import { PlatformTaskSync, PLATFORM_TASK_PREFIX } from './tasks/platform-sync.ts'
 import { bridgeSystemExecutions } from './tasks/system-executions.ts'
 import { taskBoardTools } from './tasks/tools.ts'
+import { platformActionTools } from './tools/platform-actions.ts'
 
 /** Internal sub-module identity kept for existing tests and imports. */
 export const name = 'awbotdsh-link'
@@ -256,7 +257,7 @@ export async function apply(ctx: Context, digitalAssets?: Volatile<DigitalAssets
     sync: (force = true) => store.syncModelChannels(force),
     status: () => store.modelSyncStatus(),
     defaults: () => store.modelSyncStatus().defaults,
-    platformComputeOnly: () => store.modelSyncStatus().platformComputeOnly === true,
+    platformComputeOnly: () => store.modelSyncStatus().platformComputeOnly,
   } satisfies PlatformModelService))
 
   // 分类默认：设置 → 模型写入本插件命名空间的 `modelDefaults`，awbotdsh-media 按此预选。
@@ -310,7 +311,7 @@ export async function apply(ctx: Context, digitalAssets?: Volatile<DigitalAssets
     : new AssetsService(ctx, {
       read: () => {
         const raw = assetsSource.get()
-        return { ...raw, localRoot: raw.localRoot || raw.localRoots?.[0] || '', localRoots: [...(raw.localRoots ?? [])], p2pEnabled: raw.p2pEnabled }
+        return { ...raw, localRoot: raw.localRoot, p2pEnabled: raw.p2pEnabled }
       },
       write: async (path, value) => {
         const settings = ctx.get('settings')
@@ -380,6 +381,10 @@ export async function apply(ctx: Context, digitalAssets?: Volatile<DigitalAssets
       child.effect(() => child.tools.register(definition))
     }
     for (const definition of taskBoardTools(board, closeUserTask)) {
+      child.effect(() => child.tools.register(definition))
+    }
+    // 平台接入工具：账号/手机、消息中心、建议反馈、AIPDD Key、数字资产、手机直连与模型渠道（与平台路由同一 LinkStore）。
+    for (const definition of platformActionTools(child, store, { assets: assetsService, directLink })) {
       child.effect(() => child.tools.register(definition))
     }
   })

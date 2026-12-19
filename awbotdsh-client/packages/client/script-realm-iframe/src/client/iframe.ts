@@ -147,6 +147,10 @@ export function createIFrameScriptRealmFactory(options: IFrameScriptRealmOptions
         frame.hidden = true
         frame.tabIndex = -1
         frame.setAttribute('aria-hidden', 'true')
+        // 独立全局不是安全边界：不加 sandbox 时脚本与被隔离页面同源。realm 只跑脚本，
+        // 不需要同源 DOM/Cookie 访问，所以只给 allow-scripts（不给 allow-same-origin）。
+        // 需要父页对象时通过下方 expose 显式注入。
+        frame.setAttribute('sandbox', 'allow-scripts')
         frame.name = `realm-iframe-${createOptions.id}`
         frame.title = frame.name
         frame.dataset.realm = createOptions.id

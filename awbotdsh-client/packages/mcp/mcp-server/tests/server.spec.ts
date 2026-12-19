@@ -71,7 +71,7 @@ function fixture(options: Options = {}) {
     return batch(`${String(name)} output`)
   })
   const get = vi.fn((name: string) => name === 'glob' ? globRegistration : name === 'cua_run_code' ? cuaRegistration : undefined)
-  const schemas = vi.fn(() => [globRegistration, cuaRegistration])
+  const getAll = vi.fn(() => [globRegistration, cuaRegistration])
   const readImage = vi.fn(async () => ({ ref: image, data: new Uint8Array([1, 2, 3]) }))
   const readImageRequest = vi.fn(async () => ({ data: new Uint8Array([4, 5, 6]), mediaType: 'image/png' as const }))
   const release = vi.fn(async () => {})
@@ -79,7 +79,7 @@ function fixture(options: Options = {}) {
   const create = vi.fn(async (): Promise<AgentHandle> => ({ agent, dispose: async () => {} }))
   ctx.provide('agents', { create, withInitiator: <T>(_agent: Agent, task: () => T): T => task() } as never)
   ctx.provide('agentPresets', { defaultId: 'standard', mount: async () => undefined } as never)
-  ctx.provide('tools', { schemas, get, execute } as never)
+  ctx.provide('tools', { getAll, get, execute } as never)
   ctx.provide('systemPrompt', { assemble: async () => ({ sections: [{ name: 'computer-use:dsh-cua', text: 'Fixture guidance' }] }) } as never)
   ctx.provide('attachments', { readImage, readImageRequest } as never)
   if (options.programs !== false) {

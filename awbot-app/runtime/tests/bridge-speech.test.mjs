@@ -229,6 +229,32 @@ test('TTS uses the account inference origin, fixed upstream fields and default v
   assert.equal(JSON.parse(f.state.seen[1].body).voice_id, 'tide');
 });
 
+test('plain http is accepted for every loopback address form', async t => {
+  for (const accountOrigin of ['http://127.0.0.1:9', 'http://127.0.0.2:9', 'http://127.255.0.9:9',
+    'http://[::1]:9', 'http://localhost:9', 'http://LOCALHOST.:9', 'http://LocalHost:9']) {
+    const f = await fixture(t, { accountOrigin });
+    assert.equal((await f.request('/tts', tts())).status, 200, accountOrigin);
+    assert.deepEqual(f.state.tokens, [`${new URL('/v1/tools/tts', accountOrigin).href}`]);
+    f.disposeBridge();
+  }
+});
+
+test('non-loopback plain http and malformed origins are a configuration error, not an upstream failure', async t => {
+  for (const accountOrigin of ['http://example.com:9', 'http://10.0.0.1:9', 'http://127.example.com:9',
+    'http://localhost.evil.example:9', 'ftp://api.deepseek.com', 'https://api.deepseek.com/v1',
+    'https://user:pass@api.deepseek.com', 'https://api.deepseek.com/?q=1', 'https://api.deepseek.com/#x',
+    'http://127.0.0.256:9']) {
+    const f = await fixture(t, { accountOrigin });
+    const result = await f.request('/tts', tts());
+    errorIs(result, 500, 'speech/misconfigured');
+    assert.match(result.body.error.message, /https/);
+    assert.match(result.body.error.message, /loopback/i);
+    assert.equal(f.state.calls.length, 0, accountOrigin);
+    assert.equal(f.state.tokens.length, 0, accountOrigin);
+    f.disposeBridge();
+  }
+});
+
 for (const [type, filename] of [['audio/wav', 'speech.wav'], ['audio/ogg', 'speech.ogg']]) {
   test(`ASR forwards ${type} as multipart file and returns only contract fields`, async t => {
     const f = await fixture(t);

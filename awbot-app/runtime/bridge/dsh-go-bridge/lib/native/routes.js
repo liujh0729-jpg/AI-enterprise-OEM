@@ -146,7 +146,10 @@ export function createNativeRoutes(core) {
   // -------------------------------------------------------------- contributions
 
   function contributions(req, res, url) {
-    if (req.method !== "GET") fail(405, "method-not-allowed", "GET only");
+    if (req.method !== "GET") {
+      req.resume();
+      fail(405, "method-not-allowed", "GET only");
+    }
     const caps = parseCaps(url.searchParams);
     const body = core.contributions(caps);
     const etag = `"${body.rev}"`;
@@ -186,7 +189,10 @@ export function createNativeRoutes(core) {
   }
 
   async function view(req, res, url, rest) {
-    if (req.method !== "GET") fail(405, "method-not-allowed", "GET only");
+    if (req.method !== "GET") {
+      req.resume();
+      fail(405, "method-not-allowed", "GET only");
+    }
     const caps = parseCaps(url.searchParams);
     const { pkg, tail } = splitPackagePath(rest);
     const id = tail.length === 1 ? tail[0] : "";
@@ -262,7 +268,10 @@ export function createNativeRoutes(core) {
   // -------------------------------------------------------------- invoke
 
   async function invoke(req, res) {
-    if (req.method !== "POST") fail(405, "method-not-allowed", "POST only");
+    if (req.method !== "POST") {
+      req.resume();
+      fail(405, "method-not-allowed", "POST only");
+    }
     if (String(req.headers["content-type"]).split(";", 1)[0].trim().toLowerCase() !== "application/json") {
       req.resume();
       fail(415, "unsupported-media-type", "content-type must be application/json");
@@ -457,7 +466,10 @@ export function createNativeRoutes(core) {
   // -------------------------------------------------------------- assets
 
   async function asset(req, res, rest) {
-    if (req.method !== "GET" && req.method !== "HEAD") fail(405, "method-not-allowed", "GET only");
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      req.resume();
+      fail(405, "method-not-allowed", "GET only");
+    }
     const { pkg, tail } = splitPackagePath(rest);
     if (tail.some((s) => s === "" || s === "." || s === ".." || s.includes("/") || s.includes("\\") || s.includes("\0"))) fail(404, "not-found", "no such asset");
     const rec = core.plugin(pkg);

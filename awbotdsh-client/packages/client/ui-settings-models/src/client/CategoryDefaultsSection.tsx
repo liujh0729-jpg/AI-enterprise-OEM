@@ -13,7 +13,7 @@
  * category either writes the remainder or clears the field when none is left.
  */
 
-import { useCallback, useState } from 'react'
+import { useCallback, useId, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -91,6 +91,44 @@ export interface ProviderModelGroup {
   readonly provider: string
   readonly displayName: string
   readonly models: readonly string[]
+}
+
+/** The capability a model id names; `other` is the fallback for unknown ids. */
+export type ModelCapability = 'image' | 'video' | 'audio' | 'music' | 'asr' | 'vision' | 'text' | 'embedding' | 'enhance' | 'other'
+
+/**
+ * Classify one model id into a capability by its name only (the catalog has no
+ * modality field). Order matters: embedding ids often contain "text", and
+ * enhancement models may be image or video based, so both are read first.
+ * @param id - model id as the provider advertises it.
+ * @returns the capability, or `other` when the id says nothing.
+ */
+export function capabilityOfModelId(id: string): ModelCapability {
+  if (/embed|rerank/i.test(id)) return 'embedding'
+  if (/upscale|super[-_ ]?res|enhance|martencode|topaz|seedvr|esrgan/i.test(id)) return 'enhance'
+  if (/whisper|transcrib|\basr\b/i.test(id)) return 'asr'
+  if (/image|dall|flux|seedream|imagen|t2i/i.test(id)) return 'image'
+  if (/video|veo|sora|kling|seedance|t2v|i2v/i.test(id)) return 'video'
+  if (/music|suno|udio/i.test(id)) return 'music'
+  if (/tts|speech|audio/i.test(id)) return 'audio'
+  if (/chat|llm|gpt|gemini|claude|deepseek|qwen|glm|kimi|doubao|hunyuan/i.test(id)) {
+    return /vision|vl|omni|multimodal|gpt-4o|gemini/i.test(id) ? 'vision' : 'text'
+  }
+  return 'other'
+}
+
+/**
+ * Keep the groups whose models belong to one tab.
+ * @param groups - the full provider groups.
+ * @param kind - the open tab.
+ * @returns groups restricted to that tab's capability; empty groups are dropped.
+ */
+export function groupsForKind(groups: readonly ProviderModelGroup[], kind: CategoryKind): ProviderModelGroup[] {
+  if (kind === 'other') return [...groups]
+  return groups.flatMap((group) => {
+    const models = group.models.filter(model => capabilityOfModelId(model) === kind)
+    return models.length === 0 ? [] : [{ ...group, models }]
+  })
 }
 
 /** One model entry as a profile may spell it: an id string, or an object with an id. */
@@ -217,6 +255,10 @@ function Loaded({ injected }: { injected: InjectFace<CategoryDefaultsSectionInje
   const form = useDefaults(value => value)
   const [busy, setBusy] = useState<CategoryKind | undefined>(undefined)
   const [failed, setFailed] = useState<CategoryKind | undefined>(undefined)
+  const [active, setActive] = useState<CategoryKind>('image')
+  const tabsId = useId()
+  const tabId = (kind: CategoryKind): string => `${tabsId}-tab-${kind}`
+  const panelId = (kind: CategoryKind): string => `${tabsId}-panel-${kind}`
 
   const defaults = form.value?.modelDefaults
   const groups = providerGroups(page.rows, page.namespaces)
@@ -243,24 +285,50 @@ function Loaded({ injected }: { injected: InjectFace<CategoryDefaultsSectionInje
       {groups.length === 0
         ? <p className={css.empty}>{t('empty')}</p>
         : (
-          <div className={css.groups}>
-            {CATEGORY_KINDS.map(kind => (
+          <>
+            <div className={css.tabs} role="tablist" aria-label={t('title')}>
+              {CATEGORY_KINDS.map((kind) => {
+                const count = groupsForKind(groups, kind).reduce((sum, group) => sum + group.models.length, 0)
+                const marked = defaultOf(defaults, kind) !== undefined
+                return (
+                  <button
+                    key={kind}
+                    type="button"
+                    id={tabId(kind)}
+                    role="tab"
+                    aria-selected={active === kind}
+                    aria-controls={panelId(kind)}
+                    className={active === kind ? css.tabActive : css.tab}
+                    onClick={() => { setActive(kind) }}
+                  >
+                    {t(kindLabelKey(kind))}
+                    <span className={css.tabCount}>{count}</span>
+                    {marked ? <span className={css.tabDot} aria-hidden /> : null}
+                  </button>
+                )
+              })}
+            </div>
+            <div
+              id={panelId(active)}
+              role="tabpanel"
+              aria-labelledby={tabId(active)}
+            >
               <CategoryGroup
-                key={kind}
-                kind={kind}
-                groups={groups}
-                current={defaultOf(defaults, kind)}
-                busy={busy === kind}
-                failed={failed === kind}
+                key={active}
+                kind={active}
+                groups={groupsForKind(groups, active)}
+                current={defaultOf(defaults, active)}
+                busy={busy === active}
+                failed={failed === active}
                 readOnly={readOnly}
                 t={t}
-                onPick={(ref) => { write(kind, { ...defaults, [kind]: ref }) }}
+                onPick={(ref) => { write(active, { ...defaults, [active]: ref }) }}
                 // Restore only renders beside a current default, so the record
                 // exists; the spread gives the helper a fresh object either way.
-                onRestore={() => { write(kind, withoutKind({ ...defaults }, kind)) }}
+                onRestore={() => { write(active, withoutKind({ ...defaults }, active)) }}
               />
-            ))}
-          </div>
+            </div>
+          </>
         )}
     </section>
   )

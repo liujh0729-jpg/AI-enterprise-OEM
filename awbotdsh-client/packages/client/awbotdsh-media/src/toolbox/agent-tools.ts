@@ -56,6 +56,19 @@ const DESCRIPTION: Record<ToolKind, string> = {
   'image-watermark': '图片去水印：批量图生图擦除水印、全部文字或图标。',
   'image-restore': '图片超清修复：低清图片 → 超清与细节修复（通用/纹理/人像侧重）。',
   'image-smart-erase': '图片智能全消：批量清理字幕、图标、角标、水印等叠加层，可限定范围。',
+  'image-layer-split': '图层拆分：一张图 → 按主体、文字、多个对象或自定义主体拆成多个透明图层，每层单独输出并附白底预览。',
+  'image-cutout': '图片抠图：批量抠出主体、人物、商品或文字，输出透明背景图。',
+  'image-expand': '图片扩图：按目标画幅扩展画布，四周自然延展背景并保持主体位置与内容不变。',
+  'image-face-swap': '图片换脸：一张人脸参考图 → 批量替换目标图五官，保留姿势、服装、场景与光线。',
+  'image-outfit': '图片换装：按服装参考图或描述替换衣服，保留脸、姿势、场景与光线。',
+  'image-inpaint': '局部重绘：蒙版圈出区域，按描述只重绘白色区域，其余保持原样。',
+  'image-style': '图片风格化：动漫、油画、水彩、赛博朋克等风格，可带风格参考图与强度。',
+  'image-bg-replace': '图片换背景：去掉原背景，换成参考背景或描述的场景，人物光线可贴合新背景。',
+  'image-colorize': '老照片上色修复：黑白图上色（色调可选）或修复划痕噪点，可两者同时。',
+  'image-describe': '图片反推提示词：视觉模型看图，输出主体、场景、构图、光线、风格与色彩，可生成中英文、简要或详细的提示词。',
+  'image-product-shot': '商品图：商品图放进影棚、生活场景、平铺或渐变布景，保留商品形状、材质与 logo。',
+  'image-id-photo': '证件照：一寸/二寸/护照/签证等规格，换白、蓝、红、灰底，居中裁剪。',
+  'image-sketch-to-image': '草图转成品：线稿/草图 → 写实、插画、3D、界面稿或平面布局。',
   'video-restore': '视频超清修复：批量放大到 720P/1080P/2K，本地重编码并可选降噪；已是高分辨率则跳过。',
   'dynamic-captions': '动态字幕：识别口播 → 生成带样式的字幕并烧录进视频，另存 SRT/ASS 供剪映使用。',
   'viral-template': '网感模板：给视频加开场钩子卡、进度条与结尾引导，可选强调色。',
@@ -67,6 +80,14 @@ const DESCRIPTION: Record<ToolKind, string> = {
   'whiteboard-animation': '白板动画：口播文案 → 分镜线稿 → 逐幕揭示 + 配音成片。',
   'explainer-video': '科普讲解：参考资料 → 章节解说词 → 逐帧 MG + 配音成片。',
   'music-create': '音乐创作：一句话/歌词/纯音乐/翻唱/哼唱，经 DSH 算力网关生成。',
+  'silence-cut': '静音剪除：自动检测无声段，删除或加速（跳切），或只标记静音区间；可留缓冲避免吞字。',
+  'video-trimmer': '视频裁剪/变速/拼接：按时间区间裁剪、1-4 倍速变速（音画同步）、多段顺序拼接，纯本机 ffmpeg。',
+  'rank-board': '排名板：标题 + 条目（标签|等级|备注）→ 竖屏/横屏/方图榜单，逐项入场，适合评测与对比。',
+  'video-health': '画质体检：本地抽帧统计亮度、黑帧、过曝、静止段，并给出 PPT 化风险评分。',
+  'beat-cut': '卡点混剪：多素材按 BPM 等距切段轮换取用，拼成踩拍成片（可选保留原声）。',
+  'comment-sticker': '评论贴纸：评论列表（文本|点赞|作者）→ 错峰气泡画面，点赞越多越大，左右交替。',
+  'highlight-clip': '长视频高光切片：识别字幕 → 模型评分 → 对齐筛选 → 裁出多条短视频并带标题；模型失败时本地兜底。',
+  'audio-enhance': '音频增强：对视频或音频做降噪、响度归一与清晰度提升，输出增强后的音频或视频。',
 }
 
 function parameterFor(field: ToolField): ParameterPropertySpec {
@@ -147,7 +168,7 @@ function creationToolsAlias(): ToolDefinition {
             kind: spec.kind,
             tool: toolName(spec.kind),
             context: contextOf(toolName(spec.kind)),
-            modelKind: spec.modelKind,
+            modelKind: spec.modelKind ?? null,
             modelRequired: modelRequired(spec.kind),
             fields: executor.fields.map(field => ({ key: field.key, type: field.type, required: field.required !== false })),
           })
@@ -166,7 +187,7 @@ function creationToolsAlias(): ToolDefinition {
           kind: spec.kind,
           tool: toolName(spec.kind),
           context: contextOf(toolName(spec.kind)),
-          modelKind: spec.modelKind,
+          modelKind: spec.modelKind ?? null,
           modelRequired: modelRequired(spec.kind),
           available: EXECUTORS[spec.kind] !== undefined,
         })),
@@ -179,6 +200,38 @@ function creationToolsAlias(): ToolDefinition {
   })
 }
 
+/** 工具箱任务（creation_toolbox_task）：查看本机任务台账，或取消一个排队/运行中的任务。 */
+function toolboxTaskTool(service: CreationService): ToolDefinition {
+  return defineTool({
+    name: 'creation_toolbox_task',
+    description: '工具箱任务（creation_toolbox_task）：list 列出本机工具箱任务（可按 projectId 过滤）；'
+      + 'cancel 取消一条任务（taskId 必填），排队中的直接移除，运行中的停止其后台任务并中止执行。'
+      + '任务 id 来自 list 或 aipdd_drama_* 工具返回的 taskId。\n\n'
+      + 'English: Native toolbox tasks. list shows recent tasks (optionally filtered by projectId); '
+      + 'cancel stops one queued or running task by taskId and returns the updated task record.',
+    parameters: {
+      action: { type: 'string', enum: ['list', 'cancel'], description: '操作，默认 list' },
+      projectId: { type: 'string', description: 'list 时只看该项目（工具空间用 __tools__）' },
+      taskId: { type: 'string', description: 'cancel 时的任务 id' },
+    },
+    output,
+    async execute(rawArgs: unknown): Promise<string> {
+      const args = recordOf(rawArgs)
+      const action = asText(args.action).trim() || 'list'
+      if (action === 'list') {
+        const projectId = asText(args.projectId).trim()
+        return safeJson(service.toolboxTasks(projectId === '' ? undefined : projectId))
+      }
+      if (action === 'cancel') {
+        const taskId = asText(args.taskId).trim()
+        if (!taskId) throw new Error('cancel 需要 taskId：先用 action=list 查看任务 id')
+        return safeJson(service.toolboxCancel(taskId))
+      }
+      throw new Error('action 只能是 list / cancel')
+    },
+  })
+}
+
 /** Native Agent tools: one per toolbox executor, sharing the page's DSH implementation. */
 export function toolboxTools(service: CreationService): ToolDefinition[] {
   return [...TOOLS.flatMap((spec) => {
@@ -187,7 +240,11 @@ export function toolboxTools(service: CreationService): ToolDefinition[] {
     const executor = EXECUTORS[spec.kind]
     if (executor === undefined) return []
     const parameters: Record<string, ParameterPropertySpec> = { projectId: projectParameter }
-    for (const field of executor.fields) parameters[field.key] = parameterFor(field)
+    // 只声明必填字段与有界枚举：可选自由文本字段（如 elements）由 executor 从同一个
+    // input 对象读取，省略不等于不支持；全部声明会把工具 schema 堆到 8 个参数以上。
+    const essential = executor.fields.filter(field =>
+      field.required === true || (field.type === 'select' && (field.options?.length ?? 0) > 0))
+    for (const field of essential) parameters[field.key] = parameterFor(field)
     return [defineTool({
       name: toolName(spec.kind),
       description: `${DESCRIPTION[spec.kind]}（原生实现；文本走 DSH 模型网关，媒体走 AIPDD/算力网关）。`,
@@ -216,5 +273,5 @@ export function toolboxTools(service: CreationService): ToolDefinition[] {
         return safeJson(toToolResult({ value, localModel: spec.kind }))
       },
     })]
-  }), ...IMAGE_ABILITY_KINDS.map(kind => imageAbilityTool(kind, service)), creationToolsAlias()]
+  }), ...IMAGE_ABILITY_KINDS.map(kind => imageAbilityTool(kind, service)), creationToolsAlias(), toolboxTaskTool(service)]
 }

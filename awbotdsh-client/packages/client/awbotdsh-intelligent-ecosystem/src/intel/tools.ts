@@ -11,16 +11,31 @@ function jsonValue (value: unknown): JsonValue {
   return JSON.parse(JSON.stringify(value)) as JsonValue
 }
 
-/** 结果体积收口：条目裁剪，保留字段语义。 */
+/**
+ * 结果体积收口：条目裁剪，保留字段语义。
+ * 数组超限时包成 { total, items }；同一对象里若已有同名的 total 字段
+ * （如 feed 结果自带翻页总数），改用 itemsTotal，避免总数被覆盖成「本页条数」。
+ */
 export function shrink (value: unknown, maxItems = 20, depth = 0): unknown {
   if (depth > 3) return value
   if (Array.isArray(value)) {
     const sliced = value.slice(0, maxItems).map(item => shrink(item, maxItems, depth + 1))
-    return value.length > maxItems ? { total: value.length, items: sliced } : sliced
+    if (value.length <= maxItems) return sliced
+    return { total: value.length, items: sliced }
   }
   if (value && typeof value === 'object') {
+    const source = value as Record<string, unknown>
+    const hasOwnTotal = 'total' in source
     const out: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) out[key] = shrink(item, maxItems, depth + 1)
+    for (const [key, item] of Object.entries(source)) {
+      const shrunk = shrink(item, maxItems, depth + 1)
+      if (key === 'items' && hasOwnTotal && shrunk !== null && typeof shrunk === 'object' && !Array.isArray(shrunk) && 'total' in shrunk) {
+        const { total, ...rest } = shrunk as Record<string, unknown>
+        out[key] = { ...rest, itemsTotal: total }
+      } else {
+        out[key] = shrunk
+      }
+    }
     return out
   }
   return value

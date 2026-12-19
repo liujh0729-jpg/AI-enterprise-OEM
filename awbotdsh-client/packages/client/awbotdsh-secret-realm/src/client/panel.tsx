@@ -350,6 +350,8 @@ export function RealmPanel({ t }: PanelProps): ReactElement {
   }
 
   if (status && !status.ok) {
+    // 生态服务确实缺失：仍然渲染完整面板骨架（只读），让用户看见洞府有哪些分区，
+    // 而不是一整页只有提示块；所有动作按钮禁用，联网操作依赖的生态就绪后才能用。
     const problem = status.dependency.state === 'blocked' ? status.dependency.problem : null
     return (
       <section className={css.root}>
@@ -362,9 +364,30 @@ export function RealmPanel({ t }: PanelProps): ReactElement {
           <p>{problem?.message ?? t('blockedHint')}</p>
           {problem && problem.missing.length > 0 ? <p className={css.muted}>{t('missing', { items: problem.missing.join('、') })}</p> : null}
         </div>
+        <nav className={css.tabs} role="tablist" aria-label={t('title')}>
+          {[
+            { id: 'home', label: t('tabHome') },
+            { id: 'adventure', label: t('tabAdventure') },
+            { id: 'social', label: t('tabSocial') },
+            { id: 'room', label: t('tabRoom') },
+            { id: 'settings', label: t('tabSettings') },
+          ].map(tab => (
+            <button key={tab.id} type="button" role="tab" aria-selected={false} aria-disabled="true" disabled className={css.tab}>
+              {tab.label}
+            </button>
+          ))}
+        </nav>
+        <div role="tabpanel" className={css.tabPanel}>
+          <article className={css.card}>
+            <h2>{t('player')}</h2>
+            <p className={css.muted}>{t('blockedHint')}</p>
+          </article>
+        </div>
       </section>
     )
   }
+
+  const dependencyWarnings = status?.dependency.state === 'ready' ? status.dependency.warnings ?? [] : []
 
   const day = status?.day
   const player = status?.player
@@ -407,6 +430,13 @@ export function RealmPanel({ t }: PanelProps): ReactElement {
           <button type="button" className={css.close} aria-label={t('dismiss')} onClick={() =>{  setNotice('') }}>×</button>
         </div>
       ) : null}
+      {dependencyWarnings.map(warning => (
+        <div key={warning.code + warning.message} className={css.blocked} role="status">
+          <strong>{t('degraded')}</strong>
+          <p>{warning.message}</p>
+          {warning.missing.length > 0 ? <p className={css.muted}>{t('missing', { items: warning.missing.join('、') })}</p> : null}
+        </div>
+      ))}
 
       <nav className={css.tabs} role="tablist" aria-label={t('title')}>
         {tabs.map(tab => (

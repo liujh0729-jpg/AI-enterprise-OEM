@@ -261,6 +261,81 @@ describe('HarnessSdkJsonRpcServer', () => {
     }
   })
 
+  it('rejects initialize params that are missing or mistyped at the wire boundary', async () => {
+    const ctx = new Context()
+    const server = new HarnessSdkJsonRpcServer(ctx, new FakeTransport())
+    try {
+      const valid = { cwd: '.', provider: 'deepseek-official', model: 'model' }
+      for (const params of [
+        {},
+        { provider: 'deepseek-official', model: 'model' },
+        { ...valid, cwd: '' },
+        { ...valid, provider: 7 },
+        { ...valid, capabilities: { userQuestions: 'yes' } },
+        { ...valid, capabilities: [] },
+      ]) {
+        await expect(server.handleRequest('initialize', params)).rejects.toThrow(TypeError)
+      }
+      await server.shutdown()
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('ignores unknown initialize and capabilities members, logging only their names', async () => {
+    const storageDir = await mkdtemp(join(tmpdir(), 'dsh-sdk-initialize-wire-'))
+    const ctx = await makeHarness(storageDir)
+    const server = new HarnessSdkJsonRpcServer(ctx, new FakeTransport())
+    try {
+      const valid = { cwd: storageDir, provider: 'deepseek-official', model: 'model' }
+      await expect(server.handleRequest('initialize', { ...valid, extra: 'secret-value', capabilities: { other: 42 } }))
+        .resolves.toMatchObject({ serverInfo: { name: 'deepseek-harness-sdk-runtime' } })
+      const warnings = ctx.logger.buffer.filter(message => message.type === 'warn').map(message => String(message.args[0]))
+      expect(warnings).toContain('sdk-jsonrpc-server: initialize ignores unknown parameter extra')
+      expect(warnings).toContain('sdk-jsonrpc-server: initialize capabilities ignores unknown parameter other')
+      expect(warnings.join('\n')).not.toContain('secret-value')
+      expect(warnings.join('\n')).not.toContain('42')
+      await server.shutdown()
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(storageDir, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects session/prompt params with missing or mistyped members, and ignores unknown ones before creating a Session', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-sdk-prompt-wire-'))
+    const ctx = await makeHarness(root)
+    const server = new HarnessSdkJsonRpcServer(ctx, new FakeTransport())
+    const text = { type: 'text', text: 'inspect' }
+    try {
+      await server.initialize({ cwd: root, provider: 'deepseek-official', model: 'model' })
+      for (const params of [
+        {},
+        { contentBlocks: [text] },
+        { sessionId: '', contentBlocks: [text] },
+        { sessionId: 'wire', contentBlocks: text },
+        { sessionId: 'wire', contentBlocks: [text], timeZone: 8 },
+        { sessionId: 'wire', contentBlocks: [{ type: 'text', text: 1 }] },
+        { sessionId: 'wire', contentBlocks: [{ type: 'image', data: 'AQ==', mimeType: 'image/svg+xml' }] },
+        { sessionId: 'wire', contentBlocks: [{ type: 'image', attachment: { attachmentId: 'a', mediaType: 'image/png', bytes: 1, width: 1 } }] },
+        { sessionId: 'wire', contentBlocks: [{ type: 'file', attachment: { attachmentId: 'a', bytes: 1 } }] },
+      ]) {
+        await expect(server.handleRequest('session/prompt', params)).rejects.toThrow(TypeError)
+      }
+      expect(ctx.agents.list()).toEqual([])
+      await expect(server.handleRequest('session/prompt', {
+        sessionId: 'wire', contentBlocks: [{ ...text, extra: true }], extra: 1,
+      })).resolves.toMatchObject({ messageId: expect.any(String) })
+      const warnings = ctx.logger.buffer.filter(message => message.type === 'warn').map(message => String(message.args[0]))
+      expect(warnings).toContain('sdk-jsonrpc-server: session/prompt ignores unknown parameter extra')
+      expect(warnings).toContain('sdk-jsonrpc-server: session/prompt contentBlocks[0] ignores unknown parameter extra')
+      await server.shutdown()
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('changes effective directories through RPC while preserving Session origins and replayable context', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-sdk-directory-'))
     const child = join(root, 'child')

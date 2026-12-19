@@ -29,7 +29,10 @@ import { inflateRawSync } from 'node:zlib'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
-import { mergeCatalogs, readRemoteCatalog } from './remote-catalog.js'
+import { mergeCatalogs, readGithubCatalog, readRemoteCatalog, type CatalogPlugin, type CatalogSource } from './remote-catalog.js'
+import { nextRetryDelay } from './retry.js'
+import { registerMcpTools } from './mcp-tools.js'
+import { appCenterDetail, listAppCenter } from './app-directory.js'
 
 export const name = 'awbotdsh-market'
 export const inject = ['tools']
@@ -44,6 +47,10 @@ export const Config = Schema.object({
   catalogUrl: Schema.string().default('https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/latest/download/plugins-index.json').description('远程插件目录（plugins-index.json 或 catalog.json）'),
   catalogCacheMinutes: Schema.number().default(30).description('远程目录缓存分钟数'),
   catalogAllowedSpecs: Schema.string().default('https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/').description('允许的远程插件 spec 前缀，逗号分隔'),
+  githubReleasesUrl: Schema.string().default('https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases').description('GitHub releases 数据源（插件广场最高优先级；访问不通时自动退避重试）'),
+  githubApiUrl: Schema.string().default('https://api.github.com/repos/liujh0729-jpg/AI-enterprise-OEM/releases').description('GitHub releases API；为空时只读 githubReleasesUrl 下的索引'),
+  githubCacheMinutes: Schema.number().default(30).description('GitHub releases 数据缓存分钟数'),
+  githubRetryMinutes: Schema.number().default(5).description('GitHub releases 拉取失败后最长重试间隔（分钟，指数退避封顶）'),
 })
 
 type Cfg = {
@@ -56,6 +63,10 @@ type Cfg = {
   catalogUrl: string
   catalogCacheMinutes: number
   catalogAllowedSpecs: string
+  githubReleasesUrl: string
+  githubApiUrl: string
+  githubCacheMinutes: number
+  githubRetryMinutes: number
 }
 
 /** 无类型边界（HTTP 报文、宿主服务返回值）的收窄工具。 */
@@ -117,22 +128,80 @@ interface CatalogStatus {
   error: string | null
   remote: number
   total: number
+  /** GitHub releases 源的读取结果；失败时 error 非空，前端只显示一行提示。 */
+  github?: {
+    url: string
+    fetchedAt: number | null
+    stale: boolean
+    error: string | null
+    items: number
+  }
 }
 
-async function marketCatalog(cfg: Cfg, refresh = false): Promise<{ plugins: Array<MarketPlugin & { source?: 'bundled' | 'remote' }>; status: CatalogStatus }> {
-  const prefixes = (cfg.catalogAllowedSpecs || '')
+type CatalogRow = MarketPlugin & { source?: CatalogSource }
+
+/** 配置里的 spec 前缀列表，逗号或换行分隔。 */
+function specPrefixes(cfg: Cfg): string[] {
+  return (cfg.catalogAllowedSpecs || '')
     .split(/[,\n]/u)
     .map(value => value.trim())
     .filter(Boolean)
+}
+
+/**
+ * GitHub releases 数据源：成功时条目排在最前；失败时返回空表并保留错误，
+ * 不影响本地与远程目录渲染。缓存与退避由 remote-catalog 的缓存 TTL 负责。
+ * @param cfg - 市场配置。
+ * @param refresh - 忽略缓存 TTL 重新拉取。
+ * @param offline - 只读缓存不发请求。
+ * @returns 条目与状态。
+ */
+async function githubCatalog(cfg: Cfg, refresh = false, offline = false): Promise<{ plugins: CatalogPlugin[]; github: NonNullable<CatalogStatus['github']> }> {
+  const result = await readGithubCatalog({
+    url: cfg.githubReleasesUrl,
+    ...(cfg.githubApiUrl ? { apiUrl: cfg.githubApiUrl } : {}),
+    cacheFile: join(dshHome(), 'awbotdsh-market', 'github-catalog-cache.json'),
+    ttlMs: Math.max(1, cfg.githubCacheMinutes || 30) * 60_000,
+    allowedSpecPrefixes: specPrefixes(cfg),
+    userAgent: cfg.userAgent,
+    timeoutMs: Math.max(5_000, Math.min(cfg.timeoutMs, 30_000)),
+    ...(offline ? { offline } : {}),
+  }, refresh)
+  return {
+    plugins: result.plugins,
+    github: {
+      url: result.url,
+      fetchedAt: result.fetchedAt,
+      stale: result.stale,
+      error: result.error,
+      items: result.plugins.length,
+    },
+  }
+}
+
+/**
+ * 市场目录：本地 + 远程 + GitHub releases，按来源优先级排序（GitHub 最前）。
+ * @param cfg - 市场配置。
+ * @param refresh - 忽略缓存 TTL 重新拉取。
+ * @param offline - 只读缓存不发请求，用于插件广场首屏立即渲染。
+ * @returns 合并后的条目与来源状态。
+ */
+async function marketCatalog(cfg: Cfg, refresh = false, offline = false): Promise<{ plugins: CatalogRow[]; status: CatalogStatus }> {
+  const github = await githubCatalog(cfg, refresh, offline).catch((): { plugins: CatalogPlugin[]; github: NonNullable<CatalogStatus['github']> } => ({
+    plugins: [],
+    github: { url: cfg.githubReleasesUrl, fetchedAt: null, stale: false, error: 'GitHub releases 读取失败', items: 0 },
+  }))
   const remote = await readRemoteCatalog({
     url: cfg.catalogUrl,
     cacheFile: join(dshHome(), 'awbotdsh-market', 'catalog-cache.json'),
     ttlMs: Math.max(1, cfg.catalogCacheMinutes || 30) * 60_000,
-    allowedSpecPrefixes: prefixes,
+    allowedSpecPrefixes: specPrefixes(cfg),
     userAgent: cfg.userAgent,
     timeoutMs: Math.max(5_000, Math.min(cfg.timeoutMs, 60_000)),
+    ...(offline ? { offline } : {}),
   }, refresh)
-  const merged = mergeCatalogs(BUNDLED_CATALOG.plugins, remote.plugins) as Array<MarketPlugin & { source?: 'bundled' | 'remote' }>
+  // mergeCatalogs 已按来源排序：GitHub releases 在前，远程目录覆盖随包目录。
+  const merged: CatalogRow[] = mergeCatalogs(BUNDLED_CATALOG.plugins, [...github.plugins, ...remote.plugins])
   return {
     plugins: merged,
     status: {
@@ -142,6 +211,7 @@ async function marketCatalog(cfg: Cfg, refresh = false): Promise<{ plugins: Arra
       error: remote.error,
       remote: remote.plugins.length,
       total: merged.length,
+      github: github.github,
     },
   }
 }
@@ -575,10 +645,10 @@ function readInstalledPlugins(cfg: Cfg): Record<string, string> {
 }
 
 function pluginCards(
-  catalog: ReadonlyArray<MarketPlugin & { source?: 'bundled' | 'remote' }>,
+  catalog: ReadonlyArray<CatalogRow>,
   installed: Record<string, string>,
   availability: Map<string, string> = new Map(),
-): Array<MarketPlugin & { installed: boolean }> {
+): Array<CatalogRow & { installed: boolean }> {
   return catalog.map((item) => {
     const state = availability.get(item.name)
     return {
@@ -828,6 +898,34 @@ async function installPlugin(cfg: Cfg, rawName: unknown) {
   return { installed: true, name: item.name, restartRequired: true }
 }
 
+/** 宿主侧的工具注册表（`tools`），只声明本文件读取的成员。 */
+interface ToolRegistryService {
+  getAll?(): ReadonlyArray<{ name?: string; description?: string; parameters?: unknown }>
+}
+
+/** 一条供 MCP Hub 展示的 MCP 工具。 */
+type McpToolEntry = { name: string; rawName: string; description: string; parameters: Record<string, unknown> }
+
+/**
+ * 列出某个 MCP 服务器注册到宿主的工具。
+ *
+ * MCP 工具由 mcp-client 以 `mcp__<server>__<tool>` 的公开名注册；这里按前缀过滤，
+ * 返回原始工具名、描述与参数 schema，供 MCP Hub 弹层展示调用方式。
+ * @param host - 宿主上下文；缺失时得到空列表。
+ * @param server - MCP 服务器名。
+ * @returns 工具行，按名称排序。
+ */
+function listMcpTools(host: Context | undefined, server: string): Array<McpToolEntry> {
+  if (server === '') return []
+  const registry = host?.get('tools', false) as ToolRegistryService | undefined
+  const prefix = `mcp__${server}__`
+  return (registry?.getAll?.() ?? [])
+    .map(tool => ({ name: strOf(tool.name), description: strOf(tool.description), parameters: record(tool.parameters) }))
+    .filter(tool => tool.name.startsWith(prefix))
+    .map(tool => ({ ...tool, rawName: tool.name.slice(prefix.length) }))
+    .sort((left, right) => left.rawName.localeCompare(right.rawName))
+}
+
 async function readBody(req: IncomingMessage): Promise<JsonObject> {
   return new Promise((resolveBody) => {
     let raw = ''
@@ -906,6 +1004,7 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, cfg: Cfg, ho
     if (method === 'plugins.search') {
       const query = strOf(body.query).trim().toLowerCase()
       const availability = await bundleAvailability(host)
+      // GitHub releases 源最前；每行带 source，前端再按 source 稳定排序作为双保险。
       const catalog = await marketCatalog(cfg, body.refresh === true)
       const local = pluginCards(catalog.plugins, readInstalledPlugins(cfg), availability).filter(
         item => !query || `${item.name} ${item.description} ${(item.tags || []).join(' ')}`.toLowerCase().includes(query),
@@ -917,6 +1016,16 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, cfg: Cfg, ho
         items: [...local, ...remote.filter(item => !seen.has(item.name))],
         catalog: catalog.status,
       }); return
+    }
+    // 插件广场首屏：只读本地目录缓存与 GitHub 缓存，不等 SkillHub 远程目录，保证先有内容可渲染。
+    if (method === 'plugins.searchLocal') {
+      const query = strOf(body.query).trim().toLowerCase()
+      const availability = await bundleAvailability(host)
+      const catalog = await marketCatalog(cfg, false, true)
+      const items = pluginCards(catalog.plugins, readInstalledPlugins(cfg), availability).filter(
+        item => !query || `${item.name} ${item.description} ${(item.tags || []).join(' ')}`.toLowerCase().includes(query),
+      )
+      sendJson(res, 200, { ok: true, items, catalog: catalog.status }); return
     }
     if (method === 'plugins.catalog') {
       const catalog = await marketCatalog(cfg, body.refresh === true)
@@ -931,6 +1040,15 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, cfg: Cfg, ho
     }
     if (method === 'plugins.installed') {
       sendJson(res, 200, { ok: true, dependencies: readInstalledPlugins(cfg) }); return
+    }
+    if (method === 'mcp.tools') {
+      sendJson(res, 200, { ok: true, items: listMcpTools(host, strOf(body.server)) }); return
+    }
+    if (method === 'apps.list') {
+      sendJson(res, 200, { ok: true, ...(await listAppCenter(body, cfg.timeoutMs)) }); return
+    }
+    if (method === 'apps.detail') {
+      sendJson(res, 200, { ok: true, item: await appCenterDetail(strOf(body.clientId), cfg.timeoutMs) }); return
     }
     sendJson(res, 404, { ok: false, error: '未知操作' }); return
   } catch (err) {
@@ -1005,9 +1123,43 @@ export function apply(ctx: Context, config: Cfg): void {
     catalogUrl: config.catalogUrl || 'https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/latest/download/plugins-index.json',
     catalogCacheMinutes: config.catalogCacheMinutes || 30,
     catalogAllowedSpecs: config.catalogAllowedSpecs || 'https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/',
+    githubReleasesUrl: config.githubReleasesUrl || 'https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases',
+    githubApiUrl: config.githubApiUrl || 'https://api.github.com/repos/liujh0729-jpg/AI-enterprise-OEM/releases',
+    githubCacheMinutes: config.githubCacheMinutes || 30,
+    githubRetryMinutes: config.githubRetryMinutes || 5,
   }
   // 预热远程目录：失败时只保留内置目录，不阻塞插件页。
   void marketCatalog(cfg).catch(() => undefined)
+  // GitHub 访问不通时后台按指数退避重试；一旦可访问就停止重试，列表按优先级重新合并。
+  void ctx.effect(() => {
+    let attempt = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let disposed = false
+    const schedule = (): void => {
+      if (disposed) return
+      const wait = nextRetryDelay(attempt, cfg.githubRetryMinutes || 5)
+      timer = setTimeout(() => {
+        void (async () => {
+          let failed = true
+          try {
+            const catalog = await marketCatalog(cfg, true)
+            failed = Boolean(catalog.status.github?.error)
+          } catch {
+            failed = true
+          }
+          if (!failed) return
+          attempt += 1
+          schedule()
+        })()
+      }, wait)
+      timer.unref()
+    }
+    schedule()
+    return () => {
+      disposed = true
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  })
 
   ctx.tools.register(
     defineTool({
@@ -1096,6 +1248,9 @@ export function apply(ctx: Context, config: Cfg): void {
       },
     }),
   )
+
+  // MCP 管理：每个动作一个独立工具；settings / mcpManager 在执行时按需解析。
+  registerMcpTools(ctx)
 
   ctx.inject(['webServer'], (child) => {
     const webServer = child.get('webServer', false) as WebServerService | undefined

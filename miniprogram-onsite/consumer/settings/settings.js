@@ -58,8 +58,10 @@ Page({
 
   saveApiBase() {
     const value = String(this.data.apiInput || "").trim().replace(/\/+$/, "");
-    if (!/^https?:\/\//i.test(value)) {
-      wx.showToast({ title: "请填写 http:// 或 https:// 开头的地址", icon: "none" });
+    // 令牌走明文 http 会在线路上暴露：只有本机回环允许 http，其余必须 https。
+    const loopback = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(value);
+    if (!/^https:\/\//i.test(value) && !loopback) {
+      wx.showToast({ title: "请填写 https:// 开头的地址（本机调试可用 http://localhost）", icon: "none" });
       return;
     }
     session.setApiBase(value);

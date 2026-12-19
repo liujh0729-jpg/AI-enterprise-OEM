@@ -5,7 +5,7 @@
  * This plugin owns one state root. Paths are defined here so a rename or a
  * migration only touches one module instead of every store.
  */
-import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -38,10 +38,21 @@ export async function readJsonFile(file: string): Promise<unknown> {
  */
 export async function writeJson0600(file: string, value: unknown): Promise<void> {
   const temp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`
-  await mkdir(dirname(file), { recursive: true })
+  // 0700 on the directory is the real protection on Windows (which ignores the file mode):
+  // only the owner can traverse into it to read the token files at all.
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 })
   await writeFile(temp, JSON.stringify(value, null, 2), { mode: 0o600 })
-  await renameWithRetry(temp, file)
-  await chmod(file, 0o600).catch(() => undefined)
+  try {
+    await renameWithRetry(temp, file)
+  } catch (error) {
+    // Never leave a token-bearing temp file behind when the rename fails.
+    await unlink(temp).catch(() => undefined)
+    throw error
+  }
+  // Windows ignores POSIX modes and inherits the directory ACL instead; there chmod
+  // is a no-op rather than a failure. Elsewhere a failed chmod leaves the token file
+  // readable by others, so it must not be swallowed.
+  if (process.platform !== 'win32') await chmod(file, 0o600)
 }
 
 /**

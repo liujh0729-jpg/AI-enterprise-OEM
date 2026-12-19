@@ -6,7 +6,7 @@ Secret Realm is an independent DSH plugin that grows on the AWBotDSH intelligent
 
 ## Summary
 
-Secret Realm is a local-first adventure game: a deterministic spirit calendar, seeded expeditions, co-op rooms with host-authoritative settlement, envoy trips and a public world directory. The local rules engine decides every outcome; the host model gateway only narrates. Online features use the AWBotDSH intelligent ecosystem's P2P, ticket, reciprocity and ledger services, so a missing or too-old contract blocks the panel instead of starting network, timer or model work. Saves stay on this machine, and you can still play offline when P2P is off.
+Secret Realm is a local-first adventure game: a deterministic spirit calendar, seeded expeditions, co-op rooms with host-authoritative settlement, envoy trips and a public world directory. The local rules engine decides every outcome; the host model gateway only narrates. Online features use the AWBotDSH intelligent ecosystem's P2P, ticket, reciprocity and ledger services: a too-old contract or a missing capability is reported in the panel and only disables the online features that need it, while local play keeps working. Saves stay on this machine, and you can still play offline when P2P is off.
 
 ## What it does
 
@@ -32,7 +32,7 @@ Install the package through the DSH plugin manager into the active profile, or f
 - `awbotdshWorld`
 - `awbotdshEcosystemInfo`
 
-If the contract is missing or too old, the panel shows a blocked state and no network, timer, or model work starts. If P2P is disabled, local play still works; online actions return an actionable error.
+If the contract service itself is missing, the panel renders a read-only skeleton and no network, timer, or model work starts. If the contract is older than recommended or lacks a capability, the panel loads with a visible warning and only the dependent online actions fail with an actionable error. If P2P is disabled, local play still works.
 
 ## Data and safety
 

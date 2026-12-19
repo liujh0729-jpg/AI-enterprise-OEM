@@ -15,19 +15,32 @@ export type RoutePeer = Parameters<NonNullable<WebRoute['handler']>>[2]
 export function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   return new Promise((resolveBody) => {
     let raw = ''
-    req.on('data', (chunk: Buffer) => {
-      raw += chunk.toString('utf8')
-      if (raw.length > 1024 * 1024) req.destroy()
-    })
-    req.on('end', () => {
+    let settled = false
+    // `destroy()` may emit `close` without `end`/`error`; without this the promise
+    // never settles and the request leaks its socket and buffers.
+    const settle = (value: Record<string, unknown>): void => {
+      if (settled) return
+      settled = true
+      resolveBody(value)
+    }
+    const parse = (): void => {
       try {
         const value: unknown = JSON.parse(raw || '{}')
-        resolveBody(isRecord(value) ? value : {})
+        settle(isRecord(value) ? value : {})
       } catch {
-        resolveBody({})
+        settle({})
+      }
+    }
+    req.on('data', (chunk: Buffer) => {
+      raw += chunk.toString('utf8')
+      if (raw.length > 1024 * 1024) {
+        req.destroy()
+        settle({})
       }
     })
-    req.on('error', () => { resolveBody({}) })
+    req.on('end', parse)
+    req.on('close', parse)
+    req.on('error', () => { settle({}) })
   })
 }
 

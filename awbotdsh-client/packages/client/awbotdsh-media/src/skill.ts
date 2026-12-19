@@ -1,3 +1,11 @@
+export const VIDEO_SKILL_NAME = 'video-code-studio'
+export const VIDEO_SKILL_DESCRIPTION = '全景 AI 视频导演、提示词反推与 662 技能路由库：纯代码生成动画/宣传片/科普/短视频/MV，逆向拆解参考视频并反推提示词，按分类/星数/安全评级检索开源视频技能。'
+export const VIDEO_SKILL_WHEN = '用户要做代码视频、动效或 MV，要逆向拆解参考视频、反推文生图/图生视频提示词，或要从大量开源视频技能里选型时使用。'
+
+export const REVERSE_SKILL_NAME = 'reav-video-reverse'
+export const REVERSE_SKILL_DESCRIPTION = '用测量证据逆向分析视频的创作手法：切点、镜头长度、节奏、语速、节拍、响度与画面完成度，按 measured/seen/inferred/unknown 标注并可盲审，最后产出可回验的原创配方。'
+export const REVERSE_SKILL_WHEN = '用户要分析参考视频为什么好看、要做带时间码的拉片拆解、要按参考片风格写可验证的原创配方或剪辑计划时使用。'
+
 export const DRAMA_SKILL_NAME = 'aipdd-drama'
 export const DRAMA_SKILL_DESCRIPTION = 'AWBotDSH 创作工作流：小说 → 设定集 → 分集 → 故事 → 剧本/分镜 → 人物与场景 → 提示词 → 导出。'
 export const DRAMA_SKILL_WHEN = '用户要把小说、故事或点子做成影视/漫剧，需要分集、剧本、分镜或项目进度时使用。'

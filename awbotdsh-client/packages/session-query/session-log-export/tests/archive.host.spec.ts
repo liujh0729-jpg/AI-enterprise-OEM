@@ -303,6 +303,18 @@ describe('readSessionLogText', () => {
     await expect(SessionLogExport.readSessionLogText(persistence, sid('session-root')))
       .rejects.toThrow('EACCES: permission denied')
   })
+
+  it('refuses a log past the export size limit instead of streaming it', async () => {
+    const huge = {
+      type: 'user/message', seq: SessionSeq(0), time: 1000,
+      data: { content: [{ type: 'text', text: 'x'.repeat((32 << 20) + 1) }] },
+    } as unknown as SessionEvent
+    const persistence = {
+      open: async () => readHandle(log('session-root', undefined, [huge])),
+    } as never
+    await expect(SessionLogExport.readSessionLogText(persistence, sid('session-root')))
+      .rejects.toThrow('exceeds the export limit')
+  })
 })
 
 describe('session.export download endpoint', () => {
@@ -814,6 +826,16 @@ describe('session.export download endpoint', () => {
     expect(files['media/img-1.png']).toEqual(storedImage('img-1').data)
   })
 
+  it('fails the export once it exceeds the archive entry limit', async () => {
+    const events = Array.from({ length: 8192 }, (_, index) => imageEvent(`img-${index}`))
+    const api = await buildApi({ 'session-root': log('session-root', undefined, events) })
+    const response = await toFetchHandler(api).fetch(
+      new Request('http://host/api/session.export?sessionId=session-root'),
+    )
+    expect(response.status).toBe(200)
+    await expect(response.arrayBuffer()).rejects.toThrow('exceeds the limit of 8192 archive entries')
+  })
+
   it('streams generic files under their content-addressed archive paths', async () => {
     const digest = 'a'.repeat(64)
     const id = `sha256:${digest}`
@@ -841,6 +863,61 @@ describe('session.export download endpoint', () => {
     expect(reads).toHaveLength(2)
     expect(reads[0]?.ref).toMatchObject({ attachmentId: id, name: 'notes.txt', bytes: 5 })
     expect(reads[0]?.signal).toBeInstanceOf(AbortSignal)
+  })
+
+  it('neutralizes Windows device names and stream colons in stored file names', async () => {
+    const digest = '7'.repeat(64)
+    const id = `sha256:${digest}`
+    const root = log('session-root', undefined, [
+      fileEvent(id, 'CON.txt', 5, SessionSeq(1)),
+      fileEvent(id, 'nul', 5, SessionSeq(2)),
+      fileEvent(id, 'com1.log', 5, SessionSeq(3)),
+      fileEvent(id, 'a:b.txt', 5, SessionSeq(4)),
+    ])
+    const api = await buildApi({ 'session-root': root }, [], {
+      readFileStream: () => (async function* (): AsyncIterable<Uint8Array> {
+        yield Uint8Array.of(1)
+      })(),
+    })
+    const response = await toFetchHandler(api).fetch(
+      new Request('http://host/api/session.export?sessionId=session-root'),
+    )
+    const files = unzipSync(await responseBytes(response))
+    expect(Object.keys(files).sort()).toEqual([
+      `files/77/${digest}/_CON.txt`,
+      `files/77/${digest}/_com1.log`,
+      `files/77/${digest}/_nul`,
+      `files/77/${digest}/a_b.txt`,
+      exportLogName,
+    ].sort())
+  })
+
+  it('leaves device-like names that are not reserved alone', async () => {
+    const digest = '6'.repeat(64)
+    const id = `sha256:${digest}`
+    const root = log('session-root', undefined, [fileEvent(id, 'console.txt', 5)])
+    const api = await buildApi({ 'session-root': root }, [], {
+      readFileStream: () => (async function* (): AsyncIterable<Uint8Array> {
+        yield Uint8Array.of(1)
+      })(),
+    })
+    const response = await toFetchHandler(api).fetch(
+      new Request('http://host/api/session.export?sessionId=session-root'),
+    )
+    const files = unzipSync(await responseBytes(response))
+    expect(files[`files/66/${digest}/console.txt`]).toEqual(Uint8Array.of(1))
+  })
+
+  it('falls back to a bin extension for an unrecognized media type', async () => {
+    const stored = log('session-root', undefined, [
+      imageEvent('odd-img', 'image/tiff' as ImageAttachmentRef['mediaType']),
+    ])
+    const api = await buildApi({ 'session-root': stored })
+    const response = await toFetchHandler(api).fetch(
+      new Request('http://host/api/session.export?sessionId=session-root'),
+    )
+    const files = unzipSync(await responseBytes(response))
+    expect(Object.keys(files).sort()).toEqual(['media/odd-img.bin', exportLogName].sort())
   })
 
   it('fails the whole export when a referenced file stream fails', async () => {

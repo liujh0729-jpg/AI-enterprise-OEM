@@ -22,7 +22,7 @@ import {
   readProfilePatches, bundlePatchPaths,
   evaluatePluginCompatibility, readProfileCompatibility, readProfileVersionExemptions,
   setProfileVersionExemption, validatePluginVersionExemption, PROFILE_COMPATIBILITY_FILENAME,
-  getDshRuntimeVersion, ResolutionRestartRequired, PLUGIN_COMPATIBILITY_ENFORCED,
+  getDshRuntimeVersion, ResolutionRestartRequired,
   assertBundlePlatform, UnsupportedBundlePlatformError,
 } from '@deepseek-ai/dsh-app-boot'
 import { OPTIONAL_BUNDLES, OFFICIAL_ON_DEMAND_CATALOG, PROTECTED_PLUGINS } from '@deepseek-ai/dsh-official-bundles'
@@ -41,7 +41,7 @@ import { installPluginReference } from './plugin-reference.ts'
 import { approveBuilds, recordPendingBuilds } from './build-approval.ts'
 import { checkGitConnection, checkGithubConnection, type GithubConnectionFailure } from './github-connection.ts'
 import { chooseGitTransport, sshGitSpec } from './git-transport.ts'
-import { newerVersions, VERSION_FIELDS, VERSION_LIST_FIELDS, versionFacts } from './versions.ts'
+import { publishedVersions, VERSION_FIELDS, VERSION_LIST_FIELDS, versionFacts } from './versions.ts'
 import { describeUpdateSource, readUpdateSources, resolvePluginUpdate, type PluginUpdateSource } from './update-sources.ts'
 import { isHttpTarballSpec, isMirroredPlugin, shouldUseP2PFallback } from './p2p-fallback.ts'
 import type {
@@ -584,9 +584,8 @@ export class PluginManager extends TypertRemoteService {
 
   /** The bundle inventory before update eligibility; each name is read independently of the others. */
   private readBundles(only?: ReadonlySet<string>): Omit<BundleInfo, 'update'>[] {
-    const { manifest, exemptions, installation } = readProfileState(() => ({
+    const { manifest, installation } = readProfileState(() => ({
       manifest: readProfileManifest('dsh', this.profile.dir),
-      exemptions: readProfileVersionExemptions(this.profile.dir),
       installation: JSON.parse(readFileSync(this.profile.installAnchor, 'utf8')) as InstallationManifest,
     }))
     const selected = bundleSelection(manifest)
@@ -655,8 +654,7 @@ export class PluginManager extends TypertRemoteService {
           ? undefined
           : 'dsh.bundle.listedByDefault must be a boolean'
         if (typeof listedByDefault === 'boolean') listing = { listedByDefault }
-        const compatibility = evaluatePluginCompatibility(info, exemptions)
-        if (PLUGIN_COMPATIBILITY_ENFORCED && compatibility !== undefined && !compatibility.exempted) throw new ManagementFailure('incompatible-version', [incompatiblePlugin(compatibility)])
+        // A dsh-version mismatch is reported on the row, never a reason to drop the bundle.
         const dir = resolveBundleDir('dsh', name, this.profile.installAnchor, this.profile.dir)
         const [metaName, metaBase] = [info.name ?? name, pathToFileURL(join(dir, 'package.json')).href]
         const read: BundleInfo['meta'] = offered?.meta
@@ -760,13 +758,14 @@ export class PluginManager extends TypertRemoteService {
     }
   }
 
-  /** Read the published versions newer than an installed registry package's version, from the first registry that answers.
+  /** Read the published versions of an installed registry package, from the first registry that answers.
    * Official bundles follow the DSH version and are not listed.
    * @param name Installed profile dependency name.
    * @param options The registry asked first; absent, the one the package was installed from in this process, else the configured one.
    * @param signal Ends the lookups early.
-   * @returns At most `versionListLimit` newer versions, newest first, with their tags, deprecation, bundle declaration,
-   * and DSH compatibility, and the registry that answered; or why no list could be read, with every registry asked.
+   * @returns At most `versionListLimit` versions, newest first, each with its tags, deprecation, bundle declaration,
+   * DSH compatibility, and whether it is newer than the installed one, and the registry that answered; or why no list
+   * could be read, with every registry asked.
    */
   @Remote
   async listVersions(name: string, options?: ListVersionsOptions, signal?: AbortSignal): Promise<PluginVersionList> {
@@ -780,10 +779,10 @@ export class PluginManager extends TypertRemoteService {
     const plan = registryPlan(this.registryFor(name, options?.registry), await this.registries())
     const listing = await this.askRegistries(name, VERSION_LIST_FIELDS, plan, target.parsed, signal)
     if (listing.status === 'refused') return listing
-    let newer
-    try { newer = newerVersions(listing.answer, target.installed) }
+    let published
+    try { published = publishedVersions(listing.answer, target.installed) }
     catch (error) { return { status: 'refused', problem: 'unknown', reason: messageOf(error), attempts: listing.attempts } }
-    const listed = newer.slice(0, this.versionListLimit)
+    const listed = published.slice(0, this.versionListLimit)
     const exemptions = readProfileVersionExemptions(this.profile.dir)
     const looked = await mapConcurrent(listed, this.versionLookupConcurrency, async (published) => {
       const spec = `${name}@${published.version}`
@@ -795,7 +794,7 @@ export class PluginManager extends TypertRemoteService {
       catch (error) { return { status: 'refused' as const, problem: 'unknown' as const, reason: messageOf(error), attempts: answer.attempts } }
       const version: PluginVersion = {
         ...published, bundle: facts.bundle, ...facts.deprecated === undefined ? {} : { deprecated: facts.deprecated },
-        ...compatibility === undefined || compatibility.exempted || !PLUGIN_COMPATIBILITY_ENFORCED ? {} : { incompatible: incompatiblePlugin(compatibility) },
+        ...compatibility === undefined || compatibility.exempted ? {} : { incompatible: incompatiblePlugin(compatibility) },
       }
       return { status: 'read' as const, version }
     }, answer => answer.status === 'refused')
@@ -808,7 +807,7 @@ export class PluginManager extends TypertRemoteService {
     }
     return {
       status: 'listed', installed: target.installed, registry: listing.registry, attempts: listing.attempts,
-      versions, omitted: newer.length - listed.length,
+      versions, omitted: published.length - listed.length,
     }
   }
 
@@ -1014,10 +1013,6 @@ export class PluginManager extends TypertRemoteService {
     if (checked.status === 'refused') return { code: 'operation-error', diagnostic: checked.reason }
     const facts = versionFacts(checked.answer, name, version)
     if (!facts.bundle) return { code: 'not-bundle' }
-    let compatibility
-    try { compatibility = evaluatePluginCompatibility(facts.manifest, readProfileVersionExemptions(this.profile.dir)) }
-    catch (error) { return { code: 'operation-error', diagnostic: messageOf(error) } }
-    if (PLUGIN_COMPATIBILITY_ENFORCED && compatibility !== undefined && !compatibility.exempted) return { code: 'incompatible-version', incompatible: [incompatiblePlugin(compatibility)] }
     return { spec, registry: checked.registry, saveExact: true }
   }
 
@@ -1274,8 +1269,7 @@ export class PluginManager extends TypertRemoteService {
           )
           result.packageResult = run
           if (stopped()) throw new InstallCancelledError()
-          // A compatibility refusal is the package's own answer, so no other registry is asked.
-          if (PLUGIN_COMPATIBILITY_ENFORCED && run.incompatible !== undefined) throw new ManagementFailure('incompatible-version', run.incompatible)
+          // A compatibility mismatch is reported by the run, never a reason to undo the install.
           // So is a run that installed another package, version, or no bundle where the caller expects one.
           if (run.unmet !== undefined) throw new ManagementFailure(run.unmet)
           // A run this manager terminated is not a success, even when pnpm trapped the signal and exited 0.
@@ -1352,8 +1346,7 @@ export class PluginManager extends TypertRemoteService {
         const dir = resolveBundleDir('dsh', name, this.profile.installAnchor, this.profile.dir)
         const manifest = bundleManifest(name, this.profile.dir, this.profile.installAnchor)
         if (manifest?.dsh?.bundle === undefined) throw new ManagementFailure('not-bundle')
-        const compatibility = evaluatePluginCompatibility(manifest, readProfileVersionExemptions(this.profile.dir))
-        if (PLUGIN_COMPATIBILITY_ENFORCED && compatibility !== undefined && !compatibility.exempted) throw new ManagementFailure('incompatible-version', [incompatiblePlugin(compatibility)])
+        // A dsh-version mismatch is reported after installation, never a reason to roll it back.
         for (const file of bundlePatchPaths(dir, manifest.dsh.bundle)) loadOverlayPatches('dsh', file)
         version = manifest.version
         this.installedFrom.set(name, used)
@@ -1575,8 +1568,7 @@ export class PluginManager extends TypertRemoteService {
       if (metadata === undefined) throw new ManagementFailure('not-bundle')
       if (enabled) {
         assertBundlePlatform(metadata.dsh?.bundle?.platforms, process.platform)
-        const compatibility = evaluatePluginCompatibility(metadata, readProfileVersionExemptions(this.profile.dir))
-        if (PLUGIN_COMPATIBILITY_ENFORCED && compatibility !== undefined && !compatibility.exempted) throw new ManagementFailure('incompatible-version', [incompatiblePlugin(compatibility)])
+        // A dsh-version mismatch never blocks enabling the bundle.
         this.bundleRows(name)
       }
     }

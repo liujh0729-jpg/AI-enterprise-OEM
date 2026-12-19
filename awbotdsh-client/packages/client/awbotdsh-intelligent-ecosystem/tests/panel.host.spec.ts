@@ -65,7 +65,7 @@ describe('insight panel', () => {
     await flush()
     expect(document.body.textContent).toContain('全域内容热点分析')
 
-    const back = [...document.querySelectorAll('button')].find(button => button.textContent === '← 返回工具')
+    const back = [...document.querySelectorAll('button')].find(button => button.textContent === '← 返回首页')
     if (!back) throw new Error('back button missing')
     back.click()
     await flush()
@@ -194,7 +194,7 @@ describe('insight panel', () => {
     expect(document.body.textContent).toContain('测试制造')
     expect(document.body.textContent).toContain('已完成')
 
-    const backToTools = [...document.querySelectorAll('button')].find(node => node.textContent === '← 返回工具')
+    const backToTools = [...document.querySelectorAll('button')].find(node => node.textContent === '← 返回首页')
     if (!backToTools) throw new Error('back button missing on the AI-FDE page')
     backToTools.click()
     await flush()
@@ -228,9 +228,9 @@ describe('insight panel', () => {
     await flush()
 
     expect(document.body.textContent).toContain('日常工作')
-    expect(toolTitles()).toEqual(['AI Word/Markdown/HTML/社媒', 'AI PPT', 'AI Excel', '多维表格', '编程', '原型', '思维导图', '流程图', 'AI 邮箱', 'AI 招投标'])
+    expect(toolTitles()).toEqual(['AI Word/Markdown/HTML/社媒', 'AI PPT', 'AI Excel', 'AI PDF', '多维表格', '全能格式转换', '编程', '原型设计', '思维导图', '流程图', 'AI 邮箱', 'AI 招投标', 'AI 科研'])
     // 工作台即本页根节点，不给「返回工具」按钮。
-    expect([...document.querySelectorAll('button')].some(node => node.textContent === '← 返回工具')).toBe(false)
+    expect([...document.querySelectorAll('button')].some(node => node.textContent === '← 返回首页')).toBe(false)
     // 日常工作自带加载节奏，顶部不提供刷新按钮。
     expect([...document.querySelectorAll('button')].some(node => node.textContent === '刷新')).toBe(false)
 
@@ -247,11 +247,11 @@ describe('insight panel', () => {
     bidNav.click()
     await flush()
     expect(document.body.textContent).toContain('招投标数据源（可多选）')
-    const settingsBack = [...document.querySelectorAll('button')].find(node => node.textContent === '← 返回工具')
+    const settingsBack = [...document.querySelectorAll('button')].find(node => node.textContent === '← 返回首页')
     if (!settingsBack) throw new Error('daily settings back button missing')
     settingsBack.click()
     await flush()
-    expect(toolTitles()).toEqual(['AI Word/Markdown/HTML/社媒', 'AI PPT', 'AI Excel', '多维表格', '编程', '原型', '思维导图', '流程图', 'AI 邮箱', 'AI 招投标'])
+    expect(toolTitles()).toEqual(['AI Word/Markdown/HTML/社媒', 'AI PPT', 'AI Excel', 'AI PDF', '多维表格', '全能格式转换', '编程', '原型设计', '思维导图', '流程图', 'AI 邮箱', 'AI 招投标', 'AI 科研'])
 
     openTool('AI 招投标')
     await flush()
@@ -265,7 +265,7 @@ describe('insight panel', () => {
     openTool('AI PPT')
     await flush()
     expect(document.body.textContent).toContain('演示文稿')
-    expect(document.body.textContent).toContain('新建空白')
+    expect(document.body.textContent).toContain('新建')
     expect(document.body.textContent).not.toContain('新建演示文稿项目')
 
     openToolBackToWorkbench()
@@ -279,7 +279,7 @@ describe('insight panel', () => {
     openTool('AI Excel')
     await flush()
     expect(document.body.textContent).toContain('Excel 工作簿')
-    expect(document.body.textContent).toContain('新建空白')
+    expect(document.body.textContent).toContain('新建')
 
     openToolBackToWorkbench()
     openTool('AI 邮箱')
@@ -316,7 +316,7 @@ describe('insight panel', () => {
     openTool('AI PPT')
     await flush()
     expect(document.body.textContent).toContain('演示文稿')
-    expect(document.body.textContent).toContain('新建空白')
+    expect(document.body.textContent).toContain('新建')
     expect(document.body.textContent).toContain('还没有演示文稿')
     // 旧大纲/逐页生成表单已删除，不再出现。
     expect(document.body.textContent).not.toContain('新建演示文稿项目')
@@ -481,6 +481,93 @@ describe('insight panel', () => {
     // 可行动的下一步：提示先启用 P2P 共享大数据网络。
     expect(document.body.textContent).toContain('P2P 共享网络未就绪')
     expect(document.body.textContent).not.toContain('下载结果')
+  })
+
+  it('keeps the failed FDE record with its error in history and does not resubmit while busy', async () => {
+    vi.spyOn(window, 'setInterval').mockReturnValue(0 as never)
+    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
+      .find(candidate => existsSync(join(candidate, 'app.ts')))
+    if (!panelDir) throw new Error('panel directory not found for the panel suite')
+    const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
+    const views = await readFile(join(panelDir, 'analysis-views.ts'), 'utf8')
+    const app = await readFile(join(panelDir, 'app.ts'), 'utf8')
+    let analyses: unknown[] = []
+    let analyzeCalls = 0
+    let release: (() => void) | null = null
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : ''
+      if (url.includes('/fde/analyze')) {
+        analyzeCalls += 1
+        await new Promise<void>((resolve) => { release = resolve as () => void })
+        analyses = [{ id: 7, companyName: '失败制造', industryLabel: '制造', status: 'failed', readinessScore: 0, oneLineDiagnosis: '', error: '模型返回的分析结果不完整', createdAt: '2026-12-10T02:00:00.000Z' }]
+        return { ok: false, status: 500, json: async () => ({ error: '模型返回的分析结果不完整' }) }
+      }
+      if (url.includes('/fde/analyses')) return json(analyses)
+      if (url.includes('/consulting/analyses')) return json([])
+      if (url.includes('/api/intelligent-work/state')) {
+        return json({ settings: {}, meta: { analysis: { fdeFields: [], fdeGroups: [], consultingFields: [], consultingGroups: [], frameworks: [], frameworkGroups: [] } } })
+      }
+      return json({})
+    }))
+    runScript(locales)
+    runScript(views)
+    runScript(app)
+    await flush()
+    openTool('AI-FDE 实施分析')
+    await flush()
+
+    const runButton = (): HTMLButtonElement => {
+      const node = [...document.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent === '开始分析')
+      if (!node) throw new Error('run button missing')
+      return node
+    }
+    runButton().click()
+    await flush()
+    // 提交中按钮禁用：重复点击不再发请求。
+    expect(runButton().disabled).toBe(true)
+    runButton().click()
+    await flush()
+    expect(analyzeCalls).toBe(1)
+    ;(release as (() => void) | null)?.()
+    await flush()
+    // 失败后历史仍在，并显示失败原因而不是空白摘要。
+    expect(document.body.textContent).toContain('失败制造')
+    expect(document.body.textContent).toContain('模型返回的分析结果不完整')
+    expect(runButton().disabled).toBe(false)
+  })
+
+  it('summarizes truncated asset tables instead of silently dropping rows', async () => {
+    vi.spyOn(window, 'setInterval').mockReturnValue(0 as never)
+    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
+      .find(candidate => existsSync(join(candidate, 'app.ts')))
+    if (!panelDir) throw new Error('panel directory not found for the panel suite')
+    const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
+    const assetViews = await readFile(join(panelDir, 'asset-views.ts'), 'utf8')
+    const app = await readFile(join(panelDir, 'app.ts'), 'utf8')
+    const rows = Array.from({ length: 205 }, (_, index) => ({ day: index + 1, close: 10 + index }))
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : ''
+      if (url.includes('/asset/metrics')) return json({ rows, ratio: Number.NaN })
+      return json({})
+    }))
+    runScript(locales)
+    runScript(assetViews)
+    runScript(app)
+    await flush()
+    openTool('资产分析')
+    await flush()
+    const sample = [...document.querySelectorAll('button')].find(node => node.textContent === '填入示例')
+    if (!sample) throw new Error('load-sample button missing')
+    sample.click()
+    await flush()
+    const compute = [...document.querySelectorAll('button')].find(node => node.textContent === '计算')
+    if (!compute) throw new Error('compute button missing')
+    compute.click()
+    await flush()
+    // 大表格截断到 200 行并明确告知总数；NaN 显示为「—」。
+    expect(document.querySelectorAll('.asset-result tbody tr').length).toBe(200)
+    expect(document.body.textContent).toContain('仅显示前 200 行（共 205 行）')
+    expect(document.body.textContent).not.toContain('NaN')
   })
 
   it('opens the insight settings from the top-right button', async () => {
@@ -718,7 +805,7 @@ describe('insight panel', () => {
 
 /** 从日常工作二级页退回卡片工作台。 */
 function openToolBackToWorkbench (): void {
-  const back = [...document.querySelectorAll('button')].find(node => node.textContent === '← 返回工具')
+  const back = [...document.querySelectorAll('button')].find(node => node.textContent === '← 返回首页')
   if (!back) throw new Error('daily back button missing')
   back.click()
 }

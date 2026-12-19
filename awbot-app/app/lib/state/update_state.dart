@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/services.dart' show MissingPluginException, appFlavor;
+import 'package:flutter/services.dart' show MissingPluginException, PlatformException, appFlavor;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -411,14 +411,21 @@ class AppUpdateController extends Notifier<AppUpdateState> {
     if (state.busy || state.loadingInstallStatus) return;
     state = state.copyWith(loadingInstallStatus: true, privilegedErrorCode: () => null);
     var granted = false;
+    String? failureCode;
     try {
       granted = await _privileged.requestShizukuPermission();
-    } catch (_) {} finally {
+    } catch (error) {
+      // The request broke instead of being denied: keep the layer that failed visible.
+      failureCode = error is PlatformException && error.code.isNotEmpty ? error.code : 'nativeUnavailable';
+    } finally {
       if (ref.mounted) state = state.copyWith(loadingInstallStatus: false);
     }
     if (!ref.mounted) return;
     await refreshInstallStatus();
-    if (ref.mounted && !granted) state = state.copyWith(privilegedErrorCode: () => 'permissionRequired');
+    if (!ref.mounted) return;
+    // A broken request already has its code; refreshInstallStatus must not hide it.
+    final code = failureCode ?? (granted ? null : 'permissionRequired');
+    if (code != null) state = state.copyWith(privilegedErrorCode: () => code);
   }
 
   /// Only native confirmation can clear an inactive unknown journal. This is

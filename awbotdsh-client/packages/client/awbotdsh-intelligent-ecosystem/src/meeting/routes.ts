@@ -4,6 +4,7 @@
  * @module @aipdd/dsh-awbotdsh-intelligent-ecosystem/meeting/routes
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { readJsonBody } from '@aipdd/dsh-awbotdsh-host-kit'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
@@ -11,6 +12,8 @@ import { MeetingError, MeetingService } from './service.ts'
 
 /** 受邀者入口：必须匿名可达，凭邀请码与会话令牌鉴权。 */
 export const GUEST_PATH = '/api/awbotdsh-meeting'
+/** 内置 MCP worker 回调主进程会议实例的桥接路径（回环 + 每进程随机令牌）。 */
+export const MEETING_MCP_BRIDGE_PATH = '/api/intelligent-work/mcp-meeting'
 const GUEST_BODY_LIMIT = 64 * 1024
 
 function send (res: ServerResponse, status: number, body: unknown): void {
@@ -55,25 +58,91 @@ export function meetingAction (service: MeetingService, method: 'GET' | 'POST', 
     if (action === 'identity') return service.localIdentity()
     throw new MeetingError('meeting.not-started', '接口不存在', 404)
   }
-  if (action === 'create') return service.create(textOf(body.type), body.title, body.iceServers)
+  if (action === 'create') return service.create(textOf(body.type), body.title, body.iceServers, body.ttlSec)
   if (action === 'invite') return service.invite()
   if (action === 'revoke') return service.revoke(body.inviteId)
   if (action === 'join-self') return service.joinSelf(body.name)
   if (action === 'kick') return service.kick(body.peerId)
   if (action === 'end') return service.end()
   if (action === 'sign') return service.signJoin(body.meetingId, body.code, body.nonce)
+  // 受邀者在入会前用它凭「会议号 + 邀请码」解析主持人地址，免手填。
+  if (action === 'resolve') return service.resolve(body.meetingId, body.code)
   throw new MeetingError('meeting.not-started', '接口不存在', 404)
 }
 
+/**
+ * 入会限频的客户端地址：只采信 TCP 对端地址。
+ * x-forwarded-for 由调用方任意填写，本插件也没有可信代理配置，因此不读该头。
+ */
 function remoteIp (req: IncomingMessage): string {
-  const forwarded = req.headers['x-forwarded-for']
-  const first = Array.isArray(forwarded) ? forwarded[0] : forwarded
-  const value = (typeof first === 'string' ? first.split(',')[0] : '')?.trim()
-  return value || req.socket.remoteAddress || 'unknown'
+  return req.socket.remoteAddress || 'unknown'
 }
 
 async function readBody (req: IncomingMessage): Promise<Record<string, unknown>> {
   return await readJsonBody(req, GUEST_BODY_LIMIT)
+}
+
+/** 回环判定：桥接只给本机 worker 用，不依赖 TCP 对端地址是否被反代改写。 */
+function isLoopback (req: IncomingMessage): boolean {
+  const address = req.socket.remoteAddress || ''
+  return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1'
+}
+
+function tokenMatches (given: unknown, expected: string): boolean {
+  const value = typeof given === 'string' ? given : ''
+  const a = Buffer.from(value)
+  const b = Buffer.from(expected)
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
+/**
+ * 桥接动作分发：主持人动作复用 {@link meetingAction}；
+ * 成员动作（poll / signal / share / leave）与受邀者入口同一套服务方法，凭会话令牌鉴权。
+ */
+async function bridgeAction (service: MeetingService, action: string, body: Record<string, unknown>): Promise<unknown> {
+  if (action === 'poll') return service.poll(textOf(body.token), body.after)
+  if (action === 'signal') {
+    const kind = textOf(body.kind)
+    if (kind !== 'offer' && kind !== 'answer' && kind !== 'ice' && kind !== 'leave') {
+      throw new MeetingError('meeting.signal-invalid', '不支持的信令类型', 400)
+    }
+    return service.signal(textOf(body.token), { toPeerId: textOf(body.toPeerId), kind, payload: body.payload })
+  }
+  if (action === 'share') return service.claimShare(textOf(body.token), body.on === true)
+  if (action === 'leave') return service.leave(textOf(body.token))
+  return meetingAction(service, action === 'state' || action === 'identity' ? 'GET' : 'POST', action, body)
+}
+
+/**
+ * 注册会议 MCP 桥接路由；返回要传给内置 MCP worker 的环境变量。
+ * 会议状态在内存里，worker 若自建实例会与主进程分裂，所以统一回调这里。
+ */
+export function registerMeetingMcpBridge (ctx: Context, service: MeetingService): Record<string, string> {
+  const token = randomBytes(32).toString('hex')
+  const dispose = ctx.webServer.register({
+    kind: 'exact',
+    path: MEETING_MCP_BRIDGE_PATH,
+    auth: 'anonymous',
+    handler: async (req, res) => {
+      if ((req.method ?? '') !== 'POST') { send(res, 405, { error: 'POST only' }); return }
+      if (!isLoopback(req)) { send(res, 403, { error: 'loopback only' }); return }
+      if (!tokenMatches(req.headers['x-awbotdsh-mcp-token'], token)) { send(res, 401, { error: 'unauthorized' }); return }
+      try {
+        const body = await readJsonBody(req, 256 * 1024) as Record<string, unknown>
+        const action = typeof body.action === 'string' ? body.action : ''
+        send(res, 200, { ok: true, result: await bridgeAction(service, action, body) })
+      } catch (error) {
+        const shaped = meetingErrorBody(error)
+        send(res, 200, { ok: false, error: shaped.body.error, code: shaped.body.code })
+      }
+    },
+  })
+  ctx.effect(() => dispose)
+  const reachable = ctx.webServer.host === '0.0.0.0' || ctx.webServer.host === '::' ? '127.0.0.1' : ctx.webServer.host
+  return {
+    AWBOT_MEETING_BRIDGE_URL: `${ctx.webServer.protocol}//${reachable}:${ctx.webServer.port ?? ''}${MEETING_MCP_BRIDGE_PATH}`,
+    AWBOT_MEETING_BRIDGE_TOKEN: token,
+  }
 }
 
 /**
@@ -152,9 +221,9 @@ export function registerMeetingGuestRoutes (ctx: Context, service: MeetingServic
       auth: 'anonymous',
       handler,
     })
+    // 只注销本入口；会议服务由 src/index.ts 装配处持有并释放，不在这里处置共享实例。
     return () => {
       unregister()
-      service.dispose()
     }
   }, 'awbotdsh-intelligent-ecosystem: 会议受邀者入口')
 }

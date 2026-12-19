@@ -11,13 +11,18 @@
 import type { Context } from '@deepseek-ai/cordis'
 import * as api from './media-api/index.ts'
 import * as media from './multimodal/index.ts'
-import { readFile } from 'node:fs/promises'
-import { mountMcp, resolveMountConfig } from './integrations/mcp.ts'
-import { migrateLegacyConfig } from './core/config-migration.ts'
+import { mountMcp } from './integrations/mcp.ts'
 import * as compose from './compose.ts'
 import * as aiSurface from './ai-surface/index.ts'
 import * as browser from './browser/index.ts'
 import { mountRemote } from './integrations/remote.ts'
+import { approvalTools } from './approval/tools.ts'
+import { classifyToolRisk } from './approval/risk.ts'
+import { reviewFacts } from './approval/review-facts.ts'
+import { createProvenanceLedger } from './approval/provenance.ts'
+import { createWaitQueue } from './approval/wait-queue.ts'
+import { createSelfWakeStore } from './self-wake.ts'
+import { statePath } from './core/fs.ts'
 
 import type { Config } from './config.ts'
 import type { AWBotDSHEnvironmentService } from './environment/types.ts'
@@ -100,8 +105,6 @@ export const inject: string[] = Array.from(new Set([
  * @param config - 已解析的 Config（schema 与同形类型在 `./config.ts`），volatile 字段是实时引用。
  */
 export async function apply(ctx: Context, config: Config): Promise<void> {
-  // 先搬旧配置，再用搬到的值装配：volatile 引用要等重载才更新，同 tick 直接读会拿到默认值。
-  const migrated = await runConfigMigration(ctx)
   await compose.apply(ctx, config.digitalAssets)
   // 「AI 处理」面（原独立插件）：页面往返路由与观察/动作工具。
   aiSurface.applyAiSurface(ctx)
@@ -109,30 +112,24 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   await browser.applyBrowser(ctx)
   media.apply(ctx)
   await api.apply(ctx, config, name)
-  mountMcp(ctx, resolveMountConfig(migrated, { path: config.path.get(), consent: config.consent.get() }))
-  await mountRemote(ctx)
+  mountMcp(ctx, { path: config.path.get(), consent: config.consent.get() })
+  await mountRemote(ctx, config.remote.get())
+  // 审批事实、持久等待队列与自我唤醒：纯数据模块，工具只在 tools 服务在场时注册。
+  const provenance = createProvenanceLedger()
+  const queue = createWaitQueue({ dir: statePath('awbotdsh-api-link') })
+  await queue.reload()
+  const selfWake = createSelfWakeStore({ path: statePath('awbotdsh-api-link', 'self-wake.json') })
+  ctx.effect(() => ctx.provide('awbotdshApproval', {
+    risk: (name: string, metadata?: Parameters<typeof classifyToolRisk>[1]) => classifyToolRisk(name, metadata),
+    facts: (input: Parameters<typeof reviewFacts>[0]) => reviewFacts(input),
+    provenance,
+  }))
+  ctx.effect(() => ctx.provide('awbotdshSelfWake', selfWake))
+  ctx.effect(() => {
+    const tools = ctx.get('tools', false) as Context['tools'] | undefined
+    if (tools === undefined) return () => undefined
+    const disposers = approvalTools({ queue, wake: selfWake, provenance }).map(definition => tools.register(definition))
+    return () => { for (const dispose of disposers) dispose?.() }
+  })
 }
 
-/**
- * 把 `awbotdsh-mcp` 与 `media-api` 的旧配置搬进本插件命名空间。
- *
- * 用 `prepareDocument()` 定位档案原文而不是 `readDocument()`：后者返回脱敏且有界的
- * 内容，会剥掉当前 schema 不认识的历史条目，恰好就是我们要读的那些。
- * 失败只记日志：搬迁不成功不能挡住插件启动。
- */
-async function runConfigMigration(ctx: Context): Promise<Record<string, unknown>> {
-  const settings = ctx.get('settings')
-  if (settings === undefined) return {}
-  try {
-    const path = await settings.prepareDocument()
-    const report = await migrateLegacyConfig({
-      readDocument: () => readFile(path, 'utf8'),
-      replace: patch => settings.mutate('awbotdsh-api-link', Object.entries(patch).map(([key, value]) => ({ op: 'set', path: [key], value }))),
-    })
-    if (report.moved.length) ctx.logger.info(`平台接入：已搬迁旧配置 ${report.moved.join(', ')}（来源 ${report.found.join(', ')}）`)
-    return report.values
-  } catch (error) {
-    ctx.logger.warn(`平台接入：旧配置搬迁跳过（${error instanceof Error ? error.message : String(error)}）`)
-    return {}
-  }
-}

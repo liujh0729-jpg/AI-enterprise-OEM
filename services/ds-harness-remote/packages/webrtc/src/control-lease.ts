@@ -21,6 +21,9 @@ export class ControlLease {
   ) {}
 
   start(): void {
+    // One interval owns this lease: a second start would overwrite `timer` and
+    // leak the first interval, and a stopped lease has already been revoked.
+    if (this.stopped || this.timer !== undefined) return
     this.timer = setInterval(() => this.tick(), 1_000)
     // Bound first confirmation too, but it never permits detached operation.
     this.deadline = { mono: performance.now() + WEBRTC_LEASE_MS, wall: Date.now() + WEBRTC_LEASE_MS }

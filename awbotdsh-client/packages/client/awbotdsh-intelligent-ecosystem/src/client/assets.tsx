@@ -45,6 +45,17 @@ interface CloudRow {
 }
 interface P2PRow { fileSha256: string; name: string; version: number; size: number; endpoint: string; publisher: string }
 
+/** 外部链接只允许 http(s)：`javascript:` 之类的地址既不能打开也不能复制。 */
+function safeUrl(value: string | undefined): string | undefined {
+  if (!value) return undefined
+  try {
+    const url = new URL(value, window.location.href)
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : undefined
+  } catch {
+    return undefined
+  }
+}
+
 async function link<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
   const response = await fetch(`${LINK_API}/${action}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
   const data = await response.json().catch(() => null) as { error?: string } & T | null
@@ -150,14 +161,17 @@ function CloudAssetCard(props: {
   onRemove: (item: CloudRow) => void
 }): ReactNode {
   const { item, busy, t, onCopy, onShare, onRemove } = props
+  // 列表里的地址来自云端账号或 OSS，可能被填入 javascript: 之类的协议：统一过滤后再预览/打开/复制。
+  const url = safeUrl(item.url)
+  const preview = safeUrl(item.previewUrl) || url || ''
   const openOriginal = useCallback((): void => {
-    if (item.url) window.open(item.url, '_blank', 'noopener,noreferrer')
-  }, [item.url])
-  const copy = useCallback((): void => { onCopy(item.url) }, [item.url, onCopy])
+    if (url) window.open(url, '_blank', 'noopener,noreferrer')
+  }, [url])
+  const copy = useCallback((): void => { onCopy(url) }, [url, onCopy])
   const share = useCallback((): void => { onShare(item) }, [item, onShare])
   const remove = useCallback((): void => { onRemove(item) }, [item, onRemove])
   return <div style={assetTile}>
-    <div style={assetPreview}>{previewOf(t, item.previewUrl || item.url || '', item.type)}</div>
+    <div style={assetPreview}>{previewOf(t, preview, item.type)}</div>
     <div style={{ ...row, gap: 6 }}>
       <strong style={ellipsis} title={item.name}>{item.name}</strong>
       <Tag tone="neutral">{typeLabel(t, item.type)}</Tag>
@@ -168,8 +182,8 @@ function CloudAssetCard(props: {
     </div>
     <div style={muted}>{(item.size ? fileSizeText(item.size) : '—') + ' · ' + ((item.modifiedAt || item.updatedAt || '').slice(0, 10) || '—')}</div>
     <div style={{ ...row, gap: 6 }}>
-      {item.url ? <Button size="sm" variant="outline" onClick={openOriginal}>{t('assets.openOriginal')}</Button> : null}
-      {item.url ? <Button size="sm" variant="outline" onClick={copy}>{t('assets.copyLink')}</Button> : null}
+      {url ? <Button size="sm" variant="outline" onClick={openOriginal}>{t('assets.openOriginal')}</Button> : null}
+      {url ? <Button size="sm" variant="outline" onClick={copy}>{t('assets.copyLink')}</Button> : null}
       <Button size="sm" variant="outline" disabled={busy !== ''} onClick={share}>{t('assets.shareLink')}</Button>
       <Button size="sm" variant="outline" disabled={busy !== ''} onClick={remove}>{t('delete')}</Button>
     </div>
@@ -451,8 +465,9 @@ function CloudTab({ t, status, message, refresh, setMessage, openBinding }: TabP
     finally { setBusy('') }
   }, [load, setMessage, t, view])
   const copyLink = useCallback((url: string | undefined): void => {
-    if (!url) return
-    void navigator.clipboard.writeText(url).then(() =>{  setMessage(t('assets.copied')) }).catch(() =>{  setMessage(url) })
+    const safe = safeUrl(url)
+    if (!safe) return
+    void navigator.clipboard.writeText(safe).then(() =>{  setMessage(t('assets.copied')) }).catch(() =>{  setMessage(safe) })
   }, [setMessage, t])
   /** 生成分享链接：OSS 来源是带过期时间的预签名地址，平台来源是公开地址。 */
   const shareItem = useCallback((item: CloudRow): void => {

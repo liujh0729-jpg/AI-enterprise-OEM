@@ -49,6 +49,7 @@ import {
   updateText,
 } from './project.js'
 import type { VectCutProfile } from './types.js'
+import { exportNle, fromVectcutProject, NLE_EXTENSIONS, type NleFormat } from './nle-export.js'
 
 export interface VectcutToolBridge {
   readonly llm?: LlmRunner
@@ -497,6 +498,29 @@ export function vectcutTools(bridge: VectcutToolBridge = {}): ToolDefinition[] {
       },
     }),
     tool({
+      name: 'vectcut_export_nle',
+      description: '把本地剪辑项目导出成其他剪辑软件可导入的工程文件（Premiere XML / FCPXML / EDL）。只在本机生成文本，不联网。',
+      parameters: {
+        projectId: { type: 'string', required: true, description: '项目标识' },
+        format: { type: 'string', enum: ['premiere_xml', 'fcpxml', 'edl'], description: '导出格式，默认 premiere_xml' },
+      },
+      output,
+      async execute(args: Record<string, unknown>) {
+        const project = await loadProject(text(args.projectId))
+        const format = (['premiere_xml', 'fcpxml', 'edl'].includes(text(args.format)) ? text(args.format) : 'premiere_xml') as NleFormat
+        const timeline = fromVectcutProject(project)
+        const content = exportNle(timeline, format)
+        return json({
+          ok: true,
+          projectId: project.id,
+          format,
+          extension: NLE_EXTENSIONS[format],
+          tracks: timeline.tracks.map(track => ({ kind: track.kind, clips: track.clips.length })),
+          content,
+        })
+      },
+    }),
+    tool({
       name: 'vectcut_list_editors',
       description: '检测本机剪映专业版/CapCut 的草稿目录，不启动也不联网。',
       parameters: {},
@@ -542,6 +566,7 @@ export function vectcutTools(bridge: VectcutToolBridge = {}): ToolDefinition[] {
         style: { type: 'string', enum: ['voiceover', 'montage', 'storyboard'], description: '风格；模板有默认值' },
         targetDurationSec: { type: 'number', description: '目标时长秒；模板有默认值' },
         profile: { type: 'string', enum: ['jianying_pro_10', 'jianying_legacy', 'capcut_legacy'], description: '草稿格式' },
+        model: { type: 'string', description: '文本模型（provider|model 或 model）；省略跟随创作/全局默认' },
       },
       output,
       async execute(args: Record<string, unknown>, exec: { signal: AbortSignal }) {

@@ -39,7 +39,38 @@ export interface FlowNode {
   group?: string
   /** 文字对齐；缺省居中。 */
   align?: 'left' | 'center' | 'right'
+  /** 节点解释（1–1200 字）：语义护照里展示的设计意图，不进入静态导出。 */
+  explanation?: string
+  /** 来源证据：代码位置或文档引用，语义护照里展示。 */
+  sources?: string[]
+  /** 泳道容器的语义变体：exception 用于失败/重试/人工等待通道。 */
+  variant?: 'normal' | 'exception'
 }
+
+/** 阶段头：在画布上方按列区间标注一段流程阶段。 */
+export interface FlowPhase {
+  id: string
+  label: string
+  fromCol: number
+  toCol: number
+  variant?: 'default' | 'emphasis' | 'security' | 'dashed'
+}
+
+/** 分组框：在同一泳道内框住一段并行/分支工作。 */
+export interface FlowGroup {
+  id: string
+  label: string
+  lane: string
+  fromCol: number
+  toCol: number
+  variant?: 'default' | 'emphasis' | 'security' | 'dashed'
+}
+
+/** 连线路由预设：auto 之外由 Archify 按语义选择通道。 */
+export type FlowRoutePreset = 'auto' | 'straight' | 'drop' | 'outside-right' | 'return-left' | 'bottom-channel' | 'up-channel'
+
+/** 连线角色：主路径、分支、异步、返回、错误。 */
+export type FlowEdgeRole = 'main' | 'branch' | 'async' | 'return' | 'error'
 
 export interface FlowPoint {
   x: number
@@ -60,6 +91,10 @@ export interface FlowEdge {
   dashed?: boolean
   arrowStart?: boolean
   arrowEnd?: boolean
+  /** 语义角色，供布局选择走线策略与图例。 */
+  role?: FlowEdgeRole
+  /** 路由预设：auto/straight/drop/outside-right/return-left/bottom-channel/up-channel。 */
+  route?: FlowRoutePreset
 }
 
 export interface FlowDoc {
@@ -72,6 +107,12 @@ export interface FlowDoc {
   background: string
   nodes: FlowNode[]
   edges: FlowEdge[]
+  /** 阶段头（可选）：按列区间标注流程阶段。 */
+  phases?: FlowPhase[]
+  /** 分组框（可选）：在同一泳道内框住一段工作。 */
+  groups?: FlowGroup[]
+  /** 主路径（可选）：快乐路径的节点 id 序列；布局与校验都会使用。 */
+  mainPath?: string[]
   createdAt: string
   updatedAt: string
 }
@@ -85,7 +126,7 @@ export interface FlowSummary {
   hasThumbnail: boolean
 }
 
-export type FlowExportFormat = 'json' | 'svg' | 'png' | 'jpg' | 'pdf'
+export type FlowExportFormat = 'json' | 'svg' | 'png' | 'jpg' | 'pdf' | 'html'
 
 export type FlowOp =
   | { op: 'addNode'; node: Omit<FlowNode, 'id'> & { id?: string } }
@@ -96,10 +137,18 @@ export type FlowOp =
   | { op: 'updateEdge'; id: string; patch: Partial<Omit<FlowEdge, 'id'>> }
   | { op: 'removeEdge'; id: string }
   | { op: 'setCanvas'; width?: number; height?: number; background?: string }
+  /** 自动排版：按拓扑分层并重算连线折点，整篇文档的几何被布局结果替换。 */
+  | { op: 'autoLayout' }
   | { op: 'groupNodes'; ids: string[]; groupId?: string }
   | { op: 'ungroupNodes'; ids: string[] }
   | { op: 'alignNodes'; ids: string[]; mode: FlowAlignMode }
   | { op: 'setZ'; id: string; mode: 'front' | 'back' | 'forward' | 'backward' }
+  /** 阶段头：替换整张文档的阶段列表。 */
+  | { op: 'setPhases'; phases: FlowPhase[] }
+  /** 分组框：替换整张文档的分组列表。 */
+  | { op: 'setGroups'; groups: FlowGroup[] }
+  /** 主路径：设置快乐路径的节点 id 序列。 */
+  | { op: 'setMainPath'; ids: string[] }
 
 export class FlowError extends Error {
   readonly code: string

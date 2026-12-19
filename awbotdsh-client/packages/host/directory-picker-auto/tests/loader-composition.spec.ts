@@ -94,7 +94,7 @@ afterEach(async () => {
  */
 async function loadComposition(
   bindHost: string,
-  options: { launchEnvironment?: LaunchEnvironmentSnapshot; remoteAuthorities?: boolean; tolerateLoadFailure?: boolean } = {},
+  options: { launchEnvironment?: LaunchEnvironmentSnapshot; remoteAuthorities?: boolean; tolerateLoadFailure?: boolean; allowPlaintextLan?: boolean } = {},
 ): Promise<{ ctx: Context; configPath: string }> {
   root = await mkdtemp(join(tmpdir(), 'dsh-directory-picker-auto-'))
   const configPath = join(root, 'cordis.yml')
@@ -103,6 +103,9 @@ async function loadComposition(
     '  config:',
     `    host: '${bindHost}'`,
     '    port: 0',
+    // A non-loopback bind is plaintext unless TLS is configured; the chooser
+    // reads a bound address, so the listener must really activate.
+    ...(options.allowPlaintextLan === true ? ['    allowPlaintextLan: true'] : []),
     `- name: '${AUTO}'`,
     '',
   ].join('\n'))
@@ -263,38 +266,23 @@ describe('real Loader composition', () => {
 
   it.skipIf(NON_LOOPBACK_IPV4 === undefined)('mounts the browse backend for a non-loopback bind even on an attended host', { timeout: 60_000 }, async () => {
     stubAttendedHost()
-    const { ctx } = await loadComposition(NON_LOOPBACK_IPV4!)
+    const { ctx } = await loadComposition(NON_LOOPBACK_IPV4!, { allowPlaintextLan: true })
 
     expect(entryNames(ctx)).toContain(BROWSE)
     expect(entryNames(ctx)).not.toContain(NATIVE)
   })
 
-  it('rolls back a backend whose module fails to load and mounts it on retry', { timeout: 60_000 }, async () => {
+  it('falls back to the browse backend when the native backend fails to load', { timeout: 60_000 }, async () => {
     stubAttendedHost()
     backendImportFailures = 1
-    const { ctx } = await loadComposition('127.0.0.1', { tolerateLoadFailure: true })
-    const chooser = [...ctx.loader.entries()].find(entry => entry.options.name === AUTO)!
-    await expect(chooser.fiber!.await()).rejects.toThrow(/directory-picker-auto: failed to load/)
-
-    // The Loader reports an import failure and still resolves the id with no
-    // fiber. Setup owns the entry it created until it returns its disposer, so
-    // the failure must remove that entry: leaving it would make a retry
-    // collide with the directoryPicker registration this backend never made.
+    const { ctx } = await loadComposition('127.0.0.1')
+    // A backend that cannot start is reported, not allowed to remove the whole
+    // picker: the in-app browser backend works everywhere, so it is mounted instead.
+    expect(entryNames(ctx)).toContain(BROWSE)
     expect(entryNames(ctx)).not.toContain(NATIVE)
-    expect(ctx.get('directoryPicker')).toBeUndefined()
-    expect(indexInjections(ctx)).toEqual([])
-
-    // A retry of the same chooser entry follows the Loader's reload path:
-    // forget the failed fiber, then init again. It samples again and mounts cleanly.
-    const failed = chooser.fiber!
-    chooser.ctx.registry.delete(failed.runtime!.callback)
-    delete chooser.fiber
-    await chooser.refresh()
-    await chooser.fiber!.await()
-    expect(entryNames(ctx)).toContain(NATIVE)
-    expect(ctx.get('directoryPicker')?.capability().kind).toBe('native')
+    expect(ctx.get('directoryPicker')?.capability().kind).toBe('browse')
     expect(indexInjections(ctx)).toEqual([
-      { kind: 'global', name: '__DSH_DIRECTORY_PICKER_BACKEND__', value: { kind: 'native' } },
+      { kind: 'global', name: '__DSH_DIRECTORY_PICKER_BACKEND__', value: { kind: 'browse' } },
     ])
   })
 

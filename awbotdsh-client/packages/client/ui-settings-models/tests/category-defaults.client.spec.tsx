@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /** Category defaults editor: current-default display, writes, restore, and the display-only bucket. */
-import { act, cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { bindSnapshotSelector } from '@deepseek-ai/dsh-client-test-runtime'
@@ -60,7 +60,14 @@ function pageState(): ModelsSettingsState {
     ],
     namespaces: new Map([
       ['llm-pi-ai', namespaceView('llm-pi-ai', {
-        providers: { openai: { models: [{ id: 'gpt-5', name: 'GPT-5' }, { id: 'gpt-5-mini' }, 'gpt-4o', { id: 'gpt-5' }, { name: 'nameless' }, ''] } },
+        providers: {
+          openai: {
+            models: [
+              { id: 'gpt-5', name: 'GPT-5' }, { id: 'gpt-5-mini' }, 'gpt-4o', 'dall-e-3', 'sora-2', 'tts-1',
+              'suno-v4', 'text-embedding-3-large', 'topaz-upscale', 'whisper-1', { id: 'gpt-5' }, { name: 'nameless' }, '',
+            ],
+          },
+        },
       })],
       ['llm-deepseek', namespaceView('llm-deepseek', { models: [{ id: 'deepseek-v4-flash' }] })],
       // A profile at a path whose parent is not an object: the read stops there.
@@ -108,7 +115,13 @@ function mount(
   return { ...view, ...form, pageStore }
 }
 
-/** The card of one category, by its visible label. */
+/** Open one category tab and return its panel (the `group` role). */
+function openTab(label: string): HTMLElement {
+  fireEvent.click(screen.getByRole('tab', { name: new RegExp(`^${label}`) }))
+  return screen.getByRole('group', { name: label })
+}
+
+/** The card of the currently open category, by its visible label. */
 function card(label: string): HTMLElement {
   return screen.getByRole('group', { name: label })
 }
@@ -134,7 +147,10 @@ describe('category default reads', () => {
   it('groups the page rows by provider and skips routes with no readable models', () => {
     const state = pageState()
     expect(providerGroups(state.rows, state.namespaces)).toEqual([
-      { provider: 'openai', displayName: 'OpenAI', models: ['gpt-5', 'gpt-5-mini', 'gpt-4o'] },
+      {
+        provider: 'openai', displayName: 'OpenAI',
+        models: ['gpt-5', 'gpt-5-mini', 'gpt-4o', 'dall-e-3', 'sora-2', 'tts-1', 'suno-v4', 'text-embedding-3-large', 'topaz-upscale', 'whisper-1'],
+      },
       { provider: 'deepseek-official', displayName: 'DeepSeek', models: ['deepseek-v4-flash'] },
     ])
     expect(rowModelIds(state.rows[2]!, state.namespaces)).toEqual([])
@@ -158,28 +174,40 @@ describe('CategoryDefaultsSection', () => {
     expect(document.body.textContent).toBe('')
   })
 
-  it('lists every category with its current default and the models grouped by provider', () => {
-    mount(pageState(), settingsForm({ modelDefaults: { image: { provider: 'openai', model: 'gpt-5' } } }))
+  it('shows one tab per category and lists only that category\'s models', () => {
+    mount(pageState(), settingsForm({ modelDefaults: { image: { provider: 'openai', model: 'dall-e-3' } } }))
     expect(screen.getByText(en.title)).toBeTruthy()
     expect(screen.getByText(en.intro)).toBeTruthy()
+    expect(screen.getAllByRole('tab')).toHaveLength(CATEGORY_KINDS.length)
+    // Each tab names the panel it controls, and the open panel names its tab.
+    const imageTab = screen.getByRole('tab', { name: new RegExp(`^${en.kindImage}`) })
+    const panel = screen.getByRole('tabpanel')
+    expect(imageTab.getAttribute('aria-controls')).toBe(panel.id)
+    expect(panel.getAttribute('aria-labelledby')).toBe(imageTab.id)
     const image = card(en.kindImage)
-    expect(within(image).getAllByText('Default: gpt-5')).toHaveLength(2)
+    expect(within(image).getAllByText('Default: dall-e-3')).toHaveLength(2)
     expect(within(image).getByText('OpenAI')).toBeTruthy()
-    expect(within(image).getByText('DeepSeek')).toBeTruthy()
+    // A text provider's chat model never leaks into the image tab.
+    expect(within(image).queryByText('DeepSeek')).toBeNull()
+    expect(within(image).queryByText('deepseek-v4-flash')).toBeNull()
+    expect(within(image).queryByText('gpt-5')).toBeNull()
     // The chosen model shows a tag instead of a set action.
-    expect(within(image).getByText('Default: gpt-5', { selector: 'span[class*="modelTag"]' })).toBeTruthy()
-    expect(within(image).queryByRole('button', { name: `${en.kindImage}: ${en.setDefault} gpt-5` })).toBeNull()
-    expect(within(image).getByRole('button', { name: `${en.kindImage}: ${en.setDefault} gpt-4o` })).toBeTruthy()
-    // Every other category inherits, and only a category with a default offers restore.
-    const text = card(en.kindText)
+    expect(within(image).getByText('Default: dall-e-3', { selector: 'span[class*="modelTag"]' })).toBeTruthy()
+    expect(within(image).queryByRole('button', { name: `${en.kindImage}: ${en.setDefault} dall-e-3` })).toBeNull()
+    // A video model stays out of the image tab too.
+    expect(within(image).queryByText('sora-2')).toBeNull()
+    // Only a category with a default offers restore.
+    expect(within(image).getByRole('button', { name: `${en.kindImage}: ${en.restore}` })).toBeTruthy()
+    const text = openTab(en.kindText)
+    expect(within(text).getByText('deepseek-v4-flash')).toBeTruthy()
+    expect(within(text).queryByText('dall-e-3')).toBeNull()
     expect(within(text).getByText(en.inherited)).toBeTruthy()
     expect(within(text).queryByRole('button', { name: `${en.kindText}: ${en.restore}` })).toBeNull()
-    expect(within(image).getByRole('button', { name: `${en.kindImage}: ${en.restore}` })).toBeTruthy()
   })
 
   it('shows the display-only bucket without any default action', () => {
     mount(pageState(), settingsForm({ modelDefaults: { text: { provider: 'openai', model: 'gpt-5' } } }))
-    const other = card(en.other)
+    const other = openTab(en.other)
     expect(within(other).getByText(en.otherHint)).toBeTruthy()
     expect(within(other).queryByRole('button')).toBeNull()
     expect(within(other).queryByText(en.inherited)).toBeNull()
@@ -188,11 +216,11 @@ describe('CategoryDefaultsSection', () => {
   it('writes the whole record when setting a default', async () => {
     const h = mount(pageState(), settingsForm({ modelDefaults: { text: { provider: 'a', model: 'm' } } }))
     await act(async () => {
-      screen.getByRole('button', { name: `${en.kindImage}: ${en.setDefault} gpt-4o` }).click()
+      screen.getByRole('button', { name: `${en.kindImage}: ${en.setDefault} dall-e-3` }).click()
     })
     expect(h.set).toHaveBeenCalledWith('modelDefaults', {
       text: { provider: 'a', model: 'm' },
-      image: { provider: 'openai', model: 'gpt-4o' },
+      image: { provider: 'openai', model: 'dall-e-3' },
     })
   })
 
@@ -205,7 +233,7 @@ describe('CategoryDefaultsSection', () => {
     })
     expect(two.set).toHaveBeenCalledWith('modelDefaults', { text: { provider: 'a', model: 'm' } })
     cleanup()
-    const one = mount(pageState(), settingsForm({ modelDefaults: { image: { provider: 'openai', model: 'gpt-5' } } }))
+    const one = mount(pageState(), settingsForm({ modelDefaults: { image: { provider: 'openai', model: 'dall-e-3' } } }))
     await act(async () => {
       screen.getByRole('button', { name: `${en.kindImage}: ${en.restore}` }).click()
     })
@@ -218,22 +246,24 @@ describe('CategoryDefaultsSection', () => {
     const h = mount(pageState(), settingsForm({ modelDefaults: {} }, {
       set: () => new Promise<boolean>((resolve) => { resolveWrite = resolve }),
     }))
-    const action = screen.getByRole('button', { name: `${en.kindVideo}: ${en.setDefault} gpt-5` })
+    openTab(en.kindVideo)
+    const action = screen.getByRole('button', { name: `${en.kindVideo}: ${en.setDefault} sora-2` })
     await act(async () => { action.click() })
-    expect(screen.getByRole('button', { name: `${en.kindVideo}: ${en.setDefault} gpt-5` }).textContent).toBe(en.saving)
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: `${en.kindVideo}: ${en.setDefault} gpt-5` }).disabled).toBe(true)
+    expect(screen.getByRole('button', { name: `${en.kindVideo}: ${en.setDefault} sora-2` }).textContent).toBe(en.saving)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: `${en.kindVideo}: ${en.setDefault} sora-2` }).disabled).toBe(true)
     await act(async () => {
       resolveWrite(true)
       await Promise.resolve()
     })
     expect(h.set).toHaveBeenCalledTimes(1)
-    expect(screen.getByRole('button', { name: `${en.kindVideo}: ${en.setDefault} gpt-5` }).textContent).toBe(en.setDefault)
+    expect(screen.getByRole('button', { name: `${en.kindVideo}: ${en.setDefault} sora-2` }).textContent).toBe(en.setDefault)
   })
 
   it('reports a refused write on its category', async () => {
     mount(pageState(), settingsForm({ modelDefaults: {} }, { set: () => Promise.resolve(false) }))
+    openTab(en.kindAudio)
     await act(async () => {
-      screen.getByRole('button', { name: `${en.kindAudio}: ${en.setDefault} gpt-5` }).click()
+      screen.getByRole('button', { name: `${en.kindAudio}: ${en.setDefault} tts-1` }).click()
     })
     expect(screen.getByRole('alert').textContent).toBe(en.saveFailed)
     expect(within(card(en.kindAudio)).getByRole('alert')).toBeTruthy()
@@ -244,27 +274,30 @@ describe('CategoryDefaultsSection', () => {
       .mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValueOnce(true)
     mount(pageState(), settingsForm({ modelDefaults: {} }, { set: () => set() }))
+    openTab(en.kindMusic)
     await act(async () => {
-      screen.getByRole('button', { name: `${en.kindMusic}: ${en.setDefault} gpt-5` }).click()
+      screen.getByRole('button', { name: `${en.kindMusic}: ${en.setDefault} suno-v4` }).click()
     })
     expect(within(card(en.kindMusic)).getByRole('alert')).toBeTruthy()
     await act(async () => {
-      screen.getByRole('button', { name: `${en.kindMusic}: ${en.setDefault} gpt-5` }).click()
+      screen.getByRole('button', { name: `${en.kindMusic}: ${en.setDefault} suno-v4` }).click()
     })
     expect(within(card(en.kindMusic)).queryByRole('alert')).toBeNull()
   })
 
   it('disables every action on a read-only document and says so', () => {
-    mount(pageState(), settingsForm({ modelDefaults: { image: { provider: 'openai', model: 'gpt-5' } } }, { writable: false }))
+    mount(pageState(), settingsForm({ modelDefaults: { image: { provider: 'openai', model: 'dall-e-3' } } }, { writable: false }))
     expect(screen.getByText(en.readOnly)).toBeTruthy()
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: `${en.kindVideo}: ${en.setDefault} gpt-5` }).disabled).toBe(true)
     expect(screen.getByRole<HTMLButtonElement>('button', { name: `${en.kindImage}: ${en.restore}` }).disabled).toBe(true)
+    openTab(en.kindVideo)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: `${en.kindVideo}: ${en.setDefault} sora-2` }).disabled).toBe(true)
   })
 
   it('waits for the form value before claiming read-only', () => {
     mount(pageState(), settingsForm(undefined, { status: 'loading', writable: false }))
     expect(screen.queryByText(en.readOnly)).toBeNull()
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: `${en.kindVideo}: ${en.setDefault} gpt-5` }).disabled).toBe(false)
+    openTab(en.kindVideo)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: `${en.kindVideo}: ${en.setDefault} sora-2` }).disabled).toBe(false)
   })
 
   it('shows an empty state when no provider serves a model', () => {

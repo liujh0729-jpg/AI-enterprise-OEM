@@ -42,6 +42,7 @@ beforeEach(async () => {
   }
   const host = {
     getSettings: () => settings,
+    getSettingsWarnings: () => [],
     updateSettings: async () => settings,
     create: (input: Record<string, unknown>) => project.create(input),
     researchMedia: async () => ({}),

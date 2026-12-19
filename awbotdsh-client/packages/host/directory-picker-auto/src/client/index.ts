@@ -41,6 +41,11 @@ function surfaceFor(kind: string): DirectoryFlowSurface | undefined {
   }
 }
 
+/** The kind this page actually renders with: an unknown or absent advertisement falls back to the in-app browser. */
+function effectiveKind(): 'browse' | 'native' {
+  return surfaceFor(advertisedKind() ?? '') === 'directory.browser.native' ? 'native' : 'browse'
+}
+
 /** The unified definition and the three occupancies, each an effect of the calling fiber. */
 function* registrations(ctx: ClientContext, surface: DirectoryFlowSurface): Generator<() => void, void, void> {
   yield ctx.slots.registerFactory({
@@ -65,8 +70,14 @@ function* registrations(ctx: ClientContext, surface: DirectoryFlowSurface): Gene
  * @param ctx - client root context carrying the injected services.
  */
 export function apply(ctx: ClientContext): void {
-  const surface = surfaceFor(advertisedKind() ?? '')
-  if (surface === undefined) return
+  // An unknown or absent advertisement is not a reason to offer no picker at all:
+  // the in-app browser works everywhere, so it is the fallback (report, don't block).
+  const kind = effectiveKind()
+  const surface: DirectoryFlowSurface = kind === 'native' ? 'directory.browser.native' : 'directory.browser.web'
+  const advertised = advertisedKind()
+  if (advertised !== kind) {
+    console.warn(`directory-picker-auto: advertised backend ${JSON.stringify(advertised)} is not usable here; falling back to "${kind}"`)
+  }
   if (surface === 'directory.browser.native') {
     ctx.remoteAccess.whenAccess('directoryPicker/pick', () => registrations(ctx, surface))
     return

@@ -1,6 +1,6 @@
 # AWBot 手机接入方案（Agent-Bot · AWBot 手机）
 
-> 目标：在平台「工作台 → Agent-Bot」下新增 **AWBot 手机**，让 AWBot（DSH Go / Flutter）像 BotBuddy 一样通过 **6 位连接码**接入本站账号；平台可下发 Prompt，由手机内的**本地 DSH Agent** 执行并流式回传；配对后自动把该账号的平台模型渠道（含 API Key）同步进手机现有模型配置。
+> 目标：在平台「工作台 → Agent-Bot」下新增 **AWBot 手机**，让 AWBot（DSH Go / Flutter）像 BotBuddy 一样通过 **6 位连接码**接入本站账号；平台可下发 Prompt，由手机内的**本地 DSH Agent** 执行并流式回传；配对后心跳把当前账号「模型设置 → 文本」默认槽位（含 API Key）同步进手机现有模型配置。
 >
 > 原则：**不改造 AWBot 主体代码结构**，不改引擎、运行时、插件框架、聊天与模型框架；只新增伴生模块、注册入口与少量构建/清单配置。平台侧尽量复用 Bot 主机（Workbuddy Host）现有能力。
 >
@@ -14,11 +14,11 @@
 
 ## 1. 结论与路线
 
-1. **平台侧复用 Bot 主机骨架**：指令队列、心跳、配对码、模型授权、会话、定时任务全部沿用 `WorkbuddyHost*` 数据表与 `bot-host` 服务，仅增加 `clientKind`（`DESKTOP` / `AWBOT`）区分设备类型；新增「AWBot 手机」菜单与页面，接口按 kind 过滤。
+1. **平台侧复用 Bot 主机骨架**：指令队列、心跳、配对码、账号模型下发、会话、定时任务全部沿用 `WorkbuddyHost*` 数据表与 `bot-host` 服务，仅增加 `clientKind`（`DESKTOP` / `AWBOT`）区分设备类型；新增「AWBot 手机」菜单与页面，接口按 kind 过滤。
 2. **App 侧新增伴生模块 `AWBot Link`**：一个独立的纯 Dart 包（配网/配对/心跳/任务执行/模型同步）+ 一个 Flutter 侧薄封装（状态与页面）+ Android 前台服务。它调用 AWBot 既有的 `DshClient`、`ProviderActions`/密钥存储和本地引擎启动能力，不修改这些框架本身。
 3. **为什么不是纯 DSH 插件**：AWBot 官方插件协议明确「不能后台常驻、不能主动唤醒、不能发系统通知、不能控制主机/权限」，只能渲染声明式 UI 和在一次调用内运行。配对、心跳、后台任务必须由 App 侧伴生模块承担；可选再做一个**只显示状态卡/胶囊**的 DSH 插件作为界面增强。
 4. **“平台唤起本地 Agent” 的真实边界**：平台负责**排队 + 下发**；App 在线时（Android 前台服务）收到指令后启动/复用本地引擎并执行；App 被系统杀死且无推送通道时无法被远端唤醒，只能等下次打开 App 后补领。iOS 首版仅前台执行；推送唤醒列为 P3（FCM / 厂商推送）。
-5. **模型同步**：平台心跳沿用现有 `modelGrant`（`baseUrl` / `protocol` / `apiKey` / `model` / `source`）；AWBot Link 用 AWBot **现有** 自定义模型 Provider 能力写入一条固定 Provider（`AWBot 平台`），不覆盖用户已有模型与内置 DeepSeek Key；撤销授权只删除该 Provider。
+5. **模型同步**：平台心跳下发 `modelGrant`（`channelId` / `baseUrl` / `protocol` / `apiKey` / `model` / `source`，只读镜像账号「模型设置 → 文本」默认槽位，`source` 恒为 `default`，主机无独立授权）；AWBot Link 用 AWBot **现有** 自定义模型 Provider 能力写入一条固定 Provider（`AWBot 平台`），不覆盖用户已有模型与内置 DeepSeek Key；账号切换模型或解绑时只更新/删除该 Provider。
 
 ---
 
@@ -49,9 +49,9 @@
 │        ├─ 配对：输入 6 位连接码（同一账号）                              │
 │        ├─ 对话：一条设备一个对话，下发 Prompt / 取消                     │
 │        ├─ 定时任务：到点入队，离线排队                                   │
-│        └─ 模型授权：渠道 + 模型 → 心跳下发给该设备                       │
+│        └─ 当前账号模型：只读镜像「模型设置 → 文本」→ 心跳下发给该设备     │
 │                                                                         │
-│  bot-host 服务（复用）：配对码 / 心跳 / 指令队列 / 进度 / 回执 / 授权     │
+│  bot-host 服务（复用）：配对码 / 心跳 / 指令队列 / 进度 / 回执 / 模型摘要 │
 │  workbuddy_hosts.client_kind ∈ {DESKTOP, AWBOT}                         │
 └──────────────────────────────▲──────────────────────────────────────────┘
                                │ HTTPS（出站；x-bot-token: awb_...）
@@ -77,7 +77,7 @@
 - 页面沿用 Bot 主机的三段式：**设备 / 对话 / 定时任务**。
   - 设备台账：设备名、在线、最近心跳、电量/充电、网络（WiFi/蜂窝）、App 版本、本地引擎状态、模型同步状态、待执行数、最后 IP、令牌前缀。
   - 配对区：输入手机展示的 6 位连接码 → 绑定为当前账号的设备。
-  - 设备操作：编辑名称、模型授权、重置令牌、停用、移除（移除即吊销令牌）。
+  - 设备操作：编辑名称、重置令牌、停用、移除（移除即吊销令牌）；模型不再有单独授权操作，账号「模型设置 → 文本」配好后自动跟随。
   - 对话：一台设备一个对话（A2A）；平台下发 Prompt、取消、查看流式过程与结果。
   - 定时任务：once / scheduled / recurring，到点入队，错过不补跑，失败仅留痕。
 - 前端复用 `src/app/bot/hosts/_components/*`，给 `HostPanel` / `ChatPanel` / `SchedulePanel` 增加 `kind` 参数（标签差异：桌面“工作区”在手机侧隐藏；增加电量/引擎展示）。新增 `src/app/bot/awbots/page.tsx`，不复制业务逻辑。
@@ -90,11 +90,11 @@
 | --- | --- |
 | `workbuddy_hosts` | 新增 `client_kind VARCHAR(16) NOT NULL DEFAULT 'DESKTOP'`；新增索引 `(user_id, client_kind, status)`；`platform` 允许 `android` / `ios`；`caps` 存电量、充电、网络、引擎状态、`modelSyncedAt` 等 |
 | `workbuddy_host_pair_codes` | 新增 `client_kind VARCHAR(16) NOT NULL DEFAULT 'DESKTOP'` |
-| 指令 / 会话 / 定时 / 运行记录 / 模型授权 | 不变，按 `hostId` 归属；AWBot 指令 `payload` 只含 `{ instruction, timeoutSec }`（无 cwd） |
+| 指令 / 会话 / 定时 / 运行记录 | 不变，按 `hostId` 归属；AWBot 指令 `payload` 只含 `{ instruction, timeoutSec }`（无 cwd）。模型摘要随心跳下发，不再有授权表读写；遗留表见 [tech-debt-bot-host-model-grant.md](dev-kit/tech-debt-bot-host-model-grant.md) |
 
 - 迁移文件：`backend/prisma/migrations/0106_mobot_client_kind/migration.sql`。
 - 兼容性：存量主机默认 `DESKTOP`，Bot 主机页面行为不变。
-- 约束：AWBot 与 Bot 主机在业务层通过**唯一的 scope helper** 过滤 kind（列表、配对、令牌校验、详情、授权都走它），避免漏过滤导致“手机出现在桌面主机里”。
+- 约束：AWBot 与 Bot 主机在业务层通过**唯一的 scope helper** 过滤 kind（列表、配对、令牌校验、详情、模型摘要都走它），避免漏过滤导致“手机出现在桌面主机里”。
 - 令牌：沿用 `x-bot-token`；AWBot 新签发前缀 `awb_`，桌面仍为 `bot_`（兼容更早 `wb_`）。令牌只存 sha256，明文仅在配对成功响应出现一次。
 
 ### 4.3 接口
@@ -114,16 +114,17 @@
 
 > 独立命名空间便于 AWBot 后续演进（推送、能力协商）且不影响 BotBuddy；内部复用 `bot-host.service` 的同一组方法，只是固定 `kind=AWBOT`。`bot-host.public.ts` 的登录/心跳等主体逻辑抽为共享函数，不复制协议实现。
 
-**站内（登录后）**：复用现有 `/enterprise/bot-hosts/*`，列表/视图增加 `kind=AWBOT` 过滤与 `clientKind` 字段；配对认领、对话、模型授权、定时任务接口不变。
+**站内（登录后）**：复用现有 `/enterprise/bot-hosts/*`，列表/视图增加 `kind=AWBOT` 过滤与 `clientKind` 字段；配对认领、对话、定时任务接口不变。模型只读端点 `BotHost_modelGrant`（GET `/enterprise/bot-hosts/:hostId/model-grant`）保留；保存/撤销授权的写端点已移除。
 
-### 4.4 模型授权与下发
+### 4.4 模型摘要与下发（只读镜像）
 
-- 复用 `WorkbuddyHostModelGrant` 与 `modelGrantForHost`：
-  - 平台在 AWBot 设备上选渠道 + 模型；默认“跟随平台默认文本模型”。
-  - 心跳返回 `{ channelId, baseUrl, protocol, apiKey, model, source }`（按变化指纹下发，不变则 `grantUnchanged`）。
-  - 若授权指向本站内置 AIPDD 渠道，则沿用现有兜底：用该账号绑定的 AIPDD Key（未绑定则平台 Key）拼出 `baseUrl/apiKey`；App 侧看到的就是一笔可直接用的模型配置。
-  - 撤销 / 渠道停用 / Key 解不开 → 下次心跳 `modelGrant=null`，App 只清理自己创建的 Provider。
-- 平台不保存手机端模型配置；只保存“授权关系”，真实 Key 在心跳时按现有 Route B 解密下发。
+- 主机**不保存独立授权**：账号当前模型即「模型设置 → 文本」默认槽位，没配时继承平台默认文本模型。
+  - 平台界面只展示 `modelGrant` 摘要（`channelName / model / available / source=default`），入口是「去模型设置」。
+  - 心跳返回 `{ channelId, baseUrl, protocol, apiKey, model, source }`（按变化指纹下发，不变则 `grantUnchanged=true` 且 `modelGrant=null`，客户端按无操作处理）。
+  - 若槽位指向本站内置 AIPDD 渠道，则沿用现有兜底：用该账号绑定的 AIPDD Key（未绑定则平台 Key）拼出 `baseUrl/apiKey`；App 侧看到的就是一笔可直接用的模型配置。
+  - 渠道停用 / 被删 / Key 解不开 / 账号未配 → 下次心跳 `modelGrant=null`，App 只清理自己创建的 Provider。
+- 平台不保存手机端模型配置；真实 Key 在心跳时按现有 Route B 解密下发，明文只到本机。
+- 遗留项（授权表、只读端点去留、旧客户端 404、历史数据清理）见 [docs/dev-kit/tech-debt-bot-host-model-grant.md](dev-kit/tech-debt-bot-host-model-grant.md)。
 
 ---
 
@@ -232,11 +233,11 @@ AWBot                              平台
 
 **写入**（全部走 AWBot 现有能力，不改框架）：
 
-1. 固定 Provider 路由：`awbot-platform`；显示名：`AWBot 平台（自动同步）`；协议：`openai` / `anthropic`（由 `protocol` 决定）；Base URL / 模型取授权值。
-2. 通过现有 `ProviderActions.save`（或等价的引擎 custom provider API）创建 / 更新该 Provider；仅包含授权模型（可按需 discover 追加，v1 只写授权模型）。
+1. 固定 Provider 路由：`awbot-platform`；显示名：`AWBot 平台（自动同步）`；协议：`openai` / `anthropic`（由 `protocol` 决定）；Base URL / 模型取心跳下发值。
+2. 通过现有 `ProviderActions.save`（或等价的引擎 custom provider API）创建 / 更新该 Provider；仅包含下发的模型（可按需 discover 追加，v1 只写该模型）。
 3. Key 通过现有 `backend.storeKey` + `SettingsController.saveProviderKey` 写入（引擎密钥 + 手机安全存储自愈副本），与其他 Provider 的存储路径一致。
 4. 若用户当前没有任何可用模型：可把该 Provider 设为默认；否则**不自动切换**，只提示“平台模型已同步”。
-5. 授权撤销 / `modelGrant=null`：仅删除 `route=awbot-platform` 的 Provider 与其 Key；不触碰用户自建 Provider、内置 DeepSeek Key。
+5. `modelGrant=null`（账号未配 / 渠道停用或被删 / Key 解不开 / 解绑）：仅删除 `route=awbot-platform` 的 Provider 与其 Key；不触碰用户自建 Provider、内置 DeepSeek Key。
 6. 手机回写 `caps.modelSyncedAt`（或下一次心跳带上），平台设备卡显示“模型已同步/同步失败原因”。
 
 **密钥红线**：平台侧不下发可回传的明文存储；App 不打印 Key、不进诊断包、不进日志；所有同步只经 HTTPS（开发可允许局域网 HTTP）。
@@ -256,7 +257,7 @@ AWBot                              平台
 - 令牌：服务端只存 sha256；配对码 6 位、一次性、10 分钟；同账号认领；重置/移除即失效；账号停用即吊销。
 - 登录：App 只存会话令牌，不存密码；登录/配对/心跳全部 HTTPS；服务端限流复用现有 `RateWindow`。
 - 权限：平台只能下发 `prompt` 与 `cancel`，不能读手机文件、不能执行 shell、不能代答审批；本机工具仍受 AWBot 既有权限档与审批约束。
-- 模型 Key：沿用平台现有 Route B 解密下发；手机安全存储；撤销后只清理 AWBot 自建 Provider。
+- 模型 Key：沿用平台现有 Route B 解密下发（只镜像账号「模型设置 → 文本」，无主机独立授权）；手机安全存储；`modelGrant=null` 或解绑后只清理 AWBot 自建 Provider。
 - 诊断：AWBot 现有诊断导出前需确认不包含 `awb_` 令牌 / 平台 Key；伴生模块写日志时统一脱敏。
 - AGPL：AWBot 为 AGPL-3.0，分发修改版需提供完整对应源码与 NOTICE；不删除上游版权与许可；平台代码不并入 App。
 
@@ -307,13 +308,13 @@ AWBot                              平台
 ## 9. 里程碑与验收
 
 ### P1（约 5–7 天）连接与最小闭环
-- 平台：`clientKind` 迁移、配对码/令牌、AWBot 菜单与设备台账、模型授权（复用）。
+- 平台：`clientKind` 迁移、配对码/令牌、AWBot 菜单与设备台账、模型摘要下发（复用现有心跳）。
 - App：登录/6 位码配对、心跳、前台状态页、Prompt 执行与流式结果、取消。
 - 验收：配对成功 → 设备在线 → 平台发“你好” → 手机本地 Agent 回复 → 平台看到流式过程与结果；关闭 App → 命令排队，重开补跑。
 
 ### P2（约 4–6 天）后台与模型同步
-- Android 前台服务/通知/等待审批提示；任务串行与超时；模型自动同步与撤销；定时任务页签；设备详情（电量/引擎/版本）。
-- 验收：锁屏且引擎未运行时，平台下发后手机被唤起并执行（Android）；平台改授权 → 手机模型配置出现“AWBot 平台”且可用；撤销 → 仅该 Provider 消失；手机端无 Key 日志。
+- Android 前台服务/通知/等待审批提示；任务串行与超时；模型自动同步与清理；定时任务页签；设备详情（电量/引擎/版本）。
+- 验收：锁屏且引擎未运行时，平台下发后手机被唤起并执行（Android）；账号「模型设置 → 文本」改模型 → 手机模型配置出现“AWBot 平台”且可用；槽位清空/渠道停用 → 仅该 Provider 消失；手机端无 Key 日志。
 
 ### P3（约 3–5 天）增强
 - 推送唤醒（FCM/厂商）、二维码配对、iOS 后台策略、多设备上限、平台 Agent 通过工具向 AWBot 派单、连接诊断。
@@ -324,7 +325,7 @@ AWBot                              平台
 2. AWBot 只出现在「AWBot 手机」，Bot 主机列表不混入；反之亦然。
 3. 平台只能下发 prompt/cancel；手机审批不被绕过；平台看不到手机文件与本地模型配置。
 4. `commandCode` 幂等：网络重试不重复执行；取消及时中断。
-5. 模型同步：协议/Base URL/模型正确；Key 可在手机发起对话；撤销只清理自动 Provider；诊断与日志无明文 Key。
+5. 模型同步：协议/Base URL/模型正确；Key 可在手机发起对话；`modelGrant=null` 只清理自动 Provider；诊断与日志无明文 Key。
 6. Android 前台服务通知可见；离线命令排队并显示；iOS 限制如实提示。
 7. AWBot 原聊天、模型、插件、宠物、手机操控、远程主机不回归；上游可合并（改动仅限清单内极薄接入）。
 
@@ -338,7 +339,7 @@ AWBot                              平台
 | iOS 后台 | 无常驻服务；首版前台执行，禁止夸大“随时唤醒”。 |
 | 手机资源 | 本地引擎 + PRoot 耗电/发热；空闲可停引擎（配置项），任务前再拉起；串行执行。 |
 | 审批阻塞 | 后台任务遇审批需人工；通知引导，超时失败并说明，不自动放行。 |
-| 平台 Key 落手机 | 有意为之但需明确授权与撤销；安全存储、脱敏、只存一份 Provider。 |
+| 平台 Key 落手机 | 有意为之：Key 跟随账号「模型设置 → 文本」槽位下发，账号换模型即更新；安全存储、脱敏、只存一份 Provider。 |
 | 共用表 kind 漏过滤 | 统一 scope helper + 单测（AWBot/桌面互不可见）+ 索引；Code Review 必查。 |
 | AGPL 合规 | 修改版 AWBot 必须开源对应源码、保留许可/NOTICE；不并入平台私有代码。 |
 | 上游升级冲突 | 伴生模块隔离在新目录；上游文件仅极薄注册，冲突面可控；不随上游改结构。 |
@@ -368,7 +369,7 @@ AWBot                              平台
   - `workbuddy_hosts` / `workbuddy_host_pair_codes` 增加 `client_kind`（迁移 `0106_mobot_client_kind`），存量设备默认 `DESKTOP`；
   - 站内「Agent-Bot → AWBot 手机」`/bot/awbots`：设备 / 对话 / 定时任务三页签，复用 Bot 主机组件并展示手机状态；
   - AWBot 设备按 `awb_` 令牌 + 独立公开通道 `/api/public/awbot/**` 配对/心跳/进度/回执；桌面通道与手机通道按 kind 互斥；
-  - 列表按 `kind` 隔离；AWBot 指令不下发桌面工作区/执行模式；平台模型授权沿用现有心跳 `modelGrant`；
+  - 列表按 `kind` 隔离；AWBot 指令不下发桌面工作区/执行模式；账号当前渠道与模型沿用现有心跳 `modelGrant` 下发；
   - 后端单测覆盖 kind 隔离、AWBot 配对码认领、`awb_` 令牌、手机指令无 cwd；真实 API 联调覆盖配对 → 心跳 → 下发 → 进度 → 回执 → 会话 → 跨通道拒绝 → 清理。
 - App 侧见 §13。
 
@@ -380,7 +381,7 @@ AWBot                              平台
   - 登录 / 会话 / 6 位码配对 / 轮询认领；账号会话只走 `Authorization: Bearer`，设备只走 `x-bot-token`；
   - 心跳（默认 5s，失败 5→60s 退避）、`commands` / `stop` 领取、串行执行、`commandCode` 幂等（本地留存最近 200 条）；
   - 进度分片上报（每片 3800 字符，失败即退回游标重试）与 `cancelRequested` 中转为本轮取消；一条终止回执（`ok / text / errorMessage / elapsedMs / canceled / failReason / acpSessionId`）；
-  - 模型授权同步：固定路由 `awbot-platform`，指纹 `channelId|protocol|baseUrl|model`（不含 Key），撤销只清理本模块创建的 Provider。
+  - 模型同步：固定路由 `awbot-platform`，指纹 `channelId|protocol|baseUrl|model`（不含 Key），`modelGrant=null` 时只清理本模块创建的 Provider。
   - 验证：`dart analyze` 无告警，`dart test` 全绿；对真实 HTTP 桩联调 21 项通过（Key 只在入站出现一次、401 停连并清令牌、跨账号 409）。
 - `app/lib/awbot/` + `app/lib/ui/awbot/`（Flutter 伴生层，不改上游结构）：
   - `awbot_state.dart`：站点 / 账号 / 设备 / 链接状态合一的 Notifier，App 启动即恢复并自动心跳（`app.dart` 仅加一行）；站点地址变更会清掉旧站点的两份令牌；「暂停」与「允许平台唤起」都持久化；

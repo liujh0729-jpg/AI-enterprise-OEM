@@ -12,9 +12,7 @@
 | `BotHost_conversation` | GET | `/enterprise/bot-hosts/:hostId/conversation` | 会话 | 读 | session(会话) | hostId |  |  | data |
 | `BotHost_fingerprints` | GET | `/enterprise/bot-hosts/:hostId/fingerprints` | FINGERPRINTS | 读 | session(会话) | hostId |  |  | data |
 | `BotHost_send` | POST | `/enterprise/bot-hosts/:hostId/messages` | 发送 | 写 | session(会话) | hostId |  |  | data |
-| `BotHost_removeModelGrant` | DELETE | `/enterprise/bot-hosts/:hostId/model-grant` | 删除模型GRANT | 写 | session(会话) | hostId |  |  | data |
 | `BotHost_modelGrant` | GET | `/enterprise/bot-hosts/:hostId/model-grant` | 模型GRANT | 读 | session(会话) | hostId |  |  | data |
-| `BotHost_saveModelGrant` | PUT | `/enterprise/bot-hosts/:hostId/model-grant` | 保存模型GRANT | 写 | session(会话) | hostId |  | channelId, model | data |
 | `BotHost_rotateToken` | POST | `/enterprise/bot-hosts/:hostId/rotate-token` | ROTATE令牌 | 写 | session(会话) | hostId |  |  | data |
 | `BotHost_setStatus` | POST | `/enterprise/bot-hosts/:hostId/status` | 设置状态 | 写 | session(会话) | hostId |  |  | data |
 | `BotHost_workspaces` | GET | `/enterprise/bot-hosts/:hostId/workspaces` | 工作台 | 读 | session(会话) | hostId |  |  | data |

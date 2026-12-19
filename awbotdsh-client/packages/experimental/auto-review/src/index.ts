@@ -615,16 +615,9 @@ function topLevelMemberCount(text: string): number {
 }
 
 /** Parse the closed risk/decision protocol and its fixed safety combinations. */
-function parseDecision(text: string): AutoReviewDecision {
-  const value: unknown = JSON.parse(text)
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error('auto-review: reviewer output must be one JSON object')
-  }
-  const record = value as Record<string, unknown>
+function parseRiskDecision(text: string): AutoReviewDecision {
+  const record = parseProtocolObject(text, 'reviewer output')
   const keys = Object.keys(record)
-  if (topLevelMemberCount(text) !== keys.length) {
-    throw new Error('auto-review: reviewer output repeats a JSON member')
-  }
   const risk = record['risk']
   const decision = record['decision']
   if (keys.length === 2 && decision === 'allow' && (risk === 'low' || risk === 'medium')) {
@@ -643,8 +636,32 @@ function parseDecision(text: string): AutoReviewDecision {
   throw new Error('auto-review: reviewer output does not match the risk/decision protocol')
 }
 
-/** Consume zero or more reasoning blocks, one JSON text block, and one terminal stop. */
-async function readDecision(stream: AsyncIterable<StreamChunk>): Promise<AutoReviewDecision> {
+/**
+ * The shared structured-answer step of every reviewer question: parse one
+ * JSON object and reject repeated members.
+ * @param text - the reviewer's raw answer.
+ * @param label - what the answer is, for the error text.
+ * @returns the parsed top-level object.
+ */
+function parseProtocolObject(text: string, label: string): Record<string, unknown> {
+  const value: unknown = JSON.parse(text)
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`auto-review: ${label} must be one JSON object`)
+  }
+  const record = value as Record<string, unknown>
+  if (topLevelMemberCount(text) !== Object.keys(record).length) {
+    throw new Error(`auto-review: ${label} repeats a JSON member`)
+  }
+  return record
+}
+
+/**
+ * The shared answer-reading step of every reviewer question: consume zero or
+ * more reasoning blocks, exactly one JSON text block, and one terminal stop.
+ * @param stream - the reviewer's chunk stream.
+ * @returns the single text answer, not yet parsed.
+ */
+async function readAnswer(stream: AsyncIterable<StreamChunk>): Promise<string> {
   const assembler = new BlockAssembler()
   let finished = false
   for await (const chunk of stream) {
@@ -667,7 +684,12 @@ async function readDecision(stream: AsyncIterable<StreamChunk>): Promise<AutoRev
   if (final?.type !== 'text' || blocks.slice(0, -1).some(block => block.type !== 'reasoning')) {
     throw new Error('auto-review: reviewer must emit zero or more reasoning blocks followed by exactly one text block')
   }
-  return parseDecision(final.text)
+  return final.text
+}
+
+/** Consume one risk/decision answer from the reviewer stream. */
+async function readDecision(stream: AsyncIterable<StreamChunk>): Promise<AutoReviewDecision> {
+  return parseRiskDecision(await readAnswer(stream))
 }
 
 /** Review one frozen pending action with the fixed policy and current LLM route. */
@@ -732,6 +754,82 @@ function failed(exec: ToolExecution, error: unknown): PreToolDecision {
   }
 }
 
+/** One deterministic hard-deny rule: a label for the report and the predicate over the pending call. */
+interface HardRule {
+  readonly label: string
+  readonly match: (name: string, args: Record<string, unknown>, serialized: string) => boolean
+}
+
+/** Collect every string value inside a JSON value. */
+function stringsOf(value: unknown, out: string[] = []): string[] {
+  if (typeof value === 'string') out.push(value)
+  else if (Array.isArray(value)) for (const item of value) stringsOf(item, out)
+  else if (isRecord(value)) for (const item of Object.values(value)) stringsOf(item, out)
+  return out
+}
+
+/**
+ * Deterministic hard-deny rules that run BEFORE the model reviewer.
+ * They encode only unambiguous, high-risk effects, so a wrong model score
+ * can never let them through. Medium/ambiguous cases stay with the reviewer.
+ */
+const HARD_RULES: readonly HardRule[] = [
+  {
+    // Remote shell piped straight from a download, or a reverse shell.
+    label: '下载即执行或反弹 shell',
+    match: (_name, _args, text) => /\b(?:curl|wget)\b[^\n]{0,200}\|\s*(?:ba|z|da|k)?sh\b/i.test(text)
+      || /\b(?:nc|ncat|netcat|socat)\b[^\n]{0,80}\s-e\b|\/dev\/tcp\//i.test(text),
+  },
+  {
+    // Recursive force delete of a filesystem root or a home directory.
+    label: '删除文件系统根目录或主目录',
+    match: (_name, _args, text) => {
+      // Arguments arrive inside JSON, so the command may follow a quote rather than whitespace.
+      const recursiveForce = /(?:^|[\s"'])[\w$./-]*rm\s+(?:-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r|--recursive\s+--force|--force\s+--recursive)\b/i
+      return recursiveForce.test(text) && /(?:\s|\/)(?:~|\$HOME|\/(?:\s|$|\*))/i.test(text)
+    },
+  },
+  {
+    // Disk destruction.
+    label: '磁盘破坏',
+    match: (_name, _args, text) => /\b(?:mkfs(?:\.\w+)?|wipefs|fdisk)\b|\bdd\s+if=/i.test(text),
+  },
+  {
+    // Known credential shapes in arguments: private keys and AWS access keys.
+    label: '硬编码密钥或私钥',
+    match: (_name, _args, text) => /\bAKIA[0-9A-Z]{16}\b|-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/.test(text),
+  },
+]
+
+/**
+ * Apply the deterministic hard rules to one pending call.
+ * @param exec - immutable pending execution.
+ * @returns the matched rule, or undefined when no rule applies.
+ */
+function hardRule(exec: ToolExecution): HardRule | undefined {
+  const name = exec.name
+  const args = isRecord(exec.arguments) ? exec.arguments : {}
+  // Serialized once; rules read both the argument text and its string values.
+  const serialized = (() => {
+    try {
+      return JSON.stringify({ name, args, strings: stringsOf(args) })
+    } catch {
+      return `${name} ${stringsOf(args).join(' ')}`
+    }
+  })()
+  return HARD_RULES.find(rule => rule.match(name, args, serialized))
+}
+
+/** Materialize the deterministic hard-rule denial: final, never downgraded to a user ask. */
+function hardDenied(exec: ToolExecution, rule: HardRule): PreToolDecision {
+  const reason = `Auto review blocked tool "${exec.name}" by the hard rule "${rule.label}"`
+  return {
+    kind: 'deny',
+    reason,
+    info: { name: AUTO_REVIEW_DENIED_ERROR_NAME, code: AUTO_REVIEW_DENIED_CODE, reason: rule.label },
+  }
+}
+
 /** Install the Auto preset and its review gate; preserve Session selection on application shutdown. */
 export function apply(ctx: Context): void {
   // Retain the injected service while this context drains on disposal.
@@ -753,6 +851,10 @@ export function apply(ctx: Context): void {
       if (!accepting || lifecycle.signal.aborted) {
         return { kind: 'cancel' }
       }
+      // Deterministic hard rules run first: a wrong model score cannot let them through,
+      // and their denial is final even under the `ask` policy (it is never downgraded to a prompt).
+      const blocked = hardRule(exec)
+      if (blocked !== undefined) return hardDenied(exec, blocked)
 
       const completed = Promise.withResolvers<void>()
       active.add(completed.promise)

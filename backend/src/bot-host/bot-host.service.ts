@@ -43,7 +43,6 @@ import {
 } from '../ai/ai-channels';
 import { LOCALAPI_CHANNEL_ID } from '../model-plaza/localapi';
 import { platformModelFor } from '../model-plaza/platform-defaults.service';
-import { ContentCrypto } from '../content/content-crypto';
 import { ContentModelCatalogService } from '../content/model-catalog.service';
 import { ContentChannelPolicyService } from '../content/channel-policy.service';
 import { aipddBaseUrl } from '../content/content-shared';
@@ -95,11 +94,7 @@ const PLATFORMS = ['win', 'mac', 'android', 'ios'];
 const HOST_NAME_MAX = 80;
 /** 同名设备加序号的尝试次数：超过就要求用户自己改名，不再无限加后缀。 */
 const HOST_NAME_ATTEMPTS = 20;
-/** 平台模型来源：跟随默认槽位 / 平台授权 / 客户端同步。 */
-type GrantSource = 'default' | 'platform' | 'client';
 type GrantSummary = NonNullable<BotHostView['modelGrant']>;
-/** 客户端同步上来的渠道在平台「模型设置」里的名字前缀（按主机识别，重名即更新）。 */
-const CLIENT_CHANNEL_PREFIX = 'AWBotDSH · ';
 
 /**
  * 平台渠道策略里的「只允许平台算力」开关（system_settings 单键 JSON）。
@@ -280,8 +275,6 @@ function readWorkspaceCaps(caps: Record<string, unknown>): WorkspaceCaps {
 export type { BotTerminalNoticeSink } from './dispatch-notice';
 
 export class BotHostService {
-  private contentCryptoSingleton: ContentCrypto | null = null;
-
   /**
    * 群控任务终态的站内信出口（装配见 services.ts）：通知服务比本服务构造更晚，
    * 只留这条通道；没接上时静默跳过，设备回执照常落库。
@@ -292,14 +285,6 @@ export class BotHostService {
     private readonly prisma: PrismaService,
     private readonly scope: HrmScopeService,
   ) {}
-
-  /** 渠道凭据加解密与内容创作同源；延迟构造，避免未配置密钥时影响其它接口启动。 */
-  private contentCrypto() {
-    if (!this.contentCryptoSingleton) {
-      this.contentCryptoSingleton = new ContentCrypto();
-    }
-    return this.contentCryptoSingleton;
-  }
 
   // ---------------------------------------------------------------- 主机台账（界面侧）
 
@@ -325,35 +310,7 @@ export class BotHostService {
     const channelMap = new Map(
       channels.map((row) => [row.hostId, row._count._all]),
     );
-    const grants = await this.prisma.workbuddyHostModelGrant.findMany({
-      where: { userId: user.userId },
-    });
-    const channelsById = new Map(
-      (
-        await this.prisma.contentModelChannel.findMany({
-          where: { userId: user.userId },
-          select: { id: true, name: true, enabled: true },
-        })
-      ).map((row) => [row.id, row]),
-    );
-    const grantMap = new Map(
-      grants.map((row) => {
-        const channel = channelsById.get(row.channelId);
-        return [
-          row.hostId,
-          {
-            channelId: row.channelId,
-            channelName:
-              channel?.name ||
-              (row.channelId === -1 ? '本站内置渠道' : '渠道已删除'),
-            model: row.model,
-            available: row.channelId === -1 || Boolean(channel?.enabled),
-            source: this.grantSource(row.source),
-          } satisfies GrantSummary,
-        ] as const;
-      }),
-    );
-    // 没有独立授权的主机跟随平台「模型设置 → 文本」默认槽位：只查一次，所有主机共用。
+    // 每台主机都镜像当前账号「模型设置 → 文本」默认槽位（没配时继承平台默认）：只查一次，所有主机共用。
     const inherited = await this.defaultGrant(user.userId);
     return {
       list: rows.map((row) =>
@@ -361,7 +318,7 @@ export class BotHostService {
           row,
           pendingMap.get(row.id) || 0,
           channelMap.get(row.id) || 0,
-          grantMap.get(row.id) || inherited,
+          inherited,
         ),
       ),
     };
@@ -596,7 +553,7 @@ export class BotHostService {
       where: { id: row.id },
       data: { tokenHash: hashToken(token), tokenPrefix: token.slice(0, 10) },
     });
-    // 换令牌通常伴随客户端重装/重配：清指纹，下一次心跳按「变化」重发授权。
+    // 换令牌通常伴随客户端重装/重配：清指纹，下一次心跳按「变化」重发模型配置。
     this.sentGrantPrints.delete(row.id);
     return { token, tokenPrefix: token.slice(0, 10) };
   }
@@ -650,15 +607,10 @@ export class BotHostService {
     return { list: rows.map((item) => this.channelView(item)) };
   }
 
-  // ---------------------------------------------------------------- 平台模型授权
+  // ---------------------------------------------------------------- 账号当前模型（只读镜像）
 
-  /** 每台主机最近一次下发的授权指纹：内容未变时心跳只发「未变化」标记，否则旧客户端每次心跳都会重复建一条「平台授权渠道」。 */
+  /** 每台主机最近一次下发的模型配置指纹：内容未变时心跳只发「未变化」标记，避免重复下发同一份模型配置。 */
   private readonly sentGrantPrints = new Map<number, string>();
-
-  private grantSource(raw: unknown): GrantSource {
-    const value = text(raw);
-    return value === 'client' || value === 'default' ? value : 'platform';
-  }
 
   private channelLabel(channelId: number, name?: string | null) {
     if (channelId === -1) return '本站内置渠道';
@@ -667,8 +619,8 @@ export class BotHostService {
   }
 
   /**
-   * 平台「模型设置 → 文本」默认槽位：主机没有独立授权时跟随它。
-   * 客户端绑定后自动拿到的模型就是这里配的默认模型；平台改默认模型，主机的下一次心跳即生效。
+   * 账号「模型设置 → 文本」槽位（只读镜像）：客户端绑定后拿到的模型就是这里配的，
+   * 账号改模型后主机的下一次心跳即生效；主机不保存自己的模型配置。
    */
   private async defaultGrant(userId: string): Promise<GrantSummary | null> {
     const slot = await this.prisma.contentModelSlot
@@ -677,8 +629,8 @@ export class BotHostService {
       })
       .catch(() => null);
     if (!slot || !slot.model) {
-      // 个人没配默认模型时继承平台默认（与站内 AI 调用同口径）：
-      // 手机配对完成后第一次心跳就能拿到渠道与 Key，不必再人工授权。
+      // 账号没配模型时继承平台默认（与站内 AI 调用同口径）：
+      // 手机配对完成后第一次心跳就能拿到渠道与 Key，不需要额外配置步骤。
       const platform = await platformModelFor(
         this.prisma,
         userId,
@@ -715,217 +667,15 @@ export class BotHostService {
   }
 
   /**
-   * 平台模型设置（B 方案）：没有独立授权时显示平台默认文本模型；
-   * 平台为本机授权（source=platform）或客户端改模型后同步上来（source=client）时以那一条为准。
+   * 主机当前生效的模型（只读视图）：镜像当前账号「模型设置 → 文本」默认槽位，
+   * 账号没配时继承平台默认文本模型；每台主机看到的都是同一份账号当前模型。
    */
   async modelGrant(user: CurrentUser, hostIdRaw: string) {
     const host = await this.loadHost(user, hostIdRaw);
-    const row = await this.prisma.workbuddyHostModelGrant.findUnique({
-      where: { hostId: host.id },
-    });
-    if (!row) {
-      const inherited = await this.defaultGrant(user.userId);
-      return {
-        grant: inherited
-          ? { hostId: host.id, ...inherited, enabled: true, updatedAt: '' }
-          : null,
-      };
-    }
-    const channel = await this.prisma.contentModelChannel.findFirst({
-      where: { id: row.channelId, userId: user.userId },
-      select: { id: true, name: true, provider: true, enabled: true },
-    });
+    const inherited = await this.defaultGrant(user.userId);
     return {
-      grant: {
-        hostId: row.hostId,
-        channelId: row.channelId,
-        // 内置渠道（-1 / 0）没有渠道行，名字固定
-        channelName: this.channelLabel(row.channelId, channel?.name),
-        model: row.model,
-        enabled: row.enabled,
-        available: row.channelId <= 0 || Boolean(channel?.enabled),
-        source: this.grantSource(row.source),
-        updatedAt: row.updatedAt.toISOString(),
-      },
+      grant: inherited ? { hostId: host.id, ...inherited } : null,
     };
-  }
-
-  /** 保存/覆盖授权；channelId=-1 表示本站内置渠道（按积分计费，不需要用户 Key）。 */
-  async saveModelGrant(
-    user: CurrentUser,
-    hostIdRaw: string,
-    body: Record<string, unknown>,
-  ) {
-    const host = await this.loadHost(user, hostIdRaw);
-    const channelId = Number(body.channelId);
-    const model = clip(body.model, 128);
-    if (!Number.isInteger(channelId) || channelId < -1) {
-      throw new BusinessException(ErrorCode.BAD_REQUEST, '请选择模型渠道');
-    }
-    if (channelId === 0 && !(await aipddApiKey(this.prisma, user.userId))) {
-      throw new BusinessException(
-        ErrorCode.BAD_REQUEST,
-        'AIPDD 渠道还没有可用的 Key：请先在「模型服务 → API Key 管理」绑定，或在平台后台配置平台 AIPDD Key',
-      );
-    }
-    if (!model) {
-      throw new BusinessException(ErrorCode.BAD_REQUEST, '请选择要用的模型');
-    }
-    if (channelId > 0) {
-      const channel = await this.prisma.contentModelChannel.findFirst({
-        where: { id: channelId, userId: user.userId },
-        select: { enabled: true },
-      });
-      if (!channel) {
-        throw new BusinessException(ErrorCode.NOT_FOUND, '模型渠道不存在');
-      }
-      if (!channel.enabled) {
-        throw new BusinessException(ErrorCode.BAD_REQUEST, '该模型渠道已停用');
-      }
-    }
-    await this.prisma.workbuddyHostModelGrant.upsert({
-      where: { hostId: host.id },
-      create: {
-        userId: user.userId,
-        hostId: host.id,
-        channelId,
-        model,
-        enabled: true,
-        source: 'platform',
-      },
-      update: { channelId, model, enabled: true, source: 'platform' },
-    });
-    return { grant: (await this.modelGrant(user, hostIdRaw)).grant };
-  }
-
-  /** 撤销独立授权：主机回到「跟随平台默认文本模型」，而不是失去模型。 */
-  async removeModelGrant(user: CurrentUser, hostIdRaw: string) {
-    const host = await this.loadHost(user, hostIdRaw);
-    await this.prisma.workbuddyHostModelGrant.deleteMany({
-      where: { hostId: host.id, userId: user.userId },
-    });
-    return {
-      removed: true,
-      grant: (await this.modelGrant(user, hostIdRaw)).grant,
-    };
-  }
-
-  /**
-   * 客户端改了本地模型设置后同步到平台：写一条该主机的专属渠道 + 覆盖授权。
-   * 渠道按「AWBotDSH · 主机名」落在平台「模型设置」里，之后平台任意入口看到的都是这份设置。
-   */
-  async syncModelFromClient(
-    host: BotHostPrincipal,
-    body: Record<string, unknown>,
-  ) {
-    const baseUrl = clip(body.baseUrl, 300).replace(/\/+$/, '');
-    const model = clip(body.model, 128);
-    const apiKey = text(body.apiKey).trim().slice(0, 500);
-    const protocol =
-      clip(body.protocol, 16) === 'anthropic' ? 'anthropic' : 'openai';
-    if (!/^https?:\/\/\S+$/i.test(baseUrl)) {
-      throw new BusinessException(
-        ErrorCode.BAD_REQUEST,
-        '模型渠道地址必须以 http:// 或 https:// 开头',
-      );
-    }
-    if (!model) {
-      throw new BusinessException(ErrorCode.BAD_REQUEST, '模型名不能为空');
-    }
-    if (!apiKey) {
-      throw new BusinessException(ErrorCode.BAD_REQUEST, 'API Key 不能为空');
-    }
-    // 平台只允许用平台算力时：客户端同步来的外部渠道（AIPDD 与自定义 OpenAI 兼容）
-    // 一律不落库，既不建渠道也不写授权；过滤而非整体失败，回执如实说明跳过。
-    // 平台下发渠道（本站模型广场 / AIPDD 内置）不经过这里，照常由心跳下发。
-    const policyRow = await this.prisma.systemSetting.findUnique({
-      where: { key: ContentChannelPolicyService.KEY },
-    });
-    if (readPlatformComputeOnlyFlag(policyRow?.value)) {
-      return {
-        synced: false,
-        skipped: true,
-        reason: '平台已限定只使用平台算力渠道，本次外部渠道设置未同步',
-        channelId: 0,
-        channelName: '',
-        model,
-      };
-    }
-    const current = await this.prisma.workbuddyHostModelGrant.findUnique({
-      where: { hostId: host.id },
-    });
-    const channelName =
-      `${CLIENT_CHANNEL_PREFIX}${host.name || `#${host.id}`}`.slice(0, 64);
-    // 改名前的旧渠道名：命中后更新为 AWBotDSH，避免用户侧出现两条同名渠道。
-    const legacyChannelNames = [
-      `BotBuddy · ${host.name || `#${host.id}`}`.slice(0, 64),
-      `AWBotBuddy · ${host.name || `#${host.id}`}`.slice(0, 64),
-    ];
-    let channel =
-      current && current.source === 'client' && current.channelId > 0
-        ? await this.prisma.contentModelChannel.findFirst({
-            where: { id: current.channelId, userId: host.userId },
-          })
-        : null;
-    if (!channel) {
-      channel = await this.prisma.contentModelChannel.findFirst({
-        where: {
-          userId: host.userId,
-          provider: 'custom',
-          name: {
-            in: Array.from(new Set([channelName, ...legacyChannelNames])),
-          },
-        },
-      });
-    }
-    const data = {
-      provider: 'custom',
-      name: channelName,
-      baseUrl,
-      keyCipher: this.contentCrypto().encrypt(apiKey),
-      preset: protocol,
-      enabled: true,
-      verifiedAt: new Date(),
-    };
-    const saved = channel
-      ? await this.prisma.contentModelChannel.update({
-          where: { id: channel.id },
-          data,
-        })
-      : await this.prisma.contentModelChannel.create({
-          data: { userId: host.userId, ...data },
-        });
-    await this.prisma.workbuddyHostModelGrant.upsert({
-      where: { hostId: host.id },
-      create: {
-        userId: host.userId,
-        hostId: host.id,
-        channelId: saved.id,
-        model,
-        enabled: true,
-        source: 'client',
-      },
-      update: {
-        channelId: saved.id,
-        model,
-        enabled: true,
-        source: 'client',
-      },
-    });
-    return {
-      synced: true,
-      channelId: saved.id,
-      channelName: saved.name,
-      model,
-    };
-  }
-
-  /** 客户端清空了模型设置：删掉客户端同步的覆盖授权，回到跟随平台默认模型。 */
-  async clearClientModel(host: BotHostPrincipal) {
-    const res = await this.prisma.workbuddyHostModelGrant.deleteMany({
-      where: { hostId: host.id, userId: host.userId, source: 'client' },
-    });
-    return { removed: res.count > 0 };
   }
 
   // ---------------------------------------------------------------- 对话与指令
@@ -1667,7 +1417,7 @@ export class BotHostService {
         });
         return host;
       });
-      // 新配对的手机多半刚清过本地数据：清指纹，下一次心跳按「变化」重发模型授权。
+      // 新配对的手机多半刚清过本地数据：清指纹，下一次心跳按「变化」重发模型配置。
       this.sentGrantPrints.delete(created.host.id);
       return {
         paired: true,
@@ -1719,7 +1469,7 @@ export class BotHostService {
       where: { id: row.id },
       data: { issuedToken: '', usedAt: new Date() },
     });
-    // 客户端（重新）绑定时多半刚清过本地数据：清指纹，下一次心跳按「变化」重发授权，
+    // 客户端（重新）绑定时多半刚清过本地数据：清指纹，下一次心跳按「变化」重发模型配置，
     // 否则新配对的客户端在指纹未变时会拿不到模型渠道。
     this.sentGrantPrints.delete(row.hostId);
     return {
@@ -1826,7 +1576,7 @@ export class BotHostService {
     });
     const grant = await this.modelGrantForHost(host);
     const fingerprint = JSON.stringify(grant);
-    // 客户端没写成功（常见：收到授权时引擎还没起来）会带 needGrant 来要一次，
+    // 客户端没写成功（常见：收到模型配置时引擎还没起来）会带 needGrant 来要一次，
     // 否则平台只认「内容没变」，手机永远等不到第二次。
     const unchanged =
       body.needGrant !== true &&
@@ -1838,25 +1588,15 @@ export class BotHostService {
       heartbeatSeconds: BOT_HEARTBEAT_SECONDS,
       commands: commands.map((row) => this.dispatchOf(row)),
       stop: stopped.map((row) => row.commandCode),
-      // 平台模型授权：客户端收到就当成「平台渠道」使用；为空表示平台没授权，
+      // 账号当前模型：客户端收到就当成「平台渠道」使用；为空表示账号没有可用模型，
       // 或与上次下发完全相同（grantUnchanged=true，客户端按无操作处理）。
       modelGrant: unchanged ? null : grant,
       grantUnchanged: unchanged,
     };
   }
 
-  /** 该主机当下生效的模型设置：独立授权优先，没有就跟随平台默认文本槽位。 */
+  /** 该主机当下生效的模型设置：镜像账号「模型设置 → 文本」默认槽位，没配时继承平台默认。 */
   private async resolveHostGrant(host: { id: number; userId: string }) {
-    const grant = await this.prisma.workbuddyHostModelGrant.findUnique({
-      where: { hostId: host.id },
-    });
-    if (grant && grant.enabled) {
-      return {
-        channelId: grant.channelId,
-        model: grant.model,
-        source: this.grantSource(grant.source),
-      };
-    }
     const inherited = await this.defaultGrant(host.userId);
     if (!inherited || !inherited.available) return null;
     return {
@@ -1867,9 +1607,8 @@ export class BotHostService {
   }
 
   /**
-   * 心跳下发的模型授权：把渠道的真实密钥解密后交给本机客户端。
-   * 独立授权 / 平台默认文本模型都按同一口径下发；任何一环不满足都返回 null，
-   * 客户端据此清掉平台渠道，回到「自己配」的状态。
+   * 心跳下发的模型：把账号当前渠道的真实密钥解密后交给本机客户端。
+   * 任何一环不满足都返回 null，客户端据此清掉平台渠道，回到「自己配」的状态。
    */
   private async modelGrantForHost(host: { id: number; userId: string }) {
     const grant = await this.resolveHostGrant(host);
@@ -1892,7 +1631,7 @@ export class BotHostService {
       };
     } catch {
       // AIPDD 内置渠道在本人未绑 Key 时改用平台 Key（与站内 AI 调用同口径），
-      // 让「平台默认文本模型=AIPDD」在客户端登录后无需手动授权即可用。
+      // 让「平台默认文本模型=AIPDD」在客户端登录后无需手动配置即可用。
       if (grant.channelId === 0) {
         const apiKey = await aipddApiKey(this.prisma, host.userId);
         if (apiKey) {
@@ -1906,7 +1645,7 @@ export class BotHostService {
           };
         }
       }
-      // 渠道被删/停用/Key 解不开：授权视为不可用，客户端回落本地配置。
+      // 渠道被删/停用/Key 解不开：账号当前模型视为不可用，客户端回落本地配置。
       return null;
     }
   }
@@ -1970,17 +1709,49 @@ export class BotHostService {
           });
           if (!creds.apiKey) return null;
           let models: string[] = [];
+          // 每个模型的细节（上下文、输出上限、模态、分类、展示名）随 id 一起下发，
+          // 客户端据此了解模型而不只是拿到一个名字；没有目录记录的模型只留 id。
+          const details = new Map<string, Record<string, unknown>>();
           if (candidate.id === LOCALAPI_CHANNEL_ID) {
             const plaza = await this.prisma.modelCatalog.findMany({
               where: { enabled: true },
-              select: { modelKey: true },
             });
             models = plaza.map((row) => row.modelKey);
+            for (const row of plaza) {
+              details.set(row.modelKey, {
+                displayName: row.displayName || row.modelKey,
+                category: row.category,
+                vendor: row.vendor,
+                description: row.description,
+                contextWindow: row.contextWindow,
+                maxOutputTokens: row.maxOutputTokens,
+                modalities: toJsonObject(row.modalities),
+                endpoints: toJsonObject(row.endpoints),
+                tags: toJsonObject(row.tags),
+              });
+            }
           } else {
-            models = await catalog
+            const listed = await catalog
               .list(creds.baseUrl, creds.apiKey, creds.protocol)
-              .then((listed) => listed.models.map((model) => model.id))
-              .catch(() => []);
+              .catch(() => null);
+            models = (listed?.models ?? []).map((model) => model.id);
+            for (const model of listed?.models ?? []) {
+              details.set(model.id, {
+                displayName: model.id,
+                kind: model.kind,
+                vision: model.vision,
+                // 目录条目只声明「是否视觉」，模态据此还原：视觉模型接受图片输入。
+                modalities: {
+                  input: model.vision ? ['text', 'image'] : ['text'],
+                },
+                ...(model.endpoints.length
+                  ? { endpoints: [...model.endpoints] }
+                  : {}),
+                ...(model.capabilities === undefined
+                  ? {}
+                  : { capabilities: model.capabilities }),
+              });
+            }
           }
           for (const slot of slots) {
             if (slot.channelId === candidate.id && slot.model) {
@@ -1989,6 +1760,10 @@ export class BotHostService {
           }
           models = [...new Set(models.filter(Boolean))].slice(0, 200);
           if (!models.length) return null;
+          const modelDetails = models.flatMap((id) => {
+            const detail = details.get(id);
+            return detail === undefined ? [] : [{ id, ...detail }];
+          });
           return {
             key:
               candidate.id === 0
@@ -2004,6 +1779,7 @@ export class BotHostService {
             protocol: creds.protocol,
             apiKey: creds.apiKey,
             models,
+            modelDetails,
           };
         } catch {
           // 渠道被删 / 停用 / Key 解不开 / 上游不可达：跳过该渠道，不阻塞其它渠道同步

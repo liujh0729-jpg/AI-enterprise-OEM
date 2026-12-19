@@ -24,18 +24,22 @@ interface TestCapability {
 
 const snapshot: {
   key: { configured: boolean; masked: string }
-  runtimes: Array<{ runtime: string; probe: { url: string; online: boolean; detail?: string }; managed: boolean; installed?: boolean }>
+  runtimes: Array<{ runtime: string; probe: { url: string; online: boolean; detail?: string }; managed: boolean; installed?: boolean; version?: string }>
   sidecar: { configured: boolean; running: boolean; devicePubKeyPrefix: string; reason?: string }
   session: { phase: string; accepting: boolean; reason: string }
   capabilities: Array<{ capability: TestCapability; available: boolean; reason: string }>
   device: { name: string; nodeId: string; machineCode: string; hostname: string; platform: string; arch: string; cpus: number; memoryGB: number; registeredId: string }
   capabilityTest: null
   defaultModel: string
+  comfyui: {
+    installed: boolean; version: string; path: string
+    environment: { installed: boolean; python: string; venvDir: string }
+  }
 } = {
   key: { configured: true, masked: 'sk-****abcd' },
   runtimes: [
     { runtime: 'ollama', probe: { url: 'http://127.0.0.1:11434', online: true, detail: '2 个模型' }, managed: false },
-    { runtime: 'comfyui', probe: { url: 'http://127.0.0.1:8188', online: false }, managed: false },
+    { runtime: 'comfyui', probe: { url: 'http://127.0.0.1:8188', online: false }, managed: false, installed: true, version: '0.49.0' },
   ],
   sidecar: { configured: true, running: false, devicePubKeyPrefix: 'devpubprefix1', reason: '' },
   session: { phase: 'closed', accepting: false, reason: '' },
@@ -49,6 +53,10 @@ const snapshot: {
   },
   capabilityTest: null,
   defaultModel: 'qwen2.5:0.5b',
+  comfyui: {
+    installed: true, version: '0.49.0', path: 'C:/data/comfyui/source',
+    environment: { installed: true, python: 'C:/data/comfyui/venv/Scripts/python.exe', venvDir: 'C:/data/comfyui/venv' },
+  },
 }
 
 function stubFetch(
@@ -65,16 +73,21 @@ function stubFetch(
       const responseBody = typeof handler === 'function' ? handler(payload) : handler
       return new Response(JSON.stringify(responseBody ?? {}), { status: 200, headers: { 'content-type': 'application/json' } })
     }
+    const defaultComfyCheck = {
+      sourceInstalled: true, localVersion: body.comfyui.version, latestVersion: body.comfyui.version,
+      sourcePath: body.comfyui.path, updateAvailable: false, checkedAt: new Date().toISOString(),
+    }
     const responseBody = action === 'listModels' ? { models }
       : action === 'recentTasks' ? { tasks: [] }
         : action === 'pullProgress' ? { progress: null }
           : action === 'modelDownloadStatus' ? { downloads: {} }
-            : action === 'comfyuiInstallStatus' ? { phase: 'idle', status: '未安装', received: 0, total: null, percent: null }
-              : action === 'dockerInfo' ? { available: false }
-                : action === 'storage' ? { path: 'D:/d', bytes: 1024, files: 1 }
-                  : action === 'logs' ? { lines: [] }
-                    : action === 'ports' ? { ports: [] }
-                      : body
+            : action === 'comfyuiUpdateCheck' ? defaultComfyCheck
+              : action === 'comfyuiUpdateStatus' ? { phase: 'idle', status: '未更新', received: 0, total: null, percent: null }
+                : action === 'dockerInfo' ? { available: false }
+                  : action === 'storage' ? { path: 'D:/d', bytes: 1024, files: 1 }
+                    : action === 'logs' ? { lines: [] }
+                      : action === 'ports' ? { ports: [] }
+                        : body
     return new Response(JSON.stringify(responseBody), { status: 200, headers: { 'content-type': 'application/json' } })
   })
   vi.stubGlobal('fetch', mock)
@@ -85,7 +98,7 @@ describe('本地算力面板', () => {
   it('渲染 Key、运行时、随包 sidecar（已安装可启动）、接单与能力表', async () => {
     stubFetch()
     render(<LocalComputeCard t={t as never} />)
-    await waitFor(() => expect(screen.getByText(/sk-\*\*\*\*abcd/)).toBeTruthy())
+    await waitFor(() =>{  expect(screen.getByText(/sk-\*\*\*\*abcd/)).toBeTruthy() })
     expect(screen.getAllByText('Ollama').length).toBeGreaterThan(0)
     expect(screen.getByText('证据签名组件')).toBeTruthy()
     // 默认随包组件显示「已安装」与公钥前缀，启动按钮可用。
@@ -93,8 +106,12 @@ describe('本地算力面板', () => {
     expect(screen.getByText(/devpubprefix1/)).toBeTruthy()
     const startButtons = screen.getAllByRole('button', { name: '启动' })
     expect(startButtons.some(button => !button.hasAttribute('disabled'))).toBe(true)
-    // 接单区已换成复刻面板：包含接单总闸开关。
-    expect(screen.getAllByRole('switch').length).toBeGreaterThan(0)
+    // 接单区已换成复刻面板：包含「开启共享算力接单」总开关与佣金提示。
+    expect(screen.getAllByRole('switch', { name: '开启共享算力接单' }).length).toBe(1)
+    expect(screen.getByText('开启共享算力接单，用本地算力赚取佣金')).toBeTruthy()
+    expect(screen.getByText(/开启接单以后，可以利用本地算力进行计算并获得佣金/)).toBeTruthy()
+    // 菜单与页面标题使用「本地算力」。
+    expect(screen.getAllByText('本地算力').length).toBeGreaterThan(0)
     // 能力表默认展示 ComfyUI 页签，该页签下的能力可见。
     expect(screen.getByText('本地图像生成')).toBeTruthy()
     // 页签可以切到 LLM。
@@ -111,9 +128,13 @@ describe('本地算力面板', () => {
         configured: false, running: false, devicePubKeyPrefix: '',
         reason: '未找到随包 sidecar 清单（sidecar/manifest.json）',
       },
+      comfyui: {
+        ...snapshot.comfyui,
+        environment: { installed: false, python: '', venvDir: 'C:/data/comfyui/venv' },
+      },
     })
     render(<LocalComputeCard t={t as never} />)
-    await waitFor(() => expect(screen.getByText(/随包组件缺失：未找到随包 sidecar 清单/)).toBeTruthy())
+    await waitFor(() =>{  expect(screen.getByText(/随包组件缺失：未找到随包 sidecar 清单/)).toBeTruthy() })
     expect(screen.getAllByText('未安装').length).toBeGreaterThan(0)
     const startButtons = screen.getAllByRole('button', { name: '启动' })
     expect(startButtons.every(button => button.hasAttribute('disabled'))).toBe(true)
@@ -125,7 +146,7 @@ describe('本地算力面板', () => {
     const confirm = vi.fn(() => false)
     vi.stubGlobal('confirm', confirm)
     render(<LocalComputeCard t={t as never} />)
-    await waitFor(() => expect(screen.getByText('qwen2.5:0.5b')).toBeTruthy())
+    await waitFor(() =>{  expect(screen.getByText('qwen2.5:0.5b')).toBeTruthy() })
     fireEvent.click(screen.getByRole('button', { name: '删除' }))
     expect(confirm).toHaveBeenCalled()
   })
@@ -147,7 +168,7 @@ describe('本地算力面板', () => {
       ],
     })
     render(<LocalComputeCard t={t as never} />)
-    await waitFor(() => expect(screen.getByRole('button', { name: 'FunASR' })).toBeTruthy())
+    await waitFor(() =>{  expect(screen.getByRole('button', { name: 'FunASR' })).toBeTruthy() })
     fireEvent.click(screen.getByRole('button', { name: 'FunASR' }))
     fireEvent.click(await screen.findByRole('button', { name: '详情' }))
     expect(screen.getByRole('dialog', { name: '本地语音识别' })).toBeTruthy()
@@ -164,7 +185,7 @@ describe('本地算力面板', () => {
       ],
     }, [])
     render(<LocalComputeCard t={t as never} />)
-    await waitFor(() => expect(screen.getByRole('button', { name: 'LLM 推理' })).toBeTruthy())
+    await waitFor(() =>{  expect(screen.getByRole('button', { name: 'LLM 推理' })).toBeTruthy() })
     fireEvent.click(screen.getByRole('button', { name: 'LLM 推理' }))
     expect(await screen.findByText('qwen2.5:0.5b')).toBeTruthy()
     expect(screen.getAllByRole('button', { name: '安装' }).length).toBeGreaterThan(0)
@@ -196,36 +217,113 @@ describe('本地算力面板', () => {
     fireEvent.click(await screen.findByRole('button', { name: '详情' }))
     const downloadButton = await screen.findByRole('button', { name: '下载模型' })
     fireEvent.click(downloadButton)
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/local-compute', expect.objectContaining({
+    await waitFor(() =>{  expect(fetchMock).toHaveBeenCalledWith('/api/local-compute', expect.objectContaining({
       method: 'POST',
       body: expect.stringContaining('"action":"downloadModel"'),
-    })))
+    })) })
     const progress = await screen.findByRole('progressbar', { name: /FLUX\.1-dev FP8 下载进度/ })
     expect(progress.getAttribute('aria-valuenow')).toBe('42')
-    await waitFor(() => expect(screen.getByText(/正在下载 flux1-dev-fp8\.safetensors/)).toBeTruthy())
+    await waitFor(() =>{  expect(screen.getByText(/正在下载 flux1-dev-fp8\.safetensors/)).toBeTruthy() })
   })
 
-  it('ComfyUI 卡片提供安装按钮，点击后就地显示安装进度条', async () => {
-    const downloading = { phase: 'downloading', status: '正在下载 ComfyUI 25%', received: 25, total: 100, percent: 25 }
+  it('ComfyUI 展示本地与 GitHub 版本，只有可更新时才启用更新按钮并显示更新进度', async () => {
+    const downloading = {
+      phase: 'downloading', status: '正在下载 ComfyUI v0.50.0 25%', received: 25, total: 100,
+      percent: 25, source: 'GitHub 官方直连', version: '0.50.0',
+    }
     const fetchMock = stubFetch({
       runtimes: [
         { runtime: 'ollama', probe: { url: 'http://127.0.0.1:11434', online: true }, managed: false },
-        { runtime: 'comfyui', probe: { url: 'http://127.0.0.1:8188', online: false }, managed: false, installed: false },
+        { runtime: 'comfyui', probe: { url: 'http://127.0.0.1:8188', online: false }, managed: false, installed: true, version: '0.49.0' },
       ],
     }, undefined, {
-      comfyuiInstall: downloading,
-      comfyuiInstallStatus: downloading,
+      comfyuiUpdateCheck: {
+        sourceInstalled: true, localVersion: '0.49.0', latestVersion: '0.50.0', latestTag: 'v0.50.0',
+        sourcePath: 'C:/data/comfyui/source', updateAvailable: true, checkedAt: new Date().toISOString(),
+      },
+      comfyuiUpdate: downloading,
+      comfyuiUpdateStatus: downloading,
     })
     render(<LocalComputeCard t={t as never} />)
-    const installButton = await screen.findByRole('button', { name: '一键安装' })
-    fireEvent.click(installButton)
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/local-compute', expect.objectContaining({
+    const version = await screen.findByText(/版本：v0\.49\.0/)
+    expect(version.textContent).toContain('GitHub 最新 v0.50.0')
+    const updateButton = screen.getByRole('button', { name: '更新' })
+    expect(updateButton.hasAttribute('disabled')).toBe(false)
+    fireEvent.click(updateButton)
+    await waitFor(() =>{  expect(fetchMock).toHaveBeenCalledWith('/api/local-compute', expect.objectContaining({
+      method: 'POST',
+      body: expect.stringContaining('"action":"comfyuiUpdate"'),
+    })) })
+    const progress = await screen.findByRole('progressbar', { name: /ComfyUI 更新进度/ })
+    expect(progress.getAttribute('aria-valuenow')).toBe('25')
+    await waitFor(() =>{  expect(screen.getByText('正在下载 ComfyUI 25%')).toBeTruthy() })
+    expect(screen.getByText('下载源：GitHub 官方直连')).toBeTruthy()
+  })
+
+  it('ComfyUI 已是最新版本时更新按钮禁用，并保留可用的启动按钮', async () => {
+    stubFetch()
+    const { container } = render(<LocalComputeCard t={t as never} />)
+    const updateButton = await screen.findByRole('button', { name: '更新' }) as HTMLButtonElement
+    await waitFor(() =>{  expect(screen.getByText(/版本：v0\.49\.0/).textContent).toContain('GitHub 最新 v0.49.0') })
+    expect(updateButton.disabled).toBe(true)
+    const startButton = container.querySelector('[data-comfy-action="start"]') as HTMLButtonElement | null
+    expect(startButton).toBeTruthy()
+    expect(startButton?.disabled).toBe(false)
+    // 不再提供旧的一键安装入口。
+    expect(screen.queryByRole('button', { name: '一键安装' })).toBeNull()
+  })
+
+  it('ComfyUI 环境未安装时按钮显示「安装」，点击后基于现有源码运行安装流程并显示进度', async () => {
+    const installing = {
+      phase: 'torch', status: '正在安装 PyTorch / torchvision / torchaudio', received: 0, total: null,
+      percent: 18, mode: 'install', version: '0.49.0',
+    }
+    const fetchMock = stubFetch({
+      comfyui: {
+        ...snapshot.comfyui,
+        environment: { installed: false, python: '', venvDir: 'C:/data/comfyui/venv' },
+      },
+    }, undefined, {
+      comfyuiInstall: installing,
+      comfyuiUpdateStatus: installing,
+    })
+    const { container } = render(<LocalComputeCard t={t as never} />)
+    await waitFor(() =>{  expect(screen.getByText(/版本：v0\.49\.0/).textContent).toContain('GitHub 最新 v0.49.0') })
+    expect(screen.queryByRole('button', { name: '更新' })).toBeNull()
+    const startButton = container.querySelector('[data-comfy-action="start"]') as HTMLButtonElement | null
+    expect(startButton?.disabled).toBe(true)
+    const installButton = container.querySelector('[data-comfy-action="install"]') as HTMLButtonElement | null
+    expect(installButton).toBeTruthy()
+    expect(installButton?.textContent).toBe('安装')
+    expect(installButton?.disabled).toBe(false)
+    fireEvent.click(installButton as HTMLButtonElement)
+    await waitFor(() =>{  expect(fetchMock).toHaveBeenCalledWith('/api/local-compute', expect.objectContaining({
       method: 'POST',
       body: expect.stringContaining('"action":"comfyuiInstall"'),
-    })))
+    })) })
     const progress = await screen.findByRole('progressbar', { name: /ComfyUI 安装进度/ })
-    expect(progress.getAttribute('aria-valuenow')).toBe('25')
-    await waitFor(() => expect(screen.getByText('正在下载 ComfyUI 25%')).toBeTruthy())
+    expect(progress.getAttribute('aria-valuenow')).toBe('18')
+    expect(screen.getByText('正在安装 PyTorch / torchvision / torchaudio…')).toBeTruthy()
+  })
+
+  it('点击 ComfyUI 启动按钮时调用托管启动接口', async () => {
+    const fetchMock = stubFetch({
+      runtimes: [
+        { runtime: 'ollama', probe: { url: 'http://127.0.0.1:11434', online: true }, managed: false },
+        { runtime: 'comfyui', probe: { url: 'http://127.0.0.1:8188', online: false }, managed: false, installed: true, version: '0.49.0' },
+      ],
+    }, undefined, {
+      startComfyUI: { runtime: 'comfyui', running: true },
+    })
+    const { container } = render(<LocalComputeCard t={t as never} />)
+    await waitFor(() =>{  expect(container.querySelector('[data-comfy-action="start"]')).toBeTruthy() })
+    const comfyStart = container.querySelector('[data-comfy-action="start"]') as HTMLButtonElement
+    expect(comfyStart.disabled).toBe(false)
+    fireEvent.click(comfyStart)
+    await waitFor(() =>{  expect(fetchMock).toHaveBeenCalledWith('/api/local-compute', expect.objectContaining({
+      method: 'POST',
+      body: expect.stringContaining('"action":"startComfyUI"'),
+    })) })
   })
 
   it('点击检测调用 checkCapability 并显示检测结果', async () => {
@@ -240,11 +338,99 @@ describe('本地算力面板', () => {
     })
     render(<LocalComputeCard t={t as never} />)
     fireEvent.click(await screen.findByRole('button', { name: '检测' }))
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/local-compute', expect.objectContaining({
+    await waitFor(() =>{  expect(fetchMock).toHaveBeenCalledWith('/api/local-compute', expect.objectContaining({
       method: 'POST',
       body: expect.stringContaining('"action":"checkCapability"'),
-    })))
+    })) })
     const result = await screen.findByText(/检测失败：本地图像生成/)
     expect(result.textContent).toContain('ComfyUI 未运行')
+  })
+
+  it('使用已有 ComfyUI 时展示已有版本与来源，不显示内置安装/更新按钮', async () => {
+    const externalSettings = {
+      mode: 'external', url: 'http://127.0.0.1:8190', dir: 'D:/ComfyUI',
+      detected: {
+        dir: 'D:/ComfyUI', version: '0.52.1', python: 'D:/ComfyUI/python_embeded/python.exe',
+        launcherPath: '', url: 'http://127.0.0.1:8190', source: 'configured',
+      },
+      error: '',
+    }
+    stubFetch({
+      runtimes: [
+        { runtime: 'ollama', probe: { url: 'http://127.0.0.1:11434', online: true }, managed: false },
+        { runtime: 'comfyui', probe: { url: 'http://127.0.0.1:8190', online: false }, managed: false, installed: true, version: '0.52.1' },
+      ],
+    }, undefined, { comfyuiSettings: externalSettings, comfyuiDetect: externalSettings })
+    const { container } = render(<LocalComputeCard t={t as never} />)
+    await waitFor(() =>{  expect(screen.getByText(/已有 ComfyUI · 版本：v0\.52\.1/)).toBeTruthy() })
+    expect(container.querySelector('[data-comfy-action="update"]')).toBeNull()
+    expect(container.querySelector('[data-comfy-action="install"]')).toBeNull()
+    expect(screen.queryByRole('button', { name: '更新' })).toBeNull()
+    expect(container.querySelector('[data-comfy-action="start"]')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '使用已有 ComfyUI' })).toBeTruthy()
+    expect(screen.getByText(/已检测到：D:\/ComfyUI · v0\.52\.1 · Python 已就绪/)).toBeTruthy()
+    expect(screen.getAllByText(/当前生效：使用已有 ComfyUI/).length).toBeGreaterThan(0)
+  })
+
+  it('检测到已有 ComfyUI 后可一键采用检测结果，保存时提交模式、地址与目录', async () => {
+    const baseFile = {
+      sourceInstalled: true, localVersion: '0.49.0', latestVersion: '0.49.0',
+      sourcePath: 'C:/data/comfyui/source', updateAvailable: false, checkedAt: new Date().toISOString(),
+    }
+    const detected = {
+      dir: 'D:/ComfyUI', version: '0.52.1', python: 'D:/ComfyUI/venv/Scripts/python.exe',
+      launcherPath: 'D:/ComfyUI', url: 'http://127.0.0.1:8190', source: 'media-config' as const,
+    }
+    const bundledState = { mode: 'bundled', url: 'http://127.0.0.1:8188', dir: '', detected, error: '' }
+    const externalState = {
+      mode: 'external', url: 'http://127.0.0.1:8190', dir: 'D:/ComfyUI',
+      detected: { ...detected, source: 'configured' as const }, error: '',
+    }
+    let currentState: typeof bundledState | typeof externalState = bundledState
+    const detectedByDir = (payload: Record<string, unknown>) => ({
+      mode: 'bundled',
+      url: 'http://127.0.0.1:8188',
+      dir: typeof payload.dir === 'string' ? payload.dir : '',
+      detected: payload.dir === 'D:/ComfyUI' || payload.dir === '' || payload.dir === undefined
+        ? detected
+        : { ...detected, dir: String(payload.dir), source: 'configured' as const },
+      error: '',
+    })
+    const fetchMock = stubFetch({
+      runtimes: [
+        { runtime: 'ollama', probe: { url: 'http://127.0.0.1:11434', online: true }, managed: false },
+        { runtime: 'comfyui', probe: { url: 'http://127.0.0.1:8188', online: false }, managed: false, installed: true, version: '0.49.0' },
+      ],
+    }, undefined, {
+      comfyuiSettings: () => currentState,
+      comfyuiDetect: detectedByDir,
+      saveComfyuiSettings: (payload: Record<string, unknown>) => {
+        currentState = {
+          ...externalState,
+          mode: payload.mode === 'external' ? 'external' : 'bundled',
+          url: String(payload.url ?? externalState.url),
+          dir: String(payload.dir ?? externalState.dir),
+        }
+        return { ...currentState, base: baseFile }
+      },
+    })
+    render(<LocalComputeCard t={t as never} />)
+    await waitFor(() =>{  expect(screen.getByText(/检测到已有 ComfyUI：D:\/ComfyUI/)).toBeTruthy() })
+    // 自动检测按钮用当前草稿目录发起请求并回填结果。
+    fireEvent.click(screen.getByRole('button', { name: '使用检测结果' }))
+    expect((screen.getByLabelText('服务地址') as HTMLInputElement).value).toBe('http://127.0.0.1:8190')
+    expect((screen.getByLabelText('安装目录') as HTMLInputElement).value).toBe('D:/ComfyUI')
+    fireEvent.click(screen.getByRole('button', { name: '自动检测' }))
+    await waitFor(() =>{  expect(fetchMock).toHaveBeenCalledWith('/api/local-compute', expect.objectContaining({
+      body: expect.stringContaining('"action":"comfyuiDetect"'),
+    })) })
+    fireEvent.click(screen.getByRole('button', { name: '保存并应用' }))
+    await waitFor(() => {
+      const saveCall = fetchMock.mock.calls.find(([, init]) => String(init?.body).includes('"action":"saveComfyuiSettings"'))
+      expect(saveCall).toBeTruthy()
+      expect(JSON.parse(String(saveCall?.[1]?.body))).toMatchObject({
+        action: 'saveComfyuiSettings', mode: 'external', url: 'http://127.0.0.1:8190', dir: 'D:/ComfyUI',
+      })
+    })
   })
 })

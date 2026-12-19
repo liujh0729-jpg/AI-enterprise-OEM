@@ -47,9 +47,14 @@ function upload(tempFilePath, onProgress) {
         } catch (e) {
           body = {};
         }
-        if (res.statusCode === 401 || body.code === 401) {
+        // 后端有时 200 + body.code=401，两种都要收口；body 非 JSON 时只按 statusCode 判。
+        if (res.statusCode === 401 || (body && body.code === 401)) {
           session.clearToken();
-          reject(new Error(body.message || "登录已过期，请重新进入小程序"));
+          const expired = new Error(
+            (body && body.message) || "登录已过期，请重新进入小程序",
+          );
+          expired.code = 401;
+          reject(expired);
           return;
         }
         if (res.statusCode >= 400 || body.code !== 0) {

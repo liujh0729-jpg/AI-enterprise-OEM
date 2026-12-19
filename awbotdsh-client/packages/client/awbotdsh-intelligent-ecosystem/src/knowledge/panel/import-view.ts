@@ -21,7 +21,7 @@ export function setupImports(ui:UI){
     if(uploading)return;uploading=true
     try{
       if(!files.length)throw new Error('没有选择文件');if(files.length>2000)throw new Error('单批最多2000个文件')
-      let bytes=0;const input=[]
+      let bytes=0;const input:{path:string,data:string}[]=[]
       for(const f of files){
         bytes+=f.size;if(f.size>(/\.zip$/i.test(f.name)?64:2)*1024*1024||bytes>64*1024*1024)throw new Error('单文档最多2MiB，ZIP和单批最多64MiB')
         const data=await new Promise<string>((resolve,reject)=>{const r=new FileReader();r.onload=()=>{ const value=typeof r.result==='string'?r.result:''; resolve(value.split(',')[1]??'') };r.onerror=()=>{ reject(new Error('文件读取失败：'+f.name)) };r.readAsDataURL(f)})

@@ -8,6 +8,7 @@
  * @module @aipdd/dsh-awbotdsh-intelligent-ecosystem/world/routes
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { isIP } from 'node:net'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
@@ -33,8 +34,70 @@ const VISITOR_HTML = `<!doctype html>
 </html>
 `
 
+/** 已开放但地址不可信时给出的提示页：不跳转，也不回显那个地址。 */
+const VISITOR_UNTRUSTED_HTML = `<!doctype html>
+<html lang="zh">
+<head><meta charset="utf-8"><title>小世界</title></head>
+<body>
+<main>
+<h1>小世界</h1>
+<p>世界地址不可访问：只信任 https 地址，或本机 / 局域网的私网地址。</p>
+</main>
+</body>
+</html>
+`
+
 type Handler = WebRoute['handler']
 type Peer = Parameters<Handler>[2]
+
+/**
+ * 访客入口只跳到可信地址：https 任意主机；http 仅限回环 / 私网主机（本机开发与局域网部署）。
+ * 纯字面量判定，不做 DNS；解析失败、带账号密码或其它协议一律拒绝，避免 /world 变成开放跳转。
+ * @returns 可跳转的规范化地址；不可信时为 null。
+ */
+export function trustedVisitorUrl (raw: unknown): string | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null
+  let url: URL
+  try {
+    url = new URL(raw.trim())
+  } catch {
+    return null
+  }
+  if (url.username || url.password) return null
+  if (url.protocol === 'http:' ? !privateHostname(url.hostname) : url.protocol !== 'https:') return null
+  return url.href
+}
+
+/** IPv6 字面量展开成 8 个 16 位字；调用方已用 isIP 验证过格式。 */
+function ipv6Words (host: string): number[] {
+  const halves = host.split('::')
+  const parse = (part: string | undefined): number[] => part ? part.split(':').map(word => Number.parseInt(word, 16)) : []
+  const left = parse(halves[0])
+  const right = halves.length === 2 ? parse(halves[1]) : []
+  const missing = 8 - left.length - right.length
+  return [...left, ...Array<number>(Math.max(0, missing)).fill(0), ...right]
+}
+
+/** 回环 / 私网主机：只认字面量，不发起 DNS 查询。 */
+export function privateHostname (hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase()
+  if (!host) return false
+  if (host === 'localhost' || host.endsWith('.localhost')) return true
+  const family = isIP(host)
+  if (family === 4) {
+    const [a = 0, b = 0] = host.split('.').map(Number)
+    return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254)
+  }
+  if (family !== 6) return false
+  // IPv4 映射地址（URL 规范化成 ::ffff:c0a8:2）按内嵌 IPv4 判定，否则回环检查可被绕过。
+  const words = ipv6Words(host)
+  if (words.slice(0, 5).every(word => word === 0) && words[5] === 0xffff) {
+    const high = words[6] ?? 0
+    const low = words[7] ?? 0
+    return privateHostname([high >> 8, high & 255, low >> 8, low & 255].join('.'))
+  }
+  return host === '::1' || /^f[cd]/.test(host) || /^fe[89ab]/.test(host)
+}
 
 function send (res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
@@ -168,11 +231,26 @@ export function registerWorldRoutes (ctx: Context, session: WorldSessionLike): v
         return
       }
       // 已开放上线时把 /world 交给 runtime 自己的完整访客站，避免维护第二套页面。
+      // 只有可信地址（https，或回环 / 私网的 http）才跳转；writeHead 收到的 location
+      // 来自 new URL() 的规范化结果，不含 CRLF。
       const state = session.status() as { open?: unknown; baseUrl?: unknown }
-      if (state.open === true && typeof state.baseUrl === 'string' && /^http:\/\//.test(state.baseUrl)) {
-        res.writeHead(302, { location: state.baseUrl })
-        res.end()
-        return
+      if (state.open === true) {
+        const location = trustedVisitorUrl(state.baseUrl)
+        if (location) {
+          res.writeHead(302, { location })
+          res.end()
+          return
+        }
+        if (state.baseUrl) {
+          res.writeHead(400, {
+            'content-type': 'text/html; charset=utf-8',
+            'cache-control': 'no-store',
+            'x-content-type-options': 'nosniff',
+            'referrer-policy': 'same-origin',
+          })
+          res.end(req.method === 'HEAD' ? '' : VISITOR_UNTRUSTED_HTML)
+          return
+        }
       }
       res.writeHead(200, {
         'content-type': 'text/html; charset=utf-8',

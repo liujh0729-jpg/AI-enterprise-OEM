@@ -194,12 +194,17 @@ void main() {
     test('接受 http(s) 源地址，去掉结尾斜杠', () {
       expect(normalizeBaseUrl('https://example.com/').toString(), 'https://example.com');
       expect(normalizeBaseUrl('http://192.168.1.9:1690').toString(), 'http://192.168.1.9:1690');
+      expect(normalizeBaseUrl('http://localhost:1690').toString(), 'http://localhost:1690');
     });
 
     test('拒绝非 http(s) 与缺域名的地址', () {
       expect(() => normalizeBaseUrl('example.com'), throwsA(isA<ArgumentError>()));
       expect(() => normalizeBaseUrl('ftp://example.com'), throwsA(isA<ArgumentError>()));
       expect(() => normalizeBaseUrl('https://'), throwsA(isA<ArgumentError>()));
+    });
+
+    test('公网主机不允许明文 http', () {
+      expect(() => normalizeBaseUrl('http://example.com'), throwsA(isA<ArgumentError>()));
     });
   });
 }

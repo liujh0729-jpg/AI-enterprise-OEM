@@ -626,8 +626,10 @@ export class HarnessAlphaClient {
    *
    * The requestId is persisted before submission and the operationId as soon as
    * the Host answers, so a lost submit response or a reconnect can query the
-   * same Host operation instead of starting a second compaction. Observation
-   * failures return `unconfirmed`, never a failure.
+   * same Host operation instead of starting a second compaction. A persistence
+   * failure is logged and narrows that promise: the `unconfirmed` message then
+   * says the operation may be submitted again. Observation failures return
+   * `unconfirmed`, never a failure.
    */
   async compactSessionTracked(
     sessionId: string,
@@ -649,6 +651,9 @@ export class HarnessAlphaClient {
       await safeSave(store, scope, record)
     }
     let operationId = record.operationId
+    // Whether the store holds the operation id. Only then can a reconnect query
+    // the same Host operation instead of submitting a new one.
+    let operationPersisted = operationId !== undefined
     try {
       if (operationId === undefined) {
         // Only recover an in-flight submission. An old record without an
@@ -664,7 +669,7 @@ export class HarnessAlphaClient {
         const submitted = await this.submitCompactionWithRetry(sessionId, record.requestId, options)
         operationId = submitted.operationId
         record = { ...record, operationId, state: submitted.state, updatedAt: Date.now() }
-        await safeSave(store, scope, record)
+        if (await safeSave(store, scope, record)) operationPersisted = true
         options.onStatus?.({ operationId, sessionId, state: submitted.state })
       }
       const boundOperationId = operationId
@@ -672,12 +677,12 @@ export class HarnessAlphaClient {
         ...options,
         onStatus: next => {
           record = { ...record!, operationId: boundOperationId, state: next.state, updatedAt: Date.now() }
-          void safeSave(store, scope, record)
+          void safeSave(store, scope, record).then(saved => { if (saved) operationPersisted = true })
           options.onStatus?.(next)
         },
       })
       record = { ...record, operationId: boundOperationId, state: status.state, updatedAt: Date.now() }
-      await safeSave(store, scope, record)
+      if (await safeSave(store, scope, record)) operationPersisted = true
       if (isTerminalCompactionState(status.state)) {
         await safeRemove(store, scope, sessionId)
         return { kind: 'settled', status }
@@ -689,10 +694,17 @@ export class HarnessAlphaClient {
         await safeRemove(store, scope, sessionId)
         throw error
       }
+      // An earlier fire-and-forget save may still be the only chance to persist
+      // the operation id, so retry once before deciding what to promise.
+      if (!operationPersisted && record.operationId !== undefined) {
+        operationPersisted = await safeSave(store, scope, record)
+      }
       return {
         kind: 'unconfirmed',
         ...(record.operationId === undefined ? {} : { status: statusFromRecord(record) }),
-        message: '暂时无法确认压缩状态；重连后会查询同一操作，不会重复发起压缩。',
+        message: operationPersisted
+          ? '暂时无法确认压缩状态；重连后会查询同一操作，不会重复发起压缩。'
+          : '暂时无法确认压缩状态，且本地未能保存操作记录；重连后无法保证查询到同一操作，可能重复发起压缩。',
       }
     }
   }
@@ -1652,7 +1664,18 @@ export class HarnessAlphaClient {
     if (this.sessionFollow === handle) this.sessionFollow = undefined
     if (active !== handle || handle.controller.signal.aborted) return
     const failure = this.gateway.failure(error)
-    this.emitFrame({ rpcId: '', payload: { type: 'stream/closed', reason: 'failed', error: failure } })
+    // This frame reaches the user, and the raw reason may carry endpoints,
+    // filesystem paths, token fragments or payload JSON: keep the stable code
+    // and a redacted one-line description, and log the code only.
+    console.warn('[dsh-remote] stream failed:', failure.code)
+    this.emitFrame({
+      rpcId: '',
+      payload: {
+        type: 'stream/closed',
+        reason: 'failed',
+        error: { code: failure.code, message: errorText(error, failure.code), details: failure.details },
+      },
+    })
   }
 
   private emitFrame(frame: HarnessClientFrame): void {
@@ -1759,16 +1782,26 @@ async function safeSave(
   store: RemoteCompactionStore,
   scope: string,
   record: RemoteCompactionRecord,
-): Promise<void> {
+): Promise<boolean> {
   try {
     await store.save(scope, record)
-  } catch {}
+    return true
+  } catch (error) {
+    // Local bookkeeping only: the compaction itself proceeds, but a lost record
+    // means a reconnect cannot resume this operation, so callers must not claim
+    // it will. Log the error class only; the record carries no credentials.
+    console.warn('[dsh-remote] compaction record was not saved:', error instanceof Error ? error.name : 'unknown')
+    return false
+  }
 }
 
 async function safeRemove(store: RemoteCompactionStore, scope: string, sessionId: string): Promise<void> {
   try {
     await store.remove(scope, sessionId)
-  } catch {}
+  } catch (error) {
+    // A leftover record costs at most one extra resume query; never fail the caller.
+    console.warn('[dsh-remote] compaction record was not removed:', error instanceof Error ? error.name : 'unknown')
+  }
 }
 
 function throwIfAborted(signal: AbortSignal | undefined): void {
@@ -2211,4 +2244,39 @@ function clientTimeZone(): string | undefined {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** Longest upstream reason kept in user-visible text. */
+const ERROR_TEXT_LIMIT = 200
+
+/**
+ * Condense one caught failure into stable, readable text: the code plus a
+ * bounded one-line reason. Transport internals a user cannot act on - URL paths,
+ * query strings, absolute filesystem paths, raw JSON bodies and the cause chain -
+ * are dropped, and a non-Error value contributes no text at all (only its stable
+ * code), because `String(value)` may be a serialized payload.
+ * @param error - caught failure.
+ * @param code - stable error code already reported alongside the text.
+ * @returns one line safe for a user-visible reason.
+ */
+function errorText(error: unknown, code: string): string {
+  const reason = error instanceof Error ? error.message : ''
+  const sanitized = sanitizeErrorDetail(reason)
+  if (sanitized === '') return code
+  return sanitized.startsWith(code) ? sanitized : `${code}: ${sanitized}`
+}
+
+function sanitizeErrorDetail(text: string): string {
+  const singleLine = text
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s'"()<>]+/gi, (url) => {
+      const origin = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]+/i.exec(url)?.[0]
+      return origin === undefined ? '<url>' : origin
+    })
+    // A Windows drive path has to be consumed together with its backslashes:
+    // matching it as a segment leaves the remainder as ordinary words.
+    .replace(/(?<=^|[\s'"(=])[A-Za-z]:[\\/][^\s'"()<>]*/g, '<path>')
+    .replace(/(?<=^|[\s'"(=])\/[^\s'"()<>]*/g, '<path>')
+  return singleLine.length > ERROR_TEXT_LIMIT ? `${singleLine.slice(0, ERROR_TEXT_LIMIT)}…` : singleLine
 }

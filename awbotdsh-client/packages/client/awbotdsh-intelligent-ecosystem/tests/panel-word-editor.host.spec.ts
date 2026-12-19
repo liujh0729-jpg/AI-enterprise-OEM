@@ -254,6 +254,25 @@ function restoreLocalDownload (): void {
   Reflect.deleteProperty(URL, 'revokeObjectURL')
 }
 
+/** 取可编辑段落里的第一个文本节点，用来摆选区。 */
+function firstTextNode (root: Node): Text {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  const node = walker.nextNode()
+  if (!node) throw new Error('text node missing')
+  return node as Text
+}
+
+/** 设置 DOM 选区（左闭右开的字符偏移）。 */
+function placeSelection (startNode: Node, startOffset: number, endNode: Node = startNode, endOffset: number = startOffset): void {
+  const range = document.createRange()
+  range.setStart(startNode, startOffset)
+  range.setEnd(endNode, endOffset)
+  const selection = window.getSelection()
+  if (!selection) throw new Error('selection missing')
+  selection.removeAllRanges()
+  selection.addRange(range)
+}
+
 beforeEach(() => {
   document.body.innerHTML = '<div id="app"></div><div id="modal-root"></div><div id="toast-root"></div>'
   vi.stubGlobal('fetch', vi.fn(async () => json({})))
@@ -273,6 +292,8 @@ describe('word editor panel', () => {
     const app = document.getElementById('app')
     if (!app) throw new Error('app root missing')
     expect(app.textContent).toContain('新建')
+    const openLabel = [...app.querySelectorAll<HTMLElement>('label')].find(node => node.textContent === '打开')
+    expect(openLabel?.querySelector('input[type="file"]')?.getAttribute('accept')).toContain('.docx')
     expect(gets[0]?.action).toBe('daily/word/projects')
     gets[0]?.resolve([])
     await flush()
@@ -480,6 +501,177 @@ describe('word editor panel', () => {
     } finally {
       restoreLocalDownload()
     }
+  })
+
+  it('renders the whole document inside a single editable surface', async () => {
+    const { calls } = await boot()
+    const doc = {
+      ...BLANK_DOC,
+      blocks: [
+        { id: 'b1', type: 'paragraph', style: 'normal', runs: [{ text: '第一段' }] },
+        { id: 'b2', type: 'paragraph', style: 'h2', runs: [{ text: '第二段' }] },
+      ],
+    }
+    await createBlankDoc(calls, doc)
+
+    const editor = document.querySelector<HTMLElement>('.wrd-editor')
+    expect(editor?.getAttribute('contenteditable')).toBe('true')
+    expect(document.querySelectorAll('.wrd-editor > .wrd-block-text')).toHaveLength(2)
+    // 段落本身不再是独立可编辑块。
+    expect(document.querySelector('.wrd-block-text[data-block="b1"]')?.getAttribute('contenteditable')).toBeNull()
+  })
+
+  it('splits the current paragraph on Enter and saves the continuous block list', async () => {
+    const { calls } = await boot()
+    const doc = { ...BLANK_DOC, blocks: [{ id: 'b1', type: 'paragraph', style: 'normal', runs: [{ text: '第一段第二段' }] }] }
+    await createBlankDoc(calls, doc)
+
+    const editor = document.querySelector<HTMLElement>('.wrd-editor')
+    const block = document.querySelector<HTMLElement>('.wrd-block-text[data-block="b1"]')
+    if (!editor || !block) throw new Error('editor missing')
+    placeSelection(firstTextNode(block), 3)
+    editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    expect([...document.querySelectorAll('.wrd-editor > .wrd-block-text')].map(node => node.textContent)).toEqual(['第一段', '第二段'])
+
+    editor.dispatchEvent(new Event('blur'))
+    await flush()
+    const call = calls[calls.length - 1]
+    if (!call) throw new Error('replace request missing')
+    expect(call.action).toBe('daily/word/blocks/replace')
+    expect((call.body as { blocks: Array<{ runs: Array<{ text: string }> }> }).blocks.map(item => item.runs.map(run => run.text).join(''))).toEqual(['第一段', '第二段'])
+  })
+
+  it('merges into the previous paragraph on Backspace at the start of a paragraph', async () => {
+    const { calls } = await boot()
+    const doc = {
+      ...BLANK_DOC,
+      blocks: [
+        { id: 'b1', type: 'paragraph', style: 'normal', runs: [{ text: '第一段' }] },
+        { id: 'b2', type: 'paragraph', style: 'normal', runs: [{ text: '第二段' }] },
+      ],
+    }
+    await createBlankDoc(calls, doc)
+
+    const editor = document.querySelector<HTMLElement>('.wrd-editor')
+    const second = document.querySelector<HTMLElement>('.wrd-block-text[data-block="b2"]')
+    if (!editor || !second) throw new Error('editor missing')
+    placeSelection(firstTextNode(second), 0)
+    editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true }))
+    expect([...document.querySelectorAll('.wrd-editor > .wrd-block-text')].map(node => node.textContent)).toEqual(['第一段第二段'])
+
+    editor.dispatchEvent(new Event('blur'))
+    await flush()
+    const call = calls[calls.length - 1]
+    if (!call) throw new Error('replace request missing')
+    expect(call.action).toBe('daily/word/blocks/replace')
+    expect((call.body as { blocks: Array<{ runs: Array<{ text: string }> }> }).blocks).toHaveLength(1)
+    expect((call.body as { blocks: Array<{ runs: Array<{ text: string }> }> }).blocks[0]?.runs.map(run => run.text).join('')).toBe('第一段第二段')
+  })
+
+  it('applies formatting across a selection spanning multiple paragraphs', async () => {
+    const { calls } = await boot()
+    const doc = {
+      ...BLANK_DOC,
+      blocks: [
+        { id: 'b1', type: 'paragraph', style: 'normal', runs: [{ text: '第一段' }] },
+        { id: 'b2', type: 'paragraph', style: 'normal', runs: [{ text: '第二段' }] },
+      ],
+    }
+    await createBlankDoc(calls, doc)
+
+    const first = document.querySelector<HTMLElement>('.wrd-block-text[data-block="b1"]')
+    const second = document.querySelector<HTMLElement>('.wrd-block-text[data-block="b2"]')
+    if (!first || !second) throw new Error('paragraph missing')
+    placeSelection(firstTextNode(first), 1, firstTextNode(second), 2)
+
+    const bold = [...document.querySelectorAll<HTMLButtonElement>('.wrd-ribbon-btn')].find(node => node.title === '加粗')
+    if (!bold) throw new Error('bold button missing')
+    bold.click()
+    await flush()
+
+    const call = calls[calls.length - 1]
+    if (!call) throw new Error('replace request missing')
+    expect(call.action).toBe('daily/word/blocks/replace')
+    const blocks = (call.body as { blocks: Array<{ runs: Array<{ text: string; bold?: boolean }> }> }).blocks
+    expect(blocks[0]?.runs).toEqual([{ text: '第' }, { text: '一段', bold: true }])
+    expect(blocks[1]?.runs).toEqual([{ text: '第二', bold: true }, { text: '段' }])
+    expect(window.getSelection()?.toString()).toBe('一段第二')
+  })
+
+  it('pastes multi-line plain text as continuous paragraphs', async () => {
+    const { calls } = await boot()
+    const doc = { ...BLANK_DOC, blocks: [{ id: 'b1', type: 'paragraph', style: 'normal', runs: [{ text: '开头' }] }] }
+    await createBlankDoc(calls, doc)
+
+    const editor = document.querySelector<HTMLElement>('.wrd-editor')
+    const block = document.querySelector<HTMLElement>('.wrd-block-text[data-block="b1"]')
+    if (!editor || !block) throw new Error('editor missing')
+    const textNode = firstTextNode(block)
+    placeSelection(textNode, textNode.nodeValue?.length ?? 0)
+    const paste = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(paste, 'clipboardData', { value: { getData: () => '开头\n新行' } })
+    editor.dispatchEvent(paste)
+    expect([...document.querySelectorAll('.wrd-editor > .wrd-block-text')].map(node => node.textContent)).toEqual(['开头开头', '新行'])
+
+    editor.dispatchEvent(new Event('blur'))
+    await flush()
+    const call = calls[calls.length - 1]
+    if (!call) throw new Error('replace request missing')
+    expect(call.action).toBe('daily/word/blocks/replace')
+  })
+
+  it('offers per-channel setup buttons with login links and WeChat API configuration', async () => {
+    const { calls, gets } = await boot()
+    await createBlankDoc(calls)
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
+
+    const openSend = (): void => {
+      const send = document.querySelector<HTMLButtonElement>('.wrd-send-btn')
+      if (!send) throw new Error('send button missing')
+      send.click()
+    }
+    openSend()
+    const rows = [...document.querySelectorAll<HTMLElement>('.wrd-send-check-row')]
+    expect(rows).toHaveLength(13)
+    expect(rows.every(row => row.querySelector('.wrd-channel-config-btn') !== null)).toBe(true)
+
+    const weiboRow = rows.find(row => row.textContent?.includes('微博'))
+    if (!weiboRow) throw new Error('weibo row missing')
+    weiboRow.querySelector<HTMLButtonElement>('.wrd-channel-config-btn')?.click()
+    expect(document.querySelector('.wrd-channel-config')?.textContent).toContain('Chrome CDP')
+    const weiboLogin = document.querySelector<HTMLButtonElement>('.wrd-channel-login-btn')
+    if (!weiboLogin) throw new Error('weibo login button missing')
+    weiboLogin.click()
+    expect(openSpy).toHaveBeenCalledWith('https://weibo.com/login.php', '_blank', 'noopener')
+
+    openSend()
+    const weixinRow = [...document.querySelectorAll<HTMLElement>('.wrd-send-check-row')].find(row => row.textContent?.includes('微信公众号'))
+    if (!weixinRow) throw new Error('weixin row missing')
+    weixinRow.querySelector<HTMLButtonElement>('.wrd-channel-config-btn')?.click()
+    const statusCall = gets.find(item => item.action === 'daily/word/wechat-config')
+    if (!statusCall) throw new Error('wechat config status request missing')
+    statusCall.resolve({ appId: 'wx123', secretConfigured: true, configured: true, author: '编辑' })
+    await flush()
+    expect(document.body.textContent).toContain('IP白名单')
+    expect(document.body.textContent).toContain('40164')
+    const wechatLogin = document.querySelector<HTMLButtonElement>('.wrd-channel-login-btn')
+    if (!wechatLogin) throw new Error('wechat login button missing')
+    wechatLogin.click()
+    expect(openSpy).toHaveBeenCalledWith('https://mp.weixin.qq.com/', '_blank', 'noopener')
+
+    const password = document.querySelector<HTMLInputElement>('.wrd-wechat-fields input[type="password"]')
+    if (!password) throw new Error('wechat secret input missing')
+    expect(password.placeholder).toBe('已保存，留空则保持不变')
+    password.value = 'new-secret'
+    const save = [...document.querySelectorAll<HTMLButtonElement>('#modal-root button')].find(node => node.textContent === '保存配置')
+    if (!save) throw new Error('wechat save button missing')
+    save.click()
+    await flush()
+    const saveCall = calls.find(call => call.action === 'daily/word/wechat-config/save')
+    if (!saveCall) throw new Error('wechat config save request missing')
+    expect(saveCall.body).toMatchObject({ appId: 'wx123', author: '编辑', secret: 'new-secret' })
+    saveCall.resolve({ appId: 'wx123', secretConfigured: true, configured: true, author: '编辑' })
+    await flush()
   })
 
   it('flushes pending edits before downloading the edited document', async () => {

@@ -39,6 +39,8 @@ export interface WebStartupValues {
   trustedHosts: string[]
   /** Server certificate chain and unencrypted private key supplied together. */
   tls?: TlsConfig
+  /** `--allow-plaintext-lan`: accept plain HTTP on a non-loopback `--host`. */
+  allowPlaintextLan: boolean
 }
 
 /** The web flag family, as commander parsed it. */
@@ -50,6 +52,7 @@ interface WebOptions {
   trustedHost?: string[]
   tlsCert?: string
   tlsKey?: string
+  allowPlaintextLan?: boolean
 }
 
 /**
@@ -68,6 +71,7 @@ function webCommand(): Command {
     .option('--trusted-host <authority...>', 'extra authority the /api browser-trust fence accepts (host or host:port; repeatable)')
     .option('--tls-cert <file>', 'PEM server certificate chain; requires --tls-key')
     .option('--tls-key <file>', 'unencrypted PEM private key; requires --tls-cert')
+    .option('--allow-plaintext-lan', 'accept plain HTTP on a non-loopback --host; cookies and content are then readable on that network')
     .addHelpText('after', `
 Examples:
   dsh --profile web                          serve on the composed host and port
@@ -117,6 +121,7 @@ export function apply(ctx: Context): void {
       ...options.port !== undefined && { port: Number(options.port) },
       ...options.publicUrl !== undefined && { publicUrl: options.publicUrl },
       ...tls !== undefined && { tls },
+      allowPlaintextLan: options.allowPlaintextLan === true,
       trustedHosts: options.trustedHost ?? [],
     } satisfies WebStartupValues)
   })

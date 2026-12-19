@@ -178,7 +178,7 @@ const requireButton = (text: string): HTMLButtonElement => {
   return button
 }
 
-/** 载入 locales + ppt-editor，装好 kit 后点击「新建空白」进入编辑器。 */
+/** 载入 locales + ppt-editor，装好 kit 后点击「新建」进入编辑器。 */
 async function bootPptEditor (fixture: OfficeRow): Promise<OfficeHarness> {
   const dir = panelDir()
   runScript(await readFile(join(dir, 'locales.ts'), 'utf8'))
@@ -192,7 +192,7 @@ async function bootPptEditor (fixture: OfficeRow): Promise<OfficeHarness> {
   await flush()
   harness.answer('daily/ppt/project/create', fixture)
   harness.answer('daily/ppt/project', fixture)
-  requireButton('新建空白').click()
+  requireButton('新建').click()
   await flush()
   return harness
 }

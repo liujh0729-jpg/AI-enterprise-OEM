@@ -41,9 +41,9 @@ describe('flowchart auto layout', () => {
     expect(new Set(workflow.nodes.map(node => `${node.lane}:${node.col}`)).size).toBe(workflow.nodes.length)
   })
 
-  it('lays out a chain without overlapping nodes and rewrites routes', () => {
+  it('lays out a chain without overlapping nodes and rewrites routes', async () => {
     const doc = chainDoc()
-    const { doc: laid, receipt, warnings } = autoLayout(doc)
+    const { doc: laid, receipt, warnings } = await autoLayout(doc)
     expect(receipt.ok).toBe(true)
     expect(warnings).toEqual([])
     const rects = laid.nodes.map(node => ({ x: node.x, y: node.y, w: node.w, h: node.h }))
@@ -67,7 +67,7 @@ describe('flowchart auto layout', () => {
     const swimlane = await svc.create('泳道', 'swimlane')
     const workflow = toArchifyWorkflow(swimlane)
     expect(workflow.lanes).toHaveLength(3)
-    const { doc: laid } = autoLayout(swimlane)
+    const { doc: laid } = await autoLayout(swimlane)
     const containers = laid.nodes.filter(node => (node.z ?? 0) < 0)
     expect(containers).toHaveLength(3)
     for (const container of containers) {
@@ -88,29 +88,26 @@ describe('flowchart auto layout', () => {
     expect(laid.nodes.some(node => before.get(node.id) !== node.x)).toBe(true)
   })
 
-  it('separates same-cell nodes and surfaces failures as FlowError', () => {
+  it('separates same-cell nodes and surfaces failures as FlowError', async () => {
     const doc = newFlowDoc('同格')
     doc.nodes = [
       { id: 'a', shape: 'process', x: 0, y: 0, w: 100, h: 60, text: 'A' },
       { id: 'b', shape: 'process', x: 0, y: 0, w: 100, h: 60, text: 'B' },
     ]
     doc.edges = [{ id: 'e', from: 'a', to: 'b', router: 'orthogonal', arrowEnd: true }]
-    const { doc: laid } = autoLayout(doc)
+    const { doc: laid } = await autoLayout(doc)
     expect(laid.nodes[0]!.x).not.toBe(laid.nodes[1]!.x)
     // 孤立连线（端点不存在）在适配层被过滤，不进入 Archify。
     const filtered = { ...doc, edges: [{ id: 'x', from: 'a', to: 'missing', router: 'orthogonal' as const }] }
-    expect(() => autoLayout(filtered)).not.toThrow()
+    await expect(autoLayout(filtered)).resolves.toBeDefined()
     // Archify 的诊断错误必须转成 FlowError，而不是原始异常。
     const crowded = newFlowDoc('拥挤')
     crowded.nodes = Array.from({ length: 12 }, (_, index) => (
       { id: `n${index}`, shape: 'process' as const, x: 0, y: index * 10, w: 120, h: 60, text: `步骤 ${index}` }
     ))
     crowded.edges = []
-    try {
-      autoLayout(crowded)
-    } catch (error) {
-      expect(error).toBeInstanceOf(FlowError)
-    }
+    const failure = await autoLayout(crowded).then(() => undefined, (error: unknown) => error)
+    if (failure !== undefined) expect(failure).toBeInstanceOf(FlowError)
   })
 
   it('derives phases and a forward main path for semantic workflows', () => {
@@ -140,7 +137,7 @@ describe('flowchart auto layout', () => {
     expect(written.bytes).toBeGreaterThan(100_000)
   })
 
-  it('round-trips authored semantics through normalization and layout', () => {
+  it('round-trips authored semantics through normalization and layout', async () => {
     const raw = newFlowDoc('语义')
     raw.phases = [
       { id: 'intake', label: '受理', fromCol: 0, toCol: 2 },
@@ -165,9 +162,9 @@ describe('flowchart auto layout', () => {
     expect(workflow.mainPath).toEqual(['start', 'process', 'end'])
     expect(workflow.nodes[0]!.sources?.[0]).toEqual({ path: 'src/daily/routes.ts', line: 403, label: '证据 1' })
 
-    const { doc: laid } = autoLayout(doc)
+    const { doc: laid } = await autoLayout(doc)
     expect(laid.nodes).toHaveLength(doc.nodes.length)
-    const html = renderViewerHtml(doc)
+    const html = await renderViewerHtml(doc)
     expect(html).toContain('流程入口')
   })
 

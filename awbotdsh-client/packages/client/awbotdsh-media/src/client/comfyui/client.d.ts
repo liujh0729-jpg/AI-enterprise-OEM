@@ -27,3 +27,10 @@ export interface LaunchComfyUIOptions {
 
 /** 在浏览器中打开 ComfyUI；本机未运行时先拉起并等待就绪。失败时错误带 `code`。 */
 export function launchAndOpenComfyUI(options: LaunchComfyUIOptions): Promise<void>
+
+export interface ProbeComfyUIOptions {
+  readonly signal?: AbortSignal
+}
+
+/** ComfyUI 是否已安装/设置好（运行中、已配置本机启动路径，或共享算力托管环境已装好）。 */
+export function probeComfyUI(options?: ProbeComfyUIOptions): Promise<boolean>

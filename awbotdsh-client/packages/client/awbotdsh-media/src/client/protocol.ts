@@ -6,13 +6,15 @@
  *   - `awbotdsh-media:ready`：面板就绪，请宿主回发 locale 与 theme；
  *   - `awbotdsh-media:open-tools`：带 projectId 与 category，打开原生工具页；
  *   - `awbotdsh-media:open-comfyui`：在浏览器中打开 ComfyUI（未运行先启动）；
+ *   - `awbotdsh-media:comfyui-probe`：询问 ComfyUI 是否已安装/设置好；
  *   - `awbotdsh-media:open-compute-settings`：跳转到共享算力设置面板；
  *   - `awbotdsh-media:open-image-editor`：打开图片编辑器；
  *   - `awbotdsh-media:open-stage`：打开 3D 导演台。
  * - 宿主发给面板：
  *   - `awbotdsh-media:locale`：当前界面语言；
  *   - `awbotdsh:theme`：宿主明暗外观（这个名称不带 media 前缀，是与旧面板的兼容名）；
- *   - `awbotdsh-media:comfyui-status`：打开 ComfyUI 的阶段（打开中 / 启动中 / 完成 / 失败）。
+ *   - `awbotdsh-media:comfyui-status`：打开 ComfyUI 的阶段（打开中 / 启动中 / 完成 / 失败）；
+ *   - `awbotdsh-media:comfyui-readiness`：ComfyUI 是否已安装/设置好（决定「启动」按钮是否可用）。
  *
  * 消息名只有一个来源：本文件的 {@link PANEL_MESSAGES}。`panel/core.js` 的
  * `DP.PROTOCOL` 由 `scripts/generate-panel-protocol.mjs` 从它生成（生成块带
@@ -25,12 +27,14 @@ export const PANEL_MESSAGES = {
   ready: 'awbotdsh-media:ready',
   openTools: 'awbotdsh-media:open-tools',
   openComfyUI: 'awbotdsh-media:open-comfyui',
+  comfyProbe: 'awbotdsh-media:comfyui-probe',
   openComputeSettings: 'awbotdsh-media:open-compute-settings',
   openImageEditor: 'awbotdsh-media:open-image-editor',
   openStage: 'awbotdsh-media:open-stage',
   locale: 'awbotdsh-media:locale',
   theme: 'awbotdsh:theme',
   comfyOpenStatus: 'awbotdsh-media:comfyui-status',
+  comfyReadiness: 'awbotdsh-media:comfyui-readiness',
 } as const
 
 /** 工具页分类：`video` 是默认值，只有面板显式声明 `image` 才切到图片工具。 */
@@ -53,6 +57,10 @@ export interface OpenComfyUIMessage {
   readonly type: typeof PANEL_MESSAGES.openComfyUI
 }
 
+export interface ComfyProbeMessage {
+  readonly type: typeof PANEL_MESSAGES.comfyProbe
+}
+
 export interface OpenComputeSettingsMessage {
   readonly type: typeof PANEL_MESSAGES.openComputeSettings
 }
@@ -72,6 +80,7 @@ export type PanelMessage =
   | ReadyMessage
   | OpenToolsMessage
   | OpenComfyUIMessage
+  | ComfyProbeMessage
   | OpenComputeSettingsMessage
   | OpenImageEditorMessage
   | OpenStageMessage
@@ -98,8 +107,14 @@ export interface ComfyOpenStatusMessage {
   readonly message?: string
 }
 
+/** 宿主通知面板 ComfyUI 是否已安装/设置好。 */
+export interface ComfyReadinessMessage {
+  readonly type: typeof PANEL_MESSAGES.comfyReadiness
+  readonly ready: boolean
+}
+
 /** 宿主发给面板的消息。 */
-export type HostMessage = LocaleMessage | ThemeMessage | ComfyOpenStatusMessage
+export type HostMessage = LocaleMessage | ThemeMessage | ComfyOpenStatusMessage | ComfyReadinessMessage
 
 /** 读取 `type` 字段；非对象或缺少 `type` 时返回 `undefined`。 */
 function messageType(data: unknown): unknown {
@@ -119,6 +134,7 @@ export function parsePanelMessage(data: unknown): PanelMessage | null {
   const type = messageType(data)
   if (type === PANEL_MESSAGES.ready) return { type: PANEL_MESSAGES.ready }
   if (type === PANEL_MESSAGES.openComfyUI) return { type: PANEL_MESSAGES.openComfyUI }
+  if (type === PANEL_MESSAGES.comfyProbe) return { type: PANEL_MESSAGES.comfyProbe }
   if (type === PANEL_MESSAGES.openComputeSettings) return { type: PANEL_MESSAGES.openComputeSettings }
   if (type === PANEL_MESSAGES.openImageEditor) return { type: PANEL_MESSAGES.openImageEditor }
   if (type === PANEL_MESSAGES.openStage) {
@@ -151,4 +167,9 @@ export function comfyOpenStatusMessage(status: ComfyOpenStatus, code?: string, m
     ...(code === undefined ? {} : { code }),
     ...(message === undefined ? {} : { message }),
   }
+}
+
+/** 构造宿主 → 面板的 ComfyUI 就绪消息。 */
+export function comfyReadinessMessage(ready: boolean): ComfyReadinessMessage {
+  return { type: PANEL_MESSAGES.comfyReadiness, ready }
 }

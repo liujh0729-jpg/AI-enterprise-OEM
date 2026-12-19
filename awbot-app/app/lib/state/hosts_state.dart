@@ -226,7 +226,11 @@ class HostsController extends Notifier<HostsState> {
     for (final key in [SshSecrets.passwordKey(id), SshSecrets.privateKeyKey(id), SshSecrets.passphraseKey(id), SshSecrets.attachTokenKey(id)]) {
       try {
         await _secrets.delete(key);
-      } catch (_) {}
+      } catch (_) {
+        // Best effort cleanup: a failed secret delete is dropped silently; the
+        // orphaned credential stays in the store and is overwritten if this
+        // host id is added again.
+      }
     }
     unawaited(ref.read(activeHostProvider.notifier).forget((h) => h == HostRef.ssh(id)));
   }
@@ -266,7 +270,10 @@ class RemoteAutoConnectController extends Notifier<bool> {
     try {
       final stored = (await SharedPreferences.getInstance()).getBool(prefsKey);
       if (stored != null && ref.mounted) state = stored;
-    } catch (_) {}
+    } catch (_) {
+      // Best effort: a failed preferences read is dropped silently; the
+      // default (auto-connect on) stands until the person changes it.
+    }
   }
 
   Future<void> set(bool value) async {
@@ -275,7 +282,10 @@ class RemoteAutoConnectController extends Notifier<bool> {
     state = value;
     try {
       await (await SharedPreferences.getInstance()).setBool(prefsKey, value);
-    } catch (_) {}
+    } catch (_) {
+      // Best effort: a failed write is dropped silently; the choice holds for
+      // this run and the next set() writes it again.
+    }
   }
 }
 

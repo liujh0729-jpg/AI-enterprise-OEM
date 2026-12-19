@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { join  } from 'node:path'
 import { pluginRoot } from './settings.ts'
-import { writeJsonFile } from './shared/json-store.ts'
+import { isMissingOrInvalidJson, writeJsonFile } from './shared/json-store.ts'
 
 /**
  * FDE / 咨询分析记录的本地库：与主 store.json 分开，避免大段报告拖慢热点/趋势的每次快照读写。
@@ -59,7 +59,9 @@ export class AnalysisStore {
   async init(): Promise<void> {
     try {
       this.data = normalize(JSON.parse(await readFile(analysesFile(), 'utf8')))
-    } catch {
+    } catch (error) {
+      // 只有文件不存在或内容不是 JSON 才按空库初始化；权限/占用等读失败必须上抛，不能清掉历史。
+      if (!isMissingOrInvalidJson(error)) throw error
       this.data = emptyDatabase()
       await this.persist(this.data)
     }

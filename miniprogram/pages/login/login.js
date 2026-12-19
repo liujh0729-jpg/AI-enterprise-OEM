@@ -53,9 +53,14 @@ Page({
   },
 
   onSaveApiBase() {
-    const value = String(this.data.apiBase || "").trim();
+    const value = String(this.data.apiBase || "").trim().replace(/\/+$/, "");
     if (!value) {
       this.setData({ message: "请填写服务器地址" });
+      return;
+    }
+    const loopback = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(value);
+    if (!/^https:\/\//i.test(value) && !loopback) {
+      this.setData({ message: "服务器地址需以 https:// 开头（本机调试可用 http://localhost）" });
       return;
     }
     session.setApiBase(value);

@@ -218,7 +218,7 @@ async function bootOfficeList (
   // 新建后编辑器按 id 再拉一次文档：create 与 GET 都回同一份。
   harness.answer(prefix + '/project/create', fixture)
   harness.answer(prefix + '/project', fixture)
-  return { harness, create: requireButton('新建空白') }
+  return { harness, create: requireButton('新建') }
 }
 
 /** 一张空工作簿：单张 Sheet1，没有行列与合并区。 */
@@ -284,6 +284,8 @@ describe('excel editor panel', () => {
   it('draws the workbook grid after creating a blank workbook from the list page', async () => {
     const { harness, create } = await bootOfficeList('excel-editor.ts', 'daily/excel', workbookFixture())
     expect(create.textContent).toContain('新建')
+    const openLabel = [...document.querySelectorAll<HTMLElement>('label')].find(node => node.textContent === '打开')
+    expect(openLabel?.querySelector('input[type="file"]')?.getAttribute('accept')).toContain('.xlsx')
     expect(document.querySelector('.xls2-grid')).toBeNull()
 
     create.click()
@@ -365,6 +367,47 @@ describe('excel editor panel', () => {
     }))
   })
 
+  it('enters edit on the second click of a selected cell and copies through the fill handle drag', async () => {
+    const sheet = {
+      id: 's1',
+      name: 'Sheet1',
+      rows: Array.from({ length: 5 }, () => Array.from({ length: 5 }, () => ({ value: null }))),
+      merges: [],
+    }
+    const fixture = { ...workbookFixture(), sheets: [sheet] }
+    const { harness, create } = await bootOfficeList('excel-editor.ts', 'daily/excel', fixture)
+    create.click()
+    await flush()
+
+    // 第一次点击选中；第二次点击同一格立即进入编辑态。
+    document.querySelector<HTMLElement>('.xls2-cell[data-ref="B2"]')?.click()
+    await flush()
+    expect(document.querySelector('.xls2-cell-input')).toBeNull()
+    document.querySelector<HTMLElement>('.xls2-cell[data-ref="B2"]')?.click()
+    await flush()
+    const input = document.querySelector<HTMLInputElement>('.xls2-cell-input')
+    if (!input) throw new Error('second click did not open the cell editor')
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flush()
+
+    // 拖拽选中格右下角填充柄到 B4：发起复制填充请求。
+    document.querySelector<HTMLElement>('.xls2-cell[data-ref="B2"]')?.click()
+    await flush()
+    const handle = document.querySelector<HTMLElement>('.xls2-fill-handle')
+    if (!handle) throw new Error('fill handle missing on the selected cell')
+    handle.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    document.querySelector<HTMLElement>('.xls2-cell[data-ref="B4"]')?.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }))
+    window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    await flush()
+
+    expect(harness.api).toHaveBeenCalledWith('daily/excel/project/copy', expect.objectContaining({
+      id: 1,
+      sheet: 'Sheet1',
+      source: 'B2',
+      target: 'B2:B4',
+    }))
+  })
+
   it('downloads xlsx and csv through fetch + blob anchor instead of window.open', async () => {
     const { create } = await bootOfficeList('excel-editor.ts', 'daily/excel', workbookFixture())
     create.click()
@@ -413,6 +456,8 @@ describe('ppt editor panel', () => {
   it('draws the slide strip and a 16:9 canvas after creating a blank deck', async () => {
     const { harness, create } = await bootOfficeList('ppt-editor.ts', 'daily/ppt', deckFixture())
     expect(create.textContent).toContain('新建')
+    const openLabel = [...document.querySelectorAll<HTMLElement>('label')].find(node => node.textContent === '打开')
+    expect(openLabel?.querySelector('input[type="file"]')?.getAttribute('accept')).toContain('.pptx')
     expect(document.querySelector('.pp2-strip')).toBeNull()
 
     create.click()
@@ -509,5 +554,41 @@ describe('ppt editor panel', () => {
     expect(harness.api).not.toHaveBeenCalledWith('daily/ppt/slide/update', expect.anything())
     expect(document.querySelector('.pp2-element-edit')).toBeNull()
     expect(document.querySelector('.pp2-element-text')?.textContent).toBe('31')
+  })
+})
+
+describe('office UI enhancements', () => {
+  it('shows Excel check issues, AI change details and format dialog entry points', async () => {
+    const { harness, create } = await bootOfficeList('excel-editor.ts', 'daily/excel', workbookFixture())
+    create.click()
+    await flush()
+    expect([...document.querySelectorAll<HTMLButtonElement>('.xls2-ribbon-btn')].some(node => node.textContent === '单元格格式')).toBe(true)
+    expect([...document.querySelectorAll<HTMLButtonElement>('.xls2-ribbon-btn')].some(node => node.textContent === '查找替换')).toBe(true)
+    harness.answer('daily/excel/project/check', {
+      issues: [{ id: 'E1', code: 'EXCEL_FORMULA_ERROR', level: 'error', path: '工作表「Sheet1」A1', message: '公式错误示例', sheet: 'Sheet1', cell: 'A1' }],
+      counts: { error: 1, warning: 0, info: 0 },
+    })
+    const check = [...document.querySelectorAll<HTMLButtonElement>('.xls2-ribbon-btn')].find(node => node.textContent === '检查工作簿')
+    if (!check) throw new Error('excel check button missing')
+    check.click()
+    await flush()
+    expect(harness.api).toHaveBeenCalledWith('daily/excel/project/check', { id: 1 })
+    expect(document.querySelector('.office-check-box')?.textContent).toContain('公式错误示例')
+  })
+
+  it('shows PPT layout issues and auto-fix controls in the AI panel', async () => {
+    const { harness, create } = await bootOfficeList('ppt-editor.ts', 'daily/ppt', deckWithTextFixture('31'))
+    create.click()
+    await flush()
+    harness.answer('daily/ppt/check', {
+      issues: [{ id: 'W1', code: 'PPT_FONT_TOO_SMALL', level: 'warning', path: '第 1 页 · 文本', message: '字号偏小示例', slideId: 's1', elementId: 't1' }],
+      counts: { error: 0, warning: 1, info: 0 },
+    })
+    const check = [...document.querySelectorAll<HTMLButtonElement>('.pp2-element-toolbar .btn')].find(node => node.textContent?.includes('检查版式'))
+    if (!check) throw new Error('ppt check button missing')
+    check.click()
+    await flush()
+    expect(harness.api).toHaveBeenCalledWith('daily/ppt/check', { id: 1 })
+    expect(document.querySelector('.office-check-box')?.textContent).toContain('字号偏小示例')
   })
 })

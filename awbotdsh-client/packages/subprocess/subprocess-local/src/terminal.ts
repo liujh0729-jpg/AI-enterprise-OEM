@@ -65,6 +65,8 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
   private readonly dataDisposable: IDisposable
   private readonly exitDisposable: IDisposable
   private cleanup: Promise<void> | undefined
+  /** Set once the PTY listeners are released; a failed cleanup retry must not release them again. */
+  private listenersReleased = false
   private managedOwnerCleaned = false
   private exited = false
   private outputPaused = false
@@ -97,6 +99,9 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
     try { this.rootIdentity = inspector.snapshot().tree(this.pid).find(member => member.pid === this.pid) }
     catch (_rootIdentityUnavailable) { this.rootIdentity = undefined }
     this.done = this.outcome.promise
+    // The exit listener is the only path that settles `done`; release the
+    // listeners when it settles, never while an exit may still be pending.
+    void this.done.then(() => { this.releaseListeners() }, () => { this.releaseListeners() })
     const resume = (): void => {
       if (!this.outputPaused) return
       this.outputPaused = false
@@ -407,8 +412,6 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
     if (this.managedOwner !== undefined) {
       try {
         await this.closeManagedRange(this.managedOwner)
-        this.dataDisposable.dispose()
-        this.exitDisposable.dispose()
       } finally {
         void this.done.finally(() => { this.cleanupManagedOwner(this.managedOwner as BoundProcessOwner) }).catch(() => {})
       }
@@ -424,6 +427,17 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
       throw new Error(`terminal cleanup failed; surviving pids: ${survivors.map(member => member.pid).join(', ')}`)
     }
     this.settleExitIfGone()
+  }
+
+  /**
+   * Dispose the PTY listeners at most once, after `done` settles. The exit
+   * listener is what settles `done`, so releasing it earlier strands every
+   * awaiter; and a cleanup that fails leaves `terminate()` retryable, where a
+   * second release would double-dispose the same node-pty subscriptions.
+   */
+  private releaseListeners(): void {
+    if (this.listenersReleased) return
+    this.listenersReleased = true
     this.dataDisposable.dispose()
     this.exitDisposable.dispose()
   }

@@ -53,8 +53,30 @@ function readPiAiProfiles(host: Context): Map<string, Record<string, unknown>> {
   return new Map(Object.entries(providers).map(([id, raw]) => [id, recordOf(raw)]))
 }
 
+/**
+ * 平台下发的模型细节 → pi-ai 模型条目字段。
+ * 只保留 pi-ai 认识且有值的字段：展示名、上下文、输出上限、输入模态。
+ */
+function modelEntryOf(id: string, detail: Record<string, unknown> | undefined): Record<string, unknown> {
+  const entry: Record<string, unknown> = { id, name: stringOf(detail?.displayName).trim() || id }
+  const context = Number(detail?.contextWindow)
+  if (Number.isFinite(context) && context > 0) entry.contextWindow = Math.floor(context)
+  const maxTokens = Number(detail?.maxOutputTokens)
+  if (Number.isFinite(maxTokens) && maxTokens > 0) entry.maxTokens = Math.floor(maxTokens)
+  const rawModalities = recordOf(detail?.modalities).input
+  const input = (Array.isArray(rawModalities) ? rawModalities : [])
+    .map(item => stringOf(item).trim())
+    .filter(item => item === 'text' || item === 'image')
+  if (input.length) entry.input = [...new Set(input)]
+  return entry
+}
+
 /** Merge model rows into a profile's list without dropping its declared settings. */
-function mergedModels(profile: Record<string, unknown> | undefined, ids: readonly string[]): Record<string, unknown>[] {
+function mergedModels(
+  profile: Record<string, unknown> | undefined,
+  ids: readonly string[],
+  details: ReadonlyMap<string, Record<string, unknown>> = new Map(),
+): Record<string, unknown>[] {
   const existing = Array.isArray(profile?.models)
     ? profile.models.filter((item): item is Record<string, unknown> => isRecord(item)).map(item => ({ ...item }))
     : []
@@ -62,7 +84,7 @@ function mergedModels(profile: Record<string, unknown> | undefined, ids: readonl
   for (const id of ids) {
     if (seen.has(id)) continue
     seen.add(id)
-    existing.push({ id, name: id })
+    existing.push(modelEntryOf(id, details.get(id)))
   }
   return existing.slice(0, 200)
 }
@@ -323,6 +345,13 @@ export class ModelChannelSync {
         const models: string[] = Array.isArray(channel.models)
           ? channel.models.map(model => stringOf(model).trim()).filter(Boolean).slice(0, 200)
           : []
+        // 平台为每个模型附带的细节（展示名、上下文、输出上限、模态）；旧平台没有这段时为空。
+        const modelDetails = new Map<string, Record<string, unknown>>()
+        for (const detail of Array.isArray(channel.modelDetails) ? channel.modelDetails : []) {
+          const row = recordOf(detail)
+          const id = stringOf(row.id).trim()
+          if (id) modelDetails.set(id, row)
+        }
         if (!key || !baseUrl || !apiKey) continue
         if (isAipddChannel(key, baseUrl)) {
           // Platform-only compute: no AIPDD row and no key write; the saved key stays.
@@ -333,6 +362,7 @@ export class ModelChannelSync {
           const merged = mergedModels(
             localProviders.get(AIPDD_PROVIDER_ID),
             grantModel ? [...models, grantModel] : models,
+            modelDetails,
           )
           ops.push({
             op: 'set',
@@ -357,7 +387,10 @@ export class ModelChannelSync {
         const ref = platformChannelKeyRef(key)
         try {
           await host.credentials.set(credentialRef(ref), apiKey)
-        } catch {
+        } catch (error) {
+          // The key stays unwritten, so the provider row would be unusable: skip
+          // this channel, but say which one so a broken credential store is visible.
+          console.warn(`awbotdsh-api-link: could not store the key for channel ${key}, skipping it:`, error)
           continue
         }
         const id = platformProviderId(key)
@@ -369,7 +402,7 @@ export class ModelChannelSync {
             apiKeyEnv: ref,
             api: channel.protocol === 'anthropic' ? 'anthropic-messages' : 'openai-completions',
             baseURL: baseUrl,
-            models: models.map(model => ({ id: model, name: model })),
+            models: models.map(model => modelEntryOf(model, modelDetails.get(model))),
           },
         })
         next.push({ id, key, name: stringOf(channel.name) || key, models })

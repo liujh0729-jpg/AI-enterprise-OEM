@@ -31,6 +31,9 @@ export const PROTOTYPE_LIMITS = {
   ops: 200,
   textChanges: 50,
   title: 200,
+  /** 单页原生 HTML / 样式片段的字符上限。 */
+  pageHtml: 2_000_000,
+  pageCss: 500_000,
 } as const
 
 export type PrototypeFormat = 'md' | 'text' | 'json' | 'svg' | 'png' | 'jpg' | 'pdf' | 'html' | 'zip'
@@ -133,6 +136,10 @@ export interface PrototypePage {
   background?: string
   notes?: string
   nodes: PrototypeNode[]
+  /** 原生 HTML 页面（模板自带的设计）：渲染时经过安全清洗，节点仍可叠加在其上。 */
+  html?: string
+  /** 原生页面的样式片段（<style> 内容），与 html 一起清洗。 */
+  css?: string
   interactions?: PrototypeInteraction[]
 }
 
@@ -168,6 +175,8 @@ export interface PrototypeDoc {
   pages: PrototypePage[]
   variables?: PrototypeVariable[]
   assets: Record<string, PrototypeAsset>
+  /** 绑定的 OpenDesign 设计系统 id 与模板 id（可选，只影响默认样式与 AI 设计上下文）。 */
+  design?: { systemId?: string; templateId?: string }
   source?: PrototypeSource
   importReport?: ImportReport
   createdAt: string
@@ -201,6 +210,17 @@ export interface PrototypeExportResult {
   filename: string
   type: string
   body: string | Uint8Array
+}
+
+/**
+ * 原型卡片用到的媒体生成能力（由 awbotdsh-api-link 的 awbotdshMediaApi 提供）。
+ * 只声明本卡片实际调用的部分；插件未提供时字段缺失，调用方给出可行动错误。
+ */
+export interface PrototypeMediaBridge {
+  imageGenerate?(
+    input: { prompt: string; model?: string; size?: string; count?: number },
+    signal: AbortSignal,
+  ): Promise<{ model: string; images: Array<{ url?: string; path?: string }>; taskId?: string }>
 }
 
 export type PrototypeOp =

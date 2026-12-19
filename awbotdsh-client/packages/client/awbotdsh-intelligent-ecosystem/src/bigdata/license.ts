@@ -1,3 +1,4 @@
+import { chmodSync, existsSync } from 'node:fs'
 import { ERROR_CODES, OBLIGATION } from './constants.ts'
 import { P2PError } from './errors.ts'
 import type { BigdataSettings } from './settings.ts'
@@ -30,6 +31,12 @@ export const LICENSE_KEYS = {
 export class LicenseGate {
   /** 令牌只存在于内存与宿主凭据服务；状态库里的 token 行是待清空的旧副本。 */
   private token = ''
+  /**
+   * 旧 token 行是否仍待迁移：迁移写凭据失败时为 true，此时旧行是唯一副本，
+   * tokenValue() 才允许回退读它；迁移成功或行已清空则为 false。
+   * 未接凭据服务（测试或旧装配）时旧行本就是唯一来源，默认保持回退。
+   */
+  private legacyPending = true
 
   constructor(
     private readonly state: BigdataState,
@@ -37,17 +44,46 @@ export class LicenseGate {
     private readonly settings: () => BigdataSettings,
     private readonly clock: () => number = Date.now,
     private readonly tokenStore?: { write(token: string): Promise<void> },
-  ) {}
+  ) {
+    this.hardenStateFiles()
+  }
 
-  /** 从宿主凭据服务恢复令牌；启动时由大数据服务调用。 */
+  /**
+   * 状态库的 WAL/SHM 旁文件同样可能带着明文旧行，权限一并收紧到仅属主可读写。
+   * 库文件由 BigdataState.open 以 0600 建立；旁文件由 sqlite 自己创建，这里补做。
+   */
+  private hardenStateFiles(): void {
+    for (const suffix of ['-wal', '-shm']) {
+      const file = `${this.state.file}${suffix}`
+      if (!existsSync(file)) continue
+      try {
+        chmodSync(file, 0o600)
+      } catch {
+        // Windows 等平台没有 POSIX 权限位：收紧失败不阻断启动
+      }
+    }
+  }
+
+  /**
+   * 从宿主凭据服务恢复令牌；启动时由大数据服务调用。
+   * 内存令牌与旧行同值时说明迁移没完成（旧行是唯一副本）：保留回退并告警，
+   * 下一次启动会重新尝试迁移，成功后旧行清空、回退自动关闭。
+   */
   hydrateToken(token: string): void {
     this.token = token
+    this.hardenStateFiles()
+    const legacy = this.state.licenseValue(LICENSE_KEYS.token).trim()
+    this.legacyPending = !!legacy && legacy === token.trim()
+    if (this.legacyPending) {
+      console.warn('大数据 Origin 令牌迁移未完成：凭据服务写入失败，旧明文仍留在状态库，下次启动重试')
+    }
   }
 
   /** 当前 Origin 成员令牌，只存在于内存和宿主凭据服务，不落状态库。 */
   tokenValue(): string {
-    // 迁移写凭据失败时旧行仍是唯一副本；此时仍按旧行使用，等下次启动重试迁移。
-    return this.token || this.state.licenseValue(LICENSE_KEYS.token)
+    if (this.token) return this.token
+    // 迁移未完成时旧行仍是唯一副本，暂按旧行使用；迁移成功或不存在旧行时不再读库。
+    return this.legacyPending ? this.state.licenseValue(LICENSE_KEYS.token) : ''
   }
 
   /**
@@ -117,6 +153,8 @@ export class LicenseGate {
       this.state.setLicense(LICENSE_KEYS.expiresAt, expiresAt)
       this.state.setLicense(LICENSE_KEYS.scopes, JSON.stringify(scopes))
       this.state.setLicense(LICENSE_KEYS.token, '')
+      // 凭据服务已持有新副本，旧行清空后不再回退
+      this.legacyPending = false
     })()
     // 旧调用方（同步循环）不 await：拒绝仍会通过返回值暴露给 await 方，
     // 但未处理的拒绝不能升成进程级异常。

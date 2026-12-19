@@ -487,6 +487,20 @@ describe('collectFromUrl', () => {
     )
     expect(short).toEqual([])
   })
+
+  it('refuses non-public URLs before fetching them', async () => {
+    let fetched = 0
+    const deps = collectDeps({
+      fetch: async () => {
+        fetched += 1
+        return htmlBody(pageHtml)
+      },
+    })
+    for (const url of ['http://127.0.0.1:8080/admin', 'http://169.254.169.254/latest/meta-data', 'file:///etc/passwd', 'http://192.168.1.1/']) {
+      await expect(collectFromUrl(deps, { url, purpose: 'trend-element' }), url).rejects.toThrow('拒绝抓取')
+    }
+    expect(fetched).toBe(0)
+  })
 })
 
 describe('collectFromSearch', () => {

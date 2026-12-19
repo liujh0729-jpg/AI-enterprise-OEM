@@ -19,7 +19,8 @@ function manifestAt(file: string): WorkspaceManifest {
  * @param installAnchor - Running application's DSH package.json, possibly reached through a symlink.
  * @param version - Running DSH version used by its release family.
  * @returns An ordinary package-manager spec and its package version.
- * @throws when a source installation lacks its workspace package, bundle patch, or built runtime.
+ * @throws when a source installation lacks its workspace package, bundle patch, or built runtime. A workspace package
+ *   at another DSH version is not refused here: its link is offered and the installation run reports its own failure.
  */
 export function officialBundleInstallTarget(name: string, installAnchor: string, version: string): { spec: string; version: string } {
   const anchor = realpathSync(installAnchor)
@@ -42,7 +43,9 @@ export function officialBundleInstallTarget(name: string, installAnchor: string,
   }
   const { file, manifest } = selected
   const directory = realpathSync(dirname(file))
-  if (manifest.version !== version || manifest.private === true || manifest.dsh?.bundle === undefined) {
+  // A workspace package at another version is still offered: pnpm links the checkout as it is, and the
+  // installation run reports what it cannot load instead of this lookup hiding the bundle.
+  if (manifest.private === true || manifest.dsh?.bundle === undefined) {
     throw new Error(`Official bundle ${name}: ${file} must declare a public bundle at DSH version ${version}`)
   }
   const main = typeof manifest.main === 'string' ? resolve(directory, manifest.main) : undefined

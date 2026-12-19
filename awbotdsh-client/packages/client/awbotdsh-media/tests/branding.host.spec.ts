@@ -36,13 +36,20 @@ describe('片尾卡', () => {
     expect(outroArgs('in.mp4', {}, canvas)).toBeNull()
   })
 
-  it('时长被夹在 0.5-15 秒，文字正确转义', () => {
+  it('时长被夹在 0.5-15 秒，文字按 filtergraph 规则转义', () => {
     const short = outroArgs('in.mp4', { outroText: "50%: it's done", outroSec: 0.1 }, canvas)
     expect(short?.durationSec).toBe(0.5)
-    expect(short?.args.join(' ')).toContain("50\\%\\: it\\'s done")
+    // 引号内不能出现裸 `'`：必须闭合引号、写字面量、再重开。
+    expect(short?.args.join(' ')).toContain("text='50%\\: it'\\''s done'")
     const long = outroArgs('in.mp4', { outroText: '谢谢观看', outroSec: 99 }, canvas)
     expect(long?.durationSec).toBe(15)
     expect(long?.args.join(' ')).toContain('concat=n=2:v=1:a=0')
+  })
+
+  it('给了临时文件路径时改用 textfile=，文本不进入滤镜表达式', () => {
+    const result = outroArgs('in.mp4', { outroText: "a:b 'c'", outroSec: 1 }, canvas, { textFilePath: 'E:/tmp/outro.txt' })
+    expect(result?.args.join(' ')).toContain("drawtext=textfile='E\\:/tmp/outro.txt'")
+    expect(result?.args.join(' ')).not.toContain("a:b 'c'")
   })
 })
 

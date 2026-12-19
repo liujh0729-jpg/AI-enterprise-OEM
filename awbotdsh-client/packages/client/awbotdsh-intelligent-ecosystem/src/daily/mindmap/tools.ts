@@ -6,6 +6,7 @@ import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { MindMapExportFormat, MindMapOp } from './types.ts'
 import type { MindMapService } from './service.ts'
+import { mermaidToOutline } from '../mermaid.ts'
 
 function json(value: unknown): string {
   return JSON.stringify(value).replace(/[<>&]/g, character => ({ '<': '\\u003c', '>': '\\u003e', '&': '\\u0026' })[character] ?? character)
@@ -39,6 +40,20 @@ function opsOf(value: unknown): MindMapOp[] {
  */
 export function mindmapTools(service: MindMapService): ToolDefinition[] {
   return [
+    defineTool({
+      name: 'daily_mindmap_from_mermaid',
+      description: '把 Mermaid 文本转成思维导图：mindmap 文本转成大纲后新建文档；非 mindmap 时给出可行动错误。中文：转换不渲染，只产出结构化大纲。英文: Convert Mermaid mindmap text into a new mind-map document.',
+      parameters: {
+        source: { type: 'string' as const, required: true, description: 'Mermaid 文本（首行 mindmap）。' },
+        title: { type: 'string' as const, description: '文档标题。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => {
+        const outline = mermaidToOutline(textOf(args.source))
+        return jsonValue(await service.create({ title: textOf(args.title) || 'Mermaid 思维导图', outline }))
+      },
+    }),
     defineTool({
       name: 'daily_mindmap_list',
       description: '列出本机思维导图文档。中文：先列出再按 id 读取或修改。英文：List local mind-map documents.',

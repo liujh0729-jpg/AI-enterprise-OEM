@@ -9,9 +9,11 @@
  *
  * @module reverse/animatic
  */
-import { mkdir, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { tmpdir } from 'node:os'
 import type { Recipe } from './contract.js'
+import { quoteFilterPath } from '../media/filter-escape.js'
 import { ffmpeg, runProcess } from './process.js'
 
 /** 一张文本卡。 */
@@ -158,11 +160,6 @@ function colorExpression (plan: AnimaticPlanReady): string {
   return `${nested}0x${last.slice(1)}${')'.repeat(plan.shots.length)}`
 }
 
-/** 转义 drawtext 文本。 */
-function escapeDrawtext (text: string): string {
-  return text.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/:/g, '\\:').replace(/%/g, '\\%')
-}
-
 /**
  * 音轨表达式：低音铺底 + 每个节拍一声极短的高频点击，静音段期间为 0。
  * @param plan - 规划结果。
@@ -201,27 +198,36 @@ export async function renderAnimatic (plan: AnimaticPlanReady, outPath: string, 
   const process = options.signal === undefined ? {} : { signal: options.signal }
   await mkdir(dirname(outPath), { recursive: true })
   const filters: string[] = []
-  if (plan.needsDrawtext) {
-    if (!await hasDrawtext(options.signal)) {
-      throw new Error('这台机器的 ffmpeg 不支持 drawtext，无法绘制文本卡：请安装带 drawtext 的 ffmpeg，或去掉文本卡')
+  // 文本卡文字来自用户：写进临时文件用 textfile=，不内联进滤镜表达式。
+  let textDir: string | null = null
+  try {
+    if (plan.needsDrawtext) {
+      if (!await hasDrawtext(options.signal)) {
+        throw new Error('这台机器的 ffmpeg 不支持 drawtext，无法绘制文本卡：请安装带 drawtext 的 ffmpeg，或去掉文本卡')
+      }
+      textDir = await mkdtemp(join(tmpdir(), 'awbotdsh-animatic-text-'))
+      for (const [index, card] of plan.cards.entries()) {
+        const textFile = join(textDir, `card-${String(index)}.txt`)
+        await writeFile(textFile, card.text, 'utf8')
+        filters.push(`drawtext=textfile=${quoteFilterPath(textFile)}:fontcolor=white:fontsize=${String(Math.round(height / 12))}:x=(w-text_w)/2:y=(h-text_h)/2:enable='between(t\\,${card.start.toFixed(3)}\\,${card.end.toFixed(3)})'`)
+      }
     }
-    for (const card of plan.cards) {
-      filters.push(`drawtext=text='${escapeDrawtext(card.text)}':fontcolor=white:fontsize=${String(Math.round(height / 12))}:x=(w-text_w)/2:y=(h-text_h)/2:enable='between(t\\,${card.start.toFixed(3)}\\,${card.end.toFixed(3)})'`)
-    }
+    await ffmpeg([
+      '-y',
+      '-f', 'lavfi', '-i', `color=c=${colorExpression(plan)}:s=${String(width)}x${String(height)}:r=${fps}:d=${plan.duration.toFixed(3)}`,
+      '-f', 'lavfi', '-i', `aevalsrc=exprs=${toneExpression(plan)}:s=48000:d=${plan.duration.toFixed(3)}`,
+      '-vf', filters.length === 0 ? 'null' : filters.join(','),
+      // 响度对齐目标：单遍 loudnorm 足够给分镜用。
+      '-af', `loudnorm=I=${plan.loudnessLufs.toFixed(1)}:TP=-1.5:LRA=11`,
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast',
+      '-c:a', 'aac', '-b:a', '128k',
+      '-t', plan.duration.toFixed(3),
+      '-shortest',
+      outPath,
+    ], { ...process, timeoutMs: 10 * 60_000 })
+  } finally {
+    if (textDir !== null) await rm(textDir, { recursive: true, force: true }).catch(() => undefined)
   }
-  await ffmpeg([
-    '-y',
-    '-f', 'lavfi', '-i', `color=c=${colorExpression(plan)}:s=${String(width)}x${String(height)}:r=${fps}:d=${plan.duration.toFixed(3)}`,
-    '-f', 'lavfi', '-i', `aevalsrc=exprs=${toneExpression(plan)}:s=48000:d=${plan.duration.toFixed(3)}`,
-    '-vf', filters.length === 0 ? 'null' : filters.join(','),
-    // 响度对齐目标：单遍 loudnorm 足够给分镜用。
-    '-af', `loudnorm=I=${plan.loudnessLufs.toFixed(1)}:TP=-1.5:LRA=11`,
-    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast',
-    '-c:a', 'aac', '-b:a', '128k',
-    '-t', plan.duration.toFixed(3),
-    '-shortest',
-    outPath,
-  ], { ...process, timeoutMs: 10 * 60_000 })
   const edlPath = outPath.replace(/\.mp4$/i, '') + '.edl.csv'
   await writeFile(edlPath, animaticEdl(plan), 'utf8')
   return [outPath, edlPath]

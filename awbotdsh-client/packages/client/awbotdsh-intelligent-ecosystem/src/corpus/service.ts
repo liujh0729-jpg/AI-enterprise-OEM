@@ -75,6 +75,7 @@ function httpUrl (value: string): string {
 export class CorpusService {
   private data: CorpusStore = emptyStore()
   private queue: Promise<unknown> = Promise.resolve()
+  private operations: Promise<unknown> = Promise.resolve()
 
   private constructor (
     private readonly store: InsightStore,
@@ -93,8 +94,9 @@ export class CorpusService {
   }
 
   private persist (): Promise<void> {
-    const payload = `${JSON.stringify(this.data, null, 2)}\n`
     const task = this.queue.then(async () => {
+      // 在队列里才序列化：调用方先算好的 payload 会覆盖排在它前面那次写入的新状态。
+      const payload = `${JSON.stringify(this.data, null, 2)}\n`
       await mkdir(dirname(this.file), { recursive: true })
       const temp = `${this.file}.tmp-${Date.now()}`
       await writeFile(temp, payload, { mode: 0o600 })
@@ -106,6 +108,14 @@ export class CorpusService {
       }
     })
     this.queue = task.then(() => undefined, () => undefined)
+    return task
+  }
+
+  /** 贡献/同步都会读写 this.data 并排队落盘；并发进来会重复上报同一批行，这里串行执行。 */
+  private serialize<T> (work: () => Promise<T>): Promise<T> {
+    // 单独一条链：若复用落盘队列，work 里 await persist() 会等待自己而死锁。
+    const task = this.operations.then(work, work)
+    this.operations = task.then(() => undefined, () => undefined)
     return task
   }
 
@@ -148,6 +158,11 @@ export class CorpusService {
     if (!corpusCanContribute(dataset)) {
       throw new Error(`「${corpusDatasetOf(scope)?.label ?? dataset}」属于敏感数据，只保存在本机，不参与共享网络`)
     }
+    return this.serialize(() => this.contributeNow(scope, dataset))
+  }
+
+  private async contributeNow (scope: CorpusScope, dataset: string): Promise<CorpusActionResult> {
+    const bigdata = this.bigdata as BigDataService
     const db = this.store.snapshot()
     const done = new Set(this.data.contributed[dataset] ?? [])
     const rows = scope === 'hotspot'
@@ -157,7 +172,7 @@ export class CorpusService {
     for (const row of rows) {
       if (queued >= CORPUS_BATCH_LIMIT) break
       if (done.has(row.key)) continue
-      await this.bigdata.report({
+      await bigdata.report({
         dataset,
         op: 'upsert',
         natural_key: row.key,
@@ -179,7 +194,7 @@ export class CorpusService {
     let message = queued ? `已入队 ${queued} 条` : '没有新的本机数据需要贡献'
     if (queued && this.status().contributeBack) {
       try {
-        await this.bigdata.flushIngest()
+        await bigdata.flushIngest()
         uploaded = true
         message += '，并已尝试上传共享网络'
       } catch (error) {
@@ -198,9 +213,14 @@ export class CorpusService {
     if (!corpusCanSync(dataset)) {
       throw new Error(`「${corpusDatasetOf(scope)?.label ?? dataset}」属于敏感数据，只保存在本机，不从共享网络同步`)
     }
+    return this.serialize(() => this.syncNow(scope, dataset))
+  }
+
+  private async syncNow (scope: CorpusScope, dataset: string): Promise<CorpusActionResult> {
+    const bigdata = this.bigdata as BigDataService
     let result: { data: Array<Record<string, unknown>>; total: number }
     try {
-      const raw = await this.bigdata.query({
+      const raw = await bigdata.query({
         dataset,
         filters: {},
         limit: CORPUS_SYNC_LIMIT,

@@ -138,7 +138,7 @@ describe('数字资产服务', () => {
     service.dispose()
   })
 
-  it('保存根目录时校验并落盘，同时清空旧多文件夹列表', async () => {
+  it('保存根目录时校验并落盘', async () => {
     const root = tempDir()
     const source = reader(config())
     const service = new AssetsService(fakeCtx(), source, fakePlatform())
@@ -163,15 +163,6 @@ describe('数字资产服务', () => {
     const saved = await service.saveRoot(root)
     expect(saved.published).toBe(2)
     expect(p2p.published.sort()).toEqual(['a.png', 'b.md'])
-    service.dispose()
-  })
-
-  it('旧配置只有 localRoots 时启动自动取第一项', async () => {
-    const root = tempDir()
-    const service = new AssetsService(fakeCtx(), reader(config({ localRoot: '', localRoots: [root, join(root, 'two')] })), fakePlatform())
-    service.init()
-    const status = await service.status()
-    expect(status.localRoot).toBe(normalizeRoot(root))
     service.dispose()
   })
 
@@ -277,6 +268,38 @@ describe('P2P 网络资产', () => {
     expect(result.ok).toBe(true)
     expect(p2p.downloads[0]?.destination).toBe(join(normalizeRoot(root), 'p2p-downloads', '片子.mp4'))
     service.dispose()
+  })
+
+  it('下载文件名做平台无关净化：非法字符、保留名与结尾点号', async () => {
+    const root = tempDir()
+    const cases: Array<[string, string]> = [
+      ['report:final?.mp4', 'report_final_.mp4'],
+      ['CON', '_CON'],
+      ['nul.txt', '_nul.txt'],
+      ['COM1', '_COM1'],
+      ['报告.', '报告'],
+      ['   ', 'aaaaaaaaaaaa'],
+    ]
+    for (const [raw, expected] of cases) {
+      const p2p = fakeP2P({ find: async fileSha256 => [{ endpoint: 'http://[2001:db8::9]:47654', publisher: 'peer-2', name: raw, version: 1, size: 8, fileSha256 }] })
+      const service = new AssetsService(fakeCtx(), reader(config({ localRoot: root, p2pEnabled: true })), fakePlatform(), p2p)
+      service.init()
+      await service.downloadP2P({ fileSha256: 'a'.repeat(64), version: 1 })
+      expect(p2p.downloads[0]?.destination).toBe(join(normalizeRoot(root), 'p2p-downloads', expected))
+      service.dispose()
+    }
+  })
+
+  it('下载拒绝会逃出 p2p-downloads 的资产名', async () => {
+    const root = tempDir()
+    for (const raw of ['../evil.mp4', '/abs.mp4', 'C:/x.mp4', 'a//b.mp4', 'a\u0000b.mp4']) {
+      const p2p = fakeP2P({ find: async fileSha256 => [{ endpoint: 'http://[2001:db8::9]:47654', publisher: 'peer-2', name: raw, version: 1, size: 8, fileSha256 }] })
+      const service = new AssetsService(fakeCtx(), reader(config({ localRoot: root, p2pEnabled: true })), fakePlatform(), p2p)
+      service.init()
+      await expect(service.downloadP2P({ fileSha256: 'a'.repeat(64), version: 1 })).rejects.toThrow('越界路径')
+      expect(p2p.downloads).toEqual([])
+      service.dispose()
+    }
   })
 
   it('下载要求先有可用的本地根目录', async () => {

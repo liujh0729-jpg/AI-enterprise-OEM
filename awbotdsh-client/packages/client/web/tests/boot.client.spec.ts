@@ -140,6 +140,9 @@ describe('bootstrap failure rendering', () => {
       expect(mounted).toHaveBeenCalledExactlyOnceWith(container)
       expect(report).not.toHaveBeenCalled()
       expect(warn).toHaveBeenCalledExactlyOnceWith('web boot: warning: 1 entry did not activate\nbroken: failed: Error: plugin activation failed')
+      // 可选入口失败不阻断启动，但启动页要写明失败原因，而不是只剩一个转圈。
+      expect(container.textContent).toContain('Some plugins did not load')
+      expect(container.textContent).toContain('broken: failed: Error: plugin activation failed')
       expect(container.textContent).not.toContain('Failed to load plugins')
     } finally {
       await entry.dispose()

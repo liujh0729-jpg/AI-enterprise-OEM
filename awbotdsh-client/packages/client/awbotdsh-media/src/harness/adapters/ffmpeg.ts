@@ -80,7 +80,10 @@ export function timeRange (start: unknown, end: unknown): { start: number; end?:
  * @param options - 输入输出与区间。
  * @param root - 项目根目录（路径防逃逸）。
  */
-export function buildTrimPlan (options: { readonly input: string; readonly outputPath: string; readonly start: unknown; readonly end?: unknown }, root: string): PlannedCommand {
+export function buildTrimPlan (
+  options: { readonly input: string; readonly outputPath: string; readonly start: unknown; readonly end?: unknown },
+  root: string,
+): PlannedCommand {
   const input = resolveIn(root, relativePath(options.input, 'input'), 'input')
   const output = resolveIn(root, relativePath(options.outputPath, 'outputPath'), 'outputPath')
   const { start, end } = timeRange(options.start, options.end)
@@ -100,7 +103,10 @@ export function buildTrimPlan (options: { readonly input: string; readonly outpu
  * @param root - 项目根目录。
  * @returns 参数（filter_complex concat）、输出与提示（段编码不一致等）。
  */
-export function buildConcatPlan (options: { readonly segments: readonly ConcatSegment[]; readonly outputPath: string }, root: string): PlannedCommand {
+export function buildConcatPlan (
+  options: { readonly segments: readonly ConcatSegment[]; readonly outputPath: string },
+  root: string,
+): PlannedCommand {
   const segments = options.segments
   if (!Array.isArray(segments) || segments.length === 0) throw new HarnessError('invalid-input', 'segments: 至少要有一段（at least one segment）')
   const output = resolveIn(root, relativePath(options.outputPath, 'outputPath'), 'outputPath')
@@ -173,7 +179,10 @@ export function buildExtractAudioPlan (options: { readonly input: string; readon
  * @param options - 输入、时刻、宽度与输出。
  * @param root - 项目根目录。
  */
-export function buildThumbnailPlan (options: { readonly input: string; readonly outputPath: string; readonly at: unknown; readonly width?: unknown }, root: string): PlannedCommand {
+export function buildThumbnailPlan (
+  options: { readonly input: string; readonly outputPath: string; readonly at: unknown; readonly width?: unknown },
+  root: string,
+): PlannedCommand {
   const input = resolveIn(root, relativePath(options.input, 'input'), 'input')
   const output = resolveIn(root, relativePath(options.outputPath, 'outputPath'), 'outputPath')
   const at = finiteNumber(options.at, 'at', { min: 0 })
@@ -222,17 +231,29 @@ export function validateEdl (clips: readonly EdlClip[], exists: (path: string) =
 /** 一条剪辑决策表规划成拼接参数：按轨道顺序压平成段。 */
 export function buildEdlPlan (clips: readonly EdlClip[], output: string, root: string): PlannedCommand {
   const ordered = [...clips].sort((left, right) => (left.track ?? 0) - (right.track ?? 0) || left.in - right.in)
-  return buildConcatPlan({ segments: ordered.map(clip => ({ path: clip.source, start: clip.in, end: clip.out })), outputPath: output }, root)
+  const segments = ordered.map(clip => ({ path: clip.source, start: clip.in, end: clip.out }))
+  return buildConcatPlan({ segments, outputPath: output }, root)
 }
 
 /**
  * 探测一个媒体文件（时长、视频流、音频流）。
  * @param file - 绝对路径。
  */
-export async function probeMedia (file: string): Promise<{ duration: number; video?: { codec: string; width: number; height: number; fps: number }; audio?: { codec: string; sampleRate: number } }> {
+export async function probeMedia (file: string): Promise<{
+  duration: number
+  video?: { codec: string; width: number; height: number; fps: number }
+  audio?: { codec: string; sampleRate: number }
+}> {
   const data = await ffprobeJson<{
     format?: { duration?: string }
-    streams?: Array<{ codec_type?: string; codec_name?: string; width?: number; height?: number; r_frame_rate?: string; sample_rate?: string }>
+    streams?: Array<{
+      codec_type?: string
+      codec_name?: string
+      width?: number
+      height?: number
+      r_frame_rate?: string
+      sample_rate?: string
+    }>
   }>(file, ['-show_entries', 'format=duration:stream=codec_type,codec_name,width,height,r_frame_rate,sample_rate'])
   const video = data.streams?.find(stream => stream.codec_type === 'video')
   const audio = data.streams?.find(stream => stream.codec_type === 'audio')

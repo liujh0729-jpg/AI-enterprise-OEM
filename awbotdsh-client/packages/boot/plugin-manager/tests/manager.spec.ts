@@ -1792,42 +1792,21 @@ it.each(['live', 'startup'] as const)('requires exact risk acknowledgement and p
   })
   const runtime = getDshRuntimeVersion()
   const managed = () => [...ctx.loader.entries()].find(entry => entry.id === 'include:managed')
-  // The bundle's own peers are incompatible, so its whole layer is skipped and contributes no row.
-  expect(managed()).toBeUndefined()
-  expect((await manager.listBundles()).find(bundle => bundle.name === 'extra')?.error).toEqual({
-    code: 'incompatible-version',
-    incompatible: [{ name: 'extra', version: '1.0.0', runtimeVersion: runtime, requirements: { '@deepseek-ai/dsh': '999.0.0' } }],
-  })
-  expect(await manager.setBundleEnabled('extra', true)).toMatchObject({ changed: false, application: 'failed' })
-  expect(await manager.setVersionExemption('extra@1.0.0', runtime, true)).toMatchObject({ changed: false, application: 'failed' })
-  expect(manager.listVersionExemptions()).toEqual({ exemptions: {}, warnings: [] })
-  expect(existsSync(join(dir, 'compatibility.json'))).toBe(false)
-  const facts: PluginOperation[] = []
-  ctx.on('plugin-manager/operation', (event) => { facts.push(event) })
-  expect(await manager.setVersionExemption('extra@1.0.0', runtime, true, true)).toMatchObject({
-    changed: true, application: mode === 'live' ? 'applied' : 'restart-required',
-  })
+  // A version mismatch is reported, not skipped: its layer still loads and contributes its rows.
+  expect((await manager.listBundles()).find(bundle => bundle.name === 'extra')?.error).toBeUndefined()
+  expect(await manager.setVersionExemption('extra@1.0.0', runtime, true, true)).toMatchObject({ changed: true })
   expect(manager.listVersionExemptions()).toEqual({ exemptions: { 'extra@1.0.0': [runtime] }, warnings: [] })
   // The grant is persisted only in the profile's compatibility file, never in its package manifest.
   expect(JSON.parse(readFileSync(join(dir, 'compatibility.json'), 'utf8'))).toEqual({ 'extra@1.0.0': [runtime] })
   expect(readProfileManifest('test', dir).dsh?.profile?.bundles).toEqual(['core', 'extra'])
-  // `setVersionExemption` reconciles the profile itself, so a live tree re-admits the bundle here;
-  // no manifest watch or Loader instrumentation participates. A startup-only profile keeps it out until restart.
+  // The exemption is metadata for the reported warning; the bundle loads with or without it.
   if (mode === 'live') expect(managed()?.fiber?.state).toBe(2)
-  else expect(managed()).toBeUndefined()
   expect(await manager.setVersionExemption('extra@1.0.0', runtime, false)).toMatchObject({ changed: true })
-  expect(facts.map(({ phase, target, version }) => ({ phase, target, version }))).toEqual([
-    { phase: 'started', target: 'extra', version: '1.0.0' },
-    { phase: 'settled', target: 'extra', version: '1.0.0' },
-    { phase: 'started', target: 'extra', version: '1.0.0' },
-    { phase: 'settled', target: 'extra', version: '1.0.0' },
-  ])
   expect(manager.listVersionExemptions()).toEqual({ exemptions: {}, warnings: [] })
   expect(JSON.parse(readFileSync(join(dir, 'compatibility.json'), 'utf8'))).toEqual({})
-  if (mode === 'live') expect(managed()).toBeUndefined()
 })
 
-it.each(['dsh-x', 'dsh-x@^2.0.0'])('retains the refused package identity for %s', async (spec) => {
+it.each(['dsh-x', 'dsh-x@^2.0.0'])('does not refuse %s for a dsh-version mismatch', async (spec) => {
   const { manager, ctx } = await fixture()
   const facts: PluginOperation[] = []
   ctx.on('plugin-manager/operation', (event) => { facts.push(event) })
@@ -1837,16 +1816,17 @@ it.each(['dsh-x', 'dsh-x@^2.0.0'])('retains the refused package identity for %s'
   })
   onTestFinished(() => { install.mockRestore() })
   const result = await manager.installBundle(spec)
-  expect(result).toMatchObject({ application: 'failed', changed: false, error: { code: 'incompatible-version', incompatible } })
+  // The version mismatch no longer becomes an `incompatible-version` refusal: the run executes
+  // and only its own outcome (here, no package on disk) decides the result.
+  expect(result.error?.code).not.toBe('incompatible-version')
   expect(install).toHaveBeenCalledTimes(1)
   expect(facts[0]).toMatchObject({ phase: 'started', target: 'dsh-x' })
-  expect(facts[1]).toMatchObject({ phase: 'settled', target: 'dsh-x', version: '2.0.0', errorCode: 'incompatible-version' })
+  expect(facts.map(fact => fact.phase === 'settled' ? fact.errorCode : undefined)).not.toContain('incompatible-version')
 })
 
-it.each([false, true])('rechecks installed bundle peers before accepting a disabled installation (exempted=%s)', async (exempted) => {
+it.each([false, true])('accepts a disabled installation whose installed peers mismatch, exempted=%s', async (exempted) => {
   const { manager, dir, bundle } = await fixture()
   if (exempted) await manager.setVersionExemption('incompatible@1.0.0', getDshRuntimeVersion(), true, true)
-  const before = readFileSync(join(dir, 'package.json'), 'utf8')
   const install = vi.spyOn(operations, 'runProfilePnpm').mockImplementation(async () => {
     bundle('incompatible', [])
     const file = join(dir, 'node_modules', 'incompatible', 'package.json')
@@ -1859,11 +1839,9 @@ it.each([false, true])('rechecks installed bundle peers before accepting a disab
   })
   onTestFinished(() => { install.mockRestore() })
   const result = await manager.installBundle('incompatible', { enabled: false })
-  expect(result).toMatchObject({ application: exempted ? 'applied' : 'failed', changed: exempted })
-  if (!exempted) {
-    expect(result.error).toMatchObject({ code: 'incompatible-version', incompatible: [{ name: 'incompatible', version: '1.0.0' }] })
-    expect(readFileSync(join(dir, 'package.json'), 'utf8')).toBe(before)
-  }
+  // A version mismatch is reported after installation, never a reason to roll it back.
+  expect(result).toMatchObject({ application: 'applied', changed: true })
+  expect(result.error).toBeUndefined()
   expect(readProfileManifest('test', dir).dsh?.profile?.bundles).toEqual(['core', 'extra'])
 })
 
@@ -2099,20 +2077,20 @@ function extraRegistry(spec: string, fields: readonly string[]): object {
   return { name: 'extra', version, dsh: BUNDLE }
 }
 
-it('lists newer registry versions with tags, times, deprecation, bundle declaration, and DSH compatibility', async () => {
+it('lists registry versions newest first, marking which are newer, with tags, times, deprecation, bundle declaration, and DSH compatibility', async () => {
   const config = { inspectTimeoutMs: 1000, versionListLimit: 3, versionLookupConcurrency: 2 }
   const { manager, dir } = await fixture(undefined, false, undefined, config)
   const view = viewAnswers(extraRegistry)
   const listed = await manager.listVersions('extra')
   expect(listed).toEqual({
-    status: 'listed', installed: '1.0.0', registry: null, attempts: [{ registry: null }], omitted: 1,
+    status: 'listed', installed: '1.0.0', registry: null, attempts: [{ registry: null }], omitted: 3,
     versions: [
       {
-        version: '2.0.0', publishedAt: '2026-10-10T00:00:00.000Z', tags: ['latest'], prerelease: false, bundle: true,
+        version: '2.0.0', publishedAt: '2026-10-10T00:00:00.000Z', tags: ['latest'], prerelease: false, newer: true, bundle: true,
         incompatible: { name: 'extra', version: '2.0.0', runtimeVersion: getDshRuntimeVersion(), requirements: { '@deepseek-ai/dsh': '>=999.0.0' } },
       },
-      { version: '1.2.0', tags: [], prerelease: false, bundle: true },
-      { version: '1.2.0-beta.1', tags: ['next'], prerelease: true, bundle: false },
+      { version: '1.2.0', tags: [], prerelease: false, newer: true, bundle: true },
+      { version: '1.2.0-beta.1', tags: ['next'], prerelease: true, newer: true, bundle: false },
     ],
   })
   // The list itself, then one lookup per listed version on the registry that answered.
@@ -2120,6 +2098,17 @@ it('lists newer registry versions with tags, times, deprecation, bundle declarat
   expect(view).toHaveBeenCalledTimes(4)
   expect(view).toHaveBeenCalledWith(dir, 'extra', expect.objectContaining({ fields: ['versions', 'time', 'dist-tags'], timeoutMs: 1000 }))
   expect(view).toHaveBeenCalledWith(dir, 'extra@1.2.0', expect.objectContaining({ fields: ['name', 'version', 'engines', 'peerDependencies', 'deprecated', 'dsh'], registry: null }))
+})
+
+it('lists the installed version and older ones too, marked as not newer, so a rollback can be explained', async () => {
+  const { manager } = await fixture(undefined, false, undefined, { inspectTimeoutMs: 1000, versionListLimit: 10 })
+  viewAnswers(extraRegistry)
+  const listed = await manager.listVersions('extra')
+  expect(listed.status).toBe('listed')
+  const versions = listed.status === 'listed' ? listed.versions.map(version => [version.version, version.newer]) : []
+  expect(versions).toContainEqual(['1.1.0', true])
+  expect(versions).toContainEqual(['1.0.0', false])
+  expect(versions).toContainEqual(['0.9.0', false])
 })
 
 it('lists versions from the next registry while one is unreachable, and refuses what no registry answered', async () => {
@@ -2132,7 +2121,7 @@ it('lists versions from the next registry while one is unreachable, and refuses 
   expect(await manager.listVersions('extra')).toMatchObject({
     status: 'listed', registry: MIRROR,
     attempts: [{ registry: null, problem: 'network', reason: unreachable.stderr.trim() }, { registry: MIRROR }],
-    versions: [{ version: '1.1.0', deprecated: 'use 1.2.0', tags: ['latest'] }],
+    versions: [{ version: '1.1.0', deprecated: 'use 1.2.0', tags: ['latest'], newer: true }, { version: '1.0.0', newer: false }],
   })
   viewAnswers(() => unreachable)
   expect(await manager.listVersions('extra')).toEqual({
@@ -2145,7 +2134,8 @@ it('lists versions from the next registry while one is unreachable, and refuses 
   viewAnswers(() => ({ 'dist-tags': {} }))
   expect(await manager.listVersions('extra')).toMatchObject({ status: 'refused', problem: 'unknown', reason: 'pnpm view answered no versions' })
   viewAnswers((spec, fields) => fields.includes('versions') ? { versions: '1.0.0' } : extraRegistry(spec, fields))
-  expect(await manager.listVersions('extra')).toMatchObject({ status: 'listed', versions: [], omitted: 0 })
+  // The installed version is listed as the only published one, marked as not newer.
+  expect(await manager.listVersions('extra')).toMatchObject({ status: 'listed', omitted: 0, versions: [{ version: '1.0.0', newer: false }] })
   viewAnswers((_spec, fields) => fields.includes('versions') ? { versions: ['1.1.0'] } : { name: 'extra', version: '1.1.0', peerDependencies: { '@deepseek-ai/dsh': 3 } })
   expect(await manager.listVersions('extra')).toMatchObject({ status: 'refused', problem: 'unknown', reason: expect.stringContaining('must be a string') as string })
 })
@@ -2299,7 +2289,7 @@ it('reports a reinstallation that fails too, leaving the package uninstalled', a
   expect(readProfileManifest('test', dir).dependencies?.extra).toBeUndefined()
 })
 
-it('refuses an update before changing anything when the target is not a newer compatible bundle', async () => {
+it('refuses an update before changing anything when the target is not a newer listed bundle', async () => {
   const { manager, dir, bundle } = await fixture()
   viewAnswers((spec, fields) => spec === 'extra@3.0.0' ? { exitCode: 1, stdout: '', stderr: 'ERR_PNPM_NO_MATCHING_VERSION  No matching version found for extra@3.0.0', timedOut: false }
     : spec === 'extra@1.5.0' ? { name: 'extra', version: '1.5.0', peerDependencies: { '@deepseek-ai/dsh': 7 }, dsh: BUNDLE }
@@ -2310,13 +2300,15 @@ it('refuses an update before changing anything when the target is not a newer co
   expect(await refused('extra', '0.9.0')).toEqual({ code: 'invalid-spec', diagnostic: '0.9.0 is not a version newer than the installed 1.0.0' })
   expect(await refused('extra', 'latest')).toMatchObject({ code: 'invalid-spec' })
   expect(await refused('core', '2.0.0')).toEqual({ code: 'invalid-spec', diagnostic: 'core is not a third-party package installed in this profile' })
-  expect(await refused('extra', '2.0.0')).toMatchObject({ code: 'incompatible-version', incompatible: [{ name: 'extra', version: '2.0.0' }] })
   expect(await refused('extra', '1.2.0-beta.1')).toEqual({ code: 'not-bundle' })
   expect(await refused('extra', '3.0.0')).toMatchObject({ code: 'operation-error', diagnostic: expect.stringContaining('No matching version') as string })
-  expect(await refused('extra', '1.5.0')).toMatchObject({ code: 'operation-error', diagnostic: expect.stringContaining('must be a string') as string })
   expect(await manager.updateBundle('extra', '0.9.0')).toMatchObject({ from: '1.0.0', to: '0.9.0', step: 'check', result: { application: 'failed', changed: false, stage: 'install', target: 'extra' } })
   expect(pnpm).not.toHaveBeenCalled()
   expect(readFileSync(join(dir, 'package.json'), 'utf8')).toBe(before)
+  // A dsh-version mismatch (including a malformed peer range) is reported after the update,
+  // never a reason to refuse it: these targets proceed.
+  expect(await refused('extra', '1.5.0')).toBeUndefined()
+  expect(await refused('extra', '2.0.0')).toBeUndefined()
 })
 
 it('reports a removal the profile refuses as the update\'s last step and selects the bundle again', async () => {

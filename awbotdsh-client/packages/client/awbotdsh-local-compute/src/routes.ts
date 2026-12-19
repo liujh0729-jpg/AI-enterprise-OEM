@@ -57,106 +57,248 @@ export function registerLocalComputeRoutes(ctx: Context, service: LocalComputeSe
     path: LOCAL_COMPUTE_ROUTE,
     handler: async (req, res) => {
       try {
-        if (!sameOrigin(req)) return send(res, 403, { error: '来源不匹配' })
-        if (req.method === 'GET') return send(res, 200, await service.snapshot())
-        if (req.method !== 'POST') return send(res, 405, { error: '只支持 GET / POST' })
+        if (!sameOrigin(req)) {
+          send(res, 403, { error: '来源不匹配' })
+          return
+        }
+        if (req.method === 'GET') {
+          send(res, 200, await service.snapshot())
+          return
+        }
+        if (req.method !== 'POST') {
+          send(res, 405, { error: '只支持 GET / POST' })
+          return
+        }
         const body = await readJson(req)
         const action = typeof body.action === 'string' ? body.action : ''
-        if (action === 'refresh') return send(res, 200, await service.snapshot(true))
+        if (action === 'refresh') {
+          send(res, 200, await service.snapshot(true))
+          return
+        }
         if (action === 'checkCapability') {
           const key = typeof body.key === 'string' ? body.key.trim() : ''
-          if (!key) return send(res, 400, { error: '能力键必填' })
-          return send(res, 200, await service.checkCapability(key))
+          if (!key) {
+            send(res, 400, { error: '能力键必填' })
+            return
+          }
+          send(res, 200, await service.checkCapability(key))
+          return
         }
         if (action === 'downloadModel') {
           const modelId = typeof body.modelId === 'string' ? body.modelId.trim() : ''
-          if (!modelId) return send(res, 400, { error: '模型 id 必填' })
-          return send(res, 202, { started: true, progress: service.startModelDownload(modelId) })
+          if (!modelId) {
+            send(res, 400, { error: '模型 id 必填' })
+            return
+          }
+          send(res, 202, { started: true, progress: service.startModelDownload(modelId) })
+          return
         }
         if (action === 'modelDownloadStatus') {
-          return send(res, 200, { downloads: service.modelDownloadStatus() })
+          send(res, 200, { downloads: service.modelDownloadStatus() })
+          return
+        }
+        if (action === 'comfyuiUpdateCheck') {
+          send(res, 200, await service.comfyuiUpdateCheck(body.force === true))
+          return
         }
         if (action === 'comfyuiInstall') {
-          return send(res, 202, await service.installComfyUI())
+          send(res, 202, await service.installComfyUI())
+          return
         }
-        if (action === 'comfyuiInstallStatus') {
-          return send(res, 200, service.comfyuiInstallStatus())
+        if (action === 'comfyuiUpdate') {
+          send(res, 202, await service.updateComfyUI())
+          return
+        }
+        if (action === 'comfyuiUpdateStatus') {
+          send(res, 200, service.comfyuiUpdateStatus())
+          return
+        }
+        if (action === 'startComfyUI') {
+          send(res, 200, await service.startManagedComfyUI())
+          return
+        }
+        if (action === 'comfyuiSettings') {
+          send(res, 200, await service.comfyuiSettings())
+          return
+        }
+        if (action === 'comfyuiDetect') {
+          const dir = typeof body.dir === 'string' ? body.dir.trim() : undefined
+          send(res, 200, await service.comfyuiSettings(dir))
+          return
+        }
+        if (action === 'saveComfyuiSettings') {
+          const mode = body.mode === 'bundled' || body.mode === 'external' ? body.mode : null
+          const url = typeof body.url === 'string' ? body.url.trim() : ''
+          const dir = typeof body.dir === 'string' ? body.dir.trim() : ''
+          if (!mode) {
+            send(res, 400, { error: 'ComfyUI 来源只能是内置（bundled）或已有（external）' })
+            return
+          }
+          if (!url) {
+            send(res, 400, { error: '请填写 ComfyUI 服务地址' })
+            return
+          }
+          send(res, 200, await service.saveComfyUISettings({ mode, url, dir }))
+          return
         }
         if (action === 'setAccepting') {
-          if (typeof body.accepting !== 'boolean') return send(res, 400, { error: 'accepting 必须是布尔值' })
-          return send(res, 200, await service.setAccepting(body.accepting))
+          if (typeof body.accepting !== 'boolean') {
+            send(res, 400, { error: 'accepting 必须是布尔值' })
+            return
+          }
+          send(res, 200, await service.setAccepting(body.accepting))
+          return
         }
         if (action === 'startRuntime' || action === 'stopRuntime') {
           const runtime = body.runtime === 'ollama' || body.runtime === 'comfyui' ? body.runtime : null
-          if (!runtime) return send(res, 400, { error: 'runtime 只能是 ollama 或 comfyui' })
-          if (action === 'stopRuntime') return send(res, 200, await service.stopRuntime(runtime))
+          if (!runtime) {
+            send(res, 400, { error: 'runtime 只能是 ollama 或 comfyui' })
+            return
+          }
+          if (action === 'stopRuntime') {
+            send(res, 200, await service.stopRuntime(runtime))
+            return
+          }
           const executable = typeof body.executable === 'string' ? body.executable.trim() : ''
-          if (!executable) return send(res, 400, { error: '请填写可执行文件路径' })
+          if (!executable) {
+            send(res, 400, { error: '请填写可执行文件路径' })
+            return
+          }
           const args = Array.isArray(body.args) ? body.args.filter((item): item is string => typeof item === 'string') : undefined
-          return send(res, 200, await service.startRuntime(runtime, { executable, ...(args ? { args } : {}) }))
+          send(res, 200, await service.startRuntime(runtime, { executable, ...(args ? { args } : {}) }))
+          return
         }
-        if (action === 'listModels') return send(res, 200, { models: await service.models() })
+        if (action === 'listModels') {
+          send(res, 200, { models: await service.models() })
+          return
+        }
         if (action === 'pullModel') {
           const model = typeof body.model === 'string' ? body.model : ''
-          if (!model.trim()) return send(res, 400, { error: '请填写模型名' })
+          if (!model.trim()) {
+            send(res, 400, { error: '请填写模型名' })
+            return
+          }
           // 长任务：立即返回，进度由 pullProgress 轮询；失败写进进度状态。
           void service.pullModel(model).catch((error: unknown) => {
             ctx.logger.warn(`本地算力：模型下载失败（${error instanceof Error ? error.message : String(error)}）`)
           })
-          return send(res, 202, { started: true })
+          send(res, 202, { started: true })
+          return
         }
-        if (action === 'pullProgress') return send(res, 200, { progress: service.pullProgress() })
+        if (action === 'pullProgress') {
+          send(res, 200, { progress: service.pullProgress() })
+          return
+        }
         if (action === 'removeModel') {
           const model = typeof body.model === 'string' ? body.model : ''
-          if (!model.trim()) return send(res, 400, { error: '请填写模型名' })
+          if (!model.trim()) {
+            send(res, 400, { error: '请填写模型名' })
+            return
+          }
           await service.removeModel(model)
-          return send(res, 200, { removed: true })
+          send(res, 200, { removed: true })
+          return
         }
-        if (action === 'ports') return send(res, 200, { ports: await listWatchedPorts() })
-        if (action === 'storage') return send(res, 200, await storageUsage())
-        if (action === 'clearCache') return send(res, 200, await clearCaches())
+        if (action === 'ports') {
+          send(res, 200, { ports: await listWatchedPorts() })
+          return
+        }
+        if (action === 'storage') {
+          send(res, 200, await storageUsage())
+          return
+        }
+        if (action === 'clearCache') {
+          send(res, 200, await clearCaches())
+          return
+        }
         if (action === 'logs') {
           const maxLines = typeof body.maxLines === 'number' ? body.maxLines : 200
-          return send(res, 200, { lines: await readLogTail(maxLines) })
+          send(res, 200, { lines: await readLogTail(maxLines) })
+          return
         }
-        if (action === 'dockerInfo') return send(res, 200, await dockerInfo())
-        if (action === 'dockerContainers') return send(res, 200, { rows: await listContainers() })
-        if (action === 'dockerImages') return send(res, 200, { rows: await listImages() })
+        if (action === 'dockerInfo') {
+          send(res, 200, await dockerInfo())
+          return
+        }
+        if (action === 'dockerContainers') {
+          send(res, 200, { rows: await listContainers() })
+          return
+        }
+        if (action === 'dockerImages') {
+          send(res, 200, { rows: await listImages() })
+          return
+        }
         if (action === 'dockerControl') {
           const id = typeof body.id === 'string' ? body.id : ''
           const op = body.op === 'start' || body.op === 'stop' ? body.op : null
-          if (!id || !op) return send(res, 400, { error: 'id 与 op（start/stop）必填' })
-          return send(res, 200, { output: await controlContainer(id, op) })
+          if (!id || !op) {
+            send(res, 400, { error: 'id 与 op（start/stop）必填' })
+            return
+          }
+          send(res, 200, { output: await controlContainer(id, op) })
+          return
         }
-        if (action === 'comfyuiDir') return send(res, 200, { dir: service.comfyuiDir() })
+        if (action === 'comfyuiDir') {
+          send(res, 200, { dir: service.comfyuiDir() })
+          return
+        }
         if (action === 'installNode') {
           const repoUrl = typeof body.repoUrl === 'string' ? body.repoUrl : ''
           const nodeName = typeof body.name === 'string' ? body.name : ''
-          if (!repoUrl.trim() || !nodeName.trim()) return send(res, 400, { error: '仓库地址与节点名必填' })
-          return send(res, 200, await service.installNode(repoUrl, nodeName))
+          if (!repoUrl.trim() || !nodeName.trim()) {
+            send(res, 400, { error: '仓库地址与节点名必填' })
+            return
+          }
+          send(res, 200, await service.installNode(repoUrl, nodeName))
+          return
         }
         if (action === 'removeNode') {
           const nodeName = typeof body.name === 'string' ? body.name : ''
-          if (!nodeName.trim()) return send(res, 400, { error: '节点名必填' })
+          if (!nodeName.trim()) {
+            send(res, 400, { error: '节点名必填' })
+            return
+          }
           await service.removeNode(nodeName)
-          return send(res, 200, { removed: true })
+          send(res, 200, { removed: true })
+          return
         }
-        if (action === 'recentTasks') return send(res, 200, { tasks: service.recentTasks })
-        if (action === 'sidecarStatus') return send(res, 200, service.sidecarStatus())
-        if (action === 'sidecarStart') return send(res, 200, await service.sidecarStart())
-        if (action === 'sidecarStop') return send(res, 200, await service.sidecarStop())
+        if (action === 'recentTasks') {
+          send(res, 200, { tasks: service.recentTasks })
+          return
+        }
+        if (action === 'sidecarStatus') {
+          send(res, 200, service.sidecarStatus())
+          return
+        }
+        if (action === 'sidecarStart') {
+          send(res, 200, await service.sidecarStart())
+          return
+        }
+        if (action === 'sidecarStop') {
+          send(res, 200, await service.sidecarStop())
+          return
+        }
         if (action === 'installComponent') {
           const id = typeof body.id === 'string' ? body.id.trim() : ''
-          if (!/^[a-z][a-z0-9-]{1,40}$/.test(id)) return send(res, 400, { error: '组件 id 不合法' })
-          return send(res, 200, await service.installComponent(id))
+          if (!/^[a-z][a-z0-9-]{1,40}$/.test(id)) {
+            send(res, 400, { error: '组件 id 不合法' })
+            return
+          }
+          send(res, 200, await service.installComponent(id))
+          return
         }
         if (action === 'openDataDir') {
           const desktopFiles = ctx.get('desktopFiles') as { canOpen?: () => boolean; open?: (request: { path: string; action: 'open' | 'reveal' }, signal: AbortSignal) => Promise<unknown> } | undefined
-          if (!desktopFiles?.canOpen?.() || !desktopFiles.open) return send(res, 503, { error: '当前宿主无法打开本机目录' })
+          if (!desktopFiles?.canOpen?.() || !desktopFiles.open) {
+            send(res, 503, { error: '当前宿主无法打开本机目录' })
+            return
+          }
           await desktopFiles.open({ path: dataRoot(), action: 'open' }, AbortSignal.timeout(10_000))
-          return send(res, 200, { opened: true })
+          send(res, 200, { opened: true })
+          return
         }
-        return send(res, 400, { error: '未知动作' })
+        send(res, 400, { error: '未知动作' })
+        return
       } catch (error) {
         send(res, 500, { error: error instanceof Error ? error.message : String(error) })
       }

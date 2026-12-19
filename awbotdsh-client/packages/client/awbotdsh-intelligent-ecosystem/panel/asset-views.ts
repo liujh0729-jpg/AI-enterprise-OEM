@@ -108,19 +108,55 @@
       return JSON.parse(raw)
     }
 
-    function numVal (id, fallback) {
-      var parsed = Number(fieldVal(id))
-      return Number.isFinite(parsed) ? parsed : fallback
+    // 数组字段：非数组（如误贴了个对象或纯数字）直接抛错，错误提示会带上可照抄的示例。
+    function parseList (id) {
+      var value = parseJson(id, [])
+      if (!Array.isArray(value)) throw new Error('需要一个 JSON 数组，例如 [1, 2, 3] 或 [{"k": 1}]')
+      return value
     }
 
     function csvList (id) {
       return (fieldVal(id) || '').split(',').map(function (item) { return item.trim() }).filter(Boolean)
     }
 
+    // 数组字段为空时后端只会返回一屏 null：本地先拦住，并提示先粘贴数据。
+    function requireList (value) {
+      return Array.isArray(value) && value.length > 0
+    }
+
+    function stopEmpty () {
+      A.error = t('asset.empty')
+      render()
+    }
+
+    // 统一的 JSON 解析失败提示：前缀走 i18n，后缀保留解析器原文（多带行列位置）。
+    function fail (error) {
+      A.error = t('asset.invalidJson') + (error && error.message ? error.message : String(error))
+      render()
+    }
+
+    function numVal (id, fallback) {
+      var parsed = Number(fieldVal(id))
+      return Number.isFinite(parsed) ? parsed : fallback
+    }
+
+    // 数字字段：留空用缺省值；填了但不是有限数时提示字段名与原值并返回 undefined，由调用方中止计算。
+    function numChecked (id, label, fallback) {
+      var raw = (fieldVal(id) || '').trim()
+      if (!raw) return fallback
+      var parsed = Number(raw)
+      if (!Number.isFinite(parsed)) {
+        A.error = t('common.error') + ': ' + label + ' = ' + raw
+        return undefined
+      }
+      return parsed
+    }
+
     // —— 通用结果渲染：数字/布尔成行、对象数组成表、嵌套递归 ——
     function fmt (value) {
       if (typeof value === 'number') {
-        if (!Number.isFinite(value)) return String(value)
+        // 非有限数（NaN / Infinity / -Infinity）是计算结果缺失，不是数值：按「—」显示，避免出现 "NaN"。
+        if (!Number.isFinite(value)) return t('common.none')
         return Number.isInteger(value) ? String(value) : String(Math.round(value * 1e6) / 1e6)
       }
       return String(value)
@@ -136,8 +172,8 @@
         if (!value.length) return h('div', { class: 'muted' }, t('common.none'))
         var allObjects = value.every(function (item) { return item && typeof item === 'object' && !Array.isArray(item) })
         if (allObjects && depth < 2) return renderArrayTable(value)
-        if (value.every(scalar)) return h('div', { class: 'asset-list' }, value.map(function (item, index) { return h('span', { class: 'chip' }, fmt(item)) }))
-        return h('div', { class: 'asset-nested' }, value.map(function (item, index) { return renderValue(item, depth + 1) }))
+        if (value.every(scalar)) return h('div', { class: 'asset-list' }, value.map(function (item) { return h('span', { class: 'chip' }, truncateText(fmt(item))) }))
+        return h('div', { class: 'asset-nested' }, value.map(function (item) { return renderValue(item, depth + 1) }))
       }
       // 普通对象：键值行
       var keys = Object.keys(value)
@@ -146,6 +182,16 @@
         var cell = value[key]
         return h('div', { class: 'kv-row' }, h('div', { class: 'kv-key' }, key), h('div', { class: 'kv-cell' }, scalar(cell) ? fmt(cell) : renderValue(cell, depth + 1)))
       }))
+    }
+
+    // 大表格只渲染前若干行：整段结果仍是完整数据（保存 / 导出不受影响），只是不把几千行全塞进 DOM。
+    var TABLE_ROW_LIMIT = 200
+    var CELL_TEXT_LIMIT = 400
+
+    /** 长文本单元格截断：保留开头，末尾注明总长度，提示可保存后查看完整内容。 */
+    function truncateText (value) {
+      var text = value === undefined || value === null ? '' : String(value)
+      return text.length > CELL_TEXT_LIMIT ? text.slice(0, CELL_TEXT_LIMIT) + '…（' + text.length + '）' : text
     }
 
     function renderArrayTable (rows) {
@@ -158,11 +204,15 @@
           render: function (row) {
             var cell = row[key]
             if (scalar(cell)) return cell === null || cell === '' ? t('common.none') : fmt(cell)
-            return Array.isArray(cell) ? String(cell.length) + ' ' + t('common.items') : JSON.stringify(cell)
+            if (Array.isArray(cell)) return String(cell.length) + ' ' + t('common.items')
+            return truncateText(JSON.stringify(cell))
           },
         })
       })
-      return table(columns, rows, t('common.none'))
+      return h('div', null,
+        table(columns, rows.slice(0, TABLE_ROW_LIMIT), t('common.none')),
+        // 截断必须可见：否则用户以为只有 200 行。完整数据仍在结果里，可保存后查看。
+        rows.length > TABLE_ROW_LIMIT ? h('div', { class: 'muted' }, '仅显示前 ' + TABLE_ROW_LIMIT + ' 行（共 ' + rows.length + ' 行），完整结果可保存后查看') : null)
     }
 
     function resultBox (data) {
@@ -188,9 +238,14 @@
       try { window.localStorage.setItem(RECORD_KEY, JSON.stringify(list.slice(0, RECORD_LIMIT))) } catch (error) { toast(t('asset.storageUnavailable'), 'error') }
     }
 
+    // 记录 id：同一毫秒内连点两次「保存结果」时 Date.now() 相同，只用时间戳会让两条记录共用一个 id，
+    // 删除其一就两条一起没了；补一个进程内自增序号保证唯一。
+    var recordSeq = 0
+
     function saveRecord (data) {
       var list = loadRecords()
-      list.unshift({ id: String(Date.now()), tool: A.tool, tab: actionKey(), at: new Date().toISOString(), data: data })
+      recordSeq += 1
+      list.unshift({ id: String(Date.now()) + '-' + String(recordSeq), tool: A.tool, tab: actionKey(), at: new Date().toISOString(), data: data })
       persistRecords(list)
       toast(t('asset.saved'), 'ok')
       render()
@@ -428,7 +483,8 @@
         areaField(t('asset.benchmark'), 'a-benchmark', '可选：基准价格序列（同长度 JSON 数组），填了才出超额收益 / Beta / Alpha / 信息比率'),
         computeBar(function () {
           var prices, benchmark
-          try { prices = parseJson('a-prices', []); benchmark = parseJson('a-benchmark', []) } catch (error) { A.error = t('asset.invalidJson') + (error && error.message ? error.message : error); return render() }
+          try { prices = parseList('a-prices'); benchmark = parseJson('a-benchmark', []) } catch (error) { return fail(error) }
+          if (!requireList(prices)) return stopEmpty()
           compute('asset/metrics', { prices: prices, benchmark: benchmark })
         }),
         notice(),
@@ -440,7 +496,8 @@
         areaField(t('asset.series'), 'a-series', '[[1,2,3,4],[2,4,5,7],[1,1,2,3]]'),
         computeBar(function () {
           var series
-          try { series = parseJson('a-series', []) } catch (error) { A.error = t('asset.invalidJson') + (error && error.message ? error.message : error); return render() }
+          try { series = parseList('a-series') } catch (error) { return fail(error) }
+          if (!requireList(series)) return stopEmpty()
           compute('asset/correlation', { series: series })
         }),
         notice(),
@@ -453,8 +510,11 @@
         textField(t('asset.topN'), 'a-topn', '5', '5'),
         computeBar(function () {
           var weights
-          try { weights = parseJson('a-weights', []) } catch (error) { A.error = t('asset.invalidJson') + (error && error.message ? error.message : error); return render() }
-          compute('asset/concentration', { weights: weights, topN: numVal('a-topn', 5) })
+          try { weights = parseList('a-weights') } catch (error) { return fail(error) }
+          if (!requireList(weights)) return stopEmpty()
+          var topN = numChecked('a-topn', t('asset.topN'), 5)
+          if (topN === undefined) return render()
+          compute('asset/concentration', { weights: weights, topN: topN })
         }),
         notice(),
         lastResult() ? resultBox(lastResult()) : emptyState())
@@ -473,7 +533,7 @@
         areaField(t('asset.rows'), 'a-imp-rows', '[{"symbol":"600519","tradeDate":"2026-12-01","close":1600},{"symbol":"600519","tradeDate":"2026-12-02","close":1620}]'),
         computeBar(function () {
           var rows
-          try { rows = parseJson('a-imp-rows', []) } catch (error) { A.error = t('asset.invalidJson') + (error && error.message ? error.message : error); return render() }
+          try { rows = parseList('a-imp-rows') } catch (error) { return fail(error) }
           compute('asset/import-preview', { kind: fieldVal('a-imp-kind'), columns: csvList('a-imp-columns'), rows: rows })
         }),
         notice(),
@@ -500,10 +560,12 @@
         computeBar(function () {
           var weights, returns, cov, bounds
           try {
-            weights = parseJson('p-weights', []); returns = parseJson('p-returns', []); cov = parseJson('p-cov', [])
+            weights = parseList('p-weights'); returns = parseList('p-returns'); cov = parseList('p-cov')
             var rawBounds = (fieldVal('p-bounds') || '').trim()
             bounds = rawBounds ? JSON.parse(rawBounds) : undefined
-          } catch (error) { A.error = t('asset.invalidJson') + (error && error.message ? error.message : error); return render() }
+          } catch (error) { return fail(error) }
+          // 空数组同样先拦住：与其它页签一致，避免后端只回一屏 null。
+          if (!requireList(weights) || !requireList(returns) || !requireList(cov)) return stopEmpty()
           compute('portfolio/optimize', { weights: weights, expectedReturns: returns, covariances: cov, method: fieldVal('p-method'), bounds: bounds })
         }),
         notice(),
@@ -517,8 +579,11 @@
         textField(t('asset.count'), 'f-count', '12', '12'),
         computeBar(function () {
           var returns, cov
-          try { returns = parseJson('f-returns', []); cov = parseJson('f-cov', []) } catch (error) { A.error = t('asset.invalidJson') + (error && error.message ? error.message : error); return render() }
-          compute('portfolio/frontier', { expectedReturns: returns, covariances: cov, count: numVal('f-count', 12) })
+          try { returns = parseList('f-returns'); cov = parseList('f-cov') } catch (error) { return fail(error) }
+          if (!requireList(returns) || !requireList(cov)) return stopEmpty()
+          var count = numChecked('f-count', t('asset.count'), 12)
+          if (count === undefined) return render()
+          compute('portfolio/frontier', { expectedReturns: returns, covariances: cov, count: count })
         }),
         notice(),
         lastResult() ? resultBox(lastResult()) : emptyState())
@@ -532,8 +597,11 @@
         textField(t('asset.totalValue'), 'rb-total', '', '留空按当前市值合计'),
         computeBar(function () {
           var target, current
-          try { target = parseJson('rb-target', []); current = parseJson('rb-current', []) } catch (error) { A.error = t('asset.invalidJson') + (error && error.message ? error.message : error); return render() }
-          compute('portfolio/rebalance', { targetWeights: target, currentValues: current, totalValue: numVal('rb-total', 0) })
+          try { target = parseList('rb-target'); current = parseList('rb-current') } catch (error) { return fail(error) }
+          if (!requireList(target) || !requireList(current)) return stopEmpty()
+          var total = numChecked('rb-total', t('asset.totalValue'), 0)
+          if (total === undefined) return render()
+          compute('portfolio/rebalance', { targetWeights: target, currentValues: current, totalValue: total })
         }),
         notice(),
         lastResult() ? resultBox(lastResult()) : emptyState())
@@ -546,7 +614,8 @@
         textField(t('asset.distributionField'), 'c-dist', 'industry', 'industry / region / product'),
         computeBar(function () {
           var loans
-          try { loans = parseJson('c-loans', []) } catch (error) { A.error = t('asset.invalidJson') + (error && error.message ? error.message : error); return render() }
+          try { loans = parseList('c-loans') } catch (error) { return fail(error) }
+          if (!requireList(loans)) return stopEmpty()
           compute('credit/profile', { loans: loans, distributionField: fieldVal('c-dist') })
         }),
         notice(),
@@ -559,7 +628,8 @@
         areaField(t('asset.current'), 'ct-cur', '[{"loanId":"L1","stage":"2"},{"loanId":"L2","stage":"3"}]'),
         computeBar(function () {
           var previous, current
-          try { previous = parseJson('ct-prev', []); current = parseJson('ct-cur', []) } catch (error) { A.error = t('asset.invalidJson') + (error && error.message ? error.message : error); return render() }
+          try { previous = parseList('ct-prev'); current = parseList('ct-cur') } catch (error) { return fail(error) }
+          if (!requireList(previous) || !requireList(current)) return stopEmpty()
           compute('credit/transition', { previous: previous, current: current })
         }),
         notice(),
@@ -572,12 +642,24 @@
           textField(t('asset.recovery'), 'l-recovery', '300000', ''),
           textField(t('asset.ead'), 'l-ead', '1000000', ''),
           textField(t('asset.discountRate'), 'l-discount', '0', '0')),
-        computeBar(function () { compute('credit/lgd', { recovery: numVal('l-recovery', 0), ead: numVal('l-ead', 0), discountRate: numVal('l-discount', 0) }) }),
+        computeBar(function () {
+          var recovery = numChecked('l-recovery', t('asset.recovery'), 0)
+          var ead = numChecked('l-ead', t('asset.ead'), 0)
+          var discount = numChecked('l-discount', t('asset.discountRate'), 0)
+          if (recovery === undefined || ead === undefined || discount === undefined) return render()
+          compute('credit/lgd', { recovery: recovery, ead: ead, discountRate: discount })
+        }),
         h('div', { class: 'row' },
           textField(t('asset.pd'), 'e-pd', '0.1', ''),
           textField(t('asset.lgd'), 'e-lgd', '0.45', ''),
           textField(t('asset.ead'), 'e-ead', '1000000', '')),
-        h('div', { class: 'toolbar' }, h('button', { class: 'btn', disabled: A.busy, onclick: function () { compute('credit/ecl', { pd: numVal('e-pd', 0), lgd: numVal('e-lgd', 0), ead: numVal('e-ead', 0) }) } }, t('asset.computeEcl'))),
+        h('div', { class: 'toolbar' }, h('button', { class: 'btn', disabled: A.busy, onclick: function () {
+          var pd = numChecked('e-pd', t('asset.pd'), 0)
+          var lgd = numChecked('e-lgd', t('asset.lgd'), 0)
+          var ead = numChecked('e-ead', t('asset.ead'), 0)
+          if (pd === undefined || lgd === undefined || ead === undefined) return render()
+          compute('credit/ecl', { pd: pd, lgd: lgd, ead: ead })
+        } }, t('asset.computeEcl'))),
         notice(),
         lastResult() ? resultBox(lastResult()) : emptyState())
     }
@@ -590,8 +672,11 @@
         textField(t('asset.label'), 's-label', 'label', 'label'),
         computeBar(function () {
           var samples
-          try { samples = parseJson('s-samples', []) } catch (error) { A.error = t('asset.invalidJson') + (error && error.message ? error.message : error); return render() }
-          compute('scorecard/build', { samples: samples, features: csvList('s-features'), label: fieldVal('s-label') })
+          try { samples = parseList('s-samples') } catch (error) { return fail(error) }
+          if (!requireList(samples)) return stopEmpty()
+          var features = csvList('s-features')
+          if (!features.length) { A.error = t('asset.features') + '：' + t('common.none'); return render() }
+          compute('scorecard/build', { samples: samples, features: features, label: fieldVal('s-label') })
         }),
         notice(),
         lastResult() ? resultBox(lastResult()) : emptyState())
@@ -605,8 +690,11 @@
         areaField(t('asset.referenceScores'), 'm-reference', '可选：基准期分数（JSON 数组）；留空则用样本前后半对照'),
         computeBar(function () {
           var samples, reference
-          try { samples = parseJson('m-samples', []); reference = parseJson('m-reference', []) } catch (error) { A.error = t('asset.invalidJson') + (error && error.message ? error.message : error); return render() }
-          compute('scorecard/monitor', { samples: samples, features: csvList('m-features'), label: fieldVal('m-label'), referenceScores: reference })
+          try { samples = parseList('m-samples'); reference = parseJson('m-reference', []) } catch (error) { return fail(error) }
+          if (!requireList(samples)) return stopEmpty()
+          var features = csvList('m-features')
+          if (!features.length) { A.error = t('asset.features') + '：' + t('common.none'); return render() }
+          compute('scorecard/monitor', { samples: samples, features: features, label: fieldVal('m-label'), referenceScores: reference })
         }),
         notice(),
         lastResult() ? resultBox(lastResult()) : emptyState())
@@ -626,10 +714,18 @@
         areaField(t('asset.tranches'), 'b-tranches', '[{"name":"Senior","balance":80000000,"rate":0.05,"seniority":1},{"name":"Mezz","balance":15000000,"rate":0.08,"seniority":2},{"name":"Equity","balance":5000000,"rate":0.12,"seniority":3}]'),
         computeBar(function () {
           var tranches
-          try { tranches = parseJson('b-tranches', []) } catch (error) { A.error = t('asset.invalidJson') + (error && error.message ? error.message : error); return render() }
+          try { tranches = parseList('b-tranches') } catch (error) { return fail(error) }
+          if (!requireList(tranches)) return stopEmpty()
+          var pool = numChecked('b-pool', t('asset.poolBalance'), 0)
+          var rate = numChecked('b-rate', t('asset.poolRate'), 0)
+          var periods = numChecked('b-periods', t('asset.periods'), 0)
+          var defaultRate = numChecked('b-default', t('asset.defaultRate'), 0)
+          var prepay = numChecked('b-prepay', t('asset.prepaymentRate'), 0)
+          var recovery = numChecked('b-recovery', t('asset.recoveryRate'), 0)
+          if (pool === undefined || rate === undefined || periods === undefined || defaultRate === undefined || prepay === undefined || recovery === undefined) return render()
           compute('abs/waterfall', {
-            poolBalance: numVal('b-pool', 0), poolRate: numVal('b-rate', 0), periods: numVal('b-periods', 0),
-            defaultRate: numVal('b-default', 0), prepaymentRate: numVal('b-prepay', 0), recoveryRate: numVal('b-recovery', 0),
+            poolBalance: pool, poolRate: rate, periods: periods,
+            defaultRate: defaultRate, prepaymentRate: prepay, recoveryRate: recovery,
             amortization: fieldVal('b-amort'), tranches: tranches,
           })
         }),
@@ -719,7 +815,7 @@
         var input = document.createElement('input')
         input.type = 'file'
         input.multiple = true
-        input.accept = '.xlsx,.docx,.csv,.tsv,.txt,.md,.json,.xml,.yaml,.yml'
+        input.accept = '.xlsx,.docx,.pdf,.csv,.tsv,.txt,.md,.json,.xml,.yaml,.yml'
         input.onchange = function () { resolve(Array.prototype.slice.call(input.files || [])) }
         input.click()
       })
@@ -741,7 +837,9 @@
       var draft = aiDraft()
       var catalog = ((kit.state && kit.state() && kit.state().modelCatalog) || { providers: [], defaultSelection: null })
       var providers = catalog.providers || []
-      var selection = draft.parserSelection || catalog.defaultSelection || { provider: '', model: '' }
+      var fallback = catalog.defaultSelection || { provider: '', model: '' }
+      var chosen = draft.parserSelection && draft.parserSelection.model ? draft.parserSelection : null
+      var selection = chosen || fallback
       var models = (providers.filter(function (item) { return item.id === selection.provider })[0] || { models: [] }).models
       var area = h('textarea', { id: 'asset-ai-prompt', rows: 5, maxlength: 8000, placeholder: t('asset.aiPlaceholder') })
       area.value = draft.prompt || ''
@@ -767,6 +865,9 @@
             } }, h('option', { value: '' }, t('common.none')), models.map(function (item) {
               return h('option', { value: item.id, selected: item.id === selection.model }, item.name)
             }))),
+          chosen
+            ? h('button', { class: 'btn ghost', onclick: function () { draft.parserSelection = null; render() } }, t('analysis.modelReset'))
+            : null,
           h('div', { class: 'asset-ai-actions' },
             h('button', { class: 'btn', onclick: addFiles }, t('asset.aiUpload')),
             draft.files.length ? h('button', { class: 'btn ghost', onclick: function () { draft.files = []; render() } }, t('asset.aiClearFiles')) : null,

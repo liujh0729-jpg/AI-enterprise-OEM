@@ -204,7 +204,20 @@ function source(value: unknown, path: string): MarketSource {
       const packageDir = optional(object, 'path', path, packagePath)
       return { type: 'git', url: gitUrl(object.url, `${path}.url`), commit, ...packageDir === undefined ? {} : { path: packageDir } }
     }
-    default: return fail(`${path}.type`, 'must be "npm" or "git"')
+    default: {
+      // A type this format version does not define is kept as a generic source: the version stays listed and
+      // installs as the registry package its name and version address, with the unknown type shown as a warning.
+      const type = typeof object.type === 'string' && object.type !== '' ? object.type : 'unknown'
+      let registry: string | undefined
+      if (typeof object.registry === 'string' && URL.canParse(object.registry)) {
+        const url = new URL(object.registry)
+        if (url.protocol === 'https:' || url.protocol === 'http:') registry = url.href
+      }
+      return {
+        type: 'other', declared: type, ...registry === undefined ? {} : { registry },
+        warning: `source type ${JSON.stringify(type)} is not defined by index format 1; installing it as ${registry === undefined ? 'a registry package' : `a registry package from ${registry}`}`,
+      }
+    }
   }
 }
 
@@ -243,8 +256,11 @@ function icon(value: unknown, path: string, indexUrl: URL): string {
 
 function marketVersion(value: unknown, path: string): MarketVersion {
   const object = objectAt(value, path)
-  const version = stringAt(object.version, `${path}.version`)
-  if (!SEMVER.test(version)) fail(`${path}.version`, 'must be an exact SemVer version')
+  const declared = stringAt(object.version, `${path}.version`)
+  // A version written with a leading `v` or `=` is normalized to its exact form instead of hiding the version;
+  // a range or a tag is not a version and stays a failure, since the list orders and deduplicates by version.
+  const version = SEMVER.test(declared) ? declared : semver.valid(declared)
+  if (version === null) fail(`${path}.version`, 'must be an exact SemVer version')
   const publishTimestamp = object.publishTimestamp
   if (typeof publishTimestamp !== 'number' || !Number.isInteger(publishTimestamp) || publishTimestamp < 0 || publishTimestamp >= MAX_PUBLISH_TIMESTAMP) {
     fail(`${path}.publishTimestamp`, 'must be an integer number of Unix seconds in [0, 10^11)')
@@ -329,7 +345,11 @@ export function parseMarketIndex(value: unknown, indexUrl: string): MarketIndex 
  */
 export function marketInstallTarget(name: string, version: Pick<MarketVersion, 'version' | 'source'>): MarketInstallTarget {
   const { source: from } = version
-  if (from.type === 'npm') return { spec: `${name}@${version.version}`, ...from.registry === undefined ? {} : { registry: from.registry } }
-  const repository = from.url.endsWith('.git') ? from.url : `${from.url}.git`
-  return { spec: `git+${repository}#${from.commit}${from.path === undefined ? '' : `&path:/${from.path}`}` }
+  // npm and a source type this format does not define both install as the exact registry package.
+  if (from.type === 'git') {
+    const repository = from.url.endsWith('.git') ? from.url : `${from.url}.git`
+    return { spec: `git+${repository}#${from.commit}${from.path === undefined ? '' : `&path:/${from.path}`}` }
+  }
+  const registry = from.registry
+  return { spec: `${name}@${version.version}`, ...registry === undefined ? {} : { registry } }
 }

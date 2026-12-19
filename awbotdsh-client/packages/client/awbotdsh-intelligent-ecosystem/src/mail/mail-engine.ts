@@ -10,15 +10,20 @@ import { mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describeMailError } from './mail-errors.ts'
 import {
-  appendDraft, attachmentPartsOf, buildDraftRaw, deleteByKey, downloadAttachmentPart, findDraftsFolder,
-  findSentFolder, listAttachments, listFolderMessages, listFolders, moveByKey, readByKey, receiveImap,
-  receivePop3, sendViaSmtp, setFlagByKey,
+  appendDraft, appendSent, attachmentPartsOf, buildDraftRaw, createFolder, deleteByKey, deleteFolder,
+  downloadAttachmentPart, exportRawMessage, findDraftsFolder, findSentFolder, listAttachments, listFolderMessages,
+  listFolders, moveByKey, moveToJunk, notJunk, readByKey, receiveImap, receivePop3, renameFolder, searchImap,
+  sendViaSmtp, setFlagByKey,
   type ImapClientLike, type MailFolder, type MessageParser, type ParsedMessage, type PopLines,
   type ReceivedMail, type SmtpTransportLike,
 } from './mail-net.ts'
 import {
   MAIL_LIMITS, type MailAccount, type MailDraft, type MailRule, type MailStore,
 } from './mail-state.ts'
+import {
+  briefingPrompt, cleanPrompt, digestPrompt, extractHtml, htmlMailPrompt, parseAiRules, parseCleanDecisions,
+  parseSplitViews, rulesPrompt, sanitizeGeneratedHtml, splitPrompt, stylePrompt, type AiRuleDraft, type SplitView,
+} from './mail-ai.ts'
 
 /** 按名字读写口令的通道（由装配层的凭据服务提供）。 */
 export interface MailSecrets {
@@ -43,10 +48,24 @@ export interface MailChannels {
   secret(account: MailAccount, kind: 'incoming' | 'outgoing'): Promise<string>
 }
 
+/** 一次生成要额外带上的用户设置：提示词与技能包正文。 */
+export interface GenerationStyle {
+  /** 用户附加的回复提示词。 */
+  instruction?: string
+  /** 技能包名称与正文，拼进系统提示。 */
+  skills?: Array<{ name: string; content: string }>
+  /** 本次使用的模型；省略时用客户端默认文本模型。 */
+  model?: { provider: string; model: string }
+}
+
 /** 摘要与草稿的生成器。 */
 export interface MailGeneration {
-  summarize(mail: ReceivedMail, persona: MailPersona | null, knowledge: string): Promise<string>
-  draft(mail: ReceivedMail, persona: MailPersona | null, knowledge: string): Promise<{ subject: string; body: string }>
+  summarize(mail: ReceivedMail, persona: MailPersona | null, knowledge: string, style?: GenerationStyle): Promise<string>
+  draft(mail: ReceivedMail, persona: MailPersona | null, knowledge: string, style?: GenerationStyle): Promise<{ subject: string; body: string }>
+  /** 从草稿修改里提炼可复用记忆；宿主没有模型时返回空数组。 */
+  learn?(prompt: string): Promise<Array<{ content: string; kind: 'fact' | 'procedure' }>>
+  /** 通用纯文本补全：AI 规则、拆分、清理、摘要与风格学习共用。 */
+  ask?(system: string, prompt: string): Promise<string>
 }
 
 /** 引擎依赖。 */
@@ -58,6 +77,19 @@ export interface MailEngineDeps {
   parse: MessageParser
   personas(): Promise<MailPersona[]>
   knowledge(query: string): Promise<string>
+  /** 读取技能包正文；宿主没有技能服务时缺省。 */
+  skill?(name: string): Promise<string>
+  /** 列出可用技能包（名称与说明），供自动回复设置选择。 */
+  listSkills?(): Promise<Array<{ name: string; description: string }>>
+  /** 宿主自动化任务（Schedule）的管理面；缺席时无法把收信放进自动任务。 */
+  schedule?: {
+    create(request: {
+      title: string
+      prompt: string
+      timing: { readonly kind: 'cron'; readonly cron: { readonly expression: string; readonly time_zone: string } }
+    }): Promise<{ id: string }>
+    edit(request: { id: string; action: 'delete'; expectedUpdatedAt?: string | null }): Promise<unknown>
+  }
   /** 附件保存目录；缺省时拒绝下载，避免把附件写到未知位置。 */
   attachmentsDir?: string
 }
@@ -163,14 +195,22 @@ export class MailEngine {
         return this.bindings(this.account(needId(input)).id)
       case 'automation':
         return store.automation(this.account(needId(input)).id)
+      case 'skills':
+        return this.deps.listSkills === undefined ? [] : await this.deps.listSkills()
+      case 'schedule-sync':
+        return this.scheduleSync(input)
       case 'test-account':
         return this.test(needId(input))
       case 'sync':
         return this.sync(needId(input))
+      case 'sync-all':
+        return this.syncAll()
       case 'create-account':
         return this.createAccount(input)
       case 'save-account-meta':
         return this.saveAccountMeta(input)
+      case 'toggle-account':
+        return this.toggleAccount(input)
       case 'remove-account': {
         const id = this.account(needId(input)).id
         store.removeAccount(id)
@@ -184,6 +224,7 @@ export class MailEngine {
       case 'update-draft':
         return store.updateDraft(field(input.id), {
           subject: input.subject, body: input.body, cc: input.cc, bcc: input.bcc, sendAt: input.sendAt,
+          inReplyTo: input.inReplyTo, references: input.references,
         })
       case 'delete-draft':
         store.removeDraft(field(input.id))
@@ -202,6 +243,12 @@ export class MailEngine {
         return this.readMessage(input)
       case 'folders':
         return this.folders(needId(input))
+      case 'create-folder':
+        return this.mutateFolder('create', input)
+      case 'rename-folder':
+        return this.mutateFolder('rename', input)
+      case 'delete-folder':
+        return this.mutateFolder('delete', input)
       case 'folder-messages':
         return this.folderMessages(input)
       case 'attachments':
@@ -214,8 +261,32 @@ export class MailEngine {
         return this.mark(input)
       case 'delete-message':
         return this.deleteMessage(input)
+      case 'junk':
+        return this.setJunk(input, true)
+      case 'not-junk':
+        return this.setJunk(input, false)
+      case 'export-message':
+        return this.exportMessage(input)
       case 'labels':
         return store.labels()
+      case 'memories':
+        return store.allMemories(this.account(needId(input)).id)
+      case 'remove-memory':
+        return { removed: store.removeMemory(field(input.id, 64)) }
+      case 'learn-from-edit':
+        return this.learnFromEdit(input)
+      case 'ai-rule':
+        return this.aiRule(input)
+      case 'ai-split':
+        return this.aiSplit(input)
+      case 'ai-clean':
+        return this.aiClean(input)
+      case 'ai-digest':
+        return this.aiDigest(input)
+      case 'ai-style':
+        return this.aiStyle(input)
+      case 'ai-briefing':
+        return this.aiBriefing(input)
       case 'tag':
         return store.tagEntry(needId(input), field(input.key, 300), field(input.label, 40), input.on === true)
       case 'priority':
@@ -262,6 +333,18 @@ export class MailEngine {
         return store.contacts()
       case 'remove-contact':
         return { removed: store.removeContact(field(input.address, 320)) }
+      case 'contact-groups':
+        return store.contactGroups()
+      case 'set-contact-group':
+        return store.setContactGroup(field(input.address, 320), field(input.group, 40))
+      case 'blocked-recipients':
+        return store.blockedRecipients()
+      case 'block-recipient':
+        return store.addBlocked(field(input.address, 320), 'manual', field(input.note, 200))
+      case 'unblock-recipient':
+        return { removed: store.removeBlocked(field(input.address, 320)) }
+      case 'ai-html':
+        return this.aiHtml(input)
       case 'clear-index':
         return {
           removed: store.clearIndex(
@@ -342,6 +425,14 @@ export class MailEngine {
     return this.account(account.id)
   }
 
+  /** 启用/停用一个账号：停用后定时与实时收信都不再处理它（见 `dueAccounts`）。 */
+  private toggleAccount(input: Record<string, unknown>): MailAccount {
+    const account = this.account(needId(input))
+    if (typeof input.enabled !== 'boolean') throw new Error('缺少启用状态（enabled 必须是布尔值）')
+    this.deps.store.patchAccount(account.id, { enabled: input.enabled })
+    return this.account(account.id)
+  }
+
   private async probeIncoming(account: MailAccount): Promise<EndpointProbe> {
     if (account.imapHost === null) return { ok: false, message: '未配置收信服务器' }
     if (account.protocol === 'POP3') {
@@ -399,6 +490,24 @@ export class MailEngine {
     }
   }
 
+  /**
+   * 同步全部启用账号并逐个报告结果：一个账号失败不阻断其余账号。
+   * @returns 每个账号的收信结果与失败原因。
+   */
+  async syncAll(): Promise<Array<{ id: string; name: string; report: SyncReport; error: string | null }>> {
+    const out: Array<{ id: string; name: string; report: SyncReport; error: string | null }> = []
+    for (const account of this.deps.store.state.accounts) {
+      if (!account.enabled || account.imapHost === null) continue
+      try {
+        const report = await this.sync(account.id)
+        out.push({ id: account.id, name: account.name, report, error: null })
+      } catch (error) {
+        out.push({ id: account.id, name: account.name, report: { received: 0, drafted: 0, failed: 0 }, error: reason(error) })
+      }
+    }
+    return out
+  }
+
   /** 收取一个账号的新邮件，并按规则与自动化设置生成摘要、草稿或自动回复。 */
   private async syncOnce(id: string): Promise<SyncReport> {
     const store = this.deps.store
@@ -415,15 +524,22 @@ export class MailEngine {
     }
     const options = { unreadOnly: automation.unreadOnly, limit: FETCH_LIMIT, seen, autoRead: automation.autoRead, markSeen }
     let mails: ReceivedMail[]
+    let client: ImapClientLike | undefined
     try {
-      mails = account.protocol === 'POP3'
-        ? await receivePop3(await this.deps.channels.pop3(account), this.deps.parse, account, { ...options, secret })
-        : await receiveImap(await this.deps.channels.imap(account, secret), this.deps.parse, account, options)
+      if (account.protocol === 'POP3') {
+        mails = await receivePop3(await this.deps.channels.pop3(account), this.deps.parse, account, { ...options, secret })
+      } else {
+        client = await this.deps.channels.imap(account, secret)
+        mails = await receiveImap(client, this.deps.parse, account, options)
+      }
     } catch (error) {
       // 收信失败要落在账号状态上，让面板显示可操作的中文原因，而不是上游英文原文。
       const failure = describeMailError(error, account)
       store.recordOutcome(id, failure)
       throw new Error(failure.message)
+    } finally {
+      // 定时与实时收信每分钟都可能跑一轮：不登出就会不断累积 IMAP 会话。
+      await client?.logout().catch(() => undefined)
     }
     if (mails.length > 0) {
       store.mergeIndex(id, mails.map(mail => ({
@@ -440,6 +556,18 @@ export class MailEngine {
       store.touchContacts(id, mails.map(mail => ({ address: mail.fromAddress, name: mail.fromName })), new Date().toISOString())
     }
     const persona = await this.persona(id)
+    // 技能包正文在每轮开始读一次；缺失或读取失败只跳过该技能。
+    const style: GenerationStyle = {}
+    if (automation.instruction.trim() !== '') style.instruction = automation.instruction.trim()
+    if (automation.skills.length > 0 && this.deps.skill !== undefined) {
+      const loaded = await Promise.all(automation.skills.map(async name => {
+        const content = await this.deps.skill?.(name).catch(() => '')
+        return content === undefined || content.trim() === '' ? null : { name, content: content.slice(0, 4000) }
+      }))
+      const skills = loaded.filter((item): item is { name: string; content: string } => item !== null)
+      if (skills.length > 0) style.skills = skills
+    }
+    if (automation.model && automation.model.provider && automation.model.model) style.model = automation.model
     const dayKey = new Date().toISOString().slice(0, 10)
     let drafted = 0
     let failed = 0
@@ -461,6 +589,17 @@ export class MailEngine {
         })
         continue
       }
+      // 移动/标签/删除/转发是服务器动作：执行后不再生成摘要或草稿。
+      if (rule !== undefined && ['move', 'label', 'delete', 'forward'].includes(rule.action)) {
+        const outcome = await this.applyRuleAction(account, mail, rule)
+        store.addRecord({
+          accountId: id, key: mail.key, subject: mail.subject, fromAddress: mail.fromAddress,
+          action: `RULE_${rule.action.toUpperCase()}`,
+          receivedAt: mail.receivedAt, status: outcome.ok ? 'done' : 'failed',
+          summary: outcome.detail, errorCode: outcome.ok ? null : outcome.detail.slice(0, 64),
+        })
+        continue
+      }
       const chosen = rule === undefined || rule.action === 'auto_read'
         ? automation.actions
         : rule.action === 'summary' ? ['SUMMARY'] : ['DRAFT']
@@ -474,18 +613,27 @@ export class MailEngine {
         const wanted = chosen.includes('DRAFT') ? await this.deps.knowledge(query).catch(() => '') : ''
         let summary: string | null = null
         if (chosen.includes('SUMMARY')) {
-          summary = (await this.deps.generation.summarize(mail, persona, wanted)).slice(0, MAIL_LIMITS.summaryChars)
+          summary = (await this.deps.generation.summarize(mail, persona, wanted, style)).slice(0, MAIL_LIMITS.summaryChars)
         }
         if (!chosen.includes('DRAFT')) {
           store.addRecord({ ...base, status: 'done', summary, errorCode: null })
           continue
         }
-        const draft = await this.deps.generation.draft(mail, persona, wanted)
+        // 学到的记忆按发件人取：全局、域名、具体地址，越具体越靠前。
+        const memories = store.memoriesFor(id, mail.fromAddress)
+        const styled: GenerationStyle = memories.length === 0
+          ? style
+          : { ...style, instruction: [style.instruction ?? '', `已知事实与偏好：\n${memories.map(row => `- ${row.content}`).join('\n')}`].filter(Boolean).join('\n') }
+        const draft = await this.deps.generation.draft(mail, persona, wanted, styled)
         const saved = store.addDraft({
           accountId: id, subject: draft.subject, body: withSignature(draft.body, account), toAddress: mail.fromAddress,
+          // 原样保留 AI 文本与来信，发送时对比用户修改来学习记忆。
+          aiOriginal: draft.body,
+          sourceText: mail.text.slice(0, 4000),
         })
         drafted += 1
-        const auto = await this.tryAutoSend(store.account(id) ?? account, saved.id, mail, dayKey)
+        const auto = await this.tryAutoSend(
+          store.account(id) ?? account, saved.id, mail, dayKey, automation.replyMode === 'send')
         store.addRecord({
           ...base,
           action: auto.sent ? `${action}+AUTO_SENT` : action,
@@ -510,10 +658,10 @@ export class MailEngine {
 
   /** 自动回复：开关、每日上限、自动邮件与同一发件人 24 小时冷却共同决定是否寄出。 */
   private async tryAutoSend(
-    account: MailAccount, draftId: string, mail: ReceivedMail, dayKey: string,
+    account: MailAccount, draftId: string, mail: ReceivedMail, dayKey: string, allowAutoSend = false,
   ): Promise<{ sent: boolean; error: string | null }> {
     const store = this.deps.store
-    if (!account.autoSend || store.autoSendQuotaLeft(account, dayKey) <= 0) return { sent: false, error: null }
+    if ((!account.autoSend && !allowAutoSend) || store.autoSendQuotaLeft(account, dayKey) <= 0) return { sent: false, error: null }
     if (AUTO_MAIL.test(mail.fromAddress) || mail.autoMail) return { sent: false, error: null }
     if (store.repliedRecently(account.id, mail.fromAddress, Date.now(), AUTO_REPLY_COOLDOWN_MS)) {
       return { sent: false, error: null }
@@ -526,6 +674,8 @@ export class MailEngine {
       const result = await sendViaSmtp(transport, account, {
         toAddress: draft.toAddress, cc: draft.cc, bcc: draft.bcc, subject: draft.subject, body: draft.body,
         html: draft.html, readReceipt: draft.readReceipt, importance: draft.importance,
+        ...(draft.inReplyTo !== undefined ? { inReplyTo: draft.inReplyTo } : {}),
+        ...(draft.references !== undefined ? { references: draft.references } : {}),
         ...(draft.attachments !== undefined && draft.attachments.length > 0 ? { attachments: draft.attachments } : {}),
       }, secret)
       store.markDraftSent(draft.id, typeof (result as { messageId?: unknown } | null)?.messageId === 'string'
@@ -533,6 +683,8 @@ export class MailEngine {
         : '')
       store.markAutoSent(account.id, dayKey)
       store.recordAutoReply(account.id, mail.fromAddress, new Date().toISOString())
+      // 已发送副本是尽力而为：保存失败不回滚自动回复。
+      await this.saveSentCopy(account, draft)
       return { sent: true, error: null }
     } catch (error) {
       // 自动回复失败不回滚草稿：用户仍可在草稿箱里手动发送。
@@ -610,6 +762,8 @@ export class MailEngine {
       readReceipt: input.readReceipt === true,
       importance: input.importance === 'high' ? 'high' : input.importance === 'low' ? 'low' : 'normal',
       attachments: await this.materializeAttachments(account, Array.isArray(input.attachments) ? input.attachments : []),
+      inReplyTo: field(input.inReplyTo, 300),
+      references: field(input.references, 1000),
     })
     if (input.sendNow === true) {
       await this.send(draft.id)
@@ -625,7 +779,12 @@ export class MailEngine {
         if (target === undefined) throw new Error('未找到草稿箱文件夹')
         const raw = buildDraftRaw(
           { name: account.name, address: account.email },
-          { to, cc: field(input.cc, 320), subject: subject || '（无主题）', body },
+          {
+            to, cc: field(input.cc, 320), subject: subject || '（无主题）', body,
+            html: input.html === true,
+            inReplyTo: field(input.inReplyTo, 300),
+            references: field(input.references, 1000),
+          },
         )
         await appendDraft(client, target.path, raw)
       } finally {
@@ -710,21 +869,51 @@ export class MailEngine {
       current.items.push(row)
     }
     return [...groups.values()]
-      .map(group => ({
-        ...group,
-        items: [...group.items]
+      .map((group) => {
+        const items = [...group.items]
           .sort((left, right) => Date.parse(right.receivedAt) - Date.parse(left.receivedAt))
-          .slice(0, 5),
-      }))
+        const latest = items[0]
+        // 会话状态：我们最后发过信就是等待对方，否则对方最新一封未读就是待回复。
+        const lastSent = this.deps.store.state.drafts
+          .filter(draft => draft.status === 'SENT' && draft.accountId === group.accountId
+            && normalizeSubject(draft.subject) === normalizeSubject(group.subject))
+          .sort((left, right) => Date.parse(right.sentAt ?? right.createdAt) - Date.parse(left.sentAt ?? left.createdAt))[0]
+        const sentLater = lastSent !== undefined && latest !== undefined
+          && Date.parse(lastSent.sentAt ?? lastSent.createdAt) >= Date.parse(latest.receivedAt)
+        const status: 'toReply' | 'awaiting' | 'fyi' = sentLater
+          ? 'awaiting'
+          : latest?.unread === true ? 'toReply' : 'fyi'
+        return { ...group, items: items.slice(0, 5), status }
+      })
       .sort((left, right) => Date.parse(right.lastAt) - Date.parse(left.lastAt))
       .slice(0, positive(input.pageSize, 30))
   }
 
   /** 本地搜索：主题、发件人地址与名称的模糊匹配。 */
-  private searchInbox(input: Record<string, unknown>): Array<Record<string, unknown>> {
+  private async searchInbox(input: Record<string, unknown>): Promise<Array<Record<string, unknown>>> {
     const query = field(input.query, 120)
     if (query === '') throw new Error('请输入搜索关键词')
-    return this.unified({ ...input, query, limit: positive(input.limit, 50) })
+    const local = this.unified({ ...input, query, limit: positive(input.limit, 50) })
+    // IMAP 账号再做一次服务端搜索（含正文）；失败只保留本地结果，不让搜索整体报错。
+    const accountId = typeof input.accountId === 'string' && input.accountId !== '' ? input.accountId : ''
+    const account = accountId === '' ? undefined : this.deps.store.account(accountId)
+    if (account === undefined || account.protocol !== 'IMAP' || account.imapHost === null) return local
+    try {
+      const client = await this.deps.channels.imap(account, await this.deps.channels.secret(account, 'incoming'))
+      try {
+        const server = await searchImap(client, query, positive(input.limit, 50))
+        const seen = new Set(local.map(row => String((row as { key?: unknown }).key ?? '')))
+        for (const row of server) {
+          if (seen.has(row.key)) continue
+          local.push({ ...row, accountId: account.id, accountName: account.name, hasAttachments: false, folder: 'INBOX' })
+        }
+      } finally {
+        await client.logout().catch(() => undefined)
+      }
+    } catch {
+      // 服务器搜索不可用时沿用本地结果。
+    }
+    return local
   }
 
   /** 实时读取一封邮件的正文；正文只在这次响应里出现。 */
@@ -826,6 +1015,33 @@ export class MailEngine {
     }
   }
 
+  /**
+   * 新建、重命名或删除一个文件夹，随后返回刷新后的文件夹列表。
+   * 收件箱是服务器保留文件夹，既不能重命名也不能删除。
+   */
+  private async mutateFolder(
+    op: 'create' | 'rename' | 'delete', input: Record<string, unknown>,
+  ): Promise<MailFolder[]> {
+    const account = this.account(needId(input))
+    if (account.protocol === 'POP3') throw new Error('POP3 账号没有文件夹')
+    const path = field(input.path, 120)
+    if (path === '') throw new Error('请填写文件夹名称')
+    const newPath = field(input.newPath, 120)
+    if (op === 'rename' && newPath === '') throw new Error('请填写新的文件夹名称')
+    if (op !== 'create' && path.toUpperCase() === 'INBOX') throw new Error('收件箱不能重命名或删除')
+    const client = await this.deps.channels.imap(account, await this.deps.channels.secret(account, 'incoming'))
+    try {
+      if (op === 'create') await createFolder(client, path)
+      else if (op === 'rename') await renameFolder(client, path, newPath)
+      else await deleteFolder(client, path)
+      return await listFolders(client)
+    } catch (error) {
+      throw new Error(describeMailError(error, account).message)
+    } finally {
+      await client.logout().catch(() => undefined)
+    }
+  }
+
   /** 把一封邮件移到目标文件夹（归档）；索引同步移除该行。 */
   private async archive(input: Record<string, unknown>): Promise<{ moved: boolean }> {
     const account = this.account(needId(input))
@@ -891,6 +1107,271 @@ export class MailEngine {
     } finally {
       await client.logout().catch(() => undefined)
     }
+  }
+
+  /**
+   * 执行规则的服务器动作。失败只返回原因，不影响本封邮件之外的处理。
+   * @param account - 邮件所属账号。
+   * @param mail - 刚收到的邮件。
+   * @param rule - 命中的规则（动作与 target 已归一化）。
+   */
+  private async applyRuleAction(
+    account: MailAccount, mail: ReceivedMail, rule: MailRule,
+  ): Promise<{ ok: boolean; detail: string }> {
+    const store = this.deps.store
+    if (rule.action === 'label') {
+      try {
+        store.tagEntry(account.id, mail.key, rule.target, true)
+        return { ok: true, detail: `已加标签 ${rule.target}` }
+      } catch (error) {
+        return { ok: false, detail: reason(error) }
+      }
+    }
+    if (account.protocol === 'POP3') return { ok: false, detail: 'POP3 账号不支持该规则动作' }
+    let client: ImapClientLike | undefined
+    try {
+      const incoming = await this.deps.channels.secret(account, 'incoming')
+      const connected = await this.deps.channels.imap(account, incoming)
+      client = connected
+      if (rule.action === 'move') {
+        await moveByKey(connected, mail.key, 'INBOX', rule.target)
+        store.dropIndexEntry(account.id, mail.key)
+        return { ok: true, detail: `已移动到 ${rule.target}` }
+      }
+      if (rule.action === 'delete') {
+        const folders = await listFolders(connected).catch(() => [] as MailFolder[])
+        const trash = folders.find(row => /^\\?trash$/i.test((row.specialUse ?? '').replace(/^\\/, '')))
+          ?? folders.find(row => /trash|deleted|垃圾|已删除/i.test(`${row.name} ${row.path}`))
+        await deleteByKey(connected, mail.key, 'INBOX', trash?.path ?? '')
+        store.dropIndexEntry(account.id, mail.key)
+        return { ok: true, detail: '已删除' }
+      }
+      // forward：把原邮件正文与发件信息转给 target。
+      const outgoing = await this.deps.channels.secret(account, 'outgoing')
+      const transport = await this.deps.channels.smtp(account, outgoing)
+      await sendViaSmtp(transport, account, {
+        toAddress: rule.target,
+        subject: `Fwd: ${mail.subject}`,
+        body: `—— 转发的邮件 ——\n发件人：${mail.fromName || mail.fromAddress} <${mail.fromAddress}>\n时间：${mail.receivedAt}\n\n${mail.text}`,
+      }, outgoing)
+      return { ok: true, detail: `已转发到 ${rule.target}` }
+    } catch (error) {
+      return { ok: false, detail: describeMailError(error, account).message }
+    } finally {
+      await client?.logout().catch(() => undefined)
+    }
+  }
+
+  /**
+   * 从一次草稿修改里学习：AI 草稿与用户最终发送不同时，让模型提炼记忆并保存。
+   * @param input - accountId、incoming、draft、sent 与发件人地址。
+   */
+  private async learnFromEdit(input: Record<string, unknown>): Promise<{ learned: number }> {
+    const account = this.account(needId(input))
+    const draft = field(input.draft, MAIL_LIMITS.draftBodyChars)
+    const sent = field(input.sent, MAIL_LIMITS.draftBodyChars)
+    if (draft === '' || sent === '' || draft.trim() === sent.trim()) return { learned: 0 }
+    if (this.deps.generation.learn === undefined) return { learned: 0 }
+    const sender = field(input.sender, 320).toLowerCase()
+    const existing = this.deps.store.memoriesFor(account.id, sender, 16).map(row => row.content)
+    const learned = await this.deps.generation.learn([
+      '用户让 AI 起草了回信，但发送前自己修改了。请从修改中提炼最多 3 条可复用的记忆。',
+      '只记稳定的事实或处理方式（价格口径、称呼习惯、某类问题的标准回答、发件人偏好），不要记这封邮件的一次性内容。',
+      'content 不超过 120 字；kind 用 fact（事实）或 procedure（遇到某情况的处理方式）。',
+      '已有的记忆不要重复：',
+      existing.map(line => `- ${line}`).join('\n') || '（无）',
+      '',
+      '对方来信：', field(input.incoming, 4000).slice(0, 1500),
+      '', 'AI 草稿：', draft.slice(0, 1500),
+      '', '用户实际发送：', sent.slice(0, 1500),
+      '',
+      '只输出 JSON 数组，如 [{"content":"...","kind":"fact"}]；没有可记的就输出 []。',
+    ].join('\n'))
+    const scope = sender === '' ? '' : sender.includes('@') ? sender : ''
+    let saved = 0
+    for (const memory of learned) {
+      try {
+        this.deps.store.addMemory({ accountId: account.id, content: memory.content, kind: memory.kind, scope })
+        saved += 1
+      } catch {
+        // 单条记忆不合法就跳过。
+      }
+    }
+    return { learned: saved }
+  }
+
+  /** 最近邮件的紧凑文本样本，供 AI 规则、拆分、清理、摘要与简报共用。 */
+  private recentSamples(accountId: string, limit: number): string[] {
+    return this.deps.store.indexEntries(accountId, limit, 0, '').map(entry => {
+      const sender = entry.fromName === '' ? entry.fromAddress : `${entry.fromName} <${entry.fromAddress}>`
+      const flags = [entry.unread ? '未读' : '', entry.hasAttachments ? '附件' : ''].filter(Boolean).join(',')
+      return `${entry.receivedAt.slice(0, 16)} | ${sender} | ${entry.subject}${flags === '' ? '' : ` | ${flags}`}`
+    })
+  }
+
+  /** 用宿主模型做一次纯文本补全；没有模型服务时给出可操作的中文原因。 */
+  private async askModel(system: string, prompt: string): Promise<string> {
+    const ask = this.deps.generation.ask
+    if (ask === undefined) throw new Error('当前没有可用的模型服务，请在「模型」设置里配置后再试')
+    return await ask(system, prompt)
+  }
+
+  /**
+   * 主题 + 目的 → 一封 HTML 邮件。只返回内容，不发送：
+   * 面板把它填进写信，用户确认后再发出。
+   */
+  private async aiHtml(input: Record<string, unknown>): Promise<{ html: string; subject: string }> {
+    const account = this.account(needId(input))
+    const topic = field(input.topic, 200)
+    if (topic === '') throw new Error('请填写邮件主题')
+    const { system, prompt } = htmlMailPrompt({
+      topic,
+      intent: field(input.intent, 1000) || '一封礼貌、清晰的业务邮件',
+      sender: account.name || account.email,
+      tone: field(input.tone, 40) || '专业友好',
+    })
+    const html = sanitizeGeneratedHtml(extractHtml(await this.askModel(system, prompt)))
+    if (html === '') throw new Error('模型没有返回可用的 HTML，请换个描述再试')
+    return { html, subject: topic }
+  }
+
+  /** 自然语言描述 → 规则草案；只生成，不落库，由用户确认后 save-rule。 */
+  private async aiRule(input: Record<string, unknown>): Promise<{ rules: AiRuleDraft[] }> {
+    this.account(needId(input))
+    const description = field(input.description, 1000)
+    if (description === '') throw new Error('请描述你想要的规则')
+    const { system, prompt } = rulesPrompt(description)
+    const rules = parseAiRules(await this.askModel(system, prompt))
+      .filter(rule => rule.action !== 'move' || rule.target !== '')
+    return { rules: rules.map(rule => ({ ...rule, target: rule.target.slice(0, 320) })) }
+  }
+
+  /** 按最近邮件样本提议拆分收件箱视图。 */
+  private async aiSplit(input: Record<string, unknown>): Promise<{ views: SplitView[] }> {
+    const account = this.account(needId(input))
+    const samples = this.recentSamples(account.id, 40)
+    if (samples.length === 0) return { views: [] }
+    const { system, prompt } = splitPrompt(samples)
+    return { views: parseSplitViews(await this.askModel(system, prompt)) }
+  }
+
+  /** 判定哪些邮件可以直接归档；只给建议，不动邮件。 */
+  private async aiClean(input: Record<string, unknown>): Promise<{ archive: Array<{ key: string; subject: string; reason: string }> }> {
+    const account = this.account(needId(input))
+    const rows = this.deps.store.indexEntries(account.id, 30, 0, '')
+    if (rows.length === 0) return { archive: [] }
+    const { system, prompt } = cleanPrompt(rows.map(row => `${row.fromAddress} | ${row.subject}`))
+    const decisions = parseCleanDecisions(await this.askModel(system, prompt))
+    const archive = decisions.flatMap(({ index, reason }) => {
+      const row = rows[index]
+      return row === undefined ? [] : [{ key: row.key, subject: row.subject, reason }]
+    })
+    return { archive }
+  }
+
+  /** 当天邮件的摘要。 */
+  private async aiDigest(input: Record<string, unknown>): Promise<{ digest: string }> {
+    const account = this.account(needId(input))
+    const day = field(input.day, 10) || new Date().toISOString().slice(0, 10)
+    const samples = this.recentSamples(account.id, 60).filter(line => line.startsWith(day))
+    if (samples.length === 0) return { digest: `${day} 没有邮件。` }
+    const { system, prompt } = digestPrompt(day, samples)
+    return { digest: (await this.askModel(system, prompt)).slice(0, 2000) }
+  }
+
+  /** 从已发送邮件学习写作风格，返回可编辑的风格指南。 */
+  private async aiStyle(input: Record<string, unknown>): Promise<{ style: string }> {
+    const account = this.account(needId(input))
+    const samples = this.deps.store.sent(account.id)
+      .slice(0, 30)
+      .map(draft => `${draft.subject}\n${draft.body}`.slice(0, 2000))
+    if (samples.length === 0) return { style: '' }
+    const { system, prompt } = stylePrompt(samples)
+    return { style: (await this.askModel(system, prompt)).slice(0, 1200) }
+  }
+
+  /** 围绕一个主题把相关邮件整理成会议简报。 */
+  private async aiBriefing(input: Record<string, unknown>): Promise<{ briefing: string }> {
+    const account = this.account(needId(input))
+    const subject = field(input.subject, 200)
+    if (subject === '') throw new Error('请填写会议主题')
+    const samples = this.recentSamples(account.id, 80)
+      .filter(line => line.toLowerCase().includes(subject.toLowerCase()))
+      .slice(0, 20)
+    if (samples.length === 0) return { briefing: `没有找到与「${subject}」相关的邮件。` }
+    const { system, prompt } = briefingPrompt(subject, samples)
+    return { briefing: (await this.askModel(system, prompt)).slice(0, 2000) }
+  }
+
+  /** 垃圾邮件标记：移入垃圾箱并从索引移除；非垃圾只清关键字。 */
+  private async setJunk(input: Record<string, unknown>, junk: boolean): Promise<{ junk: boolean; mode?: 'moved' | 'expunged' }> {
+    const account = this.account(needId(input))
+    if (account.protocol === 'POP3') throw new Error('POP3 账号不支持垃圾邮件标记')
+    const key = field(input.key, 300)
+    if (key === '') throw new Error('缺少邮件标识')
+    const folder = field(input.folder, 120) || 'INBOX'
+    const client = await this.deps.channels.imap(account, await this.deps.channels.secret(account, 'incoming'))
+    try {
+      if (!junk) {
+        await notJunk(client, key, folder)
+        return { junk: false }
+      }
+      const folders = await listFolders(client).catch(() => [] as MailFolder[])
+      const junkFolder = folders.find(row => /^\\?junk$/i.test((row.specialUse ?? '').replace(/^\\/, '')))
+        ?? folders.find(row => /junk|spam|垃圾/i.test(`${row.name} ${row.path}`))
+      const mode = await moveToJunk(client, key, folder, junkFolder?.path ?? '')
+      this.deps.store.dropIndexEntry(account.id, key)
+      return { junk: true, mode }
+    } catch (error) {
+      throw new Error(describeMailError(error, account).message)
+    } finally {
+      await client.logout().catch(() => undefined)
+    }
+  }
+
+  /** 导出原始邮件为 base64 字符串（面板据此生成 .eml 下载）。 */
+  private async exportMessage(input: Record<string, unknown>): Promise<{ name: string; base64: string }> {
+    const account = this.account(needId(input))
+    if (account.protocol === 'POP3') throw new Error('POP3 账号不支持导出原文')
+    const key = field(input.key, 300)
+    if (key === '') throw new Error('缺少邮件标识')
+    const folder = field(input.folder, 120) || 'INBOX'
+    const client = await this.deps.channels.imap(account, await this.deps.channels.secret(account, 'incoming'))
+    try {
+      const { bytes, name } = await exportRawMessage(client, key, folder)
+      return { name, base64: Buffer.from(bytes).toString('base64') }
+    } catch (error) {
+      throw new Error(describeMailError(error, account).message)
+    } finally {
+      await client.logout().catch(() => undefined)
+    }
+  }
+
+  /**
+   * 在宿主「自动化任务」里创建一个周期收信任务：每 N 分钟让 Agent 同步并处理邮箱。
+   * 任务只是提示词，真正的收信动作仍由邮箱工具执行。
+   */
+  private async scheduleSync(input: Record<string, unknown>): Promise<{ created: boolean; id: string }> {
+    const host = this.deps.schedule
+    if (host === undefined) throw new Error('宿主没有可用的自动化任务服务')
+    const account = this.account(needId(input))
+    const minutes = Math.min(Math.max(Math.round(Number(input.intervalMinutes) || 15), 5), 1440)
+    const timing = {
+      kind: 'cron' as const,
+      cron: { expression: `*/${minutes} * * * *`, time_zone: 'Asia/Shanghai' },
+    }
+    const entry = await host.create({
+      title: `AI 邮箱自动收信 · ${account.name}`,
+      prompt: [
+        '请同步并处理 AI 邮箱的新邮件：',
+        `1. 调用邮箱工具对账号「${account.name}」（id: ${account.id}）执行收信；`,
+        '2. 按该账号的自动处理设置生成摘要与回信草稿，需要自动发送时遵循账号的回复去向设置；',
+        '3. 完成后用一句话汇报收到、生成草稿与失败的封数。',
+        '没有新邮件时直接说明，不要编造。',
+      ].join('\n'),
+      timing,
+    })
+    return { created: true, id: entry.id }
   }
 
   /** 列出目录里可作附件的文件；路径由用户在宿主目录选择器里选定。 */
@@ -1014,11 +1495,48 @@ export class MailEngine {
     return personas.find(persona => persona.id === binding.twinId) ?? null
   }
 
-  /** 用户确认后的发信；成功后草稿标记已发送。 */
-  private async send(id: string): Promise<{ sent: boolean }> {
+  /**
+   * 把已发出的邮件存一份到服务器「已发送」文件夹。
+   * @returns 保存失败的中文原因；成功或账号不是 IMAP 时为 undefined。
+   */
+  private async saveSentCopy(account: MailAccount, draft: MailDraft): Promise<string | undefined> {
+    if (account.protocol !== 'IMAP' || account.imapHost === null) return undefined
+    let client: ImapClientLike | undefined
+    try {
+      client = await this.deps.channels.imap(account, await this.deps.channels.secret(account, 'incoming'))
+      // 客户端不支持列文件夹或追加时没有可存的位置，按「无需保存」处理。
+      if (client.list === undefined || client.append === undefined) return undefined
+      const folders = await listFolders(client)
+      const target = findSentFolder(folders)
+      if (target === undefined) throw new Error('未找到已发送文件夹')
+      const raw = buildDraftRaw(
+        { name: account.name, address: account.email },
+        {
+          to: draft.toAddress, cc: draft.cc, subject: draft.subject, body: draft.body, html: draft.html,
+          ...(draft.inReplyTo !== undefined ? { inReplyTo: draft.inReplyTo } : {}),
+          ...(draft.references !== undefined ? { references: draft.references } : {}),
+        },
+      )
+      await appendSent(client, target.path, raw)
+      return undefined
+    } catch (error) {
+      return describeMailError(error, account).message
+    } finally {
+      if (client !== undefined) await client.logout().catch(() => undefined)
+    }
+  }
+
+  /** 用户确认后的发信；成功后草稿标记已发送，并尽力存一份到服务器已发送文件夹。 */
+  private async send(id: string): Promise<{ sent: boolean; sentCopyError?: string }> {
     const store = this.deps.store
     const draft = store.draft(id)
     if (draft === undefined) throw new Error('草稿不存在')
+    // 异常收件人（退信/投诉/手拉黑）直接拦下，避免把邮件再发给已失效的地址。
+    const recipients = [draft.toAddress, draft.cc, draft.bcc].join(',').toLowerCase()
+    const blocked = store.blockedRecipients().find(row => recipients.includes(row.address))
+    if (blocked !== undefined) {
+      throw new Error(`收件人 ${blocked.address} 在异常收件人名单里（${blocked.reason === 'manual' ? '手动添加' : `已退信/投诉 ${blocked.count} 次`}），请先确认地址再加白或移除该记录`)
+    }
     const account = this.account(draft.accountId)
     const secret = await this.deps.channels.secret(account, 'outgoing')
     const transport = await this.deps.channels.smtp(account, secret)
@@ -1027,6 +1545,8 @@ export class MailEngine {
       result = await sendViaSmtp(transport, account, {
         toAddress: draft.toAddress, cc: draft.cc, bcc: draft.bcc, subject: draft.subject, body: draft.body,
         html: draft.html, readReceipt: draft.readReceipt, importance: draft.importance,
+        ...(draft.inReplyTo !== undefined ? { inReplyTo: draft.inReplyTo } : {}),
+        ...(draft.references !== undefined ? { references: draft.references } : {}),
         ...(draft.attachments !== undefined && draft.attachments.length > 0 ? { attachments: draft.attachments } : {}),
       }, secret)
     } catch (error) {
@@ -1035,8 +1555,17 @@ export class MailEngine {
     const messageId = typeof (result as { messageId?: unknown } | null)?.messageId === 'string'
       ? String((result as { messageId: string }).messageId)
       : ''
+    // 用户改过 AI 草稿时，从差异里学习记忆；失败不影响发送。
+    if (draft.aiOriginal !== undefined && draft.aiOriginal.trim() !== draft.body.trim()) {
+      await this.learnFromEdit({
+        id: account.id, sender: draft.toAddress, incoming: draft.sourceText ?? '',
+        draft: draft.aiOriginal, sent: draft.body,
+      }).catch(() => ({ learned: 0 }))
+    }
     store.markDraftSent(id, messageId)
-    return { sent: true }
+    // 已发送副本保存失败不影响发信本身，只把原因带回面板。
+    const sentCopyError = await this.saveSentCopy(account, draft)
+    return sentCopyError === undefined ? { sent: true } : { sent: true, sentCopyError }
   }
 }
 

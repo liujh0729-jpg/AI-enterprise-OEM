@@ -22,7 +22,7 @@ function open(): MailStore {
 const base = { name: '工作邮箱', email: 'Me@Corp.test', imapHost: 'imap.corp.test', smtpHost: 'smtp.corp.test' }
 const EMPTY_STATE = {
   version: 1, accounts: [], automations: [], bindings: [], records: [], drafts: [],
-  index: [], rules: [], templates: [], contacts: [], autoReplied: [], labels: [], tasks: [],
+  index: [], rules: [], templates: [], contacts: [], autoReplied: [], labels: [], tasks: [], memories: [],
 }
 
 describe('normalizeAccount', () => {
@@ -68,6 +68,7 @@ describe('normalizeAutomation', () => {
   it('defaults to unread-only draft generation every 15 minutes', () => {
     expect(normalizeAutomation({ id: 'a1' })).toEqual({
       id: 'a1', autoRead: true, unreadOnly: true, actions: ['DRAFT'], intervalMinutes: 15,
+      replyMode: 'draft', skills: [], instruction: '',
     })
   })
 
@@ -106,7 +107,10 @@ describe('parseMailState', () => {
       drafts: [{ accountId: 'a1', subject: 'Re: hi', status: 'SENT' }, { subject: 'no-account' }, { accountId: 'ghost', body: 'b' }],
     })
     expect(state.accounts.map(row => row.id)).toEqual(['a1'])
-    expect(state.automations).toEqual([{ id: 'a1', autoRead: true, unreadOnly: true, actions: ['DRAFT'], intervalMinutes: MAIL_LIMITS.intervalMinutes.min }])
+    expect(state.automations).toEqual([{
+      id: 'a1', autoRead: true, unreadOnly: true, actions: ['DRAFT'], intervalMinutes: MAIL_LIMITS.intervalMinutes.min,
+      replyMode: 'draft', skills: [], instruction: '',
+    }])
     expect(state.bindings).toEqual([{ id: 'a1', twinId: 't1' }])
     expect(state.records[0]).toMatchObject({ accountId: 'a1', key: 'k1', action: 'RECEIVED', status: 'done' })
     expect(state.drafts[0]).toMatchObject({ subject: 'Re: hi', status: 'SENT' })
@@ -203,7 +207,10 @@ describe('MailStore operations', () => {
 
   it('answers a default automation for an account that never saved one', () => {
     const store = open()
-    expect(store.automation('nope')).toEqual({ id: 'nope', autoRead: true, unreadOnly: true, actions: ['DRAFT'], intervalMinutes: 15 })
+    expect(store.automation('nope')).toEqual({
+      id: 'nope', autoRead: true, unreadOnly: true, actions: ['DRAFT'], intervalMinutes: 15,
+      replyMode: 'draft', skills: [], instruction: '',
+    })
   })
 
   it('inserts then updates an automation', () => {
@@ -248,6 +255,17 @@ describe('MailStore operations', () => {
     expect(store.draft(draft.id)).toMatchObject({ status: 'SENT' })
     store.removeDraft(draft.id)
     expect(store.draft(draft.id)).toBeUndefined()
+  })
+
+  it('caps the stored drafts and keeps the newest ones', () => {
+    const store = open()
+    store.saveAccount({ ...base, id: 'a1' })
+    for (let index = 0; index < MAIL_LIMITS.drafts + 3; index += 1) {
+      store.addDraft({ accountId: 'a1', subject: `s${index}`, body: 'b', toAddress: 'p@y.test' })
+    }
+    expect(store.state.drafts).toHaveLength(MAIL_LIMITS.drafts)
+    expect(store.state.drafts.at(-1)?.subject).toBe(`s${MAIL_LIMITS.drafts + 2}`)
+    expect(store.state.drafts[0]?.subject).toBe('s3')
   })
 
   it.each([
@@ -438,5 +456,49 @@ describe('auto reply ledger', () => {
     store.recordAutoReply('a1', 'peer@corp.test', new Date().toISOString())
     expect(store.repliedRecently('a1', 'peer@corp.test', Date.now(), 86400000)).toBe(true)
     expect(store.repliedRecently('a1', 'peer@corp.test', Date.now() + 2 * 86400000, 86400000)).toBe(false)
+  })
+})
+
+describe('automation reply settings', () => {
+  it('keeps reply mode, deduplicated skills and a trimmed instruction', () => {
+    const row = normalizeAutomation({
+      id: 'a1', replyMode: 'send', skills: ['销售话术', '销售话术', '', 7], instruction: '  先确认收到  ',
+    })
+    expect(row).toMatchObject({ replyMode: 'send', skills: ['销售话术'], instruction: '先确认收到' })
+    expect(normalizeAutomation({ id: 'a1', replyMode: 'nonsense' }).replyMode).toBe('draft')
+  })
+
+  it('caps skills at 20 and instruction at 2000 characters', () => {
+    const row = normalizeAutomation({
+      id: 'a1', skills: Array.from({ length: 30 }, (_v, i) => `s${i}`), instruction: 'x'.repeat(3000),
+    })
+    expect(row.skills).toHaveLength(20)
+    expect(row.instruction).toHaveLength(2000)
+  })
+})
+
+describe('reply memories', () => {
+  it('dedupes by content and ranks the most specific scope first', () => {
+    const store = open()
+    store.saveAccount({ ...base, id: 'a1' })
+    store.addMemory({ accountId: 'a1', content: '统一含税报价', kind: 'fact', scope: '' })
+    store.addMemory({ accountId: 'a1', content: '对方是财务', kind: 'fact', scope: '@corp.test' })
+    store.addMemory({ accountId: 'a1', content: '张总喜欢简短', kind: 'procedure', scope: 'boss@corp.test' })
+    store.addMemory({ accountId: 'a1', content: '统一含税报价', kind: 'fact', scope: '' })
+    expect(store.allMemories('a1')).toHaveLength(3)
+    expect(store.memoriesFor('a1', 'boss@corp.test').map(row => row.scope))
+      .toEqual(['boss@corp.test', '@corp.test', ''])
+    expect(store.memoriesFor('a1', 'other@elsewhere.test').map(row => row.scope)).toEqual([''])
+  })
+
+  it('removes one memory and clears them with the account', () => {
+    const store = open()
+    store.saveAccount({ ...base, id: 'a1' })
+    const memory = store.addMemory({ accountId: 'a1', content: '只用中文回复', kind: 'fact', scope: '' })
+    expect(store.removeMemory(memory.id)).toBe(true)
+    expect(store.removeMemory(memory.id)).toBe(false)
+    store.addMemory({ accountId: 'a1', content: '再记一条', kind: 'fact', scope: '' })
+    store.removeAccount('a1')
+    expect(store.state.memories).toHaveLength(0)
   })
 })

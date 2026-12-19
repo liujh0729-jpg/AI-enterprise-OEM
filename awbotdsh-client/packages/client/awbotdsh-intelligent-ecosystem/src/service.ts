@@ -222,6 +222,7 @@ export class InsightService {
           return provider && model ? { provider, model } : null
         })()
     const next = normalizeSettings({
+      appearance: body.appearance,
       parserSelection: selection,
       collectionEnabled: body.collectionEnabled === undefined ? current.collectionEnabled : body.collectionEnabled === true,
       autoCollectEnabled: body.autoCollectEnabled === undefined ? current.autoCollectEnabled : body.autoCollectEnabled === true,
@@ -397,7 +398,6 @@ export class InsightService {
       throw new Error('电商平台不在支持闭集内')
     }
     const name = clean(body.name, 120) || keyword || platformLabel(platform) || '未命名数据源'
-    const status = statusOf(body.status)
     const pageObject = clean(body.pageObject, 40) || (kind === 'customSite' ? 'custom' : kind === 'ecomList' ? 'list' : kind === 'shopPage' ? 'shop' : 'search')
     const note = clean(body.note, 500)
     const loginRequired = body.loginRequired === true
@@ -406,6 +406,8 @@ export class InsightService {
       const existing = id ? db.sources.find(source => source.id === id) : undefined
       if (id && !existing) throw new Error(`数据源 #${id} 不存在`)
       if (existing && existing.scope !== scope) throw new Error('不能把数据源改到另一个工具')
+      // 未提交状态时沿用原状态：编辑一个已暂停的数据源不应把它悄悄启用。
+      const status = body.status === undefined ? (existing?.status ?? 'active') : statusOf(body.status)
       const now = new Date().toISOString()
       if (existing) {
         Object.assign(existing, {
@@ -464,7 +466,6 @@ export class InsightService {
     }
     const frequency = frequencyOf(body.frequency) ?? 'manual'
     const name = clean(body.name, 120) || `${PURPOSE_LABELS[purpose]}订阅`
-    const status = statusOf(body.status)
     const rawIds = Array.isArray(body.sourceIds)
       ? body.sourceIds.map(value => numberId(value)).filter(value => value > 0)
       : []
@@ -482,6 +483,8 @@ export class InsightService {
       const existing = id ? db.subscriptions.find(subscription => subscription.id === id) : undefined
       if (id && !existing) throw new Error(`订阅 #${id} 不存在`)
       if (existing && existing.scope !== scope) throw new Error('不能把订阅改到另一个工具')
+      // 未提交状态时沿用原状态：编辑一个已暂停的订阅不应让它重新开跑。
+      const status = body.status === undefined ? (existing?.status ?? 'active') : statusOf(body.status)
       const now = new Date().toISOString()
       if (existing) {
         Object.assign(existing, { name, purpose, sourceIds, frequency, status, updatedAt: now })
@@ -509,6 +512,8 @@ export class InsightService {
     return this.store.mutate((db) => {
       const subscription = db.subscriptions.find(item => item.id === id && item.scope === scope)
       if (!subscription) throw new Error(`订阅 #${id} 不存在`)
+      // 没有数据源的订阅不能启用：否则每轮都空跑，且与 removeSource 的自动暂停互相打架。
+      if (enabled && !subscription.sourceIds.length) throw new Error(`订阅 #${id} 没有数据源，请先添加数据源再启用`)
       subscription.status = enabled ? 'active' : 'paused'
       subscription.updatedAt = new Date().toISOString()
       return structuredClone(subscription)
@@ -599,14 +604,17 @@ export class InsightService {
   hotspotDetail(scope: InsightScope, name: string, days = 7): unknown {
     if (scope !== 'hotspot') throw new Error('热点详情只属于全域内容热点分析')
     const db = this.store.snapshot()
-    const analysis = buildAnalysis(db, 'hotspot', clampDays(days, 7))
+    // 0/NaN 表示未指定窗口：与 state/analysis 的 `days || 默认` 一致，不能落到 clampDays 的下限 1 天。
+    const analysis = buildAnalysis(db, 'hotspot', clampDays(Number(days) || 7, 7))
     const hotspot = analysis.hotspots.find(item => item.name === name)
     if (!hotspot) throw new Error(`热点「${name}」不存在或已超出统计窗口`)
     return hotspot
   }
 
   async generateReport(scope: InsightScope, body: Record<string, unknown>, signal?: AbortSignal): Promise<InsightReport> {
-    const days = clampDays(body.days, scope === 'hotspot' ? 7 : 30)
+    // 0/缺省表示未指定窗口：与 state/analysis 一样回落到该工具的默认天数，而不是被钳到 1 天。
+    const fallback = scope === 'hotspot' ? 7 : 30
+    const days = clampDays(Number(body.days) || fallback, fallback)
     const db = this.store.snapshot()
     const analysis = buildAnalysis(db, scope, days)
     const selection = body.parserSelection

@@ -4,6 +4,9 @@
 /generated
 /src/generated
 
+# 一次性导出的数据备份（删表迁移前留档），不入库
+/prisma/backups/
+
 .env
 .env.*
 !.env.example

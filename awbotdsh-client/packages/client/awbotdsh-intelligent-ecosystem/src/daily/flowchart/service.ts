@@ -18,6 +18,8 @@ import {
   type FlowOp,
   type FlowSummary,
 } from './types.ts'
+import { autoLayout, renderViewerHtml } from './layout/adapter.ts'
+import { isNativeDiagramType, renderNativeDiagram } from './layout/native.ts'
 import { applyFlowTemplate } from './templates.ts'
 import { cloneFlowDoc, flowNodeIndex, newFlowDoc, normalizeFlowDoc } from './validate.ts'
 
@@ -197,13 +199,30 @@ export class FlowchartService {
   }
 
   apply(id: string, ops: FlowOp[], expectedRevision?: number): Promise<FlowDoc> {
-    return this.mutate(id, expectedRevision, (doc) => {
-      ops.forEach((op, index) =>{  this.applyOp(doc, op, `ops[${index}]`) })
+    return this.mutate(id, expectedRevision, async (doc) => {
+      for (const [index, op] of ops.entries()) await this.applyOp(doc, op, `ops[${index}]`)
       return doc
     })
   }
 
-  private applyOp(doc: FlowDoc, op: FlowOp, path: string): void {
+  private async applyOp(doc: FlowDoc, op: FlowOp, path: string): Promise<void> {
+    if (op.op === 'autoLayout') {
+      const laid = await autoLayout(doc)
+      Object.assign(doc, laid.doc)
+      return
+    }
+    if (op.op === 'setPhases') {
+      doc.phases = op.phases
+      return
+    }
+    if (op.op === 'setGroups') {
+      doc.groups = op.groups
+      return
+    }
+    if (op.op === 'setMainPath') {
+      doc.mainPath = op.ids
+      return
+    }
     if (op.op === 'setCanvas') {
       if (op.width !== undefined) doc.width = op.width
       if (op.height !== undefined) doc.height = op.height
@@ -323,14 +342,14 @@ export class FlowchartService {
   private async mutate(
     id: string,
     expectedRevision: number | undefined,
-    work: (doc: FlowDoc, current: FlowDoc) => FlowDoc,
+    work: (doc: FlowDoc, current: FlowDoc) => FlowDoc | Promise<FlowDoc>,
   ): Promise<FlowDoc> {
     return this.enqueue(async () => {
       const current = await this.get(id)
       if (expectedRevision !== undefined && current.revision !== expectedRevision) {
         throw new FlowError('revision_conflict', `流程图已更新（当前版本 ${current.revision}），请刷新后重试`, 'revision')
       }
-      const next = work(cloneFlowDoc(current), current)
+      const next = await work(cloneFlowDoc(current), current)
       next.id = current.id
       next.revision = current.revision + 1
       next.updatedAt = new Date().toISOString()
@@ -388,6 +407,7 @@ export class FlowchartService {
     const doc = await this.get(id)
     const safe = (doc.title || 'flowchart').replace(/[\\/:*?"<>|]/g, '_').slice(0, 120)
     if (format === 'json') return { filename: `${safe}.json`, type: 'application/json; charset=utf-8', body: JSON.stringify(normalizeFlowDoc(doc, { id: doc.id }), null, 2) }
+    if (format === 'html') return { filename: `${safe}.html`, type: 'text/html; charset=utf-8', body: await renderViewerHtml(doc, { title: doc.title }) }
     const rendered = renderFlowSvg(doc, {
       background: options.background ?? 'white',
       interactive: options.interactive === true,
@@ -408,6 +428,24 @@ export class FlowchartService {
       filename: `${safe}.pdf`,
       type: 'application/pdf',
       body: pdfFromJpeg(png, rendered.width * scale, rendered.height * scale, { title: doc.title, pageSize: 'a4', orientation: 'auto' }),
+    }
+  }
+
+  /**
+   * 渲染 Archify 原生图类型文档（architecture/sequence/erd/...）为查看器 HTML 并落盘到导出目录。
+   * @param type - 图类型。
+   * @param document - Archify JSON-IR 文档。
+   */
+  async renderNative(type: string, document: unknown): Promise<{ path: string; filename: string; type: string; bytes: number; downloadUrl: string }> {
+    if (!isNativeDiagramType(type)) throw new FlowError('unsupported_type', `不支持的图类型：${type}`, 'type')
+    const rendered = await renderNativeDiagram(type, document)
+    await mkdir(this.exportsDir(), { recursive: true })
+    const filename = `${rendered.title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 120) || type}.html`
+    const path = join(this.exportsDir(), `${Date.now()}-${filename}`)
+    await writeFile(path, rendered.html, 'utf8')
+    return {
+      path, filename, type: 'text/html; charset=utf-8', bytes: rendered.bytes,
+      downloadUrl: `/api/intelligent-work/daily/native-download?file=${encodeURIComponent(path.slice(this.exportsDir().length + 1))}`,
     }
   }
 

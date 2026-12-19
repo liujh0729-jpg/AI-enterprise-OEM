@@ -15,12 +15,14 @@
     ready: 'awbotdsh-media:ready',
     openTools: 'awbotdsh-media:open-tools',
     openComfyUI: 'awbotdsh-media:open-comfyui',
+    comfyProbe: 'awbotdsh-media:comfyui-probe',
     openComputeSettings: 'awbotdsh-media:open-compute-settings',
     openImageEditor: 'awbotdsh-media:open-image-editor',
     openStage: 'awbotdsh-media:open-stage',
     locale: 'awbotdsh-media:locale',
     theme: 'awbotdsh:theme',
-    comfyOpenStatus: 'awbotdsh-media:comfyui-status'
+    comfyOpenStatus: 'awbotdsh-media:comfyui-status',
+    comfyReadiness: 'awbotdsh-media:comfyui-readiness'
   }
   // @generated protocol:end
   var JOB_TEXT = {
@@ -603,6 +605,16 @@
       customTemplateId: '',
       templateType: 'voiceover',
       templateName: '',
+      // 模板封面：'video' / 'image' 二选一，空表示不设封面。
+      templateCoverKind: '',
+      templateCoverPath: '',
+      templateSections: '',
+      // AI 创建模板：需求、用户自选模型（provider|model）、草稿与进行中状态。
+      aiRequest: '',
+      aiModel: '',
+      aiDraft: null,
+      aiBusy: false,
+      aiError: '',
       libraryFilter: 'all',
       libraryCategory: '',
       brief: '',
@@ -653,9 +665,10 @@
     homeCollapsed: (function () {
       try { return JSON.parse(window.localStorage.getItem('media.home.collapsed') || '{}') || {} } catch (error) { return {} }
     })(),
-    // ComfyUI 卡片打开中：opening 读取设置 / starting 拉起本机服务，由宿主回传进度。
+    // ComfyUI 卡片：comfyOpening 打开中（opening/starting），comfyReady 由宿主探测是否已安装/设置好。
     comfyOpening: false,
     comfyOpeningPhase: '',
+    comfyReady: false,
     locked: false,
     drag: null,
     pan: null,
@@ -1749,6 +1762,20 @@ DP.refresh = function () {
     DP.render()
   }
 
+  /** 宿主回传 ComfyUI 就绪状态：决定首页「启动」按钮是否可用。 */
+  DP.handleComfyReadiness = function (ready) {
+    var next = ready === true
+    if (DP.state.comfyReady === next) return
+    DP.state.comfyReady = next
+    DP.render()
+  }
+
+  DP.requestComfyProbe = function () {
+    try {
+      window.parent.postMessage({ type: DP.PROTOCOL.comfyProbe }, location.origin)
+    } catch (error) { /* 独立打开面板时没有宿主 */ }
+  }
+
   DP.setLocale('zh')
   window.addEventListener('message', function (event) {
     if (event.origin !== location.origin || event.source !== window.parent) return
@@ -1766,6 +1793,14 @@ DP.refresh = function () {
       DP.handleComfyOpenStatus(event.data)
       return
     }
+    if (event.data.type === DP.PROTOCOL.comfyReadiness) {
+      DP.handleComfyReadiness(event.data.ready)
+      return
+    }
+  })
+  window.addEventListener('focus', function () {
+    if (DP.state.view === 'home') DP.requestComfyProbe()
   })
   window.parent.postMessage({ type: DP.PROTOCOL.ready }, location.origin)
+  DP.requestComfyProbe()
 })()

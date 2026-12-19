@@ -6,6 +6,7 @@
  * 所有用户内容都先转义再做结构，避免帧内容变成可执行脚本。
  */
 import { parseMarkdownBlocks } from '../../shared/markdown-blocks.ts'
+import { fetchUrlIssue } from '../../shared/url-policy.ts'
 import { runView } from '../data-view.js'
 import type { DailyField, DailyRow } from '../types.js'
 import type { PresentationDeck, PresentationFrame } from './types.js'
@@ -30,6 +31,30 @@ export interface FrameResolver {
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character] ?? character)
+}
+
+/**
+ * 嵌入帧允许的主机：只放行外部 https 页面。
+ * 宿主自身 origin 无从在渲染时得知（渲染是纯函数，没有请求上下文），
+ * 因此按“可能指向宿主或本机”的主机一律拒绝：localhost / 回环与保留地址、
+ * 不带顶级域名的单标签主机名（内网与宿主别名），以及内部专用域名后缀。
+ * @param value - 帧里的嵌入地址。
+ * @returns 可嵌入时返回解析后的 URL，否则返回 null。
+ */
+function embedUrl(value: string): URL | null {
+  if (fetchUrlIssue(value)) return null
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    return null
+  }
+  if (url.protocol !== 'https:') return null
+  const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase()
+  if (!host || host === 'localhost' || host.endsWith('.localhost')) return null
+  // 单标签主机名（含 IPv6 字面量里的短写）没有公共后缀，只会是本机或内网别名。
+  if (!host.includes('.') && !host.includes(':')) return null
+  return url
 }
 
 /** Markdown 帧：解析成块后按最简结构输出，标题层级降一级以内保持可读。 */
@@ -120,17 +145,16 @@ export async function resolveFrame(frame: PresentationFrame, resolver: FrameReso
   }
   if (source.kind === 'embed') {
     // 外站页面放进沙箱 iframe：不给同源权限（allow-scripts + allow-same-origin 同时开可被解沙箱），
-    // 也不许它弹窗逃逸或顶层跳转。
-    let host = ''
-    try {
-      host = new URL(source.url).hostname
-    } catch {
-      return { title: frame.title, html: '<p class="missing">嵌入地址无效：请检查该帧的链接。</p>', source: '嵌入' }
+    // 也不许它弹窗逃逸或顶层跳转。指向宿主自身或本机的地址即使没有同源权限也拒绝：
+    // 它与页面里其它帧组合起来就能绕过沙箱。只看 https 的外部源。
+    const url = embedUrl(source.url)
+    if (!url) {
+      return { title: frame.title, html: '<p class="missing">嵌入地址不可用：只允许外部 https 页面。</p>', source: '嵌入' }
     }
     return {
-      title: frame.title || host,
-      html: `<iframe class="embed" src="${escapeHtml(source.url)}" sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer" loading="lazy" title="${escapeHtml(frame.title || '嵌入页面')}"></iframe>`,
-      source: `嵌入 ${host}`,
+      title: frame.title || url.hostname,
+      html: `<iframe class="embed" src="${escapeHtml(url.href)}" sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer" loading="lazy" title="${escapeHtml(frame.title || '嵌入页面')}"></iframe>`,
+      source: `嵌入 ${url.hostname}`,
     }
   }
   const page = resolver.prototypePage(source.prototypeId, source.pageId)

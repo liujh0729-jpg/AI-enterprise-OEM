@@ -25,6 +25,9 @@ const ITEM_LABEL_KEYS: Record<string, LinkKey> = {
   'faceswap-engine': 'env.item.faceswap-engine',
   hyperframes: 'env.item.hyperframes',
   'hyperframes-service': 'env.item.hyperframes-service',
+  'comfyui-source': 'env.item.comfyui-source',
+  'comfyui-python': 'env.item.comfyui-python',
+  'comfyui-torch': 'env.item.comfyui-torch',
   comfyui: 'env.item.comfyui',
   'comfyui-custom-nodes': 'env.item.comfyui-custom-nodes',
   blender: 'env.item.blender',
@@ -85,6 +88,21 @@ const OVERALL_LABEL_KEYS: Record<EnvReport['overall'], LinkKey> = {
   ok: 'env.overall.ok',
   warn: 'env.overall.warn',
   missing: 'env.overall.missing',
+}
+
+/**
+ * 只打开 https 外链：`noopener` 只断开 opener 引用，不阻止 `javascript:` 之类的 scheme 执行。
+ * 地址来自上游检测数据，非 https 或无法解析时直接忽略。
+ */
+function openHttps(raw: string): void {
+  let parsed: URL
+  try {
+    parsed = new URL(raw)
+  } catch {
+    return
+  }
+  if (parsed.protocol !== 'https:') return
+  window.open(raw, '_blank', 'noopener')
 }
 
 const STATUS_COLOR: Record<EnvStatus, string> = {
@@ -579,12 +597,12 @@ export function EnvPanel({ onAiRepair, t }: { onAiRepair?: () => void; t: Transl
         </button>
       ) : null}
       {item.downloadUrl ? (
-        <button type="button" style={buttonStyle} onClick={() => window.open(item.downloadUrl, '_blank', 'noopener')}>
+        <button type="button" style={buttonStyle} onClick={() => openHttps(item.downloadUrl ?? '')}>
           {t('env.action.download')}
         </button>
       ) : null}
       {item.updateUrl ? (
-        <button type="button" style={buttonStyle} onClick={() => window.open(item.updateUrl, '_blank', 'noopener')}>
+        <button type="button" style={buttonStyle} onClick={() => openHttps(item.updateUrl ?? '')}>
           {t('env.action.update')}
         </button>
       ) : null}

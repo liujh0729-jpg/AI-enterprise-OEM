@@ -226,63 +226,52 @@ it.each([
   { form: 'a file: path', spec: () => 'file:./plugin' },
   { form: 'a link: path', spec: () => 'link:./plugin' },
   { form: 'an absolute path', spec: (home: string) => join(home, 'plugin') },
-])('rejects an incompatible $form before pnpm runs and leaves both profile files alone', async ({ spec }) => {
-  const { home, dir, context } = fixture()
+])('reports an incompatible $form but still installs it', async ({ spec }) => {
+  const { home, context, pnpm } = fixture()
   writePathSpec(home, '999.0.0')
-  const manifestBefore = readFileSync(join(dir, 'package.json'), 'utf8')
-  writeFileSync(join(dir, 'pnpm-lock.yaml'), 'original-lock\n')
+  pnpm.mutate = (target) => { install(target, 'plugin') }
   const messages: string[] = []
   const outcome = await runProfilePnpm(context, ['add', spec(home)], {
     execution: 'service', outputBytes: 8192, onOutput: (text) => { messages.push(text) },
   })
-  expect(outcome.exitCode).toBe(1)
-  expect(outcome.incompatible).toEqual([
-    { name: 'plugin', version: '1.0.0', runtimeVersion: getDshRuntimeVersion(), requirements: { '@deepseek-ai/dsh': '999.0.0' } },
-  ])
-  expect(outcome.output).toContain('installation rejected')
-  expect(outcome.output).toContain('plugin@1.0.0')
-  expect(outcome.output).toContain('nothing was installed')
-  expect(messages.join('')).toContain('nothing was installed')
-  expect(readFileSync(outcome.logPath, 'utf8')).toContain('plugin@1.0.0')
-  // The spec was read from disk, so no pnpm invocation exists to install anything.
-  expect(command.run).not.toHaveBeenCalled()
-  expect(existsSync(join(dir, 'node_modules'))).toBe(false)
-  expect(readFileSync(join(dir, 'package.json'), 'utf8')).toBe(manifestBefore)
-  expect(readFileSync(join(dir, 'pnpm-lock.yaml'), 'utf8')).toBe('original-lock\n')
+  // A version mismatch is reported, never a reason to refuse the install.
+  expect(outcome.exitCode).toBe(0)
+  expect(messages.join('')).toContain('plugin@1.0.0')
+  expect(messages.join('')).toContain('incompatible')
+  expect(command.run).toHaveBeenCalledTimes(1)
+  expect(command.run.mock.calls[0]?.[1] as readonly string[]).toContain('add')
 })
 
-it.each(['plugin@1.0.0', '@scope/plugin@1.0.0'])('rejects the registry spec %s the pre-install lookup denies, without installing it', async (spec) => {
-  const { dir, context, pnpm } = fixture()
+it.each(['plugin@1.0.0', '@scope/plugin@1.0.0'])('reports the registry spec %s the pre-install lookup flags, and still installs it', async (spec) => {
+  const { context, pnpm } = fixture()
   const name = spec.slice(0, spec.lastIndexOf('@'))
   pnpm.view = () => ({
     exitCode: 0,
     stdout: JSON.stringify({ name, version: '1.0.0', peerDependencies: { '@deepseek-ai/dsh': '999.0.0' } }),
   })
-  const manifestBefore = readFileSync(join(dir, 'package.json'), 'utf8')
-  const outcome = await runProfilePnpm(context, ['add', spec], { execution: 'service', outputBytes: 8192 })
-  expect(outcome).toMatchObject({ exitCode: 1 })
-  expect(outcome.output).toContain('installation rejected')
-  expect(outcome.output).toContain(`${name}@1.0.0`)
-  expect(outcome.output).toContain('nothing was installed')
-  // The lookup is the only pnpm invocation: the refused spec never reached an install.
+  const messages: string[] = []
+  const outcome = await runProfilePnpm(context, ['add', spec], { execution: 'service', outputBytes: 8192, onOutput: text => { messages.push(text) } })
+  // The lookup informs a warning; the install still runs.
+  expect(outcome.exitCode).toBe(0)
+  expect(messages.join('')).toContain(`${name}@1.0.0`)
   expect(pnpm.views).toEqual([spec])
-  expect(command.run).toHaveBeenCalledTimes(1)
+  expect(command.run).toHaveBeenCalledTimes(2)
   expect(command.run.mock.calls[0]?.[1] as readonly string[]).toContain('view')
-  expect(existsSync(join(dir, 'node_modules'))).toBe(false)
-  expect(readFileSync(join(dir, 'package.json'), 'utf8')).toBe(manifestBefore)
+  expect(command.run.mock.calls[1]?.[1] as readonly string[]).toContain('add')
 })
 
-it('rejects a registry spec whose engines.dsh the pre-install lookup denies, ignoring its peers', async () => {
+it('reports a registry spec whose engines.dsh the pre-install lookup flags, ignoring its peers', async () => {
   const { context, pnpm } = fixture()
   pnpm.view = () => ({
     exitCode: 0,
     stdout: JSON.stringify({ name: 'plugin', version: '1.0.0', engines: { dsh: '999.0.0' }, peerDependencies: { '@deepseek-ai/dsh': '*' } }),
   })
-  const outcome = await runProfilePnpm(context, ['add', 'plugin@1.0.0'], { execution: 'service', outputBytes: 8192 })
-  expect(outcome).toMatchObject({ exitCode: 1 })
-  expect(outcome.incompatible).toMatchObject([{ name: 'plugin', version: '1.0.0', requirements: { 'engines.dsh': '999.0.0' } }])
+  const messages: string[] = []
+  const outcome = await runProfilePnpm(context, ['add', 'plugin@1.0.0'], { execution: 'service', outputBytes: 8192, onOutput: text => { messages.push(text) } })
+  expect(outcome.exitCode).toBe(0)
+  expect(messages.join('')).toContain('999.0.0')
   expect(command.run.mock.calls[0]?.[1] as readonly string[]).toEqual(expect.arrayContaining(['view', 'engines', 'peerDependencies']))
-  expect(command.run).toHaveBeenCalledTimes(1)
+  expect(command.run).toHaveBeenCalledTimes(2)
 })
 
 it('reads the last match when the registry lookup answers with several versions', async () => {
@@ -294,15 +283,16 @@ it('reads the last match when the registry lookup answers with several versions'
       { name: 'plugin', version: '2.0.0', peerDependencies: { '@deepseek-ai/dsh': '999.0.0' } },
     ]),
   })
+  const messages: string[] = []
   const outcome = await runProfilePnpm(context, ['add', 'plugin@^2', '--registry=https://registry.example'], {
-    execution: 'service', outputBytes: 8192, lookupTimeoutMs: 5_000, signal: new AbortController().signal,
+    execution: 'service', outputBytes: 8192, lookupTimeoutMs: 5_000, signal: new AbortController().signal, onOutput: text => { messages.push(text) },
   })
-  expect(outcome).toMatchObject({ exitCode: 1 })
-  expect(outcome.output).toContain('plugin@2.0.0')
+  expect(outcome.exitCode).toBe(0)
+  expect(messages.join('')).toContain('plugin@2.0.0')
   expect(pnpm.views).toEqual(['plugin@^2'])
   // The lookup asks the registry the installation would use.
   expect(command.run.mock.calls[0]?.[1] as readonly string[]).toContain('--registry=https://registry.example')
-  expect(command.run).toHaveBeenCalledTimes(1)
+  expect(command.run).toHaveBeenCalledTimes(2)
 })
 
 it('runs an invocation that names no command without a registry lookup', async () => {

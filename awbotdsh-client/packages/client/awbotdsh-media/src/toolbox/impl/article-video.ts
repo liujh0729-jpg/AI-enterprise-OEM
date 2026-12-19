@@ -1,4 +1,5 @@
 import type { ToolExecutor, ToolField } from '../fields.js'
+import { modelFieldHint } from '../fields.js'
 import type { ToolRun } from '../run.js'
 import { count, text } from './shared.js'
 
@@ -1158,7 +1159,7 @@ const fields: readonly ToolField[] = [
     type: 'model',
     modelKind: 'text',
     label: { zh: '文本模型', en: 'Text model' },
-    hint: { zh: '留空跟随 DSH 默认模型。', en: 'Leave empty to follow the DSH default model.' },
+    hint: modelFieldHint(),
   },
 ]
 

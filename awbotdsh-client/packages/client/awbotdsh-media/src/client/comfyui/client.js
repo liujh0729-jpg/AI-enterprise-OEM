@@ -832,13 +832,7 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
     async function launch() {
       setBusy(true); setError('');
       try {
-        const launcher = connection?.launcher;
-        if (connection && launcher && !launcher.connected && launcher.supported) {
-          if (launcher.selected) await comfyApi({ op: 'launcherSelect', path: launcher.selected.path, kind: launcher.selected.kind }, connection.token);
-          const data = await comfyApi({ op: 'launcherStart' }, connection.token);
-          if (data?.launcher) setConnection(previous => ({ ...previous, launcher: data.launcher }));
-        }
-        openUrl(connection ? connection.url : url);
+        await launchAndOpenComfyUI({ openUrl });
       } catch (e) { setError(e.message); } finally { setBusy(false); }
     }
     const statusLabel = !connection ? t('正在连接本机 ComfyUI…')
@@ -867,11 +861,6 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
             disabled: !connection || !sessionId, 'aria-expanded': drawer === id, 'aria-controls': 'comfy-' + id + '-' + clientId.current,
             onClick: () => setDrawer(current => current === id ? null : id) })))));
   }
-  function Entry({ open }) {
-    useTranslations();
-    return h(React.Fragment, null, h('style', null, CSS), h('button', { type: 'button', className: 'dsh-comfy-entry', onClick: open, title: t('在右侧打开 ComfyUI，可改节点、预览并让 AI 操作') },
-      h('svg', { width: 15, height: 15, viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor', 'aria-hidden': true }, h('rect', { x: 2, y: 3, width: 5, height: 5, rx: 1 }), h('rect', { x: 13, y: 12, width: 5, height: 5, rx: 1 }), h('path', { d: 'M7 5.5h4v9h2' })), 'ComfyUI'));
-  }
   function comfyOpenError(code, message) {
     const error = new Error(message || code);
     error.code = code;
@@ -879,20 +868,20 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
   }
   function classifyComfyStartError(error) {
     const message = error instanceof Error ? error.message : String(error || '');
-    if (/请先检测或选择启动路径|保存的启动路径已失效|所选启动入口不可用|启动路径|启动文件/.test(message)) return comfyOpenError('need-setup', message);
+    if (/请先检测或选择启动路径|保存的启动路径已失效|所选启动入口不可用|启动路径|启动文件|源码尚未安装|环境尚未安装|共享算力插件未安装/.test(message)) return comfyOpenError('need-setup', message);
     if (/不支持本机启动|仅支持 Windows/.test(message)) return comfyOpenError('unsupported', message);
     return comfyOpenError('failed', message);
   }
-  async function startComfyAndWait(settings, { signal, timeoutMs, pollingMs }) {
-    const launcher = settings.launcher;
+  async function readManagedComfyState(settings, signal) {
     try {
-      if (launcher.selected) await comfyApi({ op: 'launcherSelect', path: launcher.selected.path, kind: launcher.selected.kind }, settings.token, signal);
-      const started = await comfyApi({ op: 'launcherStart' }, settings.token, signal);
-      if (started?.connected === true) return settings;
+      const result = await comfyApi({ op: 'localState' }, settings?.token, signal);
+      return result?.comfyui && typeof result.comfyui === 'object' ? result.comfyui : null;
     } catch (error) {
       if (signal?.aborted) throw error;
-      throw classifyComfyStartError(error);
+      return null;
     }
+  }
+  async function waitForComfyConnected({ signal, timeoutMs, pollingMs }) {
     const deadline = Date.now() + timeoutMs;
     for (;;) {
       if (signal?.aborted) throw signal.reason ?? new Error('Aborted');
@@ -909,7 +898,38 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
       if (Date.now() >= deadline) throw comfyOpenError('timeout', '');
     }
   }
-  /** 启动（如需）ComfyUI 并在浏览器中打开：未运行时先拉起，等就绪后再打开，过程中回报阶段。 */
+  async function startComfyAndWait(settings, { signal, timeoutMs, pollingMs }) {
+    const launcher = settings.launcher;
+    try {
+      if (launcher.selected) await comfyApi({ op: 'launcherSelect', path: launcher.selected.path, kind: launcher.selected.kind }, settings.token, signal);
+      const started = await comfyApi({ op: 'launcherStart' }, settings.token, signal);
+      if (started?.connected === true) return settings;
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      throw classifyComfyStartError(error);
+    }
+    return await waitForComfyConnected({ signal, timeoutMs, pollingMs });
+  }
+  /**
+   * ComfyUI 是否已安装/设置好：运行中、已选本机启动路径，或共享算力托管的 ComfyUI 环境已装好。
+   * 任一不可达都按未就绪处理，创作首页据此禁用「启动」。
+   */
+  export async function probeComfyUI(options = {}) {
+    const { signal } = options;
+    let settings;
+    try {
+      settings = await comfyApi(null, null, signal);
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      return false;
+    }
+    const launcher = settings?.launcher;
+    if (launcher?.connected === true) return true;
+    if (launcher?.supported && launcher?.selected) return true;
+    const managed = await readManagedComfyState(settings, signal);
+    return managed?.installed === true || managed?.online === true;
+  }
+  /** 启动（如需）ComfyUI 并在浏览器中打开：共享算力托管优先，其次本机启动器；等就绪后再打开。 */
   export async function launchAndOpenComfyUI(options = {}) {
     const { openUrl, onPhase, signal, timeoutMs = 120000, pollingMs = 1000 } = options;
     const report = phase => { try { onPhase?.(phase); } catch {} };
@@ -922,9 +942,23 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
       throw comfyOpenError('connect-failed', error instanceof Error ? error.message : '');
     }
     const launcher = settings?.launcher;
-    if (launcher && launcher.connected !== true && launcher.supported) {
-      report('starting');
-      settings = await startComfyAndWait(settings, { signal, timeoutMs, pollingMs });
+    if (launcher && launcher.connected !== true) {
+      const managed = await readManagedComfyState(settings, signal);
+      if (managed && managed.online === true) {
+        // 共享算力已探测到 ComfyUI 在线，直接打开页面。
+      } else if (managed && managed.installed === true) {
+        report('starting');
+        try {
+          await comfyApi({ op: 'managedStart' }, settings.token, signal);
+        } catch (error) {
+          if (signal?.aborted) throw error;
+          throw classifyComfyStartError(error);
+        }
+        settings = await waitForComfyConnected({ signal, timeoutMs, pollingMs });
+      } else if (launcher.supported) {
+        report('starting');
+        settings = await startComfyAndWait(settings, { signal, timeoutMs, pollingMs });
+      }
     }
     const url = typeof settings?.url === 'string' ? settings.url : '';
     if (!url) throw comfyOpenError('connect-failed', '');
@@ -970,8 +1004,6 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
           window.open('/settings', '_blank', 'noopener');
         },
       }) }, Body)));
-    ctx.effect(() => ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({ name: 'conversation.session.header.utilities', id: ID, order: 35,
-      inject: () => ({ open: () => ctx.sidebarRight.openTab(ID) }) }, Entry)));
   }
 export const name = ID;
 export const inject = { slots: true, sidebarRight: true, sidebarRightTabs: true, uiConversation: true, locale: true,

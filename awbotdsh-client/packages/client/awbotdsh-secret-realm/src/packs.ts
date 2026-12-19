@@ -20,7 +20,12 @@ export interface RealmPack {
   name: string
   version: string
   characters: PackCharacter[]
+  /** 读取内容包时的降级提示（例如 schemaVersion 比本插件新）；空数组表示完全兼容。 */
+  warnings?: string[]
 }
+
+/** 本插件能理解的最高内容包 schema；更高的版本按已知字段尽力读取。 */
+export const MAX_PACK_SCHEMA = 1
 
 const ID = /^[a-z0-9][a-z0-9._-]{0,63}$/
 const MAX_CHARACTERS = 50
@@ -33,15 +38,26 @@ function list(value: unknown, max: number): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0).map(item => item.trim().slice(0, 80)).slice(0, max) : []
 }
 
-/** 校验内容包；任何字段不合法返回 null。 */
+/**
+ * 校验内容包：未知字段忽略，未知 schema 版本按已知字段尽力读取并附提示。
+ *
+ * 只有结构无法识别（不是对象、缺 id/name/version、没有可用角色）才返回 null；
+ * schema 比本插件新时保留能识别的字段，只给出可见提示，而不是整个丢弃。
+ */
 export function parsePack(value: unknown): RealmPack | null {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
   const row = value as Record<string, unknown>
-  if (row.schema !== 1) return null
   const id = text(row.id, 64)
   const name = text(row.name, 80)
   const version = text(row.version, 40)
   if (!ID.test(id) || !name || !version || !Array.isArray(row.characters)) return null
+  const warnings: string[] = []
+  const schema = row.schema
+  if (typeof schema === 'number' && schema > MAX_PACK_SCHEMA) {
+    warnings.push(`内容包 ${id} 的 schema 为 ${String(schema)}，比本插件支持的 ${String(MAX_PACK_SCHEMA)} 新：已按已知字段读取，未知字段被忽略`)
+  } else if (schema !== undefined && schema !== MAX_PACK_SCHEMA) {
+    warnings.push(`内容包 ${id} 缺少可识别的 schema：已按已知字段读取`)
+  }
   const characters: PackCharacter[] = []
   for (const item of row.characters.slice(0, MAX_CHARACTERS)) {
     if (typeof item !== 'object' || item === null || Array.isArray(item)) continue
@@ -58,7 +74,8 @@ export function parsePack(value: unknown): RealmPack | null {
       boundaries: list(entry.boundaries, 8),
     })
   }
-  return characters.length ? { schema: 1, id, name, version, characters } : null
+  if (!characters.length) return null
+  return { schema: MAX_PACK_SCHEMA, id, name, version, characters, ...(warnings.length ? { warnings } : {}) }
 }
 
 async function readPack(file: string): Promise<RealmPack | null> {

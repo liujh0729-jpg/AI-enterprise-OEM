@@ -127,7 +127,12 @@ Page({
       placeholderText: that.data.apiBase || "https://example.com",
       success(res) {
         if (!res.confirm) return;
-        session.setApiBase(res.content || "");
+        try {
+          session.setApiBase(res.content || "");
+        } catch (error) {
+          wx.showToast({ title: error.message, icon: "none" });
+          return;
+        }
         that.setData({ apiBase: session.getApiBase() });
         getApp().loadBootstrap();
       },

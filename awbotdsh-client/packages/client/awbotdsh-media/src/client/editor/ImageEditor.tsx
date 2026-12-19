@@ -3,6 +3,8 @@ import {
   type ChangeEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent,
 } from 'react'
 import { ToolIcon } from './icons.js'
+import type { AiAgentToggleInjected } from '../ai-agent-button.js'
+import agentStyles from '../ai-agent.module.css'
 import {
   addCurvePoint, moveCurvePoint, normalizeCurvePoints, removeCurvePoint, withCurveEndpoints,
 } from './curve-points.js'
@@ -16,11 +18,11 @@ import {
   type HostModelCatalog, type ImageModelCatalog, type ImageModelDefaults, type UploadedFile,
 } from './ai.js'
 import {
-  AI_EDIT_SIZES, AI_ERASE_SCOPES, AI_GENERATE_SIZES, AI_IMAGE_TOOLS, AI_RESTORE_SCALES,
-  AI_RESTORE_STRENGTHS, AI_TOOL_DEFAULT_SETTINGS, AI_WATERMARK_TARGETS, aiImageTool,
+  AI_CUTOUT_MODES, AI_EDIT_SIZES, AI_ERASE_SCOPES, AI_EXPAND_ASPECT_VALUES, AI_GENERATE_SIZES, AI_IMAGE_TOOLS,
+  AI_RESTORE_SCALES, AI_RESTORE_STRENGTHS, AI_TOOL_DEFAULT_SETTINGS, AI_WATERMARK_TARGETS, aiImageTool,
   aiToolNeedsPrompt, buildAiToolInput,
-  type AiEraseScope, type AiImageToolId, type AiRestoreStrength, type AiToolSettings,
-  type AiWatermarkTarget,
+  type AiCutoutMode, type AiEraseScope, type AiExpandAspect, type AiImageToolId, type AiRestoreStrength,
+  type AiToolSettings, type AiWatermarkTarget,
 } from './ai-tools.js'
 import { cloudAssetAvailability, publishAiResult, type CloudAssetAvailability } from './ai-cloud.js'
 import {
@@ -90,6 +92,8 @@ import styles from './editor.module.css'
 interface Props {
   locale: string
   onBack: () => void
+  /** 「AI Agent」按钮注入：放在页头动作组之后。 */
+  aiAgent?: AiAgentToggleInjected
 }
 
 /** One queued or last-run AI image tool action. */
@@ -768,7 +772,7 @@ function joinClasses(...values: Array<string | false | null | undefined>): strin
   return values.filter((value): value is string => typeof value === 'string' && value !== '').join(' ')
 }
 
-export function ImageEditor({ locale, onBack }: Props) {
+export function ImageEditor({ locale, onBack, aiAgent }: Props) {
   const editorLocale = useMemo<EditorLocale>(() => {
     const base = locale.split('-')[0]?.toLowerCase()
     return base === 'zh' || base === 'ja' || base === 'fr' || base === 'es'
@@ -854,6 +858,8 @@ export function ImageEditor({ locale, onBack }: Props) {
   const [aiReferenceIds, setAiReferenceIds] = useState<string[]>([])
   // 候选结果：先预览，再由用户决定应用去向或丢弃，不直接提交。
   const [aiCandidate, setAiCandidate] = useState<AiCandidate | null>(null)
+  // 图层拆分一次返回多层：第一层进 aiCandidate 做预览，其余层在这里按序保存。
+  const [aiExtraCandidates, setAiExtraCandidates] = useState<readonly AiCandidate[]>([])
   const [aiCompare, setAiCompare] = useState(false)
   // 云端资产保存：可用性探测（失败不阻塞编辑器）、用户勾选与面板内的保存状态行。
   const [cloudAsset, setCloudAsset] = useState<CloudAssetAvailability | null>(null)
@@ -4225,6 +4231,7 @@ export function ImageEditor({ locale, onBack }: Props) {
     if ((rule.needsSource && !current) || aiBusy) return
     setAiConfirm(null)
     setAiCandidate(null)
+    setAiExtraCandidates([])
     setAiCompare(false)
     setCloudSaveState(null)
     setAiBusy(true)
@@ -4317,42 +4324,48 @@ export function ImageEditor({ locale, onBack }: Props) {
           if (progress.progress?.label) setAiStatus(progress.progress.label)
         },
       })
-      const file = resultImages(done)[0]
-      if (!file) throw new Error(L('AI 没有返回可用图片', 'AI returned no image'))
+      const files = resultImages(done)
+      if (files.length === 0) throw new Error(L('AI 没有返回可用图片', 'AI returned no image'))
       setAiStatus(L('正在载入结果…', 'Loading result…'))
-      const src = mediaUrlOf(file)
-      const image = await loadImageElement(src)
-      const width = image.naturalWidth || image.width
-      const height = image.naturalHeight || image.height
       const region = aiRegionRect(draft)
-      // 局部结果先按选区蒙版融合成烘焙画布：选区外像素保持透明，不覆盖原图。
-      const baked = region && current && maskUpload
-        ? bakeLocalResult(current, image, region, draft, maskFeather)
-        : null
+      // 图层拆分返回多层：每一层都成为独立候选，第一层用于预览。
+      const candidates: AiCandidate[] = []
+      for (const [index, file] of files.entries()) {
+        const src = mediaUrlOf(file)
+        const image = await loadImageElement(src)
+        const width = image.naturalWidth || image.width
+        const height = image.naturalHeight || image.height
+        // 局部结果先按选区蒙版融合成烘焙画布：选区外像素保持透明，不覆盖原图。
+        const baked = region && current && maskUpload
+          ? bakeLocalResult(current, image, region, draft, maskFeather)
+          : null
+        candidates.push({
+          label: files.length > 1 ? `${request.label} ${index + 1}` : request.label,
+          src,
+          image,
+          width,
+          height,
+          region,
+          mask: null,
+          canvas: baked,
+          metadata: {
+            tool: request.tool,
+            prompt: request.prompt,
+            model,
+            modelName: draft.modelName,
+            provider: draft.provider,
+            source: draft.source,
+            sourceLayerId: current?.activeLayerId ?? null,
+            referenceLayerIds: draft.referenceLayerIds,
+            region: draft.region,
+            regionRect: region,
+            createdAt: new Date().toISOString(),
+          },
+        })
+      }
       // 候选态：只预览，等用户选择应用去向或丢弃；不直接提交。
-      setAiCandidate({
-        label: request.label,
-        src,
-        image,
-        width,
-        height,
-        region,
-        mask: null,
-        canvas: baked,
-        metadata: {
-          tool: request.tool,
-          prompt: request.prompt,
-          model,
-          modelName: draft.modelName,
-          provider: draft.provider,
-          source: draft.source,
-          sourceLayerId: current?.activeLayerId ?? null,
-          referenceLayerIds: draft.referenceLayerIds,
-          region: draft.region,
-          regionRect: region,
-          createdAt: new Date().toISOString(),
-        },
-      })
+      setAiCandidate(candidates[0] ?? null)
+      setAiExtraCandidates(candidates.slice(1))
       setAiStatus('')
     } catch (error) {
       // 用户主动取消沿用 waitAiTask 的取消结论：提示“已取消”，不当作失败。
@@ -4460,6 +4473,11 @@ export function ImageEditor({ locale, onBack }: Props) {
       const option = AI_ERASE_SCOPES.find(item => item.value === aiSettings.scope)
       return [`${L('清理范围', 'Clean scope')}：${option ? T(option.labelKey) : aiSettings.scope}`]
     }
+    if (aiTool === 'image-cutout') {
+      const option = AI_CUTOUT_MODES.find(item => item.value === aiSettings.cutoutMode)
+      return [`${L('抠图内容', 'Cut out')}：${option ? T(option.labelKey) : aiSettings.cutoutMode}`]
+    }
+    if (aiTool === 'image-expand') return [`${L('目标画幅', 'Target ratio')}：${aiSettings.expandAspect}`]
     return [`${L('输出尺寸', 'Output size')}：${aiRequestSize(aiDraft)}`]
   })()
 
@@ -4572,6 +4590,7 @@ export function ImageEditor({ locale, onBack }: Props) {
     const current = editorStore.getDocument()
     const plan = planAiApply(current, candidate, choice)
     setAiCandidate(null)
+    setAiExtraCandidates([])
     setAiCompare(false)
     if (plan.kind === 'discard' || !plan.doc) {
       setCloudSaveState(null)
@@ -4624,6 +4643,25 @@ export function ImageEditor({ locale, onBack }: Props) {
     L, aiCandidate, blendResultIntoLayer, cloudAsset, openDocumentInTab, pushHistory,
     saveAiResultToCloud, saveToCloudAsset, setDocument, showToast,
   ])
+
+  /** Accept every split layer at once: layered in order, one undo step. */
+  const applyAllAiCandidates = useCallback(() => {
+    const current = editorStore.getDocument()
+    const batch = [aiCandidate, ...aiExtraCandidates].filter((item): item is AiCandidate => item !== null)
+    if (!current || batch.length === 0) return
+    let next = current
+    for (const candidate of batch) {
+      const plan = planAiApply(next, candidate, 'new-layer')
+      if (plan.doc) next = plan.doc
+    }
+    setAiCandidate(null)
+    setAiExtraCandidates([])
+    setAiCompare(false)
+    setDocument(next)
+    pushHistory(next)
+    setPaintRevision(value => value + 1)
+    showToast(L(`已加入 ${batch.length} 个图层`, `Added ${batch.length} layers`))
+  }, [L, aiCandidate, aiExtraCandidates, pushHistory, setDocument, showToast])
 
 
 
@@ -5025,6 +5063,7 @@ export function ImageEditor({ locale, onBack }: Props) {
             {L('图层', 'Layers')}
           </button>
         </div>
+        {aiAgent === undefined ? null : <div className={agentStyles.headerSlot}>{aiAgent.aiAgentButton('media-image-editor')}</div>}
       </header>
 
       <div className={styles.tabbar}>
@@ -6516,6 +6555,34 @@ export function ImageEditor({ locale, onBack }: Props) {
                     </label>
                   </>
                 )}
+                {aiTool === 'image-cutout' && (
+                  <label className={styles.aiToolField}>
+                    <span>{L('抠图内容', 'Cut out')}</span>
+                    <select
+                      className={styles.aiModel}
+                      value={aiSettings.cutoutMode}
+                      onChange={(event) =>{  setAiSettings({ ...aiSettings, cutoutMode: event.target.value as AiCutoutMode }) }}
+                    >
+                      {AI_CUTOUT_MODES.map(option => (
+                        <option key={option.value} value={option.value}>{T(option.labelKey)}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {aiTool === 'image-expand' && (
+                  <label className={styles.aiToolField}>
+                    <span>{L('目标画幅', 'Target ratio')}</span>
+                    <select
+                      className={styles.aiModel}
+                      value={aiSettings.expandAspect}
+                      onChange={(event) =>{  setAiSettings({ ...aiSettings, expandAspect: event.target.value as AiExpandAspect }) }}
+                    >
+                      {AI_EXPAND_ASPECT_VALUES.map(value => (
+                        <option key={value} value={value}>{value === 'original' ? T('Original') : value}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 {aiTool === 'image-smart-erase' && (
                   <label className={styles.aiToolField}>
                     <span>{L('清理范围', 'Clean scope')}</span>
@@ -6760,8 +6827,14 @@ export function ImageEditor({ locale, onBack }: Props) {
                       {' · '}
                       {`${L('区域', 'Region')}：${aiCandidate.region ? formatPixels(aiCandidate.region.width, aiCandidate.region.height) : L('整图', 'Whole image')}`}
                     </p>
+                    {aiExtraCandidates.length > 0 && (
+                      <p className={styles.aiMeta}>{L(`另有 ${aiExtraCandidates.length} 层待应用`, `${aiExtraCandidates.length} more layers pending`)}</p>
+                    )}
                     <div className={styles.panelActions}>
                       <button type="button" className={styles.primaryButton} onClick={() =>{  applyAiCandidate('new-layer') }}>{L('应用为新图层', 'Apply as new layer')}</button>
+                      {aiExtraCandidates.length > 0 && (
+                        <button type="button" className={styles.primaryButton} onClick={applyAllAiCandidates}>{L(`应用全部 ${aiExtraCandidates.length + 1} 层`, `Apply all ${aiExtraCandidates.length + 1} layers`)}</button>
+                      )}
                       <button
                         type="button"
                         className={styles.ghostButton}

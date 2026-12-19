@@ -170,23 +170,22 @@ class _TavernImportReportPageState extends ConsumerState<TavernImportReportPage>
 
 /// A count's name: the engine's key, in words where it is a common one.
 String _countName(BuildContext context, String key) {
-  final zh = Localizations.localeOf(context).languageCode == 'zh';
-  const names = {
-    'worldInfoBooks': ('世界书', 'Lorebooks'),
-    'entriesStored': ('世界书条目', 'Lorebook entries'),
-    'entriesEnabled': ('启用的条目', 'Entries on'),
-    'entriesDisabled': ('关闭的条目', 'Entries off'),
-    'regexScripts': ('正则脚本', 'Regex scripts'),
-    'regexIncompatible': ('不兼容的正则', 'Regex that will not run'),
-    'scripts': ('脚本', 'Scripts'),
-    'helperScripts': ('酒馆助手脚本', 'Helper scripts'),
-    'htmlFragments': ('HTML 片段', 'HTML fragments'),
-    'assets': ('资源', 'Assets'),
-    'embeddedFiles': ('内嵌文件', 'Embedded files'),
-    'prompts': ('提示词', 'Prompts'),
-    'macroOccurrences': ('宏', 'Macros'),
-    'decoratorLines': ('装饰器', 'Decorators'),
+  final l10n = context.l10n;
+  return switch (key) {
+    'worldInfoBooks' => l10n.tavernCountWorldInfoBooks,
+    'entriesStored' => l10n.tavernCountEntriesStored,
+    'entriesEnabled' => l10n.tavernCountEntriesEnabled,
+    'entriesDisabled' => l10n.tavernCountEntriesDisabled,
+    'regexScripts' => l10n.tavernCountRegexScripts,
+    'regexIncompatible' => l10n.tavernCountRegexIncompatible,
+    'scripts' => l10n.tavernCountScripts,
+    'helperScripts' => l10n.tavernCountHelperScripts,
+    'htmlFragments' => l10n.tavernCountHtmlFragments,
+    'assets' => l10n.tavernCountAssets,
+    'embeddedFiles' => l10n.tavernCountEmbeddedFiles,
+    'prompts' => l10n.tavernCountPrompts,
+    'macroOccurrences' => l10n.tavernCountMacroOccurrences,
+    'decoratorLines' => l10n.tavernCountDecoratorLines,
+    _ => key,
   };
-  final name = names[key];
-  return name == null ? key : (zh ? name.$1 : name.$2);
 }

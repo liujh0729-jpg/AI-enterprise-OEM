@@ -126,6 +126,7 @@ export function subscriptionDue(subscription: InsightSubscription, now = Date.no
  */
 export class InsightCollector {
   private timer: ReturnType<typeof setInterval> | undefined
+  private firstTimer: ReturnType<typeof setTimeout> | undefined
   private ticking = false
   private queue: Promise<unknown> = Promise.resolve()
   private readonly controllers = new Set<AbortController>()
@@ -136,8 +137,8 @@ export class InsightCollector {
     if (this.timer) return
     this.timer = setInterval(() => { this.tickInBackground() }, 60_000)
     this.timer.unref()
-    const first = setTimeout(() => { this.tickInBackground() }, 5000)
-    first.unref()
+    this.firstTimer = setTimeout(() => { this.tickInBackground() }, 5000)
+    this.firstTimer.unref()
   }
 
   /**
@@ -154,6 +155,8 @@ export class InsightCollector {
   dispose(): void {
     if (this.timer) clearInterval(this.timer)
     this.timer = undefined
+    if (this.firstTimer) clearTimeout(this.firstTimer)
+    this.firstTimer = undefined
     for (const controller of this.controllers) controller.abort()
     this.controllers.clear()
   }

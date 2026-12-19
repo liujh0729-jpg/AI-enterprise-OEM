@@ -15,6 +15,10 @@ export interface CompleteInput {
 export interface ModelOption {
   id: string
   name: string
+  /** 宿主声明的输入模态；缺省表示未声明。 */
+  inputModalities?: string[]
+  /** 供应商给的短标签（如「快」「推理」），只用于显示。 */
+  badge?: { text: string; tone: string }
 }
 
 export interface ProviderOption {
@@ -57,6 +61,28 @@ export function isPlatformProviderId(id: string): boolean {
   return id === 'aipdd' || id === 'awbotdsh-platform' || id.startsWith('awbotdsh-platform-')
 }
 
+/**
+ * 该模型是否可用于纯文本任务。
+ *
+ * 宿主目录只有输入模态（text / image），没有输出类型，所以先按 id 排除
+ * 图片、视频、语音、音乐、向量与超分模型，再保留文本或视觉理解模型；
+ * 无法归类时放行，避免把未命名的自建文本模型错误隐藏。
+ * 若宿主以后声明更多模态（如 video），这里会据实排除。
+ * @param id - provider 接受的模型 id。
+ * @param modalities - 宿主声明的输入模态。
+ */
+export function isTextModel (id: string, modalities: readonly string[] = []): boolean {
+  const value = id.toLowerCase()
+  if (/embed/i.test(value)) return false
+  if (/upscale|super[-_ ]?res|enhance|martencode|topaz|seedvr|esrgan/i.test(value)) return false
+  if (/whisper|transcrib|\basr\b/i.test(value)) return false
+  if (/image|dall[-_ ]?e|flux|seedream|imagen|t2i|midjourney|stable[-_ ]?diffusion|sdxl/i.test(value)) return false
+  if (/video|veo|sora|kling|seedance|t2v|i2v|runway|pika|luma/i.test(value)) return false
+  if (/tts|speech|audio|music|suno|udio/i.test(value) && !/gpt-4o-audio|omni/i.test(value)) return false
+  // 声明了输入模态时，必须接受 text；只接受 image（或未来的 video）的模型不能做文本任务。
+  return !(modalities.length > 0 && !modalities.includes('text'))
+}
+
 function message(role: 'system' | 'user' | 'assistant', text: string, picked?: TextSelection): RequestMessage {
   const id = randomUUID() as MessageId
   if (role === 'system') return { id, role, content: [{ type: 'text', text }], source: { kind: 'system-prompt' } }
@@ -91,6 +117,8 @@ export function createLlmRunner(
 
   function selection(preferred?: TextSelection | null): TextSelection {
     const settings = readSettings()
+    // 优先级：本次显式选择 → 插件设置里保存的模型 → 宿主默认模型。
+    // 目录与选择器始终把默认模型放在最前，但用户保存过的选择仍然生效。
     const picked = preferred?.provider && preferred.model
       ? preferred
       : settings.parserSelection?.provider && settings.parserSelection.model
@@ -104,11 +132,27 @@ export function createLlmRunner(
 
   async function catalog(): Promise<ModelCatalog> {
     const providers: ProviderOption[] = []
-    for (const provider of ctx.llm.listProviders()) {
+    // 供应商目录本身不可用时整体降级为空目录：设置页应仍能打开，只是没有可选模型。
+    let listed: Array<{ id: string; name?: string }> = []
+    try {
+      listed = ctx.llm.listProviders()
+    } catch {
+      listed = []
+    }
+    for (const provider of listed) {
       let models: ModelOption[] = []
       try {
         const rows = await ctx.llm.listModels(provider.id)
-        models = rows.map(row => ({ id: row.id, name: row.name || row.id }))
+        models = rows
+          .filter(row => isTextModel(row.id, row.inputModalities ?? []))
+          .map(row => ({
+            id: row.id,
+            name: row.name || row.id,
+            ...(row.inputModalities ? { inputModalities: [...row.inputModalities] } : {}),
+            ...(row.badge
+              ? { badge: { text: typeof row.badge.text === 'string' ? row.badge.text : JSON.stringify(row.badge.text), tone: row.badge.tone } }
+              : {}),
+          }))
       } catch {
         models = []
       }

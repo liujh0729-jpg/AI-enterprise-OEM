@@ -2,10 +2,27 @@
  * 系统域：面板文档、静态文件、画布节点脚本，以及 `/api/drama` 上的
  * 全局状态、用户设置与火山 MediaKit 凭据动作。
  */
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { ApiContext, DramaHandler } from './http.js'
 
-export function registerSystemRoutes(api: ApiContext): void {
+/** MCP 端点处理器；由组合根注入（工具表来自根级 `tools.ts`）。 */
+export type McpHandler = (req: IncomingMessage, res: ServerResponse) => Promise<void>
+
+export function registerSystemRoutes(api: ApiContext, mcp?: McpHandler): void {
   const { send } = api
+
+  // MCP 端点：与 Agent 工具同一实现，供 MCP Hub 里的 stdio 桥转发。
+  if (mcp) {
+    api.route({
+      kind: 'exact',
+      path: '/api/drama/mcp',
+      auth: 'required',
+      handler: async (req, res, peer) => {
+        if (!api.guardOwner(res, peer)) return
+        await mcp(req, res)
+      },
+    })
+  }
 
   const panel: DramaHandler = async (req, res, peer) => {
     if (!api.guardOwner(res, peer)) return

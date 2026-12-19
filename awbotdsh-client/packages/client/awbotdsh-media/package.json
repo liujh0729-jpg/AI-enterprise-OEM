@@ -101,6 +101,7 @@
     "lib",
     "locale/*.json",
     "panel",
+    "skill-assets",
     "LICENSE",
     "README.md"
   ],

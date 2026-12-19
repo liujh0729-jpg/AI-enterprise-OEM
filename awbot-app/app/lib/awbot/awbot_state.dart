@@ -464,7 +464,17 @@ class AWBotController extends Notifier<AWBotUiState> {
     }
     if (!ref.mounted) return;
     _store = store;
-    if (baseUrl.isNotEmpty) _open(baseUrl);
+    if (baseUrl.isNotEmpty) {
+      // Validate before touching the live transport: a stored address that no longer
+      // passes normalizeBaseUrl (e.g. an old public http site) must not close the old
+      // transport and then throw, which would silently drop the pairing.
+      try {
+        normalizeBaseUrl(baseUrl);
+        _open(baseUrl);
+      } on Object {
+        debugPrint('$peerLinkLogPrefix 已保存的站点地址不可用，已忽略：$baseUrl');
+      }
+    }
     var paired = false;
     final pairer = _pairer;
     if (pairer != null) {
@@ -579,7 +589,11 @@ class AWBotController extends Notifier<AWBotUiState> {
   void _open(String baseUrl) {
     _transport?.close();
     final transport = HttpAWBotTransport(baseUrl, timeout: const Duration(seconds: 15));
-    if (baseUrl.startsWith('http://')) transport.allowInsecureCertificates();
+    // 局域网自托管开发服务器常用自签证书：仅当目标是 https 且主机为本机/私网时放宽证书校验。
+    // 公网主机（含被解析到公网的 .local/.test）始终保持严格校验；明文 http 无 TLS，无需放宽。
+    if (transport.base.isScheme('https') && isPrivateHost(transport.base.host)) {
+      transport.allowInsecureCertificates();
+    }
     _transport = transport;
     _api = AWBotApi(transport);
     _pairer = AWBotPairer(

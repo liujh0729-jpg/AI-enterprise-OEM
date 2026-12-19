@@ -3,12 +3,16 @@ import type { IdentityService } from '../identity/identity.service';
 import type { MarketingService } from '../marketing/marketing.service';
 import type { LogisticsService } from '../logistics/logistics.service';
 import type { TaxService } from '../tax/tax.service';
+import type { InvoiceService } from '../invoice/invoice.service';
+import type { FlexService } from '../flex/flex.service';
 import type { OperationRiskService } from '../growth/operation-risk.service';
 import type { ChromeAgentService } from '../rpa/chrome-agent.service';
 import type { TaskSourceRegistry } from './task-source.registry';
 import { contractSource } from './sources/contract.source';
 import { crmSource } from './sources/crm.source';
 import { deskSource } from './sources/desk.source';
+import { flexSource } from './sources/flex.source';
+import { invoiceSource } from './sources/invoice.source';
 import { logisticsSource } from './sources/logistics.source';
 import { marketingSource } from './sources/marketing.source';
 import { oaSource } from './sources/oa.source';
@@ -27,6 +31,8 @@ export interface BoardSourceDeps {
   marketing: MarketingService;
   logistics: LogisticsService;
   tax: TaxService;
+  invoice: InvoiceService;
+  flex: FlexService;
   /** 经营异常扫描器（关闭前复核用）；装配前为 undefined，复核放行。 */
   risks?: () => OperationRiskService | undefined;
   /** 浏览器代理（待确认/需登录任务的关闭前复核）；装配前为 undefined，复核放行。 */
@@ -50,6 +56,8 @@ export function registerTaskSources(
     .register(marketingSource(boards.marketing, boards.identity))
     .register(logisticsSource(boards.logistics, boards.identity))
     .register(taxSource(boards.tax, boards.identity))
+    .register(invoiceSource(boards.invoice))
+    .register(flexSource(boards.flex, boards.identity))
     .register(riskSource(boards.risks || (() => undefined)))
     .register(rpaBrowserSource(boards.chrome || (() => undefined)))
     .register(botHostSource(prisma))

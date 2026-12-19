@@ -25,12 +25,98 @@ export interface CellStyle {
   numberFormat?: string
 }
 
+/** 单元格批注。 */
+export interface ExcelCellComment {
+  text: string
+  author?: string
+  updatedAt?: string
+}
+
 /** 一个单元格：`formula` 存在时 `value` 是缓存的显示值。 */
 export interface ExcelCell {
   value: CellPrimitive
   /** A1 公式正文，不含前导 `=`。 */
   formula?: string
   style?: CellStyle
+  comment?: ExcelCellComment
+}
+
+/** 数据验证类型。 */
+export type DataValidationType = 'list' | 'whole' | 'decimal' | 'textLength' | 'custom'
+
+export type DataValidationOperator = 'between' | 'notBetween' | 'greaterThan' | 'lessThan' | 'greaterThanOrEqual' | 'lessThanOrEqual' | 'equal' | 'notEqual'
+
+/** 一条数据验证：范围内输入不满足条件时拒绝写入并在检查结果里报出。 */
+export interface ExcelDataValidation {
+  range: string
+  type: DataValidationType
+  operator?: DataValidationOperator
+  formula1?: string
+  formula2?: string
+  /** list 类型的候选值；写入 XLSX 时转成内联列表公式。 */
+  values?: string[]
+  allowBlank?: boolean
+  error?: string
+  prompt?: string
+}
+
+export type FilterOperator = 'equals' | 'notEquals' | 'contains' | 'greaterThan' | 'lessThan' | 'between' | 'notEmpty' | 'empty'
+
+/** 单列筛选条件。 */
+export interface ExcelFilterRule {
+  column: string
+  operator: FilterOperator
+  value?: string | number
+  value2?: string | number
+}
+
+/** 工作表筛选：按条件计算隐藏行；范围首行视为表头。 */
+export interface ExcelFilterState {
+  range: string
+  rules: ExcelFilterRule[]
+  hasHeader?: boolean
+}
+
+export type ExcelChartType = 'column' | 'bar' | 'line' | 'pie' | 'area' | 'scatter'
+
+export interface ExcelChartSeries {
+  name?: string
+  /** 数值区域（A1 区域，如 B2:B10）。 */
+  range: string
+}
+
+/** 工作表图表：由区域引用生成，面板可模拟绘制，导出为原生 DrawingML 图表。 */
+export interface ExcelChart {
+  id: string
+  type: ExcelChartType
+  title: string
+  /** 分类轴区域（scatter 时为 X 轴）。 */
+  categoryRange: string
+  series: ExcelChartSeries[]
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+export type PivotAggregate = 'sum' | 'count' | 'avg' | 'max' | 'min'
+
+export interface ExcelPivotValue {
+  column: string
+  aggregate: PivotAggregate
+}
+
+/** 数据透视表定义：源区域 + 行维度 + 列维度 + 汇总值；刷新时写到目标表。 */
+export interface ExcelPivotTable {
+  id: string
+  name: string
+  sourceSheet: string
+  sourceRange: string
+  rows: string[]
+  columns: string[]
+  values: ExcelPivotValue[]
+  targetSheet: string
+  targetCell: string
 }
 
 /** 冻结窗格：顶部冻结的行数与左侧冻结的列数。 */
@@ -47,6 +133,26 @@ export interface CellRange {
   endColumn: number
 }
 
+/** 条件格式的高亮样式（只支持填充、文字色、加粗）。 */
+export interface ConditionalFormatStyle {
+  fill?: string
+  color?: string
+  bold?: boolean
+}
+
+export type ConditionalFormatCondition = 'textContains' | 'cellGreater' | 'cellLess' | 'cellEqual' | 'between' | 'duplicate'
+
+/** 一条条件格式：范围内满足条件的单元格应用高亮样式。 */
+export interface ExcelConditionalFormat {
+  range: string
+  condition: ConditionalFormatCondition
+  text?: string
+  value?: number
+  min?: number
+  max?: number
+  style: ConditionalFormatStyle
+}
+
 /** 工作表：稀疏行数组 + 列宽 / 行高 / 合并区域 / 冻结窗格。 */
 export interface ExcelSheet {
   /** 稳定的工作表 id（重命名不变）。 */
@@ -60,6 +166,18 @@ export interface ExcelSheet {
   /** 合并区域，A1:B2 记法。 */
   merges: string[]
   frozen?: FrozenPane
+  /** 条件格式规则（最多 50 条）。 */
+  conditionalFormats?: ExcelConditionalFormat[]
+  /** 数据验证规则（最多 100 条）。 */
+  validations?: ExcelDataValidation[]
+  /** 自动筛选状态；隐藏行由筛选计算或手工设置。 */
+  filter?: ExcelFilterState
+  /** 隐藏行号（1-based）。 */
+  hiddenRows?: number[]
+  /** 工作表图表。 */
+  charts?: ExcelChart[]
+  /** 数据透视表定义。 */
+  pivotTables?: ExcelPivotTable[]
 }
 
 /** 一个工作簿项目：多张工作表 + 当前活动表。 */
@@ -93,9 +211,48 @@ export interface XlsxMeta {
 
 /** AI 操作闭集：每个操作只改模型，不触碰文件系统。 */
 export type ExcelOperation =
-  | { op: 'setCell'; sheet: string; cell: string; value: CellPrimitive }
-  | { op: 'setFormula'; sheet: string; cell: string; formula: string }
+  | { op: 'setCell'; sheet: string; cell: string; value: CellPrimitive; expectedValue?: CellPrimitive }
+  | { op: 'setFormula'; sheet: string; cell: string; formula: string; expectedFormula?: string }
   | { op: 'fillRange'; sheet: string; range: string; value?: CellPrimitive; formula?: string }
+  | { op: 'clearRange'; sheet: string; range: string }
+  | { op: 'copyRange'; sheet: string; source: string; target: string }
+  | { op: 'findReplace'; sheet?: string; find: string; replace: string; matchCase?: boolean; all?: boolean }
+  | { op: 'sortRange'; sheet: string; range: string; byColumn: string; direction?: 'asc' | 'desc'; hasHeader?: boolean }
+  | { op: 'setFreeze'; sheet: string; rows: number; columns: number }
+  | {
+    op: 'addConditionalFormat'
+    sheet: string
+    range: string
+    condition: ConditionalFormatCondition
+    text?: string
+    value?: number
+    min?: number
+    max?: number
+    style: ConditionalFormatStyle
+  }
+  | { op: 'clearConditionalFormats'; sheet: string; range?: string }
+  | {
+    op: 'setDataValidation'
+    sheet: string
+    range: string
+    validationType: DataValidationType
+    operator?: DataValidationOperator
+    formula1?: string
+    formula2?: string
+    values?: string[]
+    allowBlank?: boolean
+    error?: string
+    prompt?: string
+  }
+  | { op: 'clearDataValidations'; sheet: string; range?: string }
+  | { op: 'setFilter'; sheet: string; range: string; rules: ExcelFilterRule[]; hasHeader?: boolean }
+  | { op: 'clearFilter'; sheet: string }
+  | { op: 'addChart'; sheet: string; chartType: ExcelChartType; title: string; categoryRange: string; series: ExcelChartSeries[]; x?: number; y?: number; w?: number; h?: number }
+  | { op: 'removeChart'; sheet: string; chartId: string }
+  | { op: 'addPivotTable'; sheet: string; name: string; sourceRange: string; rows?: string[]; columns?: string[]; values: ExcelPivotValue[]; targetSheet?: string; targetCell?: string }
+  | { op: 'removePivotTable'; sheet: string; pivotId: string }
+  | { op: 'setComment'; sheet: string; cell: string; text: string; author?: string }
+  | { op: 'removeComment'; sheet: string; cell: string }
   | { op: 'insertRow'; sheet: string; at: number; count?: number }
   | { op: 'insertColumn'; sheet: string; at: string; count?: number }
   | { op: 'deleteRow'; sheet: string; at: number; count?: number }
@@ -111,4 +268,23 @@ export interface CellChange {
   cell: string
   before: ExcelCell | null
   after: ExcelCell | null
+}
+
+/** 工作簿检查结果中的一项问题。 */
+export interface ExcelCheckIssue {
+  id: string
+  code: string
+  level: 'error' | 'warning' | 'info'
+  path: string
+  message: string
+  sheet?: string
+  cell?: string
+  range?: string
+  suggest?: Record<string, unknown>
+}
+
+export interface ExcelCheckResult {
+  issues: ExcelCheckIssue[]
+  counts: Record<'error' | 'warning' | 'info', number>
+  truncated?: string
 }

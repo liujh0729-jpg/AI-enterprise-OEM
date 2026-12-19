@@ -81,6 +81,26 @@ describe('connection authorization lease', () => {
     lease.stop()
   })
 
+  it('arms exactly one interval when start is repeated', () => {
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'] })
+    const lease = new ControlLease('connection', 'ticket', vi.fn(), vi.fn())
+    lease.start()
+    lease.start()
+    expect(vi.getTimerCount()).toBe(1)
+    lease.stop()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('does not revive a stopped lease', () => {
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'] })
+    const lease = new ControlLease('connection', 'ticket', vi.fn(), vi.fn())
+    lease.start()
+    lease.stop()
+    lease.start()
+    expect(vi.getTimerCount()).toBe(0)
+    expect(lease.valid()).toBe(false)
+  })
+
   it('renews an active lease with fresh confirmation and cancels work on local disposal', () => {
     const { lease, ack, expired } = setup()
     ack()

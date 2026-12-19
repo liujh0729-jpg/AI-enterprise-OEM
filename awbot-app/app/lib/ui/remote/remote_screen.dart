@@ -46,7 +46,15 @@ class RemoteScreen extends ConsumerWidget {
         SettingsSection(
           title: l10n.remoteAwbotSection,
           // 多主机说明在页面副标题里，这里只在空列表时补一句引导。
-          footer: hosts.isEmpty ? Text(l10n.remoteAwbotEmpty) : null,
+          footer: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (hosts.isEmpty) Text(l10n.remoteAwbotEmpty),
+              if (hosts.isEmpty) const SizedBox(height: 4),
+              // 局域网直连走明文 HTTP，只提示风险，不阻止配对与使用。
+              Text(l10n.remoteDirectPlaintextHint),
+            ],
+          ),
           children: [
             for (final host in hosts)
               SettingsTile(

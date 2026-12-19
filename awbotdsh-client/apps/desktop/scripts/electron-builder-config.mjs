@@ -1,7 +1,7 @@
 import { readInstallerLocales, renderInstallerStrings } from './installer-locales.mjs'
 import { officePackageDirectories } from '../../../scripts/libreoffice-packages.mjs'
 import { X509Certificate } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -168,6 +168,10 @@ export function createElectronBuilderConfig(
     extraResources: [
       { from: buildPaths.runtime, to: 'runtime' },
       { from: buildPaths.kernels, to: 'kernels' },
+      // 抖音官方 CLI（可选增强）：package-target 已把内置二进制准备到 buildPaths.douyinCli。
+      ...(existsSync(buildPaths.douyinCli) ? [{ from: buildPaths.douyinCli, to: 'douyin-open-cli' }] : []),
+      // 飞书官方 CLI（可选增强）：package-target 已把内置二进制准备到 buildPaths.larkCli。
+      ...(existsSync(buildPaths.larkCli) ? [{ from: buildPaths.larkCli, to: 'lark-cli' }] : []),
       { from: fileURLToPath(new URL('../resources/icon-windows.png', import.meta.url)), to: 'icon.png' },
       // Windows tray bitmaps; macOS keeps the Dock and ships no menu bar icon.
       ...(packagesWindows ? [{ from: fileURLToPath(new URL('../resources/tray-windows.ico', import.meta.url)), to: 'tray.ico' }] : []),
@@ -211,6 +215,16 @@ export function createElectronBuilderConfig(
       context.packager.config.asarUnpack = [
         ...context.packager.config.asarUnpack,
         '**/dsh/node_modules/@aipdd/dsh-awbotdsh-local-compute/sidecar/**',
+      ]
+      // 内置 ComfyUI 源码要复制到可写数据目录并由 Python 读取，不能只留在 asar 里。
+      context.packager.config.asarUnpack = [
+        ...context.packager.config.asarUnpack,
+        '**/dsh/node_modules/@aipdd/dsh-awbotdsh-local-compute/comfyui/**',
+      ]
+      // 流程图 vendor 源码由纯 Node 的 Host 进程读取并动态导入，asar 内的路径它打不开。
+      context.packager.config.asarUnpack = [
+        ...context.packager.config.asarUnpack,
+        '**/dsh/node_modules/@aipdd/dsh-awbotdsh-intelligent-ecosystem/runtime/flowchart/**',
       ]
       if (packagesWindows) windowsCode = await prepareWindowsAsarUnpack(context, buildPaths.dsh)
       if (windowsSigner !== undefined) {

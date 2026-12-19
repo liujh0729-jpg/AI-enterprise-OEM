@@ -10,9 +10,13 @@ import type { MindMapOp } from './mindmap/types.ts'
 import type { FlowOp } from './flowchart/types.ts'
 import { FLOW_TEMPLATES, isFlowTemplate } from './flowchart/templates.ts'
 import type { PrototypeOp, TextChange } from './prototype/types.ts'
+import { getDesignSkill, getDesignSystem, getDesignTemplate, getPromptTemplate, listCraftRules, listDesignSkills, listDesignSystems, listDesignTemplates, listPromptTemplates } from './prototype/library.ts'
 import type { DailyService } from './service.ts'
+import type { SortMode } from './pdf/service.ts'
 import type { CodeService } from './code/service.ts'
 import type { CodeRunKind } from './code/types.ts'
+import { uiUxCatalog, uiUxDesignSystem, uiUxGuidance, uiUxReference, uiUxSearch } from './ui-ux.ts'
+import { parseMergeSource } from './office/merge-source.ts'
 
 /** 导入文件的扩展名白名单：只认卡片自己支持的格式。 */
 const IMPORT_EXTENSION = { mindmap: '.xmind' } as const
@@ -108,6 +112,47 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
   if (method === 'GET') {
     if (action === 'state') return service.state()
     if (action === 'account') return service.account()
+    if (action === 'ui-ux/catalog') return uiUxCatalog()
+    if (action === 'ui-ux/guidance') {
+      const rawQuery = strOf(query.get('query')) || strOf(query.get('projectName')) || 'modern web application'
+      const projectName = strOf(query.get('projectName'))
+      const stack = strOf(query.get('stack'))
+      const density = num(query.get('density'))
+      return {
+        query: rawQuery,
+        guidance: uiUxGuidance(rawQuery, {
+          ...(projectName ? { projectName } : {}),
+          ...(stack ? { stack } : {}),
+          ...(density ? { density } : {}),
+        }),
+      }
+    }
+    if (action === 'ui-ux/design-system') {
+      const rawQuery = strOf(query.get('query')) || strOf(query.get('projectName')) || 'modern web application'
+      const projectName = strOf(query.get('projectName'))
+      const density = num(query.get('density'))
+      return uiUxDesignSystem(rawQuery, {
+        ...(projectName ? { projectName } : {}),
+        ...(density ? { density } : {}),
+      })
+    }
+    if (action === 'ui-ux/search') {
+      const rawQuery = strOf(query.get('query'))
+      if (!rawQuery) throw new Error('检索需要 query（设计需求或关键词）')
+      const domain = strOf(query.get('domain'))
+      const stack = strOf(query.get('stack'))
+      const maxResults = num(query.get('maxResults'))
+      return uiUxSearch(rawQuery, {
+        ...(domain ? { domain } : {}),
+        ...(stack ? { stack } : {}),
+        ...(maxResults ? { maxResults } : {}),
+      })
+    }
+    if (action === 'ui-ux/reference') {
+      const rawQuery = strOf(query.get('query'))
+      if (!rawQuery) throw new Error('检索参考规则需要 query')
+      return { query: rawQuery, results: uiUxReference(rawQuery, num(query.get('maxResults')) || 3) }
+    }
     if (action === 'skills') return service.listSkills()
     if (action === 'knowledge-projects') return service.listKnowledgeProjects()
     if (action === 'sources') return service.state()
@@ -118,11 +163,18 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
     if (action === 'table/cloud/rows') return service.cloud.rows(num(query.get('id')), num(query.get('page')) || 1, num(query.get('pageSize')) || 50)
     if (action === 'bid/projects') return service.bid.list()
     if (action === 'bid/project') return service.bid.get(num(query.get('id')))
+    if (action === 'research/projects') return service.research.list()
+    if (action === 'research/project') return service.research.get(num(query.get('id')))
     if (action === 'word/projects') return service.word.list()
     if (action === 'word/project') return service.word.get(num(query.get('id')))
+    if (action === 'word/revisions') return service.word.trackedRevisions(num(query.get('id')))
+    if (action === 'word/wechat-config') return service.wechatConfigStatus()
     if (action === 'ppt/styles') return service.ppt.styles()
     if (action === 'ppt/projects') return service.ppt.list()
     if (action === 'ppt/project') return service.ppt.get(num(query.get('id')))
+    if (action === 'presentation/list') return service.presentation.list()
+    if (action === 'presentation/get') return service.presentation.get(num(query.get('id')))
+    if (action === 'presentation/check') return service.presentation.check(num(query.get('id')))
     if (action === 'excel/projects') return service.excel.list()
     if (action === 'excel/project') return service.excel.get(num(query.get('id')))
     if (action === 'mindmap/list') return service.mindmap.list()
@@ -148,17 +200,64 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
     if (action === 'prototype/get') return service.prototype.get(strOf(query.get('id')))
     if (action === 'prototype/text') return { text: await service.prototype.textSheet(strOf(query.get('id'))) }
     if (action === 'prototype/report') return service.prototype.report(strOf(query.get('id')))
+    if (action === 'prototype/libraries') {
+      return {
+        systems: listDesignSystems(),
+        templates: listDesignTemplates(strOf(query.get('mode')) || undefined),
+        craft: listCraftRules(),
+        skills: listDesignSkills(),
+        prompts: listPromptTemplates(strOf(query.get('surface')) || undefined),
+      }
+    }
+    if (action === 'prototype/design-system') return getDesignSystem(strOf(query.get('id')))
+    if (action === 'prototype/template') return getDesignTemplate(strOf(query.get('id')))
+    if (action === 'prototype/skill') return getDesignSkill(strOf(query.get('id')))
+    if (action === 'prototype/prompt-template') return getPromptTemplate(strOf(query.get('id')))
     if (action === 'code/state') return service.code.state()
     if (action === 'code/projects') return service.code.listProjects()
     if (action === 'code/templates') return service.code.templates()
+    if (action === 'code/superpowers/skills') return service.code.superpowersSkills()
+    if (action === 'code/superpowers/skill') return service.code.superpowersSkill(strOf(query.get('id')))
+    if (action === 'code/superpowers/plans') return service.code.workflowState(num(query.get('projectId')))
+    if (action === 'code/superpowers/plan') return service.code.getPlan(num(query.get('projectId')), num(query.get('id')))
     if (action === 'code/git') return service.code.gitState(num(query.get('projectId')))
     if (action === 'code/git/diff') return service.code.gitDiff(num(query.get('projectId')))
+    if (action === 'code/worktrees') return service.code.worktreeList(num(query.get('projectId')))
     if (action === 'code/scripts') return service.code.scripts(num(query.get('projectId')))
     if (action === 'code/project') return service.code.getProject(num(query.get('id')))
     if (action === 'code/runs') return service.code.listRuns(num(query.get('projectId')) || undefined)
     if (action === 'code/run/log') return service.code.runLog(num(query.get('id')), num(query.get('tail')) || 80)
     if (action === 'code/env') return service.code.envItems(true)
     if (action === 'code/artifacts') return service.code.artifacts(num(query.get('projectId')))
+    if (action === 'code/reverse/state') return service.code.reverseState()
+    if (action === 'convert/catalog') return service.convert.catalog()
+    if (action === 'pdf/list') return service.pdf.list()
+    if (action === 'pdf/text') return service.pdf.text(num(query.get('id')))
+    if (action === 'office/search') {
+      return service.searchOffice({
+        query: strOf(query.get('q')) || strOf(query.get('query')),
+        kinds: query.get('kinds') || query.get('kind') || undefined,
+        limit: num(query.get('limit')) || 20,
+      })
+    }
+    if (action === 'office/ask') {
+      return service.askOffice({
+        question: strOf(query.get('q')) || strOf(query.get('question')),
+        kinds: query.get('kinds') || query.get('kind') || undefined,
+        limit: num(query.get('limit')) || 12,
+      })
+    }
+    if (action === 'office/excel-audit') return service.auditExcel(num(query.get('id')))
+    if (action === 'office/word-insights') return service.wordInsights(num(query.get('id')))
+    if (action === 'office/word-diff') return service.diffWord(num(query.get('beforeId')), num(query.get('afterId')))
+    if (action === 'office/ppt-outline') return service.pptOutline(num(query.get('id')))
+    if (action === 'office/pdf-diff') {
+      return service.diffPdf(num(query.get('id')), num(query.get('otherId')), {
+        maxEntries: num(query.get('maxEntries')) || 500,
+        ignoreWhitespace: query.get('ignoreWhitespace') !== 'false',
+      })
+    }
+    if (action === 'memos/state') return service.memos.list()
     throw new Error('接口不存在')
   }
   if (action === 'tender/search') return service.tenderSearch(body)
@@ -204,11 +303,28 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
   if (action === 'bid/outline/save') return service.bid.saveOutline(num(body.id), body)
   if (action === 'bid/section/generate') return service.bid.generateSection(num(body.id), strOf(body.sectionId), { prompt: body.prompt })
   if (action === 'bid/generate-all') return service.bid.generateAll(num(body.id))
+  if (action === 'research/project/create') return service.research.create(body)
+  if (action === 'research/project/update') return service.research.update(num(body.id), body)
+  if (action === 'research/project/remove') return service.research.remove(num(body.id))
+  if (action === 'research/literature') return service.research.literature(num(body.id), { query: body.query, limit: body.limit })
+  if (action === 'research/literature/pick') {
+    const ids = Array.isArray(body.ids) ? body.ids.filter((item): item is string => typeof item === 'string') : []
+    return service.research.literaturePick(num(body.id), ids, body.picked !== false)
+  }
+  if (action === 'research/outline') return service.research.outline(num(body.id), { forceGenerate: body.forceGenerate === true })
+  if (action === 'research/outline/save') return service.research.saveOutline(num(body.id), body)
+  if (action === 'research/section/generate') return service.research.generateSection(num(body.id), strOf(body.sectionId), { prompt: body.prompt })
+  if (action === 'research/generate-all') return service.research.generateAll(num(body.id))
+  if (action === 'research/experiment/plan') return service.research.planExperiment(num(body.id), { title: body.title, plan: body.plan })
+  if (action === 'research/experiment/run') return service.research.runExperiment(num(body.id), strOf(body.experimentId))
+  if (action === 'research/review') return service.research.review(num(body.id))
+  if (action === 'research/archive') return service.research.archive(num(body.id))
   if (action === 'word/project/create') return service.word.create({ title: body.title })
   if (action === 'word/project/update') return service.word.update(num(body.id), { title: body.title, page: body.page })
   if (action === 'word/project/remove') return service.word.remove(num(body.id))
   if (action === 'word/block/insert') return service.word.insertBlock(num(body.id), { index: body.index, block: body.block })
   if (action === 'word/block/update') return service.word.updateBlock(num(body.id), strOf(body.blockId), body)
+  if (action === 'word/blocks/replace') return service.word.replaceBlocks(num(body.id), { blocks: body.blocks })
   if (action === 'word/block/remove') return service.word.removeBlock(num(body.id), strOf(body.blockId))
   if (action === 'word/block/move') return service.word.moveBlock(num(body.id), strOf(body.blockId), body.direction === 'up' ? 'up' : 'down')
   if (action === 'word/block/merge') return service.word.mergeBlock(num(body.id), strOf(body.blockId))
@@ -217,7 +333,16 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
   if (action === 'word/import-docx') {
     const base64 = strOf(body.base64)
     if (!base64) throw new Error('导入需要 base64 编码的 .docx 内容')
-    return service.word.importDocx(num(body.id), { bytes: new Uint8Array(Buffer.from(base64, 'base64')), mode: body.mode })
+    return service.word.importDocx(num(body.id), {
+      bytes: new Uint8Array(Buffer.from(base64, 'base64')),
+      mode: body.mode,
+      ...(typeof body.filename === 'string' ? { filename: body.filename } : {}),
+    })
+  }
+  if (action === 'word/import-pdf') {
+    const base64 = strOf(body.base64)
+    if (!base64) throw new Error('导入需要 base64 编码的 .pdf 内容')
+    return service.word.importPdf(num(body.id), { bytes: new Uint8Array(Buffer.from(base64, 'base64')), mode: body.mode })
   }
   if (action === 'word/apply') return service.word.applyInstruction(num(body.id), {
     instruction: body.instruction,
@@ -226,6 +351,63 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
     dryRun: body.dryRun === true,
   })
   if (action === 'word/generate') return service.word.generateDoc(num(body.id), body)
+  if (action === 'word/check') return service.word.check(num(body.id))
+  if (action === 'word/format') {
+    const options = body.options && typeof body.options === 'object' && !Array.isArray(body.options)
+      ? body.options as Record<string, unknown>
+      : body
+    return service.word.format(num(body.id), options)
+  }
+  if (action === 'word/ai-tone') {
+    const op = strOf(body.action) === 'rewrite' ? 'rewrite' : 'detect'
+    if (op === 'detect') return service.word.aiToneDetect(num(body.id))
+    return service.word.rewriteAiTone(num(body.id), {
+      levels: body.levels,
+      dryRun: body.dryRun === true,
+      ...(body.maxBlocks === undefined ? {} : { maxBlocks: body.maxBlocks }),
+    })
+  }
+  if (action === 'word/toc') {
+    if (strOf(body.action) === 'update') {
+      return service.word.updateToc(num(body.id), body.blockId)
+    }
+    return service.word.insertToc(num(body.id), {
+      ...(body.index === undefined ? {} : { index: body.index }),
+      ...(body.title === undefined ? {} : { title: body.title }),
+      ...(body.minLevel === undefined ? {} : { minLevel: body.minLevel }),
+      ...(body.maxLevel === undefined ? {} : { maxLevel: body.maxLevel }),
+    })
+  }
+  if (action === 'word/comment') {
+    const op = strOf(body.action) || 'add'
+    if (op === 'update') return service.word.updateComment(num(body.id), strOf(body.commentId), { text: body.text, resolved: body.resolved })
+    if (op === 'remove') return service.word.removeComment(num(body.id), strOf(body.commentId))
+    return service.word.addComment(num(body.id), { blockId: body.blockId, text: body.text, author: body.author, quote: body.quote })
+  }
+  if (action === 'word/track-changes') return service.word.setTrackChanges(num(body.id), body.enabled === true)
+  if (action === 'word/revisions/action') {
+    if (strOf(body.action) === 'accept') return service.word.acceptRevision(num(body.id), strOf(body.revisionId))
+    return service.word.rejectRevision(num(body.id), strOf(body.revisionId))
+  }
+  if (action === 'word/properties') {
+    const patch = body.properties && typeof body.properties === 'object' && !Array.isArray(body.properties)
+      ? body.properties as Record<string, unknown>
+      : body
+    return service.word.updateProperties(num(body.id), patch)
+  }
+  if (action === 'word/mail-merge') return service.word.mailMerge(num(body.id), { rows: body.rows, commit: body.commit === true })
+  if (action === 'word/mail-merge-source') {
+    const base64 = strOf(body.base64)
+    if (!base64) throw new Error('请选择邮件合并数据源文件')
+    const bytes = new Uint8Array(Buffer.from(base64, 'base64'))
+    if (bytes.length > 20 * 1024 * 1024) throw new Error('数据源文件超过 20 MB 上限')
+    return parseMergeSource(strOf(body.filename), bytes)
+  }
+  if (action === 'word/find-replace') return service.word.findReplace(num(body.id), {
+    find: body.find, replace: body.replace,
+    ...(body.blockId === undefined ? {} : { blockId: body.blockId }),
+    ...(body.matchCase === true ? { matchCase: true } : {}),
+  })
   if (action === 'word/undo') return service.word.undo(num(body.id))
   if (action === 'word/redo') return service.word.redo(num(body.id))
   if (action === 'word/revisions') return service.word.revisions(num(body.id))
@@ -235,6 +417,8 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
       : []
     return service.sendWord(num(body.id), strOf(body.title), platforms)
   }
+  if (action === 'word/wechat-config/save') return service.saveWechatConfig(body)
+  if (action === 'word/wechat-config/test') return service.testWechatConfig()
   if (action === 'ppt/project/create') return service.ppt.create(body)
   if (action === 'ppt/project/update') return service.ppt.update(num(body.id), body)
   if (action === 'ppt/project/remove') return service.ppt.remove(num(body.id))
@@ -244,22 +428,68 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
     dryRun: body.dryRun === true,
   })
   if (action === 'ppt/generate') return service.ppt.generateDeck(num(body.id), body)
+  if (action === 'ppt/check') return service.ppt.check(num(body.id))
+  if (action === 'ppt/fix') return service.ppt.fix(num(body.id))
   if (action === 'ppt/undo') return service.ppt.undo(num(body.id))
   if (action === 'ppt/redo') return service.ppt.redo(num(body.id))
   if (action === 'ppt/revisions') return service.ppt.revisions(num(body.id))
   if (action === 'ppt/import') return service.ppt.importJson(body.doc)
+  if (action === 'presentation/create') return service.presentation.create(body)
+  if (action === 'presentation/update') return service.presentation.update(num(body.id), body)
+  if (action === 'presentation/remove') return service.presentation.remove(num(body.id))
+  if (action === 'presentation/frame/add') return service.presentation.addFrame(num(body.id), bodyOf(body.frame))
+  if (action === 'presentation/from-outline') {
+    return service.presentation.fromOutline(num(body.id), { outline: body.outline, replace: body.replace })
+  }
+  if (action === 'presentation/frame/update') return service.presentation.updateFrame(num(body.id), strOf(body.frameId), bodyOf(body.patch))
+  if (action === 'presentation/frame/remove') return service.presentation.removeFrame(num(body.id), strOf(body.frameId))
+  if (action === 'presentation/frame/move') {
+    return service.presentation.moveFrame(num(body.id), strOf(body.frameId), { direction: body.direction, order: body.order })
+  }  if (action === 'ppt/import-pptx') {
+    const base64 = strOf(body.base64)
+    if (!base64) throw new Error('导入需要 base64 编码的 .pptx 内容')
+    return service.ppt.importPptx({
+      bytes: new Uint8Array(Buffer.from(base64, 'base64')),
+      title: body.title,
+      ...(typeof body.filename === 'string' ? { filename: body.filename } : {}),
+    })
+  }
   if (action === 'ppt/slide/update') return service.ppt.updateSlide(num(body.id), strOf(body.slideId), body)
   if (action === 'ppt/slide/add') return service.ppt.addSlide(num(body.id), strOf(body.afterId))
   if (action === 'ppt/slide/remove') return service.ppt.removeSlide(num(body.id), strOf(body.slideId))
   if (action === 'ppt/slide/move') return service.ppt.moveSlide(num(body.id), strOf(body.slideId), body.direction === 'up' ? 'up' : 'down')
   if (action === 'ppt/slide/duplicate') return service.ppt.duplicateSlide(num(body.id), strOf(body.slideId))
+  if (action === 'ppt/slide/reorder') return service.ppt.reorderSlide(num(body.id), strOf(body.slideId), { targetId: body.targetId, position: body.position })
+  if (action === 'ppt/master') return service.ppt.updateMaster(num(body.id), body)
+  if (action === 'ppt/animations') return service.ppt.setAnimations(num(body.id), strOf(body.slideId), body.animations)
+  if (action === 'ppt/animation/reorder') return service.ppt.reorderAnimations(num(body.id), strOf(body.slideId), strOf(body.animationId), strOf(body.direction))
+  if (action === 'ppt/chart/add') return service.ppt.addChart(num(body.id), strOf(body.slideId), body)
+  if (action === 'ppt/chart/update') return service.ppt.updateChart(num(body.id), strOf(body.slideId), strOf(body.elementId), body)
   if (action === 'excel/project/create') return service.excel.create({ title: body.title })
   if (action === 'excel/project/rename') return service.excel.rename(num(body.id), body.title)
   if (action === 'excel/project/remove') return service.excel.remove(num(body.id))
   if (action === 'excel/project/cell') return service.excel.setCell(num(body.id), { sheet: body.sheet, cell: body.cell, value: body.value })
   if (action === 'excel/project/range') return service.excel.setRange(num(body.id), { sheet: body.sheet, range: body.range, value: body.value })
+  if (action === 'excel/project/copy') return service.excel.copyRange(num(body.id), { sheet: body.sheet, source: body.source, target: body.target })
   if (action === 'excel/project/style') return service.excel.setStyle(num(body.id), { sheet: body.sheet, range: body.range, style: body.style })
   if (action === 'excel/project/widths') return service.excel.setColumnWidths(num(body.id), { sheet: body.sheet, widths: body.widths })
+  if (action === 'excel/project/freeze') return service.excel.setFreeze(num(body.id), { sheet: body.sheet, rows: body.rows, columns: body.columns })
+  if (action === 'excel/project/find-replace') return service.excel.findReplace(num(body.id), { sheet: body.sheet, find: body.find, replace: body.replace, matchCase: body.matchCase })
+  if (action === 'excel/project/conditional-format') return service.excel.addConditionalFormat(num(body.id), body)
+  if (action === 'excel/project/conditional-format/clear') return service.excel.clearConditionalFormats(num(body.id), { sheet: body.sheet, range: body.range })
+  if (action === 'excel/project/check') return service.excel.check(num(body.id))
+  if (action === 'excel/audit') return service.auditExcel(num(body.id))
+  if (action === 'excel/project/validation') return service.excel.setDataValidation(num(body.id), body)
+  if (action === 'excel/project/validation/clear') return service.excel.clearDataValidations(num(body.id), { sheet: body.sheet, range: body.range })
+  if (action === 'excel/project/filter') return service.excel.setFilter(num(body.id), { sheet: body.sheet, range: body.range, rules: body.rules, hasHeader: body.hasHeader })
+  if (action === 'excel/project/filter/clear') return service.excel.clearFilter(num(body.id), { sheet: body.sheet })
+  if (action === 'excel/project/chart/add') return service.excel.addChart(num(body.id), body)
+  if (action === 'excel/project/chart/remove') return service.excel.removeChart(num(body.id), { sheet: body.sheet, chartId: body.chartId })
+  if (action === 'excel/project/pivot/add') return service.excel.addPivotTable(num(body.id), body)
+  if (action === 'excel/project/pivot/remove') return service.excel.removePivotTable(num(body.id), { sheet: body.sheet, pivotId: body.pivotId })
+  if (action === 'excel/project/pivot/refresh') return service.excel.refreshPivotTables(num(body.id), { sheet: body.sheet, pivotId: body.pivotId })
+  if (action === 'excel/project/comment') return service.excel.setComment(num(body.id), { sheet: body.sheet, cell: body.cell, text: body.text, author: body.author })
+  if (action === 'excel/project/comment/remove') return service.excel.removeComment(num(body.id), { sheet: body.sheet, cell: body.cell })
   if (action === 'excel/project/row/insert') return service.excel.insertRows(num(body.id), { sheet: body.sheet, at: body.at, count: body.count })
   if (action === 'excel/project/row/remove') return service.excel.removeRows(num(body.id), { sheet: body.sheet, at: body.at, count: body.count })
   if (action === 'excel/project/column/insert') return service.excel.insertColumns(num(body.id), { sheet: body.sheet, at: body.at, count: body.count })
@@ -280,6 +510,7 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
       instruction: body.instruction,
       sheet: body.sheet,
       dryRun: body.dryRun === true,
+      ...(body.baseRevision === undefined ? {} : { baseRevision: body.baseRevision }),
     })
   }
   if (action === 'flowchart/create') {
@@ -287,6 +518,7 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
     return service.flowchart.create(strOf(body.title), isFlowTemplate(template) ? template : 'basic')
   }
   if (action === 'flowchart/templates') return FLOW_TEMPLATES
+  if (action === 'flowchart/native-render') return service.flowchart.renderNative(strOf(body.type), body.document)
   if (action === 'flowchart/update') return service.flowchart.update(strOf(body.id), {
     ...(body.title === undefined ? {} : { title: strOf(body.title) }),
     ...(optNum(body.expectedRevision) === undefined ? {} : { expectedRevision: optNum(body.expectedRevision) as number }),
@@ -326,6 +558,11 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
     if (strOf(body.base64)) return service.mindmap.importXmindBytes(Buffer.from(strOf(body.base64), 'base64'), strOf(body.title) || undefined)
     throw new Error('导入需要 path 或 base64')
   }
+  if (action === 'prototype/create-from-template') return service.prototype.createFromTemplate({
+    templateId: strOf(body.templateId),
+    ...(strOf(body.systemId) ? { systemId: strOf(body.systemId) } : {}),
+    ...(strOf(body.title) ? { title: strOf(body.title) } : {}),
+  })
   if (action === 'prototype/create') return service.prototype.create({
     title: strOf(body.title),
     ...(optNum(body.width) === undefined ? {} : { width: optNum(body.width) as number }),
@@ -333,6 +570,8 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
   })
   if (action === 'prototype/update') return service.prototype.update(strOf(body.id), {
     ...(body.title === undefined ? {} : { title: strOf(body.title) }),
+    ...(body.systemId === undefined ? {} : { systemId: strOf(body.systemId) || null }),
+    ...(body.templateId === undefined ? {} : { templateId: strOf(body.templateId) || null }),
     ...(optNum(body.expectedRevision) === undefined ? {} : { expectedRevision: optNum(body.expectedRevision) as number }),
   })
   if (action === 'prototype/replace') return service.prototype.replace(strOf(body.id), body.doc, optNum(body.expectedRevision))
@@ -347,6 +586,16 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
     optNum(body.expectedRevision),
   )
   if (action === 'prototype/remove') return service.prototype.remove(strOf(body.id)).then(() => ({ ok: true }))
+  if (action === 'prototype/generate-image') return service.prototype.generateImage(strOf(body.id), {
+    prompt: strOf(body.prompt),
+    ...(strOf(body.pageId) ? { pageId: strOf(body.pageId) } : {}),
+    ...(optNum(body.x) === undefined ? {} : { x: optNum(body.x) as number }),
+    ...(optNum(body.y) === undefined ? {} : { y: optNum(body.y) as number }),
+    ...(optNum(body.w) === undefined ? {} : { w: optNum(body.w) as number }),
+    ...(optNum(body.h) === undefined ? {} : { h: optNum(body.h) as number }),
+    ...(strOf(body.model) ? { model: strOf(body.model) } : {}),
+    ...(strOf(body.size) ? { size: strOf(body.size) } : {}),
+  })
   if (action === 'prototype/design') {
     return service.prototype.design(strOf(body.id), service.prototypeDesigner, {
       prompt: strOf(body.prompt),
@@ -377,7 +626,24 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
       ...(strOf(body.name) ? { name: strOf(body.name) } : {}),
     })
   }
+  if (action === 'code/superpowers/plan/create') return service.code.createPlan(num(body.projectId), body)
+  if (action === 'code/superpowers/plan/update') return service.code.updatePlan(num(body.projectId), num(body.id), body)
+  if (action === 'code/superpowers/plan/remove') return service.code.removePlan(num(body.projectId), num(body.id))
+  if (action === 'code/superpowers/plan/complete') return service.code.completePlan(num(body.projectId), num(body.planId))
+  if (action === 'code/superpowers/task/start') return service.code.startPlanTask(num(body.projectId), num(body.planId), strOf(body.taskId), body)
+  if (action === 'code/superpowers/task/update') return service.code.updatePlanTask(num(body.projectId), num(body.planId), strOf(body.taskId), body)
+  if (action === 'code/superpowers/task/verify') return service.code.verifyPlanTask(num(body.projectId), num(body.planId), strOf(body.taskId), body)
+  if (action === 'code/superpowers/prompt') return service.code.planPrompt(num(body.projectId), body)
   if (action === 'code/git/init') return service.code.gitInit(num(body.projectId))
+  if (action === 'code/worktree/create') {
+    return service.code.worktreeCreate(num(body.projectId), strOf(body.name), {
+      ...(strOf(body.location) === 'sibling' ? { location: 'sibling' as const } : {}),
+      ...(strOf(body.location) === 'custom' ? { location: 'custom' as const, customDir: strOf(body.customDir) } : {}),
+    })
+  }
+  if (action === 'code/worktree/remove') {
+    return service.code.worktreeRemove(num(body.projectId), strOf(body.path), body.force === true)
+  }
   if (action === 'code/run/start') {
     const kind = ['install', 'dev', 'build', 'test', 'custom'].includes(strOf(body.kind))
       ? strOf(body.kind) as CodeRunKind
@@ -399,6 +665,167 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
   }
   if (action === 'code/toolchain/scan') return service.code.envItems(true)
   if (action === 'code/package') return service.code.packageArtifacts(num(body.projectId))
+  if (action === 'code/reverse/probe') return service.code.reverseProbe()
+  if (action === 'code/reverse/restart') return service.code.reverseRestart()
+  if (action === 'code/reverse/prompt') {
+    const projectId = optNum(body.projectId)
+    return service.code.reversePrompt({
+      ...(projectId === undefined ? {} : { projectId }),
+      ...(strOf(body.targetPath) ? { targetPath: strOf(body.targetPath) } : {}),
+      ...(strOf(body.question) ? { question: strOf(body.question) } : {}),
+      ...(strOf(body.mode) ? { mode: strOf(body.mode) } : {}),
+    })
+  }
+  if (action === 'pdf/import') {
+    const base64 = strOf(body.base64)
+    if (!base64) throw new Error('导入需要 base64 编码的 PDF 内容')
+    return service.pdf.import({ name: strOf(body.name), bytes: new Uint8Array(Buffer.from(base64, 'base64')) })
+  }
+  if (action === 'pdf/create') return service.pdf.createBlank({ name: strOf(body.name) })
+  if (action === 'pdf/to-word' || action === 'pdf/to-excel' || action === 'pdf/to-ppt') {
+    const target = action === 'pdf/to-word' ? 'word' : action === 'pdf/to-excel' ? 'excel' : 'ppt'
+    return service.convertPdfToOffice(num(body.id), target)
+  }
+  if (action === 'pdf/remove') return service.pdf.remove(num(body.id)).then(() => ({ ok: true }))
+  if (action === 'pdf/organize') {
+    const pages = Array.isArray(body.pages) ? body.pages.map(item => num(item)).filter(page => page > 0) : []
+    const rotate = bodyOf(body.rotate)
+    const angles: Record<number, number> = {}
+    for (const [key, value] of Object.entries(rotate)) {
+      const angle = num(value)
+      if (angle) angles[num(key)] = angle
+    }
+    return service.pdf.organize(num(body.id), { pages, rotate: angles })
+  }
+  if (action === 'pdf/merge') {
+    const ids = Array.isArray(body.ids) ? body.ids.map(item => num(item)).filter(id => id > 0) : []
+    return service.pdf.merge(ids, strOf(body.name) || 'merged.pdf')
+  }
+  if (action === 'pdf/split') return service.pdf.split(num(body.id))
+  if (action === 'pdf/extract') {
+    const pages = Array.isArray(body.pages) ? body.pages.map(item => num(item)).filter(page => page > 0) : []
+    return service.pdf.extract(num(body.id), pages)
+  }
+  if (action === 'pdf/rotate') return service.pdf.rotate(num(body.id), Number(body.angle))
+  if (action === 'pdf/reorder') {
+    const mode = strOf(body.mode) as SortMode
+    return service.pdf.reorder(num(body.id), mode, { duplicateCount: num(body.duplicateCount) || 2 })
+  }
+  if (action === 'pdf/nup') {
+    const gap = optNum(body.gap)
+    return service.pdf.nup(num(body.id), { cols: num(body.cols) || 2, rows: num(body.rows) || 2, pageSize: strOf(body.pageSize), ...(gap === undefined ? {} : { gap }) })
+  }
+  if (action === 'pdf/scale') {
+    const factor = optNum(body.factor)
+    return service.pdf.scale(num(body.id), { pageSize: strOf(body.pageSize), ...(factor === undefined ? {} : { factor }) })
+  }
+  if (action === 'pdf/poster') return service.pdf.poster(num(body.id), { cols: num(body.cols) || 2, rows: num(body.rows) || 2, pageSize: strOf(body.pageSize) })
+  if (action === 'pdf/delete-pages') {
+    const pages = Array.isArray(body.pages) ? body.pages.map(item => num(item)).filter(page => page > 0) : []
+    return service.pdf.deletePages(num(body.id), pages)
+  }
+  if (action === 'pdf/insert-blank') {
+    return service.pdf.insertBlank(num(body.id), {
+      after: num(body.after),
+      count: num(body.count) || 1,
+      ...(typeof body.pageSize === 'string' && body.pageSize ? { pageSize: body.pageSize } : {}),
+    })
+  }
+  if (action === 'pdf/arrange') {
+    const order = Array.isArray(body.order) ? body.order.map(item => num(item)).filter(page => page > 0) : []
+    return service.pdf.arrange(num(body.id), order)
+  }
+  if (action === 'pdf/crop') {
+    const box = bodyOf(body.box)
+    return service.pdf.crop(num(body.id), { x: num(box.x), y: num(box.y), width: num(box.width), height: num(box.height) })
+  }
+  if (action === 'pdf/watermark') {
+    const opacity = optNum(body.opacity)
+    return service.pdf.watermark(num(body.id), { text: strOf(body.text), ...(opacity === undefined ? {} : { opacity }) })
+  }
+  if (action === 'pdf/page-numbers') return service.pdf.pageNumbers(num(body.id), { position: strOf(body.position) === 'top' ? 'top' : 'bottom', start: num(body.start) || 1 })
+  if (action === 'pdf/header') return service.pdf.header(num(body.id), { text: strOf(body.text) })
+  if (action === 'pdf/info') return service.pdf.info(num(body.id))
+  if (action === 'pdf/metadata') return service.pdf.setMetadata(num(body.id), bodyOf(body.metadata) as never)
+  if (action === 'pdf/compress') return service.pdf.compress(num(body.id))
+  if (action === 'pdf/split-by-size') return service.pdf.splitBySize(num(body.id), Number(body.sizeMb) || 5)
+  if (action === 'pdf/images-to-pdf') {
+    const images = Array.isArray(body.images)
+      ? body.images.flatMap(item => {
+        const raw = bodyOf(item)
+        return strOf(raw.base64) ? [{ name: strOf(raw.name), base64: strOf(raw.base64) }] : []
+      })
+      : []
+    return service.pdf.imagesToPdf(num(body.id), images)
+  }
+  if (action === 'pdf/flatten') return service.pdf.flatten(num(body.id))
+  if (action === 'pdf/remove-annotations') return service.pdf.removeAnnotations(num(body.id))
+  if (action === 'pdf/clean') return service.pdf.clean(num(body.id))
+  if (action === 'pdf/repair') return service.pdf.repair(num(body.id))
+  if (action === 'pdf/remove-blank-pages') return service.pdf.removeBlankPages(num(body.id))
+  if (action === 'pdf/insert-blank-pages') return service.pdf.insertBlankPages(num(body.id), { at: num(body.at), count: num(body.count) || 1 })
+  if (action === 'pdf/bookmarks') return service.pdf.bookmarks(num(body.id))
+  if (action === 'pdf/page-labels') return service.pdf.pageLabels(num(body.id))
+  if (action === 'pdf/attachments/extract') return service.pdf.extractAttachments(num(body.id))
+  if (action === 'pdf/find') return service.pdf.find(num(body.id), strOf(body.query), { matchCase: body.matchCase === true })
+  if (action === 'pdf/compare') return service.pdf.compare(num(body.id), num(body.otherId))
+  if (action === 'pdf/text-diff') {
+    return service.diffPdf(num(body.id), num(body.otherId), {
+      maxEntries: num(body.maxEntries) || 500,
+      ignoreWhitespace: body.ignoreWhitespace !== false,
+    })
+  }
+  if (action === 'pdf/split-ranges') return service.pdf.splitRanges(num(body.id), strOf(body.ranges))
+  if (action === 'pdf/to-markdown') return service.pdf.toMarkdown(num(body.id))
+  if (action === 'pdf/insert-pages') {
+    const pages = Array.isArray(body.pages) ? body.pages.map(item => num(item)).filter(page => page > 0) : []
+    return service.pdf.insertPages(num(body.id), num(body.otherId), { at: num(body.at), pages })
+  }
+  if (action === 'pdf/split-by-text') return service.pdf.splitByText(num(body.id), strOf(body.marker))
+  if (action === 'pdf/to-table') return service.pdf.toTable(num(body.id))
+  if (action === 'pdf/to-tsv') return service.pdf.toTsv(num(body.id))
+  if (action === 'pdf/to-jsonl') return service.pdf.toJsonl(num(body.id))
+  if (action === 'pdf/split-by-bookmarks') return service.pdf.splitByBookmarks(num(body.id))
+  if (action === 'pdf/attachments') return service.pdf.attachments(num(body.id))
+  if (action === 'pdf/fields') return service.pdf.fields(num(body.id))
+  if (action === 'pdf/ocr') {
+    return service.pdf.ocr(num(body.id), {
+      pages: Array.isArray(body.pages) ? body.pages.map(num).filter(page => page > 0) : [],
+      ...(strOf(body.language) ? { language: strOf(body.language) } : {}),
+    })
+  }
+  if (action === 'pdf/fill-form') {
+    const values = bodyOf(body.values)
+    const fields: Record<string, string> = {}
+    for (const [key, value] of Object.entries(values)) fields[key] = typeof value === 'string' ? value : String(value ?? '')
+    return service.pdf.fillForm(num(body.id), fields, { flatten: body.flatten === true })
+  }
+  if (action === 'pdf/export-images') return service.pdf.exportImages(num(body.id), Math.max(0, num(body.page) - 1))
+  if (action === 'pdf/booklet') return service.pdf.booklet(num(body.id), { sheet: strOf(body.sheet) })
+  if (action === 'pdf/single-page') return service.pdf.toSinglePage(num(body.id))
+  if (action === 'word/merge') return service.word.appendDocument(num(body.id), num(body.otherId))
+  if (action === 'excel/merge') return service.excel.appendWorkbook(num(body.id), num(body.otherId))
+  if (action === 'ppt/merge') return service.ppt.appendDeck(num(body.id), num(body.otherId))
+  if (action === 'memos/create') return service.memos.create(body)
+  if (action === 'convert/file') {
+    return service.convert.convert({
+      kind: 'file',
+      name: strOf(body.name),
+      from: strOf(body.from),
+      to: strOf(body.to),
+      base64: strOf(body.base64),
+    })
+  }
+  if (action === 'memos/update') return service.memos.update(num(body.id), body)
+  if (action === 'memos/remove') return service.memos.remove(num(body.id))
+  if (action === 'memos/attachment/add') {
+    return service.memos.addAttachment({
+      name: body.name,
+      mime: body.mime,
+      base64: body.base64,
+    })
+  }
+  if (action === 'memos/reaction') return service.memos.toggleReaction(num(body.id), body.emoji)
   if (action === 'code/wechat/open') return service.code.wechatOpen(num(body.projectId))
   if (action === 'code/wechat/look') return service.code.wechatLook(num(body.projectId), strOf(body.page) || undefined)
   if (action === 'code/android/look') return service.code.androidLook(num(body.projectId), strOf(body.serial) || undefined)

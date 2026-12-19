@@ -240,14 +240,14 @@ it('reads an index with installation status, compatibility, and install argument
   expect(by.unparsed?.installation).toEqual({ status: 'different-version', installedVersion: 'local' })
   expect(by.shipped?.installation).toEqual({ status: 'provided', installedVersion: '1.0.0' })
   expect(by.catalog?.installation).toEqual({ status: 'not-installed' })
-  expect(by.incompatible?.defaultVersion).toBeUndefined()
+  expect(by.incompatible?.defaultVersion).toBe('1.0.0')
   expect(by.incompatible?.installation).toEqual({ status: 'update-available', installedVersion: '0.9.0' })
   expect(by.incompatible?.versions[0]?.compatibility).toEqual({ compatible: false, runtimeVersion: runtime, requirements: { 'engines.dsh': '0.0.1' }, exempted: false })
   expect(by.exempted?.versions[0]).toMatchObject({ install: { spec: 'exempted@1.0.0', registry: 'https://r.example/' }, compatibility: { compatible: false, exempted: true } })
   expect(market.listIndexes()).toEqual([{ url: URL_A, title: { en: 'Market', zh: '市场' }, description: 'Bundles' }])
 })
 
-it('defaults to the highest compatible stable version, or the highest compatible prerelease without a stable one', async () => {
+it('defaults to the highest stable version, or the highest prerelease without a stable one, compatible or not', async () => {
   serve(json(index([
     entry('mixed', {}, [release('2.0.0-rc.1'), release('1.0.0'), release('1.1.0', { engines: { dsh: '0.0.1' } })]),
     entry('previews', {}, [release('1.0.0-beta.1'), release('1.0.0-rc.1', { engines: { dsh: '0.0.1' } })]),
@@ -256,10 +256,12 @@ it('defaults to the highest compatible stable version, or the highest compatible
   const { market } = await mount({}, { bundles: [bundle('mixed', { version: '1.0.0' })] })
   const by = Object.fromEntries((await read(market, URL_A)).entries.map(item => [item.name, item]))
   expect(by.mixed?.versions.map(version => version.version)).toEqual(['2.0.0-rc.1', '1.1.0', '1.0.0'])
-  expect(by.mixed?.defaultVersion).toBe('1.0.0')
-  expect(by.mixed?.installation).toEqual({ status: 'installed', installedVersion: '1.0.0' })
-  expect(by.previews?.defaultVersion).toBe('1.0.0-beta.1')
-  expect(by['only-preview-stable']?.defaultVersion).toBeUndefined()
+  expect(by.mixed?.defaultVersion).toBe('1.1.0')
+  expect(by.mixed?.installation).toEqual({ status: 'update-available', installedVersion: '1.0.0' })
+  // A version the running DSH rejects is still offered, with its compatibility warning.
+  expect(by.mixed?.versions.find(version => version.version === '1.1.0')?.compatibility.compatible).toBe(false)
+  expect(by.previews?.defaultVersion).toBe('1.0.0-rc.1')
+  expect(by['only-preview-stable']?.defaultVersion).toBe('1.0.0')
 })
 
 it('reports a provided bundle without a version', async () => {

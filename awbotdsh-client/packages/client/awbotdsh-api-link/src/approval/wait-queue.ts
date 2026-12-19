@@ -31,7 +31,7 @@ export interface WaitItem {
 export interface WaitQueue {
   /** Park a new item and return it. */
   create(kind: string, payload?: unknown): WaitItem
-  /** Resolve when the item is answered; resolves immediately for an already answered id. */
+  /** Resolve when the item is answered; resolves immediately for a recently answered id. */
   wait(id: string): Promise<unknown>
   /** Answer an item. First responder wins; a repeat returns false and changes nothing. */
   answer(id: string, value: unknown): boolean
@@ -54,6 +54,13 @@ export interface WaitQueueOptions {
 interface Persisted {
   items: WaitItem[]
 }
+
+/**
+ * Resolved ids kept for late waiters. `wait()` on an answered id must still return its
+ * answer (a mirrored channel or a reconnected composer reads it late), but the map would
+ * otherwise grow for the whole process lifetime, so the oldest entry is evicted first.
+ */
+const MAX_RESOLUTIONS = 512
 
 /** Narrow a loaded row; anything malformed is dropped rather than trusted. */
 function itemOf(raw: unknown): WaitItem | null {
@@ -112,6 +119,13 @@ export function createWaitQueue(options: WaitQueueOptions): WaitQueue {
       if (!item) return false
       items.delete(id)
       resolutions.set(id, value)
+      // Evict oldest first; waiters for an id are settled synchronously below, so no entry
+      // removed here is still being awaited.
+      while (resolutions.size > MAX_RESOLUTIONS) {
+        const oldest = resolutions.keys().next()
+        if (oldest.done) break
+        resolutions.delete(oldest.value)
+      }
       save()
       settle(id, value)
       return true

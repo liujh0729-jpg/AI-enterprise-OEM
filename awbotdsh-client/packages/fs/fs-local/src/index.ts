@@ -30,6 +30,10 @@ import { expandHomePrefix, localFileOperation, readByteWindow, streamWholeText }
 import { fileOperations, type FileOperationHooks, type SharedFileOperations } from '@deepseek-ai/dsh-util-file-operations'
 
 export type { FileOperationHooks } from '@deepseek-ai/dsh-util-file-operations'
+// Windows DACL helpers are part of the package's public entry so consumers import
+// compiled code, never the TypeScript under src/ (which Node cannot type-strip inside
+// node_modules in a packaged runtime).
+export { assertPrivateFileWin32, copyFileDaclWin32, readFileDaclWin32, replaceFileWin32 } from './win32.ts'
 
 /** Configuration for the local filesystem backend. */
 export interface Config {

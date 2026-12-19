@@ -39,8 +39,17 @@ export interface BundledUpdateSource {
   readonly kind: 'bundled'
 }
 
-/** Where one plugin says its newer versions live. */
-export type PluginUpdateSource = GithubUpdateSource | NpmUpdateSource | IndexUpdateSource | BundledUpdateSource
+/** A source kind this build does not know how to ask; kept so its declaration is shown, never asked. */
+export interface UnknownUpdateSource {
+  readonly kind: 'unknown'
+  /** The kind the manifest declared, verbatim. */
+  readonly declared: string
+  /** What the reader could not use, for display beside the plugin. */
+  readonly warning: string
+}
+
+/** Where one plugin says its newer versions live; a kind this build does not know is carried as `UnknownUpdateSource`. */
+export type PluginUpdateSource = GithubUpdateSource | NpmUpdateSource | IndexUpdateSource | BundledUpdateSource | UnknownUpdateSource
 
 /** One newer release a source offered, in a form pnpm can install. */
 export interface ResolvedPluginUpdate {
@@ -104,6 +113,9 @@ export function describeUpdateSource(source: PluginUpdateSource): string | undef
       return source.registry ?? DEFAULT_NPM_REGISTRY
     case 'index':
       return source.url
+    default:
+      // An unknown kind has no address this build can name; its warning carries the declaration instead.
+      return undefined
   }
 }
 
@@ -128,8 +140,12 @@ function normalizeSource(entry: unknown): PluginUpdateSource | undefined {
       if (typeof record.url !== 'string' || !isHttpUrl(record.url)) return undefined
       return { kind: 'index', url: record.url }
     }
-    default:
-      return undefined
+    default: {
+      // A kind this build does not know is kept, so the plugin's row still shows where it says its releases
+      // live; it is never asked, and the warning says so instead of dropping the declaration silently.
+      const declared = typeof record.kind === 'string' && record.kind !== '' ? record.kind : 'unknown'
+      return { kind: 'unknown', declared, warning: `update source kind ${JSON.stringify(declared)} is not supported by this DSH; it is shown but never asked` }
+    }
   }
 }
 
@@ -255,6 +271,11 @@ export async function resolvePluginUpdate(
   for (const source of sources) {
     if (signal.aborted) break
     if (source.kind === 'bundled') continue
+    // An unknown kind is shown with its warning but cannot be asked; the next source still gets its turn.
+    if (source.kind === 'unknown') {
+      failures.push({ kind: 'unknown', reason: 'invalid' })
+      continue
+    }
     const answer = source.kind === 'github'
       ? await resolveGithub(source, signal)
       : source.kind === 'index'

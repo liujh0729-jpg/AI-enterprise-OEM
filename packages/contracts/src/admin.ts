@@ -3,6 +3,9 @@ import { pageQuerySchema, pageSchema } from "./pagination";
 import { providerApplicationSchema } from "./directory";
 import { adminContractSchema, capabilityMatrixRowSchema } from "./views";
 
+const envelope = <T extends z.ZodType>(data: T) =>
+  z.object({ code: z.number(), message: z.string(), data: data.nullable() });
+
 export const providerManagedSchema = z.object({
   userId: z.string(),
   nickname: z.string(),
@@ -52,11 +55,7 @@ const pageEndpoint = <T extends z.ZodType>(path: string, schema: T) => ({
   params: z.object({}),
   query: pageQuerySchema,
   body: z.undefined(),
-  response: z.object({
-    code: z.number(),
-    message: z.string(),
-    data: pageSchema(schema).nullable(),
-  }),
+  response: envelope(pageSchema(schema)),
 });
 export const adminUserSchema = z.object({
   userId: z.string(),
@@ -83,11 +82,7 @@ export const adminPageEndpoints = {
     params: z.object({}),
     query: z.object({}),
     body: z.undefined(),
-    response: z.object({
-      code: z.number(),
-      message: z.string(),
-      data: z.object({ serviceTotal: z.number() }).nullable(),
-    }),
+    response: envelope(z.object({ serviceTotal: z.number() })),
   },
   Admin_users: {
     method: "get" as const,
@@ -95,11 +90,7 @@ export const adminPageEndpoints = {
     params: z.object({}),
     query: z.object({}),
     body: z.undefined(),
-    response: z.object({
-      code: z.number(),
-      message: z.string(),
-      data: z.array(adminUserSchema).nullable(),
-    }),
+    response: envelope(z.array(adminUserSchema)),
   },
   Admin_contractPage: {
     ...pageEndpoint("/enterprise/admin/contracts/page", adminContractSchema),

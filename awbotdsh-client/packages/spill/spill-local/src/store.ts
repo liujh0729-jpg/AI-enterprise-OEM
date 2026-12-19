@@ -8,7 +8,7 @@
 
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdtempSync } from 'node:fs'
-import { mkdir, open } from 'node:fs/promises'
+import { chmod, lstat, mkdir, open } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -101,7 +101,32 @@ export interface SavedText {
 }
 
 /**
+ * Create (or re-assert) the private session directory. `mkdir({recursive})`
+ * succeeds when the entry already exists even as a SYMLINK, so the result is
+ * `lstat`ed afterwards: a non-directory (planted link, file) is a hard error
+ * rather than a redirect for the following write. An existing directory is
+ * re-chmodded to 0700 because a pre-existing entry keeps its own mode.
+ *
+ * @param dir The absolute session directory.
+ * @returns Resolves once `dir` is a real directory with owner-only access.
+ */
+async function ensurePrivateDir(dir: string): Promise<void> {
+  await mkdir(dir, { recursive: true, mode: 0o700 })
+  const stats = await lstat(dir)
+  if (!stats.isDirectory()) throw new Error(`spill-local: ${dir} exists and is not a directory`)
+  /* v8 ignore else -- POSIX mode bits have no Windows equivalent, where the
+     private temp root already restricts access. */
+  if (process.platform !== 'win32') await chmod(dir, 0o700)
+}
+
+/**
  * Write text to a fresh 0600 file below its private session directory.
+ *
+ * The path is fully backend-generated: the session directory is
+ * `<root>/session-<sha256 prefix>` and the leaf starts with random bytes, so
+ * neither half comes from the caller's `suggestedName` (which is only
+ * escaped onto the end). The write is exclusive (`wx`) and owner-only.
+ *
  * @param options The save request.
  * @returns The saved path and UTF-8 byte length.
  */
@@ -110,7 +135,7 @@ export async function saveTextFile(options: SaveTextOptions): Promise<SavedText>
   const path = join(dir, `${randomBytes(6).toString('hex')}-${encodeSegment(options.suggestedName)}`)
   let handle
   for (;;) {
-    await mkdir(dir, { recursive: true, mode: 0o700 })
+    await ensurePrivateDir(dir)
     try {
       handle = await open(path, 'wx', 0o600)
       break

@@ -9,7 +9,7 @@
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { list, record, records, strOf, text, num } from './narrow.js'
-import { isBound, readDeviceBinding, type DeviceBinding } from './device-binding.js'
+import { isBound, readDeviceBinding, type DeviceBinding } from '../shared/device-binding.ts'
 
 /** 把任意错误收口成一行可展示的原因。 */
 function reasonOf (error: unknown): string {

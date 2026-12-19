@@ -100,9 +100,10 @@ Web 客户端的界面由 `@deepseek-ai/dsh-client-ui-slots` 的槽位系统组�
 
 - **awbotdsh-api-link**：底层插件。承载 API 连接、模型网关、P2P 环境配置、平台资产与消息中心等共享能力，以及 AI 处理面与浏览器工作台（原独立 `awbotdsh-ai-surface`、`awbotdsh-browser` 已并入）；很多插件依赖它的配置与服务。
 - **awbotdsh-media**（原 awbotdsh-drama）：音视频创作（含 AIPDD-VectCut 本地剪辑草稿，原独立插件已并入）。
-- **awbotdsh-intelligent-ecosystem**（`@aipdd/dsh-awbotdsh-intelligent-ecosystem`）：智慧生态。原 `awbotdsh-intelligent-work`（智慧工作）与 `awbotdsh-small-world`（小世界）合并为一个侧栏入口，旧插件 id 只作为迁移来源；数据根为 `$DSH_HOME/awbotdsh-ecosystem`。插件内按域组织：世界（社交、私域直播、供需）、应用中心、智慧分析、日常工作（含编程卡片）、营销工具、AI 邮箱、知识库与数字资产；域之间经服务或签名记录协作，不互相 import 运行时实现。`src/p2p/` 仍是插件内公共 P2P 服务（`awbotdshP2P`）：大数据分片按声明可用母机（Origin），数字资产记录自签、无母机。
+- **awbotdsh-intelligent-ecosystem**（`@aipdd/dsh-awbotdsh-intelligent-ecosystem`）：智慧生态。原 `awbotdsh-intelligent-work`（智慧工作）与 `awbotdsh-small-world`（小世界）合并为一个侧栏入口，旧插件 id 只作为迁移来源；数据根为 `$DSH_HOME/awbotdsh-ecosystem`。插件内按域组织：世界（社交、私域直播、供需）、应用中心、智慧分析、日常工作（含编程卡片）、营销工具、AI 邮箱、知识库与数字资产；域之间经服务或签名记录协作，不互相 import 运行时实现。`src/p2p/` 仍是插件内公共 P2P 服务（`awbotdshP2P`）：大数据分片按声明可用母机（Origin），数字资产记录自签、无母机。日常工作里的演示画布（`src/daily/presentation/`）以帧序列组织画布，帧只引用已有产物（PPT 页、表格视图、Markdown、HTML 原型、思维导图、公开网页嵌入），放映页在 `/api/intelligent-work/daily/presentation/present` 按需解析。知识库沿用文档/纲要/摘要/剪藏线（`src/knowledge/doc-markdown.ts`、`src/knowledge/clip.ts`），PDF 分节读取在 `src/daily/pdf/outline.ts`。
 - **awbotdsh-market**：AIPDD 技能与插件市场。
-- **aipdd-ds-harness-remote**：平台远程接入。
+
+平台远程接入（Remote，`@aipdd/aipdd-ds-harness-remote`）不再作为独立 bundle 加载：它由 `awbotdsh-api-link` 在 `src/integrations/remote.ts` 里以子 fiber 唯一挂载，配置放在 api-link 条目的 `remote` 字段下（`src/config.ts` 的 `remote` volatile 段）。否则 `dshRemoteControl` 会被重复注册（`SERVICE_PROVIDE_CONFLICT`）。
 
 ### 5.1 awbotdsh-api-link 是底层插件
 
@@ -135,6 +136,13 @@ Web 客户端的界面由 `@deepseek-ai/dsh-client-ui-slots` 的槽位系统组�
 支持范围是 Web、微信小程序与 Android 的本机运行与预览，不做云端试跑或发布，交付物留在本机。卡片对外的路由与 Agent 工具分别在 `src/daily/routes.ts` 与 `src/daily/code/tools.ts`，具体动作与参数以那里的注册代码为准。
 
 与 `awbotdsh-api-link` 的关系：环境监测与工具链安装来自 `awbotdshEnv`；平台配对档案经 `awbotdshLink` 只读取得，设备绑定与平台账号不另存一份；数字资产面板的读写由 api-link 的数字资产服务承载，本插件保留旧云盘台账与分享链接的迁移。编程卡片自身只存本机路径与命令，不保存任何凭据。
+
+### 5.3 MCP 通道
+
+智慧生态同时接两条 MCP 通道，都复用内核既有实现，不新增插件。
+
+- **入站**：插件经 `ctx.tools.register` 注册的 Agent 工具自动由 api-link 挂载的 `@deepseek-ai/dsh-mcp-server` 投影到本地 `/mcp` 端点（Streamable HTTP，Bearer 令牌在 `$DSH_HOME/mcp-server.json`），外部 MCP 客户端无需第二份目录。
+- **出站**：`src/mcp-builtin.ts` 通过 `mcpManager.register('awbotdsh-ecosystem', …)` 注册一个内置 stdio 服务（子进程入口 `lib/mcp-builtin-worker.js`，由 `pnpm mcp:worker` 构建、依赖外部化）。工具包括知识检索/纲要/摘要、表格视图、演示纲要、Office 与会议；会议经桥接回调主进程，worker 不另建状态。注册随插件生命周期回收，MCP Hub（awbotdsh-market 的技能页）在运行列表里以「由插件注册」显示，只可测试与重启，不可在 Hub 里改写配置。
 
 ## 6. 设置分层
 

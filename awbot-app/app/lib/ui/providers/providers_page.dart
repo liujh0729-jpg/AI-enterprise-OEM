@@ -202,7 +202,7 @@ class _DeepSeekCard extends ConsumerWidget {
       };
       row = ListPageRow(
         leading: const Monogram('DeepSeek'),
-        title: 'DeepSeek 模型',
+        title: l10n.engineProvidersDeepSeekModel,
         subtitle: subtitle,
         trailing: ProviderDot(tone),
         chevron: true,

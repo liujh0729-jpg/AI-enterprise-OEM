@@ -129,13 +129,32 @@ module.exports = {
         name: "file",
         header: token ? { Authorization: "Bearer " + token } : {},
         success: function (res) {
+          var data = {};
           try {
-            const data = JSON.parse(res.data || "{}");
-            if (data.url) resolve(data);
-            else reject(new Error(data.message || "上传失败"));
+            data = JSON.parse(res.data || "{}");
           } catch (error) {
-            reject(new Error("上传失败"));
+            data = {};
           }
+          // 401 由此处统一收口：清会话并抛出带 code=401 的错误，页面据此重登。
+          if (res.statusCode === 401 || data.code === 401) {
+            session.clear();
+            var expired = new Error(data.message || "登录已过期，请重新进入小程序");
+            expired.code = 401;
+            reject(expired);
+            return;
+          }
+          // 2xx 也可能是业务失败（code !== 0），且只有拿到直链才算上传成功。
+          var payload = data.data || data;
+          if (
+            res.statusCode >= 200 &&
+            res.statusCode < 300 &&
+            (typeof data.code !== "number" || data.code === 0) &&
+            payload.url
+          ) {
+            resolve(payload);
+            return;
+          }
+          reject(new Error(data.message || "上传失败"));
         },
         fail: function () {
           reject(new Error("上传失败，请检查网络"));
@@ -292,6 +311,32 @@ module.exports = {
         feeAmount: Number(feeAmount) || 0,
       },
       staff: true,
+    });
+  },
+
+  // 访客 AI 客服：公开通道只认 siteKey + 访客令牌。GET 的令牌走 x-desk-token 头
+  // （request.js 按 options.deskToken 追加），POST 的令牌按后端契约放请求体。
+  deskOpenSession(body) {
+    return request({
+      path: "/api/public/service-desk/open/session",
+      method: "POST",
+      data: body || {},
+    });
+  },
+
+  deskMessages(conversationId, token, afterId) {
+    return request({
+      path: "/api/public/service-desk/open/messages/" + conversationId,
+      query: { afterId: afterId || 0 },
+      deskToken: token,
+    });
+  },
+
+  deskSend(conversationId, token, content) {
+    return request({
+      path: "/api/public/service-desk/open/messages/" + conversationId,
+      method: "POST",
+      data: { token: token, content: content, contentType: "text" },
     });
   },
 };

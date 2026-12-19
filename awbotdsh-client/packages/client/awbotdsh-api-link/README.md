@@ -45,6 +45,12 @@ The browser workbench merged from the former standalone `@aipdd/dsh-awbotdsh-bro
 
 The Client half registers the original `awbotdsh-browser-settings` card in the `settings.app.general` slot with the same display name「浏览器设置 / Browser settings」, locale namespace `awbotdsh-browser` and injected browser settings hook, load, execute and notify face.
 
+Resilience: `awbotdsh_browser_act` remembers a bounded fingerprint of each element it matched, so a repeated action on a stale selector relocates the element by tag, text, attribute, path and parent similarity and reports `relocated.from` with `relocated.score`; the fingerprint step runs in the page and scoring stays in the Host (`src/browser/adaptive.ts`). Navigations are paced per host from observed latency, retried up to three attempts, and back off exponentially after failures (`src/browser/throttle.ts`); `throttleStartDelayMs`, `throttleMaxDelayMs` and `throttleConcurrency` in the browser settings file override the defaults. Those three keys are read at startup from `settings.json`; the settings card has no controls for them.
+
+Reading pages for a model: `awbotdsh_browser_read` with `mode: 'markdown'` picks the main content (`main`, `article`, `[role="main"]`, else the container with the most text that is not link text), drops scripts, navigation, headers and footers, and converts headings, paragraphs, links, lists, code blocks and tables to Markdown in the page. The Host then applies a character budget that cuts at a line, sentence or word boundary instead of mid-word (`src/browser/budget.ts`); a truncated result reports `remaining` (dropped characters) and `chunks` (how many chunks that text splits into at the same budget) so the model can tell how much was left out and retry with a larger `maxChars` (up to 20000). Pass `main: false` to convert from the selector instead.
+
+The Host also provides the `awbotdshBrowser` service, with `distribute` (publish one title and content to several platforms through the bundled AIPDD extension) and `cdpPublish` (fill and submit one platform publish page over CDP as a fallback), for other plugins such as multi-platform sending; neither is a model tool.
+
 Security: CDP connects only to `127.0.0.1`; proxy passwords are encrypted with AES-256-GCM; RPA executes only in local windows and asks for confirmation on sensitive actions; no model keys are stored.
 
 ## License

@@ -68,6 +68,13 @@ describe('asset math', () => {
     expect(total).toBeCloseTo(1)
     expect(riskContributions([0], []).every(value => Number.isNaN(value))).toBe(true)
   })
+
+  it('splits risk by each asset Euler contribution, not by weight squared', () => {
+    // Σw = [0.0175, 0.07]，方差 0.056875；贡献应为 w_i(Σw)_i/σ² = [1/13, 12/13]。
+    const contributions = riskContributions([0.25, 0.75], [[0.04, 0.01], [0.01, 0.09]])
+    expect(contributions[0]).toBeCloseTo(1 / 13, 12)
+    expect(contributions[1]).toBeCloseTo(12 / 13, 12)
+  })
 })
 
 describe('asset import parser', () => {

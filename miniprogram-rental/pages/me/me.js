@@ -25,7 +25,12 @@ Page({
       content: this.data.apiBase,
       success: (res) => {
         if (!res.confirm) return;
-        session.setApiBase(String(res.content || "").trim());
+        try {
+          session.setApiBase(String(res.content || "").trim());
+        } catch (error) {
+          wx.showToast({ title: error.message, icon: "none" });
+          return;
+        }
         getApp().globalData.ready = null;
         this.setData({ apiBase: session.getApiBase() });
         wx.showToast({ title: "已保存", icon: "success" });

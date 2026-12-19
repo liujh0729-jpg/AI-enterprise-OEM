@@ -9,17 +9,17 @@
   en: d3a6980ef6da5d7c
   zh: d01a7c0bea4bd7ae
 /local-compute/features:
-  en: 6063b0c88d6c9be3
-  zh: 5cc496817c0f3378
+  en: 76199c216313756c
+  zh: 532369ec94d5226a
 /local-compute/points:
   en: f9151ba023f3d738
   zh: 4e7e0ae70c08bcd9
 /local-compute/settings:
-  en: 87bf18626ec10f61
-  zh: 5299471082b1d082
+  en: 45ced9cd8ba76b04
+  zh: 8d73b583847978ad
 /local-compute/configuration:
-  en: a1e6f238d8be799d
-  zh: 2cee611d2b6c37b5
+  en: bf34dd56dd0ba315
+  zh: ffe3e48bb95c87b4
 /local-compute/license:
   en: a997a211156727fe
   zh: 7a9f7874747701fb
@@ -42,5 +42,5 @@
   en: 4bb3d2776df21e1d
   zh: 1b376b6643964ae6
 /local-compute/known-limitations-and-deferred-work:
-  en: 03dcbb34b658609c
-  zh: b02e28ba6da67076
+  en: 1938242072dad7cc
+  zh: 00aaa281bd85945f

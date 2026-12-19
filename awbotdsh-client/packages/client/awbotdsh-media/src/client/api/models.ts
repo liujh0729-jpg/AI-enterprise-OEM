@@ -32,7 +32,25 @@ function options(value: unknown): ToolModelOption[] {
     if (!isRecord(row)) continue
     const id = text(row.id)
     if (!id) continue
-    list.push({ id, name: text(row.name) || id })
+    // 目录给的细节原样带过去，缺值才省字段。
+    const provider = text(row.provider)
+    const channel = text(row.channel)
+    const description = text(row.description)
+    const contextWindow = typeof row.contextWindow === 'number' ? row.contextWindow : undefined
+    const maxTokens = typeof row.maxTokens === 'number' ? row.maxTokens : undefined
+    const inputModalities = Array.isArray(row.inputModalities)
+      ? row.inputModalities.filter((item): item is string => typeof item === 'string')
+      : undefined
+    list.push({
+      id,
+      name: text(row.name) || id,
+      ...(provider ? { provider } : {}),
+      ...(channel ? { channel } : {}),
+      ...(description ? { description } : {}),
+      ...(inputModalities === undefined ? {} : { inputModalities }),
+      ...(contextWindow === undefined ? {} : { contextWindow }),
+      ...(maxTokens === undefined ? {} : { maxTokens }),
+    })
   }
   return list
 }

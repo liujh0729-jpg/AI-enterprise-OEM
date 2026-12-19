@@ -1,4 +1,5 @@
 import type { ToolExecutor, ToolField } from '../fields.js'
+import { modelFieldHint } from '../fields.js'
 import type { ToolRun } from '../run.js'
 
 const CHARS_PER_SECOND = 4.8
@@ -547,7 +548,7 @@ const fields: readonly ToolField[] = [
   { key: 'duration_s', type: 'number', label: { zh: '目标时长（秒）', en: 'Target duration (seconds)' }, min: 10, max: 180, step: 15, defaultValue: 60 },
   { key: 'title_count', type: 'number', label: { zh: '标题候选数', en: 'Title candidates' }, min: 1, max: 5, defaultValue: 3 },
   { key: 'rewrite_hard_hits', type: 'switch', label: { zh: '命中硬伤时自动重写一轮', en: 'Rewrite once when hard issues are found' }, defaultValue: true },
-  { key: 'model_text', type: 'model', modelKind: 'text', label: { zh: '文本模型', en: 'Text model' }, hint: { zh: '留空跟随 DSH 默认模型。', en: 'Leave empty to follow the DSH default model.' } },
+  { key: 'model_text', type: 'model', modelKind: 'text', label: { zh: '文本模型', en: 'Text model' }, hint: modelFieldHint() },
 ]
 
 /** Native executor for the short-video oral-script tool. */

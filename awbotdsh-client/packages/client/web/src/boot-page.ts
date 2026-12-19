@@ -23,6 +23,7 @@ export class BootPage {
   private readonly hint: HTMLDivElement
   private readonly states = new Map<string, LoaderEntryState>()
   private readonly active = new Set<string>()
+  private readonly warnings: string[] = []
   private total = 0
   private failure: string | undefined
 
@@ -66,6 +67,17 @@ export class BootPage {
   }
 
   /**
+   * Display a non-fatal report for entries that did not activate but did not
+   * stop startup. The loading page stays visible; the report is replaced by the
+   * full UI once the renderer mounts.
+   * @param message - Warning report text, as also written to the console.
+   */
+  warn(message: string): void {
+    this.warnings.push(message)
+    this.render()
+  }
+
+  /**
    * Display the boot failure report.
    * @param message - Failure report text.
    */
@@ -82,17 +94,25 @@ export class BootPage {
   /** Redraw the state-dependent content below the wordmark. */
   private render(): void {
     const failed = [...this.states].filter(([, state]) => state === 'failed').map(([id]) => id)
-    if (this.failure === undefined && failed.length === 0) {
-      if (this.spinner.parentElement !== this.card) {
-        this.card.replaceChildren(this.wordmark, this.spinner, this.hint)
-      }
+    if (this.failure !== undefined || failed.length > 0) {
+      const report = div(css.failed)
+      report.append(div(css.failedTitle, 'Failed to load plugins'))
+      for (const id of failed) report.append(div(css.failedItem, id))
+      if (this.failure !== undefined) report.append(div(css.failedItem, this.failure))
+      this.card.replaceChildren(this.wordmark, report)
       return
     }
-    const report = div(css.failed)
-    report.append(div(css.failedTitle, 'Failed to load plugins'))
-    for (const id of failed) report.append(div(css.failedItem, id))
-    if (this.failure !== undefined) report.append(div(css.failedItem, this.failure))
-    this.card.replaceChildren(this.wordmark, report)
+    if (this.warnings.length > 0) {
+      // Non-fatal: keep the spinner and hint so the page still reads as booting.
+      const report = div(css.failed)
+      report.append(div(css.failedTitle, 'Some plugins did not load'))
+      for (const message of this.warnings) report.append(div(css.failedItem, message))
+      this.card.replaceChildren(this.wordmark, this.spinner, this.hint, report)
+      return
+    }
+    if (this.spinner.parentElement !== this.card) {
+      this.card.replaceChildren(this.wordmark, this.spinner, this.hint)
+    }
   }
 
   /** Grow the rotating arc monotonically as loader entries activate. */

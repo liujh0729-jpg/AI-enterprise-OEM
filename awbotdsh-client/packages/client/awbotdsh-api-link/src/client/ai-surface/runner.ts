@@ -12,6 +12,7 @@ import {
   REF_ATTRIBUTE,
   type AiSurfaceAction,
   type AiSurfaceActionOutcome,
+  type AiSurfaceInspection,
   type AiSurfaceObservation,
 } from '../../ai-surface/contract.ts'
 
@@ -19,6 +20,8 @@ import {
 export interface SurfaceResult {
   readonly observation?: AiSurfaceObservation
   readonly outcome?: AiSurfaceActionOutcome
+  readonly inspection?: AiSurfaceInspection
+  readonly note?: string
   readonly error?: string
 }
 
@@ -26,6 +29,7 @@ export interface SurfaceResult {
 export type SurfaceRequest =
   | { readonly op: 'observe'; readonly kind: string }
   | { readonly op: 'act'; readonly action: AiSurfaceAction }
+  | { readonly op: 'inspect'; readonly kind: string }
 
 const INTERACTIVE = 'button, a[href], input, select, textarea, [contenteditable=""], [contenteditable="true"], [role="button"], [role="tab"], [role="link"], [role="checkbox"], [role="switch"], [role="option"], [role="menuitem"], [role="combobox"], summary'
 
@@ -98,13 +102,136 @@ function valueOf(element: Element): string | undefined {
   return undefined
 }
 
+/** 拾取时回传的关键计算样式属性（覆盖面广但与交互相关）。 */
+const INSPECT_STYLE_PROPS = [
+  'display', 'position', 'width', 'height', 'margin', 'padding', 'color',
+  'background-color', 'border', 'border-radius', 'font', 'font-size', 'font-weight',
+  'line-height', 'text-align', 'flex', 'gap', 'grid-template-columns', 'overflow',
+  'opacity', 'z-index', 'box-shadow', 'transform',
+] as const
+
+/** 最大回传的 outerHTML 长度。 */
+const MAX_HTML = 4_000
+
+/** 为一个元素生成稳定且唯一的选择器：id / 引用属性优先，否则沿祖先拼出唯一路径。 */
+function selectorOf(element: Element, doc: Document): string {
+  const ref = element.getAttribute(REF_ATTRIBUTE)
+  if (ref) return `[${REF_ATTRIBUTE}="${cssEscape(ref)}"]`
+  if (element.id && doc.querySelectorAll(`#${cssEscape(element.id)}`).length === 1) return `#${cssEscape(element.id)}`
+  const parts: string[] = []
+  let current: Element | null = element
+  while (current !== null && current !== doc.documentElement) {
+    const parent: Element | null = current.parentElement
+    const tag = current.tagName.toLowerCase()
+    if (parent === null) { parts.unshift(tag); break }
+    const element: Element = current
+    const sameTag = Array.from(parent.children).filter(child => child.tagName === element.tagName)
+    parts.unshift(sameTag.length > 1 ? `${tag}:nth-of-type(${String(sameTag.indexOf(element) + 1)})` : tag)
+    current = parent
+  }
+  return parts.join(' > ')
+}
+
+/** 把一个元素描述成拾取结果。 */
+function inspectElement(element: Element, doc: Document, win: Window): AiSurfaceInspection {
+  const style = win.getComputedStyle(element)
+  const styles: Record<string, string> = {}
+  for (const prop of INSPECT_STYLE_PROPS) {
+    const value = style.getPropertyValue(prop)
+    if (value && value !== 'none' && value !== 'normal' && value !== 'auto') styles[prop] = value
+  }
+  const rect = element.getBoundingClientRect()
+  return {
+    tag: element.tagName.toLowerCase(),
+    selector: selectorOf(element, doc),
+    html: element.outerHTML.slice(0, MAX_HTML),
+    styles,
+    rect: {
+      x: Math.round(rect.x), y: Math.round(rect.y),
+      width: Math.round(rect.width), height: Math.round(rect.height),
+    },
+    label: labelOf(element, doc),
+    role: roleOf(element),
+    writable: writableOf(element),
+    disabled: disabledOf(element),
+  }
+}
+
+/** 拾取会话的清理句柄。 */
+interface PickSession {
+  dispose(): void
+}
+
 /**
- * 执行一次观察或动作。
- * @param request - 观察或动作。
+ * 进入一次元素拾取：悬停高亮，点击（或回车确认当前元素）后结束并给出结果，
+ * Esc 或超时取消。只在真实交互环境（有 PointerEvent 的浏览器）里支持；
+ * 无布局的测试环境返回取消说明。
+ * @param doc - 页面文档。
+ * @param win - 页面窗口。
+ * @param timeoutMs - 等待上限。
+ * @returns 拾取结果或取消说明。
+ */
+function pickElement(doc: Document, win: Window, timeoutMs: number): Promise<SurfaceResult> {
+  const hasPointer = typeof (win as unknown as { PointerEvent?: unknown }).PointerEvent === 'function'
+  // 无布局环境（jsdom 等）没有可点选的画面：直接说明，不挂起到超时。
+  const hasLayout = (doc.body?.getBoundingClientRect().width ?? 0) > 0
+  if (!hasPointer || !hasLayout) return Promise.resolve({ note: 'element picking needs an interactive browser' })
+  return new Promise(resolve => {
+    const highlight = doc.createElement('div')
+    highlight.setAttribute('data-ai-surface-pick-highlight', '')
+    Object.assign(highlight.style, {
+      position: 'fixed', pointerEvents: 'none', zIndex: '2147483647', border: '2px solid #2563eb',
+      background: 'rgba(37,99,235,.12)', borderRadius: '2px', transition: 'all 60ms ease-out',
+    })
+    let hovered: Element | null = null
+    const place = (element: Element): void => {
+      hovered = element
+      const rect = element.getBoundingClientRect()
+      Object.assign(highlight.style, { left: `${String(rect.x)}px`, top: `${String(rect.y)}px`, width: `${String(rect.width)}px`, height: `${String(rect.height)}px` })
+    }
+    const over = (event: Event): void => {
+      const target = event.target
+      if (target instanceof Element && !target.hasAttribute('data-ai-surface-pick-highlight')) place(target)
+    }
+    const finish = (result: SurfaceResult): void => {
+      session.dispose()
+      resolve(result)
+    }
+    const click = (event: Event): void => {
+      event.preventDefault()
+      event.stopPropagation()
+      const target = event.target
+      if (target instanceof Element) finish({ inspection: inspectElement(target, doc, win) })
+    }
+    const key = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') { event.preventDefault(); finish({ note: 'picking was cancelled' }) }
+      else if (event.key === 'Enter' && hovered !== null) { event.preventDefault(); finish({ inspection: inspectElement(hovered, doc, win) }) }
+    }
+    const timer = setTimeout(() => { finish({ note: 'no element was picked in time' }) }, timeoutMs)
+    const session: PickSession = {
+      dispose: () => {
+        clearTimeout(timer)
+        doc.removeEventListener('pointerover', over, true)
+        doc.removeEventListener('click', click, true)
+        doc.removeEventListener('keydown', key, true)
+        highlight.remove()
+      },
+    }
+    doc.addEventListener('pointerover', over, true)
+    doc.addEventListener('click', click, true)
+    doc.addEventListener('keydown', key, true)
+    ;(doc.body ?? doc.documentElement).appendChild(highlight)
+  })
+}
+
+/**
+ * 执行一次观察、动作或拾取。
+ * @param request - 观察、动作或拾取。
  * @param root - 页面根节点（元素或同源文档）。
+ * @param options - 拾取的等待上限。
  * @returns 有界结果；失败给出可读错误。
  */
-export async function runSurface(request: SurfaceRequest, root: Element | Document): Promise<SurfaceResult> {
+export async function runSurface(request: SurfaceRequest, root: Element | Document, options: { readonly inspectTimeoutMs?: number } = {}): Promise<SurfaceResult> {
   const doc: Document = root instanceof Document ? root : root.ownerDocument
   const win: Window = doc.defaultView ?? window
   // 真实浏览器里 body 拥有非零尺寸；jsdom 等无布局环境恒为 0，据此选择是否信任矩形。
@@ -126,6 +253,10 @@ export async function runSurface(request: SurfaceRequest, root: Element | Docume
       writable: writableOf(element),
       disabled: disabledOf(element),
     }
+  }
+
+  if (request.op === 'inspect') {
+    return pickElement(doc, win, Math.max(5_000, Math.min(120_000, options.inspectTimeoutMs ?? 60_000)))
   }
 
   if (request.op === 'observe') {

@@ -101,7 +101,7 @@ export class FilePickerRuntime {
 
   async handle(req, res, url, rest) {
     const fail = this.fail;
-    if (req.method !== 'POST') fail(405, 'method-not-allowed', 'POST only');
+    if (req.method !== 'POST') { req.resume(); fail(405, 'method-not-allowed', 'POST only'); }
     const [request, operation, extra] = rest.split('/');
     const e = TOKEN.test(request ?? '') && this.requests.get(request);
     if (!e || extra !== undefined || !['upload', 'complete'].includes(operation)

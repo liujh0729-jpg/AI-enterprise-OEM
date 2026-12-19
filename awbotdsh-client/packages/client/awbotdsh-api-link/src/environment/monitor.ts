@@ -33,6 +33,14 @@ export class EnvironmentMonitor {
           return false
         }
       },
+      comfyuiSourceDir: () => {
+        const service = this.ctx.get('awbotdshLocalCompute') as { comfyuiDir?: () => string } | undefined
+        return typeof service?.comfyuiDir === 'function' ? service.comfyuiDir() : undefined
+      },
+      comfyuiMode: () => {
+        const service = this.ctx.get('awbotdshLocalCompute') as { comfyuiMode?: () => string } | undefined
+        return typeof service?.comfyuiMode === 'function' ? service.comfyuiMode() : undefined
+      },
     }).then((report) => {
       this.cached = { at: Date.now(), report }
       return report

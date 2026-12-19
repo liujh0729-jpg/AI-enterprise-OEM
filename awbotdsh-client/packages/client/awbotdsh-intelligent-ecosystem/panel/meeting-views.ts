@@ -13,6 +13,16 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
 
     var TYPE_LABEL: Record<string, string> = { video: 'video', screen: 'screen', voice: 'voice' }
 
+    /** 会议类型只在英文界面加中文括注（方便对中文资料），中文界面直接用本地化名称。 */
+    function typeLabel (type: string): string {
+      var key = TYPE_LABEL[type] || 'video'
+      var label = t('meeting.type.' + key)
+      var zh = String(document.documentElement.lang || '').toLowerCase().indexOf('zh') === 0
+      if (zh) return label
+      var hint = key === 'video' ? '视频' : key === 'screen' ? '投屏' : '语音'
+      return label + '（' + hint + '）'
+    }
+
     var M: any = {
       page: 'home',
       state: null,
@@ -56,6 +66,8 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
       if (code === 'meeting.full') return t('meeting.errFull')
       if (code === 'meeting.rate-limited') return t('meeting.errRate')
       if (code === 'meeting.p2p-off') return t('meeting.p2pOffBody')
+      if (code === 'meeting.address-unresolved') return t('meeting.errResolve')
+      if (code === 'meeting.peer-kicked') return t('meeting.errKicked')
       var message = errorText(error)
       if (/failed to fetch|networkerror|load failed|network request failed/i.test(message)) {
         return t('meeting.errNetwork', { host: cleanHost(M.guest.host) })
@@ -105,10 +117,6 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
       } else {
         toast(value, 'ok')
       }
-    }
-
-    function typeLabel (type: string): string {
-      return t('meeting.type.' + (TYPE_LABEL[type] || 'video'))
     }
 
     /** 一段可直接发给对方的邀请信息；受邀者整段粘贴即可自动拆分。 */
@@ -179,6 +187,8 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
       }
       M.busy = true
       M.error = ''
+      // 先画一次：请求未返回期间按钮要显示进行中文案并被禁用，否则看起来“点了没反应”。
+      render()
       kit.api('meeting/create', { type: M.form.type, title: M.form.title, iceServers: ice }).then(function (state) {
         M.state = state
         M.busy = false
@@ -194,6 +204,7 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
 
     function issueInvite (): void {
       M.busy = true
+      render()
       kit.api('meeting/invite', {}).then(function () {
         M.busy = false
         return loadState()
@@ -216,7 +227,7 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
           kind: 'danger',
           onClick: function (close: () => void) {
             close()
-            call.stop(true)
+            stopCall(null)
             kit.api('meeting/end', {}).then(function () { return loadState() }).catch(reportError)
           },
         },
@@ -393,7 +404,7 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
         h('label', { class: 'field' }, h('span', null, t('meeting.hostLabel')),
           h('input', {
             value: M.guest.host,
-            placeholder: 'http://[2001:db8::1]:8123',
+            placeholder: t('meeting.hostPlaceholder'),
             oninput: function (event: any) { M.guest.host = event.target.value },
           })),
         h('label', { class: 'field' }, h('span', null, t('meeting.meetingIdLabel')),
@@ -443,6 +454,7 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
       iceServers: [],
       pcs: new Map(),
       streams: new Map(),
+      signalQueues: new Map(),
       preview: null,
       timer: null,
       after: 0,
@@ -464,6 +476,14 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
       shareViaFile: false,
       listenOnly: false,
       status: '',
+      /** 通话状态：idle 未入会 / connecting 入会中 / connected 已入会。 */
+      phase: 'idle',
+      /** 入会成功的时间（毫秒）；界面据此显示通话时长。 */
+      startedAt: 0,
+      /** 每条信令的发送时间：超过阈值仍无应答就给出可行动提示。 */
+      pendingSignal: new Map(),
+      /** 协商类错误（ICE/SDP）是否已提示过：只提示一次，避免刷屏。 */
+      iceErrorShown: false,
     }
 
     function guestPost (action: string, body: Record<string, unknown>): Promise<any> {
@@ -491,11 +511,19 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
       })
     }
 
+    /** 按 Peer 串行发送：并发请求不保证到达顺序，offer/answer/ice 乱序会让协商失败。 */
     function signal (toPeerId: string, kind: string, payload: unknown): void {
       if (!call.active) return
-      guestPost('signal', { token: call.token, toPeerId: toPeerId, kind: kind, payload: payload }).catch(function (error) {
-        if (error.status === 401) stopCall(t('meeting.endedByHost'))
+      var token = call.token
+      var chain = call.signalQueues.get(toPeerId) || Promise.resolve()
+      var next = chain.then(function () {
+        // 队列可能跨越一次挂断：token 已更换说明这是上一次会话的旧信令，丢弃。
+        if (!call.active || call.token !== token) return
+        return guestPost('signal', { token: token, toPeerId: toPeerId, kind: kind, payload: payload }).catch(function (error) {
+          if (error.status === 401) stopCall(t('meeting.endedByHost'))
+        })
       })
+      call.signalQueues.set(toPeerId, next)
     }
 
     function ensurePeer (peerId: string): any {
@@ -504,7 +532,7 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
       var pc = new RTCPeerConnection({ iceServers: call.iceServers || [] })
       var audioSender = pc.addTransceiver('audio', { direction: 'sendrecv' }).sender
       var videoSender = pc.addTransceiver('video', { direction: 'sendrecv' }).sender
-      var meta = { pc: pc, audioSender: audioSender, videoSender: videoSender }
+      var meta = { pc: pc, audioSender: audioSender, videoSender: videoSender, pendingIce: [] as any[] }
       call.pcs.set(peerId, meta)
       if (call.micTrack) audioSender.replaceTrack(call.micTrack).catch(function () {})
       var video = videoOut()
@@ -522,7 +550,10 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
       pc.onconnectionstatechange = function () {
         if (pc.connectionState === 'connected') tune(pc)
         if (pc.connectionState === 'failed') {
-          call.status = t('meeting.peerFailed')
+          // 区分原因：成员已不在会议里 vs 网络不可达，提示才能指导下一步。
+          call.status = call.participants.some(function (participant: any) { return participant.peerId === peerId })
+            ? t('meeting.peerFailed')
+            : t('meeting.peerGone')
           render()
         }
       }
@@ -531,11 +562,12 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
 
     function offerTo (peerId: string): Promise<void> {
       var meta = ensurePeer(peerId)
+      call.pendingSignal.set(peerId, Date.now())
       return meta.pc.createOffer().then(function (offer: any) {
         return meta.pc.setLocalDescription(offer)
       }).then(function () {
         signal(peerId, 'offer', { offer: meta.pc.localDescription })
-      }).catch(function (error) { call.status = errorText(error); render() })
+      }).catch(function (error) { call.pendingSignal.delete(peerId); call.status = errorText(error); render() })
     }
 
     function tune (pc: any): void {
@@ -551,12 +583,42 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
       })
     }
 
+    /**
+     * ICE 候选必须等 remoteDescription 设好后才能灌入；先到的候选排队，不丢弃。
+     * 失败（例如远端 SDP 已过期）时提示一次并清空队列，避免一直堆积。
+     */
+    function addRemoteIce (meta: any, candidate: any): void {
+      if (!candidate) return
+      if (meta.pc.remoteDescription) {
+        meta.pc.addIceCandidate(candidate).catch(function (error) { iceFailed(error) })
+        return
+      }
+      meta.pendingIce.push(candidate)
+    }
+
+    function drainRemoteIce (meta: any): void {
+      var queued = meta.pendingIce
+      meta.pendingIce = []
+      queued.forEach(function (candidate: any) {
+        meta.pc.addIceCandidate(candidate).catch(function (error) { iceFailed(error) })
+      })
+    }
+
+    /** 协商错误只提示一次：反复失败的候选不该刷屏，也不该让通话静默黑屏。 */
+    function iceFailed (error: any): void {
+      if (call.iceErrorShown) return
+      call.iceErrorShown = true
+      call.status = t('meeting.connectFailed', { reason: errorText(error) })
+      render()
+    }
+
     function handleMessage (message: any): void {
       if (!message || message.from === call.self.peerId) return
       var meta: any
       if (message.kind === 'offer') {
         meta = ensurePeer(message.from)
         meta.pc.setRemoteDescription(message.payload.offer).then(function () {
+          drainRemoteIce(meta)
           return meta.pc.createAnswer()
         }).then(function (answer: any) {
           return meta.pc.setLocalDescription(answer)
@@ -565,10 +627,19 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
         }).catch(function (error) { call.status = errorText(error); render() })
       } else if (message.kind === 'answer') {
         meta = call.pcs.get(message.from)
-        if (meta) meta.pc.setRemoteDescription(message.payload.answer).catch(function () {})
+        call.pendingSignal.delete(message.from)
+        if (meta) {
+          meta.pc.setRemoteDescription(message.payload.answer).then(function () {
+            drainRemoteIce(meta)
+          }).catch(function (error) {
+            call.pendingSignal.delete(message.from)
+            call.status = t('meeting.connectFailed', { reason: errorText(error) })
+            render()
+          })
+        }
       } else if (message.kind === 'ice') {
         meta = call.pcs.get(message.from)
-        if (meta) meta.pc.addIceCandidate(message.payload.candidate).catch(function () {})
+        if (meta) addRemoteIce(meta, message.payload.candidate)
       } else if (message.kind === 'leave') {
         dropPeer(message.from)
         render()
@@ -580,6 +651,8 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
       if (meta) { try { meta.pc.close() } catch (error) { void error } }
       call.pcs.delete(peerId)
       call.streams.delete(peerId)
+      call.signalQueues.delete(peerId)
+      call.pendingSignal.delete(peerId)
     }
 
     function roomSignature (): string {
@@ -594,6 +667,7 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
       call.polling = true
       guestGet('poll', { token: call.token, after: String(call.after) }).then(function (result: any) {
         call.polling = false
+        if (call.phase !== 'connected') { call.phase = 'connected'; call.startedAt = Date.now() }
         var previous = roomSignature()
         call.after = result.cursor
         call.participants = result.participants || []
@@ -623,6 +697,13 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
           if (participant.peerId === call.self.peerId) return
           if (!call.pcs.has(participant.peerId) && participant.seq < call.self.seq) void offerTo(participant.peerId)
         })
+        // 发出 offer 后长时间没有 answer：多半是对方网络不通（NAT/防火墙），给出可行动提示。
+        var now = Date.now()
+        call.pendingSignal.forEach(function (sentAt: number, peerId: string) {
+          if (now - sentAt > 20000 && call.pcs.has(peerId) && call.pcs.get(peerId).pc.signalingState === 'have-local-offer') {
+            call.status = t('meeting.peerTimeout')
+          }
+        })
         if (roomSignature() !== previous) {
           render()
           attachStreams()
@@ -645,6 +726,10 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
       }
       stopCall(null)
       call.active = true
+      call.phase = 'connecting'
+      call.startedAt = 0
+      call.pendingSignal.clear()
+      call.iceErrorShown = false
       call.isOwner = isOwner
       call.token = result.token
       call.baseUrl = cleanHost(baseUrl)
@@ -680,16 +765,22 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
 
     function stopCall (message: string | null): void {
       if (call.timer) { clearInterval(call.timer); call.timer = null }
+      if (call.elapsedTimer) { window.clearInterval(call.elapsedTimer); call.elapsedTimer = null }
       if (call.active) guestPost('leave', { token: call.token }).catch(function () {})
       call.pcs.forEach(function (meta: any) { try { meta.pc.close() } catch (error) { void error } })
       call.pcs.clear()
       call.streams.clear()
+      call.signalQueues.clear()
       stopTrack('micTrack'); stopTrack('camTrack'); stopTrack('screenTrack')
       stopFile()
       call.fileVideoTrack = null
       call.fileAudioTrack = null
       call.preview = null
       call.active = false
+      call.phase = 'idle'
+      call.startedAt = 0
+      call.pendingSignal.clear()
+      call.iceErrorShown = false
       call.token = ''
       call.polling = false
       call.after = 0
@@ -997,6 +1088,15 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
         h('div', { class: 'meeting-tile-name' }, name + (self ? ' · ' + t('meeting.me') : '') + (sharing ? ' · ' + t('meeting.sharing') : '')))
     }
 
+    /** 通话时长 mm:ss；未入会时显示「连接中」。 */
+    function elapsedLabel (): string {
+      if (call.phase !== 'connected' || !call.startedAt) return t('meeting.connecting')
+      var total = Math.max(0, Math.floor((Date.now() - call.startedAt) / 1000))
+      var minutes = Math.floor(total / 60)
+      var seconds = total % 60
+      return (minutes < 10 ? '0' : '') + minutes + ':' + (seconds < 10 ? '0' : '') + seconds
+    }
+
     function roomView () {
       var type = call.meeting && call.meeting.type
       var others = call.participants.filter(function (participant: any) { return participant.peerId !== call.self.peerId })
@@ -1030,6 +1130,7 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
           h('h2', null, call.meeting ? call.meeting.title : t('meeting.title')),
           h('div', { class: 'meta' },
             h('span', { class: 'pill' }, typeLabel(type)),
+            h('span', { class: 'pill', 'data-meeting-elapsed': '1' }, elapsedLabel()),
             h('span', { class: 'pill' }, t('meeting.people', { count: call.participants.length }) + '/' + (call.meeting ? call.meeting.capacity : '')),
             call.listenOnly && call.micReady ? h('span', { class: 'pill' }, t('meeting.listenOnly')) : null,
             sharerName ? h('span', { class: 'pill' }, t('meeting.sharingBy', { name: sharerName })) : null,
@@ -1072,6 +1173,16 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
         })))
     }
 
+    /**
+     * 只刷新通话时长标签，不重绘整页：全量 render 会重建 video 元素、打断正在播放的音视频。
+     */
+    function refreshElapsed (): void {
+      if (!call.active || call.phase !== 'connected') return
+      Array.prototype.forEach.call(document.querySelectorAll('[data-meeting-elapsed]'), function (node: any) {
+        node.textContent = elapsedLabel()
+      })
+    }
+
     function attachAfterRender (): void {
       window.setTimeout(attachStreams, 0)
     }
@@ -1081,6 +1192,7 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
     function enterRoom (): void {
       if (!M.state || !M.state.meeting) return
       M.busy = true
+      render()
       kit.api('meeting/join-self', { name: M.guest.name }).then(function (result) {
         M.busy = false
         // 主持人自己用当前面板来源访问本机服务，避免 baseUrl 是绑定地址而非可达地址。
@@ -1096,12 +1208,22 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
       var host = cleanHost(M.guest.host)
       var meetingId = String(M.guest.meetingId || '').trim()
       var code = normalizeCode(M.guest.code)
-      if (!/^https?:\/\//.test(host)) { M.error = t('meeting.hostInvalid'); render(); return }
+      if (host && !/^https?:\/\//.test(host)) { M.error = t('meeting.hostInvalid'); render(); return }
       if (!meetingId || !code) { M.error = t('meeting.codeRequired'); render(); return }
       M.busy = true
       M.error = ''
       var nonce = randomNonce()
-      kit.api('meeting/sign', { meetingId: meetingId, code: code, nonce: nonce }).then(function (signed: any) {
+      // 未填地址时先向 P2P 网络解析主持人地址：只凭会议号 + 邀请码即可入会。
+      var resolveHost = host
+        ? Promise.resolve(host)
+        : kit.api('meeting/resolve', { meetingId: meetingId, code: code }).then(function (address: any) {
+          return cleanHost(address && address.endpoint)
+        })
+      resolveHost.then(function (resolved: string) {
+        if (!/^https?:\/\//.test(resolved)) throw new Error(t('meeting.hostInvalid'))
+        host = resolved
+        return kit.api('meeting/sign', { meetingId: meetingId, code: code, nonce: nonce })
+      }).then(function (signed: any) {
         return fetch(host + GUEST_PATH + '/join', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -1118,6 +1240,7 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
       }).then(function (result: any) {
         M.busy = false
         store('awbotdsh.meeting.host', host)
+        M.guest.host = host
         startCall(result, host, false, M.guest.name)
       }).catch(function (error) {
         M.busy = false
@@ -1137,9 +1260,13 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
 
     function page () {
       if (M.page === 'room' && call.active) {
+        // 时长标签每秒就地刷新；不触发整页重绘，避免打断音视频。
+        if (call.elapsedTimer) window.clearInterval(call.elapsedTimer)
+        call.elapsedTimer = window.setInterval(refreshElapsed, 1000)
         attachAfterRender()
         return roomView()
       }
+      if (call.elapsedTimer) { window.clearInterval(call.elapsedTimer); call.elapsedTimer = null }
       return home()
     }
 

@@ -9,6 +9,27 @@ const runScript = (source: string): void => {
   window.eval(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText)
 }
 
+async function bootPanel (): Promise<void> {
+  const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
+    .find(candidate => existsSync(join(candidate, 'app.ts')))
+  if (!panelDir) throw new Error('panel directory not found for the meeting panel suite')
+  const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
+  const meeting = await readFile(join(panelDir, 'meeting-views.ts'), 'utf8')
+  const daily = await readFile(join(panelDir, 'daily-views.ts'), 'utf8')
+  const app = await readFile(join(panelDir, 'app.ts'), 'utf8')
+  window.history.pushState({}, '', '/intelligent-work/daily')
+  runScript(locales)
+  runScript(meeting)
+  runScript(daily)
+  runScript(app)
+  await flush()
+  const card = [...document.querySelectorAll<HTMLElement>('.feature-card')]
+    .find(node => node.querySelector('h3')?.textContent === '会议')
+  if (!card) throw new Error('meeting card missing')
+  card.querySelector('button')?.click()
+  await flush()
+}
+
 async function flush (): Promise<void> {
   for (let index = 0; index < 20; index += 1) await new Promise(resolve => setTimeout(resolve, 0))
 }
@@ -131,5 +152,50 @@ describe('会议面板', () => {
     expect(values).toContain('http://[::1]:8123')
     expect(values).toContain('abc123def456')
     expect(values).toContain('ABCDE-FGHJK')
+  })
+
+  it('创建请求进行中时按钮禁用并显示进行中文案', async () => {
+    await bootPanel()
+    document.querySelector<HTMLElement>('.meeting-type')?.click()
+    await flush()
+
+    // 让 meeting/create 挂起：请求未返回期间按钮必须已进入忙碌态。
+    let release: (value: unknown) => void = () => {}
+    const pending = new Promise(resolve => { release = resolve })
+    const base = (fetch as unknown as { getMockImplementation: () => (url: string) => unknown }).getMockImplementation()
+    ;(fetch as unknown as { mockImplementation: (fn: (url: string) => unknown) => void })
+      .mockImplementation((url: string) => (String(url).includes('meeting/create') ? pending : base(url)))
+
+    const create = [...document.querySelectorAll<HTMLElement>('button')].find(node => node.textContent === '创建会议')
+    create?.click()
+    await flush()
+    const busy = [...document.querySelectorAll<HTMLElement>('button')].find(node => node.textContent === '正在创建…')
+    expect(busy).toBeTruthy()
+    expect(busy?.hasAttribute('disabled')).toBe(true)
+
+    release(json({ ...STATE, capacity: 6, meeting: ROOM.meeting }))
+    await flush()
+    expect(document.body.textContent).toContain('离开会议')
+  })
+
+  it('结束会议确认后真的调用 meeting/end 并回到首页', async () => {
+    await bootPanel()
+    document.querySelector<HTMLElement>('.meeting-type')?.click()
+    await flush()
+    const create = [...document.querySelectorAll<HTMLElement>('button')].find(node => node.textContent === '创建会议')
+    create?.click()
+    await flush()
+
+    const end = [...document.querySelectorAll<HTMLElement>('button')].find(node => node.textContent === '结束会议')
+    expect(end).toBeTruthy()
+    end?.click()
+    await flush()
+    const confirm = [...document.querySelectorAll<HTMLElement>('#modal-root button')].find(node => node.textContent === '结束会议')
+    expect(confirm).toBeTruthy()
+    confirm?.click()
+    await flush()
+    const calls = (fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls
+    expect(calls.some(call => String(call[0]).includes('meeting/end'))).toBe(true)
+    expect(document.body.textContent).toContain('创建会议')
   })
 })

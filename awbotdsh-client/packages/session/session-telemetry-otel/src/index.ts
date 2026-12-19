@@ -39,6 +39,12 @@ import {
 
 /** Request ceiling the OTel channel enforces, mirrored here for load-time validation. */
 const MAX_REQUEST_BYTES = 4_000_000
+/**
+ * Hosts allowed to receive cleartext HTTP. The exported content carries Session
+ * logs and may carry authorization headers, so plain http is confined to a
+ * loopback collector.
+ */
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 /** Two-way JSON escaping can double a batch body on the wire. */
 const BATCH_BODY_ESCAPE_FACTOR = 2
 /** Fixed OTLP resource/scope envelope allowance when a batch body is escaped. */
@@ -206,7 +212,7 @@ export interface Config {
    * Exporter self-observability metering is not supported.
    */
   exporter?: Omit<LogExporterOptions, 'url'> & {
-    /** Full logs endpoint (e.g. `https://collector.example.com/v1/logs`). Required outside `DISABLED`; validated at load. */
+    /** Full logs endpoint (e.g. `https://collector.example.com/v1/logs`). Required outside `DISABLED`; validated at load: `https:`, or `http:` only on a loopback host. */
     url?: string
   }
   /**
@@ -310,8 +316,12 @@ export class OpenTelemetrySessionBackend extends SessionTelemetryBackend {
       // Re-thrown as a config error: the only way here is a malformed url string.
       throw new Error(`session-telemetry-otel: exporter.url is not a valid URL: ${JSON.stringify(url)}`)
     }
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      throw new Error(`session-telemetry-otel: exporter.url must be http(s), got ${parsed.protocol}`)
+    const protocol = parsed.protocol.toLowerCase()
+    if (protocol !== 'https:' && !(protocol === 'http:' && LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase()))) {
+      throw new Error(
+        'session-telemetry-otel: exporter.url must use https:, or http: only on a loopback host '
+        + `(localhost, 127.0.0.1, [::1]); got ${protocol}//${parsed.hostname}`,
+      )
     }
     // Reject empty batches before allocating the reporter.
     const batchSize = config.processor?.maxExportBatchSize

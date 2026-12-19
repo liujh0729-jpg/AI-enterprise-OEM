@@ -1,12 +1,13 @@
 import { spawn } from 'node:child_process'
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { extname, join, relative } from 'node:path'
+import { extname, join, normalize, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import type { AipddMediaService } from '@aipdd/dsh-awbotdsh-api-link'
 import type { DramaSettings } from '../types.js'
 import type { LlmRunner } from '../llm.js'
+import { insideRoot } from '../harness/validate.js'
 import { projectDir } from '../store.js'
 import { newAssetPath, saveAssetBytes, saveNamedAssetBytes } from './assets.js'
 import { creationDefaultOf, missingModelError, modelChoiceOf, pickHostModel, type ToolMediaKind } from './models.js'
@@ -95,6 +96,8 @@ export interface ToolRun {
   fetchMedia(url: string, name: string): Promise<ToolFile>
   render(html: string, input: { width: number; height: number; name: string }): Promise<ToolFile>
   ffmpeg(args: string[], label?: string): Promise<void>
+  /** Run ffmpeg and keep its exit code plus stdout/stderr (silencedetect reports on stderr). */
+  ffmpegCapture(args: string[], label?: string): Promise<{ code: number; stdout: string; stderr: string }>
   probe(relative: string): Promise<{ durationSec: number; width: number; height: number }>
   /** Probe that fails with actionable guidance instead of returning zeroes. */
   probeStrict(relative: string): Promise<{ durationSec: number; width: number; height: number }>
@@ -307,6 +310,15 @@ function chromium(): Promise<string> {
 export function createToolRun(options: ToolRunOptions): ToolRun {
   const { ctx, signal } = options
   const root = projectDir(options.workspaceDir, options.projectId)
+  /**
+   * 把工具入参里的相对路径收进项目根目录，返回项目内的绝对路径。
+   * 所有 `join(root, …)` 都必须经过这里：`..` 与绝对路径会让工具读写项目外的本机文件。
+   * @param relativePath - 调用方给的相对路径（上传记录、模型参数等，均不可信）。
+   * @param field - 字段名，写进越界错误里。
+   */
+  function insideProject(relativePath: string, field: string): string {
+    return normalize(insideRoot(relativePath, root, field))
+  }
   /** pickModel 解析出的模型，按首次使用顺序记录，供工具结果回填 resolvedModel。 */
   const resolvedModels: string[] = []
   const gateway = (): AipddMediaService => {
@@ -442,7 +454,7 @@ export function createToolRun(options: ToolRunOptions): ToolRun {
   }
 
   async function publicUrl(relativePath: string): Promise<string> {
-    const filePath = join(root, relativePath)
+    const filePath = insideProject(relativePath, 'file')
     const assets = ctx.get('awbotdshPlatformAssets') as { upload(input: { path: string; filename?: string }): Promise<{ url: string }> } | undefined
     let platformError: unknown
     if (assets !== undefined) {
@@ -692,8 +704,21 @@ export function createToolRun(options: ToolRunOptions): ToolRun {
     if (result.code !== 0) throw new Error(`${label} 失败：${(result.stderr || result.stdout).trim().slice(-800)}`)
   }
 
+  /**
+   * 跑一次 ffmpeg 并原样返回退出码与输出，用于 silencedetect 这类
+   * “正常退出、信息只写在 stderr”的分析命令；是否算失败由调用方判定。
+   * @param args - 传给 ffmpeg 的参数。
+   * @param label - 步骤名，非零退出时写进运行日志。
+   * @returns 退出码与标准输出 / 标准错误。
+   */
+  async function ffmpegCapture(args: string[], label = 'ffmpeg'): Promise<{ code: number; stdout: string; stderr: string }> {
+    const result = await runProcess('ffmpeg', args, signal, FFMPEG_TIMEOUT_MS)
+    if (result.code !== 0) options.log(`${label} 退出码 ${result.code}：${(result.stderr || result.stdout).trim().slice(-400)}`)
+    return result
+  }
+
   async function probe(relative: string): Promise<{ durationSec: number; width: number; height: number }> {
-    const result = await runProcess('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-show_entries', 'stream=width,height', '-of', 'json', join(root, relative)], signal, 60_000).catch(() => null)
+    const result = await runProcess('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-show_entries', 'stream=width,height', '-of', 'json', insideProject(relative, 'file')], signal, 60_000).catch(() => null)
     if (result === null || result.code !== 0) return { durationSec: 0, width: 0, height: 0 }
     try {
       const parsed = JSON.parse(result.stdout) as { format?: { duration?: string }; streams?: Array<{ width?: number; height?: number }> }
@@ -709,7 +734,7 @@ export function createToolRun(options: ToolRunOptions): ToolRun {
   }
 
   async function probeStrict(relative: string): Promise<{ durationSec: number; width: number; height: number }> {
-    const result = await runProcess('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-show_entries', 'stream=width,height', '-of', 'json', join(root, relative)], signal, 60_000)
+    const result = await runProcess('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-show_entries', 'stream=width,height', '-of', 'json', insideProject(relative, 'file')], signal, 60_000)
     if (result.code !== 0) {
       const detail = (result.stderr || result.stdout).trim().slice(-400)
       throw new Error(`无法读取媒体信息：请确认文件没有损坏且是常见音视频格式；仍失败请到「应用设置 → 环境监测」安装或修复 FFmpeg${detail ? `（ffprobe：${detail}）` : ''}`)
@@ -777,7 +802,7 @@ export function createToolRun(options: ToolRunOptions): ToolRun {
       const args = ['-y']
       if (info.durationSec > 0) args.push('-ss', String((info.durationSec * (index + 0.5)) / total))
       args.push(
-        '-i', join(root, relativePath),
+        '-i', insideProject(relativePath, 'file'),
         '-frames:v', '1',
         '-vf', 'scale=min(1280\\,iw):-2',
         '-q:v', '3',
@@ -791,6 +816,9 @@ export function createToolRun(options: ToolRunOptions): ToolRun {
   }
 
   async function fetchMedia(url: string, name: string): Promise<ToolFile> {
+    // yt-dlp 会把以 `-` 开头的参数当成选项（如 --exec 可执行命令），所以先限定协议，再用 `--` 终止选项解析。
+    const link = url.trim()
+    if (!/^https?:\/\//i.test(link)) throw new Error('链接下载只支持 http:// 或 https:// 开头的视频链接')
     const target = await newAssetPath(options.workspaceDir, options.projectId, name)
     const base = target.path.replace(/\.[^.]+$/, '')
     const result = await runProcess('yt-dlp', [
@@ -799,7 +827,8 @@ export function createToolRun(options: ToolRunOptions): ToolRun {
       '--merge-output-format', 'mp4',
       '-o', `${base}.%(ext)s`,
       '--print', 'after_move:filepath',
-      url,
+      '--',
+      link,
     ], signal, 60 * 60 * 1000).catch((error: unknown) => {
       throw new Error(`链接下载失败（yt-dlp 未安装或不可用）：${error instanceof Error ? error.message : String(error)}`)
     })
@@ -841,12 +870,13 @@ export function createToolRun(options: ToolRunOptions): ToolRun {
     asset,
     publicUrl,
     download,
-    read: relative => readFile(join(root, relative)),
-    absolute: relative => join(root, relative),
+    read: relative => readFile(insideProject(relative, 'file')),
+    absolute: relative => insideProject(relative, 'file'),
     frames,
     fetchMedia,
     render,
     ffmpeg,
+    ffmpegCapture,
     probe,
     probeStrict,
   }

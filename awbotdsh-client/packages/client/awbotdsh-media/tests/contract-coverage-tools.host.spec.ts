@@ -112,8 +112,49 @@ function serviceStub(): CreationService {
     cancelJob: vi.fn(() => ({
       job: { id: 'job_1', status: 'running', cancel: 'requested', detail: '已停止：C:\\work\\prj-a\\out\\v.mp4' },
     })),
+    resumeJob: vi.fn(() => ({ job: { id: 'job_2', status: 'running', resumedFrom: 'job_1' } })),
     toolboxRunNow: vi.fn(async () => ({ relative: 'out/result.bin', warnings: ['ok'], resolvedModels: ['seedream-4.0'] })),
     toolboxImport: vi.fn(async () => ({ relative: 'uploads/in.png', url: '/drama-media/prj-a/uploads/in.png' })),
+    saveStyleOf: vi.fn(async () => ({ project: { id: 'prj-a' }, style: { aspectRatio: '9:16', targetEpisodes: 3, targetBeats: 8, genre: '悬疑' } })),
+    promptPresets: vi.fn(async () => ({ projectId: 'prj-a', items: [{ key: 'story.style', group: 'text', default: 'd', value: 'v', isOverridden: true }] })),
+    savePromptPreset: vi.fn(async () => ({ projectId: 'prj-a', items: [] })),
+    beatContextOf: vi.fn(async () => ({ beatContext: { projectId: 'prj-a', episode: 1, beat: 1, title: '开场' } })),
+    saveBeatContextOf: vi.fn(async () => ({ beatContext: { projectId: 'prj-a', episode: 1, beat: 1, title: '开场' } })),
+    patchBeatsOf: vi.fn(async () => ({ projectId: 'prj-a', applied: [{ episode: 1, beat: 1 }], episodes: [], updatedAt: 'now' })),
+    reorderBeatsOf: vi.fn(async () => ({ projectId: 'prj-a', episode: { index: 1, beats: [] }, removed: [] })),
+    assetLink: vi.fn(async () => ({ url: 'https://example.test/a.png', channel: 'platform', entry: { id: 'asset-1' } })),
+    syncAssets: vi.fn(async () => ({ synced: 2 })),
+    createAssetFolder: vi.fn(async () => ({ id: 'folder-1', name: '参考图' })),
+    deleteAssetFolder: vi.fn(async () => ({ removed: 1 })),
+    removeAsset: vi.fn(async () => ({ removed: { id: 'asset-1' } })),
+    listNodeAssetsOf: vi.fn(async () => ({ projectId: 'prj-a', entries: [{ id: 'node-asset-1', file: 'node-assets/n1/a.png' }] })),
+    removeNodeAssetOf: vi.fn(async () => ({ projectId: 'prj-a', removed: { id: 'node-asset-1' } })),
+    updateSettings: vi.fn(async () => ({ workspaceDir: 'C:\\Users\\me\\.dsh', aspectRatio: '16:9' })),
+    getSettings: vi.fn(() => ({ workspaceDir: 'C:\\Users\\me\\.dsh', aspectRatio: '16:9' })),
+    state: vi.fn(async () => ({ workspaceDir: 'C:\\Users\\me\\.dsh', projects: [], jobs: [], settings: { assetPublicBaseUrl: '' } })),
+    saveAssetChannel: vi.fn(async () => ({ settings: { assetChannel: 'local' }, channel: { platform: { ready: true } } })),
+    assetChannelTest: vi.fn(async () => ({ ok: true, channel: 'local', reachable: true, url: 'http://[240e::1]:3080/drama-asset/t' })),
+    saveMediaKit: vi.fn(async () => ({ configured: true, masked: 'sk-****abcd', source: '本机凭据库' })),
+    clearMediaKit: vi.fn(async () => ({ configured: false, masked: '', source: '' })),
+    stageList: vi.fn(async () => ({ stages: [], broken: [] })),
+    deleteStage: vi.fn(async () => ({ deleted: 'stage_1' })),
+    exportStage: vi.fn(async () => ({ file: 'stage/render/a.mp4', url: '/drama-media/prj-a/stage/render/a.mp4', asset: { id: 'white-1' } })),
+    importBlend: vi.fn(async () => ({ file: 'stage/models/a.glb', elapsedMs: 120 })),
+    blenderStatus: vi.fn(async () => ({ available: true, version: '4.2' })),
+    listWhiteModels: vi.fn(async () => ({ projectId: 'prj-a', whiteModels: [{ id: 'white-1', name: '预演', file: 'white-model/a.mp4', createdAt: 'now' }] })),
+    importWhiteModel: vi.fn(async () => ({ asset: { id: 'white-1', name: '预演', file: 'white-model/a.mp4', createdAt: 'now' }, duplicated: false })),
+    removeWhiteModel: vi.fn(async () => ({ removed: { id: 'white-1', name: '预演', file: 'white-model/a.mp4', createdAt: 'now' } })),
+    planVectcutAutomation: vi.fn(async () => ({ plan: { title: '开场', segments: [] } })),
+    batchVectcutAutomation: vi.fn(async () => ({ count: 2, automationIds: ['auto-1', 'auto-2'] })),
+    cancelVectcutAutomation: vi.fn(async () => ({ automation: { id: 'auto-1', status: 'cancelled' }, cancel: { ok: true } })),
+    resumeVectcutAutomation: vi.fn(async () => ({ job: JOB, automationId: 'auto-1' })),
+    vectcutAutomationPreview: vi.fn(async () => 'C:\\Users\\me\\.dsh\\awbotdsh-vectcut\\automation\\auto-1\\preview.mp4'),
+    openVectcutEditor: vi.fn(async () => ({ id: 'jianying', name: '剪映专业版', path: 'C:\\Program Files\\JianyingPro\\JianyingPro.exe' })),
+    vectcutTemplateAction: vi.fn(async () => ({ ok: true, template: { id: 'tpl-1', name: '口播模板' } })),
+    vectcutPresetAction: vi.fn(async () => ({ ok: true, preset: { id: 'pre-1', name: '开场' } })),
+    vectcutDraftAction: vi.fn(async () => ({ ok: true, draft: { id: 'draft-1', installed: true } })),
+    toolboxTasks: vi.fn(() => ({ tasks: [{ id: 'task_1', kind: 'image-generate', status: 'running' }] })),
+    toolboxCancel: vi.fn(() => ({ task: { id: 'task_1', kind: 'image-generate', status: 'cancelled' } })),
   }
   Object.assign(service as unknown as Record<string, unknown>, methods)
   return service
@@ -121,8 +162,13 @@ function serviceStub(): CreationService {
 
 const exec = (): never => ({ signal: new AbortController().signal, agent: undefined }) as never
 
-/** 与编辑器「AI图像工具」同源的 5 个图像能力。 */
-const IMAGE_KINDS: ReadonlySet<string> = new Set(['image-generate', 'image-edit', 'image-watermark', 'image-restore', 'image-smart-erase'])
+/** 图像能力：与编辑器「AI图像工具」同源，外加只在工具箱/MCP 暴露的图层拆分。 */
+const IMAGE_KINDS: ReadonlySet<string> = new Set([
+  'image-generate', 'image-edit', 'image-watermark', 'image-restore', 'image-smart-erase',
+  'image-layer-split', 'image-cutout', 'image-expand', 'image-face-swap', 'image-outfit',
+  'image-inpaint', 'image-style', 'image-bg-replace', 'image-describe', 'image-colorize',
+  'image-product-shot', 'image-id-photo', 'image-sketch-to-image',
+])
 
 describe('drama_* 工具 schema', () => {
   const REQUIRED: ReadonlyArray<readonly [string, string[]]> = [
@@ -144,6 +190,9 @@ describe('drama_* 工具 schema', () => {
     ['drama_research', ['keyword', 'platform']],
     ['drama_status', []],
     ['drama_cancel', ['jobId']],
+    ['drama_resume', ['jobId']],
+    ['drama_canvas', ['action', 'projectId']],
+    ['drama_node_config', ['action', 'projectId']],
     // 按上下文暴露的新别名：action 必填；projectId 只在底层操作需要时必填。
     ['creation_project', ['action']],
     ['creation_story', ['action', 'projectId']],
@@ -152,6 +201,13 @@ describe('drama_* 工具 schema', () => {
     ['creation_job', ['action']],
     ['creation_library', ['action']],
     ['creation_stage', ['action']],
+    ['creation_style', ['action', 'projectId']],
+    ['creation_prompt_preset', ['action', 'projectId']],
+    ['creation_beat', ['action', 'projectId']],
+    ['creation_asset', ['action', 'projectId']],
+    ['creation_settings', ['action']],
+    ['creation_white_model', ['action', 'projectId']],
+    ['creation_vectcut_automation', ['action']],
   ]
 
   it('名字集合稳定且每个 schema 都是对象', () => {
@@ -214,6 +270,37 @@ const EXECUTE: readonly ExecuteCase[] = [
   { case: 'drama_research', tool: 'drama_research', args: { platform: 'xhs', keyword: '选题' }, keys: ['items', 'platform'] },
   { case: 'drama_status', tool: 'drama_status', args: { jobId: 'job_1' }, keys: ['job'] },
   { case: 'drama_cancel', tool: 'drama_cancel', args: { jobId: 'job_1' }, keys: ['job'] },
+  { case: 'drama_resume', tool: 'drama_resume', args: { jobId: 'job_1' }, keys: ['job'] },
+  { case: 'creation_stage create 缺 projectId 报错', tool: 'creation_stage', args: { action: 'create' }, keys: [], rejects: /projectId/u },
+  { case: 'creation_stage delete', tool: 'creation_stage', args: { action: 'delete', projectId: 'prj-a', stageId: 'stage_1', confirm: true }, keys: ['deleted'] },
+  { case: 'creation_stage blender_status', tool: 'creation_stage', args: { action: 'blender_status' }, keys: ['available', 'version'] },
+  { case: 'creation_style get', tool: 'creation_style', args: { action: 'get', projectId: 'prj-a' }, keys: ['project'] },
+  { case: 'creation_style save', tool: 'creation_style', args: { action: 'save', projectId: 'prj-a', styleJson: '{"aspectRatio":"9:16"}' }, keys: ['project', 'style'] },
+  { case: 'creation_style save 缺 styleJson 报错', tool: 'creation_style', args: { action: 'save', projectId: 'prj-a' }, keys: [], rejects: /styleJson/u },
+  { case: 'creation_prompt_preset list', tool: 'creation_prompt_preset', args: { action: 'list', projectId: 'prj-a' }, keys: ['items', 'projectId'] },
+  { case: 'creation_prompt_preset save', tool: 'creation_prompt_preset', args: { action: 'save', projectId: 'prj-a', key: 'story.style', valueJson: '"更紧凑"' }, keys: ['items', 'projectId'] },
+  { case: 'creation_beat context', tool: 'creation_beat', args: { action: 'context', projectId: 'prj-a', episode: 1, beat: 1 }, keys: ['beatContext'] },
+  { case: 'creation_beat save_context', tool: 'creation_beat', args: { action: 'save_context', projectId: 'prj-a', episode: 1, beat: 1, fieldsJson: '{"title":"开场"}' }, keys: ['beatContext'] },
+  { case: 'creation_beat patch', tool: 'creation_beat', args: { action: 'patch', projectId: 'prj-a', fieldsJson: '[{"episode":1,"beat":1,"fields":{"title":"x"}}]' }, keys: ['applied', 'episodes', 'projectId', 'updatedAt'] },
+  { case: 'creation_beat reorder', tool: 'creation_beat', args: { action: 'reorder', projectId: 'prj-a', episode: 1, orderJson: '[2,1]' }, keys: ['episode', 'projectId', 'removed'] },
+  { case: 'creation_asset link', tool: 'creation_asset', args: { action: 'link', projectId: 'prj-a', relative: 'uploads/in.png' }, keys: ['channel', 'entry', 'url'] },
+  { case: 'creation_asset node_assets', tool: 'creation_asset', args: { action: 'node_assets', projectId: 'prj-a', nodeId: 'n1' }, keys: ['entries', 'projectId'] },
+  { case: 'creation_settings get 去本机路径', tool: 'creation_settings', args: { action: 'get' }, keys: ['settings', 'state'] },
+  { case: 'creation_settings update 去本机路径', tool: 'creation_settings', args: { action: 'update', patchJson: '{"aspectRatio":"16:9"}' }, keys: ['aspectRatio'] },
+  { case: 'creation_settings mediakit_clear 只回掩码', tool: 'creation_settings', args: { action: 'mediakit_clear' }, keys: ['configured', 'masked', 'source'] },
+  { case: 'creation_white_model list', tool: 'creation_white_model', args: { action: 'list', projectId: 'prj-a' }, keys: ['projectId', 'whiteModels'] },
+  { case: 'creation_white_model import', tool: 'creation_white_model', args: { action: 'import', projectId: 'prj-a', path: '/tmp/a.mp4' }, keys: ['asset', 'duplicated'] },
+  { case: 'creation_vectcut_automation plan', tool: 'creation_vectcut_automation', args: { action: 'plan', brief: '秋季新品' }, keys: ['plan'] },
+  { case: 'creation_vectcut_automation batch', tool: 'creation_vectcut_automation', args: { action: 'batch', payloadJson: '{"briefs":["A","B"]}' }, keys: ['automationIds', 'count'] },
+  { case: 'creation_vectcut_automation cancel', tool: 'creation_vectcut_automation', args: { action: 'cancel', automationId: 'auto-1' }, keys: ['automation', 'cancel'] },
+  { case: 'creation_vectcut_automation resume', tool: 'creation_vectcut_automation', args: { action: 'resume', automationId: 'auto-1' }, keys: ['automationId', 'job'] },
+  { case: 'creation_vectcut_automation preview 只回文件名', tool: 'creation_vectcut_automation', args: { action: 'preview', automationId: 'auto-1' }, keys: ['automationId', 'file'], exact: ['automationId', 'file'] },
+  { case: 'creation_vectcut_automation open_editor 去安装路径', tool: 'creation_vectcut_automation', args: { action: 'open_editor', editor: 'jianying' }, keys: ['editor', 'ok'] },
+  { case: 'creation_vectcut_automation template', tool: 'creation_vectcut_automation', args: { action: 'template', payloadJson: '{"action":"create","name":"口播"}' }, keys: ['ok', 'template'] },
+  { case: 'creation_vectcut_automation preset', tool: 'creation_vectcut_automation', args: { action: 'preset', payloadJson: '{"action":"rename","presetId":"pre-1","name":"开场"}' }, keys: ['ok', 'preset'] },
+  { case: 'creation_vectcut_automation draft', tool: 'creation_vectcut_automation', args: { action: 'draft', payloadJson: '{"action":"install","id":"draft-1"}' }, keys: ['draft', 'ok'] },
+  { case: 'creation_vectcut_automation cancel 缺 id 报错', tool: 'creation_vectcut_automation', args: { action: 'cancel' }, keys: [], rejects: /automationId/u },
+  { case: 'creation_vectcut_automation draft 缺子动作报错', tool: 'creation_vectcut_automation', args: { action: 'draft', payloadJson: '{}' }, keys: [], rejects: /payloadJson\.action/u },
   {
     case: 'creation_models 目录视图',
     tool: 'creation_models',
@@ -338,7 +425,7 @@ describe('creation_* 上下文别名', () => {
     expect(enumOf('creation_story')).toEqual(['ingest', 'episodes', 'story', 'script', 'plan', 'prompts'])
     expect(enumOf('creation_canvas')).toEqual(['detail'])
     expect(enumOf('creation_generate')).toEqual(['media', 'run'])
-    expect(enumOf('creation_job')).toEqual(['status', 'cancel'])
+    expect(enumOf('creation_job')).toEqual(['status', 'cancel', 'resume'])
     expect(enumOf('creation_library')).toEqual(['assets', 'tos_status', 'tos_test', 'tos_upload'])
   })
 
@@ -462,6 +549,22 @@ describe('creation_tools / aipdd_drama_* 工具', () => {
     const aliasContext = JSON.parse(await alias!.execute({ action: 'describe', tool: 'creation_project' }, exec()) as string) as Record<string, unknown>
     expect(aliasContext).toEqual({ artifactIds: [], warnings: [], tool: 'creation_project', context: 'creation_project' })
     await expect(alias!.execute({ action: 'describe', tool: 'nope' }, exec())).rejects.toThrow(/未知工具/u)
+  })
+
+  it('creation_toolbox_task list / cancel', async () => {
+    const definitions = toolboxTools(serviceStub())
+    const taskTool = definitions.find(item => item.name === 'creation_toolbox_task')
+    expect(taskTool).toBeDefined()
+    expect(requiredOf(taskTool!)).toEqual([])
+    expect(schemaOf(taskTool!).properties?.action?.enum).toEqual(['list', 'cancel'])
+
+    const listed = JSON.parse(await taskTool!.execute({ action: 'list', projectId: 'prj-a' }, exec()) as string) as { tasks: Array<Record<string, unknown>> }
+    expect(listed.tasks.map(task => task.id)).toEqual(['task_1'])
+    const cancelled = JSON.parse(await taskTool!.execute({ action: 'cancel', taskId: 'task_1' }, exec()) as string) as { task: Record<string, unknown> }
+    expect(cancelled.task.status).toBe('cancelled')
+    await expect(taskTool!.execute({ action: 'cancel' }, exec())).rejects.toThrow(/taskId/u)
+    // schema 的 action 枚举先拒绝未知值；执行体只做兜底。
+    await expect(taskTool!.execute({ action: 'nope' }, exec())).rejects.toThrow(/"action" must be one of/u)
   })
 
   it('EXECUTORS 覆盖全部声明 kind（目录与执行器同源）', () => {

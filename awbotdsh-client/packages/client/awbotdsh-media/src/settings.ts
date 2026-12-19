@@ -28,30 +28,31 @@ export function settingsFile(): string {
 }
 
 /**
- * 校验 settings.json 的 `schemaVersion` 并返回设置正文。
+ * 读取 settings.json：保留已知字段，忽略未知字段。
  *
  * 没有版本字段的旧文件按版本 0（裸对象）读取，由 `normalizeSettings` 逐项补默认值完成迁移；
- * 高于当前版本直接拒绝——旧插件用默认值覆盖新版本写下的设置是数据丢失而不是降级。
+ * `schemaVersion` 高于当前版本时只提示版本较新，仍然按已知字段读取：
+ * 设置页必须能打开，未知字段在下次保存时被丢弃（它们本就不属于当前版本）。
  * @param raw - 解析后的 settings.json。
+ * @returns 设置正文与本轮读取的提示。
  */
-function settingsBodyOf(raw: unknown): Record<string, unknown> {
+export function settingsBodyOf(raw: unknown): { doc: Record<string, unknown>; warnings: string[] } {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('settings.json 顶层必须是 JSON 对象')
   const doc = raw as Record<string, unknown>
   const version = doc.schemaVersion
-  if (version === undefined) return doc
+  const warnings: string[] = []
+  if (version === undefined) return { doc, warnings }
   if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1) {
-    throw new Error(
-      `settings.json 的 schemaVersion 非法（${JSON.stringify(version)}），当前最高支持 ${String(SETTINGS_SCHEMA_VERSION)}；`
-      + '请修复该字段，或删除文件恢复默认设置',
-    )
+    warnings.push(`settings.json 的 schemaVersion 非法（${JSON.stringify(version)}），已按已知字段读取并忽略它；当前最高支持 ${String(SETTINGS_SCHEMA_VERSION)}`)
+    return { doc, warnings }
   }
   if (version > SETTINGS_SCHEMA_VERSION) {
-    throw new Error(
-      `settings.json 的 schemaVersion 为 ${String(version)}，高于当前插件支持的 ${String(SETTINGS_SCHEMA_VERSION)}；`
-      + '请升级创作插件后再修改设置，避免旧版本覆盖新配置',
+    warnings.push(
+      `settings.json 的 schemaVersion 为 ${String(version)}，比当前插件支持的 ${String(SETTINGS_SCHEMA_VERSION)} 新：`
+      + '已按已知字段读取，未知字段会在下次保存时被丢弃；升级创作插件后可完整使用新配置',
     )
   }
-  return doc
+  return { doc, warnings }
 }
 
 export function defaultSettings(): DramaSettings {
@@ -228,17 +229,24 @@ export function cleanArtifactSync(value: unknown, fallback: ArtifactSyncTargets)
 /**
  * 读取设置并做增量迁移。
  *
- * 文件缺失或 JSON 损坏时按默认值启动（插件初始化不能因此失败）；但版本非法/高于当前版本
- * 会明确报错，避免随后一次保存把不认识的设置洗掉。
+ * 文件缺失或 JSON 损坏时按默认值启动（插件初始化不能因此失败）；版本字段非法或
+ * 高于当前版本时也照常读取已知字段，只在 `warnings` 里说明，保证设置页始终能打开。
+ * @returns 规范化后的设置与读取提示。
  */
-export async function loadSettings(): Promise<DramaSettings> {
+export async function loadSettingsReport(): Promise<{ settings: DramaSettings; warnings: string[] }> {
   let raw: unknown
   try {
     raw = JSON.parse(await readFile(settingsFile(), 'utf8'))
   } catch {
-    return defaultSettings()
+    return { settings: defaultSettings(), warnings: [] }
   }
-  return normalizeSettings(settingsBodyOf(raw))
+  const { doc, warnings } = settingsBodyOf(raw)
+  return { settings: normalizeSettings(doc), warnings }
+}
+
+/** 只取设置值；需要展示版本提示的调用方用 `loadSettingsReport`。 */
+export async function loadSettings(): Promise<DramaSettings> {
+  return (await loadSettingsReport()).settings
 }
 
 /** 原子写入设置（临时文件 + 替换），并显式写入 `schemaVersion`。 */

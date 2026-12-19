@@ -75,7 +75,9 @@ export interface MailRule {
   matchSender: string
   matchSubject: string
   matchHasAttachment: boolean
-  action: 'skip' | 'summary' | 'draft' | 'auto_read'
+  action: 'skip' | 'summary' | 'draft' | 'auto_read' | 'move' | 'label' | 'delete' | 'forward'
+  /** 动作参数：move 是文件夹路径，label 是标签名，forward 是收件地址。 */
+  target: string
   enabled: boolean
 }
 
@@ -102,6 +104,19 @@ export interface MailContact {
   accountId: string
   count: number
   lastSeenAt: string
+  /** 联系人分组名；空串表示未分组。 */
+  group?: string
+}
+
+/** 异常收件人：退信、投诉或用户手拉黑的地址；写信时提示、发信后自动计数。 */
+export interface MailBlockedRecipient {
+  address: string
+  /** bad = 退信/投诉，manual = 用户手动加入。 */
+  reason: 'bad' | 'manual'
+  /** 命中次数：多次退信优先级更高。 */
+  count: number
+  note: string
+  updatedAt: string
 }
 
 /** 单个账号的自动处理设置。 */
@@ -109,9 +124,20 @@ export interface MailAutomation {
   id: string
   autoRead: boolean
   unreadOnly: boolean
-  /** `'SUMMARY'` 生成摘要，`'DRAFT'` 生成回信草稿；两者都不自动发送。 */
+  /** `'SUMMARY'` 生成摘要，`'DRAFT'` 生成回信草稿。 */
   actions: string[]
   intervalMinutes: number
+  /**
+   * AI 回复的去向：`draft` 只进草稿箱等待确认（默认），`send` 自动发出。
+   * `send` 仍受账号的每日上限与同一发件人冷却约束。
+   */
+  replyMode: 'draft' | 'send'
+  /** 参与回复生成的技能包（技能名）；空表示只用提示词与本地知识。 */
+  skills: string[]
+  /** 用户附加的回复提示词；拼在生成提示词后面。 */
+  instruction: string
+  /** 自动处理使用的模型；省略时用客户端默认文本模型。 */
+  model?: { provider: string; model: string }
 }
 
 /** 账号与本地数字分身的绑定；分身名在读取时由知识库解析。 */
@@ -161,6 +187,14 @@ export interface MailDraft {
   messageId?: string
   /** 待发送附件：只记本机路径与展示名，内容在发送时读取。 */
   attachments?: Array<{ path: string; name: string; size: number; type: string }>
+  /** 回信线索：原邮件的 Message-ID，发送时写进 In-Reply-To 头。 */
+  inReplyTo?: string
+  /** 回信线索：会话的 Message-ID 链，发送时写进 References 头。 */
+  references?: string
+  /** AI 起草的原始正文；用户改过后在发送时用于学习记忆。 */
+  aiOriginal?: string
+  /** 这封草稿来源的来信正文（学习记忆时作上下文）。 */
+  sourceText?: string
 }
 
 /** 记录分页读取的返回形状。 */
@@ -170,6 +204,19 @@ export interface MailPage {
   page: number
   pageSize: number
   hasMore: boolean
+}
+
+/** 从用户修改过的草稿里学到的一条记忆：事实或处理方式，起草时按相关性注入。 */
+export interface MailMemory {
+  id: string
+  accountId: string
+  /** 记忆内容，如「报价统一用人民币，含税」。 */
+  content: string
+  /** fact 是稳定事实，procedure 是遇到某情况的处理方式。 */
+  kind: 'fact' | 'procedure'
+  /** 适用范围：空串表示全局，`@domain.com` 表示该发件域，地址表示具体发件人。 */
+  scope: string
+  createdAt: string
 }
 
 /** 一封邮件生成的待办/日程：可勾选完成，带到日历。 */
@@ -201,6 +248,12 @@ export interface MailState {
   labels: string[]
   /** 由邮件生成的待办与日程。 */
   tasks: MailTask[]
+  /** 从草稿修改里学到的回复记忆。 */
+  memories: MailMemory[]
+  /** 异常收件人（退信/投诉/手拉黑）。 */
+  blocked: MailBlockedRecipient[]
+  /** 用户自定义的联系人分组名。 */
+  contactGroups: string[]
 }
 
 /** 账号数量、记录保留量与文本长度上限，防止本地状态无限增长。 */
@@ -208,6 +261,8 @@ export const MAIL_LIMITS = {
   accounts: 20,
   nameChars: 80,
   recordsPerAccount: 500,
+  /** 草稿总数上限：每封草稿都带正文，落盘文件不能无限增长。 */
+  drafts: 200,
   summaryChars: 1000,
   subjectChars: 300,
   draftBodyChars: 8000,
@@ -222,6 +277,9 @@ export const MAIL_LIMITS = {
   intervalMinutes: { min: 5, max: 1440 },
   labels: 200,
   tasks: 2000,
+  memories: 300,
+  blocked: 2000,
+  contactGroups: 100,
 } as const
 
 const PROTOCOLS = ['IMAP', 'POP3'] as const
@@ -312,12 +370,28 @@ export function normalizeAutomation(input: Record<string, unknown>, existing?: M
   const actions = [...new Set(requested.filter(action => ACTIONS.includes(action)))]
   const raw = Number.isFinite(Number(input.intervalMinutes)) ? Number(input.intervalMinutes) : existing?.intervalMinutes ?? 15
   const interval = Math.min(Math.max(Math.round(raw), MAIL_LIMITS.intervalMinutes.min), MAIL_LIMITS.intervalMinutes.max)
+  const skills = Array.isArray(input.skills)
+    ? [...new Set(input.skills.flatMap(skill => typeof skill === 'string' && skill.trim() !== '' ? [text(skill, 80)] : []))].slice(0, 20)
+    : existing?.skills ?? []
   return {
     id: text(input.id, 64) || existing?.id || '',
     autoRead: typeof input.autoRead === 'boolean' ? input.autoRead : existing?.autoRead ?? true,
     unreadOnly: typeof input.unreadOnly === 'boolean' ? input.unreadOnly : existing?.unreadOnly ?? true,
     actions: actions.length ? actions : ['DRAFT'],
     intervalMinutes: interval,
+    replyMode: input.replyMode === 'send' ? 'send' : input.replyMode === 'draft' ? 'draft' : existing?.replyMode ?? 'draft',
+    skills,
+    instruction: typeof input.instruction === 'string'
+      ? text(input.instruction, 2000)
+      : existing?.instruction ?? '',
+    ...(() => {
+      if (input.model === null) return {}
+      const raw = input.model && typeof input.model === 'object' ? input.model as Record<string, unknown> : null
+      const provider = raw ? text(raw.provider, 200) : ''
+      const model = raw ? text(raw.model, 200) : ''
+      if (provider && model) return { model: { provider, model } }
+      return existing?.model ? { model: existing.model } : {}
+    })(),
   }
 }
 
@@ -373,6 +447,22 @@ function recordRow(value: unknown): MailRecord | undefined {
   }
 }
 
+function memoryRow(value: unknown): MailMemory | undefined {
+  if (value === null || typeof value !== 'object') return undefined
+  const row = value as Record<string, unknown>
+  const accountId = text(row.accountId, 64)
+  const content = text(row.content, 400)
+  if (!accountId || !content) return undefined
+  return {
+    id: text(row.id, 64) || randomUUID(),
+    accountId,
+    content,
+    kind: row.kind === 'procedure' ? 'procedure' : 'fact',
+    scope: text(row.scope, 200),
+    createdAt: text(row.createdAt, 40) || new Date().toISOString(),
+  }
+}
+
 function taskRow(value: unknown): MailTask | undefined {
   if (value === null || typeof value !== 'object') return undefined
   const row = value as Record<string, unknown>
@@ -395,6 +485,8 @@ function draftRow(value: unknown): MailDraft | undefined {
   const row = value as Record<string, unknown>
   const accountId = text(row.accountId, 64)
   if (!accountId) return undefined
+  const inReplyTo = text(row.inReplyTo, 300)
+  const references = text(row.references, 1000)
   return {
     id: text(row.id, 64) || randomUUID(),
     accountId,
@@ -425,10 +517,15 @@ function draftRow(value: unknown): MailDraft | undefined {
         }]
       }).slice(0, 20)
       : [],
+    ...(inReplyTo === '' ? {} : { inReplyTo }),
+    ...(references === '' ? {} : { references }),
+    ...(text(row.aiOriginal, MAIL_LIMITS.draftBodyChars) === '' ? {} : { aiOriginal: text(row.aiOriginal, MAIL_LIMITS.draftBodyChars) }),
+    ...(text(row.sourceText, MAIL_LIMITS.draftBodyChars) === '' ? {} : { sourceText: text(row.sourceText, MAIL_LIMITS.draftBodyChars) }),
   }
 }
 
-const RULE_ACTIONS = ['skip', 'summary', 'draft', 'auto_read'] as const
+const RULE_ACTIONS = ['skip', 'summary', 'draft', 'auto_read', 'move', 'label', 'delete', 'forward'] as const
+const RULE_TARGET_ACTIONS: readonly string[] = ['move', 'label', 'forward']
 
 /** 规则输入归一化；条件全空视为无效，动作不在白名单按草稿处理。 */
 export function normalizeRule(input: Record<string, unknown>, existing?: MailRule): MailRule {
@@ -439,11 +536,16 @@ export function normalizeRule(input: Record<string, unknown>, existing?: MailRul
     matchSender: text(input.matchSender, 120).toLowerCase() || existing?.matchSender || '',
     matchSubject: text(input.matchSubject, 120).toLowerCase() || existing?.matchSubject || '',
     matchHasAttachment: typeof input.matchHasAttachment === 'boolean' ? input.matchHasAttachment : existing?.matchHasAttachment ?? false,
-    action: oneOf<'skip' | 'summary' | 'draft' | 'auto_read'>(input.action, RULE_ACTIONS, existing?.action ?? 'draft'),
+    action: oneOf<MailRule['action']>(input.action, RULE_ACTIONS, existing?.action ?? 'draft'),
+    target: text(input.target, 320) || existing?.target || '',
     enabled: typeof input.enabled === 'boolean' ? input.enabled : existing?.enabled ?? true,
   }
   if (rule.accountId === '') throw new Error('规则缺少所属账号')
   if (rule.matchSender === '' && rule.matchSubject === '' && !rule.matchHasAttachment) throw new Error('规则至少要有一个匹配条件')
+  if (RULE_TARGET_ACTIONS.includes(rule.action) && rule.target === '') {
+    throw new Error(rule.action === 'move' ? '移动规则需要目标文件夹' : rule.action === 'label' ? '标签规则需要标签名' : '转发规则需要收件地址')
+  }
+  if (rule.action === 'forward' && !EMAIL.test(rule.target)) throw new Error('转发地址无效')
   return rule
 }
 
@@ -522,6 +624,22 @@ function contactRow(value: unknown): MailContact | undefined {
     accountId: text(row.accountId, 64),
     count: Math.max(1, Math.floor(Number(row.count) || 1)),
     lastSeenAt: text(row.lastSeenAt, 40) || new Date().toISOString(),
+    group: text(row.group, 40),
+  }
+}
+
+/** 异常收件人一行；地址不合法就丢弃。 */
+function blockedRow(value: unknown): MailBlockedRecipient | undefined {
+  if (value === null || typeof value !== 'object') return undefined
+  const row = value as Record<string, unknown>
+  const address = text(row.address, 320).toLowerCase()
+  if (!EMAIL.test(address)) return undefined
+  return {
+    address,
+    reason: row.reason === 'manual' ? 'manual' : 'bad',
+    count: Math.max(1, Math.floor(Number(row.count) || 1)),
+    note: text(row.note, 200),
+    updatedAt: text(row.updatedAt, 40) || new Date().toISOString(),
   }
 }
 
@@ -553,7 +671,7 @@ export function parseMailState(raw: unknown): MailState {
   const drafts = rows(state.drafts).flatMap((row) => {
     const draft = draftRow(row)
     return draft === undefined || !known.has(draft.accountId) ? [] : [draft]
-  })
+  }).slice(-MAIL_LIMITS.drafts)
   const index = rows(state.index).flatMap((row) => {
     const entry = indexRow(row)
     return entry === undefined || !known.has(entry.accountId) ? [] : [entry]
@@ -580,9 +698,19 @@ export function parseMailState(raw: unknown): MailState {
     const task = taskRow(row)
     return task === undefined || !known.has(task.accountId) ? [] : [task]
   }).slice(-MAIL_LIMITS.tasks)
+  const memories = rows(state.memories).flatMap((row) => {
+    const memory = memoryRow(row)
+    return memory === undefined || !known.has(memory.accountId) ? [] : [memory]
+  }).slice(-MAIL_LIMITS.memories)
+  const blocked = rows(state.blocked).flatMap((row) => {
+    const entry = blockedRow(row)
+    return entry === undefined ? [] : [entry]
+  }).slice(-MAIL_LIMITS.blocked)
+  const contactGroups = [...new Set(rows(state.contactGroups).flatMap(group =>
+    typeof group === 'string' && group.trim() !== '' ? [text(group, 40)] : []))].slice(0, MAIL_LIMITS.contactGroups)
   return {
     version: 1, accounts, automations, bindings, records, drafts,
-    index, rules, templates, contacts, autoReplied, labels, tasks,
+    index, rules, templates, contacts, autoReplied, labels, tasks, memories, blocked, contactGroups,
   }
 }
 
@@ -680,6 +808,7 @@ export class MailStore {
       rules: this.mailState.rules.filter(rule => rule.accountId !== id),
       autoReplied: this.mailState.autoReplied.filter(reply => reply.accountId !== id),
       tasks: this.mailState.tasks.filter(task => task.accountId !== id),
+      memories: this.mailState.memories.filter(memory => memory.accountId !== id),
     })
   }
 
@@ -742,18 +871,19 @@ export class MailStore {
     return this.mailState.drafts.find(draft => draft.id === id)
   }
 
-  addDraft(input: Omit<MailDraft, 'id' | 'status' | 'createdAt' | 'cc' | 'bcc' | 'sendAt' | 'html' | 'stationery' | 'readReceipt' | 'importance' | 'attachments'>
-    & Partial<Pick<MailDraft, 'cc' | 'bcc' | 'sendAt' | 'html' | 'stationery' | 'readReceipt' | 'importance' | 'attachments'>>): MailDraft {
+  addDraft(input: Omit<MailDraft, 'id' | 'status' | 'createdAt' | 'cc' | 'bcc' | 'sendAt' | 'html' | 'stationery' | 'readReceipt' | 'importance' | 'attachments' | 'inReplyTo' | 'references' | 'aiOriginal' | 'sourceText'>
+    & Partial<Pick<MailDraft, 'cc' | 'bcc' | 'sendAt' | 'html' | 'stationery' | 'readReceipt' | 'importance' | 'attachments' | 'inReplyTo' | 'references' | 'aiOriginal' | 'sourceText'>>): MailDraft {
     const draft = draftRow({ ...input, status: 'DRAFT', createdAt: new Date().toISOString() })
     if (draft === undefined) throw new Error('无效的草稿')
-    this.set({ ...this.mailState, drafts: [...this.mailState.drafts, draft] })
+    // 只保留最近的草稿，最旧的先丢：每封都带正文，不设上限会让状态文件无限增长。
+    this.set({ ...this.mailState, drafts: [...this.mailState.drafts, draft].slice(-MAIL_LIMITS.drafts) })
     return draft
   }
 
   updateDraft(id: string, patch: {
     subject?: unknown; body?: unknown; cc?: unknown; bcc?: unknown; sendAt?: unknown
     html?: unknown; stationery?: unknown; readReceipt?: unknown; importance?: unknown
-    attachments?: unknown
+    attachments?: unknown; inReplyTo?: unknown; references?: unknown
   }): MailDraft {
     const current = this.draft(id)
     if (current === undefined) throw new Error('草稿不存在')
@@ -774,6 +904,13 @@ export class MailStore {
         ? (current.attachments ?? [])
         : draftRow({ ...current, attachments: patch.attachments })?.attachments ?? [],
     }
+    // 回信线索留空即删除，避免在状态里留下空串。
+    const inReplyTo = patch.inReplyTo === undefined ? current.inReplyTo : text(patch.inReplyTo, 300)
+    if (inReplyTo === undefined || inReplyTo === '') delete next.inReplyTo
+    else next.inReplyTo = inReplyTo
+    const references = patch.references === undefined ? current.references : text(patch.references, 1000)
+    if (references === undefined || references === '') delete next.references
+    else next.references = references
     this.set({ ...this.mailState, drafts: this.mailState.drafts.map(row => row.id === id ? next : row) })
     return next
   }
@@ -819,9 +956,9 @@ export class MailStore {
     this.set({ ...this.mailState, accounts })
   }
 
-  /** 局部更新账号元数据（签名、未读数、自动回复计数等），不动连接参数。 */
+  /** 局部更新账号元数据（启用开关、签名、未读数、自动回复计数等），不动连接参数。 */
   patchAccount(id: string, patch: Partial<Pick<MailAccount,
-    'signature' | 'lastSyncAt' | 'unreadCount' | 'autoSend' | 'autoSendDailyLimit'
+    'enabled' | 'signature' | 'lastSyncAt' | 'unreadCount' | 'autoSend' | 'autoSendDailyLimit'
     | 'autoSentDay' | 'autoSentCount' | 'status' | 'lastErrorCode' | 'lastErrorText'>>): void {
     const accounts = this.mailState.accounts.map(account => account.id === id ? { ...account, ...patch } : account)
     this.set({ ...this.mailState, accounts })
@@ -878,6 +1015,45 @@ export class MailStore {
 
   labels(): string[] {
     return this.mailState.labels
+  }
+
+  /** 记一条回复记忆：同账号同内容只保留一条，超出上限丢最旧的。 */
+  addMemory(input: { accountId: string; content: string; kind: 'fact' | 'procedure'; scope: string }): MailMemory {
+    const memory = memoryRow({ ...input, createdAt: new Date().toISOString() })
+    if (memory === undefined) throw new Error('记忆内容不能为空')
+    const same = this.mailState.memories.find(row => row.accountId === memory.accountId
+      && row.content.toLowerCase() === memory.content.toLowerCase())
+    if (same !== undefined) return same
+    const memories = [...this.mailState.memories, memory].slice(-MAIL_LIMITS.memories)
+    this.set({ ...this.mailState, memories })
+    return memory
+  }
+
+  /** 与某个发件人相关的记忆：全局 + 发件域 + 该地址，最多取若干条。 */
+  memoriesFor(accountId: string, sender: string, limit = 12): MailMemory[] {
+    const domain = sender.includes('@') ? `@${sender.split('@')[1]?.toLowerCase() ?? ''}` : ''
+    const relevant = this.mailState.memories.filter((row) => {
+      if (row.accountId !== accountId) return false
+      if (row.scope === '') return true
+      const scope = row.scope.toLowerCase()
+      return scope === sender.toLowerCase() || (domain !== '' && scope === domain)
+    })
+    // 越具体越靠前：地址 > 域名 > 全局。
+    const rank = (row: MailMemory): number => row.scope === '' ? 0 : row.scope.startsWith('@') ? 1 : 2
+    return [...relevant].sort((left, right) => rank(right) - rank(left)
+      || Date.parse(right.createdAt) - Date.parse(left.createdAt)).slice(0, limit)
+  }
+
+  allMemories(accountId: string): MailMemory[] {
+    return this.mailState.memories.filter(row => row.accountId === accountId)
+      .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
+  }
+
+  removeMemory(id: string): boolean {
+    const memories = this.mailState.memories.filter(row => row.id !== id)
+    if (memories.length === this.mailState.memories.length) return false
+    this.set({ ...this.mailState, memories })
+    return true
   }
 
   /** 从邮件生成待办：同一封邮件只建一条未完成的。 */
@@ -996,6 +1172,59 @@ export class MailStore {
       right.count - left.count || Date.parse(right.lastSeenAt) - Date.parse(left.lastSeenAt))
   }
 
+  /** 把一个联系人归入分组；分组名同时进分组表。 */
+  setContactGroup(address: string, group: string): MailContact {
+    const target = address.trim().toLowerCase()
+    const entry = this.mailState.contacts.find(row => row.address === target)
+    if (entry === undefined) throw new Error('联系人不存在')
+    const name = text(group, 40)
+    const contacts = this.mailState.contacts.map(row => row.address === target ? { ...row, group: name } : row)
+    const contactGroups = name === '' || this.mailState.contactGroups.includes(name)
+      ? this.mailState.contactGroups
+      : [...this.mailState.contactGroups, name].slice(0, MAIL_LIMITS.contactGroups)
+    this.set({ ...this.mailState, contacts, contactGroups })
+    return { ...entry, group: name }
+  }
+
+  contactGroups(): string[] {
+    return this.mailState.contactGroups
+  }
+
+  /** 异常收件人列表：退信多的排前面。 */
+  blockedRecipients(): MailBlockedRecipient[] {
+    return [...this.mailState.blocked].sort((left, right) =>
+      right.count - left.count || Date.parse(right.updatedAt) - Date.parse(left.updatedAt))
+  }
+
+  /** 记一个异常收件人：已存在则累加次数，手动原因优先保留。 */
+  addBlocked(address: string, reason: 'bad' | 'manual', note = ''): MailBlockedRecipient {
+    const target = text(address, 320).toLowerCase()
+    if (!EMAIL.test(target)) throw new Error('收件人地址无效')
+    const current = this.mailState.blocked.find(row => row.address === target)
+    const entry: MailBlockedRecipient = current === undefined
+      ? { address: target, reason, count: 1, note: text(note, 200), updatedAt: new Date().toISOString() }
+      : {
+          ...current,
+          reason: current.reason === 'manual' || reason === 'manual' ? 'manual' : 'bad',
+          count: current.count + 1,
+          note: text(note, 200) || current.note,
+          updatedAt: new Date().toISOString(),
+        }
+    const blocked = current === undefined
+      ? [...this.mailState.blocked, entry].slice(-MAIL_LIMITS.blocked)
+      : this.mailState.blocked.map(row => row.address === target ? entry : row)
+    this.set({ ...this.mailState, blocked })
+    return entry
+  }
+
+  removeBlocked(address: string): boolean {
+    const target = address.trim().toLowerCase()
+    const blocked = this.mailState.blocked.filter(row => row.address !== target)
+    if (blocked.length === this.mailState.blocked.length) return false
+    this.set({ ...this.mailState, blocked })
+    return true
+  }
+
   /** 收到来信时自动收录发件人：按地址累加次数并刷新最近时间。 */
   touchContacts(accountId: string, people: Array<{ address: string; name: string }>, seenAt: string): void {
     if (people.length === 0) return
@@ -1058,7 +1287,8 @@ export class MailStore {
 
   /** 自动回复的当日剩余额度；上限为 0 表示关闭。 */
   autoSendQuotaLeft(account: MailAccount, dayKey: string): number {
-    if (!account.autoSend || account.autoSendDailyLimit <= 0) return 0
+    // 上限 0 表示不限量；是否允许自动发送由调用方（autoSend 开关或回复去向）决定。
+    if (account.autoSendDailyLimit <= 0) return Number.POSITIVE_INFINITY
     const used = account.autoSentDay === dayKey ? account.autoSentCount : 0
     return Math.max(0, account.autoSendDailyLimit - used)
   }

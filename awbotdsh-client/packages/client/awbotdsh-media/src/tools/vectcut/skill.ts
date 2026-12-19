@@ -71,6 +71,7 @@ export const VECTCUT_SKILL_CONTENT = String.raw`# AIPDD-VectCut 本地剪辑
 - 草稿库：vectcut_list_drafts、vectcut_inspect_draft、vectcut_rename_draft、vectcut_duplicate_draft、vectcut_delete_draft、vectcut_install_library_draft、vectcut_import_draft。
 - 预设库：vectcut_list_presets、vectcut_inspect_preset、vectcut_create_preset、vectcut_apply_preset、vectcut_rename_preset、vectcut_delete_preset。
 - 精细时间线：vectcut_create_project、vectcut_list_projects、vectcut_inspect_project、vectcut_probe_media、vectcut_add_clip、vectcut_add_text、vectcut_import_subtitles、vectcut_update_clip、vectcut_update_text、vectcut_remove_item、vectcut_save_draft、vectcut_list_editors、vectcut_install_draft。
+- 导出到其他剪辑软件：vectcut_export_nle（format=premiere_xml / fcpxml / edl）。
 
 ## 结果口径
 

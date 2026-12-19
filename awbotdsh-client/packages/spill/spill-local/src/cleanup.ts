@@ -184,25 +184,38 @@ export interface SweepOptions {
 }
 
 /**
- * Delete a single path, treating a concurrent-race disappearance as success.
+ * Delete one file only if it is still the same regular file that was aged.
  * A parallel process (or another sweep) may `unlink` the same file between our
  * scan and our own `unlink` — ENOENT then means the goal (file gone) already
- * holds, so it is not a failure. Any other error is reported and swallowed.
+ * holds, so it is not a failure. A file replaced in that window (different
+ * inode/device, or no longer a regular file) is left alone rather than deleting
+ * fresh output. Any other error is reported and swallowed.
  *
  * @param path The absolute file path to remove.
+ * @param expected The `lstat` result the age decision was made on.
  * @param warn Sink for a non-ENOENT failure message.
- * @returns Resolves once the removal was attempted (never rejects).
+ * @returns Whether the file is gone (deleted now, or already absent).
  */
-async function unlinkIdempotent(path: string, warn: WarnFn): Promise<void> {
+async function unlinkIdempotent(path: string, expected: Stats, warn: WarnFn): Promise<boolean> {
   try {
+    // Re-stat immediately before unlink: a parallel writer may have replaced
+    // the expired file with a fresh one, and deleting that would lose live
+    // output. Identity (dev+ino) catches a rename-over; mtime catches an
+    // in-place rewrite. Only a file that is still the one we aged is deleted.
+    const current = await lstat(path)
+    /* v8 ignore next 1 -- requires a concurrent writer between the scan and
+       this stat; the mismatch cannot be produced deterministically in-process. */
+    if (!current.isFile() || current.ino !== expected.ino || current.dev !== expected.dev || current.mtimeMs !== expected.mtimeMs) return false
     await unlink(path)
+    return true
   } catch (error: unknown) {
     /* v8 ignore start -- reached only when a file selected for deletion (a
        regular file that passed lstat) then fails to unlink: either it raced away
        (ENOENT) or a permission/IO fault struck between the stat and the unlink.
        Neither is deterministically reproducible in-process. */
-    if (isErrno(error, 'ENOENT')) return
+    if (isErrno(error, 'ENOENT')) return true
     warnSafely(warn, `spill-local: failed to delete ${path}: ${String(error)}`)
+    return false
     /* v8 ignore stop */
   }
 }
@@ -254,8 +267,7 @@ async function sweepSessionDir(dir: string, cutoffMs: number, warn: WarnFn): Pro
     // (never followed) so the sweep cannot be redirected or delete a link.
     if (!stats.isFile()) continue
     if (stats.mtimeMs >= cutoffMs) continue
-    await unlinkIdempotent(path, warn)
-    remaining--
+    if (await unlinkIdempotent(path, stats, warn)) remaining--
   }
   return remaining === 0
 }

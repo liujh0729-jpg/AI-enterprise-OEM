@@ -35,6 +35,7 @@ export async function apply(ctx: Context): Promise<void> {
   if (resolution.ok) {
     const info = resolution.services.info
     ctx.logger.info(`秘境奇遇已启用：生态契约 v${info.version}，能力 ${info.capabilities.join('、')}，叙述模型 ${narrator.available() ? '可用' : '未配置（走模板文本）'}`)
+    for (const warning of resolution.warnings) ctx.logger.warn(`秘境奇遇降级运行：${warning.message}`)
   } else {
     ctx.logger.warn(`秘境奇遇进入阻塞态：${resolution.problem.message}（缺少 ${resolution.problem.missing.join('、')}）`)
   }

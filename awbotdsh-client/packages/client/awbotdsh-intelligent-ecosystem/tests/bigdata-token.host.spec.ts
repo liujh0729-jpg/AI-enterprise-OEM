@@ -5,14 +5,14 @@
  * 不得留下明文；旧版本写在 license 表的 token 启动时迁移到凭据服务并清空；
  * 重启后从凭据服务 hydrate。这里模拟凭据服务并逐字节扫描落盘文件。
  */
-import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { Context } from '@deepseek-ai/cordis'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ORIGIN_TOKEN_REF } from '../src/bigdata/constants.ts'
-import type { LicenseGate } from '../src/bigdata/license.ts'
+import { LicenseGate } from '../src/bigdata/license.ts'
 import { BigDataService } from '../src/bigdata/service.ts'
 import { BigdataState } from '../src/bigdata/state-db.ts'
 import { removeTree } from './helpers/cleanup.host.ts'
@@ -233,11 +233,17 @@ describe('bigdata origin token storage boundary', () => {
 
     const failing = credentials()
     failing.service.set = async () => { throw new Error('credential vault unavailable') }
-    const second = await boot(home, failing)
-    // 迁移失败不能删掉唯一副本：内存仍可用，旧行保留给下次启动重试。
-    expect(contribution(second)).toMatchObject({ token_verdict: 'valid' })
-    expect(licenseValue(home, 'token')).toBe(token)
-    await shutdown(second)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const second = await boot(home, failing)
+      // 迁移失败不能删掉唯一副本：内存仍可用，旧行保留给下次启动重试，并记一条告警。
+      expect(contribution(second)).toMatchObject({ token_verdict: 'valid' })
+      expect(licenseValue(home, 'token')).toBe(token)
+      expect(warn).toHaveBeenCalled()
+      await shutdown(second)
+    } finally {
+      warn.mockRestore()
+    }
 
     // 凭据服务恢复后，下次启动完成迁移并清空旧行。
     const recovered = credentials()
@@ -248,8 +254,7 @@ describe('bigdata origin token storage boundary', () => {
     await shutdown(third)
   })
 
-  it('keeps the stored credential when a stale legacy token is also present', async () => {
-    const home = await newHome()
+  it('keeps the stored credential when a stale legacy token is also present', async () => {    const home = await newHome()
     const creds = credentials()
     const first = await boot(home, creds)
     const token = first.selfToken()
@@ -269,5 +274,50 @@ describe('bigdata origin token storage boundary', () => {
 
     await shutdown(second)
     expect(await filesContaining(home.root, stale)).toEqual([])
+  })
+})
+
+describe('license gate legacy token fallback', () => {
+  async function openGate(home: Home): Promise<{ gate: LicenseGate; state: BigdataState }> {
+    const state = await BigdataState.open(join(home.base, 'state.db'))
+    // tokenValue 不碰分片与设置，这里只关心令牌来源
+    const gate = new LicenseGate(state, {} as never, () => ({} as never))
+    return { gate, state }
+  }
+
+  it('falls back to the legacy row only while migration is pending', async () => {
+    const home = await newHome()
+    const { gate, state } = await openGate(home)
+    try {
+      state.setLicense('token', 'legacy-token')
+      // 迁移未完成：内存令牌与旧行同值，旧行是唯一副本，继续回退使用。
+      gate.hydrateToken('legacy-token')
+      expect(gate.tokenValue()).toBe('legacy-token')
+      // 凭据服务已给出新令牌、旧行只是残留：不再回退读库。
+      gate.hydrateToken('credential-token')
+      expect(gate.tokenValue()).toBe('credential-token')
+      // 内存无令牌且迁移不待做：不读旧行（旧行留给下次启动迁移）。
+      gate.hydrateToken('')
+      expect(gate.tokenValue()).toBe('')
+    } finally {
+      state.close()
+    }
+  })
+
+  it('tightens the WAL and SHM file permissions', async () => {
+    if (process.platform === 'win32') return
+    const home = await newHome()
+    const file = join(home.base, 'state.db')
+    const state = await BigdataState.open(file)
+    try {
+      await Promise.all([`${file}-wal`, `${file}-shm`].map(sidecar => chmod(sidecar, 0o644)))
+      const gate = new LicenseGate(state, {} as never, () => ({} as never))
+      gate.hydrateToken('')
+      for (const sidecar of [`${file}-wal`, `${file}-shm`]) {
+        expect((await stat(sidecar)).mode & 0o777).toBe(0o600)
+      }
+    } finally {
+      state.close()
+    }
   })
 })

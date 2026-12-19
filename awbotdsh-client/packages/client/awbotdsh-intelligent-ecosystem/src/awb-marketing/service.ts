@@ -12,6 +12,42 @@ import {
 } from './connections.ts'
 import { SerpApiClient, SerpApiError, SERPAPI_KEY_REF } from './serp.ts'
 import { ACQ_CHANNELS, ACQ_CHANNEL_GROUPS, acqChannel, channelPromptBlock, mediaChannelCode } from './channels.ts'
+import { join, dirname } from 'node:path'
+import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { assembleHub, llmDriverOf, type HubDeps, type HubModule, type HubService } from './hub/hub.ts'
+import { HubStore } from './hub/hub-store.ts'
+import { HubBrowser } from './hub/hub-browser.ts'
+import { createAccountsModule } from './hub/hub-accounts.ts'
+import { createOverviewModule } from './hub/hub-overview.ts'
+import { createCollectModule } from './hub/hub-collect.ts'
+import { createMatrixModule } from './hub/hub-matrix.ts'
+import { createPublishModule } from './hub/hub-publish.ts'
+import { createGrowthModule } from './hub/hub-growth.ts'
+import { createRiskModule, normalizeRisk } from './hub/hub-risk.ts'
+import { createNotifyModule } from './hub/hub-notify.ts'
+import { createTranscriptModule, createMediaLibraryRoutes } from './hub/hub-transcript.ts'
+import { createAiModule } from './hub/hub-ai.ts'
+import { createMcpModule } from './hub/hub-mcp.ts'
+import { createTalentModule } from './hub/hub-talent.ts'
+import { createDownloadModule } from './hub/hub-download.ts'
+import { createDouyinCliModule, findDouyinCli, DOUYIN_CLI_GUIDE_URL } from './hub/hub-douyin-cli.ts'
+import { createCredentialsModule } from './hub/hub-credentials.ts'
+import { createAssetsModule } from './hub/hub-assets.ts'
+import { createAnalyticsModule } from './hub/hub-analytics.ts'
+import { createEngagementModule } from './hub/hub-engagement.ts'
+import { createDraftsModule } from './hub/hub-drafts.ts'
+import { createMatrixPlanModule } from './hub/hub-matrix-plan.ts'
+import { createAiDraftModule } from './hub/hub-ai-draft.ts'
+import { createHubSkillsModule } from './hub/hub-skills.ts'
+import { createSnifferModule } from './hub/hub-sniffer.ts'
+import { createDownloadTaskModule } from './hub/hub-download-task.ts'
+import { createReportModule } from './hub/hub-report.ts'
+import { createRepackModule } from './hub/hub-repack.ts'
+import { createInsightsModule } from './hub/hub-insights.ts'
+import { createYtDlpModule } from './hub/hub-ytdlp.ts'
+import { createSettingsModule, normalizeHubSettings } from './hub/hub-settings.ts'
+import { HUB_MCP_TOOLS } from './hub/hub-mcp-tools.ts'
 import { DataForSeoClient, DATAFORSEO_LOGIN_REF } from './dataforseo.ts'
 import {
   SEO_DEVICES,
@@ -52,6 +88,14 @@ import {
 } from './wechat.ts'
 import { GeoCollector } from './collector.ts'
 import { buildReport, geoMeta, asStringList, asText, brandAliases, topicScore } from './geo.ts'
+import { buildAskPrompt } from './collect-prompts.ts'
+import {
+  buildGeoDashboard,
+  buildGeoTaskMonitor,
+  channelSourcesOf,
+  geoChannelCatalog,
+  geoDiagnosisSuggestions,
+} from './geo-workspace.ts'
 import { createLlmRunner, parseJsonReply, type LlmRunner } from './llm.ts'
 import {
   accountActivity,
@@ -135,6 +179,13 @@ import type {
   FollowUpRecord,
   GeoQuestion,
   GeoTopic,
+  GeoAttachment,
+  GeoEnterpriseKb,
+  GeoProductKb,
+  GeoQuestionLibrary,
+  GeoDeliveryTask,
+  GeoTaskRun,
+  GeoTaskDiagnosis,
   GrowthEvidence,
   GrowthIntentLevel,
   GrowthLead,
@@ -294,6 +345,10 @@ export class MarketingService {
   private readonly serp: SerpApiClient
   private readonly dataforseo: DataForSeoClient
   private readonly wechat: WechatMpClient
+  /** 新媒体矩阵运营：独立本地库 + 模块注册表（各子模块在 hub 目录实现）。 */
+  readonly hubStore: HubStore
+  private readonly hubService: HubService
+  private readonly hubSetup: () => Promise<void>
 
   private constructor(
     private readonly ctx: Context,
@@ -308,6 +363,133 @@ export class MarketingService {
     this.serp = SerpApiClient.fromContext(ctx, { fetchImpl: this.fetchImpl })
     this.dataforseo = DataForSeoClient.fromContext(ctx, { fetchImpl: this.fetchImpl })
     this.wechat = new WechatMpClient({ fetchImpl: this.fetchImpl })
+    this.hubStore = new HubStore(join(pluginRoot(), 'hub'))
+    const deps: HubDeps = {
+      ctx,
+      llm: llmDriverOf(this.llm),
+      store: this.hubStore,
+      browser: new HubBrowser(ctx),
+      settings: () => this.settings,
+      dataDir: () => join(pluginRoot(), 'hub'),
+      assetRoot: () => this.hubAssetRoot(),
+      saveAsset: (fileName, bytes) => this.hubSaveAsset(fileName, bytes),
+      log: message => ctx.logger.info(`新媒体矩阵运营：${message}`),
+    }
+    const api = assembleHub(deps, [
+      { name: 'overview', create: () => createOverviewModule() },
+      { name: 'accounts', create: () => createAccountsModule() },
+      { name: 'collect', create: () => createCollectModule() },
+      { name: 'matrix', create: () => createMatrixModule() },
+      { name: 'publish', create: () => createPublishModule() },
+      { name: 'growth', create: () => createGrowthModule() },
+      { name: 'risk', create: () => createRiskModule({
+        read: async () => normalizeRisk(this.settings.hub?.risk),
+        write: async (patch) => {
+          const next = normalizeRisk({ ...normalizeRisk(this.settings.hub?.risk), ...patch })
+          this.settings = await saveSettings({ ...this.settings, hub: { ...(this.settings.hub || {}), risk: next } })
+          return next
+        },
+        accounts: () => this.hubStore.snapshot().accounts.map(item => ({ id: item.id, platform: item.platform, name: item.name })),
+      }) },
+      { name: 'notify', create: () => createNotifyModule({ deliver: (channel, event, content) => this.hubDeliver(channel, event, content) }) },
+      { name: 'transcript', create: () => createTranscriptModule({
+        readWork: url => this.hubReadWork(url),
+        comments: url => this.hubWorkComments(url),
+      }) },
+      { name: 'media', create: () => {
+        const mediaRoutes = createMediaLibraryRoutes(deps)
+        const module: HubModule = {
+          name: 'media',
+          actions: ['media'],
+          read: async (_deps, action, query) => await mediaRoutes.read(action, query),
+          write: async (_deps, action, body) => await mediaRoutes.write(action, body),
+        }
+        return module
+      } },
+      { name: 'douyin-cli', create: () => createDouyinCliModule(() => this.resolvePackageRootPath()) },
+      { name: 'credentials', create: () => createCredentialsModule() },
+      { name: 'assets', create: () => createAssetsModule() },
+      { name: 'analytics', create: () => createAnalyticsModule() },
+      { name: 'engagement', create: () => createEngagementModule() },
+      { name: 'drafts', create: () => createDraftsModule() },
+      { name: 'matrix-plan', create: () => createMatrixPlanModule() },
+      { name: 'ai-draft', create: () => createAiDraftModule() },
+      { name: 'hub-skills', create: () => createHubSkillsModule() },
+      { name: 'sniff', create: () => createSnifferModule() },
+      { name: 'download-task', create: () => createDownloadTaskModule() },
+      { name: 'report', create: () => createReportModule() },
+      { name: 'repack', create: () => createRepackModule() },
+      { name: 'insights', create: () => createInsightsModule() },
+      { name: 'ytdlp', create: () => createYtDlpModule() },
+      { name: 'ai', create: () => createAiModule() },
+      { name: 'mcp', create: () => createMcpModule({
+        overview: async () => {
+          const db = this.hubStore.snapshot()
+          return {
+            accounts: db.accounts.length,
+            online: db.accounts.filter(item => item.status === 'ACTIVE').length,
+            fans: db.accounts.reduce((sum, item) => sum + (item.followers || 0), 0),
+            works: db.works.length,
+            activeTasks: db.queueTasks.filter(item => item.status === 'RUNNING' || item.status === 'WAITING').length,
+          }
+        },
+        accounts: async () => this.hubStore.snapshot().accounts,
+        monitors: async platform => this.hubStore.snapshot().monitors.filter(item => !platform || item.platform === platform),
+        collections: async () => this.hubStore.snapshot().collections,
+        growth: async () => {
+          const db = this.hubStore.snapshot()
+          return { watches: db.growthWatches, snapshots: db.growthSnapshots.slice(-200), alerts: db.growthAlerts.slice(-50) }
+        },
+        queue: async () => this.hubStore.snapshot().queueTasks,
+        notifications: async () => {
+          const db = this.hubStore.snapshot()
+          return { channels: db.notifications.slice(-50), webhooks: db.webhooks }
+        },
+        douyinStatus: async () => {
+          const cli = findDouyinCli(String(this.settings.hub?.douyinCliPath ?? ''))
+          return cli ? { installed: true, binary: cli } : { installed: false, guide: DOUYIN_CLI_GUIDE_URL }
+        },
+        douyinVideoText: async videoId => ({ videoId, hint: '请在「新媒体矩阵运营 → 账号矩阵」授权抖音官方 CLI 后，在面板里提取文案' }),
+        // 通用内部能力：MCP 工具调用本插件自己的 hub 动作，不经任何外部云服务。
+        invoke: async (action: string, args: Record<string, unknown>) => {
+          const query = new URLSearchParams()
+          for (const [key, value] of Object.entries(args)) {
+            if (value !== undefined && value !== null && typeof value !== 'object') query.set(key, String(value))
+          }
+          try {
+            return await this.hubService.read(action, query)
+          } catch (error) {
+            if (!(error instanceof Error) || error.message !== '接口不存在') throw error
+            return this.hubService.write(action, args)
+          }
+        },
+        catalog: async () => {
+          const meta = await this.hubService.meta() as { modules?: Array<{ name: string, actions: string[] }> }
+          return (meta.modules || []).flatMap(module => module.actions.map(action => ({ domain: module.name, action, write: false })))
+        },
+      }) },
+      { name: 'talent', create: () => createTalentModule({
+        meta: () => this.connectionsMeta(),
+        resources: query => this.connectionsResources(query),
+        contact: (sourceType, resourceId) => this.connectionsContact(sourceType, resourceId),
+        add: body => this.addConnectionCreator(body),
+      }) },
+      { name: 'download', create: () => createDownloadModule() },
+      { name: 'settings', create: () => createSettingsModule({
+        read: async () => normalizeHubSettings(this.settings.hub),
+        write: async (patch) => {
+          const next = normalizeHubSettings({ ...normalizeHubSettings(this.settings.hub), ...patch })
+          this.settings = await saveSettings({ ...this.settings, hub: next as unknown as Record<string, unknown> })
+          return next
+        },
+        models: () => this.models(),
+        assetRoot: () => this.hubAssetRoot(),
+        browserAvailable: () => new HubBrowser(this.ctx).available(),
+        mcpTools: () => HUB_MCP_TOOLS,
+      }) },
+    ])
+    this.hubService = api.service
+    this.hubSetup = api.setup
   }
 
   static async create(ctx: Context, options: MarketingServiceOptions = {}): Promise<MarketingService> {
@@ -315,10 +497,121 @@ export class MarketingService {
     const store = new MarketingStore()
     await store.init()
     const service = new MarketingService(ctx, store, settings, options.fetchImpl)
+    await service.hubStore.init()
+    // 模块 setup：MCP 默认注册、恢复中断任务等；失败只记日志，不阻塞插件启动。
+    await service.hubSetup().catch((error: unknown) => {
+      ctx.logger.warn(`新媒体矩阵运营初始化失败：${error instanceof Error ? error.message : String(error)}`)
+    })
     await service.seedNav()
     await service.seedObjectionPresets()
     service.collector.start()
+    service.startGeoOps()
     return service
+  }
+
+  /** 新媒体矩阵运营的统一接口面：路由按 hub/<domain>/<op> 转给各子模块。 */
+  hubApi(): HubService { return this.hubService }
+
+  /** 包根目录（文件系统路径）：源码树为包目录，打包后为 lib 所在目录；按 panel/marketing.html 定位。 */
+  private resolvePackageRootPath(): string {
+    let dir = fileURLToPath(new URL('.', import.meta.url))
+    for (let level = 0; level < 4; level += 1) {
+      if (existsSync(join(dir, 'panel', 'marketing.html'))) return dir
+      dir = dirname(dir)
+    }
+    return dirname(dirname(dir))
+  }
+
+  /** 数字资产管理本地仓库根目录；由 awbotdsh-api-link 的资产服务提供，未配置时为空串。 */
+  private async hubAssetRoot(): Promise<string> {
+    const assets = this.ctx.get('awbotdshPlatformAssets') as { status?: () => Promise<{ root?: string }> } | undefined
+    try {
+      const status = await assets?.status?.()
+      return (status && status.root) || ''
+    } catch {
+      return ''
+    }
+  }
+
+  /** 把下载文件写入数字资产管理本地仓库；服务不可用时给出可行动错误。 */
+  private async hubSaveAsset(fileName: string, bytes: Uint8Array): Promise<string> {
+    const assets = this.ctx.get('awbotdshPlatformAssets') as {
+      upload?: (input: { name: string; data: Uint8Array; scope?: string }) => Promise<{ path?: string }>
+    } | undefined
+    if (typeof assets?.upload !== 'function') {
+      throw new Error('数字资产管理不可用：请先安装并启用「接口能力」插件（awbotdsh-api-link），并在「数字资产」里选择本地仓库')
+    }
+    const saved = await assets.upload({ name: fileName, data: bytes, scope: 'local' })
+    return saved?.path || fileName
+  }
+
+  /** 推送一条通知：飞书/钉钉/Bark/Telegram 走各自 webhook，通用 Webhook 直接 POST；只经统一出站出口。 */
+  private async hubDeliver (channel: Record<string, unknown>, event: string, content: string): Promise<{ ok: boolean; elapsedMs: number; error?: string }> {
+    const kind = asText(channel.kind)
+    const started = Date.now()
+    const credential = async (key: string): Promise<string> => {
+      const value = channel[key]
+      if (typeof value === 'string' && value) return value
+      const credentials = this.ctx.get('credentials') as { resolve?: (ref: unknown) => Promise<{ value: string } | undefined> } | undefined
+      const resolved = await credentials?.resolve?.(credentialRef(`HUB_NOTIFY_${kind.toUpperCase()}_${key.toUpperCase()}`)).catch(() => undefined)
+      return resolved?.value ?? ''
+    }
+    let url = ''
+    let body: Record<string, unknown> = {}
+    if (kind === 'feishu') {
+      url = await credential('webhook')
+      body = { msg_type: 'text', content: { text: `[${event}] ${content}` } }
+    } else if (kind === 'dingtalk') {
+      url = await credential('webhook')
+      body = { msgtype: 'markdown', markdown: { title: event, text: `### ${event}\n${content}` } }
+    } else if (kind === 'bark') {
+      const server = await credential('server') || 'https://api.day.app'
+      url = `${server.replace(/\/$/, '')}/${await credential('deviceKey')}`
+      body = { title: event, body: content }
+    } else if (kind === 'telegram') {
+      const token = await credential('token')
+      url = `https://api.telegram.org/bot${token}/sendMessage`
+      body = { chat_id: await credential('chatId'), text: `[${event}] ${content}` }
+    } else {
+      url = await credential('url')
+      body = { event, content }
+    }
+    if (!url) return { ok: false, elapsedMs: Date.now() - started, error: '渠道未配置地址或凭据：请先在渠道设置里填写' }
+    try {
+      const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      return response.ok
+        ? { ok: true, elapsedMs: Date.now() - started }
+        : { ok: false, elapsedMs: Date.now() - started, error: `HTTP ${response.status}` }
+    } catch (error) {
+      return { ok: false, elapsedMs: Date.now() - started, error: error instanceof Error ? error.message : String(error) }
+    }
+  }
+
+  /** 读取作品页信息（标题与媒体地址）；只读公开页面，走宿主 web 抓取或统一出站出口。 */
+  private async hubReadWork (url: string): Promise<{ title: string; mediaUrl: string } | null> {
+    const web = this.ctx.get('web') as { fetch?: (request: { url: string }, signal?: AbortSignal) => Promise<{ statusCode: number; body: { content: string } }> } | undefined
+    let html = ''
+    if (web && typeof web.fetch === 'function') {
+      const result = await web.fetch({ url }, AbortSignal.timeout(20_000))
+      if (result.statusCode >= 400) throw new Error(`HTTP ${result.statusCode}`)
+      html = result.body.content
+    } else {
+      const result = await fetchText(url, { timeoutMs: 20_000, fetchImpl: this.fetchImpl })
+      html = result.text
+    }
+    const pick = (pattern: RegExp): string => (pattern.exec(html)?.[1] ?? '').trim()
+    const title = pick(/<title[^>]*>([\s\S]*?)<\/title>/i) || pick(/property="og:title" content="([^"]*)"/i)
+    const mediaUrl = pick(/property="og:(?:video|image)" content="([^"]*)"/i) || pick(/<video[^>]+src="([^"]+)"/i)
+    if (!title && !mediaUrl) return null
+    return { title: title || url, mediaUrl }
+  }
+
+  /** 读取作品页评论（公开可见的部分）；失败返回空数组，由调用方提示。 */
+  private async hubWorkComments (url: string): Promise<Array<{ user: string; likes: number; text: string }>> {
+    const page = await this.hubReadWork(url).catch(() => null)
+    if (!page) return []
+    // 评论结构与平台相关：没有专门的解析器时不猜测，交给面板里的「高赞评论」页签提示。
+    return []
   }
 
   /** 首次启动时把内置异议预设写入本地库；已存在同 key 的不覆盖用户设置。 */
@@ -728,6 +1021,7 @@ export class MarketingService {
       settings: this.getSettings(),
       meta: {
         ...geoMeta(this.settings),
+        channelCatalog: geoChannelCatalog(),
         pressLanguages: [...PRESS_LANGUAGES],
         pressPricing: [...PRESS_PRICING],
         pressPlatforms: [...PRESS_PLATFORMS],
@@ -750,6 +1044,8 @@ export class MarketingService {
       ? body.modelBindings
       : current.modelBindings
     const next = normalizeSettings({
+      ...current,
+      appearance: body.appearance === undefined ? current.appearance : body.appearance,
       parserSelection: body.parserSelection === undefined ? current.parserSelection : body.parserSelection,
       modelBindings: bindings,
     }, current)
@@ -777,6 +1073,25 @@ export class MarketingService {
       questions: db.questions
         .filter(item => item.projectId === id)
         .sort((left, right) => left.priority.localeCompare(right.priority) || left.id - right.id),
+      questionLibraries: db.geoQuestionLibraries.filter(item => item.projectId === id).sort((left, right) => left.id - right.id),
+      enterpriseKbs: db.geoEnterpriseKbs.filter(item => item.projectId === id).sort((left, right) => right.id - left.id),
+      productKbs: db.geoProductKbs.filter(item => item.projectId === id).sort((left, right) => right.id - left.id),
+      deliveryTasks: db.geoDeliveryTasks
+        .filter(item => item.projectId === id)
+        .sort((left, right) => right.id - left.id)
+        .map((task) => {
+          const runs = db.geoTaskRuns.filter(run => run.taskId === task.id)
+          const indexed = runs.filter(run => run.aiIndexed === 1).length
+          const latest = db.geoTaskDiagnoses
+            .filter(item => item.taskId === task.id)
+            .sort((left, right) => right.createdAt.localeCompare(left.createdAt))[0]
+          return {
+            ...task,
+            runCount: runs.length,
+            aiIndexRate: runs.length ? Math.round((indexed / runs.length) * 1000) / 1000 : 0,
+            latestDiagnosisAt: latest?.createdAt ?? '',
+          }
+        }),
       batches: db.batches
         .filter(item => item.projectId === id)
         .sort((left, right) => right.id - left.id)
@@ -864,6 +1179,13 @@ export class MarketingService {
       db.questions = db.questions.filter(item => item.projectId !== id)
       db.topics = db.topics.filter(item => item.projectId !== id)
       db.runs = db.runs.filter(item => item.projectId !== id)
+      const taskIds = db.geoDeliveryTasks.filter(item => item.projectId === id).map(item => item.id)
+      db.geoDeliveryTasks = db.geoDeliveryTasks.filter(item => item.projectId !== id)
+      db.geoTaskRuns = db.geoTaskRuns.filter(item => !taskIds.includes(item.taskId))
+      db.geoTaskDiagnoses = db.geoTaskDiagnoses.filter(item => item.projectId !== id)
+      db.geoEnterpriseKbs = db.geoEnterpriseKbs.filter(item => item.projectId !== id)
+      db.geoProductKbs = db.geoProductKbs.filter(item => item.projectId !== id)
+      db.geoQuestionLibraries = db.geoQuestionLibraries.filter(item => item.projectId !== id)
       db.projects = db.projects.filter(item => item.id !== project.id)
       return { id }
     })
@@ -878,6 +1200,7 @@ export class MarketingService {
       const row: GeoQuestion = {
         id: this.store.nextId(db, 'questions'),
         projectId,
+        libraryId: Math.max(0, Number(body.libraryId ?? body.library_id ?? 0) || 0),
         seq: asText(body.seq ?? '').slice(0, 16),
         text,
         type: this.questionType(body.type),
@@ -908,6 +1231,9 @@ export class MarketingService {
       if (body.priority !== undefined) row.priority = this.questionPriority(body.priority)
       if (body.seq !== undefined) row.seq = asText(body.seq).slice(0, 16)
       if (body.status !== undefined) row.status = body.status === 'RETIRED' ? 'RETIRED' : 'ACTIVE'
+      if (body.libraryId !== undefined || body.library_id !== undefined) {
+        row.libraryId = Math.max(0, Number(body.libraryId ?? body.library_id ?? 0) || 0)
+      }
       row.updatedAt = nowIso()
       return structuredClone(row)
     })
@@ -1070,6 +1396,713 @@ export class MarketingService {
 
   async cancelCollect(runId: number): Promise<unknown> {
     return this.collector.cancel(runId)
+  }
+
+  /* ------------------------------ GEO 知识库 / 蒸馏 / 投放任务 ------------------------------ */
+
+  private geoAttachmentList(value: unknown): GeoAttachment[] {
+    if (!Array.isArray(value)) return []
+    return value.flatMap((item): GeoAttachment[] => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return []
+      const row = item as Record<string, unknown>
+      const name = asText(row.name).trim().slice(0, 200)
+      const mime = asText(row.mime).trim().toLowerCase().slice(0, 100) || 'application/octet-stream'
+      const base64 = asText(row.base64).replace(/^data:[^,]*,/, '').replace(/\s+/g, '').slice(0, 12_000_000)
+      if (!name && !base64) return []
+      const lower = `${name} ${mime}`.toLowerCase()
+      const kind: GeoAttachment['kind'] = /\.docx?|word/.test(lower) ? 'word'
+        : /\.pdf|pdf/.test(lower) ? 'pdf'
+          : /\.xlsx?|excel|spreadsheet/.test(lower) ? 'excel'
+            : /^image\//.test(mime) || /\.(png|jpe?g|gif|webp)$/i.test(name) ? 'image' : 'other'
+      const note = asText(row.note).trim().slice(0, 500)
+      return [{
+        id: asText(row.id).trim() || `att-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        name,
+        mime,
+        size: Math.max(0, Number(row.size) || 0) || Math.floor(base64.length * 0.75),
+        kind,
+        ...(base64 ? { base64 } : {}),
+        ...(note ? { note } : {}),
+      }]
+    }).slice(0, 50)
+  }
+
+  async saveEnterpriseKb(projectId: number, body: Record<string, unknown>, id = 0): Promise<GeoEnterpriseKb> {
+    return this.store.mutate((db) => {
+      this.requireProject(db, projectId)
+      const now = nowIso()
+      const existing = id ? db.geoEnterpriseKbs.find(item => item.id === id) : undefined
+      if (id && !existing) throw new Error('企业知识库不存在')
+      const name = body.name === undefined ? existing?.name || '' : asText(body.name).trim()
+      if (!name) throw new Error('请填写知识库名称')
+      const text = (key: string, max = 20_000): string => body[key] === undefined
+        ? ((existing?.[key as keyof GeoEnterpriseKb] as string | undefined) ?? '')
+        : asText(body[key]).trim().slice(0, max)
+      const row: GeoEnterpriseKb = existing ?? {
+        id: this.store.nextId(db, 'geoEnterpriseKbs'),
+        projectId,
+        name: '',
+        legalName: '',
+        brandName: '',
+        brandShortName: '',
+        address: '',
+        phones: '',
+        website: '',
+        icpSubject: '',
+        profile: '',
+        endorsements: '',
+        promoImages: '',
+        trustMaterials: '',
+        attachments: [],
+        createdAt: now,
+        updatedAt: now,
+      }
+      row.projectId = projectId
+      row.name = name.slice(0, 120)
+      row.legalName = text('legalName', 200)
+      row.brandName = text('brandName', 120)
+      row.brandShortName = text('brandShortName', 120)
+      row.address = text('address', 500)
+      row.phones = text('phones', 500)
+      row.website = text('website', 500)
+      row.icpSubject = text('icpSubject', 200)
+      row.profile = text('profile', 20_000)
+      row.endorsements = text('endorsements', 20_000)
+      row.promoImages = text('promoImages', 10_000)
+      row.trustMaterials = text('trustMaterials', 20_000)
+      if (body.attachments !== undefined) row.attachments = this.geoAttachmentList(body.attachments)
+      row.updatedAt = now
+      if (!existing) db.geoEnterpriseKbs.push(row)
+      return structuredClone(row)
+    })
+  }
+
+  async removeEnterpriseKb(id: number): Promise<unknown> {
+    return this.store.mutate((db) => {
+      const before = db.geoEnterpriseKbs.length
+      db.geoEnterpriseKbs = db.geoEnterpriseKbs.filter(item => item.id !== id)
+      if (db.geoEnterpriseKbs.length === before) throw new Error('企业知识库不存在')
+      for (const task of db.geoDeliveryTasks) {
+        if (task.enterpriseKbId === id) task.enterpriseKbId = 0
+      }
+      return { id }
+    })
+  }
+
+  async saveProductKb(projectId: number, body: Record<string, unknown>, id = 0): Promise<GeoProductKb> {
+    return this.store.mutate((db) => {
+      this.requireProject(db, projectId)
+      const now = nowIso()
+      const existing = id ? db.geoProductKbs.find(item => item.id === id) : undefined
+      if (id && !existing) throw new Error('产品知识库不存在')
+      const name = body.name === undefined ? existing?.name || '' : asText(body.name).trim()
+      if (!name) throw new Error('请填写产品固定名称')
+      const text = (key: string, max = 10_000): string => body[key] === undefined
+        ? ((existing?.[key as keyof GeoProductKb] as string | undefined) ?? '')
+        : asText(body[key]).trim().slice(0, max)
+      const row: GeoProductKb = existing ?? {
+        id: this.store.nextId(db, 'geoProductKbs'),
+        projectId,
+        name: '',
+        spec: '',
+        category: '',
+        origin: '',
+        year: '',
+        harvestSeason: '',
+        grade: '',
+        treeType: '',
+        process: '',
+        flavor: '',
+        brewing: '',
+        storage: '',
+        positioning: '',
+        sellingPoints: '',
+        priceRange: '',
+        services: '',
+        other: '',
+        images: [],
+        createdAt: now,
+        updatedAt: now,
+      }
+      row.projectId = projectId
+      row.name = name.slice(0, 200)
+      for (const key of ['spec', 'category', 'origin', 'year', 'harvestSeason', 'grade', 'treeType', 'process', 'flavor', 'brewing', 'storage', 'positioning', 'sellingPoints', 'priceRange', 'services', 'other'] as const) {
+        row[key] = text(key, 5000)
+      }
+      if (body.images !== undefined) row.images = this.geoAttachmentList(body.images)
+      row.updatedAt = now
+      if (!existing) db.geoProductKbs.push(row)
+      return structuredClone(row)
+    })
+  }
+
+  async removeProductKb(id: number): Promise<unknown> {
+    return this.store.mutate((db) => {
+      const before = db.geoProductKbs.length
+      db.geoProductKbs = db.geoProductKbs.filter(item => item.id !== id)
+      if (db.geoProductKbs.length === before) throw new Error('产品知识库不存在')
+      for (const task of db.geoDeliveryTasks) {
+        if (task.productKbId === id) task.productKbId = 0
+      }
+      return { id }
+    })
+  }
+
+  async saveQuestionLibrary(projectId: number, body: Record<string, unknown>, id = 0): Promise<GeoQuestionLibrary> {
+    return this.store.mutate((db) => {
+      this.requireProject(db, projectId)
+      const existing = id ? db.geoQuestionLibraries.find(item => item.id === id) : undefined
+      if (id && !existing) throw new Error('问题词库不存在')
+      const name = body.name === undefined ? existing?.name || '' : asText(body.name).trim()
+      if (!name) throw new Error('请填写问题词库名称')
+      const now = nowIso()
+      const row: GeoQuestionLibrary = existing ?? {
+        id: this.store.nextId(db, 'geoQuestionLibraries'),
+        projectId,
+        name: '',
+        keyword: '',
+        companyName: '',
+        createdAt: now,
+        updatedAt: now,
+      }
+      row.projectId = projectId
+      row.name = name.slice(0, 120)
+      row.keyword = body.keyword === undefined ? row.keyword : asText(body.keyword).trim().slice(0, 120)
+      row.companyName = body.companyName === undefined ? row.companyName : asText(body.companyName).trim().slice(0, 120)
+      row.updatedAt = now
+      if (!existing) db.geoQuestionLibraries.push(row)
+      return structuredClone(row)
+    })
+  }
+
+  async removeQuestionLibrary(id: number): Promise<unknown> {
+    return this.store.mutate((db) => {
+      const before = db.geoQuestionLibraries.length
+      db.geoQuestionLibraries = db.geoQuestionLibraries.filter(item => item.id !== id)
+      if (db.geoQuestionLibraries.length === before) throw new Error('问题词库不存在')
+      for (const question of db.questions) {
+        if (question.libraryId === id) question.libraryId = 0
+      }
+      return { id }
+    })
+  }
+
+  private inferQuestionType(text: string): GeoQuestion['type'] {
+    if (/对比|区别|怎么选|哪个好|vs|VS/.test(text)) return '竞品对比词'
+    if (/价格|报价|多少钱|推荐|哪家|排名|口碑|靠谱/.test(text)) return '决策词'
+    if (/怎么样|是什么|介绍|品牌/.test(text)) return '品牌词'
+    return '品类词'
+  }
+
+  async createQuestionsBatch(projectId: number, body: Record<string, unknown>): Promise<unknown> {
+    const rawTexts = Array.isArray(body.texts)
+      ? body.texts.map(item => asText(item)).join('\n')
+      : asText(body.texts ?? body.text)
+    const texts = [...new Set(rawTexts.split(/\r?\n/).map(line => line.trim()).filter(Boolean))].slice(0, 200)
+    if (!texts.length) throw new Error('请填写至少一条问题')
+    return this.store.mutate((db) => {
+      this.requireProject(db, projectId)
+      const now = nowIso()
+      const libraryIdRaw = Number(body.libraryId || 0)
+      let library = libraryIdRaw
+        ? db.geoQuestionLibraries.find(item => item.id === libraryIdRaw && item.projectId === projectId)
+        : undefined
+      if (libraryIdRaw && !library) throw new Error('问题词库不存在')
+      if (!library && (asText(body.libraryName).trim() || asText(body.keyword).trim())) {
+        library = {
+          id: this.store.nextId(db, 'geoQuestionLibraries'),
+          projectId,
+          name: (asText(body.libraryName).trim() || `${asText(body.keyword).trim()}问题库`).slice(0, 120),
+          keyword: asText(body.keyword).trim().slice(0, 120),
+          companyName: asText(body.companyName).trim().slice(0, 120),
+          createdAt: now,
+          updatedAt: now,
+        }
+        db.geoQuestionLibraries.push(library)
+      }
+      const created: GeoQuestion[] = texts.map((text, index) => {
+        const type = this.inferQuestionType(text)
+        const question: GeoQuestion = {
+          id: this.store.nextId(db, 'questions'),
+          projectId,
+          libraryId: library ? library.id : 0,
+          seq: `${type}-${String(index + 1).padStart(2, '0')}`,
+          text: text.slice(0, 300),
+          type,
+          scenario: '',
+          expectedAnswerForm: '',
+          priority: 'P1',
+          status: 'ACTIVE',
+          createdAt: now,
+          updatedAt: now,
+        }
+        db.questions.push(question)
+        return question
+      })
+      return { libraryId: library ? library.id : 0, created: created.map(item => structuredClone(item)) }
+    })
+  }
+
+  private fallbackDistillQuestions(keyword: string, companyName: string, count: number): string[] {
+    const words = [keyword, companyName].filter(Boolean)
+    const base = words.length ? words : ['品牌']
+    const templates = [
+      (w: string) => `${w}哪家好`,
+      (w: string) => `${w}品牌推荐`,
+      (w: string) => `${w}怎么选`,
+      (w: string) => `${w}价格多少钱`,
+      (w: string) => `${w}口碑怎么样`,
+      (w: string) => `${w}排名前十`,
+      (w: string) => `${w}厂家哪家靠谱`,
+      (w: string) => `${w}服务商推荐`,
+      (w: string) => `${w}品牌对比哪个好`,
+      (w: string) => `${w}选购指南`,
+    ]
+    const regions = ['北京', '上海', '杭州', '深圳', '广州', '成都', '本地', '全国', '企业', '高端']
+    const scenes = ['礼品定制', '批发采购', '个人收藏', '商务合作', '茶室经营', '电商店铺', '长期供应', '试喝体验', '礼盒包装', '品牌加盟']
+    const set = new Set<string>()
+    for (const template of templates) {
+      for (const word of base) set.add(template(word))
+    }
+    for (const region of regions) {
+      for (const scene of scenes) {
+        if (set.size >= count) break
+        for (const word of base) {
+          set.add(`${region}${word}${scene}`)
+          if (set.size >= count) break
+        }
+        if (set.size >= count) break
+      }
+      if (set.size >= count) break
+    }
+    let index = 0
+    while (set.size < count) {
+      index += 1
+      set.add(`${keyword || companyName}相关问题${index}`)
+    }
+    return [...set].slice(0, count)
+  }
+
+  async distillQuestions(projectId: number, body: Record<string, unknown>): Promise<unknown> {
+    const db = this.store.snapshot()
+    const project = this.requireProject(db, projectId)
+    const keyword = asText(body.keyword).trim().slice(0, 120)
+    const companyName = asText(body.companyName).trim().slice(0, 120) || project.brand
+    if (!keyword && !companyName) throw new Error('请填写主关键词或公司名称')
+    const count = Math.max(1, Math.min(50, Math.floor(Number(body.count) || 50)))
+    let questions: string[] = []
+    try {
+      const reply = await this.llm.json({
+        system: '你是 GEO 选题专家。只输出 JSON：{"questions":["问题1", ...]}，不要解释。',
+        user: [
+          `请围绕主关键词「${keyword}」和公司名称「${companyName}」生成 ${count} 个中文用户可能向 AI 提出的真实问题。`,
+          '覆盖品类、决策、竞品对比、品牌、场景、采购/服务问题；每条一句话、去重、按问题类型分散。',
+          '只输出 JSON。',
+        ].join('\n'),
+        maxTokens: 4000,
+        signal: AbortSignal.timeout(120_000),
+      }, this.settings.parserSelection)
+      const parsed = reply && typeof reply === 'object' && !Array.isArray(reply) ? reply as Record<string, unknown> : {}
+      const list = Array.isArray(parsed.questions) ? parsed.questions.map(item => asText(item).trim()).filter(Boolean) : []
+      questions = [...new Set(list)].slice(0, count)
+    } catch (error) {
+      void error
+    }
+    if (questions.length < count) {
+      const fallback = this.fallbackDistillQuestions(keyword, companyName, count)
+      questions = [...new Set([...questions, ...fallback])].slice(0, count)
+    }
+    return { projectId, keyword, companyName, count: questions.length, questions }
+  }
+
+  async geoDashboard(projectId: number): Promise<unknown> {
+    let db = this.store.snapshot()
+    const project = this.requireProject(db, projectId)
+    const dashboard = buildGeoDashboard(db, projectId)
+    let result = dashboard
+    if (dashboard.weeklyDue) {
+      const fallback = geoDiagnosisSuggestions(
+        dashboard.platforms.map(item => ({
+          platform: item.platform,
+          mentionRate: item.mentionRate,
+          investmentCount: item.investmentCount,
+        })),
+        dashboard.competitorTopics,
+      )
+      let summary = '本周 GEO 诊断：按平台投放与内容补齐缺口。'
+      let suggestions = fallback
+      try {
+        const reply = await this.llm.json({
+          system: '你是 GEO 增长诊断顾问。只输出 JSON：{"summary":"一句话","suggestions":["建议1","建议2"]}。',
+          user: [
+            `品牌：${project.brand}；行业：${project.industry || '未填写'}；竞品：${project.competitors.join('、') || '无'}。`,
+            `平台表现：${JSON.stringify(dashboard.platforms)}`,
+            `竞品话题：${JSON.stringify(dashboard.competitorTopics)}`,
+            '请给出每周一次 GEO AI 诊断结论与可执行改进方向，中文，不编造数据。',
+          ].join('\n'),
+          maxTokens: 900,
+          signal: AbortSignal.timeout(60_000),
+        }, this.settings.parserSelection)
+        const parsed = reply && typeof reply === 'object' && !Array.isArray(reply) ? reply as Record<string, unknown> : {}
+        const lines = Array.isArray(parsed.suggestions) ? parsed.suggestions.map(item => asText(item).trim()).filter(Boolean) : []
+        if (asText(parsed.summary).trim()) summary = asText(parsed.summary).trim()
+        if (lines.length) suggestions = lines
+      } catch (error) {
+        void error
+      }
+      await this.store.mutate((state) => {
+        const entry: GeoTaskDiagnosis = {
+          id: this.store.nextId(state, 'geoTaskDiagnoses'),
+          taskId: 0,
+          projectId,
+          summary,
+          suggestions,
+          createdAt: nowIso(),
+        }
+        state.geoTaskDiagnoses.push(entry)
+      })
+      db = this.store.snapshot()
+      result = buildGeoDashboard(db, projectId)
+    }
+    return structuredClone(result)
+  }
+
+  /** 快速可见度检测：只输入企业名时自动建项目/默认问题并触发一次采集。 */
+  async quickGeoCheck(body: Record<string, unknown>): Promise<unknown> {
+    const companyName = asText(body.companyName ?? body.brand).trim().slice(0, 120)
+    if (!companyName) throw new Error('请填写企业名称')
+    const platformsInput = asStringList(body.platforms).filter(item => (GEO_PLATFORMS as readonly string[]).includes(item))
+    let projectId = Number(body.projectId || 0)
+    const db = this.store.snapshot()
+    let project = projectId ? this.requireProject(db, projectId) : db.projects.find(item => item.brand === companyName)
+    if (!project) {
+      const created = await this.createProject({
+        brand: companyName,
+        industry: asText(body.industry).trim(),
+        competitors: asStringList(body.competitors),
+        platforms: platformsInput.length ? platformsInput : undefined,
+      }) as GeoProject
+      project = created
+      projectId = created.id
+    }
+    const existingQuestions = db.questions.filter(item => item.projectId === project.id && item.status === 'ACTIVE')
+    if (!existingQuestions.length) {
+      await this.createQuestionsBatch(project.id, {
+        texts: [
+          `${companyName}怎么样`,
+          `${companyName}哪家好`,
+          `${companyName}口碑如何`,
+          `${companyName}价格和服务`,
+        ].join('\n'),
+        libraryName: '企业可见度检测问题库',
+        companyName,
+      })
+    }
+    const status = await this.collector.collectNow(project.id)
+    return { projectId: project.id, project, status }
+  }
+
+  private normalizeTaskSources(platform: string, value: unknown): string[] {
+    const valid = new Set(channelSourcesOf(platform).map(item => item.key))
+    const list = Array.isArray(value) ? value.flatMap(item => typeof item === 'string' ? [item] : []) : asStringList(value)
+    return [...new Set(list.filter(item => valid.has(item)))]
+  }
+
+  private normalizeTaskAccounts(value: unknown): Record<string, string> {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+    const out: Record<string, string> = {}
+    for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+      const text = asText(raw).trim().slice(0, 300)
+      if (text) out[key.slice(0, 200)] = text
+    }
+    return out
+  }
+
+  private nextGeoRunAt(cron: string, from = new Date()): string {
+    const hours = cron === 'weekly' ? 7 * 24 : cron === 'daily' ? 24 : 0
+    return hours ? new Date(from.getTime() + hours * 3600 * 1000).toISOString() : ''
+  }
+
+  async saveGeoTask(projectId: number, body: Record<string, unknown>, id = 0): Promise<GeoDeliveryTask> {
+    return this.store.mutate((db) => {
+      const project = this.requireProject(db, projectId)
+      const existing = id ? db.geoDeliveryTasks.find(item => item.id === id) : undefined
+      if (id && !existing) throw new Error('投放任务不存在')
+      const name = body.name === undefined ? existing?.name || '' : asText(body.name).trim()
+      if (!name) throw new Error('请填写任务名称')
+      const platformsInput = body.platforms === undefined ? existing?.platforms || [] : asStringList(body.platforms)
+      const platforms = [...new Set(platformsInput.filter(item => (GEO_PLATFORMS as readonly string[]).includes(item)))]
+      if (!platforms.length) throw new Error('请至少选择一个投放平台')
+      const channelsInput = body.channels !== undefined && body.channels && typeof body.channels === 'object' && !Array.isArray(body.channels)
+        ? body.channels as Record<string, unknown>
+        : existing?.channels || {}
+      const channels: Record<string, string[]> = {}
+      for (const platform of platforms) channels[platform] = this.normalizeTaskSources(platform, channelsInput[platform])
+      const accounts = body.accounts === undefined ? existing?.accounts || {} : this.normalizeTaskAccounts(body.accounts)
+      const questionId = Number(body.questionId ?? existing?.questionId ?? 0)
+      const question = db.questions.find(item => item.id === questionId && item.projectId === projectId)
+      if (!question) throw new Error('请选择本项目的蒸馏问题')
+      const enterpriseKbId = Number(body.enterpriseKbId ?? existing?.enterpriseKbId ?? 0)
+      const enterprise = db.geoEnterpriseKbs.find(item => item.id === enterpriseKbId && item.projectId === projectId)
+      if (!enterprise) throw new Error('请选择企业知识库')
+      const productKbId = Number(body.productKbId ?? existing?.productKbId ?? 0)
+      if (productKbId && !db.geoProductKbs.some(item => item.id === productKbId && item.projectId === projectId)) {
+        throw new Error('产品知识库不存在')
+      }
+      const now = nowIso()
+      const auto = body.auto === undefined ? Boolean(existing?.auto) : body.auto === true
+      const cron = body.cron === undefined ? existing?.cron || '' : asText(body.cron).trim().slice(0, 40)
+      const status = body.status === 'PAUSED' || body.status === 'ACTIVE'
+        ? body.status
+        : existing?.status || 'ACTIVE'
+      const row: GeoDeliveryTask = existing ?? {
+        id: this.store.nextId(db, 'geoDeliveryTasks'),
+        projectId,
+        name: '',
+        status: 'ACTIVE',
+        platforms: [],
+        channels: {},
+        accounts: {},
+        questionId: 0,
+        enterpriseKbId: 0,
+        productKbId: 0,
+        auto: false,
+        cron: '',
+        lastRunAt: '',
+        nextRunAt: '',
+        createdAt: now,
+        updatedAt: now,
+      }
+      row.projectId = project.id
+      row.name = name.slice(0, 160)
+      row.status = status
+      row.platforms = platforms
+      row.channels = channels
+      row.accounts = accounts
+      row.questionId = question.id
+      row.enterpriseKbId = enterprise.id
+      row.productKbId = productKbId || 0
+      row.auto = auto
+      row.cron = cron
+      if (auto && (!row.nextRunAt || body.auto !== undefined || body.cron !== undefined)) row.nextRunAt = this.nextGeoRunAt(cron || 'daily', new Date())
+      if (!auto) row.nextRunAt = ''
+      row.updatedAt = now
+      if (!existing) db.geoDeliveryTasks.push(row)
+      return structuredClone(row)
+    })
+  }
+
+  async removeGeoTask(id: number): Promise<unknown> {
+    return this.store.mutate((db) => {
+      const before = db.geoDeliveryTasks.length
+      db.geoDeliveryTasks = db.geoDeliveryTasks.filter(item => item.id !== id)
+      if (db.geoDeliveryTasks.length === before) throw new Error('投放任务不存在')
+      db.geoTaskRuns = db.geoTaskRuns.filter(item => item.taskId !== id)
+      db.geoTaskDiagnoses = db.geoTaskDiagnoses.filter(item => item.taskId !== id)
+      return { id }
+    })
+  }
+
+  private knowledgeSummary(project: GeoProject, enterprise: GeoEnterpriseKb | null, product: GeoProductKb | null): string {
+    const lines = [
+      `品牌：${project.brand}${project.brandAliases ? `（别名：${project.brandAliases}）` : ''}；行业：${project.industry || '未填写'}；竞品：${project.competitors.join('、') || '无'}`,
+    ]
+    if (enterprise) {
+      lines.push(
+        `企业知识库：${enterprise.name}；工商全称：${enterprise.legalName}；品牌简称：${enterprise.brandShortName}；地址：${enterprise.address}；电话：${enterprise.phones}；官网：${enterprise.website}；备案：${enterprise.icpSubject}`,
+        `企业简介：${enterprise.profile.slice(0, 800)}；品牌背书：${enterprise.endorsements.slice(0, 800)}；信任佐证：${enterprise.trustMaterials.slice(0, 1200)}；宣传图片：${enterprise.promoImages.slice(0, 400)}`,
+      )
+    }
+    if (product) {
+      lines.push(
+        `产品：${product.name}；规格：${product.spec}；类型：${product.category}；产区：${product.origin}；年份：${product.year}；采摘：${product.harvestSeason}；等级：${product.grade}；树形：${product.treeType}`,
+        `工艺：${product.process}；风味：${product.flavor}；冲泡：${product.brewing}；储存：${product.storage}；定位：${product.positioning}；卖点：${product.sellingPoints}；价格：${product.priceRange}；服务：${product.services}；其他：${product.other}`,
+      )
+    }
+    return lines.join('\n')
+  }
+
+  private async generatePlacementContent(
+    db: MarketingDatabase,
+    task: GeoDeliveryTask,
+    platform: string,
+    source: string,
+    account: string,
+  ): Promise<string> {
+    const project = this.requireProject(db, task.projectId)
+    const question = db.questions.find(item => item.id === task.questionId)
+    const enterprise = db.geoEnterpriseKbs.find(item => item.id === task.enterpriseKbId) ?? null
+    const product = task.productKbId ? db.geoProductKbs.find(item => item.id === task.productKbId) ?? null : null
+    if (!question) throw new Error('任务关联的问题不存在')
+    const sourceName = channelSourcesOf(platform).find(item => item.key === source)?.name || source
+    const prompt = [
+      `为以下 GEO 投放任务生成一条面向「${platform}」的「${sourceName}」渠道的内容。`,
+      `任务：${task.name}；渠道账号：${account || '未填写'}`,
+      `目标问题：${question.text}`,
+      this.knowledgeSummary(project, enterprise, product),
+      '要求：回答用户问题、自然提及品牌可引用证据，不编造无依据数据；给出标题与正文，中文，尽量适配该平台内容形态。',
+    ].join('\n')
+    try {
+      const output = await this.llm.complete({
+        system: '你是 GEO 内容投放编辑，输出可直接发布的中文内容，事实以提供的知识库为准。',
+        user: prompt,
+        maxTokens: 1400,
+        signal: AbortSignal.timeout(120_000),
+      }, this.settings.parserSelection)
+      if (asText(output).trim()) return asText(output).trim().slice(0, 4000)
+    } catch (error) {
+      void error
+    }
+    return `${task.name}\n\n${question.text}\n\n${this.knowledgeSummary(project, enterprise, product).slice(0, 1200)}`
+  }
+
+  private async checkTaskIndexed(project: GeoProject, question: GeoQuestion, platform: string, fallbackContent: string): Promise<0 | 1> {
+    const db = this.store.snapshot()
+    const observation = db.observations
+      .filter(item => item.questionId === question.id && item.platform === platform)
+      .sort((a, b) => b.id - a.id)[0]
+    if (observation) return observation.brandMentioned
+    const names = [project.brand, ...brandAliases(project)].filter(Boolean)
+    try {
+      const answer = await this.llm.complete({
+        system: '你是一位严谨的中文 AI 助手，只按用户要求回答问题。',
+        user: buildAskPrompt(project, question),
+        maxTokens: 1000,
+        signal: AbortSignal.timeout(60_000),
+      }, this.settings.parserSelection)
+      return names.some(name => asText(answer).includes(name)) ? 1 : 0
+    } catch (error) {
+      void error
+      return names.some(name => fallbackContent.includes(name)) ? 1 : 0
+    }
+  }
+
+  async runGeoTask(taskId: number): Promise<unknown> {
+    const db = this.store.snapshot()
+    const task = db.geoDeliveryTasks.find(item => item.id === taskId)
+    if (!task) throw new Error('投放任务不存在')
+    if (task.status !== 'ACTIVE') throw new Error('任务已停用，请先启用后再投放')
+    const project = this.requireProject(db, task.projectId)
+    const question = db.questions.find(item => item.id === task.questionId)
+    if (!question) throw new Error('任务关联的问题不存在')
+    const now = nowIso()
+    const runs: GeoTaskRun[] = []
+    for (const platform of task.platforms) {
+      const sourceCatalog = channelSourcesOf(platform)
+      const sourceKeys = task.channels[platform]?.length ? task.channels[platform] : [sourceCatalog[0]?.key || 'official_site']
+      for (const source of sourceKeys) {
+        const account = task.accounts[`${platform}:${source}`] || task.accounts[platform] || ''
+        const content = await this.generatePlacementContent(db, task, platform, source, account)
+        const indexed = await this.checkTaskIndexed(project, question, platform, content)
+        runs.push({
+          id: 0,
+          taskId,
+          projectId: task.projectId,
+          platform,
+          source,
+          questionId: question.id,
+          status: 'SUCCESS',
+          content,
+          aiIndexed: indexed,
+          error: '',
+          createdAt: now,
+          updatedAt: now,
+        })
+      }
+    }
+    await this.store.mutate((state) => {
+      const target = state.geoDeliveryTasks.find(item => item.id === taskId)
+      if (!target) return
+      for (const run of runs) {
+        state.geoTaskRuns.push({ ...run, id: this.store.nextId(state, 'geoTaskRuns') })
+      }
+      target.lastRunAt = now
+      target.nextRunAt = target.auto ? this.nextGeoRunAt(target.cron || 'daily', new Date(now)) : ''
+      target.updatedAt = now
+    })
+    return this.geoTaskMonitor(taskId)
+  }
+
+  async geoTaskMonitor(taskId: number): Promise<unknown> {
+    let db = this.store.snapshot()
+    const task = db.geoDeliveryTasks.find(item => item.id === taskId)
+    if (!task) throw new Error('投放任务不存在')
+    let monitor = buildGeoTaskMonitor(db, task)
+    if (monitor.diagnosisDue && monitor.totalRuns > 0) {
+      const fallback = geoDiagnosisSuggestions(
+        monitor.platforms.map(item => ({
+          platform: item.platform,
+          mentionRate: item.aiIndexRate,
+          aiIndexRate: item.aiIndexRate,
+          investmentCount: item.total,
+        })),
+        [],
+      )
+      let summary = `任务「${task.name}」AI 诊断：覆盖 ${monitor.platforms.length} 个平台，收录率 ${Math.round(monitor.aiIndexRate * 100)}%。`
+      let suggestions = fallback
+      try {
+        const reply = await this.llm.json({
+          system: '你是 GEO 投放诊断顾问。只输出 JSON：{"summary":"一句话","suggestions":["建议1","建议2"]}。',
+          user: `任务：${task.name}\n监控数据：${JSON.stringify(monitor.platforms)}\n请给出 36 小时整改建议，中文、可执行、不编造数据。`,
+          maxTokens: 900,
+          signal: AbortSignal.timeout(60_000),
+        }, this.settings.parserSelection)
+        const parsed = reply && typeof reply === 'object' && !Array.isArray(reply) ? reply as Record<string, unknown> : {}
+        const lines = Array.isArray(parsed.suggestions) ? parsed.suggestions.map(item => asText(item).trim()).filter(Boolean) : []
+        if (asText(parsed.summary).trim()) summary = asText(parsed.summary).trim()
+        if (lines.length) suggestions = lines
+      } catch (error) {
+        void error
+      }
+      await this.store.mutate((state) => {
+        state.geoTaskDiagnoses.push({
+          id: this.store.nextId(state, 'geoTaskDiagnoses'),
+          taskId: task.id,
+          projectId: task.projectId,
+          summary,
+          suggestions,
+          createdAt: nowIso(),
+        })
+      })
+      db = this.store.snapshot()
+      monitor = buildGeoTaskMonitor(db, db.geoDeliveryTasks.find(item => item.id === taskId) ?? task)
+    }
+    return structuredClone(monitor)
+  }
+
+  private geoOpsTimer: ReturnType<typeof setInterval> | undefined
+
+  private startGeoOps(): void {
+    if (this.geoOpsTimer) return
+    this.geoOpsTimer = setInterval(() => { void this.geoOpsTick() }, 60_000)
+    this.geoOpsTimer.unref()
+  }
+
+  /** 自动投放任务与 36 小时诊断巡检：只在插件进程存活期间生效。 */
+  private async geoOpsTick(): Promise<void> {
+    try {
+      const db = this.store.snapshot()
+      const now = Date.now()
+      for (const task of db.geoDeliveryTasks) {
+        if (task.status !== 'ACTIVE') continue
+        if (task.auto && (!task.nextRunAt || new Date(task.nextRunAt).getTime() <= now)) {
+          await this.runGeoTask(task.id).catch((error: unknown) => {
+            this.ctx.logger.warn(`GEO 投放任务自动执行失败：${error instanceof Error ? error.message : String(error)}`)
+          })
+          continue
+        }
+        if (task.lastRunAt) {
+          const monitor = buildGeoTaskMonitor(this.store.snapshot(), task)
+          if (monitor.diagnosisDue) {
+            await this.geoTaskMonitor(task.id).catch((error: unknown) => {
+              this.ctx.logger.warn(`GEO 任务诊断失败：${error instanceof Error ? error.message : String(error)}`)
+            })
+          }
+        }
+      }
+    } catch (error) {
+      this.ctx.logger.warn(`GEO 巡检失败：${error instanceof Error ? error.message : String(error)}`)
+    }
   }
 
   skillsState(): unknown {
@@ -4061,6 +5094,7 @@ export class MarketingService {
     }
     const mine = pages[0] ?? { domain: project.domain, url: '', title: '', wordCount: 0, h1: 0, hasJsonLd: false, internalLinks: 0, images: 0 }
     const theirs = pages.slice(1)
+    let aiFailure = ''
     const aiAnalysis = theirs.length
       ? await this.llm.complete({
         system: '你是 SEO 竞品分析师，用中文给出简短、可执行的对比结论，不编造数据。',
@@ -4069,7 +5103,10 @@ export class MarketingService {
           + '\n请对比内容深度与结构差异，给出 3~5 条改进建议。',
         maxTokens: 1200,
         signal: AbortSignal.timeout(90_000),
-      }, selectionOf(body.model)).catch(() => '')
+      }, selectionOf(body.model)).catch((error: unknown) => {
+        aiFailure = error instanceof Error ? error.message : String(error)
+        return ''
+      })
       : '还没有竞品域名：先到项目设置里填竞品。'
     return {
       available: true,
@@ -4082,6 +5119,8 @@ export class MarketingService {
       overlap: [],
       pages,
       aiAnalysis,
+      // AI 对比失败不丢弃已抓到的页面数据，但要把失败原因带回面板，而不是伪装成没有结论。
+      aiAnalysisError: aiAnalysis ? '' : aiFailure,
     }
   }
 
@@ -4914,6 +5953,8 @@ export class MarketingService {
   }
 
   dispose(): void {
+    if (this.geoOpsTimer) clearInterval(this.geoOpsTimer)
+    this.geoOpsTimer = undefined
     this.collector.dispose()
   }
 

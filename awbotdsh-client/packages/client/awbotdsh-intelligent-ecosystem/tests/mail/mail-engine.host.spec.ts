@@ -155,6 +155,17 @@ describe('MailEngine reads', () => {
     expect(await engine.handle('update-draft', { id: draft.id, subject: '新', body: '新' })).toMatchObject({ subject: '新' })
     expect(await engine.handle('delete-draft', { id: draft.id })).toEqual({ removed: true })
   })
+
+  it('toggles an account and drops it from due accounts', async () => {
+    const { engine, mailbox } = harness()
+    expect(await engine.handle('toggle-account', { id: 'a1', enabled: false })).toMatchObject({ id: 'a1', enabled: false })
+    expect(mailbox.account('a1')).toMatchObject({ enabled: false })
+    expect(mailbox.dueAccounts(new Map(), Date.now())).toEqual([])
+    expect(await engine.handle('toggle-account', { id: 'a1', enabled: true })).toMatchObject({ id: 'a1', enabled: true })
+    expect(mailbox.dueAccounts(new Map(), Date.now()).map(row => row.id)).toEqual(['a1'])
+    await expect(engine.handle('toggle-account', { id: 'a1' })).rejects.toThrow('enabled')
+    await expect(engine.handle('toggle-account', { id: 'missing', enabled: true })).rejects.toThrow('账号不存在')
+  })
 })
 
 describe('MailEngine account creation', () => {
@@ -296,7 +307,9 @@ describe('MailEngine sync', () => {
     mailbox.saveBinding('a1', 't1')
     const report = await engine.sync('a1')
     expect(report).toEqual({ received: 1, drafted: 1, failed: 0 })
-    expect(summarize).toHaveBeenCalledWith(expect.objectContaining({ fromAddress: 'peer@other.test' }), { id: 't1', name: '助理小 A', prompt: '简洁专业' }, '知识条目')
+    expect(summarize).toHaveBeenCalledWith(
+      expect.objectContaining({ fromAddress: 'peer@other.test' }), { id: 't1', name: '助理小 A', prompt: '简洁专业' },
+      '知识条目', {})
     expect(draft).toHaveBeenCalled()
     expect(knowledge).toHaveBeenCalledWith('标题 ')
     expect(mailbox.state.records[0]).toMatchObject({ action: 'SUMMARY+DRAFT', status: 'done', summary: '一句话摘要' })
@@ -347,6 +360,38 @@ describe('MailEngine sync', () => {
     expect(await engine.runDue()).toEqual([])
   })
 
+  it('logs out the IMAP client after a sync, on success and on failure', async () => {
+    // 定时与实时收信每分钟都可能跑一轮：不登出会不断累积 IMAP 会话。
+    const logout = vi.fn(async () => undefined)
+    const { engine, mailbox } = harness({ channels: {
+      imap: async () => ({ ...imapRows([{
+        uid: 1, flags: new Set<string>(),
+        envelope: { subject: '标题', from: [{ address: 'peer@other.test' }], date: new Date('2026-12-05T08:00:00.000Z') },
+        source: new TextEncoder().encode('raw'),
+      }]), logout }),
+      pop3: async () => linesOf([]),
+      smtp: async () => ({ sendMail: async () => ({}), verify: async () => undefined }),
+      secret: async () => 'pw',
+    } })
+    mailbox.saveAutomation({ id: 'a1', actions: ['SUMMARY'], intervalMinutes: 5 })
+    await engine.sync('a1')
+    expect(logout).toHaveBeenCalledTimes(1)
+
+    const failingLogout = vi.fn(async () => undefined)
+    const broken = harness({ channels: {
+      imap: async () => ({
+        ...imapRows([]),
+        search: async () => { throw new Error('连接被重置') },
+        logout: failingLogout,
+      }),
+      pop3: async () => linesOf([]),
+      smtp: async () => ({ sendMail: async () => ({}), verify: async () => undefined }),
+      secret: async () => 'pw',
+    } })
+    await expect(broken.engine.sync('a1')).rejects.toThrow('连接被重置')
+    expect(failingLogout).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps going when one account fails', async () => {
     const { engine, mailbox } = harness()
     mailbox.saveAccount({ id: 'a2', email: 'two@corp.test', imapHost: 'imap.test' })
@@ -368,6 +413,28 @@ describe('MailEngine sync', () => {
     personas.mockRejectedValue(new Error('知识库未启用'))
     expect(await engine.sync('a1')).toMatchObject({ received: 1, drafted: 1 })
     expect(mailbox.drafts('a1')[0]).toMatchObject({ status: 'DRAFT' })
+  })
+
+  it('syncs every enabled account and reports each outcome', async () => {
+    const { engine, mailbox } = harness()
+    mailbox.saveAccount({ id: 'a2', email: 'two@corp.test', imapHost: 'imap.test' })
+    mailbox.saveAutomation({ id: 'a1', actions: ['SUMMARY'], intervalMinutes: 5 })
+    mailbox.saveAutomation({ id: 'a2', actions: ['SUMMARY'], intervalMinutes: 5 })
+    const broken = new MailEngine({ ...engine['deps'], store: mailbox, channels: {
+      ...engine['deps'].channels,
+      imap: async (account) => {
+        if (account.id === 'a2') throw new Error('超时')
+        return imapRows([{
+          uid: 1, flags: new Set<string>(),
+          envelope: { subject: '标题', from: [{ address: 'peer@other.test' }], date: new Date('2026-12-05T08:00:00.000Z') },
+          source: new TextEncoder().encode('raw'),
+        }])
+      },
+    } })
+    const rows = await broken.syncAll()
+    expect(rows.map(row => row.id)).toEqual(['a1', 'a2'])
+    expect(rows[0]).toMatchObject({ report: { received: 1 }, error: null })
+    expect(rows[1]?.error).toContain('超时')
   })
 })
 

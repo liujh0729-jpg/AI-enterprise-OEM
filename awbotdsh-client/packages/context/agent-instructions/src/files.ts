@@ -133,6 +133,7 @@ export interface RenderedInstructionSet {
 export type ScopeInstructionProbe =
   | { kind: 'present'; file: ProbedInstructionFile }
   | { kind: 'absent' }
+  /** Provider failure; the exception is discarded and the scope keeps its prior state for a retry. */
   | { kind: 'unavailable' }
 
 interface StatFileInfo {
@@ -572,6 +573,17 @@ export async function probeScopeInstruction(
   signal?: AbortSignal,
 ): Promise<ScopeInstructionProbe> {
   const candidate = scopeInstructionFile(scope, projectRoot, resolved)
+  // The scope comes from persisted session data (recoverable, forkable, externally
+  // writable): a `..` directory must not read instructions from outside the project
+  // root (or a user-global home), or a forged log entry could inject any AGENTS.md.
+  const candidatePath = resolve(candidate.absolutePath)
+  const isUnder = (root: string): boolean => {
+    const rel = relative(resolve(root), candidatePath)
+    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+  }
+  const allowedRoot = userGlobalRoots(resolved).find(root => isUnder(root.home))?.home ?? projectRoot
+  const escaped = relative(resolve(allowedRoot), candidatePath)
+  if (escaped.startsWith('..') || isAbsolute(escaped)) return { kind: 'absent' }
   // resolve() follows a final-component symlink; stat then classifies the target.
   // A non-file target (missing, or a link to a directory) is a confirmed absence;
   // only a provider exception is reported as unavailable.
@@ -581,6 +593,10 @@ export async function probeScopeInstruction(
     target = await fileSystem.resolve(candidate.absolutePath, signalOptions(signal))
     info = await fileSystem.stat(target, signal)
   } catch {
+    // resolve() and stat() classify one candidate, so a provider exception from
+    // either means the candidate is temporarily unclassified, not absent:
+    // callers keep prior state and retry instead of removing the scope.
+    // Cancellation wins over that classification.
     signal?.throwIfAborted()
     return { kind: 'unavailable' }
   }

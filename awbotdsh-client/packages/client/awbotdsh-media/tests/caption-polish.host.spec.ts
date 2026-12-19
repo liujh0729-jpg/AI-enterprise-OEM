@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cuesOf, sentences } from '../src/toolbox/impl/caption-polish.js'
+import { assertCaptionLegibility, cuesOf, sentences } from '../src/toolbox/impl/caption-polish.js'
 
 describe('字幕一键成片：文本处理', () => {
   it('按中文标点切句并保留标点', () => {
@@ -21,5 +21,10 @@ describe('字幕一键成片：文本处理', () => {
     expect(cues.map(cue => cue.text)).toEqual(['一二。', '三四。'])
     expect(cues[0]?.startSec).toBe(0)
     expect(cues[1]?.startSec).toBe(3)
+  })
+
+  it('烧录前预检配色：白字黑边通过，相近色直接失败', () => {
+    expect(assertCaptionLegibility('#FFFFFF', '#000000').ratio).toBeGreaterThan(4.5)
+    expect(() => assertCaptionLegibility('#CCCCCC', '#DDDDDD')).toThrow(/不可读/u)
   })
 })

@@ -11,6 +11,8 @@ import { handleCreator } from './creatorhub/routes.ts'
 import { CreatorService } from './creatorhub/service.ts'
 
 const MAX_BODY = 2 * 1024 * 1024
+/** 知识库附件/图片以 base64 随 JSON 提交，单独放宽上限。 */
+const MAX_GEO_BODY = 48 * 1024 * 1024
 /** 自媒体素材上传包含 base64 原文件，单独放宽上限（素材本身仍按 materials.ts 的上限校验）。 */
 const MAX_CREATOR_BODY = 96 * 1024 * 1024
 type Handler = WebRoute['handler']
@@ -32,7 +34,15 @@ const PACKAGE_ROOT = resolvePackageRoot()
 const host = createPanelHost({
   packageRoot: PACKAGE_ROOT,
   // 营销面板资源是 panel/ 下的 .js 源文件（不经 build-panel 的 .ts→dist），用 marketing- 前缀区分。
-  staticFiles: ['marketing-panel.css', 'marketing-locales.js', 'marketing-app.js', 'marketing-icon.svg'],
+  staticFiles: [
+    'marketing-panel.css', 'marketing-locales.js', 'hub-core.js',
+    'hub-views-overview.js', 'hub-views-ai.js', 'hub-views-media.js', 'hub-views-accounts.js',
+    'hub-views-feed.js', 'hub-views-monitor.js', 'hub-views-hub.js', 'hub-views-growth.js',
+    'hub-views-publish.js', 'hub-views-queue.js', 'hub-views-download.js', 'hub-views-risk.js',
+    'hub-views-notify.js', 'hub-views-settings.js', 'hub-views-talent.js',
+    'hub-views-resource.js', 'hub-views-report.js',
+    'marketing-app.js', 'marketing-icon.svg',
+  ],
   csp: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; frame-ancestors 'self'",
 })
 const STATIC_FILES = host.staticFiles
@@ -76,6 +86,7 @@ export function registerRoutes (ctx: Context, service: MarketingService, creator
   const STATIC_ALIASES: Record<string, string> = {
     'panel.css': 'marketing-panel.css',
     'locales.js': 'marketing-locales.js',
+    'hub-core.js': 'hub-core.js',
     'app.js': 'marketing-app.js',
     'icon.svg': 'marketing-icon.svg',
   }
@@ -128,6 +139,11 @@ export function registerRoutes (ctx: Context, service: MarketingService, creator
         }
         if (req.method === 'GET') {
           if (action === '' || action === 'state') return reply(200, await service.state())
+          if (action === 'hub' || action.startsWith('hub/')) {
+            return reply(200, action === 'hub'
+              ? await service.hubApi().meta()
+              : await service.hubApi().read(action.slice('hub/'.length), url.searchParams))
+          }
           if (action === 'models') return reply(200, await service.models())
           if (action === 'project') return reply(200, await service.projectDetail(num(url.searchParams.get('id'))))
           if (action === 'report') {
@@ -136,6 +152,8 @@ export function registerRoutes (ctx: Context, service: MarketingService, creator
               num(url.searchParams.get('batchId')),
             ))
           }
+          if (action === 'dashboard') return reply(200, await service.geoDashboard(num(url.searchParams.get('projectId'))))
+          if (action === 'task/monitor') return reply(200, await service.geoTaskMonitor(num(url.searchParams.get('taskId'))))
           if (action === 'observations') return reply(200, service.observations(num(url.searchParams.get('batchId'))))
           if (action === 'auto') return reply(200, service.autoStatus(num(url.searchParams.get('projectId'))))
           if (action === 'skills') return reply(200, service.skillsState())
@@ -189,9 +207,14 @@ export function registerRoutes (ctx: Context, service: MarketingService, creator
           reply(405, { error: '不支持的方法' })
           return
         }
-        const body = await readBody(req)
+        const body = (action.startsWith('geo/') || action.startsWith('enterprise-kb') || action.startsWith('product-kb'))
+          ? await readJsonBody(req, MAX_GEO_BODY)
+          : await readBody(req)
         if (typeof body.model === 'string' && body.model.trim()) await service.assertPlatformModel(body.model)
         if (action === 'settings') return reply(200, await service.updateSettings(body))
+        if (action.startsWith('hub/')) {
+          return reply(200, await service.hubApi().write(action.slice('hub/'.length), body))
+        }
         if (action === 'serp/key') return reply(200, await service.updateSerpKey(body))
         if (action === 'connections/add') {
           return reply(200, await service.addConnectionCreator(body))
@@ -204,6 +227,26 @@ export function registerRoutes (ctx: Context, service: MarketingService, creator
           return reply(200, await service.setAutoCollect(Number(body.id || 0), body.enabled === true))
         }
         if (action === 'project/collect') return reply(200, await service.collectNow(Number(body.id || 0)))
+        if (action === 'project/quick-check') return reply(200, await service.quickGeoCheck(body))
+        if (action === 'enterprise-kb/save') {
+          return reply(200, await service.saveEnterpriseKb(Number(body.projectId || 0), body, Number(body.id || 0)))
+        }
+        if (action === 'enterprise-kb/delete') return reply(200, await service.removeEnterpriseKb(Number(body.id || 0)))
+        if (action === 'product-kb/save') {
+          return reply(200, await service.saveProductKb(Number(body.projectId || 0), body, Number(body.id || 0)))
+        }
+        if (action === 'product-kb/delete') return reply(200, await service.removeProductKb(Number(body.id || 0)))
+        if (action === 'library/save') {
+          return reply(200, await service.saveQuestionLibrary(Number(body.projectId || 0), body, Number(body.id || 0)))
+        }
+        if (action === 'library/delete') return reply(200, await service.removeQuestionLibrary(Number(body.id || 0)))
+        if (action === 'question/batch') return reply(200, await service.createQuestionsBatch(Number(body.projectId || 0), body))
+        if (action === 'geo/distill') return reply(200, await service.distillQuestions(Number(body.projectId || 0), body))
+        if (action === 'task/save') {
+          return reply(200, await service.saveGeoTask(Number(body.projectId || 0), body, Number(body.id || 0)))
+        }
+        if (action === 'task/delete') return reply(200, await service.removeGeoTask(Number(body.id || 0)))
+        if (action === 'task/run') return reply(200, await service.runGeoTask(Number(body.id || 0)))
         if (action === 'collect/cancel') return reply(200, await service.cancelCollect(Number(body.runId || 0)))
         if (action === 'question/create') {
           return reply(200, await service.createQuestion(Number(body.projectId || 0), body))

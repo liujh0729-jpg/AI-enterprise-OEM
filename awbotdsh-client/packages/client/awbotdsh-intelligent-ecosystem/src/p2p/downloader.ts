@@ -306,6 +306,8 @@ export class Downloader {
     for (const endpoint of endpoints) {
       try {
         const file = await this.deps.client.deltaFrom(endpoint, dataset, delta.seq)
+        // 收到的字节先计入每日接收配额（与 piece 共用），再校验摘要。
+        this.deps.onReceived?.(file.body.length)
         const actual = sha256Hex(file.body)
         if (delta.sha256 && actual !== delta.sha256) throw new Error(`delta sha256 不匹配：${deltaPath(dataset, delta.seq)}`)
         await mkdir(dirname(path), { recursive: true, mode: 0o700 })

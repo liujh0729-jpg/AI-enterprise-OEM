@@ -13,6 +13,8 @@ AWBotDSH 本地算力插件：按 AIPDD API Key 接入共享算力，托管本�
 - **共享算力接入**：用户只需配置 AIPDD API Key（复用凭据库中的 `AIPDD_API_KEY`，不复制、不落盘）；设备注册、心跳与任务事件上报都以该 Key 鉴权。
 - **Redis 任务通道**：不使用双向流；任务从 Redis 队列消费、结果回写队列。Redis 地址、口令与键前缀由平台在 Key 鉴权后下发，用户不填写。
 - **本机运行时监测**：探测 Ollama（`127.0.0.1:11434`）、ComfyUI（`127.0.0.1:8188`）、FunASR、LightX2V 与 VectCutAPI；未安装或未启动时如实报告，对应能力不可用。
+- **ComfyUI 源码默认安装与更新**：随包携带最新 ComfyUI 源码，首次使用时复制到可写数据目录 `$DSH_HOME/awbotdsh-local-compute/runtimes/comfyui/source`。首次打开若 Python 环境尚未安装，按钮显示「安装」，点击后基于已内置源码创建虚拟环境并安装 PyTorch / torchvision / torchaudio 与 `requirements.txt` 依赖；完成后按钮变为「更新」，只有本地版本低于 GitHub Release 时才可点击。更新时 GitHub 直连优先，失败自动切换备用加速源，并保留 `models`、`custom_nodes` 与 `extra_model_paths.yaml` 等用户数据。安装完成后可直接点击「启动」，由插件托管启动 ComfyUI。
+- **使用已有 ComfyUI**：在「ComfyUI 配置」区选择内置 ComfyUI 或使用已有 ComfyUI。已有模式与内置 ComfyUI 的配置要求一致：安装目录必须包含 `main.py`、`comfy` 与自带 Python（`python_embeded` / `python` / `venv`），保证点击「启动」即可一键启动；仅配置 `.lnk` 快捷方式或缺少 Python 的目录会被明确拒绝。插件也会自动读取创作插件配置（`$DSH_HOME/comfyui/config.json`）与本机安装目录，校验回环服务地址，并把配置保存在本地算力命名空间；该模式下不显示内置安装/更新按钮。
 - **运行时托管**：通过宿主 `ctx.subprocess` 启动 / 停止本机运行时。
 - **证据签名 sidecar**：随包安装的闭源组件，纳入环境监测；未安装或未运行时不能接单。它在独立进程中读取原始日志、计算指标并签名证据，插件只转发路径与平台凭证。
 - **创作联动**：通过 `ctx.awbotdshLocalCompute` 暴露 ComfyUI 运行地址，创作插件的 ComfyUI 工作台使用同一台本机服务。
@@ -28,9 +30,10 @@ AWcoin 是共享算力积分，**数额由平台计算**。本插件只如实上
 
 - AIPDD API Key 状态（掩码）与跳转；
 - 各本机运行时在线状态与地址、模型列表（下载进度 / 删除）；
+- ComfyUI 来源配置：内置 ComfyUI / 使用已有 ComfyUI 切换、服务地址、安装目录、自动检测与保存；
 - 证据签名 sidecar 的安装与运行状态；
 - 共享算力接单开关与状态；
-- 当前可用能力、端口占用、存储统计、系统日志与 Docker 状态。
+- 当前可用能力、端口占用、存储统计、系统日志与自定义节点。
 
 ## 配置
 
@@ -40,11 +43,12 @@ AWcoin 是共享算力积分，**数额由平台计算**。本插件只如实上
 |---|---|---|
 | `ollamaUrl` | `http://127.0.0.1:11434` | Ollama 地址，只允许回环主机 |
 | `comfyuiUrl` | `http://127.0.0.1:8188` | ComfyUI 地址，只允许回环主机 |
+| `comfyuiMode` | `bundled` | `bundled` 使用插件托管源码；`external` 使用用户已有 ComfyUI |
 | `accepting` | `false` | 接单意图；真正可接单还需会话与能力健康 |
 | `maxConcurrency` | `1` | 并发任务上限（1–8） |
 | `defaultModel` | `qwen2.5:0.5b` | 本地推理默认模型 |
 | `funasrUrl` / `lightx2vUrl` / `vectcutUrl` | 回环默认值 | 各本机服务地址，只允许回环主机 |
-| `comfyuiDir` | 空 | ComfyUI 安装目录（安装自定义节点时使用） |
+| `comfyuiDir` | 空 | `external` 模式下用户已有 ComfyUI 的安装目录；留空时从创作插件配置自动探测 |
 | `deviceName` | `AWBotDSH Local Compute` | 上报平台的设备名 |
 | `sidecarExecutable` / `sidecarSha256` | 空 | 证据签名 sidecar 路径与期望摘要；留空时自动使用随包编译产物 `sidecar/evidence-signer.cjs` |
 
@@ -79,5 +83,5 @@ pnpm --filter @aipdd/dsh-awbotdsh-local-compute run bundle
 ## Known Limitations and Deferred Work
 
 - 平台共享算力接口尚未最终确定，路径集中在 `src/session/platform.ts` 的 `PLATFORM_ROUTES`。
-- 未安装 Ollama / ComfyUI 等运行时无法生产对应能力，这是设计上的如实降级。
+- 未安装 Ollama / ComfyUI 等运行时无法生产对应能力，这是设计上的如实降级；ComfyUI 源码随包提供并默认安装，首次安装环境会下载 PyTorch 与 ComfyUI 依赖，需要可用网络与足够磁盘空间。已有模式下由用户自行维护其 ComfyUI 依赖与更新。
 - 闭源 sidecar 的跨平台分发与自动更新仍待定；发布产物只携带编译后的 `sidecar/evidence-signer.cjs` 与清单，不包含源码。

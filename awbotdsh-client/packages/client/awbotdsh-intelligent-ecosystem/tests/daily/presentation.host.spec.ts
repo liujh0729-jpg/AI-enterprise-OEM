@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { LocalTableStore } from '../../src/daily/local-tables.ts'
 import { PresentationService, type PresentationSources } from '../../src/daily/presentation/service.ts'
-import { renderPresentationHtml } from '../../src/daily/presentation/html.ts'
+import { renderPresentationHtml, resolveFrame } from '../../src/daily/presentation/html.ts'
 
 /** 最小化的引用源：只实现演示画布真正读取的方法。 */
 function sourcesOf(tables: LocalTableStore): PresentationSources {
@@ -169,6 +169,32 @@ describe('演示画布：放映页', () => {
     const html = await service.presentHtml(deck.id)
     expect(html).toMatch(/<iframe class="embed" src="https:\/\/example\.com\/page" sandbox="[^"]*"/)
     expect(html).toContain('class="missing"')
+  })
+
+  it('嵌入帧只放行外部 https：宿主自身 origin 与本机地址回落占位', async () => {
+    const resolver = {
+      pptSlide: () => null,
+      table: () => null,
+      mindmap: async () => null,
+      prototypePage: () => null,
+    }
+    const frame = (url: string) => ({ id: 'f', title: '嵌入', source: { kind: 'embed' as const, url }, x: 0, y: 0, w: 100, h: 100, order: 0 })
+    for (const url of [
+      'http://127.0.0.1:3080/api/intelligent-work/daily/presentation/present',
+      'https://localhost/x',
+      'https://10.0.0.1/',
+      'https://[::1]/',
+      'https://dsh-dev.internal/',
+      'https://some-host/',
+    ]) {
+      const content = await resolveFrame(frame(url), resolver)
+      expect(content.html).toContain('class="missing"')
+      expect(content.html).not.toContain('<iframe')
+    }
+    const outside = await resolveFrame(frame('https://example.com/demo?a=1&b=2'), resolver)
+    expect(outside.html).toContain('<iframe class="embed" src="https://example.com/demo?a=1&amp;b=2"')
+    expect(outside.html).toContain('sandbox="allow-scripts allow-forms"')
+    expect(outside.html).not.toContain('allow-same-origin')
   })
 
   it('直接渲染 html 模块同样转义用户内容', async () => {

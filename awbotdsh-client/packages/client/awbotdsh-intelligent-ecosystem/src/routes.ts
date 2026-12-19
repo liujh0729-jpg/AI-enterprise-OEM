@@ -2,7 +2,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createHash } from 'node:crypto'
 import { open, lstat, readFile, realpath, mkdir, writeFile, stat } from 'node:fs/promises'
-import { basename, extname, join, sep } from 'node:path'
+import { basename, extname, join, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { createPanelHost, readJsonBody } from '@aipdd/dsh-awbotdsh-host-kit'
 import type {} from '@deepseek-ai/dsh-host-webserver'
@@ -23,8 +23,23 @@ import { mailAction, type MailWiring } from './mail/mail-wiring.ts'
 import { pluginRoot } from './settings.ts'
 import { MeetingService } from './meeting/service.ts'
 import { meetingAction, meetingErrorBody, registerMeetingGuestRoutes } from './meeting/routes.ts'
+import { feishuAction, feishuErrorBody, type FeishuService } from './feishu/public.ts'
+import type { FeishuProductRouteService } from './feishu/routes.ts'
 
 const MAX_BODY = 4 * 1024 * 1024
+/** 工作区文件导入上限：与文档模型的最大的请求体同级，避免一次读入超大文件。 */
+const MAX_WORKSPACE_IMPORT = 64 * 1024 * 1024
+const GENERIC_ERROR = '请求处理失败，请稍后重试'
+const ERRNO_TEXT: Record<string, string> = {
+  ENOENT: '文件不存在或不可读',
+  ENOTDIR: '文件不存在或不可读',
+  EACCES: '文件不存在或不可读',
+  EPERM: '文件不存在或不可读',
+  EISDIR: '目标不是文件',
+  EMFILE: '文件打开过多，请稍后重试',
+  ENFILE: '文件打开过多，请稍后重试',
+  ENOSPC: '磁盘空间不足',
+}
 type Handler = WebRoute['handler']
 type Peer = Parameters<Handler>[2]
 
@@ -40,7 +55,41 @@ const sendFile = (res: ServerResponse, status: number, type: string, body: strin
   host.sendFile(res, status, type, body, disposition)
 
 function readBody (req: IncomingMessage, limit = MAX_BODY): Promise<Record<string, unknown>> {
-  return readJsonBody(req, limit)
+  return readJsonBody(req, limit, reason => Object.assign(
+    new Error(reason === 'overflow' ? `请求内容超过 ${String(Math.round(limit / 1024 / 1024))}MB` : '请求 JSON 无效'),
+    { code: 'BAD_REQUEST' },
+  ))
+}
+
+/** 错误码：文件系统的 errno 或业务错误自带的 code；其它得到空串。 */
+function errorCode (error: unknown): string {
+  const code = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined
+  return typeof code === 'string' ? code : ''
+}
+
+/**
+ * 错误对外的短文案：errno 按固定中文提示映射；业务错误（带非 errno 的 code 或中文文案）
+ * 保留原文；其余视为未知异常返回 null，由调用方给通用文案并只把细节写日志。
+ * @param error - 捕获到的异常。
+ * @returns 可回给调用方的文案，或 null 表示不应暴露细节。
+ */
+function errorText (error: unknown): string | null {
+  const code = errorCode(error)
+  const known = ERRNO_TEXT[code]
+  if (known) return known
+  if (!(error instanceof Error)) return null
+  const message = error.message.trim()
+  if (!message || message.length > 200 || /[\\/]/.test(message)) return null
+  if (error instanceof RangeError) return message
+  if (code && !/^E[A-Z0-9]+$/.test(code)) return message
+  return /[\u4e00-\u9fff]/.test(message) ? message : null
+}
+
+/** 统一的错误响应：可行动错误回原文，未知异常回通用文案并记录细节。 */
+function sendError (ctx: Context, res: ServerResponse, status: number, error: unknown): void {
+  const text = errorText(error)
+  if (text === null) ctx.logger.warn(`智慧分析请求失败：${error instanceof Error ? error.stack ?? error.message : String(error)}`)
+  send(res, status, { error: text ?? GENERIC_ERROR })
 }
 
 function readRawBody (req: IncomingMessage, limit: number): Promise<Uint8Array> {
@@ -87,6 +136,15 @@ interface WorkspaceFilesLike {
   }>
 }
 
+/** 路径段解码：畸形百分号编码返回空串，由业务层报「名称无效」，不让 URIError 逃出 handler。 */
+function safeDecode (value: string): string {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return ''
+  }
+}
+
 function scopeParam (value: string | null): InsightScope {
   return value === 'trend' ? 'trend' : 'hotspot'
 }
@@ -108,18 +166,30 @@ const PREVIEW_SCRIPT_LIMIT = 8
 
 /**
  * 预览页的 CSP：默认全禁，只放行内联样式与本插件/数据 URI 图片；
- * 脚本按内容哈希逐个登记，因此只有渲染器自己生成的那几段脚本能执行，注入的脚本无法通过。
+ * 只有渲染器自己标记 `data-proto-fixed` 的内联脚本按内容哈希登记，
+ * 文档里其它任何脚本（含模板带入的）都不会被放行。
  * @param html - 即将返回的原型预览页。
  * @returns 该响应专用的 content-security-policy 值。
  */
 function previewCsp (html: string): string {
   const hashes: string[] = []
-  for (const match of html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gu)) {
-    const source = match[1] ?? ''
+  for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gu)) {
+    if (!/\bdata-proto-fixed\b/u.test(match[1] ?? '')) continue
+    const source = match[2] ?? ''
     if (!source || hashes.length >= PREVIEW_SCRIPT_LIMIT) continue
     hashes.push(`'sha256-${createHash('sha256').update(source, 'utf8').digest('base64')}'`)
   }
   return `${RESOURCE_CSP}${hashes.length ? `; script-src ${hashes.join(' ')}` : ''}`
+}
+
+/**
+ * 演示放映页的 CSP：在预览页基础上放行 https 外链的 iframe，供「嵌入」帧使用；
+ * 脚本仍按哈希登记，页面自身的翻页脚本之外一律不放行。
+ * @param html - 即将返回的放映页。
+ * @returns 该响应专用的 content-security-policy 值。
+ */
+function presentationCsp (html: string): string {
+  return `${previewCsp(html)}; frame-src https:`
 }
 
 /** 图片/缩略图类资源：固定禁脚本与外部资源，避免 SVG 作为同源文档执行。 */
@@ -144,6 +214,8 @@ export function registerRoutes (
   mail?: MailWiring,
   meeting?: MeetingService,
   assetAssist?: AssetAssistService,
+  feishu?: FeishuService,
+  feishuProducts?: FeishuProductRouteService,
 ): void {
   const guard = (res: ServerResponse, peer: Peer): boolean => {
     if (host.isOwner(peer)) return true
@@ -190,6 +262,22 @@ export function registerRoutes (
         }
         const url = new URL(req.url ?? '/', 'http://local')
         const what = url.searchParams.get('what') ?? ''
+        if (what === 'native-download') {
+          // 原生图类型渲染结果：只允许导出目录内的普通文件，拒绝路径穿越。
+          const file = url.searchParams.get('file') ?? ''
+          const exportsDir = join(pluginRoot(), 'flowcharts', 'exports')
+          const target = resolve(exportsDir, file)
+          if (!file || !target.startsWith(exportsDir + sep) || !target.endsWith('.html')) {
+            send(res, 404, { error: '文件不存在' })
+            return
+          }
+          const info = await stat(target).catch(() => null)
+          if (!info?.isFile()) {
+            send(res, 404, { error: '文件不存在' })
+            return
+          }
+          return sendFile(res, 200, 'text/html; charset=utf-8', await readFile(target), `inline; filename*=UTF-8''${encodeURIComponent(target.split(sep).pop() ?? 'diagram.html')}`)
+        }
         const id = num(url.searchParams.get('id'))
         const idText = url.searchParams.get('id') ?? ''
         try {
@@ -198,15 +286,24 @@ export function registerRoutes (
             const bytes = typeof exported.body === 'string' ? Buffer.from(exported.body, 'utf8') : Buffer.from(exported.body)
             return sendFile(res, 200, exported.type, bytes, `attachment; filename*=UTF-8''${encodeURIComponent(exported.filename)}`)
           }
+          if (what === 'research') {
+            const exported = daily.research.export(id, url.searchParams.get('format') ?? 'markdown')
+            const bytes = typeof exported.body === 'string' ? Buffer.from(exported.body, 'utf8') : Buffer.from(exported.body)
+            return sendFile(res, 200, exported.type, bytes, `attachment; filename*=UTF-8''${encodeURIComponent(exported.filename)}`)
+          }
           if (what === 'word') {
-            const exported = daily.word.export(id, url.searchParams.get('format') ?? 'docx')
+            const exported = url.searchParams.get('patch') === '1'
+              ? await daily.word.exportPatched(id)
+              : daily.word.export(id, url.searchParams.get('format') ?? 'docx')
             const bytes = typeof exported.body === 'string' ? Buffer.from(exported.body, 'utf8') : Buffer.from(exported.body)
             return sendFile(res, 200, exported.type, bytes, `attachment; filename*=UTF-8''${encodeURIComponent(exported.filename)}`)
           }
           if (what === 'excel') {
             const exported = url.searchParams.get('format') === 'csv'
               ? daily.excel.exportCsv(id, url.searchParams.get('sheet') ?? undefined)
-              : daily.excel.exportXlsx(id)
+              : url.searchParams.get('patch') === '1'
+                ? await daily.excel.exportPatched(id)
+                : daily.excel.exportXlsx(id)
             const bytes = typeof exported.body === 'string' ? Buffer.from(exported.body, 'utf8') : Buffer.from(exported.body)
             return sendFile(res, 200, exported.type, bytes, `attachment; filename*=UTF-8''${encodeURIComponent(exported.filename)}`)
           }
@@ -215,7 +312,9 @@ export function registerRoutes (
             return sendFile(res, 200, 'text/csv; charset=utf-8', Buffer.from(exported.body, 'utf8'), `attachment; filename*=UTF-8''${encodeURIComponent(exported.filename)}`)
           }
           if (what === 'ppt') {
-            const exported = daily.ppt.export(id, url.searchParams.get('format') ?? 'pptx')
+            const exported = url.searchParams.get('patch') === '1'
+              ? await daily.ppt.exportPatched(id)
+              : daily.ppt.export(id, url.searchParams.get('format') ?? 'pptx')
             const bytes = typeof exported.body === 'string' ? Buffer.from(exported.body, 'utf8') : Buffer.from(exported.body)
             return sendFile(res, 200, exported.type, bytes, `attachment; filename*=UTF-8''${encodeURIComponent(exported.filename)}`)
           }
@@ -252,9 +351,13 @@ export function registerRoutes (
             const bytes = typeof exported.body === 'string' ? Buffer.from(exported.body, 'utf8') : Buffer.from(exported.body)
             return sendFile(res, 200, exported.type, bytes, `attachment; filename*=UTF-8''${encodeURIComponent(exported.filename)}`)
           }
+          if (what === 'pdf') {
+            const { record, bytes } = await daily.pdf.bytes(id)
+            return sendFile(res, 200, 'application/pdf', Buffer.from(bytes), `attachment; filename*=UTF-8''${encodeURIComponent(record.name)}`)
+          }
           send(res, 404, { error: '资源不存在' })
         } catch (error) {
-          send(res, 400, { error: error instanceof Error ? error.message : String(error) })
+          sendError(ctx, res, 400, error)
         }
       },
     }
@@ -273,7 +376,7 @@ export function registerRoutes (
         }
         const url = new URL(req.url ?? '/', 'http://local')
         const id = url.searchParams.get('id') ?? ''
-        const suffix = decodeURIComponent(url.pathname.slice('/api/intelligent-work/daily/mindmap/asset/'.length))
+        const suffix = safeDecode(url.pathname.slice('/api/intelligent-work/daily/mindmap/asset/'.length))
         // 两种写法等价：/mindmap/asset/<name>?id= 与 /mindmap/asset?id=&name=。
         const name = suffix.replace(/^\/+/, '') || (url.searchParams.get('name') ?? '')
         try {
@@ -281,7 +384,7 @@ export function registerRoutes (
           const bytes = await readFile(file.path)
           sendResource(res, file.type, bytes)
         } catch (error) {
-          send(res, 404, { error: error instanceof Error ? error.message : String(error) })
+          sendError(ctx, res, 404, error)
         }
       },
     }
@@ -315,14 +418,45 @@ export function registerRoutes (
           })
           res.end(Buffer.from(html, 'utf8'))
         } catch (error) {
-          send(res, 404, { error: error instanceof Error ? error.message : String(error) })
+          sendError(ctx, res, 404, error)
         }
       },
     }
     : null
 
-  const prototypeThumbnail: WebRoute | null = daily
+  // 演示画布放映页：自包含 HTML，帧内容在请求时解析；与原型预览一样单独收紧 CSP。
+  const presentationPage: WebRoute | null = daily
     ? {
+      kind: 'exact',
+      path: '/api/intelligent-work/daily/presentation/present',
+      auth: 'required',
+      handler: async (req, res, peer) => {
+        if (!guard(res, peer)) return
+        if (req.method !== 'GET') {
+          send(res, 405, { error: '不支持的方法' })
+          return
+        }
+        const url = new URL(req.url ?? '/', 'http://local')
+        try {
+          const id = num(url.searchParams.get('id'))
+          const frameId = url.searchParams.get('frame') ?? ''
+          const html = await (frameId ? daily.presentation.framePreviewHtml(id, frameId) : daily.presentation.presentHtml(id))
+          res.writeHead(200, {
+            'content-type': 'text/html; charset=utf-8',
+            'cache-control': 'no-store',
+            'x-content-type-options': 'nosniff',
+            'referrer-policy': 'no-referrer',
+            'content-security-policy': presentationCsp(html),
+          })
+          res.end(Buffer.from(html, 'utf8'))
+        } catch (error) {
+          sendError(ctx, res, 404, error)
+        }
+      },
+    }
+    : null
+
+  const prototypeThumbnail: WebRoute | null = daily    ? {
       kind: 'exact',
       path: '/api/intelligent-work/daily/prototype/thumbnail',
       auth: 'required',
@@ -344,7 +478,7 @@ export function registerRoutes (
           })
           res.end(Buffer.from(svg, 'utf8'))
         } catch (error) {
-          send(res, 404, { error: error instanceof Error ? error.message : String(error) })
+          sendError(ctx, res, 404, error)
         }
       },
     }
@@ -363,7 +497,7 @@ export function registerRoutes (
         }
         const url = new URL(req.url ?? '/', 'http://local')
         const id = url.searchParams.get('id') ?? ''
-        const name = decodeURIComponent(url.pathname.slice('/api/intelligent-work/daily/prototype/asset/'.length))
+        const name = safeDecode(url.pathname.slice('/api/intelligent-work/daily/prototype/asset/'.length))
         try {
           const file = await daily.prototype.assetFile(id, name)
           res.writeHead(200, {
@@ -374,13 +508,45 @@ export function registerRoutes (
           })
           res.end(await readFile(file.path))
         } catch (error) {
-          send(res, 404, { error: error instanceof Error ? error.message : String(error) })
+          sendError(ctx, res, 404, error)
         }
       },
     }
     : null
 
   // 编程截图预览：只允许读取插件自己的 code-artifacts 目录，避免任意文件读取。
+  const memoFile: WebRoute | null = daily
+    ? {
+      kind: 'prefix',
+      path: '/api/intelligent-work/daily/memo-file',
+      auth: 'required',
+      handler: async (req, res, peer) => {
+        if (!guard(res, peer)) return
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          send(res, 405, { error: '不支持的方法' })
+          return
+        }
+        const url = new URL(req.url ?? '/', 'http://local')
+        try {
+          const info = daily.memos.file(num(url.searchParams.get('id')))
+          const bytes = await readFile(info.path)
+          const image = info.kind === 'image' && info.mime.startsWith('image/')
+          res.writeHead(200, {
+            'content-type': image ? info.mime : 'application/octet-stream',
+            'content-length': String(bytes.length),
+            'content-disposition': `${image ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(info.name)}`,
+            'cache-control': 'private, max-age=31536000, immutable',
+            'x-content-type-options': 'nosniff',
+            'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:",
+          })
+          res.end(req.method === 'HEAD' ? undefined : bytes)
+        } catch (error) {
+          sendError(ctx, res, 404, error)
+        }
+      },
+    }
+    : null
+
   const codeArtifact: WebRoute | null = daily
     ? {
       kind: 'prefix',
@@ -426,7 +592,7 @@ export function registerRoutes (
             }
             sendFile(res, 200, type, bytes, `inline; filename*=UTF-8''${encodeURIComponent(target.split(/[\\/]/).pop() || 'image')}`)
           } catch (error) {
-            send(res, 400, { error: error instanceof Error ? error.message : String(error) })
+            sendError(ctx, res, 400, error)
           }
         })()
       },
@@ -446,13 +612,13 @@ export function registerRoutes (
         }
         const url = new URL(req.url ?? '/', 'http://local')
         const id = url.searchParams.get('id') ?? ''
-        const name = decodeURIComponent(url.pathname.slice('/api/intelligent-work/daily/flowchart/asset/'.length))
+        const name = safeDecode(url.pathname.slice('/api/intelligent-work/daily/flowchart/asset/'.length))
         try {
           const file = await daily.flowchart.assetFile(id, name)
           const bytes = await readFile(file.path)
           sendResource(res, file.type, bytes)
         } catch (error) {
-          send(res, 404, { error: error instanceof Error ? error.message : String(error) })
+          sendError(ctx, res, 404, error)
         }
       },
     }
@@ -477,6 +643,14 @@ export function registerRoutes (
               return reply(200, await meetingAction(meeting, 'GET', action.slice('meeting/'.length), {}))
             } catch (error) {
               const shaped = meetingErrorBody(error)
+              return reply(shaped.status, shaped.body)
+            }
+          }
+          if (feishu && action.startsWith('feishu/')) {
+            try {
+              return reply(200, await feishuAction(feishu, 'GET', action.slice('feishu/'.length), {}, url.searchParams))
+            } catch (error) {
+              const shaped = feishuErrorBody(error)
               return reply(shaped.status, shaped.body)
             }
           }
@@ -547,21 +721,32 @@ export function registerRoutes (
         }
         if (daily && action === 'daily/excel/import-upload') {
           const bytes = await readRawBody(req, 20 * 1024 * 1024)
+          const filename = url.searchParams.get('filename') ?? ''
+          if (/\.csv$/i.test(filename)) {
+            return reply(200, await daily.excel.importCsv({
+              bytes,
+              filename,
+              title: url.searchParams.get('title') ?? '',
+            }))
+          }
           return reply(200, await daily.excel.importXlsx({
             bytes,
-            filename: url.searchParams.get('filename') ?? '',
+            filename,
             title: url.searchParams.get('title') ?? '',
           }))
         }
         // 文档模型里可能内嵌图片（base64），PPT / Word 的写入动作要放宽到与图片上限匹配的大小。
         const largeBody = action === 'daily/mindmap/import' || action === 'daily/prototype/replace' || action === 'daily/prototype/import-package'
           ? 70 * 1024 * 1024
-          : action === 'daily/mindmap/image'
-            // 5MB 图片的 base64 约 6.7MB，留出 JSON 包装余量。
-            ? 8 * 1024 * 1024
-            : action === 'daily/ppt/slide/update' || action === 'daily/ppt/import' || action === 'daily/word/block/insert' || action === 'daily/word/block/update'
-              ? 32 * 1024 * 1024
-              : MAX_BODY
+          : action === 'daily/memos/attachment/add'
+            // 10MB 附件 base64 约 13.4MB，留出 JSON 包装与文件名余量。
+            ? 16 * 1024 * 1024
+            : action === 'daily/mindmap/image'
+              // 5MB 图片的 base64 约 6.7MB，留出 JSON 包装余量。
+              ? 8 * 1024 * 1024
+              : action === 'daily/ppt/slide/update' || action === 'daily/ppt/import' || action === 'daily/word/block/insert' || action === 'daily/word/block/update'
+                ? 32 * 1024 * 1024
+                : MAX_BODY
         const body = await readBody(req, largeBody)
         if (daily && (action === 'daily/workspace/list' || action === 'daily/workspace/read')) {
           const sessionId = typeof body.sessionId === 'string' ? body.sessionId : ''
@@ -617,35 +802,42 @@ export function registerRoutes (
           }
           const info = await stat(target).catch(() => null)
           if (!info?.isFile()) return reply(400, { error: '文件不存在或不是普通文件' })
+          if (info.size > MAX_WORKSPACE_IMPORT) {
+            return reply(400, { error: `文件超过 ${String(MAX_WORKSPACE_IMPORT / 1024 / 1024)}MB 导入上限，请先拆分或压缩` })
+          }
           const extension = extname(target).toLowerCase().replace('.', '')
           const title = basename(target, extname(target)).slice(0, 200)
           const bytes = await readFile(target)
           if (extension === 'md' || extension === 'markdown' || extension === 'txt' || extension === 'html' || extension === 'htm') {
             const raw = bytes.toString('utf8')
-            // HTML 先去掉标签保留文字，交给 Word 的 Markdown 导入。
-            const text = extension === 'html' || extension === 'htm'
-              ? raw.replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<script[\s\S]*?<\/script>/gi, '')
-                .replace(/<\/(?:p|div|h[1-6]|li|tr|blockquote)>/gi, '\n')
-                .replace(/<h([1-6])[^>]*>/gi, (_m: string, level: string) => '\n' + '#'.repeat(Number(level)) + ' ')
-                .replace(/<li[^>]*>/gi, '\n- ')
-                .replace(/<[^>]+>/g, '')
-                .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
-              : raw
             const doc = await daily.word.create({ title })
-            return reply(200, { what: 'word', doc: await daily.word.importText(doc.id, { text, format: 'markdown' }) })
+            if (extension === 'html' || extension === 'htm') {
+              return reply(200, { what: 'word', doc: await daily.word.importText(doc.id, { text: raw, format: 'html' }) })
+            }
+            return reply(200, { what: 'word', doc: await daily.word.importText(doc.id, { text: raw, format: 'markdown' }) })
           }
           if (extension === 'docx') {
             const doc = await daily.word.create({ title })
             return reply(200, { what: 'word', doc: await daily.word.importDocx(doc.id, { bytes: new Uint8Array(bytes) }) })
           }
+          if (extension === 'pdf') {
+            const doc = await daily.word.create({ title })
+            return reply(200, { what: 'word', doc: await daily.word.importPdf(doc.id, { bytes: new Uint8Array(bytes) }) })
+          }
           if (extension === 'xlsx' || extension === 'xls') {
             return reply(200, { what: 'excel', doc: await daily.excel.importXlsx({ bytes: new Uint8Array(bytes), filename: basename(target) }) })
+          }
+          if (extension === 'csv') {
+            return reply(200, { what: 'excel', doc: await daily.excel.importCsv({ bytes: new Uint8Array(bytes), filename: basename(target) }) })
           }
           if (extension === 'json') {
             return reply(200, { what: 'ppt', doc: await daily.ppt.importJson(bytes.toString('utf8')) })
           }
-          // PPTX / PPT 需要一套 OOXML 解析器，当前没有：如实拒绝并建议用原生 Office 预览。
-          throw new Error(`暂不能在 AI PPT 中打开 .${extension}：请用「Office 原生预览」，或导出为 JSON 后再导入`)
+          if (extension === 'pptx') {
+            return reply(200, { what: 'ppt', doc: await daily.ppt.importPptx({ bytes: new Uint8Array(bytes), title }) })
+          }
+          // PPT 旧版二进制格式需要专用解析器：如实拒绝并建议另存为 .pptx。
+          throw new Error(`暂不能在 AI PPT 中打开 .${extension}：请用「Office 原生预览」，或将 PPT 另存为 .pptx 后再导入`)
         }
         if (daily && action === 'daily/sync-asset') {
           // 导出当前文档到会话工作区，再交给平台的数字资产上传接口（设备绑定时才可用）。
@@ -676,6 +868,14 @@ export function registerRoutes (
             return reply(200, await meetingAction(meeting, 'POST', action.slice('meeting/'.length), body))
           } catch (error) {
             const shaped = meetingErrorBody(error)
+            return reply(shaped.status, shaped.body)
+          }
+        }
+        if (feishu && action.startsWith('feishu/')) {
+          try {
+            return reply(200, await feishuAction(feishu, 'POST', action.slice('feishu/'.length), body, url.searchParams, feishuProducts))
+          } catch (error) {
+            const shaped = feishuErrorBody(error)
             return reply(shaped.status, shaped.body)
           }
         }
@@ -740,10 +940,13 @@ export function registerRoutes (
         }
         return reply(404, { error: '接口不存在' })
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        reply(400, isP2PError(error)
-          ? { error: `${message} ${error.guidance('zh')}`, code: error.code }
-          : { error: message })
+        if (isP2PError(error)) {
+          reply(400, { error: `${error.message} ${error.guidance('zh')}`, code: error.code })
+          return
+        }
+        const text = errorText(error)
+        if (text === null) ctx.logger.warn(`智慧分析请求失败：${error instanceof Error ? error.stack ?? error.message : String(error)}`)
+        reply(400, { error: text ?? GENERIC_ERROR })
       }
     },
   }
@@ -756,8 +959,10 @@ export function registerRoutes (
     ...mindmapAsset ? [mindmapAsset] : [],
     ...flowchartAsset ? [flowchartAsset] : [],
     ...prototypePreview ? [prototypePreview] : [],
+    ...presentationPage ? [presentationPage] : [],
     ...prototypeThumbnail ? [prototypeThumbnail] : [],
     ...prototypeAsset ? [prototypeAsset] : [],
+    ...memoFile ? [memoFile] : [],
     ...codeArtifact ? [codeArtifact] : [],
     api,
   ]

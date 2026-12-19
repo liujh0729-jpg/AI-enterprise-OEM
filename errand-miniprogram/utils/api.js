@@ -168,6 +168,14 @@ module.exports = {
           } catch (error) {
             body = {};
           }
+          // 401 由此处统一收口：清会话并抛出带 code=401 的错误，页面据此重登。
+          if (res.statusCode === 401 || body.code === 401) {
+            session.clear();
+            var expired = new Error(body.message || "登录已过期，请重新进入小程序");
+            expired.code = 401;
+            reject(expired);
+            return;
+          }
           if (res.statusCode >= 200 && res.statusCode < 300 && body.url) {
             resolve(body);
             return;

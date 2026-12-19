@@ -2730,6 +2730,8 @@ export function createServices() {
       marketing: marketingService,
       logistics: logisticsService,
       tax: taxService,
+      invoice: invoiceService,
+      flex: flexService,
       risks: () => riskServiceRef.current,
       chrome: () => chromeAgentService,
     },

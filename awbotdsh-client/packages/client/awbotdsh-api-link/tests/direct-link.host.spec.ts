@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RtcDataChannelTransport, type RtcDataChannel, type RtcIceCandidateInit, type RtcPeerConnection, type RtcPeerConnectionFactory, type RtcSessionDescriptionInit, type RtcStats } from '@dsh-remote/webrtc'
-import { DEFAULT_ICE_SERVERS, DirectLink, iceServersFromEnv, lanAddresses, makeDirectCode, normalizeDirectCode, type DirectLinkOptions } from '../src/mobile/direct-link.ts'
+import { DEFAULT_ICE_SERVERS, DIRECT_PAIR_MAX_FAILURES, DirectLink, iceServersFromEnv, lanAddresses, makeDirectCode, normalizeDirectCode, type DirectLinkOptions } from '../src/mobile/direct-link.ts'
 import { acceptHostClaim } from '../src/account/claim.ts'
 
 let home = ''
@@ -234,7 +234,7 @@ describe('直连配对', () => {
     for (const address of lanAddresses()) expect(endpoints.some(entry => entry.startsWith(`http://${address}:`))).toBe(true)
   })
 
-  it('错码与重复用码被拒，主机日志写明是哪种原因', async () => {
+  it('错码与重复用码被拒，错误文案不区分原因', async () => {
     const warn = vi.fn<(message: string) => void>()
     const host = new DirectLink({ name: () => '测试主机', logger: { info: vi.fn(), warn } })
     await host.start()
@@ -244,14 +244,42 @@ describe('直连配对', () => {
       const wrong = await call(host, '/direct/pair', { code: 'AAAA-AAAA', publicKey: device.publicKey })
       expect(wrong.ok).toBe(false)
       expect(String(wrong.error)).toContain('配对码无效或已过期')
-      expect(warn.mock.calls.map(call => call[0])).toContainEqual(expect.stringContaining('配对码不匹配'))
       expect((await call(host, '/direct/pair', { code: value.code, publicKey: device.publicKey })).ok).toBe(true)
       const reuse = await call(host, '/direct/pair', { code: value.code, publicKey: device.publicKey })
       expect(reuse.ok).toBe(false)
-      expect(warn.mock.calls.map(call => call[0])).toContainEqual(expect.stringContaining('没有待用配对码'))
+      // 无待用码与不匹配同一句文案：手机端无从区分码的状态。
+      expect(String(reuse.error)).toBe(String(wrong.error))
+      // 日志同样不区分原因：不出现「不匹配」「没有待用码」这类状态提示。
+      for (const line of warn.mock.calls.map(call => call[0])) expect(line).not.toMatch(/不匹配|没有待用/u)
     } finally {
       await host.stop()
     }
+  })
+
+  it('同一来源连续输错到达上限后作废待用码，重新生成后恢复', async () => {
+    const value = await link!.code()
+    const device = phone()
+    for (let attempt = 0; attempt < DIRECT_PAIR_MAX_FAILURES; attempt += 1) {
+      const reply = await call(link!, '/direct/pair', { code: 'AAAA-AAAA', publicKey: device.publicKey })
+      expect(reply.ok).toBe(false)
+      expect(String(reply.error)).toBe('配对码无效或已过期，请在电脑上重新生成')
+    }
+    // 码已作废：即使拿对也不再接受。
+    const afterVoid = await call(link!, '/direct/pair', { code: value.code, publicKey: device.publicKey })
+    expect(afterVoid.ok).toBe(false)
+    expect(String(afterVoid.error)).toBe('配对码无效或已过期，请在电脑上重新生成')
+    // 换新码即解锁，成功路径不受影响。
+    const fresh = await link!.code()
+    expect((await call(link!, '/direct/pair', { code: fresh.code, publicKey: device.publicKey })).ok).toBe(true)
+  })
+
+  it('未达上限时正确配对码仍然可用', async () => {
+    const value = await link!.code()
+    const device = phone()
+    for (let attempt = 0; attempt < DIRECT_PAIR_MAX_FAILURES - 1; attempt += 1) {
+      expect((await call(link!, '/direct/pair', { code: 'AAAA-AAAA', publicKey: device.publicKey })).ok).toBe(false)
+    }
+    expect((await call(link!, '/direct/pair', { code: value.code, publicKey: device.publicKey })).ok).toBe(true)
   })
 
   it('直连下发本机设置：AIPDD Key 与模型加密回传，无效令牌被拒', async () => {

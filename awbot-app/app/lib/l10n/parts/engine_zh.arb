@@ -283,6 +283,7 @@
   "engineProvidersSigningIn": "正在登录…",
   "engineProvidersSignInOrKey": "扫码登录平台或填写 AIPDD API Key",
   "engineProvidersOfficial": "官方",
+  "engineProvidersDeepSeekModel": "DeepSeek 模型",
   "engineProvidersAipdd": "AIPDD 模型",
   "engineProvidersAipddHint": "扫码登录平台后自动同步",
   "engineProvidersAipddNone": "扫码登录平台后自动匹配",

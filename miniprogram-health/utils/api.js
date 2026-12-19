@@ -382,9 +382,13 @@ module.exports = {
           } catch (e) {
             body = {};
           }
-          if (res.statusCode === 401) {
+          // 后端有时 200 + body.code=401，两种都要收口；body 非 JSON 时只按 statusCode 判。
+          if (res.statusCode === 401 || (body && body.code === 401)) {
+            // 本次上传带的是顾客令牌，只清顾客槽位。
             session.clearToken();
-            const expired = new Error("登录已过期，请重新进入小程序");
+            const expired = new Error(
+              (body && body.message) || "登录已过期，请重新进入小程序",
+            );
             expired.code = 401;
             reject(expired);
             return;

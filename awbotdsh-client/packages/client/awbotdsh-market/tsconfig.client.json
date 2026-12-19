@@ -9,7 +9,8 @@
     ]
   },
   "include": [
-    "src/client"
+    "src/client",
+    "src/retry.ts"
   ],
   "references": [
     {

@@ -298,12 +298,14 @@ function RuntimeError({ error, t }: { readonly error: string | undefined; readon
  * registered a page, and, when the pack is on, a switch. A pack like base
  * carries close to a hundred rows, so a long list gets a filter.
  */
-function RowsSection({ rows, t, resolveText, toggle, configure }: {
+function RowsSection({ rows, t, resolveText, toggle, configure, emptyNote }: {
   readonly rows: readonly PackageRow[]
   readonly t: Translate
   readonly resolveText: ResolveText
   readonly toggle?: RowToggles | undefined
   readonly configure?: RowConfigure | undefined
+  /** Why the list is empty when the Host could not read it, instead of the claim that the bundle has no components. */
+  readonly emptyNote?: string | undefined
 }): ReactNode {
   const [filter, setFilter] = useState('')
   // Rows display one language; matching covers every language a value carries.
@@ -319,7 +321,7 @@ function RowsSection({ rows, t, resolveText, toggle, configure }: {
         <h4 className={css.sectionTitle}>{t('partsLabel')}</h4>
         {rows.length === 0 ? null : <span className={css.sectionCount}>{partsSummary(rows, t)}</span>}
       </div>
-      {rows.length === 0 ? <p className={css.status}>{t('partsEmpty')}</p> : null}
+      {rows.length === 0 ? <p className={css.status}>{emptyNote ?? t('partsEmpty')}</p> : null}
       {rows.length > ROW_FILTER_THRESHOLD
         ? (
           <Input
@@ -383,14 +385,23 @@ function RowsSection({ rows, t, resolveText, toggle, configure }: {
 /** Declared install source and versions; unavailable files retain their recorded dependency spec. */
 function SourceSection({ pkg, t }: { readonly pkg: PackageView; readonly t: Translate }): ReactNode {
   if (pkg.source === undefined && !pkg.installed && pkg.availability === 'installation' && !pkg.optional) return null
+  // The offered spec stands in for a bundle whose files are unavailable, so the source line keeps a value to read.
+  const origin = pkg.source ?? pkg.installTarget?.spec
+  const missing = pkg.availability === 'missing'
   return (
     <section className={css.detailSection} data-plugin-source>
       <h4 className={css.sectionTitle}>{t('sourceTitle')}</h4>
       <dl className={css.facts}>
         <div>
           <dt>{t('sourceSpec')}</dt>
-          <dd>{pkg.source !== undefined ? <code>{pkg.source}</code> : pkg.availability === 'missing'
-            ? t(pkg.installed ? 'statusMissingFiles' : 'sourceNotInstalled') : t('sourceBuiltIn')}</dd>
+          <dd>
+            {origin !== undefined
+              ? <code>{origin}</code>
+              : missing ? t(pkg.installed ? 'statusMissingFiles' : 'sourceNotInstalled') : t('sourceBuiltIn')}
+            {missing && origin !== undefined
+              ? <> <Tag className={css.statusTag}>{t(pkg.installed ? 'statusMissingFiles' : 'statusNotInstalled')}</Tag></>
+              : null}
+          </dd>
         </div>
         {pkg.version === undefined
           ? null
@@ -419,7 +430,9 @@ function SourceSection({ pkg, t }: { readonly pkg: PackageView; readonly t: Tran
 
 /**
  * A bundle's enable switch on its card and its page: locked, saying why, for
- * one the Host protects; off and locked for one it cannot read.
+ * one the Host protects; off and locked only for one it cannot run on this platform.
+ * Every other problem keeps the switch available and reads beside it, so a failed
+ * probe or an unavailable installation cannot hide the way to act on it.
  */
 function EnableSwitch({ pkg, title, t, busy, onSetEnabled }: {
   readonly pkg: PackageView
@@ -428,6 +441,11 @@ function EnableSwitch({ pkg, title, t, busy, onSetEnabled }: {
   readonly busy: boolean
   readonly onSetEnabled: (enabled: boolean) => void
 }): ReactNode {
+  const error = pkg.error
+  const unsupported = error?.code === 'unsupported-platform'
+  const reason = pkg.readOnlyReason !== undefined
+    ? managementText({ code: pkg.readOnlyReason }, t)
+    : unsupported ? managementText(error, t) : undefined
   return (
     <span className={css.bundleToggle}>
       <span className={css.toggleProgress} role="status">
@@ -437,9 +455,9 @@ function EnableSwitch({ pkg, title, t, busy, onSetEnabled }: {
       <Switch
         checked={pkg.enabled}
         label={t('enableToggle', { name: title })}
-        disabled={busy || pkg.readOnlyReason !== undefined || (!pkg.enabled && pkg.error !== undefined
-          && (pkg.error.code === 'unsupported-platform' || !(pkg.availability === 'missing' && pkg.installTarget !== undefined)))}
-        {...pkg.readOnlyReason === undefined ? {} : { title: managementText({ code: pkg.readOnlyReason }, t) }}
+        // Turning off a selected bundle stays possible whatever its error says.
+        disabled={busy || pkg.readOnlyReason !== undefined || (!pkg.enabled && unsupported)}
+        {...reason === undefined ? {} : { title: reason }}
         onChange={onSetEnabled}
       />
     </span>
@@ -901,14 +919,17 @@ function PackageDetail({
             {renderFactory('settings.section.view', { id: section.id, close: onBack })}
           </section>
         ))}
-        {/* A Host error with no rows can mean the Host never read the patch, so the page does not claim the bundle has no components. */}
-        {pkg.availability === 'missing' || (pkg.error !== undefined && pkg.rows.length === 0) ? null : (<RowsSection
+        {/* A Host error with no rows can mean the Host never read the patch, so the empty list says that. */}
+        <RowsSection
           rows={pkg.rows}
           t={t}
           resolveText={resolveText}
+          emptyNote={pkg.availability === 'missing'
+            ? t(pkg.installed ? 'partsUnavailable' : 'partsNotInstalled')
+            : pkg.error === undefined ? undefined : t('partsUnread')}
           toggle={pkg.enabled ? { busy: row => busy || rowBusy(row), onSetEnabled: onSetRowEnabled } : undefined}
           configure={configure}
-        />)}
+        />
         <VersionSection
           pkg={pkg} check={versions} t={t} busy={busy} onEnsure={onEnsureVersions} onCheck={checkVersions} onUpdate={updateVersion}
         />

@@ -157,9 +157,14 @@ export class RemoteTypertGateway implements RemoteTypertGatewayTarget {
   private legacyWelcomeAcknowledged = false
   private settingsDescribeValue?: Record<string, unknown>
 
-  /** DSH <=0.1.6 cannot persist the 0.1.7 welcome acknowledgement remotely. */
+  /**
+   * Hosts before 0.1.7 reject the onboarding field before returning a usable
+   * settings snapshot. The acknowledgement is then kept client-local and a
+   * later describe is patched when one becomes available. This is applied to
+   * every Host: on a current Host the request simply succeeds normally and
+   * nothing is patched, so no version has to be known here.
+   */
   private normalizeLegacyWelcomeSettings(endpoint: string, payload: unknown, result: TypertRpcResult): TypertRpcResult | undefined {
-    if (!isLegacyRemoteHost(this.harnessVersion)) return undefined
     if (endpoint === 'settings/describe' && result.ok && isRecord(result.value)) {
       this.settingsDescribeValue = result.value
       return this.legacyWelcomeAcknowledged ? { ...result, value: patchWelcomeDescribe(result.value) } : undefined
@@ -729,13 +734,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function hasErrorCode(error: unknown, code: string): boolean {
   return error instanceof Error && 'code' in error && error.code === code
-}
-
-function isLegacyRemoteHost(version: string | undefined): boolean {
-  if (version === undefined) return false
-  const match = /^(?:dsh-)?v?(\d+)\.(\d+)\.(\d+)(?:-|$)/u.exec(version.trim())
-  if (match === null) return false
-  return Number(match[1]) === 0 && Number(match[2]) === 1 && Number(match[3]) < 7
 }
 
 function isWelcomeNoticeOperation(value: unknown): boolean {

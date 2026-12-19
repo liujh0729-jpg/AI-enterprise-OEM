@@ -21,10 +21,12 @@ export const DESKTOP_BUILD_DIRTY_ENV = 'DSH_DESKTOP_BUILD_DIRTY'
  * @returns {{ commit: string, dirty: boolean }} The commit being packaged and whether its tree was modified.
  */
 export function readDesktopBuildCommit(repositoryRoot) {
-  const git = (args) => execFileSync('git', args, { cwd: repositoryRoot, encoding: 'utf8' }).trim()
+  // Only emptiness of the status output matters, but a checkout with a large untracked tree exceeds the
+  // 1 MiB default buffer and execFileSync then fails with ENOBUFS.
+  const git = (args, maxBuffer) => execFileSync('git', args, { cwd: repositoryRoot, encoding: 'utf8', ...maxBuffer === undefined ? {} : { maxBuffer } }).trim()
   return {
     commit: git(['rev-parse', 'HEAD']),
-    dirty: git(['status', '--porcelain', '--untracked-files=normal']) !== '',
+    dirty: git(['status', '--porcelain', '--untracked-files=normal'], 256 * 1024 * 1024) !== '',
   }
 }
 

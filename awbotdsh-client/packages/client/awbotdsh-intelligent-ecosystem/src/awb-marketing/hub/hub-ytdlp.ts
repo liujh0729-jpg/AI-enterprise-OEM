@@ -8,7 +8,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import type { HubDeps, HubModule } from './hub.ts'
+import type { HubModule } from './hub.ts'
 
 export interface YtDlpFormat {
   formatId: string
@@ -195,7 +195,7 @@ export function createYtDlpModule (): HubModule {
   return {
     name: 'ytdlp',
     actions: ['ytdlp'],
-    read: async (deps, action, query) => {
+    read: async (deps, action) => {
       if (action !== 'ytdlp') throw new Error('接口不存在')
       const binary = findYtDlp(String(deps.settings().hub?.ytdlpPath ?? ''))
       return { available: Boolean(binary), binary, ffmpegAvailable: findOnPath('ffmpeg') }
@@ -205,7 +205,9 @@ export function createYtDlpModule (): HubModule {
       if (!binary) throw new Error('未找到 yt-dlp：请安装 yt-dlp 后重试（官方地址 https://github.com/yt-dlp/yt-dlp）')
       if (action === 'ytdlp/parse') {
         const url = assertMediaUrl(String(body.url || ''))
-        const result = await runYtDlp(binary, buildYtDlpArgs({ mode: 'parse', url, cookiesFile: String(body.cookiesFile || '') || undefined, proxy: String(body.proxy || '') || undefined }))
+        const cookiesFile = String(body.cookiesFile || '') || undefined
+        const proxy = String(body.proxy || '') || undefined
+        const result = await runYtDlp(binary, buildYtDlpArgs({ mode: 'parse', url, ...cookiesFile === undefined ? {} : { cookiesFile }, ...proxy === undefined ? {} : { proxy } }))
         if (result.code !== 0) throw new Error(classifyYtDlpError(result.stderr))
         const json = result.stdout.split('\n').map(line => line.trim()).find(line => line.startsWith('{'))
         if (!json) throw new Error('yt-dlp 没有返回作品信息')
@@ -218,7 +220,17 @@ export function createYtDlpModule (): HubModule {
         const dir = join(deps.dataDir(), 'ytdlp-tmp')
         mkdirSync(dir, { recursive: true })
         const template = join(dir, '%(title).80B [%(id)s].%(ext)s')
-        const result = await runYtDlp(binary, buildYtDlpArgs({ mode, url, formatId: String(body.formatId || '') || undefined, subtitleLang: String(body.subtitleLang || '') || undefined, outputTemplate: template, cookiesFile: String(body.cookiesFile || '') || undefined, proxy: String(body.proxy || '') || undefined }))
+        const formatId = String(body.formatId || '') || undefined
+        const subtitleLang = String(body.subtitleLang || '') || undefined
+        const cookiesFile = String(body.cookiesFile || '') || undefined
+        const proxy = String(body.proxy || '') || undefined
+        const result = await runYtDlp(binary, buildYtDlpArgs({
+          mode, url, outputTemplate: template,
+          ...formatId === undefined ? {} : { formatId },
+          ...subtitleLang === undefined ? {} : { subtitleLang },
+          ...cookiesFile === undefined ? {} : { cookiesFile },
+          ...proxy === undefined ? {} : { proxy },
+        }))
         if (result.code !== 0) throw new Error(classifyYtDlpError(result.stderr))
         const filePath = result.stdout.split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('[')).slice(-1)[0] || ''
         if (!filePath || !existsSync(filePath)) throw new Error('下载完成但没有找到输出文件')

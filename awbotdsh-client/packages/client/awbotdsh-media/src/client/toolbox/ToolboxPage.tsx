@@ -39,6 +39,9 @@ import {
   type ToolSearchItem,
 } from './catalog.js'
 import styles from './toolbox.module.css'
+import { DesktopAppsPage } from './DesktopAppsPage.js'
+import type { AiAgentToggleInjected } from '../ai-agent-button.js'
+import agentStyles from '../ai-agent.module.css'
 
 /** Hidden workspace the host creates on first use; keep in sync with src/toolbox/spec.ts. */
 import { TOOLS_WORKSPACE_ID } from './workspace.js'
@@ -50,6 +53,8 @@ export interface ToolboxPageProps {
   initialProjectId: string
   category?: 'video' | 'image'
   onBack: () => void
+  /** 「AI Agent」按钮注入：由宿主按页面 kind 提供，放在页头末尾。 */
+  aiAgent?: AiAgentToggleInjected
 }
 
 /** JSON 字段可能是任意值；只把字符串与数字当作文本，其余一律视为空，避免 `[object Object]`。 */
@@ -66,11 +71,14 @@ function localized(value: { readonly zh: string; readonly en: string } | undefin
 
 
 function acceptAttr(accept: ToolField['accept']): string {
-  if (accept === 'image') return 'image/*'
-  if (accept === 'video') return 'video/*'
-  if (accept === 'audio') return 'audio/*'
-  if (accept === 'video-or-image') return 'video/*,image/*'
-  return ''
+  const map: Partial<Record<NonNullable<ToolField['accept']>, string>> = {
+    image: 'image/*',
+    video: 'video/*',
+    audio: 'audio/*',
+    'video-or-image': 'video/*,image/*',
+    'audio-or-video': 'audio/*,video/*',
+  }
+  return (accept ? map[accept] : undefined) ?? ''
 }
 
 function collectMedia(value: unknown, output: string[], seen: Set<unknown>): void {
@@ -108,11 +116,14 @@ function fieldOptions(catalog: ToolModelCatalog | null, kind: ToolField['modelKi
 function inputTag(fields: readonly ToolField[], t: (key: CreationKey) => string): string {
   const upload = fields.find(field => field.type === 'upload')
   if (upload === undefined) return t('toolbox.input.text')
-  if (upload.accept === 'image') return t('toolbox.input.image')
-  if (upload.accept === 'video') return t('toolbox.input.video')
-  if (upload.accept === 'audio') return t('toolbox.input.audio')
-  if (upload.accept === 'video-or-image') return t('toolbox.input.video-or-image')
-  return t('toolbox.input.file')
+  const labels: Partial<Record<NonNullable<ToolField['accept']>, string>> = {
+    image: t('toolbox.input.image'),
+    video: t('toolbox.input.video'),
+    audio: t('toolbox.input.audio'),
+    'video-or-image': t('toolbox.input.video-or-image'),
+    'audio-or-video': t('toolbox.input.audio'),
+  }
+  return (upload.accept ? labels[upload.accept] : undefined) ?? t('toolbox.input.file')
 }
 
 /** Small tags on a tool card: input kind plus local environment requirements. */
@@ -211,7 +222,7 @@ function ResultView({ task, t, projectId }: { task: ToolTask; t: (key: CreationK
  * Native project tools page. It reads the executor catalog and model catalogs from
  * the plugin host, submits tasks, uploads media and follows task progress.
  */
-export function ToolboxPage({ t, locale, initialProjectId, category = 'video', onBack }: ToolboxPageProps): ReactElement {
+export function ToolboxPage({ t, locale, initialProjectId, category = 'video', onBack, aiAgent }: ToolboxPageProps): ReactElement {
   const [catalog, setCatalog] = useState<ToolCatalog | null>(null)
   const [models, setModels] = useState<ToolModelCatalog | null>(null)
   const [projects, setProjects] = useState<ProjectOption[]>([])
@@ -230,6 +241,11 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
   const [taskScope, setTaskScope] = useState<'current' | 'all'>('current')
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [feedback, setFeedback] = useState<{ id: string; message: string } | null>(null)
+  // 桌面软件页：在工具箱区域内替换工具列表，返回时回到原列表。
+  const [desktopApps, setDesktopApps] = useState(false)
+  const desktopAppsLabel = locale.toLowerCase().startsWith('zh') ? '桌面软件' : 'Desktop apps'
+  /** 左侧工具导航容器：选中工具后恢复它的滚动位置。 */
+  const navRef = useRef<HTMLElement | null>(null)
 
   const load = useCallback(async () => {
     setError('')
@@ -378,8 +394,15 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
   }, [])
 
   const selectKind = useCallback((kind: string) => {
+    // 记下点击前左侧列表的滚动位置：选中后列表内容可能重排（最近使用置顶），
+    // 这里把位置恢复回去，用户只看到右侧刷新，左侧导航不跳。
+    const scrolled = navRef.current?.scrollTop ?? 0
     setActiveKind(kind)
     rememberTool(kind)
+    if (navRef.current !== null) {
+      const nav = navRef.current
+      requestAnimationFrame(() => { nav.scrollTop = scrolled })
+    }
   }, [rememberTool])
 
   const pickNav = useCallback((entry: CatalogNav) => {
@@ -537,84 +560,123 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
           </select>
         </label>
         <button type="button" className={styles.ghost} aria-label={t('toolbox.refresh')} onClick={() =>{  setRefreshKey(value => value + 1); refreshTasks() }}>{t('toolbox.refresh')}</button>
+        <button
+          type="button"
+          className={`${styles.ghost} ${desktopApps ? styles.navActive : ''}`}
+          aria-pressed={desktopApps}
+          onClick={() =>{  setDesktopApps(value => !value) }}
+        >
+          {desktopAppsLabel}
+        </button>
+        {aiAgent === undefined ? null : <div className={agentStyles.headerSlot}>{aiAgent.aiAgentButton('media-tools')}</div>}
       </header>
 
       {error && <div className={styles.error} role="alert">{error}</div>}
       {models?.error && <div className={styles.warn}>{models.error}</div>}
 
-      <div className={styles.body}>
-        <nav className={styles.nav} aria-label={t('toolbox.tools')}>
-          <div className={styles.searchRow}>
-            <input
-              type="search"
-              className={styles.search}
-              value={query}
-              placeholder={t('toolbox.searchPlaceholder')}
-              aria-label={t('toolbox.searchPlaceholder')}
-              onChange={(event) =>{  setQuery(event.target.value) }}
-            />
-            {query !== '' && (
-              <button type="button" className={styles.searchClear} aria-label={t('toolbox.searchClear')} onClick={() =>{  setQuery('') }}>×</button>
-            )}
-          </div>
-          <div className={styles.chips} role="group" aria-label={t('toolbox.category')}>
-            <button type="button" className={`${styles.chip} ${categoryFilter === 'all' ? styles.chipActive : ''}`} aria-pressed={categoryFilter === 'all'} onClick={() =>{  setCategoryFilter('all') }}>{t('toolbox.category.all')}</button>
-            {TOOL_CATEGORIES.map(entry => (
-              <button
-                key={entry.id}
-                type="button"
-                className={`${styles.chip} ${categoryFilter === entry.id ? styles.chipActive : ''}`}
-                aria-pressed={categoryFilter === entry.id}
-                onClick={() =>{  setCategoryFilter(entry.id) }}
-              >
-                {t(entry.labelKey as CreationKey)}
-              </button>
-            ))}
-          </div>
+      {desktopApps
+        ? <DesktopAppsPage locale={locale} onBack={() =>{  setDesktopApps(false) }} />
+        : (
+          <div className={styles.body}>
+            <nav ref={navRef} className={styles.nav} aria-label={t('toolbox.tools')}>
+              <div className={styles.searchRow}>
+                <input
+                  type="search"
+                  className={styles.search}
+                  value={query}
+                  placeholder={t('toolbox.searchPlaceholder')}
+                  aria-label={t('toolbox.searchPlaceholder')}
+                  onChange={(event) =>{  setQuery(event.target.value) }}
+                />
+                {query !== '' && (
+                  <button type="button" className={styles.searchClear} aria-label={t('toolbox.searchClear')} onClick={() =>{  setQuery('') }}>×</button>
+                )}
+              </div>
+              <div className={styles.chips} role="group" aria-label={t('toolbox.category')}>
+                <button type="button" className={`${styles.chip} ${categoryFilter === 'all' ? styles.chipActive : ''}`} aria-pressed={categoryFilter === 'all'} onClick={() =>{  setCategoryFilter('all') }}>{t('toolbox.category.all')}</button>
+                {TOOL_CATEGORIES.map(entry => (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    className={`${styles.chip} ${categoryFilter === entry.id ? styles.chipActive : ''}`}
+                    aria-pressed={categoryFilter === entry.id}
+                    onClick={() =>{  setCategoryFilter(entry.id) }}
+                  >
+                    {t(entry.labelKey as CreationKey)}
+                  </button>
+                ))}
+              </div>
 
-          {catalog === null && (
-            <div className={styles.skeletonList} role="status" aria-busy="true" aria-label={t('toolbox.loading')}>
-              {[0, 1, 2, 3, 4].map(index => <div key={index} className={styles.skeleton} />)}
-            </div>
-          )}
+              {catalog === null && (
+                <div className={styles.skeletonList} role="status" aria-busy="true" aria-label={t('toolbox.loading')}>
+                  {[0, 1, 2, 3, 4].map(index => <div key={index} className={styles.skeleton} />)}
+                </div>
+              )}
 
-          {catalog !== null && filtering && (results.length === 0 ? (
-            <div className={styles.emptyResult} role="status">
-              <p>{t('toolbox.noMatch')}{query.trim() !== '' ? `「${query.trim()}」` : ''}</p>
-              <p className={styles.emptyHint}>{t('toolbox.noMatchHint')}</p>
-              <button type="button" className={styles.chip} onClick={() => { setQuery(''); setCategoryFilter('all') }}>{t('toolbox.clearFilters')}</button>
-            </div>
-          ) : results.map(item => (
-            <ToolCard
-              key={item.kind}
-              title={item.title}
-              desc={item.desc}
-              tags={itemTags(item, t)}
-              status={item.availability}
-              active={item.kind === activeKind}
-              pick={item.kind}
-              onSelect={pickKey}
-              t={t}
-            />
-          )))}
+              {catalog !== null && filtering && (results.length === 0 ? (
+                <div className={styles.emptyResult} role="status">
+                  <p>{t('toolbox.noMatch')}{query.trim() !== '' ? `「${query.trim()}」` : ''}</p>
+                  <p className={styles.emptyHint}>{t('toolbox.noMatchHint')}</p>
+                  <button type="button" className={styles.chip} onClick={() => { setQuery(''); setCategoryFilter('all') }}>{t('toolbox.clearFilters')}</button>
+                </div>
+              ) : results.map(item => (
+                <ToolCard
+                  key={item.kind}
+                  title={item.title}
+                  desc={item.desc}
+                  tags={itemTags(item, t)}
+                  status={item.availability}
+                  active={item.kind === activeKind}
+                  pick={item.kind}
+                  onSelect={pickKey}
+                  t={t}
+                />
+              )))}
 
-          {catalog !== null && !filtering && (
-            <>
-              {recentKinds.length > 0 && (
+              {catalog !== null && !filtering && (
                 <>
-                  <div className={styles.groupLabel}>{t('toolbox.recent')}</div>
-                  {recentKinds.map((kind) => {
-                    const item = itemsByKind.get(kind)
-                    if (item === undefined) return null
+                  {recentKinds.length > 0 && (
+                    <>
+                      <div className={styles.groupLabel}>{t('toolbox.recent')}</div>
+                      {recentKinds.map((kind) => {
+                        const item = itemsByKind.get(kind)
+                        if (item === undefined) return null
+                        return (
+                          <ToolCard
+                            key={`recent-${kind}`}
+                            title={item.title}
+                            desc={item.desc}
+                            tags={itemTags(item, t)}
+                            status={item.availability}
+                            active={kind === activeKind}
+                            pick={kind}
+                            onSelect={pickKey}
+                            t={t}
+                          />
+                        )
+                      })}
+                    </>
+                  )}
+                  <div className={styles.groupLabel}>{t('toolbox.allTools')}</div>
+                  {nav.map((entry) => {
+                    const key = entry.type === 'tool' ? entry.kind : entry.id
+                    const memberKind = entry.type === 'tool'
+                      ? entry.kind
+                      : (lastMemberByGroup[entry.id] ?? catalog.groups[entry.id]?.defaultKind ?? entry.members[0])
+                    const item = memberKind === undefined ? undefined : itemsByKind.get(memberKind)
+                    const group = entry.type === 'group' ? catalog.groups[entry.id] : undefined
+                    const isActive = entry.type === 'tool' ? activeKind === entry.kind : active?.group === entry.id
                     return (
                       <ToolCard
-                        key={`recent-${kind}`}
-                        title={item.title}
-                        desc={item.desc}
-                        tags={itemTags(item, t)}
-                        status={item.availability}
-                        active={kind === activeKind}
-                        pick={kind}
+                        key={key}
+                        title={t(entry.titleKey as CreationKey)}
+                        desc={entry.type === 'group'
+                          ? (group === undefined ? '' : t(group.descKey as CreationKey))
+                          : (item?.desc ?? '')}
+                        tags={item === undefined ? [] : itemTags(item, t)}
+                        status={item?.availability ?? 'ready'}
+                        active={isActive}
+                        pick={key}
                         onSelect={pickKey}
                         t={t}
                       />
@@ -622,280 +684,254 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
                   })}
                 </>
               )}
-              <div className={styles.groupLabel}>{t('toolbox.allTools')}</div>
-              {nav.map((entry) => {
-                const key = entry.type === 'tool' ? entry.kind : entry.id
-                const memberKind = entry.type === 'tool'
-                  ? entry.kind
-                  : (lastMemberByGroup[entry.id] ?? catalog.groups[entry.id]?.defaultKind ?? entry.members[0])
-                const item = memberKind === undefined ? undefined : itemsByKind.get(memberKind)
-                const group = entry.type === 'group' ? catalog.groups[entry.id] : undefined
-                const isActive = entry.type === 'tool' ? activeKind === entry.kind : active?.group === entry.id
-                return (
-                  <ToolCard
-                    key={key}
-                    title={t(entry.titleKey as CreationKey)}
-                    desc={entry.type === 'group'
-                      ? (group === undefined ? '' : t(group.descKey as CreationKey))
-                      : (item?.desc ?? '')}
-                    tags={item === undefined ? [] : itemTags(item, t)}
-                    status={item?.availability ?? 'ready'}
-                    active={isActive}
-                    pick={key}
-                    onSelect={pickKey}
-                    t={t}
-                  />
-                )
-              })}
-            </>
-          )}
-        </nav>
+            </nav>
 
-        <main className={styles.main}>
-          {!projectId && <div className={styles.empty}>{t('toolbox.noProject')}</div>}
-          {active === undefined && catalog === null && (
-            <section className={styles.card} aria-busy="true" aria-label={t('toolbox.loading')}>
-              <div className={styles.skeletonWide} />
-            </section>
-          )}
-          {active && (
-            <section className={styles.card}>
-              <div className={styles.cardHead}>
-                <div>
-                  <h2>{t(active.titleKey as CreationKey)}</h2>
-                  <p>{t(active.descKey as CreationKey)}</p>
-                </div>
-                {activeAvailability !== 'ready' && <span className={styles.badge}>{availabilityLabel(activeAvailability, t)}</span>}
-              </div>
-              <div className={styles.cardTags}>
-                <span className={styles.tag}>{inputTag(active.fields, t)}</span>
-                {toolFacts(active.kind).environments.map(environment => (
-                  <span key={environment} className={styles.tag}>{t(`toolbox.env.${environment}`)}</span>
-                ))}
-                {activeAvailability !== 'ready' && (
-                  <span className={`${styles.tag} ${styles.tagWarn}`}>
-                    {activeAvailability === 'missing-executor' ? t('toolbox.unavailable') : t('toolbox.noModels')}
-                  </span>
-                )}
-              </div>
-
-              {stageOptions.length > 0 && (
-                <div className={styles.steps}>
-                  {stageOptions.map((option, index) => (
-                    <span
-                      key={option.value}
-                      className={`${styles.step} ${option.value === stageValue ? styles.stepActive : ''} ${index < stageIndex ? styles.stepDone : ''}`}
-                    >
-                      {index + 1}. {localized(option.label, locale)}
-                    </span>
-                  ))}
-                </div>
+            <main className={styles.main}>
+              {!projectId && <div className={styles.empty}>{t('toolbox.noProject')}</div>}
+              {active === undefined && catalog === null && (
+                <section className={styles.card} aria-busy="true" aria-label={t('toolbox.loading')}>
+                  <div className={styles.skeletonWide} />
+                </section>
               )}
-              {stageTask !== undefined && (
-                <div className={styles.stageHint}>
-                  <span>{t('toolbox.stageCarried')}</span>
-                  {stageIndex >= 0 && stageIndex < stageOptions.length - 1 && (
-                    <button
-                      type="button"
-                      className={styles.stageNext}
-                      onClick={() =>{  setField('stage', stageOptions[stageIndex + 1]?.value ?? '') }}
-                    >
-                      {t('toolbox.nextStage')}：{localized(stageOptions[stageIndex + 1]?.label, locale)}
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {activeGroup && groupMembers.length > 1 && (
-                <div className={styles.members}>
-                  <span>{t(activeGroup.typeLabelKey as CreationKey)}</span>
-                  {groupMembers.map(member => (
-                    <button
-                      key={member.kind}
-                      type="button"
-                      className={`${styles.member} ${member.kind === active.kind ? styles.memberActive : ''}`}
-                      aria-pressed={member.kind === active.kind}
-                      onClick={() =>{  pickMember(member.kind) }}
-                    >
-                      {t(member.titleKey as CreationKey)}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <div className={styles.form}>
-                {visibleFields.map((field, index) => {
-                  const section = field.section !== undefined && (index === 0 || visibleFields[index - 1]?.section?.zh !== field.section.zh)
-                    ? <div key={`section-${field.key}`} className={styles.sectionTitle}>{localized(field.section, locale)}</div>
-                    : null
-                  const value = effective(field)
-                  const label = (
-                    <label className={styles.label} htmlFor={`toolbox-${field.key}`}>
-                      {localized(field.label, locale)}
-                      {field.hint && <span className={styles.hint}>{localized(field.hint, locale)}</span>}
-                    </label>
-                  )
-                  let control: ReactElement
-                  if (field.type === 'textarea') {
-                    control = <textarea id={`toolbox-${field.key}`} rows={4} value={typeof value === 'string' ? value : ''} placeholder={localized(field.placeholder, locale)} onChange={(event) =>{  setField(field.key, event.target.value) }} />
-                  } else if (field.type === 'select') {
-                    control = (
-                      <select id={`toolbox-${field.key}`} value={typeof value === 'string' ? value : ''} onChange={(event) =>{  setField(field.key, event.target.value) }}>
-                        {field.options?.map(option => (
-                          <option key={option.value} value={option.value}>{localized(option.label, locale)}</option>
-                        ))}
-                      </select>
-                    )
-                  } else if (field.type === 'switch') {
-                    control = <input id={`toolbox-${field.key}`} type="checkbox" checked={value === true} onChange={(event) =>{  setField(field.key, event.target.checked) }} />
-                  } else if (field.type === 'number') {
-                    control = <input id={`toolbox-${field.key}`} type="number" min={field.min} max={field.max} step={field.step} value={typeof value === 'number' ? value : ''} onChange={(event) =>{  setField(field.key, event.target.value === '' ? undefined : Number(event.target.value)) }} />
-                  } else if (field.type === 'model') {
-                    const options = optionsFor(field.modelKind)
-                    const fallback = modelDefault(field)
-                    const stored = typeof value === 'string' && value !== '' ? value : ''
-                    const selected = stored === '' ? FOLLOW_MODEL_VALUE : stored
-                    const resolved = selected === FOLLOW_MODEL_VALUE ? fallback : selected
-                    const merged = resolved !== '' && !options.some(option => option.id === resolved)
-                      ? [{ id: resolved, name: resolved }, ...options]
-                      : options
-                    const chosen = options.find(option => option.id === resolved) ?? { id: resolved, name: resolved }
-                    const { channel } = splitModelChoice(chosen)
-                    const source = selected === FOLLOW_MODEL_VALUE ? t('toolbox.modelFromSettings') : t('toolbox.modelSelected')
-                    const hint = options.length === 0
-                      ? t('toolbox.noModels')
-                      : `${source} · ${t('toolbox.modelChannel')}: ${channel || t('toolbox.modelChannelUnknown')}`
-                    control = (
-                      <>
-                        <select id={`toolbox-${field.key}`} value={selected} onChange={(event) =>{  setField(field.key, event.target.value) }}>
-                          <option value={FOLLOW_MODEL_VALUE}>{t('toolbox.modelFollow')}</option>
-                          {merged.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
-                        </select>
-                        <span className={styles.modelHint}>{hint}</span>
-                      </>
-                    )
-                  } else if (field.type === 'upload') {
-                    const files = Array.isArray(value) ? value as UploadedFile[] : []
-                    control = (
-                      <div className={styles.upload}>
-                        <label className={styles.uploadButton}>
-                          {uploading[field.key] ? t('toolbox.uploading') : t('toolbox.chooseFile')}
-                          <input type="file" accept={acceptAttr(field.accept)} multiple={field.multiple} aria-label={localized(field.label, locale)} onChange={(event) => { void upload(field, event.target.files); event.target.value = '' }} />
-                        </label>
-                        <div className={styles.files}>
-                          {files.map((file, fileIndex) => (
-                            <span key={`${file.relative}-${fileIndex}`} className={styles.file}>
-                              <a href={file.url} target="_blank" rel="noreferrer">{file.name || file.relative}</a>
-                              <button type="button" aria-label={`${t('toolbox.remove')} ${file.name || file.relative}`} onClick={() =>{  removeUpload(field, fileIndex) }}>{t('toolbox.remove')}</button>
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    )
-                  } else if (field.type === 'box') {
-                    control = <input id={`toolbox-${field.key}`} type="text" value={typeof value === 'string' ? value : ''} placeholder="x,y,width,height (0-1)" onChange={(event) =>{  setField(field.key, event.target.value) }} />
-                  } else {
-                    control = <input id={`toolbox-${field.key}`} type="text" value={typeof value === 'string' ? value : ''} placeholder={localized(field.placeholder, locale)} onChange={(event) =>{  setField(field.key, event.target.value) }} />
-                  }
-                  return (
-                    <div key={field.key} className={styles.field}>
-                      {section}
-                      {label}
-                      {control}
+              {active && (
+                <section className={styles.card}>
+                  <div className={styles.cardHead}>
+                    <div>
+                      <h2>{t(active.titleKey as CreationKey)}</h2>
+                      <p>{t(active.descKey as CreationKey)}</p>
                     </div>
-                  )
-                })}
-              </div>
+                    {activeAvailability !== 'ready' && <span className={styles.badge}>{availabilityLabel(activeAvailability, t)}</span>}
+                  </div>
+                  <div className={styles.cardTags}>
+                    <span className={styles.tag}>{inputTag(active.fields, t)}</span>
+                    {toolFacts(active.kind).environments.map(environment => (
+                      <span key={environment} className={styles.tag}>{t(`toolbox.env.${environment}`)}</span>
+                    ))}
+                    {activeAvailability !== 'ready' && (
+                      <span className={`${styles.tag} ${styles.tagWarn}`}>
+                        {activeAvailability === 'missing-executor' ? t('toolbox.unavailable') : t('toolbox.noModels')}
+                      </span>
+                    )}
+                  </div>
 
-              <div className={styles.actions}>
-                <button type="button" className={styles.primary} disabled={busy || !active.available || !projectId} onClick={() => { void submit() }}>
-                  {busy ? '…' : t('toolbox.submit')}
-                </button>
-                <button type="button" className={styles.ghost} onClick={reset}>{t('toolbox.reset')}</button>
-              </div>
-            </section>
-          )}
-
-          <section className={styles.card}>
-            <div className={styles.cardHead}>
-              <h2>{t('toolbox.tasks')}</h2>
-              <div className={styles.chips} role="group" aria-label={t('toolbox.taskScope')}>
-                <button
-                  type="button"
-                  className={`${styles.chip} ${taskScope === 'current' ? styles.chipActive : ''}`}
-                  aria-pressed={taskScope === 'current'}
-                  onClick={() =>{  setTaskScope('current') }}
-                >
-                  {t('toolbox.taskScope.current')}
-                </button>
-                <button
-                  type="button"
-                  className={`${styles.chip} ${taskScope === 'all' ? styles.chipActive : ''}`}
-                  aria-pressed={taskScope === 'all'}
-                  onClick={() =>{  setTaskScope('all') }}
-                >
-                  {t('toolbox.taskScope.all')} ({tasks.length})
-                </button>
-              </div>
-            </div>
-            {visibleTasks.length === 0 && <div className={styles.empty}>{t('toolbox.noTasks')}</div>}
-            {visibleTasks.map((task) => {
-              const total = Math.max(1, task.progress.total)
-              const percent = Math.min(100, Math.round(task.progress.done * 100 / total))
-              const title = itemsByKind.get(task.kind)?.title ?? task.kind
-              const reason = taskFailureText(task)
-              const open = collapsed[task.id] !== true
-              const running = task.status === 'running' || task.status === 'queued'
-              return (
-                <article key={task.id} className={styles.task}>
-                  <div className={styles.taskHead}>
-                    <TaskStatusLabel status={task.status} t={t} />
-                    {taskScope === 'all' && <span className={styles.taskTool}>{title}</span>}
-                    <span className={styles.taskMeta}>{new Date(task.createdAt).toLocaleString()} · {task.progress.label}</span>
-                    <div className={styles.taskActions}>
-                      <button
-                        type="button"
-                        className={styles.ghost}
-                        disabled={!itemsByKind.has(task.kind)}
-                        aria-label={`${t('toolbox.reuse')}：${title}`}
-                        onClick={() =>{  reuseTask(task) }}
-                      >
-                        {t('toolbox.reuse')}
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.ghost}
-                        aria-label={`${t('toolbox.copyParams')}：${title}`}
-                        onClick={() => { void copy(task.id, JSON.stringify(task.input, null, 2)) }}
-                      >
-                        {t('toolbox.copyParams')}
-                      </button>
-                      {running && (
-                        <button type="button" className={styles.ghost} aria-label={`${t('toolbox.cancel')}：${title}`} onClick={() => { void cancel(task.id) }}>{t('toolbox.cancel')}</button>
-                      )}
-                      {task.result !== undefined && (
-                        <button type="button" className={styles.ghost} aria-expanded={open} onClick={() =>{  toggleResult(task.id) }}>
-                          {open ? t('toolbox.hideResult') : t('toolbox.viewResult')}
+                  {stageOptions.length > 0 && (
+                    <div className={styles.steps}>
+                      {stageOptions.map((option, index) => (
+                        <span
+                          key={option.value}
+                          className={`${styles.step} ${option.value === stageValue ? styles.stepActive : ''} ${index < stageIndex ? styles.stepDone : ''}`}
+                        >
+                          {index + 1}. {localized(option.label, locale)}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {stageTask !== undefined && (
+                    <div className={styles.stageHint}>
+                      <span>{t('toolbox.stageCarried')}</span>
+                      {stageIndex >= 0 && stageIndex < stageOptions.length - 1 && (
+                        <button
+                          type="button"
+                          className={styles.stageNext}
+                          onClick={() =>{  setField('stage', stageOptions[stageIndex + 1]?.value ?? '') }}
+                        >
+                          {t('toolbox.nextStage')}：{localized(stageOptions[stageIndex + 1]?.label, locale)}
                         </button>
                       )}
                     </div>
-                  </div>
-                  <div className={styles.progress}><span style={{ width: `${percent}%` }} /></div>
-                  {feedback !== null && feedback.id === task.id && <div className={styles.feedback} role="status">{feedback.message}</div>}
-                  {reason !== '' && (
-                    <div className={styles.taskError}>
-                      <span className={styles.taskErrorText}>{reason}</span>
-                      <button type="button" className={styles.ghost} aria-label={`${t('toolbox.copyError')}：${title}`} onClick={() => { void copy(`${task.id}-error`, reason) }}>{t('toolbox.copyError')}</button>
+                  )}
+
+                  {activeGroup && groupMembers.length > 1 && (
+                    <div className={styles.members}>
+                      <span>{t(activeGroup.typeLabelKey as CreationKey)}</span>
+                      {groupMembers.map(member => (
+                        <button
+                          key={member.kind}
+                          type="button"
+                          className={`${styles.member} ${member.kind === active.kind ? styles.memberActive : ''}`}
+                          aria-pressed={member.kind === active.kind}
+                          onClick={() =>{  pickMember(member.kind) }}
+                        >
+                          {t(member.titleKey as CreationKey)}
+                        </button>
+                      ))}
                     </div>
                   )}
-                  {feedback !== null && feedback.id === `${task.id}-error` && <div className={styles.feedback} role="status">{feedback.message}</div>}
-                  {open && <ResultView task={task} t={t} projectId={projectId} />}
-                </article>
-              )
-            })}
-          </section>
-        </main>
-      </div>
+
+                  <div className={styles.form}>
+                    {visibleFields.map((field, index) => {
+                      const section = field.section !== undefined && (index === 0 || visibleFields[index - 1]?.section?.zh !== field.section.zh)
+                        ? <div key={`section-${field.key}`} className={styles.sectionTitle}>{localized(field.section, locale)}</div>
+                        : null
+                      const value = effective(field)
+                      const label = (
+                        <label className={styles.label} htmlFor={`toolbox-${field.key}`}>
+                          {localized(field.label, locale)}
+                          {field.hint && <span className={styles.hint}>{localized(field.hint, locale)}</span>}
+                        </label>
+                      )
+                      let control: ReactElement
+                      if (field.type === 'textarea') {
+                        control = <textarea id={`toolbox-${field.key}`} rows={4} value={typeof value === 'string' ? value : ''} placeholder={localized(field.placeholder, locale)} onChange={(event) =>{  setField(field.key, event.target.value) }} />
+                      } else if (field.type === 'select') {
+                        control = (
+                          <select id={`toolbox-${field.key}`} value={typeof value === 'string' ? value : ''} onChange={(event) =>{  setField(field.key, event.target.value) }}>
+                            {field.options?.map(option => (
+                              <option key={option.value} value={option.value}>{localized(option.label, locale)}</option>
+                            ))}
+                          </select>
+                        )
+                      } else if (field.type === 'switch') {
+                        control = <input id={`toolbox-${field.key}`} type="checkbox" checked={value === true} onChange={(event) =>{  setField(field.key, event.target.checked) }} />
+                      } else if (field.type === 'number') {
+                        control = <input id={`toolbox-${field.key}`} type="number" min={field.min} max={field.max} step={field.step} value={typeof value === 'number' ? value : ''} onChange={(event) =>{  setField(field.key, event.target.value === '' ? undefined : Number(event.target.value)) }} />
+                      } else if (field.type === 'model') {
+                        const options = optionsFor(field.modelKind)
+                        const fallback = modelDefault(field)
+                        const stored = typeof value === 'string' && value !== '' ? value : ''
+                        const selected = stored === '' ? FOLLOW_MODEL_VALUE : stored
+                        const resolved = selected === FOLLOW_MODEL_VALUE ? fallback : selected
+                        const merged = resolved !== '' && !options.some(option => option.id === resolved)
+                          ? [{ id: resolved, name: resolved }, ...options]
+                          : options
+                        const chosen = options.find(option => option.id === resolved) ?? { id: resolved, name: resolved }
+                        const { channel } = splitModelChoice(chosen)
+                        const source = selected === FOLLOW_MODEL_VALUE ? t('toolbox.modelFromSettings') : t('toolbox.modelSelected')
+                        const hint = options.length === 0
+                          ? t('toolbox.noModels')
+                          : `${source} · ${t('toolbox.modelChannel')}: ${channel || t('toolbox.modelChannelUnknown')}`
+                        control = (
+                          <>
+                            <select id={`toolbox-${field.key}`} value={selected} onChange={(event) =>{  setField(field.key, event.target.value) }}>
+                              <option value={FOLLOW_MODEL_VALUE}>{t('toolbox.modelFollow')}</option>
+                              {merged.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
+                            </select>
+                            <span className={styles.modelHint}>{hint}</span>
+                          </>
+                        )
+                      } else if (field.type === 'upload') {
+                        const files = Array.isArray(value) ? value as UploadedFile[] : []
+                        control = (
+                          <div className={styles.upload}>
+                            <label className={styles.uploadButton}>
+                              {uploading[field.key] ? t('toolbox.uploading') : t('toolbox.chooseFile')}
+                              <input type="file" accept={acceptAttr(field.accept)} multiple={field.multiple} aria-label={localized(field.label, locale)} onChange={(event) => { void upload(field, event.target.files); event.target.value = '' }} />
+                            </label>
+                            <div className={styles.files}>
+                              {files.map((file, fileIndex) => (
+                                <span key={`${file.relative}-${fileIndex}`} className={styles.file}>
+                                  <a href={file.url} target="_blank" rel="noreferrer">{file.name || file.relative}</a>
+                                  <button type="button" aria-label={`${t('toolbox.remove')} ${file.name || file.relative}`} onClick={() =>{  removeUpload(field, fileIndex) }}>{t('toolbox.remove')}</button>
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )
+                      } else if (field.type === 'box') {
+                        control = <input id={`toolbox-${field.key}`} type="text" value={typeof value === 'string' ? value : ''} placeholder="x,y,width,height (0-1)" onChange={(event) =>{  setField(field.key, event.target.value) }} />
+                      } else {
+                        control = <input id={`toolbox-${field.key}`} type="text" value={typeof value === 'string' ? value : ''} placeholder={localized(field.placeholder, locale)} onChange={(event) =>{  setField(field.key, event.target.value) }} />
+                      }
+                      return (
+                        <div key={field.key} className={styles.field}>
+                          {section}
+                          {label}
+                          {control}
+                        </div>
+                      )
+                    })}
+                  </div>
+
+                  <div className={styles.actions}>
+                    <button type="button" className={styles.primary} disabled={busy || !active.available || !projectId} onClick={() => { void submit() }}>
+                      {busy ? '…' : t('toolbox.submit')}
+                    </button>
+                    <button type="button" className={styles.ghost} onClick={reset}>{t('toolbox.reset')}</button>
+                  </div>
+                </section>
+              )}
+
+              <section className={styles.card}>
+                <div className={styles.cardHead}>
+                  <h2>{t('toolbox.tasks')}</h2>
+                  <div className={styles.chips} role="group" aria-label={t('toolbox.taskScope')}>
+                    <button
+                      type="button"
+                      className={`${styles.chip} ${taskScope === 'current' ? styles.chipActive : ''}`}
+                      aria-pressed={taskScope === 'current'}
+                      onClick={() =>{  setTaskScope('current') }}
+                    >
+                      {t('toolbox.taskScope.current')}
+                    </button>
+                    <button
+                      type="button"
+                      className={`${styles.chip} ${taskScope === 'all' ? styles.chipActive : ''}`}
+                      aria-pressed={taskScope === 'all'}
+                      onClick={() =>{  setTaskScope('all') }}
+                    >
+                      {t('toolbox.taskScope.all')} ({tasks.length})
+                    </button>
+                  </div>
+                </div>
+                {visibleTasks.length === 0 && <div className={styles.empty}>{t('toolbox.noTasks')}</div>}
+                {visibleTasks.map((task) => {
+                  const total = Math.max(1, task.progress.total)
+                  const percent = Math.min(100, Math.round(task.progress.done * 100 / total))
+                  const title = itemsByKind.get(task.kind)?.title ?? task.kind
+                  const reason = taskFailureText(task)
+                  const open = collapsed[task.id] !== true
+                  const running = task.status === 'running' || task.status === 'queued'
+                  return (
+                    <article key={task.id} className={styles.task}>
+                      <div className={styles.taskHead}>
+                        <TaskStatusLabel status={task.status} t={t} />
+                        {taskScope === 'all' && <span className={styles.taskTool}>{title}</span>}
+                        <span className={styles.taskMeta}>{new Date(task.createdAt).toLocaleString()} · {task.progress.label}</span>
+                        <div className={styles.taskActions}>
+                          <button
+                            type="button"
+                            className={styles.ghost}
+                            disabled={!itemsByKind.has(task.kind)}
+                            aria-label={`${t('toolbox.reuse')}：${title}`}
+                            onClick={() =>{  reuseTask(task) }}
+                          >
+                            {t('toolbox.reuse')}
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.ghost}
+                            aria-label={`${t('toolbox.copyParams')}：${title}`}
+                            onClick={() => { void copy(task.id, JSON.stringify(task.input, null, 2)) }}
+                          >
+                            {t('toolbox.copyParams')}
+                          </button>
+                          {running && (
+                            <button type="button" className={styles.ghost} aria-label={`${t('toolbox.cancel')}：${title}`} onClick={() => { void cancel(task.id) }}>{t('toolbox.cancel')}</button>
+                          )}
+                          {task.result !== undefined && (
+                            <button type="button" className={styles.ghost} aria-expanded={open} onClick={() =>{  toggleResult(task.id) }}>
+                              {open ? t('toolbox.hideResult') : t('toolbox.viewResult')}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <div className={styles.progress}><span style={{ width: `${percent}%` }} /></div>
+                      {feedback !== null && feedback.id === task.id && <div className={styles.feedback} role="status">{feedback.message}</div>}
+                      {reason !== '' && (
+                        <div className={styles.taskError}>
+                          <span className={styles.taskErrorText}>{reason}</span>
+                          <button type="button" className={styles.ghost} aria-label={`${t('toolbox.copyError')}：${title}`} onClick={() => { void copy(`${task.id}-error`, reason) }}>{t('toolbox.copyError')}</button>
+                        </div>
+                      )}
+                      {feedback !== null && feedback.id === `${task.id}-error` && <div className={styles.feedback} role="status">{feedback.message}</div>}
+                      {open && <ResultView task={task} t={t} projectId={projectId} />}
+                    </article>
+                  )
+                })}
+              </section>
+            </main>
+          </div>
+        )}
     </div>
   )
 }

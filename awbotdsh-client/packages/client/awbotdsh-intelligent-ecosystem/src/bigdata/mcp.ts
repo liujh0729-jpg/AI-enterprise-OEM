@@ -24,7 +24,8 @@ const TOOLS = [
         limit: { type: 'number', minimum: 1, maximum: 2000 },
         scene: { type: 'string', description: 'Purpose declaration; required for network-side queries.' },
       },
-      required: ['dataset'],
+      // MCP 调用方不是 owner/tool，service 对非本机请求强制要求 scene（service.ts normalizeQuery）。
+      required: ['dataset', 'scene'],
     },
   },
   {
@@ -147,7 +148,7 @@ async function callTool(service: BigDataService, name: string, args: Record<stri
   } catch (error) {
     const payload = isP2PError(error)
       ? { error_code: error.code, error_message: error.message, guidance: error.guidance('en') }
-      : { error_code: 'BIGDATA_ERROR', error_message: failureMessage(error) }
+      : { error_code: 'BIGDATA_ERROR', error_message: failureMessage(error), guidance: '请到「应用基础设置 → P2P 设置」查看状态并同步后重试。' }
     return { content: [{ type: 'text', text: JSON.stringify(payload) }], isError: true }
   }
 }

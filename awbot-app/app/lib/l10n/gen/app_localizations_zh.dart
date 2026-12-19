@@ -2065,6 +2065,11 @@ class L10nZh extends L10n {
   String get awbotDirectPaired => '直连已建立，可与电脑互发消息';
 
   @override
+  String awbotMachineCode(String code) {
+    return '本机机器码 $code';
+  }
+
+  @override
   String get awbotDirectReplyFailed => '本机引擎未运行，消息已收到但未执行';
 
   @override
@@ -7145,6 +7150,9 @@ class L10nZh extends L10n {
 
   @override
   String get engineProvidersOfficial => '官方';
+
+  @override
+  String get engineProvidersDeepSeekModel => 'DeepSeek 模型';
 
   @override
   String get engineProvidersAipdd => 'AIPDD 模型';
@@ -16073,6 +16081,9 @@ class L10nZh extends L10n {
   String get remoteAwbotPaired => '已配对，点按切换';
 
   @override
+  String get remoteDirectPlaintextHint => '局域网直连使用明文传输（HTTP），令牌可能被同一网络内的设备嗅探；仅建议在可信网络使用。';
+
+  @override
   String get remoteDirectTunnelFailed => '直连隧道没连上：这台电脑没有给出可用的通道';
 
   @override
@@ -16739,6 +16750,47 @@ class L10nZh extends L10n {
 
   @override
   String get searchKwRemoteCompactHistory => '精简 简洁 历史 工具 传输 流量 远程 compact slim lite';
+
+  @override
+  String get remoteUnbindTitle => '解绑服务器？';
+
+  @override
+  String remoteUnbindBody(String origin) {
+    return '解绑后这台手机将无法再连接 $origin。';
+  }
+
+  @override
+  String get remoteUnbind => '解绑';
+
+  @override
+  String get remoteRemove => '移除';
+
+  @override
+  String get remoteSwitch => '切换';
+
+  @override
+  String get remoteCurrentServer => '当前服务器';
+
+  @override
+  String get remoteBoundServers => '已绑定服务器';
+
+  @override
+  String get remoteBindCodeLabel => '绑定码';
+
+  @override
+  String get remoteBindCodeHint => 'XXXX-XXXX（平台「我的设备」生成）';
+
+  @override
+  String get remoteBindWithCode => '用绑定码绑定';
+
+  @override
+  String get remoteClaimInvalid => '请输入服务器地址和 XXXX-XXXX 绑定码';
+
+  @override
+  String get remoteUnbindFailed => '解绑失败';
+
+  @override
+  String get remoteOrAccountLogin => '或使用账号登录（备用）';
 
   @override
   String get remotePairEntry => '扫码配对电脑';
@@ -20605,6 +20657,48 @@ class L10nZh extends L10n {
 
   @override
   String get tavernReportCounts => '里面有';
+
+  @override
+  String get tavernCountWorldInfoBooks => '世界书';
+
+  @override
+  String get tavernCountEntriesStored => '世界书条目';
+
+  @override
+  String get tavernCountEntriesEnabled => '启用的条目';
+
+  @override
+  String get tavernCountEntriesDisabled => '关闭的条目';
+
+  @override
+  String get tavernCountRegexScripts => '正则脚本';
+
+  @override
+  String get tavernCountRegexIncompatible => '不兼容的正则';
+
+  @override
+  String get tavernCountScripts => '脚本';
+
+  @override
+  String get tavernCountHelperScripts => '酒馆助手脚本';
+
+  @override
+  String get tavernCountHtmlFragments => 'HTML 片段';
+
+  @override
+  String get tavernCountAssets => '资源';
+
+  @override
+  String get tavernCountEmbeddedFiles => '内嵌文件';
+
+  @override
+  String get tavernCountPrompts => '提示词';
+
+  @override
+  String get tavernCountMacroOccurrences => '宏';
+
+  @override
+  String get tavernCountDecoratorLines => '装饰器';
 
   @override
   String get tavernReportFindings => '没执行或要留意的';

@@ -27,7 +27,7 @@
 | `asset` | 资产交易 | 11 | `asset.md` |
 | `assistant` | 页面副驾 | 4 | `assistant.md` |
 | `bi` | BI智能分析 | 58 | `bi.md` |
-| `bot-hosts` | bot-hosts | 21 | `bot-hosts.md` |
+| `bot-hosts` | bot-hosts | 19 | `bot-hosts.md` |
 | `brand-mall` | brand-mall | 66 | `brand-mall.md` |
 | `capabilities` | 能力开通 | 4 | `capabilities.md` |
 | `card-shop` | card-shop | 46 | `card-shop.md` |

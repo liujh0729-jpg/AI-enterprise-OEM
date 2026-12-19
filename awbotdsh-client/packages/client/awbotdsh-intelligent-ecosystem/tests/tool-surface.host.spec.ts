@@ -3,6 +3,7 @@ import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { insightTools } from '../src/tools.ts'
 import { commentSignalTools } from '../src/media-comments.ts'
 import { intelTools } from '../src/intel/tools.ts'
+import { insightAdminTools } from '../src/insight-admin-tools.ts'
 import { assetTools } from '../src/asset/tools.ts'
 import { assetNetworkDownloadTools } from '../src/assets-tools.ts'
 import { scorecardTools } from '../src/scorecard/tools.ts'
@@ -13,9 +14,13 @@ import { mindmapTools } from '../src/daily/mindmap/tools.ts'
 import { flowchartTools } from '../src/daily/flowchart/tools.ts'
 import { prototypeTools } from '../src/daily/prototype/tools.ts'
 import { codeTools } from '../src/daily/code/tools.ts'
+import { uiUxTools } from '../src/daily/ui-ux-tools.ts'
+import { feishuTools } from '../src/feishu/public.ts'
 import { marketingTools as platformMarketingTools } from '../src/marketing/tools.ts'
 import { marketingTools as localMarketingTools } from '../src/awb-marketing/tools.ts'
 import { supplyTools } from '../src/supply/tools.ts'
+import { meetingTools } from '../src/meeting/tools.ts'
+import { mailTools } from '../src/mail/tools.ts'
 
 const exec = { signal: new AbortController().signal } as never
 
@@ -29,6 +34,7 @@ function registeredSurface (): ToolDefinition[] {
     ...insightTools({} as never),
     ...commentSignalTools({} as never),
     ...intelTools({} as never),
+    ...insightAdminTools({ service: {} as never }),
     ...assetTools(),
     ...scorecardTools(),
     ...assetNetworkDownloadTools({}),
@@ -40,12 +46,17 @@ function registeredSurface (): ToolDefinition[] {
     ...flowchartTools({} as never),
     ...prototypeTools({} as never, {} as never),
     ...codeTools({} as never),
+    ...uiUxTools(),
+    ...feishuTools({} as never),
     ...localMarketingTools({} as never),
+    ...supplyTools({} as never),
+    ...meetingTools({} as never),
+    ...mailTools({} as never),
   ]
 }
 
-/** 允许的域前缀：与工具名一一对应，不按模块名推断。 */
-const DOMAIN_PREFIXES = ['intelligent_work_', 'daily_', 'knowledge_', 'security_', 'bigdata_', 'marketing_', 'persona_']
+/** 允许的域前缀：与工具名一一对应，不按模块名推断。`insight_` 是管理台动作分发工具（insight_admin）。 */
+const DOMAIN_PREFIXES = ['intelligent_work_', 'insight_', 'daily_', 'knowledge_', 'security_', 'bigdata_', 'marketing_', 'persona_', 'supply_', 'meeting_', 'mailbox', 'feishu_']
 
 /** 说明必须同时给出中文与英文（英文段以「英文：/英文:」开头）。 */
 function hasBilingualDescription (description: string): boolean {
@@ -76,16 +87,25 @@ const DEFERRED = new Set([
   'daily_flowchart_list', 'daily_flowchart_get', 'daily_flowchart_create', 'daily_flowchart_update',
   'daily_flowchart_apply', 'daily_flowchart_export',
   'daily_prototype_list', 'daily_prototype_get', 'daily_prototype_create', 'daily_prototype_import',
-  'daily_prototype_update', 'daily_prototype_apply', 'daily_prototype_text_patch', 'daily_prototype_export',
+  'daily_prototype_update', 'daily_prototype_apply', 'daily_prototype_text_patch', 'daily_prototype_export', 'daily_prototype_generate_image',
   'daily_code_project', 'daily_code_doctor', 'daily_code_scripts', 'daily_code_open', 'daily_code_git',
   'daily_code_stop', 'daily_code_log', 'daily_code_preview', 'daily_code_artifacts', 'daily_code_package',
   'daily_code_wechat', 'daily_code_android', 'daily_code_ios', 'daily_word_block_update', 'daily_word_apply', 'daily_word_generate', 'daily_word_import', 'daily_ppt_apply', 'daily_ppt_generate', 'daily_prototype_design',
   // 编程卡片：13 个工具全部延迟，避免常驻挤占上下文。
   'daily_code_project', 'daily_code_doctor', 'daily_code_scripts', 'daily_code_open', 'daily_code_git',
   'daily_code_run', 'daily_code_stop', 'daily_code_log', 'daily_code_preview', 'daily_code_artifacts',
-  'daily_code_package', 'daily_code_wechat', 'daily_code_android',
+  'daily_code_package', 'daily_code_wechat', 'daily_code_android', 'daily_code_worktree',
+  'daily_local_table_view', 'daily_research_project_create', 'daily_research_literature', 'daily_research_outline',
+  'daily_research_section_generate', 'daily_research_experiment_run', 'daily_research_review', 'daily_research_archive',
+  // UI/UX 设计知识库：按需查询设计系统与规则，避免常驻上下文。
+  'daily_ui_ux',
+  // 飞书接入：状态 + 9 个业务域 + 白名单 CLI 兜底，全部按需加载。
+  'feishu_status', 'feishu_im', 'feishu_docs', 'feishu_drive', 'feishu_base', 'feishu_calendar',
+  'feishu_meeting', 'feishu_mail', 'feishu_task', 'feishu_whiteboard', 'feishu_cli',
   // 电商情报：本机库全量聚合，结果体量大。
   'intelligent_work_intel_feed', 'intelligent_work_intel_digest', 'intelligent_work_intel_creators',
+  // 管理台动作分发：单个工具承载整张写操作面，按需加载。
+  'insight_admin',
   // 平台营销数据：十几个只读数据工具，按需加载。
   'intelligent_work_acquisition_leads', 'intelligent_work_acquisition_dashboard',
   'intelligent_work_seo_keywords', 'intelligent_work_seo_clusters', 'intelligent_work_seo_rank_history',
@@ -96,12 +116,25 @@ const DEFERRED = new Set([
   'bigdata_query', 'intelligent_work_prospect_mine',
   // P2P 资产下载：宿主缺少该能力时也要可诊断，故延迟加载。
   'intelligent_work_asset_network_download',
+  // Office 文档检查与 PPT 自动修复：用完即查，不常驻上下文。
+  'daily_word_check', 'daily_word_format', 'daily_word_less_ai_tone', 'daily_excel_check', 'daily_ppt_check', 'daily_ppt_fix',
+  'daily_word_toc', 'daily_word_comment', 'daily_word_revisions', 'daily_word_properties', 'daily_word_mail_merge', 'daily_pdf_to_office', 'daily_office_search', 'daily_office_ask', 'daily_code_superpowers',
+  'daily_excel_audit', 'daily_word_insights', 'daily_word_diff', 'daily_ppt_outline', 'daily_pdf_text_diff',
+  'daily_collection_rule_validate', 'daily_diagram_render', 'daily_flowchart_from_mermaid', 'daily_journal_calendar',
+  'daily_mermaid_diagrams', 'daily_mindmap_from_mermaid', 'daily_pdf_outline', 'daily_quick_search',
+  'daily_subtitle_convert', 'daily_pdf_fill_form', 'daily_pdf_ocr', 'daily_office_merge', 'daily_word_footnote', 'daily_word_bookmark',
+  'daily_presentation_from_outline', 'daily_prototype_library',
+  'daily_excel_validation', 'daily_excel_filter', 'daily_excel_chart', 'daily_excel_pivot', 'daily_excel_comment',
+  'daily_ppt_master', 'daily_ppt_chart', 'daily_ppt_animation',
+  'daily_presentation_create', 'daily_presentation_frame_add', 'daily_presentation_check',
+  'daily_presentation_frame_move', 'daily_presentation_frame_remove', 'daily_presentation_frame_update',
+  'daily_presentation_remove', 'daily_presentation_update',
 ])
 
 describe('registered tool surface', () => {
   it('registers uniquely named tools', () => {
     const names = registeredSurface().map(tool => tool.name)
-    expect(names).toHaveLength(116)
+    expect(names).toHaveLength(217)
     expect(new Set(names).size).toBe(names.length)
   })
 
@@ -124,12 +157,12 @@ describe('registered tool surface', () => {
     expect(new Set(deferred)).toEqual(DEFERRED)
   })
 
-  it('keeps supply declarations out of the registered surface without name collisions', () => {
+  it('registers the 19 supply tools without name collisions', () => {
     const registered = new Set(registeredSurface().map(tool => tool.name))
     const supply = supplyTools({} as never).map(tool => tool.name)
     expect(supply).toHaveLength(19)
     expect(new Set(supply).size).toBe(supply.length)
-    for (const name of supply) expect(registered.has(name)).toBe(false)
+    for (const name of supply) expect(registered.has(name)).toBe(true)
   })
 })
 
@@ -165,5 +198,25 @@ describe('bounded tool results', () => {
     const value = JSON.parse(raw) as { articles: { total: number; items: unknown[] } }
     expect(value.articles.total).toBe(60)
     expect(value.articles.items).toHaveLength(50)
+  })
+
+  it('filters a model-provided import mapping to the standard fields', async () => {
+    const value = await toolOf(assetTools(), 'intelligent_work_asset_import_preview').execute({
+      kind: 'quotes',
+      columns: ['代码', '日期', '收盘'],
+      rows: [{ 代码: '600519', 日期: '2026-01-05', 收盘: '1500.5' }],
+      mapping: { 代码: 'symbol', 日期: 'tradeDate', 收盘: 'close', 备注: '不存在的字段' },
+    }, exec) as { rows: unknown[]; summary: { valid: number } }
+    expect(value.summary.valid).toBe(1)
+    expect(value.rows[0]).toMatchObject({ symbol: '600519', tradeDate: '2026-01-05', close: 1500.5 })
+  })
+
+  it('rejects a mutating prospect action without an id instead of using id 0', async () => {
+    const removed: unknown[] = []
+    const service = { remove: (body: unknown) => { removed.push(body); return { id: 0 } }, state: () => ({ prospects: [] }) }
+    const value = await toolOf(prospectTools(service as never), 'intelligent_work_prospect_leads')
+      .execute({ action: 'remove' }, exec) as { ok: boolean; error_code: string }
+    expect(removed).toEqual([])
+    expect(value).toMatchObject({ ok: false, error_code: 'PROSPECT_BAD_ID' })
   })
 })

@@ -164,6 +164,10 @@ const en: Record<string, string> = {
   "开发演示账号": "Demo accounts",
   "网络异常，请稍后再试": "Network error, please try again later",
   "登录状态已过期，请重新登录": "Session expired, please sign in again",
+  // —— 访客客服窗口 ——
+  "会话已失效，请重新进入咨询": "This conversation has expired. Please start a new one.",
+  "操作失败，请稍后重试": "The action failed. Please try again later.",
+  "重新进入": "Start over",
   "跳转到登录表单": "Skip to sign-in form",
   // —— 积分中心 ——
   "积分中心": "Points Center",
@@ -315,6 +319,13 @@ const en: Record<string, string> = {
   "本机没检测到": "Not detected on this machine",
   "已信任": "Trusted",
   "目录已不在": "Directory missing",
+  // —— Bot 主机：当前账号模型列 ——
+  "当前账号模型": "Current account model",
+  "未配置（继承平台默认）": "Not configured (inherits platform default)",
+  "跟随账号「模型设置 → 文本」": "Follows the account's Model Settings → Text",
+  "账号模型渠道已不可用": "The account's model channel is unavailable",
+  "账号「模型设置 → 文本」配好后自动生效": "Applies automatically once Model Settings → Text is configured",
+  "去模型设置": "Go to Model Settings",
   // —— 顶栏下载入口 ——
   "下载 AWBot 手机端": "Download AWBot for mobile",
   "下载 AWBotDSH PC 端": "Download AWBotDSH for desktop",
@@ -476,6 +487,10 @@ const vi: Record<string, string> = {
   "开发演示账号": "Tài khoản demo",
   "网络异常，请稍后再试": "Lỗi mạng, vui lòng thử lại sau",
   "登录状态已过期，请重新登录": "Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại",
+  // —— 访客客服窗口 ——
+  "会话已失效，请重新进入咨询": "Hội thoại đã hết hiệu lực, vui lòng bắt đầu lại.",
+  "操作失败，请稍后重试": "Thao tác thất bại, vui lòng thử lại sau.",
+  "重新进入": "Bắt đầu lại",
   "跳转到登录表单": "Chuyển tới biểu mẫu đăng nhập",
   // —— 积分中心 ——
   "积分中心": "Trung tâm điểm",
@@ -720,6 +735,10 @@ const ja: Record<string, string> = {
   "开发演示账号": "デモアカウント",
   "网络异常，请稍后再试": "ネットワークエラー。後でもう一度お試しください",
   "登录状态已过期，请重新登录": "セッションの有効期限が切れました。再ログインしてください",
+  // —— 访客客服窗口 ——
+  "会话已失效，请重新进入咨询": "会話の有効期限が切れました。もう一度お問い合わせを開始してください。",
+  "操作失败，请稍后重试": "操作に失敗しました。しばらくしてから再試行してください。",
+  "重新进入": "最初からやり直す",
   "跳转到登录表单": "ログインフォームへスキップ",
   // —— 积分中心 ——
   "积分中心": "ポイントセンター",
@@ -964,6 +983,10 @@ const ar: Record<string, string> = {
   "开发演示账号": "حسابات تجريبية",
   "网络异常，请稍后再试": "خطأ في الشبكة، حاول لاحقًا",
   "登录状态已过期，请重新登录": "انتهت صلاحية الجلسة، يرجى تسجيل الدخول مجددًا",
+  // —— 访客客服窗口 ——
+  "会话已失效，请重新进入咨询": "انتهت صلاحية المحادثة، يرجى بدء محادثة جديدة.",
+  "操作失败，请稍后重试": "فشلت العملية، يرجى المحاولة لاحقًا.",
+  "重新进入": "البدء من جديد",
   "跳转到登录表单": "الانتقال إلى نموذج تسجيل الدخول",
   // —— 积分中心 ——
   "积分中心": "مركز النقاط",
@@ -1208,6 +1231,10 @@ const fr: Record<string, string> = {
   "开发演示账号": "Comptes de démo",
   "网络异常，请稍后再试": "Erreur réseau, réessayez plus tard",
   "登录状态已过期，请重新登录": "Session expirée, veuillez vous reconnecter",
+  // —— 访客客服窗口 ——
+  "会话已失效，请重新进入咨询": "La conversation a expiré. Veuillez en démarrer une nouvelle.",
+  "操作失败，请稍后重试": "L'opération a échoué. Veuillez réessayer plus tard.",
+  "重新进入": "Recommencer",
   "跳转到登录表单": "Aller au formulaire de connexion",
   // —— 积分中心 ——
   "积分中心": "Centre de points",
@@ -1452,6 +1479,10 @@ const es: Record<string, string> = {
   "开发演示账号": "Cuentas demo",
   "网络异常，请稍后再试": "Error de red, inténtelo más tarde",
   "登录状态已过期，请重新登录": "La sesión expiró; vuelva a iniciar sesión",
+  // —— 访客客服窗口 ——
+  "会话已失效，请重新进入咨询": "La conversación expiró. Inicie una nueva.",
+  "操作失败，请稍后重试": "La operación falló. Inténtelo más tarde.",
+  "重新进入": "Empezar de nuevo",
   "跳转到登录表单": "Saltar al formulario de inicio de sesión",
   // —— 积分中心 ——
   "积分中心": "Centro de puntos",
@@ -1696,6 +1727,10 @@ const ru: Record<string, string> = {
   "开发演示账号": "Демо-аккаунты",
   "网络异常，请稍后再试": "Ошибка сети, повторите позже",
   "登录状态已过期，请重新登录": "Сессия истекла, войдите заново",
+  // —— 访客客服窗口 ——
+  "会话已失效，请重新进入咨询": "Срок действия обращения истёк. Начните новое.",
+  "操作失败，请稍后重试": "Не удалось выполнить действие, повторите позже.",
+  "重新进入": "Начать заново",
   "跳转到登录表单": "Перейти к форме входа",
   // —— 积分中心 ——
   "积分中心": "Центр баллов",

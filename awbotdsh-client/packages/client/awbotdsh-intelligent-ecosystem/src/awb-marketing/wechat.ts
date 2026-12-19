@@ -82,6 +82,8 @@ interface WechatEnvelope {
   expires_in?: number
   media_id?: string
   publish_id?: string
+  publish_status?: number
+  article_detail?: { item?: Array<{ article_url?: string; title?: string }> }
 }
 
 export class WechatMpClient {
@@ -155,13 +157,51 @@ export class WechatMpClient {
     return token
   }
 
+  /** 上传永久图片素材（封面用）：multipart/form-data，返回 media_id。 */
+  async uploadImage (token: string, bytes: Uint8Array, filename: string, contentType = 'image/png'): Promise<string> {
+    const safeName = (filename || 'cover.png').replace(/["\r\n]/g, '_')
+    const boundary = `----awbotdshWechat${Date.now()}`
+    const encoder = new TextEncoder()
+    const head = encoder.encode(
+      `--${boundary}\r\nContent-Disposition: form-data; name="media"; filename="${safeName}"\r\n`
+      + `Content-Type: ${contentType}\r\n\r\n`,
+    )
+    const tail = encoder.encode(`\r\n--${boundary}--\r\n`)
+    const body = new Uint8Array(head.byteLength + bytes.byteLength + tail.byteLength)
+    body.set(head, 0)
+    body.set(bytes, head.byteLength)
+    body.set(tail, head.byteLength + bytes.byteLength)
+    let raw: unknown
+    try {
+      raw = await fetchJson(`${this.baseUrl}/cgi-bin/material/add_material?access_token=${encodeURIComponent(token)}&type=image`, {
+        method: 'POST',
+        headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
+        body,
+        timeoutMs: 60_000,
+        fetchImpl: this.fetchImpl,
+      })
+    } catch (error) {
+      throw this.mapOutbound(error, '上传封面素材')
+    }
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new WechatMpError('WECHAT_INVALID_RESPONSE', '微信公众平台返回数据异常', '稍后重试；若持续失败请检查公众号接口权限与 IP 白名单。')
+    }
+    const payload = raw as WechatEnvelope
+    if (typeof payload.errcode === 'number' && payload.errcode !== 0) {
+      throw new WechatMpError(`WECHAT_${payload.errcode}`, `上传封面素材失败：${text(payload.errmsg) || `errcode ${payload.errcode}`}`, wechatGuidance(payload.errcode))
+    }
+    const mediaId = text(payload.media_id)
+    if (!mediaId) throw new WechatMpError('WECHAT_NO_MEDIA_ID', '微信没有返回封面素材 media_id', '稍后重试；若持续失败请检查公众号素材接口权限。')
+    return mediaId
+  }
+
   async addDraft (
     token: string,
     article: { title: string; author: string; digest: string; content: string; thumbMediaId: string },
   ): Promise<string> {
     const payload = await this.request<WechatEnvelope>(`/cgi-bin/draft/add?access_token=${encodeURIComponent(token)}`, {
       articles: [{
-        title: article.title.slice(0, 64),
+        title: article.title.slice(0, 32),
         author: article.author.slice(0, 16),
         digest: article.digest.slice(0, 120),
         content: article.content,
@@ -182,6 +222,17 @@ export class WechatMpClient {
     const publishId = text(payload.publish_id)
     if (!publishId) throw new WechatMpError('WECHAT_NO_PUBLISH_ID', '微信没有返回 publish_id', '稍后到公众平台「发表记录」查看发布结果。')
     return publishId
+  }
+
+  /** 查询一次发布任务状态：0 成功、1 发布中、其余为失败/异常；成功时尽量取文章链接。 */
+  async publishStatus (token: string, publishId: string): Promise<{ status: number; articleUrl: string }> {
+    const payload = await this.request<WechatEnvelope>(`/cgi-bin/freepublish/get?access_token=${encodeURIComponent(token)}`, {
+      publish_id: publishId,
+    }, '查询发布状态')
+    const status = typeof payload.publish_status === 'number' ? payload.publish_status : -1
+    const items = payload.article_detail && Array.isArray(payload.article_detail.item) ? payload.article_detail.item : []
+    const articleUrl = items.map(item => text(item.article_url)).find(Boolean) ?? ''
+    return { status, articleUrl }
   }
 }
 

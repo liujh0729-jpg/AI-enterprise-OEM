@@ -95,6 +95,7 @@ export function apply(ctx: Context): void {
       '--dsw-alias-bg-layer-1', '--dsw-alias-bg-layer-2', '--dsw-alias-bg-layer-3', '--dsw-alias-border-l2',
       '--dsw-alias-label-primary', '--dsw-alias-label-secondary', '--dsw-alias-label-tertiary',
       '--dsw-alias-bg-module-platform', '--dsw-alias-button-primary-fill', '--dsw-alias-label-primary-inverted',
+      '--dsw-radius-xs', '--dsw-radius-sm', '--dsw-radius-md', '--dsw-radius-lg', '--dsw-radius-xl', '--dsw-radius-panel',
     ]
     try {
       const styles = getComputedStyle(document.body)

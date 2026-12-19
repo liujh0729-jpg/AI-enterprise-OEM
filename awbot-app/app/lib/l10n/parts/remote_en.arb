@@ -253,6 +253,7 @@
   "remoteAwbotEmpty": "No computer yet: scan the direct code on the computer with AWBot",
   "remoteAwbotActive": "Current host",
   "remoteAwbotPaired": "Paired; tap to switch",
+  "remoteDirectPlaintextHint": "Direct links on a local network send data in plain HTTP, so the token can be sniffed by other devices on that network. Use only on a trusted network.",
   "remoteDirectTunnelFailed": "The direct tunnel is down: this computer offered no usable channel",
   "remoteSshHosts": "SSH hosts",
   "remoteSshRequirements": "Host needs SSH enabled and DSH installed",
@@ -466,5 +467,25 @@
   "remoteCompactHistory": "Compact history",
   "remoteErrHistoryModeChanged": "The Host no longer supports compact history. Switch to another host and back, or restart the app, to reload history.",
   "remoteCompactHistoryHint": "Reduces historical tool details on supporting DSH Remote Hosts; live replies and approvals stay unchanged. Switch hosts or restart the app to apply. Older Hosts keep full history.",
-  "searchKwRemoteCompactHistory": "compact slim lite history tools transfer bandwidth remote"
+  "searchKwRemoteCompactHistory": "compact slim lite history tools transfer bandwidth remote",
+  "remoteUnbindTitle": "Unbind this server?",
+  "remoteUnbindBody": "This phone will no longer be able to reach {origin}.",
+  "@remoteUnbindBody": {
+    "placeholders": {
+      "origin": {
+        "type": "String"
+      }
+    }
+  },
+  "remoteUnbind": "Unbind",
+  "remoteRemove": "Remove",
+  "remoteSwitch": "Switch",
+  "remoteCurrentServer": "Current server",
+  "remoteBoundServers": "Bound servers",
+  "remoteBindCodeLabel": "Binding code",
+  "remoteBindCodeHint": "XXXX-XXXX (created in the platform’s “My devices”)",
+  "remoteBindWithCode": "Bind with code",
+  "remoteClaimInvalid": "Enter the server address and a XXXX-XXXX binding code",
+  "remoteUnbindFailed": "Unbind failed",
+  "remoteOrAccountLogin": "Or sign in with your account (fallback)"
 }

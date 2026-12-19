@@ -128,7 +128,6 @@ describe('parseMarketIndex', () => {
     })
     expect(parseMarketIndex(extended, INDEX_URL)).toEqual(parseMarketIndex(original, INDEX_URL))
     expect(rejection(document({ format: 2, future: true })).path).toBe('$.format')
-    expect(versionRejection({ source: { type: 'future', extra: true } })).toContain('.source.type')
     expect(entryRejection({ metadata: { sortKeys: { future: null } } })).toContain('references undeclared id')
   })
 
@@ -221,7 +220,7 @@ describe('parseMarketIndex', () => {
 
   it('rejects version identity, time, and engine violations', () => {
     expect(entryRejection({ versions: ['1.2.3'] })).toBe('$.plugins[0].versions[0] must be an object')
-    expect(versionRejection({ version: 'v1.2.3' })).toBe('$.plugins[0].versions[0].version must be an exact SemVer version')
+    expect(versionRejection({ version: 'latest' })).toBe('$.plugins[0].versions[0].version must be an exact SemVer version')
     expect(versionRejection({ version: '^1.2.3' })).toBe('$.plugins[0].versions[0].version must be an exact SemVer version')
     for (const publishTimestamp of ['1', 1.5, -1, 1e11]) {
       expect(versionRejection({ publishTimestamp })).toBe('$.plugins[0].versions[0].publishTimestamp must be an integer number of Unix seconds in [0, 10^11)')
@@ -236,7 +235,6 @@ describe('parseMarketIndex', () => {
   it('rejects malformed sources', () => {
     const at = '$.plugins[0].versions[0].source'
     const npm = (fields: Record<string, unknown>): string => versionRejection({ source: { type: 'npm', ...fields } })
-    expect(versionRejection({ source: { type: 'tarball' } })).toBe(`${at}.type must be "npm" or "git"`)
     expect(npm({ registry: 'not a url' })).toBe(`${at}.registry must be an absolute URL`)
     expect(npm({ registry: 'ftp://registry.example/' })).toBe(`${at}.registry must use https: or http:`)
     expect(npm({ registry: 'https://user:pw@registry.example/' })).toBe(`${at}.registry must not contain credentials`)
@@ -308,5 +306,28 @@ describe('marketInstallTarget', () => {
       .toEqual({ spec: `git+https://github.com/o/r.git#${COMMIT}` })
     expect(marketInstallTarget('a', { version: '1.0.0', source: { type: 'git', url: 'https://gitlab.example/g/s/r.git', commit: COMMIT, path: 'packages/a' } }))
       .toEqual({ spec: `git+https://gitlab.example/g/s/r.git#${COMMIT}&path:/packages/a` })
+  })
+
+  it('installs a source type the format does not define as the exact registry package', () => {
+    expect(marketInstallTarget('a', { version: '1.0.0', source: { type: 'other', declared: 'oci', warning: 'unknown' } })).toEqual({ spec: 'a@1.0.0' })
+    expect(marketInstallTarget('a', { version: '1.0.0', source: { type: 'other', declared: 'oci', registry: 'https://r.example/', warning: 'unknown' } }))
+      .toEqual({ spec: 'a@1.0.0', registry: 'https://r.example/' })
+  })
+})
+
+describe('tolerated index values', () => {
+  it('keeps a version with an unknown source type as a generic registry source with a warning', () => {
+    const parsed = parseMarketIndex(document({ plugins: [entry({ versions: [npmVersion({ source: { type: 'future', extra: true } })] })] }), INDEX_URL)
+    expect(parsed.plugins[0]?.versions[0]?.source).toEqual({
+      type: 'other', declared: 'future', warning: 'source type "future" is not defined by index format 1; installing it as a registry package',
+    })
+    expect(marketInstallTarget('@scope/dsh-foo', parsed.plugins[0]!.versions[0]!)).toEqual({ spec: '@scope/dsh-foo@1.2.3' })
+    const withRegistry = parseMarketIndex(document({ plugins: [entry({ versions: [npmVersion({ source: { type: 'future', registry: 'https://r.example/' } })] })] }), INDEX_URL)
+    expect(withRegistry.plugins[0]?.versions[0]?.source).toMatchObject({ type: 'other', declared: 'future', registry: 'https://r.example/' })
+  })
+
+  it('normalizes a version that is not written exactly instead of dropping it', () => {
+    const parsed = parseMarketIndex(document({ plugins: [entry({ versions: [npmVersion({ version: 'v1.2.3' })] })] }), INDEX_URL)
+    expect(parsed.plugins[0]?.versions.map(version => version.version)).toEqual(['1.2.3'])
   })
 })

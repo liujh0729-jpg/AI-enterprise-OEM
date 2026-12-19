@@ -1,6 +1,7 @@
 const api = require("../../utils/api");
 const auth = require("../../utils/auth");
 const format = require("../../utils/format");
+const richHtml = require("../../utils/rich-html");
 
 Page({
   data: {
@@ -33,7 +34,8 @@ Page({
       const sku = row.skuMode && row.skus && row.skus.length ? row.skus[0] : null;
       this.setData({
         loading: false,
-        goods: row,
+        // 详情正文是后端富文本，先过端上白名单再交给 rich-text。
+        goods: { ...row, detailHtml: richHtml.sanitize(row.detailHtml) },
         images,
         skuIndex: sku ? 0 : -1,
         skuId: sku ? sku.id : 0,

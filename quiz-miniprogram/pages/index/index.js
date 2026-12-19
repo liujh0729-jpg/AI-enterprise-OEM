@@ -86,7 +86,12 @@ Page({
       wx.showToast({ title: "请填写服务器地址和站点码", icon: "none" });
       return;
     }
-    session.setApiBase(base);
+    try {
+      session.setApiBase(base);
+    } catch (error) {
+      wx.showToast({ title: (error && error.message) || "服务器地址无效", icon: "none" });
+      return;
+    }
     session.setSiteCode(code);
     this.setData({ showSetup: false, loading: true, error: "" });
     var that = this;

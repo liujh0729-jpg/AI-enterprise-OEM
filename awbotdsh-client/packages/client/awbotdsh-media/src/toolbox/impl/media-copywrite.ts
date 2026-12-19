@@ -28,6 +28,8 @@ async function runMediaCopywrite(input: Record<string, unknown>, run: ToolRun): 
   if (source === 'link') {
     const url = text(input.url)
     if (!url) throw new Error('请粘贴视频分享链接')
+    // url 最终是 yt-dlp 的 argv：以 `-` 开头会被当成选项（如 --exec），先限定协议。
+    if (!/^https?:\/\//i.test(url)) throw new Error('视频链接必须以 http:// 或 https:// 开头')
     run.progress(1, 3, '下载媒体')
     const downloaded = await run.fetchMedia(url, 'source.mp4')
     name = downloaded.relative.split('/').pop() || 'source.mp4'

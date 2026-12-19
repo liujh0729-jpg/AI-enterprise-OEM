@@ -260,6 +260,8 @@ export function normalizePage(input: unknown, index: number): PrototypePage {
   if (background) page.background = background
   const notes = textOf(source.notes, PROTOTYPE_LIMITS.note)
   if (notes) page.notes = notes
+  if (typeof source.html === 'string' && source.html.trim()) page.html = source.html.slice(0, PROTOTYPE_LIMITS.pageHtml)
+  if (typeof source.css === 'string' && source.css.trim()) page.css = source.css.slice(0, PROTOTYPE_LIMITS.pageCss)
   if (Array.isArray(source.interactions)) {
     const interactions = source.interactions.map(interactionOf).filter((item): item is PrototypeInteraction => Boolean(item))
     if (interactions.length) page.interactions = interactions
@@ -341,6 +343,12 @@ export function normalizeDoc(input: unknown, options: { id: string; now?: string
     updatedAt: typeof source.updatedAt === 'string' ? source.updatedAt : now,
   }
   if (variables?.length) doc.variables = variables
+  if (source.design && typeof source.design === 'object') {
+    const design = source.design as Record<string, unknown>
+    const systemId = typeof design.systemId === 'string' ? design.systemId.slice(0, 80) : ''
+    const templateId = typeof design.templateId === 'string' ? design.templateId.slice(0, 80) : ''
+    if (systemId || templateId) doc.design = { ...(systemId ? { systemId } : {}), ...(templateId ? { templateId } : {}) }
+  }
   if (source.source && typeof source.source === 'object') doc.source = source.source as NonNullable<PrototypeDoc['source']>
   if (source.importReport && typeof source.importReport === 'object') doc.importReport = source.importReport as NonNullable<PrototypeDoc['importReport']>
   return doc

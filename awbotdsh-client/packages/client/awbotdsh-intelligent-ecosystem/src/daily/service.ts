@@ -8,18 +8,46 @@ import { strOf } from '../shared/narrow.ts'
 import { BidService } from './bid-service.ts'
 import { CloudTables } from './cloud-tables.ts'
 import { CodeService, type CodeEnvProvider, type CodeExecutor } from './code/service.ts'
+import type { ReverseMcpService } from './code/reverse.ts'
+import { ConvertService } from './convert/service.ts'
 import { ExcelService } from './excel-service.ts'
 import { FlowchartService } from './flowchart/service.ts'
 import { LocalTableStore } from './local-tables.ts'
 import { MindMapService } from './mindmap/service.ts'
 import type { OfficeDocumentAdapter } from './office-adapter.ts'
 import { PptService } from './ppt-service.ts'
+import { PresentationService } from './presentation/service.ts'
 import { PrototypeService } from './prototype/service.ts'
 import { PrototypeDesigner } from './prototype/designer.ts'
+import type { PrototypeMediaBridge } from './prototype/types.ts'
+import { MemoService } from './memos-service.ts'
+import { PdfService } from './pdf/service.ts'
+import { ResearchService } from './research/service.ts'
 import { WordService } from './word-service.ts'
+import {
+  excelSearchDocument,
+  parseOfficeSearchKinds,
+  pdfSearchDocument,
+  pptSearchDocument,
+  searchOfficeDocuments,
+  wordSearchDocument,
+  type OfficeSearchDocument,
+  type OfficeSearchKind,
+  type OfficeSearchResult,
+} from './office/search.ts'
+import { askOfficeDocuments, type OfficeAskResult } from './office/ask.ts'
+import { auditExcelWorkbook, type ExcelAuditReport } from './office/excel-audit.ts'
+import { analyzeWordDocument, diffWordDocuments, type WordDiffEntry, type WordInsights } from './office/word-insights.ts'
+import { markdownToOutline, outlineToSlideInputs, pptToMarkdown, type OutlineSlide, type OutlineSlideInput } from './office/ppt-outline.ts'
+import { diffPdfText, type PdfTextDiff, type PdfTextDiffOptions } from './pdf/text-diff.ts'
+import { cleanupOfficeText, extractKeyPoints, type CleanupOptions, type CleanupResult, type KeyPoint } from './office/text-cleanup.ts'
+import { dedupeRows, filterTable, formatTable, parseTable, tableStats, transposeTable, type ColumnStats, type ParsedTable, type TableFormat } from './office/table-tools.ts'
+import { convertSubtitles, type SubtitleConvertResult, type SubtitleFormat } from './office/subtitle-tools.ts'
 import { publishWordDoc, type BrowserPublishBridge, type WordPublishResponse } from './word-publish.ts'
+import { WechatPublishService, type WechatConfigStatus, type WechatCredentialStore } from './wechat-publish.ts'
 import { PlatformAccountError, refreshPlatformSession } from './platform-account.ts'
 import { readDeviceBinding } from '../shared/device-binding.ts'
+import { pluginRoot } from '../settings.ts'
 import { TENDER_FIELDS, TenderService, tenderRowData, type TenderWeb } from './tender-service.ts'
 import { getTenderEnabled, listTenderSources, pickTenderSources, removeTenderSource, saveTenderSource, setTenderEnabled } from './tender-sources.ts'
 import type { TenderRow } from './types.ts'
@@ -33,11 +61,15 @@ export interface DailyDeps {
   knowledgeProjects(): Array<{ name: string; count: number }>
   skills: { list(): Promise<Array<{ name: string; description: string }>>; get(name: string): Promise<{ content: string } | undefined> }
   /** 编程卡片的宿主编译执行器与环境探测；缺省时卡片只读。 */
-  code?: { executor?: CodeExecutor; env?: CodeEnvProvider }
+  code?: { executor?: CodeExecutor; env?: CodeEnvProvider; reverse?: ReverseMcpService }
   /** 桌面端 Office 引擎；缺省时 Excel 只做模型内编辑与 xlsx 导出。 */
   office?: OfficeDocumentAdapter
   /** 受管浏览器发布桥：Chrome 插件优先，CDP 兜底。 */
   browser?: BrowserPublishBridge
+  /** 宿主凭据服务：保存微信公众号 AppSecret（与营销工具共用同一凭据键）。 */
+  wechatCredentials?: WechatCredentialStore
+  /** 媒体接口桥（awbotdsh-api-link）：原型卡片按提示词生成图片时使用；缺省时该入口报可行动错误。 */
+  media?: PrototypeMediaBridge | null
 }
 
 export interface SaveRowsInput {
@@ -52,44 +84,69 @@ export class DailyService {
   readonly cloud = new CloudTables()
   readonly tender: TenderService
   readonly bid: BidService
+  readonly research: ResearchService
   readonly word: WordService
   readonly ppt: PptService
+  readonly presentation: PresentationService
   readonly excel: ExcelService
   readonly mindmap: MindMapService
   readonly flowchart: FlowchartService
   readonly prototype: PrototypeService
   readonly prototypeDesigner: PrototypeDesigner
   readonly code: CodeService
+  readonly memos: MemoService
+  readonly convert: ConvertService
+  readonly pdf: PdfService
+  readonly wechatPublisher: WechatPublishService
   private readonly deps: DailyDeps
 
   constructor(deps: DailyDeps) {
     this.deps = deps
+    this.wechatPublisher = new WechatPublishService(deps.wechatCredentials)
     this.local = new LocalTableStore()
     this.code = new CodeService(deps.code ?? {})
+    this.memos = new MemoService()
+    this.convert = new ConvertService(deps.code?.executor ? { shell: deps.code.executor } : {})
+    this.pdf = new PdfService()
     this.tender = new TenderService({ web: deps.web, llm: deps.llm })
     const knowledge = (project: string, query: string, limit: number): string => deps.knowledge(`${project} ${query}`, limit)
     const skill = async (name: string): Promise<string> => (await deps.skills.get(name).catch(() => undefined))?.content ?? ''
     this.bid = new BidService({ llm: deps.llm, knowledge, skill })
-    this.word = new WordService({ llm: deps.llm, knowledge, skill })
-    this.ppt = new PptService({ llm: deps.llm, knowledge, skill })
+    this.research = new ResearchService({
+      llm: deps.llm,
+      knowledge,
+      skill,
+      web: deps.web,
+      ...(deps.code?.executor ? { executor: deps.code.executor } : {}),
+      dataRoot: pluginRoot(),
+    })
+    this.word = new WordService({ llm: deps.llm, knowledge, skill, ...(deps.office ? { office: deps.office } : {}) })
+    this.ppt = new PptService({ llm: deps.llm, knowledge, skill, ...(deps.office ? { office: deps.office } : {}) })
     this.excel = new ExcelService({ llm: deps.llm, ...(deps.office ? { office: deps.office } : {}) })
     this.mindmap = new MindMapService()
     this.flowchart = new FlowchartService()
     this.prototype = new PrototypeService()
     this.prototypeDesigner = new PrototypeDesigner(deps.llm)
+    // 演示画布的帧只引用已有产物：表格用同一实例，PPT / 思维导图 / 原型按需读取。
+    // 必须在 ppt / mindmap / prototype 赋值之后构造，否则拿到的是未初始化的属性。
+    this.presentation = new PresentationService({ ppt: this.ppt, tables: this.local, mindmap: this.mindmap, prototype: this.prototype })
   }
 
   static async create(deps: DailyDeps): Promise<DailyService> {
     const service = new DailyService(deps)
     await service.local.init()
     await service.bid.init()
+    await service.research.init()
     await service.word.init()
     await service.ppt.init()
+    await service.presentation.init()
     await service.excel.init()
     await service.mindmap.init()
     await service.flowchart.init()
     await service.prototype.init()
     await service.code.init()
+    await service.memos.init()
+    await service.pdf.init()
     return service
   }
 
@@ -97,9 +154,22 @@ export class DailyService {
     this.code.dispose()
   }
 
-  /** 多平台发送 Word 文档：Chrome 插件自动发布优先，失败或不可用时走 CDP 兜底。 */
+  /** 多平台发送 Word 文档：微信公众号已配置时走公众号官方接口；其余渠道 Chrome 插件优先，CDP 兜底。 */
   sendWord(id: number, title: string, platforms: string[]): Promise<WordPublishResponse> {
-    return publishWordDoc(this.word.get(id), title, platforms, this.deps.browser)
+    return publishWordDoc(this.word.get(id), title, platforms, this.deps.browser, this.wechatPublisher)
+  }
+
+  /** 微信公众号发送配置状态（AppSecret 不回显）。 */
+  wechatConfigStatus(): Promise<WechatConfigStatus> {
+    return this.wechatPublisher.status()
+  }
+
+  saveWechatConfig(input: Record<string, unknown>): Promise<WechatConfigStatus> {
+    return this.wechatPublisher.saveConfig(input)
+  }
+
+  testWechatConfig(): Promise<{ ok: true; status: WechatConfigStatus }> {
+    return this.wechatPublisher.test()
   }
 
   /** 工作台总状态：账号、数据源、表格计数、标书项目数。 */
@@ -121,12 +191,15 @@ export class DailyService {
         bidProjects: projects.length,
         bidSectionsDone: projects.reduce((sum, item) => sum + item.doneCount, 0),
         pptProjects: this.ppt.list().length,
+        presentationDecks: this.presentation.list().length,
         wordProjects: this.word.list().length,
         excelProjects: this.excel.list().length,
         mindmapDocs: this.mindmap.list().length,
         flowchartDocs: this.flowchart.list().length,
         prototypeDocs: this.prototype.list().length,
         codeProjects: this.code.listProjects().length,
+        memos: this.memos.list().total,
+        pdfDocuments: this.pdf.list().length,
       },
     }
   }
@@ -142,6 +215,168 @@ export class DailyService {
 
   listKnowledgeProjects(): Array<{ name: string; count: number }> {
     return this.deps.knowledgeProjects()
+  }
+
+  /** PDF 转 Office：按目标创建对应项目并返回新项目，供 PDF 面板与工具面共用。 */
+  async convertPdfToOffice(pdfId: number, target: 'word' | 'excel' | 'ppt'): Promise<{ what: 'word' | 'excel' | 'ppt'; doc: unknown }> {
+    const { record, bytes } = await this.pdf.bytes(pdfId)
+    const title = record.name.replace(/\.pdf$/i, '').trim() || '导入的 PDF'
+    if (target === 'word') {
+      const created = await this.word.create({ title })
+      const doc = await this.word.importPdf(created.id, { bytes })
+      return { what: 'word', doc }
+    }
+    const extracted = await this.pdf.text(pdfId)
+    if (target === 'excel') {
+      const rows = pdfLinesToRows(extracted.pages)
+      if (!rows.length) throw new Error('PDF 里没有可转换为表格的文字内容')
+      const doc = await this.excel.importRows({ rows, title, sheetName: 'PDF' })
+      return { what: 'excel', doc }
+    }
+    const doc = await this.ppt.importTextPages({ title, sourceName: record.name, pages: extracted.pages })
+    return { what: 'ppt', doc }
+  }
+
+  /** 跨办公文档库全文检索：覆盖 Word / Excel / PPT / PDF，PDF 只提取最近若干份的正文。 */
+  async searchOffice(options: { query: string; kinds?: unknown; limit?: number }): Promise<OfficeSearchResult> {
+    const kinds = parseOfficeSearchKinds(options.kinds)
+    const wanted = (kind: OfficeSearchKind): boolean => kinds.length === 0 || kinds.includes(kind)
+    const docs: OfficeSearchDocument[] = []
+    if (wanted('word')) {
+      for (const item of this.word.list()) {
+        try {
+          docs.push(wordSearchDocument(this.word.get(item.id)))
+        } catch {
+          // 已被并发删除或读取失败的文档直接跳过，不影响其余结果。
+        }
+      }
+    }
+    if (wanted('excel')) {
+      for (const item of this.excel.list()) {
+        try {
+          docs.push(excelSearchDocument(this.excel.get(item.id)))
+        } catch {
+          // 已被并发删除或读取失败的文档直接跳过，不影响其余结果。
+        }
+      }
+    }
+    if (wanted('ppt')) {
+      for (const item of this.ppt.list()) {
+        try {
+          docs.push(pptSearchDocument(this.ppt.get(item.id)))
+        } catch {
+          // 已被并发删除或读取失败的文档直接跳过，不影响其余结果。
+        }
+      }
+    }
+    let skippedPdf = 0
+    if (wanted('pdf')) {
+      const items = this.pdf.list()
+      const scanCount = Math.min(items.length, 12)
+      for (const [index, item] of items.entries()) {
+        if (index >= scanCount) {
+          docs.push({ kind: 'pdf', id: item.id, title: item.name, updatedAt: item.updatedAt, segments: [] })
+          skippedPdf += 1
+          continue
+        }
+        try {
+          const extracted = await this.pdf.text(item.id)
+          docs.push(pdfSearchDocument(item, extracted.pages))
+        } catch {
+          docs.push({ kind: 'pdf', id: item.id, title: item.name, updatedAt: item.updatedAt, segments: [] })
+          skippedPdf += 1
+        }
+      }
+    }
+    const result = searchOfficeDocuments(docs, options)
+    return { ...result, skippedPdf }
+  }
+
+  /** 跨文档问答：先检索取证，再让模型只依据片段回答并返回可核对的引用。 */
+  async askOffice(options: { question: string; kinds?: unknown; limit?: number }): Promise<OfficeAskResult> {
+    const question = options.question.trim()
+    if (!question) throw new Error('question 不能为空')
+    const found = await this.searchOffice({ query: question, kinds: options.kinds, limit: options.limit ?? 12 })
+    return askOfficeDocuments(this.deps.llm, question, found.items, found.total)
+  }
+
+  /** Excel 工作簿质量审计：错误值、循环引用、外部引用、表头与合并区域等。 */
+  auditExcel(id: number): ExcelAuditReport {
+    return auditExcelWorkbook(this.excel.get(id))
+  }
+
+  /** Word 文档洞察：结构统计、阅读时长、占位符、重复短语与问题清单。 */
+  wordInsights(id: number): WordInsights {
+    return analyzeWordDocument(this.word.get(id))
+  }
+
+  /** 两篇 Word 文档的块级差异。 */
+  diffWord(beforeId: number, afterId: number): WordDiffEntry[] {
+    return diffWordDocuments(this.word.get(beforeId), this.word.get(afterId))
+  }
+
+  /** PPT 导出为 Markdown 大纲。 */
+  pptOutline(id: number): { markdown: string } {
+    return { markdown: pptToMarkdown(this.ppt.get(id)) }
+  }
+
+  /** Markdown 大纲转成可交给 PPT 新建页的结构。 */
+  pptOutlineImport(markdown: string): { slides: OutlineSlide[]; inputs: OutlineSlideInput[] } {
+    const slides = markdownToOutline(markdown)
+    if (!slides.length) throw new Error('Markdown 里没有解析出任何幻灯片（需要 ## 标题）')
+    return { slides, inputs: outlineToSlideInputs(slides) }
+  }
+
+  /** 两份 PDF 的逐页逐行文本差异。 */
+  async diffPdf(id: number, otherId: number, options: PdfTextDiffOptions = {}): Promise<PdfTextDiff> {
+    const [left, right] = await Promise.all([this.pdf.text(id), this.pdf.text(otherId)])
+    return diffPdfText(left.pages, right.pages, options)
+  }
+
+  /** 清洗粘贴或导入的办公文本。 */
+  cleanOfficeText(text: string, options: CleanupOptions = {}): CleanupResult {
+    return cleanupOfficeText(text, options)
+  }
+
+  /** 从长文本里提取关键要点。 */
+  officeKeyPoints(text: string, limit = 10): KeyPoint[] {
+    return extractKeyPoints(text, limit)
+  }
+
+  /** 解析表格文本（CSV / TSV / Markdown）。 */
+  parseOfficeTable(text: string, format: TableFormat | 'auto' = 'auto'): ParsedTable {
+    return parseTable(text, format)
+  }
+
+  /** 表格统计、去重、转置与过滤等纯数据操作。 */  officeTableAction(input: {
+    text: string
+    format?: TableFormat | 'auto'
+    action: 'stats' | 'dedupe' | 'transpose' | 'filter'
+    output?: TableFormat
+    query?: string
+    column?: number
+  }): { table?: ParsedTable; stats?: ColumnStats[]; removed?: number; text?: string } {
+    const table = parseTable(input.text, input.format ?? 'auto')
+    switch (input.action) {
+      case 'stats': return { stats: tableStats(table) }
+      case 'dedupe': {
+        const result = dedupeRows(table)
+        return { table: result.table, removed: result.removed, ...(input.output ? { text: formatTable(result.table, input.output) } : {}) }
+      }
+      case 'transpose': {
+        const result = transposeTable(table)
+        return { table: result, ...(input.output ? { text: formatTable(result, input.output) } : {}) }
+      }
+      default: {
+        const result = filterTable(table, input.query ?? '', input.column)
+        return { table: result, ...(input.output ? { text: formatTable(result, input.output) } : {}) }
+      }
+    }
+  }
+
+  /** 字幕格式互转（SRT / VTT / ASS）。 */
+  convertSubtitleText(text: string, to: SubtitleFormat, from?: SubtitleFormat): SubtitleConvertResult {
+    return convertSubtitles(text, to, from)
   }
 
   /* ------------------------------ 招标 ------------------------------ */
@@ -222,3 +457,17 @@ export class DailyService {
 }
 
 export { PlatformAccountError }
+
+/** PDF 文字行转表格行：优先制表符，其次两个及以上空格分列。 */
+function pdfLinesToRows(pages: string[][]): string[][] {
+  const rows: string[][] = []
+  for (const lines of pages) {
+    for (const raw of lines) {
+      const line = raw.trim()
+      if (!line) continue
+      const cells = line.split(/\t+|\s{2,}/).map(cell => cell.trim()).filter((cell, index, list) => !(index === list.length - 1 && !cell))
+      rows.push(cells.length ? cells : [line])
+    }
+  }
+  return rows
+}

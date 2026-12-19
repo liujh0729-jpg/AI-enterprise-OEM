@@ -177,8 +177,11 @@ export class InvoiceService {
     );
     return this.detail(user, row.id);
   }
-  /** 列表：企业当事人看本企业；承办职员/服务商看承办的；管理员全量。 */
-  async list(user: CurrentUser, status?: string) {
+  /**
+   * 列表：企业当事人看本企业；承办职员/服务商看承办的；管理员全量。
+   * `full` 用于任务中心对账：调用方以「本次未返回」判定任务已完成，所以必须取全量、不能截断。
+   */
+  async list(user: CurrentUser, status?: string, options?: { full?: boolean }) {
     const scope = await this.scope(user);
     const where: Record<string, unknown> = {};
     if (scope) Object.assign(where, scope);
@@ -186,12 +189,16 @@ export class InvoiceService {
     const candidates = await this.prisma.invoiceRequest.findMany({
       where,
       orderBy: { id: 'desc' },
-      take: 300,
+      take: options?.full ? undefined : 300,
     });
+    // full 模式不再截断，逐行判定会放大成 N 轮查库：本次请求内按主体三元组记忆审核权，
+    // 过滤与装饰共用同一份结果。
+    const canReview = this.reviewMemo(user);
     const checks = new Map<string, Promise<boolean>>();
     for (const row of candidates) {
       const key = `${row.enterpriseId}:${row.providerUserId}:${row.staffUserId}`;
-      if (!checks.has(key)) checks.set(key, this.canAccess(user, row));
+      if (!checks.has(key))
+        checks.set(key, this.canAccess(user, row, canReview));
     }
     const allowed = new Map<string, boolean>();
     await Promise.all(
@@ -202,11 +209,48 @@ export class InvoiceService {
         `${row.enterpriseId}:${row.providerUserId}:${row.staffUserId}`,
       ),
     );
-    return this.decorateRows(user, rows);
+    return this.decorateRows(user, rows, canReview);
+  }
+  /**
+   * 单次请求内的审核权记忆：同一 (enterpriseId, providerUserId, staffUserId) 只判定一次，
+   * 且 canServeEnterprise 的 contract / providerAssignment 结果按 enterpriseId 复用。
+   * 判定口径与 canReviewForEnterprise 相同，只是把重复查询收敛到一次。
+   */
+  private reviewMemo(user: CurrentUser) {
+    const reviews = new Map<string, Promise<boolean>>();
+    const serves = new Map<number, Promise<boolean>>();
+    const serve = (enterpriseId: number) => {
+      const cached = serves.get(enterpriseId);
+      if (cached) return cached;
+      const pending = this.identity.canServeEnterprise(user, enterpriseId, {
+        enterpriseParty: false,
+      });
+      serves.set(enterpriseId, pending);
+      return pending;
+    };
+    return (row: {
+      enterpriseId: number;
+      staffUserId: string;
+      providerUserId: string;
+    }) => {
+      const key = `${row.enterpriseId}:${row.providerUserId}:${row.staffUserId}`;
+      const cached = reviews.get(key);
+      if (cached) return cached;
+      const pending = (async () =>
+        (await this.identity.canWorkOn(user, row)) &&
+        (await serve(row.enterpriseId)))();
+      reviews.set(key, pending);
+      return pending;
+    };
   }
   private async decorateRows(
     user: CurrentUser,
     rows: InvoiceRequest[],
+    canReview: (row: {
+      enterpriseId: number;
+      staffUserId: string;
+      providerUserId: string;
+    }) => Promise<boolean> = (row) => this.canReview(user, row),
   ): Promise<InvoiceDecoratedRow[]> {
     const names = await this.staffNames(rows.map((row) => row.staffUserId));
     const requesterNames = await this.staffNames(
@@ -218,7 +262,7 @@ export class InvoiceService {
         staffName: names.get(row.staffUserId) || '',
         requesterName: requesterNames.get(row.requestedBy) || '',
         statusLabel: INVOICE_REQUEST_STATUS[row.status] || row.status,
-        canReview: await this.canReview(user, row),
+        canReview: await canReview(row),
       })),
     );
   }
@@ -578,12 +622,17 @@ export class InvoiceService {
       staffUserId: string;
       providerUserId: string;
     },
+    canReview: (row: {
+      enterpriseId: number;
+      staffUserId: string;
+      providerUserId: string;
+    }) => Promise<boolean> = (item) => this.canReview(user, item),
   ) {
     if (this.identity.isPlatformAdmin(user)) return true;
     const enterprises = await this.identity.myEnterprises(user.userId);
     if (enterprises.some((enterprise) => enterprise.id === row.enterpriseId))
       return true;
-    return this.canReview(user, row);
+    return canReview(row);
   }
   private async canReviewForEnterprise(
     user: CurrentUser,

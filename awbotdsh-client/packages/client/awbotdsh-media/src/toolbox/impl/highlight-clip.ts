@@ -8,6 +8,7 @@ import { writeFile } from 'node:fs/promises'
 import { parseJsonReply } from '../../llm.js'
 import { parseSrt, type SubtitleItem } from '../../pipeline/subtitle-align.js'
 import { durationProfile, mergeOverlaps, selectByScore, snapToCues } from '../../pipeline/quality-guard.js'
+import { quoteFilterPath } from '../../media/filter-escape.js'
 import type { ToolExecutor } from '../fields.js'
 import { modelFieldHint } from '../fields.js'
 import type { ToolRun } from '../run.js'
@@ -248,7 +249,7 @@ async function runHighlightClip(input: Record<string, unknown>, run: ToolRun): P
       if (srtFile) await writeFile(srtFile.path, srtClip, 'utf8')
       await run.ffmpeg([
         '-y', '-ss', item.start.toFixed(3), '-t', (item.end - item.start).toFixed(3), '-i', run.absolute(video.relative),
-        ...(srtFile ? ['-vf', `subtitles=${srtFile.path.replace(/\\/g, '/').replace(/:/g, '\\:')}`] : []),
+        ...(srtFile ? ['-vf', `subtitles=filename=${quoteFilterPath(srtFile.path)}`] : []),
         '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k',
         target.path,
       ], `切片 ${order + 1}/${chosen.length}`)

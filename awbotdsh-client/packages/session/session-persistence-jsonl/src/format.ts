@@ -128,10 +128,13 @@ export function toHeaderLine(
   if (!header.isSeeded && cut !== 0) {
     throw new Error('unseeded session header inherited event count must be 0')
   }
-  return sessionFormatCatalog.encodeCurrentHeader({
+  const encoded = sessionFormatCatalog.encodeCurrentHeader({
     ...header,
     delegationDepth: header.delegationDepth ?? 0,
-  }, cut) as unknown as HeaderLine
+  }, cut)
+  /* v8 ignore next -- the catalog encodes the header this build writes; the guard closes the type, not a data path. */
+  if (!isHeaderLine(encoded)) throw new Error('session format catalog encoded an invalid header line')
+  return encoded
 }
 
 /**
@@ -461,6 +464,33 @@ export class SessionLogScanner {
   }
 
   /**
+   * Narrow one migrated format row to the Session event envelope it must carry.
+   * The format layer only proves JSON members, so the durable-read boundary
+   * re-checks the envelope members Session code reads; the type follows from
+   * that check instead of an assertion.
+   *
+   * Every event that reaches here already satisfies the check, so it closes the
+   * type rather than refusing data: the current physical codec requires `data`
+   * and a safe-integer `time` for every row
+   * (packages/session/session-format-v1-to-v2/src/codec.ts:21,134,143), and each
+   * historical generation revalidates the same envelope before its rows are
+   * settled (packages/session/session-format-v0-to-v1/src/validation.ts:135,
+   * packages/session/session-format-v2-to-v3/src/payload.ts:53,55,275,279).
+   * Migration-generated events copy those validated coordinates.
+   * @param event - one settled current-format event.
+   */
+  private assertSessionEventEnvelope(event: SessionFormatEvent): asserts event is SessionFormatEvent & SessionEvent {
+    const candidate: { type?: unknown; seq?: unknown; time?: unknown; data?: unknown } = event
+    /* v8 ignore next -- every admitted row was already validated by the format layer; the guard closes the type. */
+    if (typeof candidate.type !== 'string'
+      || typeof candidate.seq !== 'number' || !Number.isSafeInteger(candidate.seq) || candidate.seq < 0
+      || typeof candidate.time !== 'number' || !Number.isSafeInteger(candidate.time)
+      || candidate.data === undefined) {
+      throw new Error(`corrupt session log: migrated event at seq ${String(candidate.seq)} is not a Session event envelope`)
+    }
+  }
+
+  /**
    * Finish scanning, ignoring a final record without a newline as a torn tail.
    * @returns the header, contiguous event prefix, and safe truncation offset.
    */
@@ -468,10 +498,14 @@ export class SessionLogScanner {
     this.finished = true
     const artifact = this.restore.finish()
     assertReleasedV4Relationships(artifact, KNOWN_SESSION_EVENT_TYPES)
+    const events = artifact.events.map((event) => {
+      this.assertSessionEventEnvelope(event)
+      return event
+    })
     return {
       meta: this.meta,
       inheritedEventCount: SessionLogOffset(artifact.inheritedEventCount),
-      events: artifact.events as unknown as SessionEvent[],
+      events,
       committedBytes: this.committedBytes,
     }
   }

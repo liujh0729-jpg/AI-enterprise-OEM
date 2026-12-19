@@ -6,16 +6,18 @@
  * 本插件管理的本机服务上。积分由平台计算，本服务不计算、不展示。
  */
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-settings'
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Config } from './config.js'
-import { probeComfyUI, probeFunasr, probeLightx2v, probeOllama, probeVectcut, type ProbeResult } from './environment/probe.js'
+import { assertLoopbackUrl, probeComfyUI, probeFunasr, probeLightx2v, probeOllama, probeVectcut, type ProbeResult } from './environment/probe.js'
 import { availability, CAPABILITIES, RUNTIME_LABELS, type Capability, type RuntimeKind } from './executor/catalog.js'
 import { createOllamaExecutor } from './executor/ollama.js'
 import { createComfyExecutor } from './executor/comfyui.js'
 import { createFunasrExecutor } from './executor/funasr.js'
 import { createLightX2vExecutor } from './executor/lightx2v.js'
 import { createVectcutExecutor } from './executor/vectcut.js'
+import { createUnsupportedExecutor } from './executor/fallback.js'
 import type { ComputeTask, TaskExecutor } from './executor/types.js'
 import { RuntimeManager, type ManagedState } from './runtime/manage.js'
 import { dataRoot } from './runtime/diagnose.js'
@@ -30,18 +32,50 @@ import { parseTaskChannel, TaskChannel } from './session/task-channel.js'
 import { createPlatformClient, type PlatformClient } from './session/platform.js'
 import { appendRawLog, rawLogDir, safeAssignmentDir } from './session/raw-logs.js'
 import { resolveBundledSidecar } from './sidecar/bundled.js'
-import { startSidecar, type SidecarChild, type SidecarProxy, type SidecarSpawn } from './sidecar/client.js'
+import { startSidecar, type SidecarProxy, type SidecarSpawn } from './sidecar/client.js'
 import { heartbeatAccepted, requestOpen, stateOf, type PhaseState } from './session/state.js'
 import { checkCapabilityModel, downloadCapabilityModel, findCapabilityModel, type ModelDownloadProgress } from './runtime/model-install.js'
-import { ComfyUIInstaller, type ComfyInstallStatus } from './runtime/comfyui-install.js'
+import {
+  ComfySourceManager,
+  type ComfySourceStatus,
+  type ComfyUpdateCheck,
+  type ComfyUpdateProgress,
+} from './runtime/comfyui-source.js'
+import {
+  buildExternalComfyLaunch,
+  detectExternalComfyUI,
+  validateExternalComfyDir,
+} from './runtime/comfyui-external.js'
+
+/** ComfyUI 来源：内置随包源码或使用用户已有 ComfyUI。 */
+export type ComfyUIMode = 'bundled' | 'external'
+
+/** 面板「ComfyUI 配置」区读取的探测结果。 */
+export interface ComfyUISettingsView {
+  readonly mode: ComfyUIMode
+  readonly url: string
+  readonly dir: string
+  readonly detected: {
+    readonly dir: string
+    readonly version: string
+    readonly python: string
+    readonly launcherPath: string
+    readonly url: string
+    readonly source: 'configured' | 'media-config'
+    readonly launchable: boolean
+  } | null
+  readonly error: string
+}
 
 /** 本机运行时是否就绪时给面板的一句话说明。 */
 export interface RuntimeStatus {
   readonly runtime: 'ollama' | 'comfyui'
   readonly probe: ProbeResult
   readonly managed: boolean
-  /** 是否检测到已安装（当前仅 ComfyUI 一键安装会提供该字段）。 */
+  /** 是否检测到已安装（当前仅 ComfyUI 提供该字段）。 */
   readonly installed?: boolean
+  /** 已安装的 ComfyUI 源码版本。 */
+  readonly version?: string
 }
 
 /** 面板与工具读取的一次快照。 */
@@ -68,8 +102,12 @@ export interface LocalComputeSnapshot {
   }
   /** 最近一次能力测试：接单前必须通过。 */
   readonly capabilityTest: CapabilityTestResult | null
-  /** 本地推理任务的默认模型名：LLM 页签在未安装任何模型时也据此列出可安装项。 */
+  /** 默认模型名（LLM 页签据此列出可安装的默认模型）。 */
   readonly defaultModel: string
+  /** 本机 ComfyUI 源码安装与版本状态。 */
+  readonly comfyui: ComfySourceStatus
+  /** ComfyUI 来源（内置/已有）与探测到的已有安装。 */
+  readonly comfyuiSettings: ComfyUISettingsView
 }
 
 /** sidecar 的对外状态：只含布尔与公钥前缀，不暴露 token 或完整公钥之外的秘密。 */
@@ -99,8 +137,8 @@ export interface LocalComputeService {
   setAccepting(accepting: boolean): Promise<PhaseState>
   startRuntime(runtime: 'ollama' | 'comfyui', request: { executable: string; args?: readonly string[] }): Promise<ManagedState>
   stopRuntime(runtime: 'ollama' | 'comfyui'): Promise<ManagedState>
-  /** 按任务类别取执行器（供接单循环与工具使用）。 */
-  executorFor(kind: string): TaskExecutor | undefined
+  /** 按任务类别取执行器（供接单循环与工具使用）；未知类别返回说明原因的兜底执行器。 */
+  executorFor(kind: string): TaskExecutor
   /** 已安装的 Ollama 模型。 */
   models(): Promise<OllamaModel[]>
   /** 拉取（安装）一个模型；进度只在完成时返回。 */
@@ -136,10 +174,22 @@ export interface LocalComputeService {
   startModelDownload(modelId: string): ModelDownloadProgress
   /** 所有模型下载的当前进度。 */
   modelDownloadStatus(): Record<string, ModelDownloadProgress>
-  /** 开始安装 ComfyUI 便携版；返回初始安装状态。 */
-  installComfyUI(): Promise<ComfyInstallStatus>
-  /** 当前 ComfyUI 安装状态。 */
-  comfyuiInstallStatus(): ComfyInstallStatus
+  /** 检查 GitHub 最新 ComfyUI 版本并判断是否可更新。 */
+  comfyuiUpdateCheck(force?: boolean): Promise<ComfyUpdateCheck>
+  /** 首次安装 ComfyUI Python 环境（基于已下载源码）。 */
+  installComfyUI(): Promise<ComfyUpdateProgress>
+  /** 开始后台更新 ComfyUI 源码到 GitHub 最新版本并更新依赖。 */
+  updateComfyUI(): Promise<ComfyUpdateProgress>
+  /** 当前 ComfyUI 安装/更新进度。 */
+  comfyuiUpdateStatus(): ComfyUpdateProgress
+  /** 启动由本插件托管的 ComfyUI 服务（内置源码或用户已有 ComfyUI）。 */
+  startManagedComfyUI(): Promise<ManagedState>
+  /** 当前 ComfyUI 来源模式：内置（bundled）或使用已有（external）。 */
+  comfyuiMode(): ComfyUIMode
+  /** 读取 ComfyUI 来源配置与已有安装探测结果（可传入未保存目录做预览检测）。 */
+  comfyuiSettings(dirOverride?: string): Promise<ComfyUISettingsView>
+  /** 保存 ComfyUI 来源、服务地址与已有安装目录。 */
+  saveComfyUISettings(input: { mode: ComfyUIMode; url: string; dir: string }): Promise<ComfyUISettingsView>
 }
 
 /** 单次能力检测结果。 */
@@ -216,19 +266,19 @@ export class LocalCompute implements LocalComputeService {
   private channel: TaskChannel | null = null
   /** 能力模型下载进度（按模型 id 保存最近状态）。 */
   private readonly modelDownloads = new Map<string, ModelDownloadProgress>()
-  /** ComfyUI 便携版安装器。 */
-  private readonly comfyInstaller = new ComfyUIInstaller()
+  /** ComfyUI 源码默认安装与更新管理器。 */
+  private readonly comfySources = new ComfySourceManager()
 
   constructor(private readonly ctx: Context, private readonly config: Config) {
     this.runtimes = new RuntimeManager(ctx)
     this.loop = new AcceptanceLoop({
       deviceId: () => this.deviceId,
       platform: () => this.platform,
-      executorFor: (kind) => this.executorFor(kind),
+      executorFor: kind => this.executorFor(kind),
       maxConcurrency: () => this.config.maxConcurrency.get(),
       onTask: (record) => { this.recordTask(record) },
-      runHooks: (task) => this.rawHooks(task),
-      evidenceFor: (task) => this.signTaskEvidence(task),
+      runHooks: task => this.rawHooks(task),
+      evidenceFor: task => this.signTaskEvidence(task),
       channel: () => this.channel,
       onInvalidTask: (raw) => { this.ctx.logger.warn(`本地算力：丢弃非法的队列消息（${raw.slice(0, 120)}）`) },
     })
@@ -266,6 +316,11 @@ export class LocalCompute implements LocalComputeService {
     const managed = this.runtimes.snapshot()
     const identity = await ensureDeviceIdentity()
     const info = baseInfo()
+    const comfyui = await this.comfySources.sourceStatus()
+    const comfyuiSettings = await this.comfyuiSettings()
+    const external = comfyuiSettings.mode === 'external'
+    const externalInstalled = Boolean(comfyuiSettings.detected?.dir && comfyuiSettings.detected.launchable)
+    const externalVersion = comfyuiSettings.detected?.version ?? ''
     const capabilities = await Promise.all(availability(probe).map(async (row) => {
       if (row.capability.models.length === 0) return row
       const models = await Promise.all(row.capability.models.map(async (model) => {
@@ -279,7 +334,7 @@ export class LocalCompute implements LocalComputeService {
         }
         return { ...model, status: state.status, missing: state.missing }
       }))
-      const missing = models.filter((model) => model.missing === true).map((model) => model.name)
+      const missing = models.filter(model =>  model.missing).map(model => model.name)
       const available = row.available && missing.length === 0
       const reason = row.available && missing.length > 0
         ? `缺少模型：${missing.join('、')}`
@@ -288,12 +343,15 @@ export class LocalCompute implements LocalComputeService {
     }))
     return {
       key: { configured: Boolean(key), masked: key ? maskKey(key) : '' },
-      runtimes: (['ollama', 'comfyui'] as const).map((runtime) => ({
+      runtimes: (['ollama', 'comfyui'] as const).map(runtime => ({
         runtime,
         probe: probe[runtime],
-        managed: managed.find((row) => row.runtime === runtime)?.running ?? false,
+        managed: managed.find(row => row.runtime === runtime)?.running ?? false,
         ...(runtime === 'comfyui'
-          ? { installed: this.comfyInstaller.installedRoot() !== null || this.config.comfyuiDir.get().trim() !== '' }
+          ? {
+            installed: external ? externalInstalled : comfyui.installed,
+            version: external ? externalVersion : comfyui.version,
+          }
           : {}),
       })),
       sidecar: this.sidecarStatus(),
@@ -313,7 +371,60 @@ export class LocalCompute implements LocalComputeService {
       },
       capabilityTest: this.capabilityTest,
       defaultModel: this.config.defaultModel.get(),
+      comfyui,
+      comfyuiSettings,
     }
+  }
+
+  /** 当前 ComfyUI 来源模式（旧配置没有该字段时按内置处理）。 */
+  comfyuiMode(): ComfyUIMode {
+    return this.config.comfyuiMode.get() === 'external' ? 'external' : 'bundled'
+  }
+
+  /** 读取 ComfyUI 来源配置与已有安装探测结果（可传入未保存目录做预览检测）。 */
+  comfyuiSettings(dirOverride?: string): Promise<ComfyUISettingsView> {
+    const mode = this.comfyuiMode()
+    const url = this.config.comfyuiUrl.get()
+    const dir = (dirOverride ?? this.config.comfyuiDir.get()).trim()
+    const detection = detectExternalComfyUI(dir)
+    const detected = detection.detected === null
+      ? null
+      : {
+        dir: detection.detected.dir,
+        version: detection.detected.version,
+        python: detection.detected.python,
+        launcherPath: detection.detected.launcherPath,
+        url: detection.detected.url,
+        source: detection.detected.source,
+        launchable: detection.detected.launchable,
+      }
+    const error = detection.configuredError
+    return Promise.resolve({ mode, url, dir, detected, error })
+  }
+
+  /** 保存 ComfyUI 来源、服务地址与已有安装目录；已有模式要求目录可直接一键启动。 */
+  async saveComfyUISettings(input: { mode: string; url: string; dir: string }): Promise<ComfyUISettingsView> {
+    if (input.mode !== 'bundled' && input.mode !== 'external') throw new Error('ComfyUI 来源只能是内置或已有')
+    const url = assertLoopbackUrl(input.url.trim())
+    const rawDir = input.dir.trim()
+    let dir = rawDir
+    if (input.mode === 'external') {
+      // 与内置 ComfyUI 配置对齐：必须提供可一键启动的安装目录；目录留空时仅接受自动探测到的有效目录。
+      const effectiveDir = rawDir || detectExternalComfyUI('').detected?.dir || ''
+      if (!effectiveDir) {
+        throw new Error('请填写 ComfyUI 安装目录（需要包含 main.py、comfy 与内置 Python，可一键启动）')
+      }
+      dir = validateExternalComfyDir(effectiveDir)
+    }
+    const settings = this.ctx.get('settings')
+    if (!settings || typeof settings.mutate !== 'function') throw new Error('当前宿主未提供设置服务，无法保存 ComfyUI 配置')
+    await settings.mutate('awbotdsh-local-compute', [
+      { op: 'set', path: ['comfyuiMode'], value: input.mode },
+      { op: 'set', path: ['comfyuiUrl'], value: url },
+      { op: 'set', path: ['comfyuiDir'], value: dir },
+    ])
+    this.cached = null
+    return this.comfyuiSettings()
   }
 
   comfyuiUrl(): string {
@@ -352,7 +463,7 @@ export class LocalCompute implements LocalComputeService {
     }
     const probe = await this.probe(true)
     const healthy = probe.ollama.online || probe.comfyui.online
-    const caps = availability(probe).filter((row) => row.available).map((row) => row.capability.key)
+    const caps = availability(probe).filter(row => row.available).map(row => row.capability.key)
     // 接单前必须完成能力测试：至少一类能力可用并真正跑通一次最小推理。
     const test = await this.runCapabilityTest(probe)
     this.capabilityTest = test
@@ -379,7 +490,7 @@ export class LocalCompute implements LocalComputeService {
             services: this.runtimes.snapshot(),
             reportedAt: new Date().toISOString(),
           },
-          resourceSlots: caps.map((key) => ({
+          resourceSlots: caps.map(key => ({
             slotType: 'ADAPTER', resourceKey: key, capacity: this.config.maxConcurrency.get(),
             usedCapacity: 0, status: 'available',
           })),
@@ -394,7 +505,7 @@ export class LocalCompute implements LocalComputeService {
       const channelConfig = parseTaskChannel(await this.platform.taskChannel(), this.deviceId)
       this.channel = new TaskChannel(channelConfig)
       await this.channel.connect()
-      this.phase = heartbeatAccepted({ ...stateOf('registered'), phase: 'session-up' } as PhaseState, healthy)
+      this.phase = heartbeatAccepted({ ...stateOf('registered'), phase: 'session-up' }, healthy)
       await this.platform.heartbeat(this.deviceId, this.phase.accepting)
       if (this.phase.accepting) {
         this.loop.start()
@@ -439,8 +550,13 @@ export class LocalCompute implements LocalComputeService {
     return this.runtimes.stop(runtime)
   }
 
-  /** 执行器按当前配置即时创建：地址或模型改了，下一次任务就用新值。 */
-  executorFor(kind: string): TaskExecutor | undefined {
+  /**
+   * 执行器按当前配置即时创建：地址或模型改了，下一次任务就用新值。
+   * 未知类别不返回 undefined，而是给出兜底执行器：任务照常结算并上报可读的失败原因。
+   * @param kind - 平台派发的任务类别。
+   * @returns 对应的执行器；没有专门实现时是说明原因的兜底执行器。
+   */
+  executorFor(kind: string): TaskExecutor {
     switch (kind) {
       case 'llm': return createOllamaExecutor(this.config.ollamaUrl.get(), this.config.defaultModel.get())
       case 'comfyui-image': return createComfyExecutor(this.config.comfyuiUrl.get(), 'comfyui-image')
@@ -449,7 +565,7 @@ export class LocalCompute implements LocalComputeService {
       case 'lightx2v-video': return createLightX2vExecutor(this.config.lightx2vUrl.get(), 'comfyui-video')
       case 'lightx2v-image': return createLightX2vExecutor(this.config.lightx2vUrl.get(), 'comfyui-image')
       case 'vectcut': return createVectcutExecutor(this.config.vectcutUrl.get())
-      default: return undefined
+      default: return createUnsupportedExecutor(kind)
     }
   }
 
@@ -478,14 +594,17 @@ export class LocalCompute implements LocalComputeService {
   }
 
   comfyuiDir(): string {
-    const configured = this.config.comfyuiDir.get().trim()
-    if (configured) return configured
-    return this.comfyInstaller.installedRoot() ?? ''
+    if (this.comfyuiMode() === 'external') {
+      const configured = this.config.comfyuiDir.get().trim()
+      const detection = detectExternalComfyUI(configured)
+      return detection.detected?.dir ?? configured
+    }
+    return this.comfySources.sourceDirSync()
   }
 
   /** 检查一项能力：先探测运行时，再核对模型依赖与最小推理。 */
   async checkCapability(key: string): Promise<CapabilityCheckResult> {
-    const capability = CAPABILITIES.find((item) => item.key === key)
+    const capability = CAPABILITIES.find(item => item.key === key)
     if (!capability) throw new Error(`未知能力：${key}`)
     const at = new Date().toISOString()
     const probe = await this.probe(true)
@@ -528,7 +647,7 @@ export class LocalCompute implements LocalComputeService {
     if (!model) throw new Error(`未知模型：${modelId}`)
     const existing = this.modelDownloads.get(modelId)
     if (existing?.phase === 'downloading') return existing
-    if ((model.sources ?? []).every((source) => source.url.trim() === '')) {
+    if ((model.sources ?? []).every(source => source.url.trim() === '')) {
       throw new Error(`模型 ${model.name} 暂未配置下载源`)
     }
     const startedAt = new Date().toISOString()
@@ -569,14 +688,102 @@ export class LocalCompute implements LocalComputeService {
     return Object.fromEntries([...this.modelDownloads.entries()].map(([id, progress]) => [id, { ...progress }]))
   }
 
-  /** 开始安装 ComfyUI 便携版（后台任务）。 */
-  installComfyUI(): Promise<ComfyInstallStatus> {
-    return this.comfyInstaller.start()
+  /** 检查 GitHub 最新 ComfyUI 版本并判断是否可更新。 */
+  comfyuiUpdateCheck(force = false): Promise<ComfyUpdateCheck> {
+    return this.comfySources.checkUpdate(force)
   }
 
-  /** 当前 ComfyUI 安装状态。 */
-  comfyuiInstallStatus(): ComfyInstallStatus {
-    return this.comfyInstaller.getStatus()
+  /** 首次安装 ComfyUI Python 环境（基于已下载源码）。 */
+  installComfyUI(): Promise<ComfyUpdateProgress> {
+    if (this.comfyuiMode() === 'external') {
+      return Promise.reject(new Error('当前使用已有 ComfyUI；如需安装内置 ComfyUI，请先切换为内置模式'))
+    }
+    return this.comfySources.startInstall()
+  }
+
+  /** 开始后台更新 ComfyUI 源码到 GitHub 最新版本并更新依赖。 */
+  updateComfyUI(): Promise<ComfyUpdateProgress> {
+    if (this.comfyuiMode() === 'external') {
+      return Promise.reject(new Error('当前使用已有 ComfyUI；如需更新内置 ComfyUI，请先切换为内置模式'))
+    }
+    return this.comfySources.startUpdate()
+  }
+
+  /** 当前 ComfyUI 安装/更新进度。 */
+  comfyuiUpdateStatus(): ComfyUpdateProgress {
+    return this.comfySources.getProgress()
+  }
+
+  /** 启动由本插件托管的 ComfyUI 服务（内置源码或用户已有 ComfyUI）。 */
+  async startManagedComfyUI(): Promise<ManagedState> {
+    if (this.comfyuiMode() === 'external') return this.startExternalComfyUI()
+    const status = await this.comfySources.sourceStatus()
+    if (!status.installed) throw new Error('ComfyUI 源码尚未安装')
+    if (!status.environment.installed) throw new Error('ComfyUI 环境尚未安装，请先点击「安装」')
+    const base = assertLoopbackUrl(this.config.comfyuiUrl.get())
+    const url = new URL(base)
+    const host = url.hostname === 'localhost' ? '127.0.0.1' : url.hostname
+    const port = url.port || '8188'
+    const cwd = status.path
+    const started = await this.runtimes.start({
+      runtime: 'comfyui',
+      executable: status.environment.python,
+      args: [join(cwd, 'main.py'), '--listen', host, '--port', port],
+      cwd,
+    })
+    const deadline = Date.now() + 30_000
+    while (Date.now() < deadline) {
+      const probe = await probeComfyUI(this.config.comfyuiUrl.get())
+      if (probe.online) {
+        this.cached = null
+        return started
+      }
+      if (!this.runtimes.snapshot().some(row => row.runtime === 'comfyui' && row.running)) {
+        throw new Error('ComfyUI 启动失败：进程已退出，请检查依赖是否完整')
+      }
+      await new Promise(resolve => setTimeout(resolve, 500))
+    }
+    this.cached = null
+    return started
+  }
+
+  /** 启动用户已有的 ComfyUI：优先其自带 Python + main.py，其次保存的启动器。 */
+  private async startExternalComfyUI(): Promise<ManagedState> {
+    const url = this.config.comfyuiUrl.get()
+    const online = await probeComfyUI(url)
+    if (online.online) {
+      this.cached = null
+      return { runtime: 'comfyui', running: false }
+    }
+    const detection = detectExternalComfyUI(this.config.comfyuiDir.get().trim())
+    const detected = detection.detected
+    if (detected === null) {
+      throw new Error(detection.configuredError || '未检测到可用于一键启动的 ComfyUI，请填写包含 main.py、comfy 与内置 Python 的安装目录')
+    }
+    const launch = buildExternalComfyLaunch(detected, assertLoopbackUrl(url))
+    if (launch === null) {
+      throw new Error('已有 ComfyUI 缺少可用的内置 Python；请按内置 ComfyUI 配置要求选择包含 Python 的安装目录')
+    }
+    const started = await this.runtimes.start({
+      runtime: 'comfyui',
+      executable: launch.executable,
+      args: launch.args,
+      cwd: launch.cwd,
+    })
+    const deadline = Date.now() + 30_000
+    while (Date.now() < deadline) {
+      const probe = await probeComfyUI(url)
+      if (probe.online) {
+        this.cached = null
+        return started
+      }
+      if (!this.runtimes.snapshot().some(row => row.runtime === 'comfyui' && row.running)) {
+        throw new Error('ComfyUI 启动失败：进程已退出，请检查已有 ComfyUI 的 Python 环境或启动器')
+      }
+      await new Promise(resolve => setTimeout(resolve, 500))
+    }
+    this.cached = null
+    return started
   }
 
   async installComponent(id: string, signal?: AbortSignal): Promise<{ installed: string; overall: string; remaining: string[] }> {
@@ -591,7 +798,7 @@ export class LocalCompute implements LocalComputeService {
     return {
       installed: outcome.result.detail ?? outcome.result.id,
       overall: outcome.report.overall,
-      remaining: outcome.report.items.filter((item) => item.status !== 'ok').map((item) => item.id),
+      remaining: outcome.report.items.filter(item => item.status !== 'ok').map(item => item.id),
     }
   }
 
@@ -647,7 +854,7 @@ export class LocalCompute implements LocalComputeService {
     this.sidecarPubKey = ''
     const subprocess = this.ctx.get('subprocess')
     if (!subprocess || typeof subprocess.spawn !== 'function') throw new Error('宿主未提供 subprocess 服务，无法启动 sidecar')
-    const spawn: SidecarSpawn = (spec) => subprocess.spawn(spec) as unknown as SidecarChild
+    const spawn: SidecarSpawn = spec => subprocess.spawn(spec)
     const proxy = await startSidecar(
       { executable: resolved.executable, sha256: resolved.sha256, dataDir: join(dataRoot(), 'sidecar') },
       spawn,
@@ -718,6 +925,7 @@ export class LocalCompute implements LocalComputeService {
 
   /** 插件释放：先停心跳与接单循环，再停 sidecar 与全部受管运行时。 */
   async dispose(): Promise<void> {
+    this.comfySources.cancel()
     await this.heartbeat.stop()
     await this.loop.stop()
     this.channel?.close()

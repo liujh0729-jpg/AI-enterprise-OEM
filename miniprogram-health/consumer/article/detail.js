@@ -1,6 +1,7 @@
 const api = require("../../utils/api");
 const auth = require("../../utils/auth");
 const format = require("../../utils/format");
+const richHtml = require("../../utils/rich-html");
 
 const KINDS = { article: "健康科普", post: "病友圈", question: "健康问答" };
 
@@ -71,6 +72,8 @@ Page({
           loading: false,
           article: {
             ...data,
+            // 正文交给 rich-text 前先在端上过白名单。
+            contentHtml: richHtml.sanitize(data.contentHtml),
             timeText: format.dateTime(data.publishedAt),
           },
         });

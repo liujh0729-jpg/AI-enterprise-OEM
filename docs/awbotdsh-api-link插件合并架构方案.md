@@ -126,7 +126,6 @@ src/
     session.ts           login / pair / pairPoll / claim / switchServer / logout
     store.ts             link.json 读写（0600），多服务器档案
     heartbeat.ts         心跳、指令队列、进度与回执
-    remote.ts            dshRemoteControl 适配（一次绑定、二维码、手机通道）
   models/              模型接入
     channels.ts          拉取 model-config，注册 llm-pi-ai 供应商与凭据
     defaults.ts          modelGrant 落盘与生效
@@ -144,9 +143,11 @@ src/
     tools.ts             media_* 5 个工具
   mcp/                 MCP 网关挂载
     mount.ts             组合 @deepseek-ai/dsh-mcp-server 的 apply/Config
-  remote/              远程连接（Remote）
-    mount.ts             组合 fork 构建 bundle 的 apply/Config，保留 dshRemoteControl 服务名
-    server-url.ts        AIPDD_REMOTE_SERVER_URL 与平台域名一致性（单一读取点）
+  integrations/        远程连接（Remote）
+    remote.ts            mountRemote：以子 fiber 挂载 fork 构建 bundle（唯一挂载点），
+                         保留 dshRemoteControl 服务名；配置在本条目 remote 字段下，
+                         未配置 serverUrl 时用 AIPDD_REMOTE_SERVER_URL 补上
+    remote-control.ts    dshRemoteControl 的类型化视图（一次绑定、二维码、手机通道、Host RPC）
   host/                宿主环境与凭据
     env-monitor.ts       运行时/内核/渲染服务探测
     env-tools.ts         awbotdsh_env_check / awbotdsh_ipv6
@@ -219,8 +220,9 @@ mcp/mount.ts:
 
 ### 4.3 四个旧插件的退役
 
-- 4 个旧 id 进 `RETIRED_BUNDLES`，profile 加载时过滤掉，避免"包不可用"错误
-- `catalog.json` 删除 4 条旧目录项，新增 1 条
+- 5 个旧 id（含 `@aipdd/aipdd-ds-harness-remote`）进 `RETIRED_BUNDLES`，profile 加载时过滤掉，避免"包不可用"错误
+- Remote 只在 api-link 内部挂载一次；profile 与 bundle 清单里不得再有它的独立条目，否则 `dshRemoteControl` 重复 provide
+- `catalog.json` 删除旧目录项，新增 1 条
 - Release 上旧 tgz **保留**（历史资产，别人可能还指着它），但 `plugins-index.json`
   只留新包一条；否则老客户端会按声明源把旧代码装回来（这条你定过规矩）
 
@@ -248,7 +250,7 @@ mcp/mount.ts:
 
 1. 建包骨架 + 门面 + tsconfig 双脸 + cordis.patch.yml（含 mcp config 段）
 2. 搬 `host/`（keys、routes、env）——最底层，无内部依赖
-3. 搬 `platform/`（含 link.json 读兜底、Remote 适配）
+3. 搬 `platform/`（含 link.json 读兜底）与 `integrations/`（MCP、Remote 挂载）
 4. 搬 `models/`（channels / defaults / sources）
 5. 搬 `media/`（含自愈客户端与 35 个工具）
 6. 搬 `api/`（矩阵、双通道、5 个工具、台账）+ 默认通道改 awcoin

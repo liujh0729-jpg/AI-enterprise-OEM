@@ -6,6 +6,7 @@ import { AipddKeyService } from '../account/aipdd-key.service';
 import { AccountCrypto } from '../account/account-crypto';
 import { aipddBaseUrl, classifyModel } from '../content/content-shared';
 import { protocolHeaders } from '../content/model-catalog.service';
+import { assertOutboundUrlSync } from '../http/outbound-guard';
 import { text } from '../common/api';
 import { toJsonInput } from '../common/json-input';
 import { parseComponents, parseTiers } from './model-plaza.pricing';
@@ -293,6 +294,8 @@ export class ModelUpstreamService {
     if (body.id && !existing) {
       throw new BusinessException(ErrorCode.NOT_FOUND, '上游渠道不存在');
     }
+    // 渠道地址与 Key 一起出站：只收 https 公网地址，拒绝内嵌账号密码。
+    assertOutboundUrlSync(String(body.baseUrl || '').trim(), '渠道地址');
     const duplicated = await this.prisma.modelUpstream.findFirst({
       where: { name: body.name, NOT: { id: existing?.id ?? 0 } },
       select: { id: true },
@@ -406,6 +409,7 @@ export class ModelUpstreamService {
   }): Promise<{ credentials: PlazaCredentials; models: DiscoveredModel[] }> {
     let credentials: PlazaCredentials;
     if (input.baseUrl.trim()) {
+      assertOutboundUrlSync(input.baseUrl.trim(), '渠道地址');
       const apiKey = input.apiKey.trim();
       if (!apiKey) {
         throw new BusinessException(

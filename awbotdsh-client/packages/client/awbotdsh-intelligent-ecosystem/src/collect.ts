@@ -1,6 +1,7 @@
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { COLLECTION_LIMITS } from './constants.ts'
 import type { LlmRunner } from './llm.ts'
+import { assertFetchableUrl } from './shared/url-policy.ts'
 import type { InsightPurpose } from './types.ts'
 
 export interface CollectedContent {
@@ -433,13 +434,15 @@ export async function collectFromUrl(
   input: { url: string; purpose: InsightPurpose; platform?: string; limit?: number },
 ): Promise<CollectedRow[]> {
   const limit = Math.min(input.limit ?? COLLECTION_LIMITS.maxItemsPerRun, COLLECTION_LIMITS.maxItemsPerRunLimit)
-  const fetched = await deps.web.fetch({ url: input.url }, deps.signal)
+  // 抓取前先做地址策略：回环、私网、链路本地与内部域名一律不发请求，也不交给模型。
+  const url = assertFetchableUrl(input.url)
+  const fetched = await deps.web.fetch({ url }, deps.signal)
   if (fetched.statusCode >= 400) {
     throw new Error(`页面返回 HTTP ${fetched.statusCode}，无法采集`)
   }
   const text = fetched.body.kind === 'html' ? htmlToText(fetched.body.content) : fetched.body.content.slice(0, COLLECTION_LIMITS.fetchBytes)
   if (text.length < 40) return []
-  return extractWithLlm(deps, text, input.purpose, limit, { platform: input.platform, url: input.url })
+  return extractWithLlm(deps, text, input.purpose, limit, { platform: input.platform, url })
 }
 
 /** 关键词搜索后把结果作为候选内容；再用模型补关键词/摘要/情感，数字缺失就留空。 */

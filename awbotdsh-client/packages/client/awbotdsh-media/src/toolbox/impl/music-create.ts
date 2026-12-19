@@ -26,8 +26,8 @@ const MODEL_FIELD: ToolField = {
 
 async function runMusicCreate(input: Record<string, unknown>, run: ToolRun): Promise<Record<string, unknown>> {
   const mode = oneOf(input.mode, ['one_sentence', 'lyrics', 'instrumental', 'cover', 'humming'] as const, 'one_sentence')
+  // 显式选择可选；留空由 run.music → pickModel 按「创作默认 → 全局默认」解析，缺失时统一报错。
   const model = text(input.model)
-  if (!model) throw new Error('请选择音乐模型')
   const prompt = text(input.prompt)
   const lyrics = text(input.lyrics)
   const source = oneOf(input.source, ['newapi', 'plaza'] as const, 'newapi')

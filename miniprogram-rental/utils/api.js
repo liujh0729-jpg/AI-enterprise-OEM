@@ -129,6 +129,14 @@ module.exports = {
           } catch (error) {
             body = null;
           }
+          if (res.statusCode === 401 || (body && body.code === 401)) {
+            if (staff) session.clearStaffToken();
+            else session.clearToken();
+            const expired = new Error("登录已过期，请重新进入小程序");
+            expired.code = 401;
+            reject(expired);
+            return;
+          }
           if (res.statusCode >= 200 && res.statusCode < 300 && body && body.code === 0) {
             resolve(body.data || {});
             return;

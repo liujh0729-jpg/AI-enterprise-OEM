@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import { join, dirname, resolve, relative, isAbsolute } from 'node:path';
 import { createMcpToolDefinition } from '@deepseek-ai/dsh-mcp-client';
-import { ComfyRuntime, readJson, json } from './runtime.js';
+import { ComfyRuntime, normalizeUrl, readJson, json } from './runtime.js';
 import { connectMcp } from './mcp.js';
 import { runWithCompletionJob, resumeCompletionJob } from './completion-job.js';
 import { createJobControllerLoader } from './job-controller.js';
@@ -70,11 +70,38 @@ export async function applyHost(ctx, assets) {
   runtime.taskListeners.add(captureStops);
   ctx.effect(() => () => { runtime.taskListeners.delete(captureStops); sessions.clear(); });
   runtime.completionNotificationsAvailable = !!ctx.get?.('jobs');
-  const settings = async () => ({ ...runtime.status(), token: runtime.token, protocol: 'MCP', launcher: await launcher.status(),
+  // 共享算力托管的 ComfyUI 状态：环境装好才算可启动，运行时在线也算就绪。
+  const localComfyState = async () => {
+    if (typeof localCompute?.snapshot !== 'function') return null;
+    try {
+      const snapshot = await localCompute.snapshot();
+      const runtimeRow = Array.isArray(snapshot?.runtimes) ? snapshot.runtimes.find(row => row?.runtime === 'comfyui') : null;
+      return {
+        installed: snapshot?.comfyui?.environment?.installed === true,
+        sourceInstalled: snapshot?.comfyui?.installed === true,
+        online: runtimeRow?.probe?.online === true,
+        managed: runtimeRow?.managed === true,
+      };
+    } catch { return null; }
+  };
+  // 本地算力托管/外部 ComfyUI 地址变更后，让创作插件跟随同一地址。
+  const syncRuntimeToLocalComputeUrl = async (force = false) => {
+    try {
+      if (!force) {
+        const mode = typeof localCompute?.comfyuiMode === 'function' ? localCompute.comfyuiMode() : 'bundled';
+        if (mode !== 'external') return;
+      }
+      const desired = localCompute?.comfyuiUrl?.();
+      if (typeof desired !== 'string' || !desired.trim()) return;
+      if (normalizeUrl(desired) === runtime.url) return;
+      await runtime.setUrl(desired);
+    } catch { /* 地址同步失败不阻断设置读取，用户仍可在创作面板手动连接 */ }
+  };
+  const settings = async () => { await syncRuntimeToLocalComputeUrl(false); return { ...runtime.status(), token: runtime.token, protocol: 'MCP', launcher: await launcher.status(),
     installer: installer.getStatus(),
     mcp: { enabled: runtime.mcpEnabled, endpoint: runtime.frameOrigin + '/mcp',
       clientConfig: { mcpServers: { comfyui: { command: 'node', args: [assets.path('mcp-stdio.mjs')],
-        env: { DSH_HOME: home } } } } } });
+        env: { DSH_HOME: home } } } } } } };
   ctx.effect(() => () => runtime.stop());
   const config = await runtime.settings.read();
   const resume = agent => {
@@ -106,6 +133,13 @@ export async function applyHost(ctx, assets) {
         else if (body.op === 'launcherInspect') { json(res, 200, await launcher.inspect(body.path)); }
         else if (body.op === 'launcherSelect') { json(res, 200, await launcher.select(body.path, body.kind)); }
         else if (body.op === 'launcherStart') { json(res, 200, await launcher.start()); retryMcp(); }
+        else if (body.op === 'localState') { json(res, 200, { comfyui: await localComfyState() }); }
+        else if (body.op === 'managedStart') {
+          if (typeof localCompute?.startManagedComfyUI !== 'function') throw new Error('本地算力插件未安装，无法启动 ComfyUI');
+          const started = await localCompute.startManagedComfyUI();
+          await syncRuntimeToLocalComputeUrl(true);
+          json(res, 200, started); retryMcp();
+        }
         else if (body.op === 'launcherPick') {
           const controller = new AbortController();
           const closed = () => { if (!res.writableEnded) controller.abort(); };

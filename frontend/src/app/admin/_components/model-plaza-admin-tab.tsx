@@ -270,27 +270,6 @@ function num(value: number, digits = 4) {
   return Number(value || 0).toFixed(digits);
 }
 
-/**
- * 「禁止非本平台算力」的开关字段 platformComputeOnly 由共享契约新增；前端契约类型
- * 还没发布该字段时用这个扩展类型读写，契约落地后可直接改回 ContentChannelPolicy 的字段。
- */
-type PolicyWithPlatformComputeOnly = ContentChannelPolicy & {
-  platformComputeOnly?: boolean;
-};
-
-/** 读取「禁止非本平台算力」：旧数据没有该字段时按关闭处理。 */
-function platformComputeOnlyOf(policy: ContentChannelPolicy): boolean {
-  return (policy as PolicyWithPlatformComputeOnly).platformComputeOnly === true;
-}
-
-/** 写回「禁止非本平台算力」：沿用现有 policy 状态与 channel-policy 保存接口。 */
-function withPlatformComputeOnly(
-  policy: ContentChannelPolicy,
-  value: boolean,
-): ContentChannelPolicy {
-  return { ...policy, platformComputeOnly: value } as ContentChannelPolicy;
-}
-
 export function ModelPlazaAdminTab() {
   const { message } = App.useApp();
   const [tab, setTab] = useState<Tab>("catalog");
@@ -718,6 +697,22 @@ export function ModelPlazaAdminTab() {
             minimumRmb: item.minimumRmb,
             tiers: item.tiers,
             components: item.components,
+            // 拉取结果通常不带模型细节；缺省（0 / "" / 空模态 / null）时不提交，
+            // 避免把目录里已有的 vendor、上下文窗口等覆盖成零值。
+            ...(item.vendor ? { vendor: item.vendor } : {}),
+            ...(item.description ? { description: item.description } : {}),
+            ...(item.contextWindow ? { contextWindow: item.contextWindow } : {}),
+            ...(item.maxOutputTokens
+              ? { maxOutputTokens: item.maxOutputTokens }
+              : {}),
+            ...(item.modalities &&
+            (item.modalities.input.length || item.modalities.output.length)
+              ? { modalities: item.modalities }
+              : {}),
+            ...(item.capabilities &&
+            Object.keys(item.capabilities).length > 0
+              ? { capabilities: item.capabilities }
+              : {}),
           })),
           enabled: pullEnabled,
           disableMissing: false,
@@ -1269,12 +1264,10 @@ export function ModelPlazaAdminTab() {
                       </Notice>
                       <Space size={12}>
                         <Switch
-                          checked={platformComputeOnlyOf(policy)}
+                          checked={policy.platformComputeOnly}
                           onChange={(checked) =>
                             setPolicy((prev) =>
-                              prev
-                                ? withPlatformComputeOnly(prev, checked)
-                                : prev,
+                              prev ? { ...prev, platformComputeOnly: checked } : prev,
                             )
                           }
                         />
@@ -1282,10 +1275,10 @@ export function ModelPlazaAdminTab() {
                       </Space>
                       <Notice
                         variant={
-                          platformComputeOnlyOf(policy) ? "warn" : "info"
+                          policy.platformComputeOnly ? "warn" : "info"
                         }
                       >
-                        {platformComputeOnlyOf(policy)
+                        {policy.platformComputeOnly
                           ? "已开启：绑定本平台的 AWBotDSH 客户端只能使用本平台模型广场的算力；客户端会隐藏「添加模型提供商」，AIPDD 及其它外部渠道不可用。"
                           : "开启后，绑定本平台的 AWBotDSH 客户端只能使用本平台模型广场的算力；客户端会隐藏「添加模型提供商」，AIPDD 及其它外部渠道不可用。"}
                       </Notice>

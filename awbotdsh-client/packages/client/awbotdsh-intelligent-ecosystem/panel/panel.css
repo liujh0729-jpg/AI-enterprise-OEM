@@ -224,7 +224,7 @@ a:hover { text-decoration: underline; }
 .row { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; }
 /* 带标签的字段（label + 控件）与按钮同排时按底边对齐：容器统一底对齐后，
  * 字段里的控件底边与同排按钮底边重合，label 只往上占位。 */
-.row > .field, .toolbar > .field, .filter-row > .field { align-self: flex-end; }
+.row > .field, .toolbar > .field { align-self: flex-end; }
 /* 工具条/行内裸控件与表单同一尺寸（32px）与底色；此前缺失规则导致深色下面板出现白底矮输入框。 */
 .toolbar input:not([type="checkbox"]):not([type="radio"]),
 .toolbar select,
@@ -237,11 +237,8 @@ a:hover { text-decoration: underline; }
 .toolbar input:focus, .toolbar select:focus,
 .row > input:focus, .row > select:focus, .input-field:focus { border-color: var(--in-accent); }
 .toolbar input::placeholder { color: var(--in-muted); }
-.filter-row { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; }
-.filter-row > .field { flex: 0 1 180px; min-width: 140px; }
-/* 拉伸宽度只有两档：工具条输入 240/200，字段占满一行 220/0（此前与文末工具类重复定义，此处收敛为一份）。 */
+/* 工具条输入的拉伸宽度：240/200。 */
 .grow-input { flex: 1 1 240px; min-width: 200px; }
-.flex-1 { flex: 1 1 220px; min-width: 0; }
 .row-between { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 
 /* 页签与按钮同高（32px），一屏内只有 32/28 两档控件高度。 */
@@ -258,6 +255,8 @@ a:hover { text-decoration: underline; }
 
 .table-wrap { overflow-x: auto; overflow-y: hidden; border: 1px solid var(--in-border-soft); border-radius: var(--in-radius-card); }
 table.tbl { width: 100%; border-collapse: collapse; min-width: 680px; }
+/* 长文本单元格（摘要、依据）在窄视口按词换行，不再靠横向滚动才能读完。 */
+.tbl td { overflow-wrap: anywhere; }
 .tbl th, .tbl td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--in-border-soft); vertical-align: top; }
 .tbl th { color: var(--in-muted); font-weight: 500; font-size: 12px; background: var(--in-elevated); position: sticky; top: 0; }
 .tbl tr:last-child td { border-bottom: 0; }
@@ -326,7 +325,8 @@ table.tbl { width: 100%; border-collapse: collapse; min-width: 680px; }
 .settings-masonry > .panel { break-inside: avoid; margin: 0 0 16px; }
 /* 设置两栏：左侧目录（智慧分析下属卡片），右侧是该卡片的设置分区。 */
 .settings-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 16px; align-items: start; }
-.settings-nav { position: sticky; top: 80px; display: flex; flex-direction: column; gap: 2px; margin: 0; }
+/* 粘性目录在目录项多于视口高度时可独立滚动，否则底部条目永远点不到。 */
+.settings-nav { position: sticky; top: 80px; display: flex; flex-direction: column; gap: 2px; margin: 0; max-height: calc(100vh - 96px); overflow-y: auto; }
 .settings-nav-title { font-size: 12px; color: var(--in-muted); padding: 2px 8px 6px; letter-spacing: .04em; }
 .settings-nav-group { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; }
 .settings-nav-label { font-size: 12px; color: var(--in-muted); padding: 2px 8px; }
@@ -336,7 +336,9 @@ table.tbl { width: 100%; border-collapse: collapse; min-width: 680px; }
 .settings-body { min-width: 0; }
 @media (max-width: 780px) {
   .settings-layout { grid-template-columns: 1fr; }
-  .settings-nav { position: static; flex-direction: row; flex-wrap: wrap; }
+  .settings-nav { position: static; flex-direction: row; flex-wrap: wrap; max-height: none; overflow: visible; }
+  /* 目录项在窄屏按内容宽度排成一行行，不再各占整行把折叠目录变回单列。 */
+  .settings-nav .settings-nav-item { width: auto; }
   .settings-nav-group { flex-direction: row; flex-wrap: wrap; margin-top: 0; }
   .settings-nav-title, .settings-nav-label { display: none; }
 }
@@ -466,29 +468,6 @@ table.tbl { width: 100%; border-collapse: collapse; min-width: 680px; }
   .mm-tree, .mm-inspector { max-height: 260px; }
 }
 
-.excel-grid-wrap { max-height: 460px; overflow: auto; border: 1px solid var(--in-border); border-radius: var(--in-radius-control); }
-.excel-grid { border-collapse: collapse; font-size: 12px; min-width: 100%; }
-.excel-grid th, .excel-grid td { border: 1px solid var(--in-border-soft); padding: 3px 8px; text-align: left; white-space: nowrap; }
-.excel-grid th { position: sticky; top: 0; z-index: 1; background: var(--in-elevated); color: var(--in-muted); font-weight: 500; }
-.excel-grid td.formula { color: var(--in-accent); }
-
-.ppt-slide-preview { position: relative; width: 100%; max-width: 560px; aspect-ratio: 16 / 9; border-radius: var(--in-radius-control); overflow: hidden; border: 1px solid var(--in-border); margin-bottom: 12px; }
-.ppt-slide-inner { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 8px; padding: 7% 8%; }
-.ppt-slide-kicker { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; opacity: .9; }
-.ppt-slide-accent { width: 42px; height: 4px; border-radius: 2px; flex: none; }
-.ppt-slide-title { font-size: clamp(16px, 3.2vw, 26px); font-weight: 700; line-height: 1.25; }
-.ppt-slide-preview.cover .ppt-slide-inner, .ppt-slide-preview.section .ppt-slide-inner { justify-content: center; }
-.ppt-slide-preview.cover .ppt-slide-title, .ppt-slide-preview.section .ppt-slide-title { font-size: clamp(20px, 4vw, 34px); }
-.ppt-slide-subtitle { font-size: clamp(10px, 1.6vw, 13px); opacity: .85; }
-.ppt-slide-bullets { margin: 0; padding-left: 18px; display: grid; gap: 5px; font-size: clamp(10px, 1.5vw, 12px); line-height: 1.45; }
-.ppt-slide-bullets li.level1 { margin-left: 14px; list-style: circle; opacity: .85; }
-.ppt-slide-columns { display: flex; gap: 16px; flex: 1; min-height: 0; }
-.ppt-slide-column { flex: 1; min-width: 0; }
-.ppt-slide-column-heading { font-weight: 600; font-size: 12px; margin-bottom: 4px; }
-
-.excel-grid td { cursor: cell; }
-.excel-grid td.selected { outline: 2px solid var(--in-accent); outline-offset: -2px; }
-
 /* flowchart */
 .field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .fc-toolbar { display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
@@ -584,6 +563,12 @@ table.tbl { width: 100%; border-collapse: collapse; min-width: 680px; }
   padding: 8px 12px; border: 1px solid var(--in-border-soft); border-radius: var(--in-radius-control); background: var(--in-card);
 }
 .proto-palette-spacer { flex: 1; }
+.proto-binding { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+.proto-binding select {
+  height: 28px; max-width: 180px; padding: 0 8px;
+  border: 1px solid var(--in-border); border-radius: var(--in-radius-sm);
+  background: var(--in-field); color: var(--in-text); font-size: 12px;
+}
 .proto-inspector-trigger { display: flex; gap: 6px; }
 .proto-palette .field-label { margin-right: 2px; }
 .proto-palette .muted { margin-left: 4px; }
@@ -621,8 +606,6 @@ table.tbl { width: 100%; border-collapse: collapse; min-width: 680px; }
 }
 .proto-tab:hover { border-color: var(--in-border-strong); color: var(--in-text); }
 .proto-tab.active { background: var(--in-primary); border-color: transparent; color: var(--in-primary-text); }
-.proto-workspace { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
-.proto-workspace.has-source { grid-template-columns: minmax(0, 1fr) minmax(340px, 42%); }
 .proto-editor { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
 .proto-editor.with-design { grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); }
 .proto-design-chat {
@@ -653,6 +636,18 @@ table.tbl { width: 100%; border-collapse: collapse; min-width: 680px; }
   box-shadow: var(--in-toast-shadow);
 }
 .proto-inspector-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.proto-new {
+  display: flex; flex-direction: column; gap: 12px;
+  margin-bottom: 16px; padding: 16px;
+  border: 1px solid var(--in-border); border-radius: var(--in-radius-block); background: var(--in-card);
+}
+.proto-new-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.proto-new-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.proto-new .proto-field select {
+  height: 32px; padding: 0 10px; border: 1px solid var(--in-border); border-radius: var(--in-radius-control);
+  background: var(--in-field); color: var(--in-text);
+}
+@media (max-width: 900px) { .proto-new-grid { grid-template-columns: 1fr; } }
 .proto-inspector-body { display: flex; flex-direction: column; gap: 10px; }
 .proto-inspector-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .proto-inspector h4 { margin: 6px 0 0; font-size: 12px; color: var(--in-secondary); text-transform: uppercase; letter-spacing: .04em; }
@@ -759,27 +754,6 @@ table.tbl { width: 100%; border-collapse: collapse; min-width: 680px; }
 .proto-badge { color: var(--in-accent); font-size: 11px; letter-spacing: .04em; }
 .proto-meta { display: flex; flex-wrap: wrap; gap: 8px; color: var(--in-muted); font-size: 12px; }
 .proto-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 8px; }
-.proto-list-tools { display: flex; gap: 8px; }
-.proto-list-tools input {
-  width: 100%;
-  max-width: 320px;
-  height: 32px;
-  padding: 0 10px;
-  border: 1px solid var(--in-border);
-  border-radius: var(--in-radius-control);
-  background: var(--in-field);
-  color: var(--in-text);
-}
-.proto-drop {
-  padding: 32px 20px;
-  border: 2px dashed var(--in-border-strong);
-  border-radius: var(--in-radius-card);
-  color: var(--in-muted);
-  text-align: center;
-  cursor: pointer;
-}
-.proto-drop:hover { border-color: var(--in-primary); color: var(--in-text); }
-.proto-drop strong { display: block; margin-bottom: 6px; color: var(--in-text); font-size: 15px; }
 .proto-export { display: grid; gap: 12px; min-width: 320px; }
 .proto-field { display: grid; gap: 4px; color: var(--in-muted); font-size: 12px; }
 .proto-field select {
@@ -804,22 +778,13 @@ table.tbl { width: 100%; border-collapse: collapse; min-width: 680px; }
   white-space: pre-wrap;
 }
 @media (max-width: 900px) {
-  .proto-workspace.has-source { grid-template-columns: 1fr; }
   .proto-editor.with-design { grid-template-columns: 1fr; }
   .proto-preview iframe { height: 60vh; }
   .proto-toolbar { position: static; }
   .proto-inspector-pop { width: calc(100% - 16px); max-height: 60vh; }
 }
 
-.slide-card { display: flex; flex-direction: column; gap: 6px; }
-.slide-head { align-items: center; flex-wrap: wrap; gap: 8px; }
-.slide-head-main { flex: 1; min-width: 160px; display: flex; flex-direction: column; gap: 2px; }
-.slide-head-main .muted { font-size: 11px; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.slide-detail { margin-top: 4px; }
-/* 常驻底部操作条：向上投影是本条唯一需要的阴影，保留硬编码（主题无关的中性黑）。 */
-.sticky-actions { position: sticky; bottom: 0; z-index: 4; background: var(--in-panel); border-top: 1px solid var(--in-border); padding: 12px 0 8px; box-shadow: 0 -8px 18px rgba(0, 0, 0, .12); }
-.excel-grid-wrap:focus-visible { outline: 2px solid var(--in-accent); outline-offset: 2px; }
 
 /* 编程卡片：主任务优先、进阶折叠 */
 .code-section {
@@ -878,6 +843,27 @@ table.tbl { width: 100%; border-collapse: collapse; min-width: 680px; }
   gap: 6px 12px;
   margin-bottom: 8px;
 }
+.code-ux-toggle { align-self: center; white-space: nowrap; }
+.code-ux-preview {
+  margin: 0;
+  padding: 12px;
+  max-height: 60vh;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--in-bg);
+  color: var(--in-text);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+.code-reverse-card { margin-top: 12px; }
+.code-reverse-panel { display: flex; flex-direction: column; gap: 10px; }
+.code-reverse-meta { font-size: 12px; color: var(--in-muted); line-height: 1.6; word-break: break-all; }
+.code-reverse-hint { margin: 0; }
+.code-reverse-form { display: flex; flex-direction: column; gap: 8px; }
+.code-reverse-form .field { margin: 0; min-width: 0; }
+.code-reverse-prompt { max-height: 40vh; }
 .code-hub { display: flex; flex-direction: column; gap: 4px; }
 .code-list-title {
   margin-top: 14px;
@@ -968,9 +954,6 @@ table.tbl { width: 100%; border-collapse: collapse; min-width: 680px; }
 .code-tab:hover { color: var(--in-text); background: var(--in-hover); }
 .code-tab.active { color: var(--in-accent); background: var(--in-accent-soft); border-color: color-mix(in srgb, var(--in-accent) 35%, transparent); }
 .code-tab-body { min-height: 120px; }
-/* 未选工程时的起始说明。 */
-.code-start { display: flex; flex-direction: column; gap: 8px; }
-.code-start h3 { margin: 0; }
 /* AI 编程入口。 */
 .code-ai-entry { margin-top: 12px; }
 .code-ai-button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; padding: 12px 16px; text-align: left; }
@@ -1065,7 +1048,6 @@ table.tbl { width: 100%; border-collapse: collapse; min-width: 680px; }
   border: 1px solid var(--in-border); border-radius: var(--in-radius-control);
   background: var(--in-field); color: var(--in-text); font: 13px/1.6 var(--in-font-mono);
 }
-.wrd-import-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 
 /* ================= Office 观感：三件套共用外壳 =================
  * 目标是与桌面 Office 一致的信息层级：细标题栏 → 紧凑功能区 → 文档/画布/网格工作区 → 状态栏。
@@ -1491,15 +1473,7 @@ table.tbl { width: 100%; border-collapse: collapse; min-width: 680px; }
   display: flex; flex-direction: column; gap: 6px; max-height: 70vh; overflow-y: auto; padding: 6px;
   border: 1px solid var(--in-border); border-radius: var(--in-radius-sm); background: var(--in-panel);
 }
-.pp2-strip-item {
-  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; cursor: pointer;
-  padding: 6px 8px; border-radius: var(--in-radius-sm); border: 1px solid var(--in-border-soft);
-  background: var(--in-field); color: var(--in-text); font-size: 12px;
-}
-.pp2-strip-item.active { border-color: var(--in-accent); color: var(--in-accent); }
 .pp2-strip-index { flex: none; min-width: 18px; color: var(--in-muted); font-variant-numeric: tabular-nums; }
-.pp2-strip-item.active .pp2-strip-index { color: var(--in-accent); }
-.pp2-strip-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* 画布区：Office 的工作区是灰色底衬白色幻灯片的观感。 */
 .pp2-canvas-wrap {
@@ -1649,7 +1623,6 @@ table.tbl { width: 100%; border-collapse: collapse; min-width: 680px; }
 @media (max-width: 900px) {
   .pp2-main { grid-template-columns: minmax(0, 1fr); }
   .pp2-strip { flex-direction: row; flex-wrap: wrap; max-height: none; }
-  .pp2-strip-item { width: auto; }
 }
 
 /* AI 分析入口与结论：提示词框、素材芯片与长文结论共用。 */
@@ -1758,9 +1731,7 @@ table.tbl { width: 100%; border-collapse: collapse; min-width: 680px; }
 .wrd-send-modal { min-width: min(620px, 84vw); }
 .wrd-send-title { width: 100%; padding: 6px 10px; border: 1px solid var(--in-border); border-radius: var(--in-radius-control); background: var(--in-field); color: var(--in-text); font-size: 13px; }
 .wrd-send-platforms { display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 1px solid var(--in-border); border-radius: var(--in-radius-sm); }
-.wrd-send-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .wrd-send-check { display: flex; align-items: center; gap: 6px; font-size: 13px; }
-.wrd-send-preview { width: 100%; min-height: 160px; resize: vertical; padding: 8px 10px; border: 1px solid var(--in-border); border-radius: var(--in-radius-control); background: var(--in-field); color: var(--in-text); font-size: 13px; }
 .wrd-send-status { font-size: 12px; }
 .wrd-send-hint { font-size: 12px; }
 
@@ -2286,9 +2257,415 @@ table.tbl { width: 100%; border-collapse: collapse; min-width: 680px; }
 
 .in-ai-side .pp2-main { grid-template-columns: minmax(0, 1fr); }
 .in-ai-side .pp2-strip { flex-direction: row; flex-wrap: wrap; max-height: none; }
-.in-ai-side .pp2-strip-item { width: auto; }
 .in-ai-side .pp2-ai { max-height: none; }
 .in-ai-side .pp2-ribbon { padding: 3px 4px; gap: 1px 2px; }
 .in-ai-side .pp2-ribbon-btn { height: 24px; min-height: 24px; padding: 0 6px; font-size: 11px; gap: 3px; }
 .in-ai-side .pp2-element-toolbar .btn.small { height: 24px; min-height: 24px; padding: 0 7px; font-size: 11px; }
 .in-ai-side .pp2-titlebar .office-badge { width: 22px; height: 22px; font-size: 12px; }
+
+/* Excel 填充柄：真实可拖拽手柄与拖拽目标高亮。 */
+.xls2-cell.selected::after { display: none; }
+.xls2-fill-handle {
+  position: absolute; right: -3px; bottom: -3px; width: 8px; height: 8px; z-index: 3;
+  border: 1px solid #ffffff; background: var(--xls2-brand, #217346); cursor: crosshair;
+  box-shadow: 0 0 0 1px var(--xls2-brand, #217346);
+}
+.xls2-fill-preview { background: color-mix(in srgb, var(--xls2-brand, #217346) 14%, transparent) !important; box-shadow: inset 0 0 0 1px var(--xls2-brand, #217346); }
+
+.xls2-grid td.xls2-cell { position: relative; }
+
+/* ===== 三件套功能区统一标准（Word / Excel / PPT）
+ * 页签条：浅底 + 品牌色下划线；功能区：分组卡片 + 固定行高 + 底部对齐的分组名；
+ * 控件：28px 高、6px 圆角、图标 15px、统一 hover / active / focus / disabled。
+ */
+.wrd-doc { --office-brand: #2b579a; --office-brand-soft: rgba(43, 87, 154, .12); --office-brand-border: rgba(43, 87, 154, .35); }
+.xls2-doc { --office-brand: #217346; --office-brand-soft: rgba(33, 115, 70, .12); --office-brand-border: rgba(33, 115, 70, .35); }
+.pp2-deck { --office-brand: #d24726; --office-brand-soft: rgba(210, 71, 38, .12); --office-brand-border: rgba(210, 71, 38, .35); }
+
+.wrd-doc .wrd-ribbon-box,
+.xls2-doc .xls2-ribbon-box,
+.pp2-deck .pp2-ribbon-box {
+  display: flex; flex-direction: column; overflow: hidden;
+  border: 1px solid var(--in-border); border-radius: 10px; background: var(--in-panel);
+}
+.wrd-doc .wrd-ribbon-tabs,
+.xls2-doc .xls2-ribbon-tabs,
+.pp2-deck .pp2-ribbon-tabs {
+  display: flex; align-items: stretch; gap: 2px; min-height: 36px; padding: 4px 8px 0;
+  border: none; border-bottom: 1px solid var(--in-border-soft);
+  border-radius: 0; background: color-mix(in srgb, var(--in-field) 55%, transparent);
+}
+.wrd-doc .wrd-ribbon-tab,
+.xls2-doc .xls2-ribbon-tab,
+.pp2-deck .pp2-ribbon-tab {
+  appearance: none; -webkit-appearance: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 32px; padding: 0 14px; margin: 0;
+  border: 1px solid transparent; border-bottom: 2px solid transparent;
+  border-radius: 8px 8px 0 0; background: transparent; color: var(--in-secondary);
+  font: inherit; font-size: 13px; line-height: 1; white-space: nowrap; cursor: pointer;
+  transition: background-color .12s ease, color .12s ease, border-color .12s ease;
+}
+.wrd-doc .wrd-ribbon-tab:hover:not(.active),
+.xls2-doc .xls2-ribbon-tab:hover:not(.active),
+.pp2-deck .pp2-ribbon-tab:hover:not(.active) { color: var(--in-text); background: var(--in-hover); }
+.wrd-doc .wrd-ribbon-tab.active,
+.xls2-doc .xls2-ribbon-tab.active,
+.pp2-deck .pp2-ribbon-tab.active {
+  color: var(--office-brand); border-bottom-color: var(--office-brand);
+  background: var(--office-brand-soft); font-weight: 600;
+}
+.wrd-doc .wrd-ribbon-tab:focus-visible,
+.xls2-doc .xls2-ribbon-tab:focus-visible,
+.pp2-deck .pp2-ribbon-tab:focus-visible { outline: 2px solid var(--office-brand); outline-offset: -2px; }
+
+.wrd-doc .wrd-ribbon,
+.xls2-doc .xls2-ribbon,
+.pp2-deck .pp2-ribbon {
+  display: flex; align-items: stretch; align-content: flex-start; flex-wrap: wrap; gap: 4px 0;
+  padding: 6px 4px 4px; border: none; border-radius: 0; background: var(--in-panel);
+}
+.wrd-doc .wrd-ribbon-group,
+.xls2-doc .xls2-ribbon-group,
+.pp2-deck .pp2-ribbon-group {
+  display: flex; flex-direction: column; justify-content: space-between; gap: 4px;
+  min-height: 58px; padding: 2px 10px; border: 0; border-right: 1px solid var(--in-border-soft);
+}
+.wrd-doc .wrd-ribbon-group:last-child,
+.xls2-doc .xls2-ribbon-group:last-child,
+.pp2-deck .pp2-ribbon-group:last-child { border-right: none; padding-right: 0; }
+.wrd-doc .wrd-ribbon-row,
+.xls2-doc .xls2-ribbon-row,
+.pp2-deck .pp2-ribbon-row {
+  order: 1; display: flex; align-items: center; gap: 3px; flex-wrap: wrap; min-height: 28px;
+}
+.wrd-doc .wrd-ribbon-label,
+.xls2-doc .xls2-ribbon-label,
+.pp2-deck .pp2-ribbon-label {
+  order: 2; padding-top: 1px; text-align: center; font-size: 10px; line-height: 1.15;
+  letter-spacing: .02em; text-transform: none; color: var(--in-muted); white-space: nowrap;
+}
+
+.wrd-doc .wrd-ribbon-btn,
+.xls2-doc .xls2-ribbon-btn,
+.pp2-deck .pp2-ribbon-btn {
+  appearance: none; -webkit-appearance: none;
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 28px; min-height: 28px; min-width: 28px; padding: 0 8px; margin: 0;
+  border: 1px solid transparent; border-radius: 6px; background: transparent;
+  color: var(--in-text); font-size: 12px; line-height: 1; white-space: nowrap; cursor: pointer;
+  transition: background-color .12s ease, border-color .12s ease, color .12s ease;
+}
+.wrd-doc .wrd-ribbon-btn:hover:not([disabled]):not(:disabled),
+.xls2-doc .xls2-ribbon-btn:hover:not([disabled]):not(:disabled),
+.pp2-deck .pp2-ribbon-btn:hover:not([disabled]):not(:disabled) {
+  background: var(--in-hover); border-color: var(--in-border-soft); color: var(--office-brand);
+}
+.wrd-doc .wrd-ribbon-btn.active,
+.xls2-doc .xls2-ribbon-btn.active,
+.pp2-deck .pp2-ribbon-btn.active {
+  background: var(--office-brand-soft); border-color: var(--office-brand-border);
+  color: var(--office-brand); font-weight: 600;
+}
+.wrd-doc .wrd-ribbon-btn:focus-visible,
+.xls2-doc .xls2-ribbon-btn:focus-visible,
+.pp2-deck .pp2-ribbon-btn:focus-visible { outline: 2px solid var(--office-brand); outline-offset: 1px; }
+.wrd-doc .wrd-ribbon-btn[disabled],
+.xls2-doc .xls2-ribbon-btn[disabled],
+.pp2-deck .pp2-ribbon-btn:disabled { opacity: .42; cursor: not-allowed; }
+.wrd-doc .wrd-ribbon-btn .ui-icon,
+.xls2-doc .xls2-ribbon-btn .ui-icon,
+.pp2-deck .pp2-ribbon-btn .ui-icon { width: 15px; height: 15px; opacity: .92; }
+.wrd-doc .wrd-ribbon-btn.active .ui-icon,
+.xls2-doc .xls2-ribbon-btn.active .ui-icon,
+.pp2-deck .pp2-ribbon-btn.active .ui-icon { opacity: 1; }
+
+.wrd-doc .wrd-ribbon { flex-direction: row; }
+.wrd-doc .wrd-ribbon-groups { display: contents; }
+.wrd-doc .wrd-ribbon-select,
+.xls2-doc .xls2-ribbon-select,
+.pp2-deck .pp2-ribbon-select,
+.wrd-doc .wrd-ribbon input[type="number"],
+.xls2-doc .xls2-ribbon input[type="number"] {
+  height: 28px; min-height: 28px; padding: 0 6px; margin: 0;
+  border: 1px solid var(--in-border); border-radius: 6px;
+  background: var(--in-field); color: var(--in-text); font-size: 12px; line-height: 1;
+}
+.wrd-doc .wrd-ribbon-select:focus,
+.xls2-doc .xls2-ribbon-select:focus,
+.pp2-deck .pp2-ribbon-select:focus { outline: none; border-color: var(--office-brand); }
+.wrd-doc .wrd-ribbon input[type="color"],
+.xls2-doc .xls2-ribbon input[type="color"],
+.pp2-deck .pp2-ribbon input[type="color"] {
+  width: 30px; height: 28px; padding: 1px 2px; margin: 0;
+  border: 1px solid var(--in-border); border-radius: 6px; background: var(--in-field); cursor: pointer;
+}
+.wrd-doc .wrd-ribbon input[type="number"] { width: 54px; }
+.wrd-doc .wrd-style-gallery { display: flex; gap: 3px; flex-wrap: wrap; max-width: none; }
+.wrd-doc .wrd-style-card {
+  height: 28px; min-height: 28px; min-width: 42px; padding: 0 8px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--in-border-soft); border-radius: 6px; background: var(--in-field);
+  color: var(--in-text); font-size: 12px; line-height: 1; cursor: pointer;
+}
+.wrd-doc .wrd-style-card:hover:not(:disabled) { border-color: var(--office-brand-border); color: var(--office-brand); }
+.wrd-doc .wrd-style-card.active {
+  border-color: var(--office-brand-border); background: var(--office-brand-soft); color: var(--office-brand);
+  box-shadow: none;
+}
+.wrd-doc .wrd-style-card:disabled { opacity: .42; cursor: not-allowed; }
+
+.wrd-doc .wrd-titlebar {
+  display: flex; align-items: center; gap: 8px; margin-bottom: 8px; padding: 6px 8px;
+  border: 1px solid var(--in-border); border-radius: 10px; background: var(--in-panel);
+}
+.wrd-doc .wrd-titlebar .wrd-title-input { padding: 4px 8px; font-size: 15px; }
+.wrd-doc .wrd-send-btn {
+  height: 28px; min-height: 28px; min-width: 0; padding: 0 14px; margin: 0 0 0 4px;
+  border: 1px solid #111827; border-radius: 6px; background: #111827; color: #ffffff; font-weight: 600;
+}
+.wrd-doc .wrd-send-btn:hover:not([disabled]):not(:disabled) { background: #000000; border-color: #000000; color: #ffffff; }
+.wrd-doc .wrd-save-state { margin-left: auto; }
+
+.xls2-doc .xls2-formula-bar { gap: 6px; padding: 5px 8px; border-radius: 8px; }
+.xls2-doc .xls2-name-box, .xls2-doc .xls2-formula-input { height: 28px; }
+
+.pp2-deck .pp2-element-toolbar .btn.small {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 28px; min-height: 28px; padding: 0 9px; margin: 0;
+  border: 1px solid var(--in-border-soft); border-radius: 6px; background: var(--in-field);
+  color: var(--in-text); font-size: 12px; line-height: 1; white-space: nowrap; cursor: pointer;
+  transition: background-color .12s ease, border-color .12s ease, color .12s ease;
+}
+.pp2-deck .pp2-element-toolbar .btn.small:hover:not(:disabled) {
+  border-color: var(--office-brand-border); background: var(--office-brand-soft); color: var(--office-brand);
+}
+.pp2-deck .pp2-element-toolbar .btn.small.active {
+  border-color: var(--office-brand-border); background: var(--office-brand-soft); color: var(--office-brand); font-weight: 600;
+}
+.pp2-deck .pp2-element-toolbar .btn.small:disabled { opacity: .42; cursor: not-allowed; }
+.pp2-deck .pp2-element-toolbar .btn.small .ui-icon { width: 15px; height: 15px; }
+.pp2-deck .pp2-element-toolbar .btn.small.danger {
+  border-color: color-mix(in srgb, var(--in-danger) 32%, transparent); color: var(--in-danger);
+}
+.pp2-deck .pp2-element-toolbar .btn.small.danger:hover:not(:disabled) {
+  border-color: var(--in-danger); color: var(--in-danger); background: color-mix(in srgb, var(--in-danger) 8%, transparent);
+}
+
+/* 右栏 AI 表面内的紧凑版：在统一标准之上收紧间距与高度。 */
+.in-ai-side .wrd-doc .wrd-ribbon-group,
+.in-ai-side .xls2-doc .xls2-ribbon-group,
+.in-ai-side .pp2-deck .pp2-ribbon-group { min-height: 50px; padding: 1px 6px; gap: 2px; }
+.in-ai-side .wrd-doc .wrd-ribbon-btn,
+.in-ai-side .xls2-doc .xls2-ribbon-btn,
+.in-ai-side .pp2-deck .pp2-ribbon-btn { height: 24px; min-height: 24px; min-width: 24px; padding: 0 6px; gap: 3px; font-size: 11px; }
+.in-ai-side .wrd-doc .wrd-ribbon-tab,
+.in-ai-side .xls2-doc .xls2-ribbon-tab,
+.in-ai-side .pp2-deck .pp2-ribbon-tab { height: 28px; padding: 0 10px; font-size: 12px; }
+.in-ai-side .wrd-doc .wrd-ribbon-select,
+.in-ai-side .xls2-doc .xls2-ribbon-select,
+.in-ai-side .pp2-deck .pp2-ribbon-select { height: 24px; min-height: 24px; font-size: 11px; }
+.in-ai-side .wrd-doc .wrd-ribbon input[type="color"],
+.in-ai-side .xls2-doc .xls2-ribbon input[type="color"],
+.in-ai-side .pp2-deck .pp2-ribbon input[type="color"] { height: 24px; width: 26px; }
+.in-ai-side .wrd-doc .wrd-style-card { height: 24px; min-height: 24px; min-width: 36px; padding: 0 5px; font-size: 11px; }
+.in-ai-side .wrd-doc .wrd-ribbon-label,
+.in-ai-side .xls2-doc .xls2-ribbon-label,
+.in-ai-side .pp2-deck .pp2-ribbon-label { font-size: 9px; }
+
+/* 连续富文本编辑面：整篇文档只有一个 contenteditable 根，段落/表格/图片都在同一文档流内。 */
+.wrd-editor {
+  outline: none; min-height: 60vh; cursor: text; caret-color: #2563eb;
+  white-space: normal; word-break: break-word;
+}
+.wrd-editor:focus { outline: none; }
+.wrd-editor .wrd-block { padding: 1px 4px; border-radius: 3px; }
+.wrd-editor .wrd-p { min-height: 1.8em; padding: 1px 4px; margin: 0; }
+.wrd-editor .wrd-p.wrd-style-h1 { margin: 14px 0 8px; }
+.wrd-editor .wrd-p.wrd-style-h2 { margin: 12px 0 6px; }
+.wrd-editor .wrd-p.wrd-style-h3 { margin: 10px 0 6px; }
+.wrd-editor .wrd-p.wrd-style-h4,
+.wrd-editor .wrd-p.wrd-style-h5,
+.wrd-editor .wrd-p.wrd-style-h6 { margin: 8px 0 4px; }
+.wrd-editor .wrd-p.wrd-style-quote { padding-left: 12px; }
+.wrd-editor .wrd-p.wrd-style-bullet { padding-left: 22px; }
+.wrd-editor .wrd-p.wrd-style-number { padding-left: 26px; }
+.wrd-paper .wrd-editor .wrd-block:hover,
+.wrd-paper .wrd-editor .wrd-block.active,
+.wrd-paper .wrd-editor .wrd-p:hover,
+.wrd-paper .wrd-editor .wrd-p.active {
+  background: transparent; box-shadow: none;
+}
+.wrd-editor .wrd-block-text { outline: none; }
+.wrd-editor .wrd-atomic { user-select: none; }
+.wrd-editor .wrd-image-block { padding: 4px; }
+.wrd-editor .wrd-image { margin: 4px 0; pointer-events: auto; }
+.wrd-editor .wrd-pagebreak { margin: 12px 4px; }
+.wrd-editor .wrd-find-hit { background: #fff176; color: inherit; border-radius: 2px; }
+
+/* 多平台发送：渠道行配置按钮、登录说明与微信公众号接口配置弹窗。 */
+.wrd-send-check-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  min-width: 0; padding: 3px 4px; border-radius: 6px;
+}
+.wrd-send-check-row:hover { background: var(--in-hover); }
+.wrd-send-check-row .wrd-send-check { min-width: 0; }
+.wrd-channel-config-btn {
+  flex: 0 0 auto; height: 24px; min-height: 24px; padding: 0 8px; font-size: 11px;
+  color: var(--in-secondary);
+}
+.wrd-channel-config { display: flex; flex-direction: column; gap: 10px; }
+.wrd-channel-config p { margin: 0; line-height: 1.6; }
+.wrd-channel-config h4 { margin: 4px 0 0; font-size: 13px; }
+.wrd-channel-config-url,
+.wrd-channel-config-login {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 8px 10px; border: 1px solid var(--in-border-soft); border-radius: 8px;
+  background: var(--in-field);
+}
+.wrd-channel-config-url code,
+.wrd-channel-config-login code {
+  flex: 1 1 220px; min-width: 0; font-size: 12px; color: var(--in-text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.wrd-channel-login-btn { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px; }
+.wrd-channel-config-steps {
+  margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 5px;
+  font-size: 12px; line-height: 1.55; color: var(--in-secondary);
+}
+.wrd-wechat-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; }
+.wrd-wechat-fields .field { display: flex; flex-direction: column; gap: 4px; margin: 0; }
+.wrd-wechat-fields .field:last-child { grid-column: 1 / -1; }
+.wrd-wechat-config-actions { display: flex; justify-content: flex-start; gap: 8px; }
+.wrd-send-result { flex-direction: column; align-items: stretch; gap: 3px; }
+.wrd-send-result-main { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wrd-send-result-main .muted { margin-left: auto; white-space: nowrap; }
+.wrd-send-note { font-size: 11px; line-height: 1.45; word-break: break-word; }
+
+/* Office 增强：快捷指令、检查结果、变更明细、格式对话框与 PPT 智能参考线。 */
+.office-quick-prompts { display: flex; flex-wrap: wrap; gap: 6px; }
+.office-chip {
+  border: 1px solid var(--in-border); border-radius: 999px; padding: 4px 9px;
+  background: var(--in-field); color: var(--in-secondary); font-size: 11px; cursor: pointer;
+  line-height: 1.3; min-height: 24px;
+}
+.office-chip:hover:not(:disabled) { border-color: var(--in-accent); color: var(--in-accent); background: var(--in-accent-soft); }
+.office-chip:disabled { opacity: .45; cursor: not-allowed; }
+.office-check-box, .office-changes-box {
+  display: flex; flex-direction: column; gap: 6px; padding: 8px;
+  border: 1px solid var(--in-border-soft); border-radius: 8px; background: var(--in-field);
+  font-size: 12px;
+}
+.office-check-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.office-check-head .row { display: flex; gap: 4px; flex-wrap: wrap; }
+.office-check-counts { color: var(--in-muted); font-size: 11px; }
+.office-check-list { display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow: auto; }
+.office-check-row, .office-change-row {
+  display: flex; align-items: flex-start; gap: 6px; width: 100%; text-align: left;
+  padding: 5px 6px; border: 1px solid transparent; border-left-width: 3px; border-radius: 5px;
+  background: var(--in-panel); color: var(--in-text); font-size: 11px; line-height: 1.4; cursor: pointer;
+}
+.office-check-row:hover:not(:disabled), .office-change-row:hover { background: var(--in-hover); border-color: var(--in-border-soft); }
+.office-check-row:disabled { cursor: default; opacity: .75; }
+.office-level-error { border-left-color: var(--in-danger); }
+.office-level-warning { border-left-color: var(--in-warn); }
+.office-level-info { border-left-color: var(--in-accent); }
+.office-level-a { border-left-color: var(--in-danger); }
+.office-level-b { border-left-color: var(--in-warn); }
+.office-level-c { border-left-color: var(--in-accent); }
+.office-level-f { border-left-color: var(--in-warn); }
+.office-level-h { border-left-color: var(--in-muted); }
+.office-level-x { border-left-color: var(--in-border); }
+.wrd-tone-modal { max-height: 70vh; overflow: auto; }
+.wrd-tone-report { display: flex; flex-direction: column; gap: 8px; }
+.office-check-code, .office-change-ref { flex: 0 0 auto; color: var(--in-muted); white-space: nowrap; }
+.office-queue-box { display: flex; flex-direction: column; gap: 5px; padding: 8px; border: 1px solid var(--in-border-soft); border-radius: 8px; background: var(--in-field); font-size: 12px; }
+.office-queue-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.office-queue-row { display: flex; align-items: center; gap: 6px; padding: 4px; border-radius: 5px; background: var(--in-panel); }
+.office-queue-row .ellipsis { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.office-change-diff { color: var(--in-secondary); word-break: break-word; }
+.office-modal-grid { display: flex; flex-direction: column; gap: 10px; min-width: min(360px, 78vw); }
+.office-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--in-secondary); }
+.office-field input[type="text"], .office-field select { width: 100%; }
+.office-check-row-inline { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--in-secondary); }
+.office-check-row-inline label { display: inline-flex; align-items: center; gap: 4px; }
+.pp2-smart-guide { position: absolute; pointer-events: none; z-index: 20; background: var(--pp2-brand, var(--in-accent)); opacity: .85; }
+.pp2-smart-guide-v { top: 0; bottom: 0; width: 1px; }
+.pp2-smart-guide-h { left: 0; right: 0; height: 1px; }
+.pp2-table-cell { min-width: 0; box-sizing: border-box; }
+.pp2-table-editor { width: 100%; min-height: 140px; font-family: monospace; resize: vertical; }
+.wrd-header-preview, .wrd-footer-preview { text-align: center; font-size: 12px; color: var(--in-muted); white-space: pre-wrap; }
+.wrd-header-preview { padding-bottom: 8px; margin-bottom: 8px; border-bottom: 1px solid var(--in-border-soft); }
+.wrd-footer-preview { padding-top: 8px; margin-top: 16px; border-top: 1px solid var(--in-border-soft); }
+.xls2-frozen-row, .xls2-frozen-col { background-clip: padding-box; }
+.xls2-frozen-status { color: var(--in-accent); }
+
+/* AI PDF：页码选择格与逐页文本预览 */
+.pdf-page-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+.pdf-page-chip { min-width: 40px; padding: 6px 8px; border: 1px solid var(--in-border-soft); border-radius: 6px; background: var(--in-field); color: var(--in-secondary); font-size: 12px; cursor: pointer; }
+.pdf-page-chip.active { border-color: var(--in-accent); color: var(--in-accent); background: color-mix(in srgb, var(--in-accent) 10%, transparent); }
+.pdf-text-page { border: 1px solid var(--in-border-soft); border-radius: 8px; padding: 8px; background: var(--in-field); }
+.pdf-text-page summary { cursor: pointer; font-size: 12px; color: var(--in-secondary); }
+.pdf-text { margin: 8px 0 0; white-space: pre-wrap; word-break: break-word; font-size: 12px; line-height: 1.5; color: var(--in-text); max-height: 320px; overflow: auto; }
+
+.wrd-toc-block { border: 1px dashed var(--in-border-soft); border-radius: 8px; padding: 10px 14px; background: var(--in-field); }
+.wrd-toc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.wrd-toc-list { display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
+.wrd-toc-item { color: var(--in-text); }
+.wrd-tone-textarea { width: 100%; min-height: 84px; resize: vertical; font: inherit; font-size: 12px; padding: 6px 8px; border: 1px solid var(--in-border-soft); border-radius: 6px; background: var(--in-panel); color: var(--in-text); box-sizing: border-box; }
+.xls2-has-comment { position: relative; }
+.xls2-has-comment::after { content: ''; position: absolute; top: 0; right: 0; width: 0; height: 0; border-top: 7px solid #e0622b; border-left: 7px solid transparent; pointer-events: none; }
+.xls2-filter-chip { position: sticky; left: 0; display: inline-block; margin: 2px 6px; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--in-accent) 16%, transparent); color: var(--in-accent); font-size: 11px; }
+.office-charts-box { padding: 8px 10px; border-top: 1px solid var(--in-border-soft); background: var(--in-panel); }
+.office-chart-head { margin-bottom: 6px; font-size: 12px; color: var(--in-secondary); }
+.office-chart-grid { display: flex; flex-wrap: wrap; gap: 10px; }
+.office-chart-card { width: 210px; border: 1px solid var(--in-border-soft); border-radius: 8px; padding: 8px; background: var(--in-field); }
+.office-chart-card-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; margin-bottom: 6px; }
+.office-chart-bars { display: flex; align-items: flex-end; gap: 4px; height: 90px; }
+.office-chart-bar-item { flex: 1; display: flex; align-items: flex-end; justify-content: center; height: 100%; min-width: 0; }
+.office-chart-bar { display: block; width: 70%; border-radius: 3px 3px 0 0; min-height: 3px; }
+.office-chart-bar.horizontal { width: auto; height: 70%; border-radius: 0 3px 3px 0; }
+.office-pie { width: 90px; height: 90px; margin: 0 auto; border-radius: 50%; }
+.pp2-chart { display: flex; flex-direction: column; width: 100%; height: 100%; padding: 6px 8px; box-sizing: border-box; color: #1a1a1a; font-family: inherit; }
+.pp2-chart-title { font-size: 12px; font-weight: 700; text-align: center; margin-bottom: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp2-chart-bars { flex: 1; display: flex; align-items: flex-end; gap: 4px; min-height: 0; }
+.pp2-chart-bar-col { flex: 1; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; min-width: 0; }
+.pp2-chart-bar { display: block; width: 72%; min-height: 2px; border-radius: 2px 2px 0 0; }
+.pp2-chart-label { font-size: 8px; color: #555; overflow: hidden; white-space: nowrap; max-width: 100%; }
+.pp2-chart-pie { width: 70%; height: 80%; margin: 0 auto; border-radius: 50%; }
+.pp2-present-mode-presenter { display: flex; flex-direction: row; align-items: stretch; gap: 16px; padding: 16px; box-sizing: border-box; }
+.pp2-present-stage { flex: 1; min-width: 0; display: flex; gap: 14px; align-items: center; justify-content: center; }
+.pp2-presenter-panel { width: 280px; max-height: 100%; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 10px; background: #111827; color: #f3f4f6; text-align: left; font-size: 12px; box-sizing: border-box; }
+.pp2-presenter-block { display: flex; flex-direction: column; gap: 5px; }
+.pp2-presenter-timer { font-size: 26px; font-variant-numeric: tabular-nums; font-weight: 700; }
+.pp2-presenter-notes { white-space: pre-wrap; line-height: 1.5; max-height: 160px; overflow: auto; }
+.pp2-presenter-thumb { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: 6px; overflow: hidden; border: 1px solid #374151; }
+
+.code-task-superpowers { margin-top: 8px; }
+.code-superpowers { display: flex; flex-direction: column; gap: 10px; }
+.code-sp-plans { display: flex; flex-direction: column; gap: 8px; }
+.code-sp-plan { border: 1px solid var(--in-border-soft); border-radius: 8px; background: var(--in-field); padding: 8px 10px; }
+.code-sp-plan > summary { cursor: pointer; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+.code-sp-plan-body { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.code-sp-goal { font-size: 13px; line-height: 1.5; }
+.code-sp-tasks { display: flex; flex-direction: column; gap: 8px; }
+.code-sp-task { border: 1px solid var(--in-border-soft); border-radius: 7px; padding: 8px 10px; background: var(--in-panel); display: flex; flex-direction: column; gap: 5px; }
+.code-sp-task-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+.code-sp-task-desc { white-space: pre-wrap; font-size: 12px; }
+.code-sp-task-actions { flex-wrap: wrap; gap: 6px; }
+.code-sp-verify-cmd { min-width: 180px; flex: 1; }
+.code-sp-verification { border-radius: 6px; padding: 6px 8px; font-size: 12px; }
+.code-sp-verification.pass { border: 1px solid color-mix(in srgb, var(--in-accent, #22c55e) 45%, transparent); background: color-mix(in srgb, var(--in-accent, #22c55e) 8%, transparent); }
+.code-sp-verification.fail { border: 1px solid color-mix(in srgb, #dc2626 45%, transparent); background: color-mix(in srgb, #dc2626 8%, transparent); }
+.code-sp-verification pre { max-height: 180px; overflow: auto; margin: 6px 0 0; }
+.code-sp-task-status-done { background: color-mix(in srgb, #22c55e 18%, transparent); }
+.code-sp-task-status-in_progress, .code-sp-plan-status-active { background: color-mix(in srgb, var(--in-accent, #3b82f6) 18%, transparent); }
+.code-sp-task-status-blocked, .code-sp-verification.fail strong { color: #dc2626; }
+.code-skill-list { display: flex; flex-direction: column; gap: 8px; max-height: 70vh; overflow: auto; min-width: min(620px, 82vw); }
+.code-skill-card { border: 1px solid var(--in-border-soft); border-radius: 8px; padding: 8px 10px; background: var(--in-field); }
+.code-skill-card > summary { cursor: pointer; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.code-skill-card > summary .muted { flex-basis: 100%; font-size: 12px; }
+.code-skill-triggers { font-size: 12px; margin: 6px 0; }
+.code-skill-content { white-space: pre-wrap; font-size: 12px; line-height: 1.55; background: var(--in-panel); border-radius: 6px; padding: 8px; max-height: 260px; overflow: auto; }
+.code-plan-modal { min-width: min(680px, 84vw); }
+.code-plan-textarea { width: 100%; min-height: 70px; resize: vertical; font: inherit; font-size: 12px; padding: 6px 8px; border: 1px solid var(--in-border-soft); border-radius: 6px; background: var(--in-panel); color: var(--in-text); box-sizing: border-box; }

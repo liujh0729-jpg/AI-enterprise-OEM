@@ -1543,6 +1543,31 @@ describe('LocalJobRegistry pull sources', () => {
     expect(ctx.jobs.get(id)).toMatchObject({ status: 'completed', detail: 'exit code: 0' })
   })
 
+  it('settles the job and warns when its pump rejects instead of hanging on the pump', async () => {
+    const ctx = await harness({ pumpPollMs: 1 })
+    const warn = vi.fn()
+    ctx.logger.warn = warn as never
+    // The registry guards the read() call itself, so a violating result object
+    // rejects the pump outside that guard.
+    const broken: JobOutputSource = {
+      read: () => ({
+        text: 'x',
+        nextOffset: 1,
+        lossy: false,
+        // The getter throws on read, which is the point: it must reject the pump.
+        get spillPath(): string { throw new Error('spill boom') },
+      }),
+    }
+    const p = producer({ output: [broken] })
+    const id = ctx.jobs.start(p.spec)
+    p.settle({ status: 'completed', detail: 'exit code: 0' })
+    await tick()
+    await tick()
+    expect(ctx.jobs.get(id)).toMatchObject({ status: 'completed', detail: 'exit code: 0' })
+    expect(warn.mock.calls.map(call => String(call[0])))
+      .toEqual([expect.stringContaining(`output pump for ${id} failed`)])
+  })
+
   it('stops pumping silently after a forced settlement', async () => {
     const ctx = await harness({ pumpPollMs: 1 })
     const warn = vi.fn()

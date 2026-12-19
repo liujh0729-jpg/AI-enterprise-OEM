@@ -104,6 +104,10 @@ function BrowserSettings({
   }
 
   const openCount = state?.open.length || 0
+  const maxOpen = state?.maxOpen
+  const runningLabel = maxOpen === undefined
+    ? t('header.running', { count: openCount })
+    : `${t('header.running', { count: openCount })} · ${t('header.maxOpen', { count: maxOpen })}`
   const currentKernelPath = kernelPath ?? state?.currentKernel ?? ''
   const currentKernelDir = kernelDir ?? state?.kernelRoot ?? ''
   const errorKey = snapshot.errorCode ? BROWSER_ERROR_KEYS[snapshot.errorCode] : undefined
@@ -122,7 +126,7 @@ function BrowserSettings({
           <h2 className={css.title}>{t('settings.title')}</h2>
           <p className={css.subtitle}>{t('header.manage')}</p>
         </div>
-        <div className={`${css.status}${openCount ? '' : ` ${css.off}`}`}>{t('header.running', { count: openCount })}</div>
+        <div className={`${css.status}${openCount ? '' : ` ${css.off}`}`}>{runningLabel}</div>
       </div>
 
       <SegmentedTabs

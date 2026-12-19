@@ -26,6 +26,14 @@ export interface ToolModelOption {
   readonly badge?: ToolModelBadge
   /** 该能力为什么落在这个模型上；缺省表示宿主与 id 都没给出依据。 */
   readonly basis?: CapabilityBasis
+  /** 宿主对模型的可读描述；未声明时缺省。 */
+  readonly description?: string
+  /** 已声明的输入模态；空表示宿主未声明。 */
+  readonly inputModalities?: readonly string[]
+  /** 上下文窗口（tokens）；宿主未声明时缺省。 */
+  readonly contextWindow?: number
+  /** 单次请求输出上限；宿主未声明时缺省。 */
+  readonly maxTokens?: number
 }
 
 /** One model as advertised by the host directory, with its channel. */
@@ -43,6 +51,10 @@ export interface HostModelRecord {
   /** Modalities the host declared; empty means undeclared, not unsupported. */
   readonly inputModalities: readonly string[]
   readonly badge?: ToolModelBadge
+  /** Context capacity the host resolved, when it discloses one. */
+  readonly contextWindow?: number
+  /** Per-request output cap the host resolved, when it discloses one. */
+  readonly maxTokens?: number
 }
 
 export interface HostModelChannel {
@@ -183,8 +195,20 @@ export function classifyCapabilities(
   const kind = classifyModelId(modelId)
   const capabilities: CapabilityKind[] = kind === undefined ? [] : [kind]
   const basis: CapabilityBasis[] = kind === undefined ? [] : ['model-id']
+  // 宿主显式声明输入模态时，它是否证：只收文本的模型不可能是视觉模型，
+  // 名字里的 vl/vision 不能盖过宿主声明。
+  const declared = modalities.length > 0
+  const acceptsImage = modalities.includes('image')
+  if (declared && !acceptsImage) {
+    const visionAt = capabilities.indexOf('vision')
+    if (visionAt >= 0) {
+      capabilities.splice(visionAt, 1)
+      basis.splice(visionAt, 1)
+    }
+    return { capabilities, basis }
+  }
   // 只有宿主显式声明图片输入时才补视觉能力；不按模型名猜测多模态。
-  if (modalities.includes('image') && !capabilities.includes('vision') && (kind === undefined || kind === 'text')) {
+  if (acceptsImage && !capabilities.includes('vision') && (kind === undefined || kind === 'text')) {
     capabilities.push('vision')
     basis.push('input-modalities')
   }
@@ -216,6 +240,8 @@ export async function readHostModels(ctx: Context): Promise<HostModelDirectory> 
       readonly description?: string
       readonly inputModalities?: readonly string[]
       readonly badge?: unknown
+      readonly contextWindow?: number
+      readonly maxTokens?: number
     }[] = []
     try {
       listed = await ctx.llm.listModels(provider.id)
@@ -234,6 +260,8 @@ export async function readHostModels(ctx: Context): Promise<HostModelDirectory> 
         ...(item.description ? { description: item.description } : {}),
         inputModalities: [...(item.inputModalities ?? [])],
         ...(badge === undefined ? {} : { badge }),
+        ...(item.contextWindow === undefined ? {} : { contextWindow: item.contextWindow }),
+        ...(item.maxTokens === undefined ? {} : { maxTokens: item.maxTokens }),
       })
     }
     channels.push({ id: provider.id, name: channel, modelCount: listed.length })
@@ -272,8 +300,20 @@ export async function readModelDirectory(ctx: Context): Promise<ModelDirectory> 
   const pickers = emptyMedia()
   const text: ToolModelOption[] = []
   for (const record of directory.records) {
-    text.push({ id: record.id, name: `${record.channel} / ${record.name}` })
     const { capabilities, basis } = classifyCapabilities(record.modelId, record.inputModalities)
+    // 文本列表收文本/视觉模型，以及名字无法归类的模型（宿主目录里的模型默认是聊天模型）；
+    // 已明确归类为图像、视频、语音、音乐、识别的模型不能出现在「文案模型」这类选择里。
+    const mediaOnly = capabilities.length > 0 && !capabilities.includes('text') && !capabilities.includes('vision')
+    // 每个选项都带上宿主已声明的细节，消费方不必再回查目录。
+    const details = {
+      ...(record.description === undefined ? {} : { description: record.description }),
+      inputModalities: record.inputModalities,
+      ...(record.contextWindow === undefined ? {} : { contextWindow: record.contextWindow }),
+      ...(record.maxTokens === undefined ? {} : { maxTokens: record.maxTokens }),
+    }
+    if (!mediaOnly) {
+      text.push({ id: record.id, name: `${record.channel} / ${record.name}`, ...details })
+    }
     for (const [index, capability] of capabilities.entries()) {
       if (capability === 'text') continue
       const list = pickers[capability]
@@ -287,6 +327,7 @@ export async function readModelDirectory(ctx: Context): Promise<ModelDirectory> 
         channel: record.channel,
         ...(record.badge === undefined ? {} : { badge: record.badge }),
         ...(reason === undefined ? {} : { basis: reason }),
+        ...details,
       })
     }
   }

@@ -1,8 +1,9 @@
 /**
  * 资产 AI 分析的素材提取：把用户上传的表格 / 文档字节转成可交给大模型的纯文本。
- * 复用日常工作已有的 XLSX / DOCX 解析器；PDF 只有写出能力，这里不收。
+ * 复用日常工作已有的 XLSX / DOCX 解析器；PDF 用 pdfjs-dist 只读文本层（扫描件没有文本层时如实说明）。
  * 只读不改：不落盘、不发网络请求。
  */
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import { readXlsx, readCentralDirectory, extractEntry } from '../daily/xlsx-codec.ts'
 import { importDocxParagraphs } from '../daily/docx.ts'
 import { decodeText } from '../knowledge/import-files.ts'
@@ -14,7 +15,7 @@ export interface MaterialFile {
 
 export interface ExtractedMaterial {
   name: string
-  kind: 'sheet' | 'document' | 'text' | 'skipped'
+  kind: 'sheet' | 'document' | 'pdf' | 'text' | 'skipped'
   chars: number
   text: string
 }
@@ -64,12 +65,35 @@ function docxText (bytes: Uint8Array): string {
   return importDocxParagraphs(parts).map(paragraph => paragraph.text).join('\n')
 }
 
+/** PDF 最多读的页数：长报告只取开头，剩下的留给用户精简。 */
+const MAX_PDF_PAGES = 40
+
+/** PDF 字节 → 文本层文字；扫描件没有文本层返回空串，由调用方提示。 */
+async function pdfText (bytes: Uint8Array): Promise<string> {
+  // pdfjs 会转移传入的缓冲区，复制一份避免影响调用方。
+  const task = getDocument({ data: bytes.slice(), useSystemFonts: true, disableFontFace: true })
+  const doc = await task.promise
+  try {
+    const pages: string[] = []
+    for (let index = 1; index <= Math.min(doc.numPages, MAX_PDF_PAGES); index += 1) {
+      const page = await doc.getPage(index)
+      const content = await page.getTextContent()
+      const line = content.items.map(item => ('str' in item ? item.str : '')).join(' ').replace(/\s+/g, ' ').trim()
+      if (line) pages.push(`## 第 ${index} 页\n${line}`)
+    }
+    if (doc.numPages > MAX_PDF_PAGES) pages.push(`（共 ${doc.numPages} 页，只取前 ${MAX_PDF_PAGES} 页）`)
+    return pages.join('\n\n')
+  } finally {
+    await task.destroy()
+  }
+}
+
 /**
  * 把上传的素材逐个转成文本。
  * @param files - 面板传来的 `{ name, data }`，data 是 base64。
  * @returns 每个文件的结果；不支持的类型标记为 skipped 并写明原因，不中断整次分析。
  */
-export function extractMaterials (files: MaterialFile[]): ExtractedMaterial[] {
+export async function extractMaterials (files: MaterialFile[]): Promise<ExtractedMaterial[]> {
   const out: ExtractedMaterial[] = []
   let budget = MAX_CHARS_TOTAL
   for (const file of files.slice(0, MAX_FILES)) {
@@ -83,9 +107,14 @@ export function extractMaterials (files: MaterialFile[]): ExtractedMaterial[] {
       let text = ''
       if (ext === 'xlsx') { kind = 'sheet'; text = xlsxText(bytes) }
       else if (ext === 'docx') { kind = 'document'; text = docxText(bytes) }
+      else if (ext === 'pdf') {
+        kind = 'pdf'
+        text = await pdfText(bytes)
+        if (!text.trim()) text = '（没有可读取的文字层：可能是扫描件或纯图片 PDF）'
+      }
       else if (['csv', 'tsv', 'txt', 'md', 'json', 'xml', 'yaml', 'yml', 'log'].includes(ext)) text = decodeText(Buffer.from(bytes))
       else {
-        out.push({ name, kind: 'skipped', chars: 0, text: `不支持的文件类型 .${ext || '未知'}（支持 xlsx / docx / csv / tsv / txt / md / json / xml / yaml）` })
+        out.push({ name, kind: 'skipped', chars: 0, text: `不支持的文件类型 .${ext || '未知'}（支持 xlsx / docx / pdf / csv / tsv / txt / md / json / xml / yaml）` })
         continue
       }
       text = text.slice(0, Math.min(MAX_CHARS_PER_FILE, budget)).trim()

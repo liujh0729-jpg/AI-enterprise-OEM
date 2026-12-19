@@ -45,8 +45,11 @@ describe('plugin entry', () => {
   it('registers insight tools, bigdata tools, marketing tools, routes and the skill', async () => {
     const { ctx, tools, skills, routes } = makeCtx()
     await apply(ctx)
-    expect(tools).toEqual(expect.arrayContaining(['intelligent_work_overview', 'bigdata_datasets', 'intelligent_work_bi_ask']))
+    expect(tools).toEqual(expect.arrayContaining(['intelligent_work_overview', 'bigdata_datasets', 'intelligent_work_bi_ask', 'daily_ui_ux', 'feishu_status', 'feishu_im']))
     expect(skills).toContain('awbotdsh-intelligent-work')
+    expect(skills).toContain('ui-ux-pro-max')
+    expect(skills).toContain('reverse-engineer-anything')
+    expect(skills).toContain('awbotdsh-feishu')
     expect(routes).toEqual(expect.arrayContaining(['/intelligent-work', '/api/intelligent-work', '/api/intelligent-work/bigdata', '/intelligent-work/mcp']))
     expect(routes).not.toContain('/bigdata/status')
     expect(routes).not.toContain('/bigdata/query')
@@ -87,6 +90,38 @@ describe('plugin entry', () => {
       'documents.word', 'diagrams.prototype', 'runner.execute', 'mail.send', 'appcenter.catalog',
     ]))
     await ctx.fiber.dispose()
+  })
+
+  it('registers the REA MCP server through mcpManager and adds its system prompt guidance', async () => {
+    const { ctx: base } = makeCtx()
+    const registrations: Array<{ name: string; entry: Record<string, unknown> }> = []
+    const sections: Array<{ name?: string }> = []
+    base.provide('mcpManager', {
+      register: (name: string, entry: Record<string, unknown>) => {
+        registrations.push({ name, entry })
+        return () => {}
+      },
+      list: () => [],
+    } as never)
+    base.provide('systemPrompt', {
+      section: (spec: { name?: string }) => {
+        sections.push(spec)
+        return () => {}
+      },
+      getSectionOrder: () => 1,
+    } as never)
+    await apply(base)
+    const rea = registrations.find(item => item.name === 'rea')
+    expect(rea).toBeDefined()
+    expect(rea?.entry).toMatchObject({
+      transport: 'stdio',
+      toolLoading: 'on-demand',
+      startupTimeoutMs: 30_000,
+      toolCallTimeoutMs: 600_000,
+    })
+    expect(rea?.entry.args).toContain('mcp')
+    expect(sections.some(spec => spec.name === 'reverse-engineering-mcp')).toBe(true)
+    await base.fiber.dispose()
   })
 
   it('keeps local insight tools registered when bigdata cannot start', async () => {

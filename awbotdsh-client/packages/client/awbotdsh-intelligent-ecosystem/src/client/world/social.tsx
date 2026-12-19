@@ -6,7 +6,7 @@ import styles from './social.module.css'
 
 type Translator = WorldTranslate
 export type SocialRequest = (action?: string, input?: Record<string, unknown>) => Promise<{ result?: unknown }>
-type Identity = { id: string; public_key: string; display_name: string; bio: string }
+type Identity = { id: string; public_key: string; display_name: string; bio: string; avatar_url?: string | null }
 type Channel = { id: string; name: string; description: string; visibility: string; comment_policy: string }
 type Content = {
   id: string
@@ -28,6 +28,7 @@ type Subscription = {
   name: string
   description: string
   folder: string
+  avatar_url?: string | null
   synced_at?: number | null
 }
 type RemoteContent = {
@@ -41,7 +42,7 @@ type RemoteContent = {
   updated_at: number
   signature: string
 }
-type Conversation = { id: string; kind: string; peer_identity: string; peer_name: string; bot_id: string | null; updated_at: number }
+type Conversation = { id: string; kind: string; peer_identity: string; peer_name: string; peer_avatar_url?: string | null; bot_id: string | null; updated_at: number }
 type Message = {
   id: string
   sender_identity: string
@@ -62,6 +63,36 @@ async function call(request: SocialRequest, action: string, input: Record<string
 function rows<T>(value: unknown): T[] { return Array.isArray(value) ? value as T[] : [] }
 function short(value: string): string { return value.length > 16 ? `${value.slice(0, 8)}…${value.slice(-6)}` : value }
 function formatTime(value: number): string { return new Date(value).toLocaleString() }
+/**
+ * 头像地址白名单：只放行 https 外链与 png/jpeg/webp/gif 的 data:image 内联图。
+ * javascript:、data:text/html、http:、相对路径等一律当作没有头像（返回空串）。
+ */
+function avatarUrl(raw: string | null | undefined): string {
+  const value = (raw ?? '').trim()
+  if (!value) return ''
+  if (/^data:image\/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(value)) return value
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' ? url.href : ''
+  } catch {
+    return ''
+  }
+}
+/**
+ * Bot 清单是服务端给的 JSON 文本：解析失败时回落默认值（默认拒绝、默认预算），
+ * 并带出原因供面板提示，不让一条坏数据打断整个面板。
+ */
+export function parseManifest(raw: string): { capabilities: string[]; knowledgeScope: string[]; tokenBudget: number; error: string } {
+  try {
+    const value = JSON.parse(raw) as { capabilities?: unknown; knowledgeScope?: unknown; tokenBudget?: unknown } | null
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('manifest is not a JSON object')
+    const strings = (input: unknown): string[] => Array.isArray(input) ? input.filter((item): item is string => typeof item === 'string') : []
+    const budget = typeof value.tokenBudget === 'number' && Number.isFinite(value.tokenBudget) && value.tokenBudget > 0 ? value.tokenBudget : 10000
+    return { capabilities: strings(value.capabilities), knowledgeScope: strings(value.knowledgeScope), tokenBudget: budget, error: '' }
+  } catch (cause) {
+    return { capabilities: [], knowledgeScope: [], tokenBudget: 10000, error: cause instanceof Error ? cause.message : String(cause) }
+  }
+}
 const commentPolicyKeys: Record<string, WorldMessageKey> = { OPEN: 'commentPolicy_OPEN', MODERATED: 'commentPolicy_MODERATED', SUBSCRIBERS: 'commentPolicy_SUBSCRIBERS', CLOSED: 'commentPolicy_CLOSED' }
 const kindKeys: Record<string, WorldMessageKey> = { article: 'kind_article', gallery: 'kind_gallery', video: 'kind_video', audio: 'kind_audio', file: 'kind_file', live: 'kind_live', event: 'kind_event' }
 const visibilityKeys: Record<string, WorldMessageKey> = { PUBLIC: 'visibility_PUBLIC', FOLLOWERS: 'visibility_FOLLOWERS', FRIENDS: 'visibility_FRIENDS', PRIVATE: 'visibility_PRIVATE' }
@@ -174,6 +205,21 @@ function CopyValue({ value, t }: { value: string; t: Translator }) {
 
 function Empty({ children }: { children: ReactNode }) { return h('div', { className: styles.empty }, children) }
 function ErrorNotice({ message }: { message: string }) { return message ? h('div', { className: styles.error, role: 'alert' }, message) : null }
+/** 头像：白名单地址才渲染 <img>，加载失败（onError）或地址不合格时回退到首字母。 */
+function Avatar({ url, name, className }: { url?: string | null | undefined; name: string; className?: string | undefined }) {
+  const [broken, setBroken] = useState(false)
+  const safe = avatarUrl(url)
+  const initial = (name.trim() || '?').slice(0, 1).toUpperCase()
+  if (!safe || broken) return h('span', { className }, initial)
+  return h('span', { className }, h('img', {
+    src: safe,
+    alt: '',
+    className: styles.avatarImage,
+    referrerPolicy: 'no-referrer',
+    loading: 'lazy',
+    onError: () => { setBroken(true) },
+  }))
+}
 function Loading() { return h('div', { className: styles.loading }, h('span', { className: styles.spinner, 'aria-hidden': true }), '…') }
 
 export function ChannelHome({ request, t }: { request: SocialRequest; t: Translator }) {
@@ -326,7 +372,7 @@ export function ProfilePanel({ request, t }: { request: SocialRequest; t: Transl
   if (!identity) return h(Loading)
   return h('div', { className: styles.profileLayout },
     h('section', { className: styles.card },
-      h('div', { className: styles.profileHero }, h('div', { className: styles.profileAvatar }, identity.display_name.slice(0, 1).toUpperCase()), h('div', null, h('h2', null, identity.display_name), h('p', null, identity.bio || t('noBio')), h(Tag, null, t('signed')))),
+      h('div', { className: styles.profileHero }, h(Avatar, { className: styles.profileAvatar, name: identity.display_name || '', url: identity.avatar_url }), h('div', null, h('h2', null, identity.display_name), h('p', null, identity.bio || t('noBio')), h(Tag, null, t('signed')))),
       h('div', { className: styles.profileStats },
         h('div', null, h('strong', null, counts.channels), h('span', null, t('channels'))),
         h('div', null, h('strong', null, counts.contents), h('span', null, t('publishedContent'))),
@@ -405,7 +451,7 @@ export function FollowingPanel({ request, t }: { request: SocialRequest; t: Tran
         className: selected === item.id ? styles.conversationActive : styles.conversation,
         onClick: () =>{  select(item.id) },
       },
-      h('span', { className: styles.conversationAvatar }, (item.name || t('unnamedChannel')).slice(0, 1).toUpperCase()),
+      h(Avatar, { className: styles.conversationAvatar, name: item.name || t('unnamedChannel') || '', url: item.avatar_url }),
       h('span', { className: styles.conversationMeta }, h('strong', null, item.name || t('unnamedChannel')), h('span', null, `${item.channel_address}${item.folder ? ` · ${item.folder}` : ''}`)))))
         : h(Empty, null, t('emptySubscriptions')),
       h('p', { className: styles.panelNote }, t('storedLocally'))),
@@ -495,7 +541,7 @@ export function ChatPanel({ request, t, initialConversationId }: {
         className: activeId === conversation.id ? styles.conversationActive : styles.conversation,
         onClick: () =>{  setActiveId(conversation.id) },
       },
-      h('span', { className: styles.conversationAvatar }, (conversation.peer_name || conversation.peer_identity).slice(0, 1).toUpperCase()),
+      h(Avatar, { className: styles.conversationAvatar, name: conversation.peer_name || conversation.peer_identity || '', url: conversation.peer_avatar_url }),
       h('span', { className: styles.conversationMeta }, h('strong', null, conversation.peer_name || conversation.peer_identity), h('span', null, `${conversation.kind === 'BOT' ? t('bots') : t('privateChat')} · ${formatTime(conversation.updated_at)}`))))
         : h(Empty, null, t('selectConversation'))),
       h('p', { className: styles.panelNote }, t('localMessages')),
@@ -529,7 +575,7 @@ export function BotPanel({ request, t, onChat }: { request: SocialRequest; t: Tr
       setError(cause instanceof Error ? cause.message : String(cause))
     })
   }, [])
-  const run = async (fn: () => Promise<unknown>) => { setBusy(true); setError(''); try {
+  const run = async (fn: () => Promise<unknown>, notice = '') => { setBusy(true); setError(notice); try {
     await fn(); await load()
   } catch (cause) {
     setError(cause instanceof Error ? cause.message : String(cause))
@@ -539,8 +585,8 @@ export function BotPanel({ request, t, onChat }: { request: SocialRequest; t: Tr
   const capabilities = ['chat.draft', 'content.draft', 'comment.draft', 'chat.reply', 'content.publish', 'message.send', 'file.read', 'tool.execute']
   const create = (event: SyntheticEvent<HTMLFormElement>) => { event.preventDefault(); void run(async () => { await call(request, 'bot-create', form); setForm({ name: '', description: '', visibility: 'PRIVATE', capabilities: ['chat.draft'] }) }) }
   const grant = (bot: Bot) => {
-    const manifest = JSON.parse(bot.manifest_json) as { capabilities?: string[]; knowledgeScope?: string[]; tokenBudget?: number }
-    void run(() => call(request, 'bot-grant', { botId: bot.id, capabilities: manifest.capabilities || [], knowledgeScope: manifest.knowledgeScope || [], tokenBudget: manifest.tokenBudget || 10000 }))
+    const manifest = parseManifest(bot.manifest_json)
+    void run(() => call(request, 'bot-grant', { botId: bot.id, capabilities: manifest.capabilities, knowledgeScope: manifest.knowledgeScope, tokenBudget: manifest.tokenBudget }), manifest.error ? `${t('manifestJson')}: ${manifest.error}` : '')
   }
   const chat = (bot: Bot) => {
     void (async () => {

@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { CreationService } from './service.js'
 import { registerAssetRoutes } from './api/asset-routes.js'
 import { registerGenerationRoutes } from './api/generation-routes.js'
+import { registerHarnessRoutes } from './api/harness-routes.js'
 import { createApiContext } from './api/http.js'
 import { registerModelRoutes } from './api/model-routes.js'
 import { registerProjectRoutes } from './api/project-routes.js'
@@ -9,6 +10,8 @@ import { registerStageRoutes } from './api/stage-routes.js'
 import { registerSystemRoutes } from './api/system-routes.js'
 import { registerCreationV1Routes } from './api/v1-routes.js'
 import { registerVectcutRoutes } from './api/vectcut-routes.js'
+import { createMcpHandler } from './api/mcp-endpoint.js'
+import { dramaTools } from './tools.js'
 
 /**
  * 注册创作插件的全部 HTTP 路由。对外契约不变：`/drama*` 面板与静态资源、
@@ -20,13 +23,15 @@ import { registerVectcutRoutes } from './api/vectcut-routes.js'
  */
 export function registerRoutes(ctx: Context, service: CreationService): void {
   const api = createApiContext(ctx, service, new URL('../', import.meta.url))
-  registerSystemRoutes(api)
+  // MCP 端点的处理器在组合根构造：工具表是根级 `tools.ts` 的职责。
+  registerSystemRoutes(api, createMcpHandler(() => dramaTools(service)))
   registerAssetRoutes(api)
   registerProjectRoutes(api)
   registerStageRoutes(api)
   registerGenerationRoutes(api)
   registerModelRoutes(api)
   registerVectcutRoutes(api)
+  registerHarnessRoutes(api)
   registerCreationV1Routes(api)
   api.mount()
 }

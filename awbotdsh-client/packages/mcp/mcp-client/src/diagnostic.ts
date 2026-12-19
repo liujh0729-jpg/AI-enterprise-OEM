@@ -6,7 +6,7 @@
 import {
   InsufficientScopeError, OAuthError, OAuthErrorCode, ProtocolError, SdkError, SdkErrorCode, SdkHttpError, UnauthorizedError,
 } from '@modelcontextprotocol/client'
-import { HarnessError } from '@deepseek-ai/dsh-error'
+import { errorMessage, HarnessError } from '@deepseek-ai/dsh-error'
 import type { McpAuthorizationReason } from './types.ts'
 
 /**
@@ -113,17 +113,69 @@ export function mcpRequestError(
   redact?: (text: string) => string,
 ): HarnessError {
   if (error instanceof McpLocalError) return error
-  let code: McpToolErrorCode = 'MCP_REQUEST_FAILED'
-  let detail = describeError(error)
-  if (ProtocolError.isInstance(error)) detail = `JSON-RPC error ${error.code}: ${error.message}`
-  else if (SdkError.isInstance(error)) {
-    code = SDK_ERROR_CODES[error.code] ?? code
-    detail = `${error.code}: ${error.message}`
-  }
-  const message = `MCP ${operation} failed: ${detail}`
+  const code: McpToolErrorCode = error instanceof HarnessError
+    ? toolErrorCode(error.code)
+    : SdkError.isInstance(error) ? (SDK_ERROR_CODES[error.code] ?? 'MCP_REQUEST_FAILED') : 'MCP_REQUEST_FAILED'
+  const reason = errorText(error, redact)
+  // The bracket already carries the code; do not repeat it when the reason opens with it.
+  const detail = reason.startsWith(`${code}: `) ? reason.slice(code.length + 2) : reason
+  const message = `MCP ${operation} failed [${code}]: ${detail}`
   return redact === undefined
     ? new McpToolError(message, code, { cause: error })
-    : new McpToolError(redact(message), code)
+    : new McpToolError(message, code)
+}
+
+/** Whether a foreign harness code is one {@link MCP_TOOL_ERROR_CODES} already carries. */
+function toolErrorCode(code: string): McpToolErrorCode {
+  return (MCP_TOOL_ERROR_CODES as readonly string[]).includes(code) ? code as McpToolErrorCode : 'MCP_REQUEST_FAILED'
+}
+
+/**
+ * Longest reason kept in model-visible error text; a longer reason is truncated
+ * with an ellipsis so a server's verbose message cannot crowd the context.
+ */
+const DETAIL_LIMIT = 300
+
+/**
+ * Condense one failure into stable, model-readable text: the error's code or
+ * name plus a bounded one-line reason. The cause chain is dropped because it
+ * carries transport internals (endpoints, filesystem paths, raw JSON bodies),
+ * and the reason keeps only a URL's origin and no absolute filesystem path.
+ * @param error - caught failure.
+ * @param redact - removes known secret values when the instance resolves credentials.
+ * @returns one line safe to hand to the model or the user.
+ */
+export function errorText(error: unknown, redact?: (text: string) => string): string {
+  let reason = errorMessage(error)
+  let label: string | undefined
+  if (ProtocolError.isInstance(error)) reason = `JSON-RPC error ${error.code}: ${error.message}`
+  else if (SdkError.isInstance(error)) reason = `${error.code}: ${error.message}`
+  else if (error instanceof HarnessError) label = error.code
+  else if (error instanceof Error && error.name !== 'Error') label = error.name
+  const sanitized = sanitizeDetail(reason)
+  const text = sanitized === ''
+    ? label ?? 'UNKNOWN_ERROR'
+    : label === undefined || sanitized.startsWith(label) ? sanitized : `${label}: ${sanitized}`
+  return redact === undefined ? text : redact(text)
+}
+
+/**
+ * Strip details a model cannot act on and must not see: URL path, query and
+ * fragment tails, absolute filesystem paths, and line breaks that blur the
+ * one-line report.
+ * @param text - raw upstream reason.
+ * @returns the bounded single-line reason.
+ */
+function sanitizeDetail(text: string): string {
+  const singleLine = text
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s'"()<>]+/gi, (url) => {
+      const origin = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]+/i.exec(url)?.[0]
+      return origin === undefined ? '<url>' : origin
+    })
+    .replace(/(?<=^|[\s'"(=])(?:[A-Za-z]:[\\/]|\/)[\w.@+-]+(?:[\\/][\w.@+-]+)*/g, '<path>')
+  return singleLine.length > DETAIL_LIMIT ? `${singleLine.slice(0, DETAIL_LIMIT)}…` : singleLine
 }
 
 /** Safe authorization failure with no upstream messages or token values (`MCP_AUTHORIZATION_REQUIRED`). */

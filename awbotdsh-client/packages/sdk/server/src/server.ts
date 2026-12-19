@@ -15,7 +15,9 @@ import { queryCommand } from './query-input.ts'
 import { queryCommandImages, queryContent } from './query-content.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
-import { admitEncodedImages, type EncodedImageAttachment, type ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import {
+  admitEncodedImages, type EncodedImageAttachment, type FileAttachmentRef, type ImageAttachmentRef,
+} from '@deepseek-ai/dsh-attachment'
 import { createUserMessage, type ReasoningEffortId, type ContentBlock, type LlmRuntime } from '@deepseek-ai/dsh-llm'
 import type { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { canonicalClientTimeZone } from '@deepseek-ai/dsh-util-time'
@@ -45,6 +47,7 @@ import type {
   SessionWorkingDirectorySetParams,
   SessionWorkingDirectoryResult,
   SdkEncodedImageBlock,
+  SdkPromptContentBlock,
   SubagentFinishedNotification,
   SubagentStartedNotification,
 } from '@deepseek-ai/dsh-sdk-protocol'
@@ -117,6 +120,238 @@ function promptTimeZone(requested: string | undefined): string | undefined {
   // ICU reports an unknown TZ as undefined, Etc/Unknown, or an offset such as +00:00 for TZ=GMT.
   const sampled = new Intl.DateTimeFormat().resolvedOptions().timeZone as string | undefined
   return sampled === undefined ? undefined : canonicalClientTimeZone(sampled)
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/**
+ * Log and ignore members outside one wire method's documented parameter set.
+ * A peer SDK or third-party client may be a version ahead of this runtime, so an
+ * unread member is a compatibility courtesy rather than a handshake failure.
+ * @param ctx - context owning the logger.
+ * @param params - raw JSON-RPC params object.
+ * @param allowed - every accepted member name.
+ * @param subject - method name prefixing the log line.
+ */
+function ignoreUnknownParams(ctx: Context, params: Record<string, unknown>, allowed: readonly string[], subject: string): void {
+  const unknownKeys = Object.keys(params).filter(key => !allowed.includes(key))
+  if (unknownKeys.length === 0) return
+  // Member names only: values may carry user content.
+  ctx.logger.warn(`sdk-jsonrpc-server: ${subject} ignores unknown parameter ${unknownKeys.join(', ')}`)
+}
+
+/**
+ * Require one non-empty string member.
+ * @param params - raw JSON-RPC params object.
+ * @param key - member name.
+ * @param subject - method name prefixing the error.
+ * @returns the validated string.
+ * @throws TypeError when the member is missing, not a string, or empty.
+ */
+function requireNonEmptyString(params: Record<string, unknown>, key: string, subject: string): string {
+  const value = params[key]
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new TypeError(`${subject} requires a non-empty ${key} string`)
+  }
+  return value
+}
+
+/**
+ * Validate `initialize` params at the JSON-RPC wire boundary: every documented
+ * member present or absent as declared, with its documented type. Members this
+ * runtime does not know are logged and ignored.
+ * @param ctx - context owning the logger.
+ * @param params - raw JSON-RPC params object.
+ * @returns the typed handshake parameters.
+ * @throws TypeError naming the first rejected member.
+ */
+function initializeParams(ctx: Context, params: Record<string, unknown> | undefined): InitializeParams {
+  const subject = 'initialize'
+  const raw = params ?? {}
+  ignoreUnknownParams(ctx, raw, ['cwd', 'provider', 'model', 'approvalRequests', 'reasoningEffort', 'maxTokens', 'capabilities'], subject)
+  const cwd = requireNonEmptyString(raw, 'cwd', subject)
+  const provider = requireNonEmptyString(raw, 'provider', subject)
+  const model = requireNonEmptyString(raw, 'model', subject)
+  if (raw.approvalRequests !== undefined && typeof raw.approvalRequests !== 'boolean') {
+    throw new TypeError('initialize approvalRequests must be a boolean')
+  }
+  if (raw.reasoningEffort !== undefined
+    && (typeof raw.reasoningEffort !== 'string' || raw.reasoningEffort.length === 0)) {
+    throw new TypeError('initialize reasoningEffort must be a non-empty string')
+  }
+  if (raw.maxTokens !== undefined
+    && (typeof raw.maxTokens !== 'number' || !Number.isSafeInteger(raw.maxTokens) || raw.maxTokens <= 0)) {
+    throw new TypeError('initialize maxTokens must be a positive safe integer')
+  }
+  let capabilities: InitializeParams['capabilities']
+  if (raw.capabilities !== undefined) {
+    if (!isRecord(raw.capabilities)) throw new TypeError('initialize capabilities must be an object')
+    ignoreUnknownParams(ctx, raw.capabilities, ['userQuestions'], 'initialize capabilities')
+    if (raw.capabilities.userQuestions !== undefined && typeof raw.capabilities.userQuestions !== 'boolean') {
+      throw new TypeError('initialize capabilities.userQuestions must be a boolean')
+    }
+    capabilities = raw.capabilities.userQuestions === undefined ? {} : { userQuestions: raw.capabilities.userQuestions }
+  }
+  return {
+    cwd, provider, model,
+    ...raw.approvalRequests === undefined ? {} : { approvalRequests: raw.approvalRequests },
+    ...raw.reasoningEffort === undefined ? {} : { reasoningEffort: brandString<ReasoningEffortId>(raw.reasoningEffort) },
+    ...raw.maxTokens === undefined ? {} : { maxTokens: raw.maxTokens },
+    ...capabilities === undefined ? {} : { capabilities },
+  }
+}
+
+const IMAGE_MEDIA_TYPES: readonly ImageAttachmentRef['mediaType'][] = ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
+
+/**
+ * Validate one durable image attachment reference arriving on the wire.
+ * @param ctx - context owning the logger.
+ * @param value - untrusted reference.
+ * @param subject - block description prefixing the error.
+ * @returns the validated reference.
+ * @throws TypeError naming the rejected field.
+ */
+function imageAttachmentRef(ctx: Context, value: Record<string, unknown>, subject: string): ImageAttachmentRef {
+  ignoreUnknownParams(ctx, value, ['attachmentId', 'mediaType', 'bytes', 'width', 'height', 'name', 'originalDimensions'], subject)
+  if (typeof value.attachmentId !== 'string' || value.attachmentId.length === 0) {
+    throw new TypeError(`${subject} requires a non-empty attachmentId string`)
+  }
+  if (!IMAGE_MEDIA_TYPES.includes(value.mediaType as ImageAttachmentRef['mediaType'])) {
+    throw new TypeError(`${subject} mediaType must be one of ${IMAGE_MEDIA_TYPES.join(', ')}`)
+  }
+  for (const key of ['bytes', 'width', 'height'] as const) {
+    if (typeof value[key] !== 'number' || !Number.isSafeInteger(value[key]) || value[key] < 0) {
+      throw new TypeError(`${subject} ${key} must be a non-negative safe integer`)
+    }
+  }
+  if (value.name !== undefined && typeof value.name !== 'string') throw new TypeError(`${subject} name must be a string`)
+  if (value.originalDimensions !== undefined) {
+    const dimensions = value.originalDimensions
+    if (!isRecord(dimensions)) throw new TypeError(`${subject} originalDimensions must be an object`)
+    ignoreUnknownParams(ctx, dimensions, ['width', 'height'], `${subject} originalDimensions`)
+    for (const key of ['width', 'height'] as const) {
+      if (typeof dimensions[key] !== 'number' || !Number.isSafeInteger(dimensions[key]) || dimensions[key] <= 0) {
+        throw new TypeError(`${subject} originalDimensions ${key} must be a positive safe integer`)
+      }
+    }
+  }
+  return {
+    attachmentId: brandString<ImageAttachmentRef['attachmentId']>(value.attachmentId),
+    mediaType: value.mediaType as ImageAttachmentRef['mediaType'],
+    bytes: value.bytes as number,
+    width: value.width as number,
+    height: value.height as number,
+    ...value.name === undefined ? {} : { name: value.name },
+    ...value.originalDimensions === undefined ? {} : {
+      originalDimensions: value.originalDimensions as { width: number; height: number },
+    },
+  }
+}
+
+/**
+ * Validate one file attachment reference arriving on the wire.
+ * @param ctx - context owning the logger.
+ * @param value - untrusted reference.
+ * @param subject - block description prefixing the error.
+ * @returns the validated reference.
+ * @throws TypeError naming the rejected field.
+ */
+function fileAttachmentRef(ctx: Context, value: Record<string, unknown>, subject: string): FileAttachmentRef {
+  ignoreUnknownParams(ctx, value, ['attachmentId', 'name', 'bytes'], subject)
+  if (typeof value.attachmentId !== 'string' || value.attachmentId.length === 0) {
+    throw new TypeError(`${subject} requires a non-empty attachmentId string`)
+  }
+  if (typeof value.name !== 'string' || typeof value.bytes !== 'number' || !Number.isSafeInteger(value.bytes)) {
+    throw new TypeError(`${subject} requires a string name and an integer bytes count`)
+  }
+  return {
+    attachmentId: brandString<FileAttachmentRef['attachmentId']>(value.attachmentId),
+    name: value.name,
+    bytes: value.bytes,
+  }
+}
+
+/**
+ * Validate one prompt content block at the JSON-RPC wire boundary. Known
+ * durable and encoded-image blocks are checked member by member; other
+ * merge-extensible types keep their tag and payload for the downstream
+ * admission path. Unknown members of a known block are logged and ignored.
+ * @param ctx - context owning the logger.
+ * @param value - untrusted block.
+ * @param index - position, for the error message.
+ * @returns the typed block.
+ * @throws TypeError naming the rejected block.
+ */
+function promptContentBlock(ctx: Context, value: unknown, index: number): SdkPromptContentBlock {
+  const subject = `session/prompt contentBlocks[${String(index)}]`
+  if (!isRecord(value) || typeof value.type !== 'string') throw new TypeError(`${subject} requires a string type`)
+  switch (value.type) {
+    case 'text':
+      ignoreUnknownParams(ctx, value, ['type', 'text'], subject)
+      if (typeof value.text !== 'string') throw new TypeError(`${subject} requires a string text`)
+      return { type: 'text', text: value.text }
+    case 'reasoning':
+      ignoreUnknownParams(ctx, value, ['type', 'text'], subject)
+      if (typeof value.text !== 'string') throw new TypeError(`${subject} requires a string text`)
+      return { type: 'reasoning', text: value.text }
+    case 'image': {
+      if (value.data !== undefined) {
+        ignoreUnknownParams(ctx, value, ['type', 'data', 'mimeType', 'name'], subject)
+        if (typeof value.data !== 'string') throw new TypeError(`${subject} requires string data`)
+        if (!IMAGE_MEDIA_TYPES.includes(value.mimeType as ImageAttachmentRef['mediaType'])) {
+          throw new TypeError(`${subject} mimeType must be one of ${IMAGE_MEDIA_TYPES.join(', ')}`)
+        }
+        if (value.name !== undefined && typeof value.name !== 'string') {
+          throw new TypeError(`${subject} name must be a string`)
+        }
+        return {
+          type: 'image', data: value.data, mimeType: value.mimeType as SdkEncodedImageBlock['mimeType'],
+          ...value.name === undefined ? {} : { name: value.name },
+        }
+      }
+      ignoreUnknownParams(ctx, value, ['type', 'attachment', 'offloaded'], subject)
+      if (!isRecord(value.attachment)) throw new TypeError(`${subject} requires encoded data or an attachment reference`)
+      if (value.offloaded !== undefined && value.offloaded !== true) {
+        throw new TypeError(`${subject} offloaded must be true when present`)
+      }
+      return {
+        type: 'image', attachment: imageAttachmentRef(ctx, value.attachment, `${subject} attachment`),
+        ...value.offloaded === undefined ? {} : { offloaded: true },
+      }
+    }
+    case 'file':
+      ignoreUnknownParams(ctx, value, ['type', 'attachment'], subject)
+      if (!isRecord(value.attachment)) throw new TypeError(`${subject} requires an attachment reference`)
+      return { type: 'file', attachment: fileAttachmentRef(ctx, value.attachment, `${subject} attachment`) }
+    default:
+      // Merge-extensible block types added by plugins are opaque here; durable prompt admission owns them.
+      return { ...value, type: value.type } as ContentBlock
+  }
+}
+
+/**
+ * Validate `session/prompt` params at the JSON-RPC wire boundary: a non-empty
+ * session id, a content-block array, and an optional string time zone. Unknown
+ * members are logged and ignored.
+ * @param ctx - context owning the logger.
+ * @param params - raw JSON-RPC params object.
+ * @returns the typed prompt parameters.
+ * @throws TypeError naming the first rejected member.
+ */
+function sessionPromptParams(ctx: Context, params: Record<string, unknown> | undefined): SessionPromptParams {
+  const subject = 'session/prompt'
+  const raw = params ?? {}
+  ignoreUnknownParams(ctx, raw, ['sessionId', 'contentBlocks', 'timeZone'], subject)
+  const sessionId = requireNonEmptyString(raw, 'sessionId', subject)
+  if (!Array.isArray(raw.contentBlocks)) throw new TypeError(`${subject} requires a contentBlocks array`)
+  const blocks: readonly unknown[] = raw.contentBlocks
+  const contentBlocks = blocks.map((block, index) => promptContentBlock(ctx, block, index))
+  if (raw.timeZone !== undefined && typeof raw.timeZone !== 'string') {
+    throw new TypeError('session/prompt timeZone must be a string')
+  }
+  return { sessionId, contentBlocks, ...raw.timeZone === undefined ? {} : { timeZone: raw.timeZone } }
 }
 
 /** Deployment-specific status mapping for SDK turn and subagent outcomes. */
@@ -629,12 +864,9 @@ export class HarnessSdkJsonRpcServer {
   async handleRequest(method: string, params: Record<string, unknown> | undefined): Promise<unknown> {
     switch (method) {
       case 'initialize':
-        return this.initialize(params as unknown as InitializeParams)
+        return this.initialize(initializeParams(this.ctx, params))
       case 'session/prompt':
-        if (params?.timeZone !== undefined && typeof params.timeZone !== 'string') {
-          throw new TypeError('session/prompt timeZone must be a string')
-        }
-        return this.prompt(params as unknown as SessionPromptParams)
+        return this.prompt(sessionPromptParams(this.ctx, params))
       case 'session/query': {
         if (typeof params?.sessionId !== 'string' || params.sessionId.length === 0
           || Object.keys(params).some(key => key !== 'sessionId' && key !== 'contentBlocks' && key !== 'timeZone')) {

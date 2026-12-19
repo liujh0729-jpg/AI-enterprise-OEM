@@ -19,9 +19,10 @@ class FakeExecutor implements CodeExecutor {
     this.starts.push({ command: input.command, cwd: input.cwd, ...(input.env ? { env: input.env } : {}) })
     let finish: (value: { exitCode: number | null }) => void = () => undefined
     const done = new Promise<{ exitCode: number | null }>((resolve) => { finish = resolve })
+    const failing = input.command.includes('fail-verify')
     setTimeout(() => {
-      input.onData('VITE ready\n  Local: http://localhost:5173/\n')
-      finish({ exitCode: 0 })
+      input.onData(failing ? 'Test failed\n' : 'VITE ready\n  Local: http://localhost:5173/\n')
+      finish({ exitCode: failing ? 1 : 0 })
     }, 20)
     return { kill: () => { finish({ exitCode: null }); return true }, done }
   }
@@ -132,6 +133,20 @@ describe('coding card service', () => {
     expect(ui[1]).toContain('关闭')
   })
 
+  it('exposes reverse MCP state and builds a task prompt from the bound project', async () => {
+    const project = await service.openProject({ path: join(dir, 'shop') })
+    const state = await service.reverseState()
+    expect(state.managerAvailable).toBe(false)
+    expect(typeof state.command).toBe('string')
+    const result = service.reversePrompt({ projectId: project.id, question: '登录流程', mode: 'android' })
+    expect(result.targetPath).toBe(project.path)
+    expect(result.mode).toBe('android')
+    expect(result.prompt).toContain('登录流程')
+    expect(result.prompt).toContain('inspect_android_package')
+    expect(result.prompt).toContain('尚未就绪')
+    expect(() => service.reversePrompt({})).toThrow(/逆向目标/)
+  })
+
   it('lists templates and creates a new project from a template', async () => {
     expect(service.templates().map(item => item.id)).toEqual(expect.arrayContaining([
       'web-static', 'node-http', 'python-cli', 'wechat-miniprogram',
@@ -174,5 +189,65 @@ describe('coding card service', () => {
     await service.startRun({ projectId: project.id, kind: 'custom', command: 'npm run lint', confirm: true })
     await new Promise(resolve => setTimeout(resolve, 80))
     expect(service.getProject(project.id).customCommands).toContain('npm run lint')
+  })
+
+  it('melts Superpowers workflow: skills, markdown plans, worktree start and verification gates', async () => {
+    const project = await service.openProject({ path: join(dir, 'shop') })
+    expect(service.superpowersSkills().map(skill => skill.id)).toEqual(expect.arrayContaining([
+      'using-superpowers', 'brainstorming', 'writing-plans', 'test-driven-development',
+      'systematic-debugging', 'verification-before-completion', 'using-git-worktrees',
+    ]))
+    expect(service.superpowersSkill('test-driven-development').content).toContain('RED')
+
+    const plan = await service.createPlan(project.id, {
+      title: '登录功能',
+      goal: '实现登录并保证测试通过',
+      planText: [
+        '### Task 1: 先写测试',
+        '- Create: tests/login.test.ts',
+        '- [ ] 先写失败测试',
+        'Run: npm test',
+        '',
+        '### Task 2: 实现登录',
+        '- Modify: src/login.ts',
+        '- [ ] 最小实现并通过测试',
+        'Run: npm test',
+      ].join('\n'),
+      constraints: ['不引入新依赖'],
+      reviewFocus: ['空密码输入'],
+      executionMode: 'inline',
+    })
+    expect(plan.status).toBe('draft')
+    expect(plan.tasks).toHaveLength(2)
+    expect(plan.tasks[0]).toMatchObject({ title: '先写测试', testCommand: 'npm test' })
+    expect(plan.tasks[0]?.files).toEqual(['tests/login.test.ts'])
+
+    const started = await service.startPlanTask(project.id, plan.id, 'task-1')
+    expect(started.plan.status).toBe('active')
+    expect(started.task.status).toBe('in_progress')
+
+    const failedCheck = await service.verifyPlanTask(project.id, plan.id, 'task-1', { command: 'npm run fail-verify', confirm: true })
+    expect(failedCheck.verification.passed).toBe(false)
+    expect(failedCheck.task.status).toBe('in_progress')
+    await expect(service.completePlan(project.id, plan.id)).rejects.toThrow(/阻塞项/)
+
+    const passedCheck = await service.verifyPlanTask(project.id, plan.id, 'task-1', { command: 'npm test' })
+    expect(passedCheck.verification.passed).toBe(true)
+    expect(passedCheck.verification.exitCode).toBe(0)
+    expect(passedCheck.task.status).toBe('done')
+    expect(passedCheck.task.completedAt).toBeTruthy()
+
+    await service.startPlanTask(project.id, plan.id, 'task-2')
+    await expect(service.verifyPlanTask(project.id, plan.id, 'task-2', { command: 'npm run custom-check' }))
+      .rejects.toThrow(/二次确认/)
+    await service.verifyPlanTask(project.id, plan.id, 'task-2', { command: 'npm run custom-check', confirm: true })
+    const completed = await service.completePlan(project.id, plan.id)
+    expect(completed.status).toBe('completed')
+
+    const prompt = service.planPrompt(project.id, { planId: plan.id, skillIds: ['test-driven-development'] })
+    expect(prompt.prompt).toContain('登录功能')
+    expect(prompt.prompt).toContain('失败的测试')
+    expect(prompt.prompt).toContain('task-1')
+    expect(prompt.prompt).toContain('verify-task')
   })
 })

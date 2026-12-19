@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 从企业平台契约生成客户端快照（客户端不依赖 @enterprise/*，只能以生成物共享口径）。
-// 用法：node awbotdsh-client/packages/client/awbotdsh-insight/scripts/sync-contracts.mjs
+// 用法：node awbotdsh-client/packages/client/awbotdsh-intelligent-ecosystem/scripts/sync-contracts.mjs
 import { createRequire } from 'node:module'
 import { writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -53,7 +53,7 @@ const body = `/**
  *
  * 由 packages/contracts/src/insight.ts 同步而来的客户端快照：AWBotDSH 客户端不依赖企业平台包，
  * 只能以生成物方式共享契约口径。重新生成：
- *   node awbotdsh-client/packages/client/awbotdsh-insight/scripts/sync-contracts.mjs
+ *   node awbotdsh-client/packages/client/awbotdsh-intelligent-ecosystem/scripts/sync-contracts.mjs
  * 一致性由 tests/contracts-sync.host.spec.ts 校验。
  */
 

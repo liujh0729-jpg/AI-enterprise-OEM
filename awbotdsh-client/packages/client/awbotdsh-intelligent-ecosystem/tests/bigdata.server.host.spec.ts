@@ -1,7 +1,9 @@
 import { createHash, generateKeyPairSync, sign as edSign } from 'node:crypto'
+import { EventEmitter } from 'node:events'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { ServerResponse } from 'node:http'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { LicenseGate } from '../src/bigdata/license.ts'
 import { QueryEngine } from '../src/bigdata/engine.ts'
@@ -108,7 +110,7 @@ describe('peer server edge responses', () => {
     const headers = { 'content-type': 'application/json', authorization: `Bearer ${token}` }
     expect((await fetch(`${base()}/p2p/query`, { method: 'POST', headers, body: 'x'.repeat(70 * 1024) })).status).toBe(429)
     const array = await fetch(`${base()}/p2p/query`, { method: 'POST', headers, body: '[]' })
-    expect(array.status).toBe(403)
+    expect(array.status).toBe(400)
     const tooBig = await fetch(`${base()}/p2p/query`, {
       method: 'POST', headers,
       body: JSON.stringify({ dataset: 'd', scene: 's', limit: 5000, filters: {} }),
@@ -122,7 +124,11 @@ describe('peer server edge responses', () => {
     const bad = await fetch(`${base()}/p2p/piece/d/city/aa/r1/x`, { headers: { authorization: `Bearer ${token}` } })
     expect([400, 404]).toContain(bad.status)
     const missing = await fetch(`${base()}/p2p/piece/unknown/city/aa/r1/0`, { headers: { authorization: `Bearer ${token}` } })
-    expect(missing.status).toBe(403)
+    // 统一未找到：不回显分片标识，也不区分「不存在」与「存在但无权」
+    expect(missing.status).toBe(400)
+    const missingBody = await missing.text()
+    expect(missingBody).not.toContain('unknown/city/aa/r1')
+    expect(JSON.parse(missingBody)).toMatchObject({ status: 'error' })
   })
 
   it('serves held deltas by dataset and seq with their digest', async () => {
@@ -139,6 +145,85 @@ describe('peer server edge responses', () => {
     expect(response.headers.get('x-delta-sha256')).toBe('abc')
     expect(await response.text()).toBe('delta-body')
     const missing = await fetch(`${base()}/p2p/delta/d/2`, { headers: { authorization: `Bearer ${token}` } })
-    expect(missing.status).toBe(404)
+    expect(missing.status).toBe(400)
+    expect(await missing.text()).not.toContain('d/2')
+  })
+})
+
+/** 可控背压的假响应：write 返回值与 drain/close 时机由用例决定。 */
+class FakeResponse extends EventEmitter {
+  destroyed = false
+  ended = false
+  written = 0
+  constructor(private readonly behavior: { drainAfterWrites?: number; destroyOnDrain?: boolean } = {}) {
+    super()
+  }
+
+  write(chunk: Buffer): boolean {
+    this.written += chunk.length
+    const limit = this.behavior.drainAfterWrites ?? Number.POSITIVE_INFINITY
+    if (this.written >= limit) {
+      setTimeout(() => {
+        if (this.behavior.destroyOnDrain) {
+          this.destroyed = true
+          this.emit('close')
+        } else {
+          this.emit('drain')
+        }
+      }, 0)
+      return false
+    }
+    return true
+  }
+
+  end(): void {
+    this.ended = true
+  }
+}
+
+describe('peer server upload backpressure', () => {
+  function throttled(): (res: ServerResponse, body: Buffer) => Promise<void> {
+    return (res, body) => (server as unknown as { writeThrottled(res: ServerResponse, body: Buffer): Promise<void> }).writeThrottled(res, body)
+  }
+
+  it('waits for drain before writing the remaining chunks', async () => {
+    const previous = settings.uploadBytesPerSec
+    // 高速率：限速等待为 0，用例只验证背压等待。
+    settings.uploadBytesPerSec = 16 * 1024 * 1024
+    try {
+      const body = Buffer.alloc(256 * 1024, 7)
+      const res = new FakeResponse({ drainAfterWrites: 64 * 1024 })
+      await throttled()(res as unknown as ServerResponse, body)
+      expect(res.written).toBe(body.length)
+      expect(res.ended).toBe(true)
+    } finally {
+      settings.uploadBytesPerSec = previous
+    }
+  })
+
+  it('stops writing when the peer disconnects while waiting for drain', async () => {
+    const previous = settings.uploadBytesPerSec
+    settings.uploadBytesPerSec = 16 * 1024 * 1024
+    try {
+      const body = Buffer.alloc(256 * 1024, 7)
+      const res = new FakeResponse({ drainAfterWrites: 64 * 1024, destroyOnDrain: true })
+      // 断开时必须及时返回，不能挂在永远不会到来的 drain 上。
+      await expect(Promise.race([
+        throttled()(res as unknown as ServerResponse, body),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('等待 drain 超时')), 2000)),
+      ])).resolves.toBeUndefined()
+      expect(res.written).toBe(64 * 1024)
+      expect(res.ended).toBe(false)
+    } finally {
+      settings.uploadBytesPerSec = previous
+    }
+  })
+
+  it('writes nothing to an already destroyed response', async () => {
+    const res = new FakeResponse()
+    res.destroyed = true
+    await throttled()(res as unknown as ServerResponse, Buffer.alloc(128 * 1024, 1))
+    expect(res.written).toBe(0)
+    expect(res.ended).toBe(false)
   })
 })

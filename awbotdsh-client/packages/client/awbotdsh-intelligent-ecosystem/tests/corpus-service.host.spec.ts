@@ -284,6 +284,17 @@ describe('CorpusService', () => {
       expect(probe.reports).toHaveLength(1)
     })
 
+    it('does not report the same row twice when contributions overlap', async () => {
+      await seed([contentRow({ id: 1, url: 'https://example.com/a' })], [])
+      const probe = fakeBigdata()
+      const corpus = await open(probe.service)
+      // 采集后路由会「即发即忘」地触发贡献，两次采集重叠时两个 contribute 会同时读写台账。
+      const [first, second] = await Promise.all([corpus.contribute('hotspot'), corpus.contribute('hotspot')])
+      expect(probe.reports.map(report => report.natural_key)).toEqual(['content:https://example.com/a'])
+      expect([first.queued, second.queued].sort()).toEqual([0, 1])
+      expect((await readStore()).contributed).toEqual({ [CORPUS_DATASETS.hotspot]: ['content:https://example.com/a'] })
+    })
+
     it('caps one contribution round at the batch limit', async () => {
       const rows = Array.from({ length: CORPUS_BATCH_LIMIT + 3 }, (_, index) => contentRow({ id: index + 1, url: `https://example.com/${index}` }))
       await seed(rows, [])

@@ -51,8 +51,9 @@ export const COLLECT_ITEM_GAP_MS = 500
 export const COLLECT_ASK_MAX_TOKENS = 3000
 export const COLLECT_PARSE_MAX_TOKENS = 1200
 
-/** 功能分组：与平台营销工具页一致的四条业务动线。 */
+/** 功能分组：与平台营销工具页一致；新媒体运营排在最前。 */
 export const MARKETING_GROUPS: ReadonlyArray<{ key: MarketingGroupKey; label: string; desc: string }> = [
+  { key: 'newmedia', label: '新媒体运营', desc: '多平台账号矩阵、采集监控、矩阵群发与私信运营' },
   { key: 'acquisition', label: '获客与转化', desc: '找线索、加客户、把咨询变成商机' },
   { key: 'content', label: '内容与搜索增长', desc: '写作、分发、SEO / GEO 与营销技能' },
   { key: 'data', label: '数据与线索挖掘', desc: '按条件批量取数，结果沉淀为线索' },
@@ -78,6 +79,15 @@ export const SELF_MEDIA_SKILL_KEYS = ['content-blog', 'social-post'] as const
  * 问卷、活码、国际独立站、SalesBuddy 不纳入（见 README「营销工具插件化范围」）。
  */
 export const MARKETING_FEATURES: readonly MarketingFeature[] = [
+  {
+    // 新媒体矩阵运营：复刻 CreatorHub 的多平台矩阵工作台；达人建联并为其子功能。
+    id: 'creator-hub',
+    name: '新媒体矩阵运营',
+    description: '11 平台账号矩阵与作品监控、首页推荐流与关键词采集、增长预警、文案提取与 AI 拆解、矩阵群发与私信、任务队列、风控、通知与 MCP；达人建联作为子功能，需配置 AIPDD API Key。',
+    status: 'ready',
+    tags: ['账号矩阵', '多平台采集', '矩阵群发', '达人建联'],
+    group: 'newmedia',
+  },
   {
     id: 'geo',
     name: 'GEO-AI引擎优化',
@@ -154,10 +164,12 @@ export const MARKETING_FEATURES: readonly MarketingFeature[] = [
   {
     id: 'kol',
     name: '达人建联',
-    description: '对接 AIworkin 建联资源：按营销达人 / 社群 / 个人 / 企业（法人）分类搜索与筛选，查看联系方式并一键新增到本地达人库。',
+    description: '对接 AIworkin 建联资源：按营销达人 / 社群 / 个人 / 企业（法人）分类搜索与筛选，查看联系方式并一键新增到本地达人库。需先在「应用基础设置 → API 聚合设置」配置 AIPDD API Key。',
     status: 'ready',
     tags: ['AIworkin', '达人库', '建联话术'],
     group: 'acquisition',
+    // 卡片已并入「新媒体矩阵运营」的子功能，主页不再显示。
+    hidden: true,
   },
   {
     id: 'objection',

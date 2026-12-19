@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v1.8.4/plaintext-lan-requires-opt-in/guide.md
+/:
+  en: 716430d1dd8eaa8b
+  zh: 0e75b4020c9e310f
+/plain-http-on-a-network-address-requires-an-explicit-opt-in:
+  en: 0a55659268f2cab3
+  zh: 8efc22b8a3af9039
+/plain-http-on-a-network-address-requires-an-explicit-opt-in/change:
+  en: 5b8713117ae0fd4e
+  zh: 721778a53d2570b1
+/plain-http-on-a-network-address-requires-an-explicit-opt-in/migration:
+  en: c7e80e2def481a8d
+  zh: fdb0e87e8e072793

@@ -134,7 +134,7 @@ describe('PermissionRow', () => {
     expect(dialog.isConnected).toBe(false)
   })
 
-  it('hides an unavailable namespace and disables a read-only provider', async () => {
+  it('keeps an unavailable namespace visible as a disabled row and disables a read-only provider', async () => {
     const absent = derivedController({
       settings: {
         describe: () => Promise.resolve(ok({ writable: true, hasDocument: false, namespaces: [] })),
@@ -142,7 +142,10 @@ describe('PermissionRow', () => {
       },
     })
     const rendered = mount(absent)
-    await waitFor(() => { expect(rendered.container.textContent).toBe('') })
+    // 不再整行消失：标题、原因与禁用选择器都在，用户能看到为什么不能选。
+    expect(await rendered.findByText('会话默认权限')).toBeTruthy()
+    expect(rendered.getByText(zh['unavailable.description'])).toBeTruthy()
+    expect((rendered.getByRole('button', { name: '不可用' }) as HTMLButtonElement).disabled).toBe(true)
     rendered.unmount()
 
     const readonly = derivedController({

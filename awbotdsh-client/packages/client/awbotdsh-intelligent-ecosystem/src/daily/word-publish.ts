@@ -33,7 +33,12 @@ export interface PublishLog {
 
 /** 浏览器插件与 CDP 发布能力（由 awbotdsh-api-link 的 awbotdshBrowser 服务提供）。 */
 export interface BrowserPublishBridge {
-  distribute(input: { platformCodes: string[]; title: string; content: string; autoPublish: boolean }): Promise<{ jobId?: string; logs?: PublishLog[] }>
+  distribute(input: {
+    platformCodes: string[]
+    title: string
+    content: string
+    autoPublish: boolean
+  }): Promise<{ jobId?: string; logs?: PublishLog[] }>
   cdpPublish(input: { platformCode: string; title: string; content: string; text: string }): Promise<{
     platformCode?: string
     status?: string
@@ -42,13 +47,19 @@ export interface BrowserPublishBridge {
   }>
 }
 
+export interface WechatPublishBridge {
+  configured(): Promise<boolean>
+  publish(input: { doc: WordDoc; title: string }): Promise<WordPublishResult>
+}
+
 export interface WordPublishResult {
   platform: string
   name: string
   status: PublishStatus
-  method: 'extension' | 'cdp' | 'none'
+  method: 'extension' | 'cdp' | 'api' | 'none'
   publishedUrl: string
   errorMsg: string
+  note?: string
 }
 
 export interface WordPublishResponse {
@@ -57,7 +68,7 @@ export interface WordPublishResponse {
 }
 
 function escapeHtml(value: string): string {
-  return String(value)
+  return value
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -74,8 +85,8 @@ function runHtml(run: WordRun): string {
   if (run.strike) text = `<s>${text}</s>`
   const styles: string[] = []
   if (run.color) styles.push(`color:#${run.color.replace(/^#/, '')}`)
-  if (run.fontSize) styles.push(`font-size:${Number(run.fontSize)}pt`)
-  if (run.highlight) styles.push(`background-color:${escapeHtml(String(run.highlight))}`)
+  if (run.fontSize) styles.push(`font-size:${run.fontSize}pt`)
+  if (run.highlight) styles.push(`background-color:${escapeHtml(run.highlight)}`)
   if (styles.length) text = `<span style="${styles.join(';')}">${text}</span>`
   return text
 }
@@ -136,48 +147,87 @@ function normalizeStatus(value: string | undefined, fallback: PublishStatus = 'F
 }
 
 function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  const message = error instanceof Error ? error.message : String(error)
+  const rawGuidance = error && typeof error === 'object' && 'guidance' in error
+    ? (error as { guidance?: unknown }).guidance
+    : undefined
+  const guidance = typeof rawGuidance === 'string' ? rawGuidance : ''
+  return guidance && !message.includes(guidance) ? `${message}（${guidance}）` : message
 }
 
 /**
- * 发送 Word 文档：先走 Chrome 插件（AIPDD 分发扩展）自动发布，扩展不可用或单平台失败时用 CDP 兜底。
+ * 发送 Word 文档：微信公众号配置了官方接口凭证时优先走公众号 API；
+ * 其余渠道先走 Chrome 插件（AIPDD 分发扩展）自动发布，扩展不可用或单平台失败时用 CDP 兜底。
  * @param doc - 待发送文档。
  * @param title - 发布标题（为空时退回文档标题）。
  * @param platforms - 目标平台编码列表。
  * @param bridge - 浏览器插件与 CDP 发布能力。
+ * @param wechat - 微信公众号官方接口发布服务（可选）。
  */
 export async function publishWordDoc(
   doc: WordDoc,
   title: string,
   platforms: string[],
   bridge: BrowserPublishBridge | undefined,
+  wechat?: WechatPublishBridge,
 ): Promise<WordPublishResponse> {
-  const finalTitle = String(title || '').trim() || String(doc.title || '').trim()
+  const finalTitle = title.trim() || doc.title.trim()
   if (!finalTitle) throw new Error('请填写发布标题')
-  const unique = [...new Set(platforms.map(code => String(code || '').trim()).filter(Boolean))]
+  const unique = [...new Set(platforms.map(code => code.trim()).filter(Boolean))]
   if (!unique.length) throw new Error('请至少选择一个发布平台')
   const platformMap = new Map(PUBLISH_PLATFORMS.map(item => [item.code, item]))
   const unknown = unique.filter(code => !platformMap.has(code))
   if (unknown.length) throw new Error(`不支持的发布平台：${unknown.join('、')}`)
-  if (!bridge) throw new Error('浏览器自动化服务未启用：请启用 awbotdsh-api-link 插件并准备受管浏览器')
+  const useWechatApi = unique.includes('weixin') && Boolean(wechat && await wechat.configured().catch(() => false))
+  const browserPlatforms = useWechatApi ? unique.filter(code => code !== 'weixin') : unique
+  if (browserPlatforms.length && !bridge) throw new Error('浏览器自动化服务未启用：请启用 awbotdsh-api-link 插件并准备受管浏览器')
 
   const content = publishHtmlFromBlocks(doc.blocks)
   const text = publishTextFromBlocks(doc.blocks)
 
   const extension = new Map<string, PublishLog>()
   let extensionError = ''
-  try {
-    const outcome = await bridge.distribute({ platformCodes: unique, title: finalTitle, content, autoPublish: true })
-    for (const log of outcome.logs ?? []) {
-      if (log.platformCode) extension.set(log.platformCode, log)
+  if (browserPlatforms.length && bridge) {
+    try {
+      const outcome = await bridge.distribute({ platformCodes: browserPlatforms, title: finalTitle, content, autoPublish: true })
+      for (const log of outcome.logs ?? []) {
+        if (log.platformCode) extension.set(log.platformCode, log)
+      }
+    } catch (error) {
+      extensionError = errorText(error)
     }
-  } catch (error) {
-    extensionError = errorText(error)
   }
 
   const results: WordPublishResult[] = []
   for (const code of unique) {
-    const platform = platformMap.get(code)!
+    const platform = platformMap.get(code)
+    if (!platform) continue
+    if (code === 'weixin' && useWechatApi && wechat) {
+      try {
+        results.push(await wechat.publish({ doc, title: finalTitle }))
+      } catch (error) {
+        results.push({
+          platform: code,
+          name: platform.name,
+          status: 'FAILED',
+          method: 'api',
+          publishedUrl: '',
+          errorMsg: errorText(error),
+        })
+      }
+      continue
+    }
+    if (!bridge) {
+      results.push({
+        platform: code,
+        name: platform.name,
+        status: 'FAILED',
+        method: 'none',
+        publishedUrl: '',
+        errorMsg: extensionError || errorText(new Error('浏览器自动化服务未启用')),
+      })
+      continue
+    }
     const log = extension.get(code)
     const extStatus = log ? normalizeStatus(log.status) : undefined
     if (extStatus === 'SUCCESS' || extStatus === 'FILLED') {

@@ -338,11 +338,10 @@ export function frontierPoints(
   }
   const frontier = [...byReturn.values()].sort((left, right) => left.expectedReturn - right.expectedReturn)
   const selected: typeof values = []
-  for (let index = 0; index < Math.min(count, frontier.length); index += 1) {
-    const position =
-      frontier.length === 1
-        ? 0
-        : Math.round((index * (frontier.length - 1)) / (Math.min(count, frontier.length) - 1))
+  const wanted = Math.min(count, frontier.length)
+  for (let index = 0; index < wanted; index += 1) {
+    // wanted === 1 时 denominator 为 0：0/0 得 NaN，frontier[NaN] 取不到点，结果会凭空变空。
+    const position = wanted === 1 ? 0 : Math.round((index * (frontier.length - 1)) / (wanted - 1))
     const point = frontier[position]
     if (point) selected.push(point)
   }

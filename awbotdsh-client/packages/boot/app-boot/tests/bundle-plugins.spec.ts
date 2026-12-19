@@ -120,6 +120,17 @@ function rowDir(resolution: RuntimeResolution, tree: string, name: string): stri
   }
 }
 
+/**
+ * Initialize a profile with exactly these bundles. `initProfile` adds the default bundles of a `web` or `desktop`
+ * profile, which this fixture does not exercise, so the manifest is rewritten to the requested selection.
+ */
+function initFixtureProfile(dir: string, bundles: string[]): void {
+  initProfile(dir, bundles)
+  const manifestPath = join(dir, 'package.json')
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<string, unknown>
+  writeFileSync(manifestPath, JSON.stringify({ ...manifest, dependencies: {}, dsh: { profile: { bundles } } }))
+}
+
 /** The same table without its bundle plugins, which routes every request as a resolution without bindings does. */
 function withoutSelection(resolution: RuntimeResolution): RuntimeResolution {
   const { profilesDir, profileDir, localPackageNames, entries, linkedRoots } = resolution
@@ -717,7 +728,7 @@ describe('recomputing the selection', () => {
     }))
     file(join(w.baseDir, 'cordis.patch.yml'), '- insert:\n    - id: storage\n      name: storage\n')
     rmSync(w.profileDir, { recursive: true })
-    initProfile(w.profileDir, [])
+    initFixtureProfile(w.profileDir, [])
     const first = await createRuntimeResolution({
       installAnchor: w.installAnchor, home: w.root, profile: loadProfileDirectory('dsh', w.profileDir, w.installAnchor),
     })
@@ -740,7 +751,7 @@ describe('recomputing the selection', () => {
   it('selects nothing from a bundle the profile could not load', async () => {
     const w = world()
     rmSync(w.profileDir, { recursive: true })
-    initProfile(w.profileDir, ['broken-bundle'])
+    initFixtureProfile(w.profileDir, ['broken-bundle'])
     const broken = join(w.profileDir, 'node_modules', 'broken-bundle')
     pkg(broken, 'broken-bundle', 5, { dsh: { bundle: { patch: './cordis.patch.yml' } } })
     file(join(broken, 'cordis.patch.yml'), 'insert: not a patch list\n')

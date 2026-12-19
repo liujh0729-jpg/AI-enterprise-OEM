@@ -307,6 +307,7 @@ export function createApp(services: Services) {
         'Authorization',
         'X-Api-Key',
         'X-Chrome-Token',
+        'X-Desk-Token',
         'Idempotency-Key',
         'X-Locale',
       ],

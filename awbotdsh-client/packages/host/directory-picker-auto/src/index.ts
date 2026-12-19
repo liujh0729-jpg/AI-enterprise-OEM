@@ -57,7 +57,7 @@ export const BACKEND_PACKAGES: Record<DirectoryPickerBackendKind, string> = {
  * @param ctx - cordis context carrying the injected services.
  */
 export async function apply(ctx: Context): Promise<void> {
-  const backend = resolveDirectoryPickerBackend({
+  const resolveBackend = (): DirectoryPickerBackendKind => resolveDirectoryPickerBackend({
     bindHost: ctx.webServer.host,
     allowsRemoteAuthorities: ctx.connection.allowsRemoteAuthorities,
     platform: process.platform,
@@ -65,11 +65,13 @@ export async function apply(ctx: Context): Promise<void> {
     env: process.env,
     linuxChooser: hasLinuxChooserBinary(process.env.PATH, canExecute),
   })
+  let backend = resolveBackend()
 
   // The advertisement is a structured index-injection row: it travels with
   // every rendered page, so the browser face reads it synchronously at
   // activation without a request. It does not wait for the backend to mount.
-  const advertisement: DirectoryPickerAdvertisement = { kind: backend }
+  // It renders the kind actually mounted, which may degrade after the boot sample.
+  let advertisement: DirectoryPickerAdvertisement = { kind: backend }
   ctx.on('webserver/index-inject', (table) => {
     table.push({ kind: 'global', name: DIRECTORY_PICKER_BACKEND_KEY, value: advertisement })
   })
@@ -77,29 +79,50 @@ export async function apply(ctx: Context): Promise<void> {
   await ctx.effect(async () => {
     // Root-tree create: the Loader root is in-memory (commit() is a no-op), so
     // the mounted backend row can never be persisted back into a config file.
-    const name = BACKEND_PACKAGES[backend]
-    const id = await ctx.loader.create({ name })
+    const mount = async (kind: DirectoryPickerBackendKind): Promise<{ id: string; dispose: () => Promise<void> }> => {
+      const name = BACKEND_PACKAGES[kind]
+      const id = await ctx.loader.create({ name })
+      try {
+        const entry = ctx.loader.resolve(id)
+        if (entry.fiber === undefined) throw new Error(`directory-picker-auto: failed to load ${name}`)
+        await entry.fiber.await()
+      } catch (cause) {
+        // Setup owns the entries it created until it returns the disposer: leaving
+        // the backend mounted would make a retry collide with its own
+        // directoryPicker registration.
+        const disposal = ctx.loader.store[id]?.fiber?.dispose()
+        ctx.loader.remove(id)
+        await disposal
+        throw cause
+      }
+      return {
+        id,
+        dispose: async () => {
+          // Tree teardown (group.stop) can have removed the entry already; nothing
+          // is left to unmount or await then.
+          const entry = ctx.loader.store[id]
+          if (entry === undefined) return
+          const disposal = entry.fiber?.dispose()
+          ctx.loader.remove(id)
+          await disposal
+        },
+      }
+    }
+    let mounted: { id: string; dispose: () => Promise<void> }
     try {
-      const entry = ctx.loader.resolve(id)
-      if (entry.fiber === undefined) throw new Error(`directory-picker-auto: failed to load ${name}`)
-      await entry.fiber.await()
+      mounted = await mount(backend)
     } catch (cause) {
-      // Setup owns the entries it created until it returns the disposer: leaving
-      // the backend mounted would make a retry collide with its own
-      // directoryPicker registration.
-      const disposal = ctx.loader.store[id]?.fiber?.dispose()
-      ctx.loader.remove(id)
-      await disposal
-      throw cause
+      // A backend that cannot start is reported, not allowed to remove the
+      // whole picker: the in-app browser backend works everywhere.
+      if (backend !== 'native') throw cause
+      const message = cause instanceof Error ? cause.message : String(cause)
+      ctx.logger.warn(`directory-picker-auto: native backend failed to start (${message}); falling back to browse`)
+      backend = 'browse'
+      advertisement = { kind: backend }
+      mounted = await mount(backend)
     }
     return async () => {
-      // Tree teardown (group.stop) can have removed the entry already; nothing
-      // is left to unmount or await then.
-      const entry = ctx.loader.store[id]
-      if (entry === undefined) return
-      const disposal = entry.fiber?.dispose()
-      ctx.loader.remove(id)
-      await disposal
+      await mounted.dispose()
     }
   }, 'directory-picker-auto: backend entry')
 }

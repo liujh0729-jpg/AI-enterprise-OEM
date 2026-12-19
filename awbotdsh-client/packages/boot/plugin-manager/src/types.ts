@@ -309,7 +309,7 @@ export interface RegistryAttempt {
   readonly reason?: string
 }
 
-/** One published version newer than the installed one. */
+/** One published version of an installed bundle. */
 export interface PluginVersion {
   readonly version: string
   /** The registry's publication time, as an ISO 8601 string. */
@@ -318,6 +318,8 @@ export interface PluginVersion {
   readonly tags: readonly string[]
   /** Whether the version carries a semver prerelease suffix. */
   readonly prerelease: boolean
+  /** Whether the version is newer than the installed one; a version listed for completeness reads false. */
+  readonly newer: boolean
   /** The registry's deprecation message, when the version is deprecated. */
   readonly deprecated?: string
   /** Whether the version declares a `dsh.bundle`; a version that does not cannot replace a bundle. */

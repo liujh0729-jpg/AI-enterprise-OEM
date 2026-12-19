@@ -233,6 +233,14 @@ export function mapStopReason(message: AssistantMessage, contextWindow?: number,
  * Translate the pi-ai event stream into StreamChunks. pi-ai never throws
  * mid-stream — failures arrive as `error` events, which become error/aborted
  * `finish` chunks (the harness protocol's other error-delivery style).
+ *
+ * One event stream is consumed idempotently: a block start for an index that
+ * already started or ended is dropped (a second start would open a block no end
+ * event closes), a delta for a block pi-ai already ended is dropped (a
+ * retransmit would otherwise append the same text twice), a repeated end event
+ * is ignored, and an event after the terminal `done`/`error` is dropped with a
+ * diagnostic instead of extending a finished message the consumer may already
+ * have committed.
  * @param events - one assistant turn's pi-ai event stream.
  * @param contextWindow - resolved catalog capacity for usage-based overflow detection.
  * @param callerSignal - caller cancellation state; an aborted caller makes any
@@ -257,31 +265,62 @@ export async function* toStreamChunks(
   // pi-ai contentIndex ↔ our block index map 1:1 (both count blocks from 0
   // in stream order), but we track ids per index for tool calls.
   const toolIds = new Map<number, { id: string; name: string }>()
+  // Indices pi-ai already ended: later deltas for them are retransmits, not content.
+  const ended = new Set<number>()
+  // Indices whose block start was already emitted: a repeated start would open
+  // a second block downstream that no end event ever closes.
+  const started = new Set<number>()
+  // A start for an index that already started or ended is a retransmit.
+  const isRepeatedStart = (kind: string, index: number): boolean => {
+    if (!ended.has(index) && !started.has(index)) {
+      started.add(index)
+      return false
+    }
+    console.warn(`llm-pi-ai: dropped "${kind}" for content index ${index} that already started or ended`)
+    return true
+  }
   let argumentsError: string | undefined
+  // Set once a terminal event was emitted; the message is complete from then on.
+  let terminated = false
 
   for await (const event of events) {
+    if (terminated) {
+      // The consumer may already have committed the finished message, so a
+      // late event must not turn a complete stream into a failed one.
+      console.warn(`llm-pi-ai: dropped "${event.type}" emitted after the stream's terminal event`)
+      return
+    }
     switch (event.type) {
       case 'start':
         break
       case 'text_start':
+        if (isRepeatedStart(event.type, event.contentIndex)) break
         yield { type: 'block-start', index: event.contentIndex, blockType: 'text' }
         break
       case 'text_delta':
+        if (ended.has(event.contentIndex)) break
         yield { type: 'text-delta', index: event.contentIndex, text: event.delta }
         break
       case 'text_end':
+        if (ended.has(event.contentIndex)) break
+        ended.add(event.contentIndex)
         yield { type: 'block-end', index: event.contentIndex, block: { type: 'text', text: event.content } }
         break
       case 'thinking_start':
+        if (isRepeatedStart(event.type, event.contentIndex)) break
         yield { type: 'block-start', index: event.contentIndex, blockType: 'reasoning' }
         break
       case 'thinking_delta':
+        if (ended.has(event.contentIndex)) break
         yield { type: 'reasoning-delta', index: event.contentIndex, text: event.delta }
         break
       case 'thinking_end':
+        if (ended.has(event.contentIndex)) break
+        ended.add(event.contentIndex)
         yield { type: 'block-end', index: event.contentIndex, block: { type: 'reasoning', text: event.content } }
         break
       case 'toolcall_start': {
+        if (isRepeatedStart(event.type, event.contentIndex)) break
         // The id/name live on the partial's content at this index.
         const partial = event.partial.content[event.contentIndex]
         const id = partial?.type === 'toolCall' ? partial.id : ''
@@ -291,6 +330,7 @@ export async function* toStreamChunks(
         break
       }
       case 'toolcall_delta': {
+        if (ended.has(event.contentIndex)) break
         const known = toolIds.get(event.contentIndex)
         yield {
           type: 'tool-call-delta',
@@ -302,6 +342,8 @@ export async function* toStreamChunks(
         break
       }
       case 'toolcall_end':
+        if (ended.has(event.contentIndex)) break
+        ended.add(event.contentIndex)
         if (event.toolCall.argumentsError !== undefined) {
           argumentsError ??= `Tool call "${event.toolCall.name}": ${event.toolCall.argumentsError}`
           break
@@ -329,7 +371,9 @@ export async function* toStreamChunks(
           reason: mapStopReason(event.message, contextWindow),
           replayState: toPiReplayState(event.message, requestedModel, prefixDigest),
         }
-        return
+        // A terminal event ends the message; a following event is dropped at the loop head.
+        terminated = true
+        break
       case 'error':
         // In-stream error delivery (pi-ai's style) → error finish chunk
         // (the harness's other sanctioned error path besides throwing).
@@ -342,11 +386,13 @@ export async function* toStreamChunks(
             lastResponse?.(),
           ),
         }
-        return
+        terminated = true
+        break
       // no default: AssistantMessageEvent is pi-ai's closed union; a new
       // event type should fail compilation here via tsc's exhaustiveness
       // when one is added (switch covers all current variants).
     }
   }
+  if (terminated) return
   throw new LlmError('pi-ai event stream ended without done/error', 'STREAM_CLOSED')
 }

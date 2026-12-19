@@ -362,6 +362,41 @@ export const mpModalitiesSchema = z.object({
 });
 export type MpModalities = z.infer<typeof mpModalitiesSchema>;
 
+/** 能力清单允许的键数上限。 */
+const MP_CAPABILITIES_MAX_KEYS = 50;
+/** 能力清单序列化后的字符数上限（64K），防止超大嵌套对象灌进目录。 */
+const MP_CAPABILITIES_MAX_LENGTH = 64 * 1024;
+
+/** 序列化长度；循环引用等无法序列化的值返回 null，按超限处理。 */
+function mpCapabilitiesLength(value: Record<string, unknown>): number | null {
+  try {
+    const text = JSON.stringify(value);
+    return typeof text === "string" ? text.length : 0;
+  } catch {
+    // 循环引用 / BigInt 无法序列化：视为超出长度上限
+    return null;
+  }
+}
+
+/** 上游能力清单：键值自由，但限制键数与序列化长度，避免任意大的 JSON 灌进目录。 */
+export const mpCapabilitiesSchema = z
+  .record(z.string(), z.unknown())
+  .refine(
+    (value) => Object.keys(value).length <= MP_CAPABILITIES_MAX_KEYS,
+    `能力项最多 ${MP_CAPABILITIES_MAX_KEYS} 个`,
+  )
+  .refine((value) => {
+    const length = mpCapabilitiesLength(value);
+    return length !== null && length <= MP_CAPABILITIES_MAX_LENGTH;
+  }, `能力清单序列化后不超过 ${MP_CAPABILITIES_MAX_LENGTH} 字符`);
+export type MpCapabilities = z.infer<typeof mpCapabilitiesSchema>;
+
+/** 目录列是 Int：上下文窗口与最大输出共用的上限（1 千万 tokens）。 */
+const MP_TOKEN_LIMIT = 10000000;
+/** 厂商名与简介：目录列为 VarChar(64) / VarChar(500)，拉取与导入共用同一上限。 */
+const MP_VENDOR_MAX = 64;
+const MP_DESCRIPTION_MAX = 500;
+
 export const mpUsageStatSchema = z.object({
   calls: z.number().int().nonnegative(),
   totalTokens: z.number().int().nonnegative(),
@@ -608,6 +643,13 @@ export const mpDiscoveredModelSchema = z.object({
   minimumRmb: z.number(),
   tiers: z.array(mpTierSchema),
   components: z.array(mpComponentSchema),
+  /** 上游声明的模型细节；未声明时字段缺省（不静默补零），导入时原样入库。 */
+  contextWindow: z.number().int().nonnegative().optional(),
+  maxOutputTokens: z.number().int().nonnegative().optional(),
+  modalities: mpModalitiesSchema.optional(),
+  capabilities: mpCapabilitiesSchema.nullable().optional(),
+  vendor: z.string().max(MP_VENDOR_MAX).optional(),
+  description: z.string().max(MP_DESCRIPTION_MAX).optional(),
   /** 已在目录里时带上，便于前端显示当前上架状态与价格 */
   catalogId: z.number().int().nullable(),
   enabled: z.boolean().nullable(),
@@ -638,8 +680,8 @@ export const mpCatalogSaveSchema = z.object({
   modelKey: z.string().trim().min(1).max(128),
   upstreamModelKey: z.string().trim().max(128).default(""),
   displayName: z.string().trim().max(128).default(""),
-  vendor: z.string().trim().max(64).default(""),
-  description: z.string().trim().max(500).default(""),
+  vendor: z.string().trim().max(MP_VENDOR_MAX).default(""),
+  description: z.string().trim().max(MP_DESCRIPTION_MAX).default(""),
   /** 与上游计费单位完全一致 */
   billingUnit: mpBillingUnitSchema.default("token"),
   /** 能力分类；留空时后端按端点推导 */
@@ -655,8 +697,8 @@ export const mpCatalogSaveSchema = z.object({
   components: z.array(mpComponentSchema).max(10).default([]),
   /** 平台折扣，仅允许下调（0,1] */
   discountRate: discountRate.default(1),
-  contextWindow: z.coerce.number().int().nonnegative().max(10000000).default(0),
-  maxOutputTokens: z.coerce.number().int().nonnegative().max(1000000).default(0),
+  contextWindow: z.coerce.number().int().nonnegative().max(MP_TOKEN_LIMIT).default(0),
+  maxOutputTokens: z.coerce.number().int().nonnegative().max(MP_TOKEN_LIMIT).default(0),
   modalities: mpModalitiesSchema.default({ input: ["text"], output: ["text"] }),
   /** 媒体工具的计量规则；普通模型留空 */
   metering: z.record(z.string(), z.unknown()).default({}),
@@ -714,6 +756,12 @@ export const mpImportInputSchema = z.object({
         minimumRmb: rmbPrice.default(0),
         tiers: z.array(mpTierSchema).max(50).default([]),
         components: z.array(mpComponentSchema).max(10).default([]),
+        vendor: z.string().trim().max(MP_VENDOR_MAX).default(""),
+        description: z.string().trim().max(MP_DESCRIPTION_MAX).default(""),
+        contextWindow: z.coerce.number().int().nonnegative().max(MP_TOKEN_LIMIT).default(0),
+        maxOutputTokens: z.coerce.number().int().nonnegative().max(MP_TOKEN_LIMIT).default(0),
+        modalities: mpModalitiesSchema.default({ input: [], output: [] }),
+        capabilities: mpCapabilitiesSchema.nullable().default(null),
       }),
     )
     .min(1)

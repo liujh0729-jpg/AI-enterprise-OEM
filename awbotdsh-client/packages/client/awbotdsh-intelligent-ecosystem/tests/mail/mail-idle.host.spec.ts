@@ -40,7 +40,7 @@ function fakeWiring() {
     libs: {},
     secrets: {},
   } as unknown as MailWiring
-  return { wiring, handlers, idle, logout, open, sync }
+  return { wiring, client, handlers, idle, logout, open, sync }
 }
 
 describe('startMailIdle', () => {
@@ -65,6 +65,37 @@ describe('startMailIdle', () => {
     stop()
   })
 
+  it('reconnects after a connection reset reported only as an error', async () => {
+    // ImapFlow 在 ECONNRESET 时只发 error：不重连的话该账号会永久掉线。
+    const { wiring, handlers, open } = fakeWiring()
+    const stop = startMailIdle(wiring, () => {}, 20)
+    await vi.waitFor(() => { expect(open).toHaveBeenCalledTimes(1) })
+    const error = handlers.get('error')
+    if (error) error(Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }))
+    await vi.waitFor(() => { expect(open).toHaveBeenCalledTimes(2) })
+    stop()
+  })
+
+  it('backs off exponentially while reconnects keep failing and resets after success', async () => {
+    vi.useFakeTimers()
+    const { wiring, open } = fakeWiring()
+    open.mockRejectedValueOnce(new Error('连接被拒绝'))
+    open.mockRejectedValueOnce(new Error('连接被拒绝'))
+    const warn = vi.fn()
+    const stop = startMailIdle(wiring, warn, 1000)
+    // 首次连接：失败后按基础间隔 1000ms 重试
+    await vi.advanceTimersByTimeAsync(0)
+    expect(open).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(open).toHaveBeenCalledTimes(2)
+    // 第二次失败：间隔翻倍到 2000ms，1000ms 内不再重试
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(open).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(open).toHaveBeenCalledTimes(3)
+    stop()
+  })
+
   it('skips POP3 and disabled accounts', async () => {
     const { wiring, open } = fakeWiring()
     const pop = { ...account, id: 'p1', protocol: 'POP3' as const }
@@ -74,5 +105,48 @@ describe('startMailIdle', () => {
     await new Promise(resolve => setTimeout(resolve, 20))
     expect(open).not.toHaveBeenCalled()
     stop()
+  })
+
+  it('does nothing when no account is configured', async () => {
+    const { wiring, open } = fakeWiring()
+    wiring.store.state.accounts = []
+    const stop = startMailIdle(wiring, () => {})
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(open).not.toHaveBeenCalled()
+    stop()
+  })
+
+  it('drops the pending reconnect timer on stop', async () => {
+    const { wiring, handlers, open } = fakeWiring()
+    const stop = startMailIdle(wiring, () => {}, 20)
+    await vi.waitFor(() => { expect(open).toHaveBeenCalledTimes(1) })
+    const close = handlers.get('close')
+    if (close) close()
+    stop()
+    await new Promise(resolve => setTimeout(resolve, 60))
+    expect(open).toHaveBeenCalledTimes(1)
+  })
+
+  it('warns and retries when the connection fails', async () => {
+    const { wiring, open } = fakeWiring()
+    open.mockRejectedValueOnce(new Error('连接被拒绝'))
+    const warn = vi.fn()
+    const stop = startMailIdle(wiring, warn, 20)
+    await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith('连接被拒绝') })
+    await vi.waitFor(() => { expect(open).toHaveBeenCalledTimes(2) })
+    stop()
+  })
+
+  it('logs out a client that arrives after stop', async () => {
+    const { wiring, client, logout, open } = fakeWiring()
+    let release: () => void = () => {}
+    open.mockImplementationOnce(() => new Promise((resolve) => {
+      release = () => { resolve(client) }
+    }))
+    const stop = startMailIdle(wiring, () => {})
+    await vi.waitFor(() => { expect(open).toHaveBeenCalled() })
+    stop()
+    release()
+    await vi.waitFor(() => { expect(logout).toHaveBeenCalled() })
   })
 })

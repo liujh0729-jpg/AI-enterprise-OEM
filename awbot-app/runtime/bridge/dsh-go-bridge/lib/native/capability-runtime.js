@@ -131,7 +131,7 @@ export class CapabilityRuntime {
   }
   async media(req, res, url, pkg, id) {
     const fail = this.fail;
-    if (req.method !== 'GET') fail(405, 'method-not-allowed', 'GET only');
+    if (req.method !== 'GET') { req.resume(); fail(405, 'method-not-allowed', 'GET only'); }
     if ([...url.searchParams.keys()].some(k => k !== 'lease' && k !== 'key') || url.searchParams.getAll('lease').length !== 1 || url.searchParams.getAll('key').length > 1) fail(400, 'bad-request', 'invalid media query');
     const e = this.leases.get(url.searchParams.get('lease'));
     const key = url.searchParams.has('key') ? url.searchParams.get('key') : undefined;

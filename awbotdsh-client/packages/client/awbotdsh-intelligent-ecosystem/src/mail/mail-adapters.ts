@@ -52,6 +52,10 @@ function incomingHost(account: MailAccount): { host: string; port: number } {
 export async function imapClient(construct: ImapConstructor, account: MailAccount, secret: string): Promise<ImapClientLike> {
   const { host, port } = incomingHost(account)
   const client = construct({ host, port, secure: account.encryption === 'SSL', auth: { user: account.email, pass: secret } })
+  // ImapFlow 是 EventEmitter：没有 error 监听时，服务器重置连接（ECONNRESET）
+  // 会直接抛成进程级未捕获异常。这里只做兜底吞掉，操作自身的失败仍经
+  // await 的 reject 与调用方的 describeMailError 报告。
+  client.on?.('error', () => undefined)
   await client.connect()
   return client
 }

@@ -17,7 +17,7 @@ jest.mock('../http/transport', () => ({
 }));
 
 import { httpRequest } from '../http/transport';
-import { WechatPayClient } from './wechat-pay.client';
+import { WechatPayClient, buildJsapiPayParams } from './wechat-pay.client';
 import type { WechatCredentials } from './wechat-pay.client';
 
 const mockedHttp = httpRequest as unknown as jest.Mock;
@@ -147,5 +147,48 @@ describe('WechatPayClient.refundQuery', () => {
     await expect(
       new WechatPayClient().refundQuery(credentials, 'RF-NOT-EXIST'),
     ).rejects.toThrow(/微信支付接口失败/);
+  });
+});
+
+/**
+ * 小程序端（utils/pay.js）已改成「signType 等字段缺失直接拒绝、不回落默认值」。
+ * 所以后端必须保证下发的五个参数始终齐全，缺一个都要在后端明确报错。
+ */
+describe('WechatPayClient.jsapi 必须拿到 prepay_id', () => {
+  beforeEach(() => mockedHttp.mockReset());
+
+  const order = {
+    outTradeNo: 'O202612010001',
+    description: '外卖订单',
+    amountCents: 1000,
+    openid: 'openid-1',
+  };
+
+  it('微信回了 prepay_id 时原样返回', async () => {
+    reply({ prepay_id: 'wx2026120100001' });
+    await expect(new WechatPayClient().jsapi(credentials, order)).resolves.toBe(
+      'wx2026120100001',
+    );
+  });
+
+  it('HTTP 200 但没有 prepay_id 时抛错，而不是返回空串拼出 `prepay_id=`', async () => {
+    reply({});
+    await expect(
+      new WechatPayClient().jsapi(credentials, order),
+    ).rejects.toBeInstanceOf(BusinessException);
+    await expect(
+      new WechatPayClient().jsapi(credentials, order),
+    ).rejects.toThrow(/未返回 prepay_id/);
+  });
+});
+
+describe('buildJsapiPayParams 下发字段齐全', () => {
+  it('五个参数都非空，signType 固定 RSA', () => {
+    const params = buildJsapiPayParams(credentials, 'wx2026120100001');
+    expect(params.signType).toBe('RSA');
+    expect(params.package).toBe('prepay_id=wx2026120100001');
+    expect(params.timeStamp).toMatch(/^\d{10}$/);
+    expect(params.nonceStr.length).toBeGreaterThan(0);
+    expect(params.paySign.length).toBeGreaterThan(0);
   });
 });

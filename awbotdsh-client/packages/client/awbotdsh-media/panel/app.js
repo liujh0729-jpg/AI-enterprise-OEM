@@ -17,6 +17,7 @@
     if (state.view === 'projects' || (state.currentId && state.view !== 'settings')) return { kind: 'media-canvas', titleKey: 'home.canvasTitle' }
     if (state.view === 'vectcut-ai') return { kind: 'media-vectcut', titleKey: 'home.autoTitle' }
     if (state.view === 'pro3d') return { kind: 'media-pro3d', titleKey: 'home.pro3dTitle' }
+    if (state.view === 'settings') return { kind: 'media-settings', titleKey: 'settings.title' }
     return null
   }
 
@@ -26,8 +27,9 @@
     return '<div class="topbar"><div class="brand"><div class="logo">✦</div><div class="title"><h1>' + DP.t('app.name') + '</h1>' +
       '<p>' + DP.t(inSettings ? 'settings.title' : 'app.subtitle') + '</p></div></div>' +
       '<div class="nav">' +
-      (state.view !== 'home' ? '<button class="btn small" data-act="nav" data-view="home">← ' + DP.t('nav.home') + '</button>' : '') +
+      // 右上角按钮统一顺序：AI Agent、返回工具、设置。
       (ai ? '<button class="btn small" data-act="ai-agent" data-kind="' + ai.kind + '" data-title="' + DP.esc(DP.t(ai.titleKey)) + '">✦ AI Agent</button>' : '') +
+      (state.view !== 'home' ? '<button class="btn small" data-act="nav" data-view="home">← ' + DP.t('nav.backHome') + '</button>' : '') +
       '<button class="btn small ' + (inSettings ? 'primary' : '') + '"' + (inSettings ? ' aria-current="page"' : '') + ' data-act="nav" data-view="settings">' + DP.t('nav.settings') + '</button></div></div>'
   }
 
@@ -61,17 +63,22 @@
 
   /** 首页卡片：动作仍在 events.js 分派，营销类卡片额外带 data-view。 */
   function featureCard(card) {
-    var opening = card.action === 'open-comfyui' && state.comfyOpening
+    var comfy = card.action === 'open-comfyui'
+    var opening = comfy && state.comfyOpening
+    var disabled = opening || (comfy && !state.comfyReady)
     var openLabel = opening
       ? DP.t(state.comfyOpeningPhase === 'starting' ? 'home.comfyStarting' : 'home.comfyOpening')
-      : DP.t('home.open')
+      : DP.t(comfy ? 'home.comfyStart' : 'home.open')
+    var titleAttr = comfy && !opening && !state.comfyReady
+      ? ' title="' + DP.esc(DP.t('home.comfyNotReady')) + '"'
+      : ''
     return '<article class="feature-card">' +
       '<div class="tagline">' + DP.t(card.tag) + '</div>' +
       '<h3>' + DP.t(card.title) + '</h3>' +
       '<p>' + DP.t(card.desc) + '</p>' +
       '<div class="actions"><button class="btn primary" data-act="' + card.action + '"' +
       (card.view ? ' data-tab="' + DP.esc(card.view) + '"' : '') +
-      (opening ? ' disabled aria-busy="true"' : '') + '>' + DP.esc(openLabel) + '</button>' +
+      (disabled ? ' disabled' : '') + (opening ? ' aria-busy="true"' : '') + titleAttr + '>' + DP.esc(openLabel) + '</button>' +
       (card.settingsAction ? '<button class="btn" data-act="' + card.settingsAction + '">' + DP.t('nav.settings') + '</button>' : '') +
       '</div>' +
       '</article>'
@@ -142,6 +149,10 @@
       '<button class="' + (state.projectTab === 'tasks' ? 'active' : '') + '" data-act="tab" data-tab="tasks">' + DP.t('project.tasks') + '</button>' +
       (embed ? '<button class="' + (state.projectTab === 'embed' ? 'active' : '') + '" data-act="tab" data-tab="embed">' + DP.t('project.embed') + '</button>' : '') + '</div>' +
       '<div class="spacer"></div>' +
+      (function () {
+        var ai = aiSurfaceTarget()
+        return ai ? '<button class="btn small" data-act="ai-agent" data-kind="' + ai.kind + '" data-title="' + DP.esc(DP.t(ai.titleKey)) + '">✦ AI Agent</button>' : ''
+      })() +
       '<button class="btn small" data-act="open-import">' + DP.t('project.import') + '</button>' +
       '<button class="btn small" data-act="export" data-id="' + DP.esc(project.id) + '">' + DP.t('action.export') + '</button>' +
       '<button class="btn small danger" data-act="delete" data-id="' + DP.esc(project.id) + '">' + DP.t('action.delete') + '</button></div>'
@@ -427,12 +438,23 @@
 
   function vcCreateHead(auto) {
     var type = auto.templateType || auto.style || 'voiceover'
+    var coverKind = auto.templateCoverKind || ''
     return '<div class="vcai-filters">' + VC_TEMPLATE_TYPES.map(function (item) {
       return '<button class="vcai-chip vcai-filter' + (type === item ? ' active' : '') + '" data-act="vc-template-type" data-type="' + item + '">' + vcTemplateTypeLabel(item) + '</button>'
     }).join('') + '</div>' +
       '<div class="field"><label>' + DP.t('vc.templateName') + '</label>' +
       '<input id="vcai-template-name" value="' + DP.esc(auto.templateName || '') + '" placeholder="' + DP.esc(DP.t('vc.templateNamePlaceholder')) + '" />' +
-      '<div class="hint">' + DP.t('vc.templateNameHint') + '</div></div>'
+      '<div class="hint">' + DP.t('vc.templateNameHint') + '</div></div>' +
+      // 封面二选一：视频或图片；不填则没有封面。
+      '<div class="field"><label>' + DP.t('vc.templateCover') + '</label>' +
+      '<div class="vcai-filters">' +
+      [['', 'vc.templateCoverNone'], ['video', 'vc.templateCoverVideo'], ['image', 'vc.templateCoverImage']].map(function (item) {
+        return '<button class="vcai-chip vcai-filter' + (coverKind === item[0] ? ' active' : '') + '" data-act="vc-template-cover-kind" data-kind="' + item[0] + '">' + DP.t(item[1]) + '</button>'
+      }).join('') + '</div>' +
+      (coverKind
+        ? '<input id="vcai-cover-path" value="' + DP.esc(auto.templateCoverPath || '') + '" placeholder="' + DP.esc(DP.t(coverKind === 'video' ? 'vc.templateCoverVideoPlaceholder' : 'vc.templateCoverImagePlaceholder')) + '" />' +
+          '<div class="hint">' + DP.t('vc.templateCoverHint') + '</div>'
+        : '') + '</div>'
   }
 
   function vcFeaturedHtml(template) {
@@ -448,6 +470,47 @@
       '<strong>' + DP.esc(template.name) + '</strong>' +
       '<div class="hint">' + DP.esc(template.description || vcTemplateTypeLabel(template.type)) + '</div></div>' +
       '<div class="hint">' + DP.t('vc.customBriefHint') + '</div></div>'
+  }
+
+  /** AI 创建模板：需求 → 模型（用户自选）→ 草稿，确认后回填表单。 */
+  function vcAiDraftHtml(auto) {
+    var draft = auto.aiDraft
+    var busy = auto.aiBusy === true
+    return '<div class="panel"><div class="section-title"><strong>' + DP.t('vc.aiCreateTitle') + '</strong>' +
+      '<span class="muted">' + DP.t('vc.aiCreateHint') + '</span></div>' +
+      '<div class="form"><div class="field"><label>' + DP.t('vc.aiCreateRequest') + '</label>' +
+      '<textarea id="vcai-ai-request" class="tall" placeholder="' + DP.esc(DP.t('vc.aiCreatePlaceholder')) + '">' + DP.esc(auto.aiRequest || '') + '</textarea></div>' +
+      '<div class="field"><label>' + DP.t('vc.aiCreateModel') + '</label><select id="vcai-ai-model">' +
+      '<option value="">' + DP.t('vc.aiCreateModelDefault') + '</option>' +
+      vcTextModelOptions(auto.aiModel) + '</select>' +
+      '<div class="hint">' + DP.t('vc.aiCreateModelHint') + '</div></div>' +
+      '<div class="actions"><button class="btn primary" data-act="vc-template-ai-plan"' + (busy ? ' disabled' : '') + '>' +
+      DP.t(busy ? 'vc.aiCreating' : 'vc.aiCreate') + '</button>' +
+      (draft ? '<button class="btn" data-act="vc-template-ai-apply">' + DP.t('vc.aiApply') + '</button>' : '') + '</div></div>' +
+      (draft
+        ? '<div class="vcai-selected"><div><div class="vcai-selected-tag">' + DP.t('vc.aiDraft') + '</div>' +
+          '<strong>' + DP.esc(draft.name) + '</strong>' +
+          '<div class="hint">' + DP.esc([draft.type, draft.aspect, draft.targetDurationSec + 's'].join(' · ')) + '</div>' +
+          '<div class="hint">' + DP.esc(draft.brief || '') + '</div>' +
+          (draft.mediaHint ? '<div class="hint">' + DP.esc(draft.mediaHint) + '</div>' : '') + '</div></div>'
+        : '') +
+      (auto.aiError ? '<div class="message error">' + DP.esc(auto.aiError) + '</div>' : '') + '</div>'
+  }
+
+  /** 文本模型下拉：来自「设置 → 模型」的模型目录，值用 provider|model。 */
+  function vcTextModelOptions(selected) {
+    var options = []
+    var providers = (state.models && state.models.providers) || []
+    providers.forEach(function (provider) {
+      ;(provider.models || []).forEach(function (model) {
+        var kinds = model.kinds || model.capabilities || []
+        if (kinds.length && kinds.indexOf('text') < 0) return
+        var value = provider.id + '|' + model.id
+        options.push('<option value="' + DP.esc(value) + '"' + (value === selected ? ' selected' : '') + '>' +
+          DP.esc(provider.name || provider.id) + ' / ' + DP.esc(model.name || model.id) + '</option>')
+      })
+    })
+    return options.join('')
   }
 
   /** 深度制作：创建模板与使用模板共用一套字段，差异只在顶部区块。 */
@@ -471,12 +534,16 @@
       '<div class="actions"><button class="btn small" data-act="vc-back-library">← ' + DP.t('vc.backLibrary') + '</button></div></div>' +
       '<div class="hint" style="margin-bottom:10px">' + dirs + '</div>' +
       (createMode ? vcCreateHead(auto) : '') +
+      (createMode ? vcAiDraftHtml(auto) : '') +
       (featured ? vcFeaturedHtml(featured) : '') + (custom ? vcCustomHtml(custom) : '') +
       '<div class="form"><div class="field"><label>' + DP.t('auto.brief') + '</label>' +
       '<textarea id="vcai-brief" class="tall" placeholder="' + DP.esc(DP.t('auto.briefPlaceholder')) + '">' + DP.esc(auto.brief) + '</textarea></div>' +
       '<div class="field"><label>' + DP.t('auto.media') + '</label>' +
       '<textarea id="vcai-media" placeholder="' + DP.esc(DP.t('auto.mediaPlaceholder')) + '">' + DP.esc(auto.media) + '</textarea>' +
       '<div class="hint">' + DP.t('auto.mediaHint') + '</div></div>' +
+      '<div class="field"><label>' + DP.t('vc.templateSections') + '</label>' +
+      '<textarea id="vcai-sections" class="tall" placeholder="' + DP.esc(DP.t('vc.templateSectionsPlaceholder')) + '">' + DP.esc(auto.templateSections || '') + '</textarea>' +
+      '<div class="hint">' + DP.t('vc.templateSectionsHint') + '</div></div>' +
       '<div class="row3"><div class="field"><label>' + DP.t('auto.aspect') + '</label><select id="vcai-aspect">' +
       aspects.map(function (value) {
         return '<option value="' + value + '"' + (value === aspect ? ' selected' : '') + '>' + value + '</option>'
@@ -850,11 +917,33 @@
     return /vision|vl|omni|multimodal/i.test(String(row.model || '') + ' ' + String(row.name || ''))
   }
 
+  /** 模型 id 能力归类：与 src/toolbox/models.ts 的 classifyModelId 同序同规则。 */
+  function classifyModelId(id) {
+    if (/embed|rerank/i.test(id)) return 'embedding'
+    if (/upscale|super[-_ ]?res|enhance|martencode|topaz|seedvr|esrgan/i.test(id)) return 'enhance'
+    if (/whisper|transcrib|\basr\b/i.test(id)) return 'asr'
+    if (/image|dall|flux|seedream|imagen|t2i/i.test(id)) return 'image'
+    if (/video|veo|sora|kling|seedance|t2v|i2v/i.test(id)) return 'video'
+    if (/music|suno|udio/i.test(id)) return 'music'
+    if (/tts|speech|audio/i.test(id)) return 'audio'
+    if (/chat|llm|gpt|gemini|claude|deepseek|qwen|glm|kimi|doubao|hunyuan/i.test(id)) {
+      return /vision|vl|omni|multimodal|gpt-4o|gemini/i.test(id) ? 'vision' : 'text'
+    }
+    return 'other'
+  }
+
   function mediaRows(kind) {
     var catalog = state.mediaModels || {}
     var groups = (catalog.media && catalog.media.groups) || {}
     return (groups[kind] || []).map(function (option) {
-      return { provider: '', model: option.id, name: option.name || option.id, channel: DP.t('models.mediaChannel'), value: option.id }
+      // 目录给出的细节（提供商、渠道、徽标、依据、模态、上下文）原样保留，只补缺省值。
+      return Object.assign({}, option, {
+        provider: option.provider || '',
+        model: option.id,
+        name: option.name || option.id,
+        channel: option.channel || DP.t('models.mediaChannel'),
+        value: option.id
+      })
     })
   }
 
@@ -869,10 +958,12 @@
     // 字幕识别（asr）归音频分类展示，不单独设页签。
     if (category.id === 'audio') return mediaRows('audio').concat(mediaRows('asr'))
     if (category.id === 'music') return mediaRows('music')
-    if (category.id === 'text') return textModelRows().filter(function (row) { return !isVisionModel(row) })
-    if (category.id === 'repair') return textModelRows().filter(function (row) { return !isVisionModel(row) })
+    // 文本 / 视觉理解 / 分镜修复都来自同一份聊天模型清单：先剔除图像、视频等媒体模型，
+    // 再按视觉能力分流，避免文本页签里混进图像模型。
+    if (category.id === 'text') return chatModelRows().filter(function (row) { return !isVisionModel(row) })
+    if (category.id === 'repair') return chatModelRows().filter(function (row) { return !isVisionModel(row) })
     if (category.id === 'vision') {
-      var vision = textModelRows().filter(isVisionModel)
+      var vision = chatModelRows().filter(isVisionModel)
       return vision.length > 0 ? vision : mediaRows('vision')
     }
     if (category.id === 'embedding') return mediaRows('embedding')
@@ -880,6 +971,17 @@
     // 「其它」只展示目录里没有分类的模型，不持久化、不设默认。
     if (category.id === 'other') return mediaRows('other')
     return []
+  }
+
+  /**
+   * 聊天模型行：与 src/toolbox/models.ts 的 classifyModelId 同一套 id 归类规则，
+   * 只保留文本类（text / vision）的模型。
+   */
+  function chatModelRows() {
+    return textModelRows().filter(function (row) {
+      var kind = classifyModelId(String(row.model || '') + ' ' + String(row.name || ''))
+      return kind === 'text' || kind === 'vision'
+    })
   }
 
   function defaultOfCategory(category, settings) {

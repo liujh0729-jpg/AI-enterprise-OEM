@@ -13,6 +13,7 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
     page: () => any
     back: () => boolean
     openFile: (request: { path: string; sessionId: string }) => void
+    openById: (id: any) => void
   } {
     var h = kit.h
     var t = kit.t
@@ -42,6 +43,7 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
       sheet: '',
       cell: 'A1',
       anchor: 'A1',
+      clickedCell: '',
       columnWidths: [],
       ribbonTab: 'home',
       zoom: 1,
@@ -52,6 +54,11 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
       aiScope: 'sheet',
       aiPreview: null,
       aiSummary: [],
+      aiChanges: [],
+      aiQueue: [],
+      checkIssues: [],
+      checkCounts: null,
+      checkDone: false,
       revisions: [],
       undoable: 0,
       redoable: 0,
@@ -318,13 +325,14 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
             h('p', { class: 'muted' }, t('xls2.desc'))),
           h('div', { class: 'xls2-head-actions' },
             h('button', { class: 'btn primary', disabled: D.busy, onclick: createBlank }, t('xls2.newBlank')),
-            h('label', { class: 'btn small' }, t('xls2.import'),
+            h('label', { class: 'btn' }, t('xls2.open'),
               h('input', {
-                type: 'file', class: 'file-input-hidden', accept: '.xlsx,.xls',
+                type: 'file', class: 'file-input-hidden', accept: '.xlsx,.xls,.csv',
                 onchange: function (event: any) {
                   var input = event.target
-                  importFile(input.files && input.files[0])
+                  var file = input.files && input.files[0]
                   input.value = ''
+                  if (file) importFile(file)
                 },
               })))),
         notice(),
@@ -344,9 +352,14 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
       D.sheet = ''
       D.cell = 'A1'
       D.anchor = 'A1'
+      D.clickedCell = ''
       D.editing = ''
       D.aiPreview = null
       D.aiSummary = []
+      D.aiChanges = []
+      D.checkIssues = []
+      D.checkCounts = null
+      D.checkDone = false
       D.error = ''
       render()
       apiGet('project', { id: id }).then(function (book) {
@@ -422,6 +435,7 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
       D.sheet = name
       D.cell = 'A1'
       D.anchor = 'A1'
+      D.clickedCell = ''
       D.editing = ''
       render()
     }
@@ -476,6 +490,472 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
       if (sheets.length <= 1) { toast(t('xls2.sheetLast'), 'error'); return }
       if (!window.confirm(t('xls2.sheetRemoveConfirm', { name: sheet.name }))) return
       act('project/sheet/remove', { sheet: sheet.name }, function () { D.sheet = '' })
+    }
+
+    function sheetFrozenRows (): number {
+      var sheet = sheetOf()
+      return sheet && sheet.frozen ? Math.max(0, Math.floor(Number(sheet.frozen.rows) || 0)) : 0
+    }
+
+    function sheetFrozenColumns (): number {
+      var sheet = sheetOf()
+      return sheet && sheet.frozen ? Math.max(0, Math.floor(Number(sheet.frozen.columns) || 0)) : 0
+    }
+
+    /** 切换冻结首行 / 首列；保留另一轴的冻结状态。 */
+    function toggleFreeze (axis: string): void {
+      if (!D.book || !sheetOf()) return
+      var rows = sheetFrozenRows()
+      var columns = sheetFrozenColumns()
+      if (axis === 'row') rows = rows ? 0 : 1
+      else columns = columns ? 0 : 1
+      act('project/freeze', { rows: rows, columns: columns })
+    }
+
+    /** 调用后端检查工作簿，把问题展示在 AI 侧栏，点击可跳到对应表和单元格。 */
+    function runExcelCheck (): void {
+      if (!D.book) return
+      commitPending()
+      var bookId = D.book.id
+      run(api('project/check', { id: bookId }), function (result) {
+        if (!D.book || D.book.id !== bookId) return
+        D.checkIssues = result && Array.isArray(result.issues) ? result.issues : []
+        D.checkCounts = result && result.counts ? result.counts : null
+        D.checkDone = true
+        D.aiOpen = true
+        var counts = D.checkCounts || { error: 0, warning: 0, info: 0 }
+        toast(D.checkIssues.length ? t('office.issueCount', { errors: counts.error || 0, warnings: counts.warning || 0, infos: counts.info || 0 }) : t('office.noIssues'), D.checkIssues.length ? 'error' : 'ok')
+      })
+    }
+
+    function selectIssue (issue: any): void {
+      if (!issue) return
+      if (issue.sheet) D.sheet = String(issue.sheet)
+      if (issue.cell) { D.cell = String(issue.cell); D.anchor = String(issue.cell) }
+      D.editing = ''
+      render()
+      focusGrid()
+    }
+
+    /** 调用深度审计（错误值、循环引用、外部引用、重复表头等），结果与基础检查共用侧栏列表。 */
+    function runExcelAudit (): void {
+      if (!D.book) return
+      commitPending()
+      var bookId = D.book.id
+      D.checkDone = true
+      D.checkIssues = []
+      D.checkCounts = null
+      D.aiOpen = true
+      run(api('audit', { id: bookId }), function (report) {
+        if (!D.book || D.book.id !== bookId) return
+        var rows = report && Array.isArray(report.issues) ? report.issues : []
+        D.checkIssues = rows.map(function (issue: any) {
+          return {
+            level: issue.severity || 'info',
+            path: String(issue.sheet || '') + (issue.cell ? '!' + String(issue.cell) : ''),
+            sheet: issue.sheet,
+            cell: issue.cell,
+            message: String(issue.kind || '') + (issue.message ? ' · ' + String(issue.message) : ''),
+          }
+        })
+        D.checkCounts = report && report.counts ? report.counts : null
+        var counts = D.checkCounts || { error: 0, warning: 0, info: 0 }
+        toast(D.checkIssues.length ? t('office.issueCount', { errors: counts.error || 0, warnings: counts.warning || 0, infos: counts.info || 0 }) : t('office.noIssues'), D.checkIssues.length ? 'error' : 'ok')
+      })
+    }
+
+    /** AI 变更明细：按工作表 / 单元格展示前后值，点击可定位。 */
+    function changesBox (): any {
+      var changes = Array.isArray(D.aiChanges) ? D.aiChanges : []
+      if (!changes.length) return null
+      var brief = function (cell: any): string {
+        if (!cell) return t('xls2.emptyCell')
+        if (cell.formula) return '=' + cell.formula
+        if (cell.value === null || cell.value === undefined || cell.value === '') return t('xls2.emptyCell')
+        return String(cell.value).slice(0, 40)
+      }
+      return h('div', { class: 'office-changes-box' },
+        h('strong', null, t('xls2.aiChanges')),
+        changes.slice(0, 16).map(function (change: any) {
+          return h('button', {
+            class: 'office-change-row', type: 'button',
+            onclick: function () {
+              D.sheet = String(change.sheet || D.sheet)
+              D.cell = String(change.cell || D.cell)
+              D.anchor = D.cell
+              render()
+              focusGrid()
+            },
+            title: change.sheet + '!' + change.cell,
+          },
+          h('span', { class: 'office-change-ref' }, String(change.sheet) + '!' + String(change.cell)),
+          h('span', { class: 'office-change-diff' }, brief(change.before) + ' → ' + brief(change.after)))
+        }),
+        changes.length > 16 ? h('div', { class: 'muted' }, t('xls2.moreChanges', { count: changes.length - 16 })) : null)
+    }
+
+    function issueBox (): any {
+      var issues = Array.isArray(D.checkIssues) ? D.checkIssues : []
+      if (!D.checkDone) return null
+      var counts = D.checkCounts || {
+        error: issues.filter(function (item: any) { return item.level === 'error' }).length,
+        warning: issues.filter(function (item: any) { return item.level === 'warning' }).length,
+        info: issues.filter(function (item: any) { return item.level === 'info' }).length,
+      }
+      return h('div', { class: 'office-check-box' },
+        h('div', { class: 'office-check-head' },
+          h('strong', null, t('office.issues')),
+          h('div', { class: 'row' },
+            h('button', { class: 'btn small ghost', disabled: D.busy, onclick: function () { runExcelCheck() } }, t('office.recheck')),
+            h('button', { class: 'btn small ghost', disabled: D.busy, onclick: function () { runExcelAudit() } }, t('office.deepAudit')))),
+        h('div', { class: 'office-check-counts' }, t('office.issueCount', { errors: counts.error || 0, warnings: counts.warning || 0, infos: counts.info || 0 })),
+        issues.length
+          ? h('div', { class: 'office-check-list' }, issues.slice(0, 12).map(function (issue: any) {
+            return h('button', {
+              class: 'office-check-row office-level-' + String(issue.level || 'info'),
+              disabled: D.busy || !issue.sheet,
+              title: issue.message || '',
+              onclick: function () { selectIssue(issue) },
+            }, h('span', { class: 'office-check-code' }, String(issue.path || '')), h('span', null, String(issue.message || '')))
+          }), issues.length > 12 ? h('div', { class: 'muted' }, t('xls2.moreChanges', { count: issues.length - 12 })) : null)
+          : h('div', { class: 'muted' }, t('office.noIssues')))
+    }
+
+    /** 设置单元格格式对话框：字体样式、颜色、对齐、数字格式。 */
+    function openFormatCellsDialog (): void {
+      if (!D.book) return
+      var range = selectionRange()
+      var current = cellAt(range.startRow, range.startColumn)
+      var style = (current && current.style) || {}
+      var bold = h('input', { type: 'checkbox', checked: style.bold === true, 'aria-label': t('wrd.bold') })
+      var italic = h('input', { type: 'checkbox', checked: style.italic === true, 'aria-label': t('wrd.italic') })
+      var underline = h('input', { type: 'checkbox', checked: style.underline === true, 'aria-label': t('wrd.underline') })
+      var initialColor = style.color || '#111111'
+      var initialFill = style.fill || '#ffffff'
+      var color = h('input', { type: 'color', value: initialColor, 'aria-label': t('xls2.textColor') })
+      var fill = h('input', { type: 'color', value: initialFill, 'aria-label': t('xls2.fillColor') })
+      var align = h('select', { 'aria-label': t('xls2.align') },
+        [['', t('xls2.formatGeneral')], ['left', t('wrd.alignLeft')], ['center', t('wrd.alignCenter')], ['right', t('wrd.alignRight')]].map(function (item: string[]) {
+          return h('option', { value: item[0], selected: String(style.align || '') === item[0] }, item[1])
+        }))
+      var formats = ['', '0.00', '#,##0', '0%', '#,##0.00', 'm/d/yyyy', 'yyyy-mm-dd']
+      var initialFormat = style.numberFormat || ''
+      if (initialFormat && formats.indexOf(initialFormat) < 0) formats.push(initialFormat)
+      var numberFormat = h('select', { 'aria-label': t('xls2.numberFormat') }, formats.map(function (item: string) {
+        return h('option', { value: item, selected: item === initialFormat }, item || t('xls2.formatGeneral'))
+      }))
+      var field = function (label: string, control: any): any {
+        return h('label', { class: 'office-field' }, h('span', null, label), control)
+      }
+      showModal(t('xls2.formatCells'), h('div', { class: 'office-modal-grid' },
+        h('div', { class: 'office-check-row-inline' }, h('label', null, bold, ' ', t('wrd.bold')), h('label', null, italic, ' ', t('wrd.italic')), h('label', null, underline, ' ', t('wrd.underline'))),
+        field(t('xls2.textColor'), color),
+        field(t('xls2.fillColor'), fill),
+        field(t('xls2.align'), align),
+        field(t('xls2.numberFormat'), numberFormat)), [
+        { label: t('common.cancel'), onClick: function (close: () => void) { close() } },
+        { label: t('common.save'), kind: 'primary', onClick: function (close: () => void) {
+          var patch: any = {}
+          if (bold.checked) patch.bold = true
+          if (italic.checked) patch.italic = true
+          if (underline.checked) patch.underline = true
+          if (String(color.value).toLowerCase() !== initialColor.toLowerCase()) patch.color = String(color.value)
+          if (String(fill.value).toLowerCase() !== initialFill.toLowerCase()) patch.fill = String(fill.value)
+          if (align.value) patch.align = String(align.value)
+          if (numberFormat.value && numberFormat.value !== initialFormat) patch.numberFormat = String(numberFormat.value)
+          close()
+          if (!Object.keys(patch).length) return
+          styleSelection(patch)
+        } },
+      ])
+    }
+
+    /** 在当前工作表里查找下一个匹配单元格并选中。 */
+    function findNextMatch (query: string, matchCase: boolean): void {
+      var sheet = sheetOf()
+      if (!sheet || !query) return
+      var rows = Array.isArray(sheet.rows) ? sheet.rows : []
+      var start = parseRef(D.cell) || { row: 1, column: 1 }
+      var startIndex = start.row * MAX_COLUMNS + start.column
+      var needle = matchCase ? query : query.toLowerCase()
+      var matches: Array<{ row: number; column: number }> = []
+      rows.forEach(function (line: any, rowIndex: number) {
+        if (!Array.isArray(line)) return
+        line.forEach(function (cell: any, columnIndex: number) {
+          if (!cell) return
+          var raw = cell.formula ? '=' + cell.formula : (cell.value === null || cell.value === undefined ? '' : String(cell.value))
+          var haystack = matchCase ? raw : raw.toLowerCase()
+          if (haystack.indexOf(needle) >= 0) matches.push({ row: rowIndex + 1, column: columnIndex + 1 })
+        })
+      })
+      if (!matches.length) { toast(t('xls2.findNoMatch'), 'error'); return }
+      matches.sort(function (a, b) { return (a.row * MAX_COLUMNS + a.column) - (b.row * MAX_COLUMNS + b.column) })
+      var next = matches.filter(function (item) { return item.row * MAX_COLUMNS + item.column > startIndex })[0] || matches[0]
+      var ref = columnName(next.column) + next.row
+      D.cell = ref
+      D.anchor = ref
+      D.clickedCell = ''
+      render()
+      focusGrid()
+    }
+
+    /** 查找替换对话框：下一个匹配定位 + 全部替换（走后端操作协议）。 */
+    function openFindReplaceDialog (): void {
+      if (!D.book) return
+      var find = h('input', { type: 'text', class: 'xls2-modal-input', placeholder: t('xls2.findPlaceholder'), 'aria-label': t('xls2.find') })
+      var replace = h('input', { type: 'text', class: 'xls2-modal-input', placeholder: t('xls2.replacePlaceholder'), 'aria-label': t('xls2.replace') })
+      var matchCase = h('input', { type: 'checkbox', 'aria-label': t('xls2.matchCase') })
+      var field = function (label: string, control: any): any {
+        return h('label', { class: 'office-field' }, h('span', null, label), control)
+      }
+      showModal(t('xls2.findReplace'), h('div', { class: 'xls2-modal office-modal-grid' },
+        field(t('xls2.find'), find),
+        field(t('xls2.replace'), replace),
+        h('label', { class: 'office-check-row-inline' }, matchCase, ' ', t('xls2.matchCase'))), [
+        { label: t('common.cancel'), onClick: function (close: () => void) { close() } },
+        { label: t('xls2.findNext'), onClick: function (close: () => void) {
+          var query = String(find.value || '')
+          if (!query) { toast(t('xls2.findPlaceholder'), 'error'); return }
+          close()
+          findNextMatch(query, matchCase.checked)
+        } },
+        { label: t('xls2.replaceAll'), kind: 'primary', onClick: function (close: () => void) {
+          var query = String(find.value || '')
+          if (!query) { toast(t('xls2.findPlaceholder'), 'error'); return }
+          close()
+          act('project/find-replace', { sheet: D.sheet, find: query, replace: String(replace.value || ''), matchCase: matchCase.checked }, function () {
+            toast(t('xls2.replaceDone'), 'ok')
+          })
+        } },
+      ])
+    }
+
+    function field (label: string, control: any): any {
+      return h('label', { class: 'office-field' }, h('span', null, label), control)
+    }
+
+    function openValidationDialog (): void {
+      if (!D.book) return
+      var range = h('input', { type: 'text', class: 'xls2-modal-input', value: rangeText(selectionRange()), 'aria-label': t('xls2.validationRange') })
+      var type = h('select', { class: 'xls2-ribbon-select', 'aria-label': t('xls2.validationType') }, [
+        ['list', t('xls2.validationList')], ['whole', t('xls2.validationWhole')], ['decimal', t('xls2.validationDecimal')],
+        ['textLength', t('xls2.validationTextLength')], ['custom', t('xls2.validationCustom')],
+      ].map(function (item: string[]) { return h('option', { value: item[0] }, item[1]) }))
+      var operator = h('select', { class: 'xls2-ribbon-select', 'aria-label': t('xls2.operator') }, [
+        ['between', 'between'], ['notBetween', 'notBetween'], ['greaterThan', '>'], ['lessThan', '<'],
+        ['greaterThanOrEqual', '≥'], ['lessThanOrEqual', '≤'], ['equal', '='], ['notEqual', '≠'],
+      ].map(function (item: string[]) { return h('option', { value: item[0] }, item[1]) }))
+      var values = h('input', { type: 'text', class: 'xls2-modal-input', placeholder: 'A,B,C', 'aria-label': t('xls2.values') })
+      var formula1 = h('input', { type: 'text', class: 'xls2-modal-input', 'aria-label': t('xls2.formula1') })
+      var formula2 = h('input', { type: 'text', class: 'xls2-modal-input', 'aria-label': t('xls2.formula2') })
+      var allowBlank = h('input', { type: 'checkbox' })
+      var error = h('input', { type: 'text', class: 'xls2-modal-input', 'aria-label': t('xls2.errorText') })
+      showModal(t('xls2.validationTitle', { range: rangeText(selectionRange()) }), h('div', { class: 'xls2-modal office-modal-grid' },
+        field(t('xls2.validationRange'), range),
+        field(t('xls2.validationType'), type),
+        field(t('xls2.operator'), operator),
+        field(t('xls2.values'), values),
+        field(t('xls2.formula1'), formula1),
+        field(t('xls2.formula2'), formula2),
+        field(t('xls2.errorText'), error),
+        h('label', { class: 'office-check-row-inline' }, allowBlank, ' ', t('xls2.allowBlank'))), [
+        { label: t('common.cancel'), onClick: function (close: () => void) { close() } },
+        { label: t('xls2.validationClear'), onClick: function (close: () => void) {
+          var target = String(range.value || '').trim().toUpperCase()
+          if (!target) { toast(t('xls2.cfRangeRequired'), 'error'); return }
+          close()
+          act('project/validation/clear', { range: target }, function () { toast(t('xls2.validationCleared'), 'ok') })
+        } },
+        { label: t('common.save'), kind: 'primary', onClick: function (close: () => void) {
+          var target = String(range.value || '').trim().toUpperCase()
+          if (!target) { toast(t('xls2.cfRangeRequired'), 'error'); return }
+          var payload: any = {
+            range: target, validationType: String(type.value), allowBlank: allowBlank.checked,
+            error: String(error.value || ''),
+          }
+          if (type.value === 'list') payload.values = String(values.value || '').split(',').map(function (item: string) { return item.trim() }).filter(Boolean)
+          else {
+            payload.operator = String(operator.value)
+            if (String(formula1.value || '').trim()) payload.formula1 = String(formula1.value).trim()
+            if (String(formula2.value || '').trim()) payload.formula2 = String(formula2.value).trim()
+          }
+          close()
+          act('project/validation', payload, function () { toast(t('xls2.validationSaved'), 'ok') })
+        } },
+      ])
+    }
+
+    function openFilterDialog (): void {
+      if (!D.book) return
+      var sheet = sheetOf()
+      var existing = sheet && sheet.filter ? sheet.filter.rules || [] : []
+      var firstRule = existing[0] || {}
+      var range = h('input', { type: 'text', class: 'xls2-modal-input', value: (sheet && sheet.filter && sheet.filter.range) || rangeText(selectionRange()), 'aria-label': t('xls2.filterRange') })
+      var column = h('input', { type: 'text', class: 'xls2-modal-input', value: String(firstRule.column || ''), placeholder: 'C', 'aria-label': t('xls2.filterColumn') })
+      var operator = h('select', { class: 'xls2-ribbon-select', 'aria-label': t('xls2.filterOperator') }, [
+        ['equals', '='], ['notEquals', '≠'], ['contains', 'contains'], ['greaterThan', '>'], ['lessThan', '<'],
+        ['between', 'between'], ['notEmpty', 'notEmpty'], ['empty', 'empty'],
+      ].map(function (item: string[]) { return h('option', { value: item[0], selected: item[0] === (firstRule.operator || 'equals') }, item[1]) }))
+      var value = h('input', { type: 'text', class: 'xls2-modal-input', value: firstRule.value !== undefined ? String(firstRule.value) : '', 'aria-label': t('xls2.filterValue') })
+      var value2 = h('input', { type: 'text', class: 'xls2-modal-input', value: firstRule.value2 !== undefined ? String(firstRule.value2) : '', 'aria-label': t('xls2.filterValue2') })
+      showModal(t('xls2.filterTitle', { range: rangeText(selectionRange()) }), h('div', { class: 'xls2-modal office-modal-grid' },
+        field(t('xls2.filterRange'), range),
+        field(t('xls2.filterColumn'), column),
+        field(t('xls2.filterOperator'), operator),
+        field(t('xls2.filterValue'), value),
+        field(t('xls2.filterValue2'), value2)), [
+        { label: t('common.cancel'), onClick: function (close: () => void) { close() } },
+        { label: t('xls2.filterClear'), onClick: function (close: () => void) {
+          close()
+          act('project/filter/clear', { sheet: D.sheet }, function () { toast(t('xls2.filterCleared'), 'ok') })
+        } },
+        { label: t('xls2.filterApply'), kind: 'primary', onClick: function (close: () => void) {
+          var targetRange = String(range.value || '').trim().toUpperCase()
+          var col = String(column.value || '').trim().toUpperCase()
+          if (!targetRange || !col) { toast(t('xls2.cfRangeRequired'), 'error'); return }
+          var numeric = function (raw: string): any { return /^-?\d+(?:\.\d+)?$/.test(raw.trim()) ? Number(raw) : raw }
+          var rule: any = { column: col, operator: String(operator.value) }
+          var rawValue = String(value.value || '')
+          if (operator.value !== 'notEmpty' && operator.value !== 'empty') rule.value = numeric(rawValue)
+          if (operator.value === 'between') rule.value2 = numeric(String(value2.value || ''))
+          close()
+          run(kit.api('daily/excel/project/filter', { id: D.book.id, sheet: D.sheet, range: targetRange, rules: [rule] }), function (book: any) {
+            if (book && Array.isArray(book.sheets)) D.book = book
+            var sheetNow = sheetOf()
+            toast(t('xls2.filterSaved', { count: sheetNow && Array.isArray(sheetNow.hiddenRows) ? sheetNow.hiddenRows.length : 0 }), 'ok')
+          })
+        } },
+      ])
+    }
+
+    function openChartDialog (): void {
+      if (!D.book) return
+      var type = h('select', { class: 'xls2-ribbon-select', 'aria-label': t('xls2.chartType') }, [
+        ['column', t('xls2.chartTypeColumn')], ['bar', t('xls2.chartTypeBar')], ['line', t('xls2.chartTypeLine')],
+        ['pie', t('xls2.chartTypePie')], ['area', t('xls2.chartTypeArea')], ['scatter', t('xls2.chartTypeScatter')],
+      ].map(function (item: string[]) { return h('option', { value: item[0] }, item[1]) }))
+      var title = h('input', { type: 'text', class: 'xls2-modal-input', 'aria-label': t('xls2.chartTitle') })
+      var category = h('input', { type: 'text', class: 'xls2-modal-input', value: 'A2:A10', 'aria-label': t('xls2.chartCategoryRange') })
+      var series = h('input', { type: 'text', class: 'xls2-modal-input', value: 'B2:B10', 'aria-label': t('xls2.chartSeriesRange') })
+      var seriesName = h('input', { type: 'text', class: 'xls2-modal-input', 'aria-label': t('xls2.chartSeriesName') })
+      showModal(t('xls2.chartTitle'), h('div', { class: 'xls2-modal office-modal-grid' },
+        field(t('xls2.chartType'), type),
+        field(t('xls2.chartTitle'), title),
+        field(t('xls2.chartCategoryRange'), category),
+        field(t('xls2.chartSeriesRange'), series),
+        field(t('xls2.chartSeriesName'), seriesName)), [
+        { label: t('common.cancel'), onClick: function (close: () => void) { close() } },
+        { label: t('xls2.chartAdd'), kind: 'primary', onClick: function (close: () => void) {
+          var cat = String(category.value || '').trim().toUpperCase()
+          var val = String(series.value || '').trim().toUpperCase()
+          if (!cat || !val) { toast(t('xls2.cfRangeRequired'), 'error'); return }
+          close()
+          act('project/chart/add', {
+            chartType: String(type.value), title: String(title.value || ''),
+            categoryRange: cat, series: [{ name: String(seriesName.value || ''), range: val }],
+          }, function () { toast(t('xls2.chartSaved'), 'ok') })
+        } },
+      ])
+    }
+
+    function openPivotDialog (): void {
+      if (!D.book) return
+      var sourceRange = h('input', { type: 'text', class: 'xls2-modal-input', value: rangeText(selectionRange()), 'aria-label': t('xls2.pivotSourceRange') })
+      var rows = h('input', { type: 'text', class: 'xls2-modal-input', 'aria-label': t('xls2.pivotRows') })
+      var columns = h('input', { type: 'text', class: 'xls2-modal-input', 'aria-label': t('xls2.pivotColumns') })
+      var valueColumn = h('input', { type: 'text', class: 'xls2-modal-input', 'aria-label': t('xls2.pivotValueColumn') })
+      var aggregate = h('select', { class: 'xls2-ribbon-select', 'aria-label': t('xls2.pivotAggregate') },
+        ['sum', 'count', 'avg', 'max', 'min'].map(function (item: string) { return h('option', { value: item }, item) }))
+      var targetCell = h('input', { type: 'text', class: 'xls2-modal-input', value: 'A1', 'aria-label': t('xls2.pivotTarget') })
+      showModal(t('xls2.pivotTitle'), h('div', { class: 'xls2-modal office-modal-grid' },
+        field(t('xls2.pivotSourceRange'), sourceRange),
+        field(t('xls2.pivotRows'), rows),
+        field(t('xls2.pivotColumns'), columns),
+        field(t('xls2.pivotValueColumn'), valueColumn),
+        field(t('xls2.pivotAggregate'), aggregate),
+        field(t('xls2.pivotTarget'), targetCell)), [
+        { label: t('common.cancel'), onClick: function (close: () => void) { close() } },
+        { label: t('xls2.pivot'), kind: 'primary', onClick: function (close: () => void) {
+          var src = String(sourceRange.value || '').trim().toUpperCase()
+          var valueCol = String(valueColumn.value || '').trim().toUpperCase()
+          if (!src || !valueCol) { toast(t('xls2.cfRangeRequired'), 'error'); return }
+          var split = function (raw: string): string[] { return raw.split(',').map(function (item: string) { return item.trim().toUpperCase() }).filter(Boolean) }
+          close()
+          act('project/pivot/add', {
+            sourceRange: src, rows: split(String(rows.value || '')), columns: split(String(columns.value || '')),
+            values: [{ column: valueCol, aggregate: String(aggregate.value) }],
+            targetCell: String(targetCell.value || 'A1').trim().toUpperCase() || 'A1',
+          }, function () { toast(t('xls2.pivotSaved'), 'ok') })
+        } },
+      ])
+    }
+
+    function openCommentDialog (): void {
+      if (!D.book) return
+      var sheet = sheetOf()
+      var pos = parseRef(D.cell)
+      var cell = pos ? cellAt(pos.row, pos.column) : null
+      var current = cell && cell.comment ? cell.comment : { text: '', author: '' }
+      var text = h('textarea', { class: 'xls2-modal-input', rows: '4', value: String(current.text || ''), 'aria-label': t('xls2.commentText') })
+      var author = h('input', { type: 'text', class: 'xls2-modal-input', value: String(current.author || ''), 'aria-label': t('xls2.commentAuthor') })
+      showModal(t('xls2.commentTitle', { cell: D.cell }), h('div', { class: 'xls2-modal office-modal-grid' },
+        field(t('xls2.commentText'), text),
+        field(t('xls2.commentAuthor'), author)), [
+        { label: t('common.cancel'), onClick: function (close: () => void) { close() } },
+        { label: t('xls2.commentRemove'), onClick: function (close: () => void) {
+          close()
+          act('project/comment/remove', { cell: D.cell }, function () { toast(t('xls2.commentSaved'), 'ok') })
+        } },
+        { label: t('common.save'), kind: 'primary', onClick: function (close: () => void) {
+          var content = String(text.value || '').trim()
+          if (!content) { toast(t('xls2.commentText'), 'error'); return }
+          close()
+          act('project/comment', { cell: D.cell, text: content, author: String(author.value || '') }, function () { toast(t('xls2.commentSaved'), 'ok') })
+        } },
+      ])
+    }
+
+    function rangeValues (sheet: any, range: string): Array<{ label: string; value: number }> {
+      var parts = String(range || '').split(':')
+      var start = parseRef(parts[0])
+      var end = parseRef(parts[1] || parts[0])
+      if (!start || !end) return []
+      var out: Array<{ label: string; value: number }> = []
+      for (var r = Math.min(start.row, end.row); r <= Math.max(start.row, end.row); r += 1) {
+        for (var c = Math.min(start.column, end.column); c <= Math.max(start.column, end.column); c += 1) {
+          var cell = sheet && Array.isArray(sheet.rows) && sheet.rows[r - 1] ? sheet.rows[r - 1][c - 1] : null
+          var num = cell && typeof cell.value === 'number' ? cell.value : Number(cell && cell.value)
+          out.push({ label: columnName(c) + r, value: isFinite(num) ? num : 0 })
+        }
+      }
+      return out
+    }
+
+    function chartsBox (): any {
+      var sheet = sheetOf()
+      var charts = sheet && Array.isArray(sheet.charts) ? sheet.charts : []
+      if (!charts.length) return null
+      return h('div', { class: 'office-charts-box' },
+        h('div', { class: 'office-chart-head' }, h('strong', null, t('xls2.charts'))),
+        h('div', { class: 'office-chart-grid' }, charts.map(function (chart: any) {
+          var first = chart.series && chart.series[0] ? rangeValues(sheet, chart.series[0].range) : []
+          var max = Math.max(1, Math.max.apply(null, first.map(function (item) { return Math.abs(item.value) })))
+          return h('div', { class: 'office-chart-card' },
+            h('div', { class: 'office-chart-card-head' },
+              h('strong', null, String(chart.title || chart.type)),
+              h('button', { class: 'btn small ghost', disabled: D.busy, onclick: function () {
+                act('project/chart/remove', { chartId: chart.id })
+              } }, '×')),
+            chart.type === 'pie'
+              ? h('div', { class: 'office-pie', style: 'background:conic-gradient(' + first.map(function (item, index) {
+                var total = Math.max(1, first.reduce(function (sum, row) { return sum + Math.abs(row.value) }, 0))
+                return ['#4472c4', '#ed7d31', '#70ad47', '#7030a0', '#ffc000'][index % 5] + ' ' + (index ? (first.slice(0, index).reduce(function (s, row) { return s + Math.abs(row.value) }, 0) / total * 360) : 0) + 'deg ' + (first.slice(0, index + 1).reduce(function (s, row) { return s + Math.abs(row.value) }, 0) / total * 360) + 'deg'
+              }).join(',') + ')' })
+              : h('div', { class: 'office-chart-bars', style: chart.type === 'bar' ? 'flex-direction:column;align-items:stretch' : '' }, first.map(function (item, index) {
+                return h('div', { class: 'office-chart-bar-item', title: item.label + ': ' + item.value },
+                  h('span', { class: 'office-chart-bar' + (chart.type === 'bar' ? ' horizontal' : ''), style: (chart.type === 'bar' ? 'width:' : 'height:') + Math.max(4, Math.round(Math.abs(item.value) / max * 100)) + '%;background:' + ['#4472c4', '#ed7d31', '#70ad47', '#7030a0', '#ffc000'][index % 5] }))
+              })))
+        })))
     }
 
     function ribbonGroup (label: string, children: any[]): any {
@@ -547,6 +1027,7 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
       return ribbonGroup(t('xls2.export'), [
         ribbonButton(t('xls2.exportXlsx'), t('xls2.exportXlsx'), function () { download('xlsx') }, { icon: 'download', iconFallback: '' }),
         ribbonButton(t('xls2.exportCsv'), t('xls2.exportCsv'), function () { download('csv') }, { icon: 'download', iconFallback: '' }),
+        ribbonButton(t('xls2.exportPatch'), t('xls2.exportPatch'), function () { download('xlsx', true) }, { icon: 'download', iconFallback: '' }),
         ribbonButton(t('xls2.syncAsset'), t('xls2.syncAsset'), syncAsset, { icon: 'cloud', iconFallback: '' }),
         ribbonButton(t('xls2.nativeOpen'), t('xls2.nativeOpen'), openNative, { icon: 'upload', iconFallback: '' }),
       ])
@@ -569,6 +1050,16 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
         groups.push(styleGroup())
         groups.push(ribbonGroup(t('xls2.cellGroup'), [
           ribbonButton(t('xls2.autofit'), t('xls2.autofitTitle'), function () { autoFitColumns() }, { disabled: !!D.pasteState, icon: 'autofit', iconFallback: '' }),
+          ribbonButton(t('xls2.formatCells'), t('xls2.formatCellsTitle'), openFormatCellsDialog),
+          ribbonButton(t('xls2.findReplace'), t('xls2.findReplace'), openFindReplaceDialog, { icon: 'search', iconFallback: '' }),
+          ribbonButton(t('xls2.checkBook'), t('xls2.checkBook'), function () { runExcelCheck() }, { icon: 'calculate', iconFallback: '' }),
+        ]))
+        groups.push(ribbonGroup(t('xls2.dataGroup'), [
+          ribbonButton(t('xls2.validation'), t('xls2.validation'), openValidationDialog),
+          ribbonButton(t('xls2.filter'), t('xls2.filter'), openFilterDialog),
+          ribbonButton(t('xls2.chart'), t('xls2.chart'), openChartDialog),
+          ribbonButton(t('xls2.pivot'), t('xls2.pivot'), openPivotDialog),
+          ribbonButton(t('xls2.comment'), t('xls2.comment'), openCommentDialog),
         ]))
         groups.push(exportGroup())
       } else if (D.ribbonTab === 'insert') {
@@ -579,9 +1070,22 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
           ribbonButton(t('xls2.sheetDuplicate'), t('xls2.sheetDuplicate'), function () { duplicateSheet() }, { icon: 'duplicate', iconFallback: '' }),
           ribbonButton(t('xls2.sheetRemove'), t('xls2.sheetRemove'), function () { removeSheet() }, { icon: 'trash', iconFallback: '' }),
         ]))
-        // 冻结窗格需要后端写入 sheet.frozen 的动作，服务端目前没有，所以只显示不可用控件而不是假装生效。
         groups.push(ribbonGroup(t('xls2.viewGroup'), [
-          ribbonButton(t('xls2.freezeRow'), t('xls2.freezeUnsupported'), function () {}, { disabled: true }),
+          h('button', {
+            class: 'xls2-ribbon-btn' + (sheetFrozenRows() ? ' active' : ''),
+            title: t('xls2.freezeRowTitle'), 'aria-label': t('xls2.freezeRow'), disabled: D.busy || !D.book,
+            onclick: function () { toggleFreeze('row') },
+          }, t('xls2.freezeRow')),
+          h('button', {
+            class: 'xls2-ribbon-btn' + (sheetFrozenColumns() ? ' active' : ''),
+            title: t('xls2.freezeColTitle'), 'aria-label': t('xls2.freezeCol'), disabled: D.busy || !D.book,
+            onclick: function () { toggleFreeze('column') },
+          }, t('xls2.freezeCol')),
+          h('button', {
+            class: 'xls2-ribbon-btn', title: t('xls2.unfreezeTitle'), 'aria-label': t('xls2.unfreeze'),
+            disabled: D.busy || !D.book || (!sheetFrozenRows() && !sheetFrozenColumns()),
+            onclick: function () { act('project/freeze', { rows: 0, columns: 0 }) },
+          }, t('xls2.unfreeze')),
         ]))
       } else if (D.ribbonTab === 'formula') {
         groups.push(ribbonGroup(t('xls2.formulaGroup'), [
@@ -592,11 +1096,21 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
         groups.push(ribbonGroup(t('xls2.dataGroup'), [
           ribbonButton(t('xls2.sortAsc'), t('xls2.sortAscTitle'), function () { sortSelection('asc') }, { disabled: !!D.sortState, icon: 'sortAsc', iconFallback: '' }),
           ribbonButton(t('xls2.sortDesc'), t('xls2.sortDescTitle'), function () { sortSelection('desc') }, { disabled: !!D.sortState, icon: 'sortDesc', iconFallback: '' }),
+          ribbonButton(t('xls2.conditionalFormat'), t('xls2.conditionalFormatTitle'), openConditionalFormatDialog, { icon: 'table', iconFallback: '' }),
+          ribbonButton(t('xls2.clearConditional'), t('xls2.clearConditionalTitle'), function () {
+            act('project/conditional-format/clear', { range: rangeText(selectionRange()) }, function () { toast(t('xls2.cfCleared'), 'ok') })
+          }),
+          ribbonButton(t('xls2.validation'), t('xls2.validation'), openValidationDialog),
+          ribbonButton(t('xls2.filter'), t('xls2.filter'), openFilterDialog),
+          ribbonButton(t('xls2.chart'), t('xls2.chart'), openChartDialog),
+          ribbonButton(t('xls2.pivot'), t('xls2.pivot'), openPivotDialog),
+          ribbonButton(t('xls2.comment'), t('xls2.comment'), openCommentDialog),
           ribbonButton(t('daily.excelRecalc'), t('daily.excelRecalc'), function () { recalculate() }, { icon: 'refresh', iconFallback: '' }),
         ]))
       }
       groups.push(ribbonGroup(t('xls2.ai'), [
         ribbonButton('', t('xls2.ai'), function () { D.aiOpen = !D.aiOpen; render(); if (D.aiOpen) loadRevisions() }, { active: D.aiOpen, icon: 'spark', iconFallback: '✦' }),
+        ribbonButton(t('xls2.checkBook'), t('xls2.checkBook'), function () { runExcelCheck() }, { icon: 'calculate', iconFallback: '' }),
       ]))
       return h('div', { class: 'xls2-ribbon-box' }, ribbonTabs(), h('div', { class: 'xls2-ribbon' }, groups))
     }
@@ -791,9 +1305,9 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
       setTimeout(function () { URL.revokeObjectURL(href) }, 1000)
     }
 
-    function download (format: string): void {
+    function download (format: string, patch?: boolean): void {
       if (!D.book) return
-      var url = '/api/intelligent-work/daily/download?what=excel&id=' + D.book.id + '&format=' + format
+      var url = '/api/intelligent-work/daily/download?what=excel&id=' + D.book.id + '&format=' + format + (patch ? '&patch=1' : '')
       if (format === 'csv' && D.sheet) url += '&sheet=' + encodeURIComponent(D.sheet)
       var ext = format === 'csv' ? '.csv' : '.xlsx'
       var fallback = (D.book.title || '工作簿') + (format === 'csv' && D.sheet ? '-' + D.sheet : '') + ext
@@ -863,6 +1377,11 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
         }, columnName(c)))
       }
       var covered = mergeCovered(merges)
+      var duplicates = duplicateCounts(rows)
+      var range = selectionRange()
+      var handleRef = columnName(range.endColumn) + range.endRow
+      var frozenRows = sheetFrozenRows()
+      var frozenColumns = sheetFrozenColumns()
       var body: any[] = []
       function bodyCell (
         ref: string,
@@ -882,18 +1401,36 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
             }))
         }
         var attrs: any = {
-          class: classes.join(' '), 'data-ref': ref, style: style,
-          title: cell && cell.formula ? '=' + cell.formula : '',
+          class: classes.concat(cell && cell.comment ? ['xls2-has-comment'] : []).join(' '), 'data-ref': ref, style: style,
+          title: (cell && cell.comment ? String(cell.comment.text || '') : '') || (cell && cell.formula ? '=' + cell.formula : ''),
           onclick: function (event: any) {
-            if (event && event.detail >= 2) { startEdit(ref, cellRaw(cell)); return }
+            if (event && event.shiftKey) { D.clickedCell = ''; pickCell(ref, event); return }
+            // 点一下选中，再点同一格进入编辑（不依赖浏览器双击计数，避免重绘丢目标）。
+            if (D.clickedCell === ref) { D.clickedCell = ''; startEdit(ref, cellRaw(cell)); return }
+            D.clickedCell = ref
             pickCell(ref, event)
           },
-          ondblclick: function () { startEdit(ref, cellRaw(cell)) },
+          ondblclick: function () { D.clickedCell = ''; startEdit(ref, cellRaw(cell)) },
         }
         if (span) { attrs.rowspan = span.rows; attrs.colspan = span.columns }
+        if (ref === handleRef) {
+          return h('td', attrs, [
+            cellText(cell),
+            h('span', {
+              class: 'xls2-fill-handle', title: t('xls2.fillHandle'), 'aria-label': t('xls2.fillHandle'),
+              onmousedown: function (event: any) { startFillHandle(event) },
+              onclick: function (event: any) { event.stopPropagation(); event.preventDefault() },
+            }),
+          ])
+        }
         return h('td', attrs, cellText(cell))
       }
+      var hiddenRows = Array.isArray(sheet.hiddenRows) ? sheet.hiddenRows : []
       for (var r = 1; r <= rowCount; r += 1) {
+        if (hiddenRows.indexOf(r) >= 0) {
+          body.push(h('tr', { class: 'xls2-hidden-row', style: 'display:none' }, h('td', { colspan: columns + 1 })))
+          continue
+        }
         var cells: any[] = [h('th', { class: 'xls2-row-head' }, String(r))]
         for (var col = 1; col <= columns; col += 1) {
           var ref = columnName(col) + r
@@ -910,14 +1447,29 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
           else if (inRange) classes.push('in-range')
           if (editing) classes.push('editing')
           var style = cell && cell.style ? cellStyle(cell.style) : ''
+          var conditional = conditionalStyleFor(sheet, r, col, cell, duplicates)
+          if (conditional) {
+            var conditionalCss = cellStyle(conditional)
+            if (conditionalCss) style += (style ? ';' : '') + conditionalCss
+          }
+          if (frozenRows && r <= frozenRows) {
+            classes.push('xls2-frozen-row')
+            style += (style ? ';' : '') + 'position:sticky;top:' + (22 + (r - 1) * 25) + 'px;z-index:2;background:' + (cell && cell.style && cell.style.fill ? cell.style.fill : 'var(--in-panel)')
+          }
+          if (frozenColumns && col <= frozenColumns) {
+            classes.push('xls2-frozen-col')
+            var frozenLeft = 34
+            for (var fc = 1; fc < col; fc += 1) frozenLeft += Math.round((Number(widths[fc - 1]) || 8.43) * 8)
+            style += (style ? ';' : '') + 'position:sticky;left:' + frozenLeft + 'px;z-index:' + (frozenRows && r <= frozenRows ? '3' : '1') + ';background:' + (cell && cell.style && cell.style.fill ? cell.style.fill : 'var(--in-panel)')
+          }
           cells.push(bodyCell(ref, cell, span, classes, style, editing))
         }
         body.push(h('tr', null, cells))
       }
-      return h('div', {
-        class: 'xls2-grid-wrap', id: 'xls2-grid', tabindex: 0, onkeydown: onGridKey, onpaste: onGridPaste,
+      return h('div', { class: 'xls2-grid-wrap', id: 'xls2-grid', tabindex: 0, onkeydown: onGridKey, onpaste: onGridPaste,
         style: 'font-size:' + Math.round(12 * (D.zoom || 1)) + 'px',
       },
+      sheet && sheet.filter ? h('div', { class: 'xls2-filter-chip' }, t('xls2.filterActive') + (hiddenRows.length ? ' · ' + hiddenRows.length : '')) : null,
       h('table', { class: 'xls2-grid' },
         h('thead', null, h('tr', null, head)),
         h('tbody', null, body)))
@@ -998,6 +1550,112 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
       return parts.join(';')
     }
 
+    /** 重复值统计：同一张工作表内值出现次数（忽略空单元格）。 */
+    function duplicateCounts (rows: any[]): Record<string, number> {
+      var counts: Record<string, number> = {}
+      rows.forEach(function (row: any) {
+        if (!Array.isArray(row)) return
+        row.forEach(function (cell: any) {
+          if (!cell || cell.value === null || cell.value === undefined || cell.value === '') return
+          var key = typeof cell.value + ':' + String(cell.value)
+          counts[key] = (counts[key] || 0) + 1
+        })
+      })
+      return counts
+    }
+
+    /** 计算某单元格命中的条件格式样式；多条规则按顺序合并，后面的覆盖前面的。 */
+    function conditionalStyleFor (sheet: any, row: number, col: number, cell: any, duplicates: Record<string, number>): any {
+      var rules = sheet && Array.isArray(sheet.conditionalFormats) ? sheet.conditionalFormats : []
+      if (!rules.length) return null
+      var merged: any = null
+      var value = cell ? cell.value : null
+      var text = value === null || value === undefined ? '' : String(value)
+      var numeric = value === null || value === undefined || value === '' || typeof value === 'boolean' ? NaN : Number(value)
+      rules.forEach(function (rule: any) {
+        if (!rule) return
+        var rect = mergeRect(rule.range)
+        if (!rect || row < rect.startRow || row > rect.endRow || col < rect.startColumn || col > rect.endColumn) return
+        var matched = false
+        if (rule.condition === 'textContains') matched = Boolean(rule.text) && text.toLowerCase().indexOf(String(rule.text).toLowerCase()) >= 0
+        else if (rule.condition === 'cellGreater') matched = isFinite(numeric) && isFinite(Number(rule.value)) && numeric > Number(rule.value)
+        else if (rule.condition === 'cellLess') matched = isFinite(numeric) && isFinite(Number(rule.value)) && numeric < Number(rule.value)
+        else if (rule.condition === 'cellEqual') matched = isFinite(numeric) && isFinite(Number(rule.value)) && numeric === Number(rule.value)
+        else if (rule.condition === 'between') matched = isFinite(numeric) && numeric >= Number(rule.min) && numeric <= Number(rule.max)
+        else if (rule.condition === 'duplicate') {
+          if (value !== null && value !== undefined && value !== '') {
+            var key = typeof value + ':' + String(value)
+            matched = (duplicates[key] || 0) > 1
+          }
+        }
+        if (matched && rule.style) merged = Object.assign({}, merged || {}, rule.style)
+      })
+      return merged
+    }
+
+    /** 条件格式设置弹窗：文本包含 / 数值比较 / 区间 / 重复值 + 高亮样式。 */
+    function openConditionalFormatDialog (): void {
+      if (!D.book) return
+      var rangeLabel = rangeText(selectionRange())
+      var conditions = [
+        ['textContains', t('xls2.cfTextContains')],
+        ['cellGreater', t('xls2.cfCellGreater')],
+        ['cellLess', t('xls2.cfCellLess')],
+        ['cellEqual', t('xls2.cfCellEqual')],
+        ['between', t('xls2.cfBetween')],
+        ['duplicate', t('xls2.cfDuplicate')],
+      ]
+      var condition = h('select', { 'aria-label': t('xls2.cfCondition') }, conditions.map(function (item: string[]) {
+        return h('option', { value: item[0], selected: item[0] === 'textContains' }, item[1])
+      }))
+      var textInput = h('input', { type: 'text', class: 'xls2-modal-input', placeholder: t('xls2.cfTextPlaceholder'), 'aria-label': t('xls2.cfText') })
+      var valueInput = h('input', { type: 'number', step: 'any', class: 'xls2-modal-input', 'aria-label': t('xls2.cfValue') })
+      var minInput = h('input', { type: 'number', step: 'any', class: 'xls2-modal-input', 'aria-label': t('xls2.cfMin') })
+      var maxInput = h('input', { type: 'number', step: 'any', class: 'xls2-modal-input', 'aria-label': t('xls2.cfMax') })
+      var fillInput = h('input', { type: 'color', value: '#fff2cc', 'aria-label': t('xls2.fillColor') })
+      var colorInput = h('input', { type: 'color', value: '#9c0006', 'aria-label': t('xls2.textColor') })
+      var boldInput = h('input', { type: 'checkbox', 'aria-label': t('wrd.bold') })
+      var field = function (label: string, control: any): any {
+        return h('label', { class: 'office-field' }, h('span', null, label), control)
+      }
+      showModal(t('xls2.conditionalFormatTitle', { range: rangeLabel }), h('div', { class: 'xls2-modal office-modal-grid' },
+        h('p', { class: 'muted' }, t('xls2.cfHint')),
+        field(t('xls2.cfCondition'), condition),
+        field(t('xls2.cfText'), textInput),
+        field(t('xls2.cfValue'), valueInput),
+        field(t('xls2.cfMin'), minInput),
+        field(t('xls2.cfMax'), maxInput),
+        h('div', { class: 'office-check-row-inline' },
+          h('label', null, t('xls2.fillColor'), ' ', fillInput),
+          h('label', null, t('xls2.textColor'), ' ', colorInput),
+          h('label', null, boldInput, ' ', t('wrd.bold')))), [
+        { label: t('common.cancel'), onClick: function (close: () => void) { close() } },
+        { label: t('common.save'), kind: 'primary', onClick: function (close: () => void) {
+          var chosen = String(condition.value || 'textContains')
+          var payload: any = {
+            sheet: D.sheet, range: rangeLabel, condition: chosen,
+            fill: String(fillInput.value || '#fff2cc'), color: String(colorInput.value || '#9c0006'), bold: boldInput.checked,
+          }
+          if (chosen === 'textContains') {
+            var text = String(textInput.value || '').trim()
+            if (!text) { toast(t('xls2.cfTextRequired'), 'error'); return }
+            payload.text = text
+          } else if (chosen === 'between') {
+            if (minInput.value === '' || maxInput.value === '' || !isFinite(Number(minInput.value)) || !isFinite(Number(maxInput.value))) {
+              toast(t('xls2.cfRangeRequired'), 'error'); return
+            }
+            payload.min = Number(minInput.value)
+            payload.max = Number(maxInput.value)
+          } else if (chosen !== 'duplicate') {
+            if (valueInput.value === '' || !isFinite(Number(valueInput.value))) { toast(t('xls2.cfValueRequired'), 'error'); return }
+            payload.value = Number(valueInput.value)
+          }
+          close()
+          act('project/conditional-format', payload, function () { toast(t('xls2.cfSaved'), 'ok') })
+        } },
+      ])
+    }
+
     /** 点选：普通点击重设锚点；Shift 点击扩展选区。 */
     function pickCell (ref: string, event: any): void {
       if (D.editing) commitPending()
@@ -1005,6 +1663,63 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
       if (!event || !event.shiftKey) D.anchor = ref
       render()
       focusGrid()
+    }
+
+    /** 选中区域右下角的填充柄：按住拖动复制到相邻单元格。 */
+    function startFillHandle (event: any): void {
+      if (!D.book) return
+      event.preventDefault()
+      event.stopPropagation()
+      var source = selectionRange()
+      var current = source
+      function sameRange (target: any): boolean {
+        return target.startRow === source.startRow && target.endRow === source.endRow &&
+          target.startColumn === source.startColumn && target.endColumn === source.endColumn
+      }
+      function contains (range: any, row: number, col: number): boolean {
+        return row >= range.startRow && row <= range.endRow && col >= range.startColumn && col <= range.endColumn
+      }
+      function paint (target: any): void {
+        var node = target && target.closest ? target.closest('.xls2-cell[data-ref]') : null
+        if (!node && document.elementFromPoint) {
+          var under = document.elementFromPoint(Number(target && target.clientX) || 0, Number(target && target.clientY) || 0)
+          node = under && under.closest ? under.closest('.xls2-cell[data-ref]') : null
+        }
+        if (!node) return
+        var pos = parseRef(node.getAttribute('data-ref'))
+        if (!pos) return
+        current = {
+          startRow: Math.min(source.startRow, pos.row),
+          endRow: Math.max(source.endRow, pos.row),
+          startColumn: Math.min(source.startColumn, pos.column),
+          endColumn: Math.max(source.endColumn, pos.column),
+        }
+        if (contains(source, pos.row, pos.column)) current = source
+        Array.prototype.forEach.call(document.querySelectorAll('.xls2-cell'), function (cell: any) {
+          var cellPos = parseRef(cell.getAttribute('data-ref'))
+          if (!cellPos) return
+          var preview = !sameRange(current) &&
+            contains(current, cellPos.row, cellPos.column) &&
+            !contains(source, cellPos.row, cellPos.column)
+          cell.classList.toggle('xls2-fill-preview', preview)
+        })
+      }
+      function clearPreview (): void {
+        Array.prototype.forEach.call(document.querySelectorAll('.xls2-fill-preview'), function (cell: any) { cell.classList.remove('xls2-fill-preview') })
+      }
+      function move (moveEvent: any): void { paint(moveEvent.target) }
+      function up (): void {
+        window.removeEventListener('mousemove', move)
+        window.removeEventListener('mouseup', up)
+        clearPreview()
+        if (sameRange(current)) return
+        D.anchor = columnName(current.startColumn) + current.startRow
+        D.cell = columnName(current.endColumn) + current.endRow
+        D.clickedCell = ''
+        act('project/copy', { source: rangeText(source), target: rangeText(current) })
+      }
+      window.addEventListener('mousemove', move)
+      window.addEventListener('mouseup', up)
     }
 
     function moveSelection (rowDelta: number, columnDelta: number, extend?: boolean): void {
@@ -1019,6 +1734,7 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
       var column = Math.min(maxColumn, Math.max(1, current.column + columnDelta))
       D.cell = columnName(column) + row
       if (!extend) D.anchor = D.cell
+      D.clickedCell = ''
       render()
       focusGrid()
     }
@@ -1214,6 +1930,7 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
 
     function startEdit (ref: string, initial: string): void {
       if (!D.book) return
+      D.clickedCell = ''
       D.editing = ref
       D.editValue = String(initial || '')
       render()
@@ -1393,6 +2110,9 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
         h('span', { class: 'xls2-status-item' }, t('xls2.sum') + ': ' + roundNumber(sum)),
         stats,
         h('span', { class: 'xls2-status-spacer' }),
+        sheetFrozenRows() || sheetFrozenColumns()
+          ? h('span', { class: 'xls2-status-item xls2-frozen-status' }, t('xls2.frozenStatus', { rows: sheetFrozenRows(), columns: sheetFrozenColumns() }))
+          : null,
         h('span', { class: 'xls2-status-item xls2-zoom' },
           h('button', { class: 'btn small ghost', 'aria-label': t('pp2.zoomOut'), onclick: function () { D.zoom = Math.max(0.5, (D.zoom || 1) - 0.1); render() } }, '−'),
           h('span', null, Math.round((D.zoom || 1) * 100) + '%'),
@@ -1407,8 +2127,16 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
     function aiPanel (): any {
       if (!D.aiOpen) return null
       var summary = Array.isArray(D.aiSummary) ? D.aiSummary : []
+      var chips = [
+        { key: 'xls2.chipCheck', prompt: '检查当前工作表的公式错误、占位文本、重复表头和空区域，并给出修复操作。' },
+        { key: 'xls2.chipSummary', prompt: '给当前数据补一个汇总区：用公式计算合计、平均值和关键占比，并保留一位小数。' },
+        { key: 'xls2.chipFormat', prompt: '统一当前表格格式：表头加粗并填浅色，金额保留两位小数，关键指标适度强调，保持可读性。' },
+      ]
       return h('aside', { class: 'xls2-ai' },
         h('div', { class: 'xls2-ai-head' }, t('xls2.ai')),
+        h('div', { class: 'office-quick-prompts', role: 'group', 'aria-label': t('office.quickPrompts') }, chips.map(function (chip: any) {
+          return h('button', { class: 'office-chip', type: 'button', disabled: D.busy, onclick: function () { D.aiInstruction = chip.prompt; render() } }, t(chip.key))
+        })),
         h('textarea', {
           class: 'xls2-ai-input', rows: 4, placeholder: t('xls2.aiHint'), 'aria-label': t('xls2.aiInstruction'),
           value: D.aiInstruction,
@@ -1421,13 +2149,54 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
             h('option', { value: 'book', selected: D.aiScope === 'book' }, t('xls2.aiScopeBook')))),
         h('div', { class: 'xls2-ai-actions' },
           h('button', { class: 'btn small', disabled: D.busy, onclick: function () { applyInstruction(true) } }, t('xls2.aiPreview')),
-          h('button', { class: 'btn small primary', disabled: D.busy, onclick: function () { applyInstruction(false) } }, t('xls2.aiApply'))),
+          h('button', { class: 'btn small primary', disabled: D.busy, onclick: function () { applyInstruction(false) } }, t('xls2.aiApply')),
+          h('button', { class: 'btn small', disabled: D.busy, onclick: addAiQueue }, t('office.queueAdd'))),
         summary.length
           ? h('div', { class: 'xls2-ai-summary' },
             h('strong', null, t('xls2.aiSummary')),
             summary.map(function (line: string) { return h('div', null, line) }))
           : null,
+        changesBox(),
+        issueBox(),
+        aiQueueBox(),
         revisionsBox())
+    }
+
+    /** 把当前指令加入队列，稍后按需逐条执行。 */
+    function addAiQueue (): void {
+      var instruction = String(D.aiInstruction || '').trim()
+      if (!instruction) { toast(t('xls2.aiNoInstruction'), 'error'); return }
+      if (!Array.isArray(D.aiQueue)) D.aiQueue = []
+      if (D.aiQueue.length >= 20) { toast(t('office.queueFull'), 'error'); return }
+      D.aiQueue.push(instruction)
+      D.aiInstruction = ''
+      render()
+    }
+
+    function aiQueueBox (): any {
+      var list = Array.isArray(D.aiQueue) ? D.aiQueue : []
+      if (!list.length) return null
+      return h('div', { class: 'office-queue-box' },
+        h('div', { class: 'office-queue-head' }, h('strong', null, t('office.queueTitle')), h('span', { class: 'muted' }, String(list.length))),
+        list.map(function (item: string, index: number) {
+          return h('div', { class: 'office-queue-row' },
+            h('span', { class: 'ellipsis', title: item }, String(index + 1) + '. ' + item),
+            h('button', {
+              class: 'btn small', disabled: D.busy,
+              onclick: function () {
+                if (D.busy) return
+                var next = D.aiQueue.splice(index, 1)[0]
+                if (typeof next !== 'string') return
+                D.aiInstruction = next
+                render()
+                applyInstruction(false)
+              },
+            }, t('office.queueRun')),
+            h('button', {
+              class: 'btn small ghost', 'aria-label': t('common.delete'), disabled: D.busy,
+              onclick: function () { D.aiQueue.splice(index, 1); render() },
+            }, '×'))
+        }))
     }
 
     /** AI 修订历史：每条是一次可撤销的 AI 修改，回退即撤销一步。 */
@@ -1465,7 +2234,7 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
       var instruction = String(D.aiInstruction || '').trim()
       if (!instruction) { toast(t('xls2.aiNoInstruction'), 'error'); return }
       commitPending()
-      var body: any = { id: D.book.id, instruction: instruction, dryRun: dryRun }
+      var body: any = { id: D.book.id, instruction: instruction, dryRun: dryRun, baseRevision: D.book.revision }
       if (D.aiScope === 'range') {
         if (D.sheet) body.sheet = D.sheet
         body.range = rangeText(selectionRange())
@@ -1473,6 +2242,7 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
       run(api('project/apply', body), function (result) {
         if (!result) return
         D.aiSummary = Array.isArray(result.summary) ? result.summary : (result.summary ? [String(result.summary)] : [])
+        D.aiChanges = Array.isArray(result.changes) ? result.changes : []
         if (!dryRun && result.workbook) {
           D.book = result.workbook
           toast(t('xls2.aiApplied'), 'ok')
@@ -1499,6 +2269,7 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
           h('div', { class: 'xls2-sheet-area' },
             formulaBar(),
             grid(),
+            chartsBox(),
             sheetTabs()),
           aiPanel()),
         statusBar())
@@ -1532,7 +2303,7 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
       })
     }
 
-    return { page: page, back: back, openFile: openFile }
+    return { page: page, back: back, openFile: openFile, openById: openExcel }
   }
 
   ;(window as any).AwbotdshInsightExcelEditor = { install: install }

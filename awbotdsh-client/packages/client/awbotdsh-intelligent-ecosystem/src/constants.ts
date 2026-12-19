@@ -5,6 +5,7 @@ import type {
   InsightScope,
   InsightSourceKind,
 } from './types.ts'
+import { PLATFORM_LABELS as CONTRACT_PLATFORM_LABELS } from './contracts.generated.ts'
 
 /** 两个工具共用一套采集模式，但配置按采集目的分治（同平台侧口径）。 */
 export const SCOPES: readonly InsightScope[] = ['hotspot', 'trend']
@@ -78,21 +79,9 @@ export function defaultPurposeForKind(kind: InsightSourceKind, scope: InsightSco
 export const SOCIAL_PLATFORMS = ['xiaohongshu', 'toutiao', 'douyin', 'weixin', 'shipinhao', 'weibo', 'bilibili', 'zhihu'] as const
 export const ECOM_PLATFORMS = ['taobao', 'tmall', 'jd', 'pinduoduo', '1688', 'douyinxiao'] as const
 
+/** 平台名基底来自契约快照；custom/unknown 是本插件独有的采集源，契约里没有。 */
 export const PLATFORM_LABELS: Record<string, string> = {
-  xiaohongshu: '小红书',
-  toutiao: '头条',
-  douyin: '抖音',
-  weixin: '微信公众号',
-  shipinhao: '视频号',
-  weibo: '微博',
-  bilibili: 'B站',
-  zhihu: '知乎',
-  taobao: '淘宝',
-  tmall: '天猫',
-  jd: '京东',
-  pinduoduo: '拼多多',
-  '1688': '1688',
-  douyinxiao: '抖音小店',
+  ...CONTRACT_PLATFORM_LABELS,
   custom: '自定义站点',
   unknown: '未知来源',
 }

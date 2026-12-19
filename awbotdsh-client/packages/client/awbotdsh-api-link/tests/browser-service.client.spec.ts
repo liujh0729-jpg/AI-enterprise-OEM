@@ -134,6 +134,13 @@ describe('browser service boundaries', () => {
     expect(record(records(capabilities.profiles)[0]?.proxy)).toEqual({ mode: 'proxy', host: 'proxy.local', hasPassword: true })
     expect(list(unified.tools)).toContain('awbotdsh_rpa_act')
     expect(list(unified.channels)).toEqual(['managed', 'desktop'])
+    // 已实现的能力必须在能力清单里可见：markdown 读取、指纹重定位与导航限速。
+    const actions = record(capabilities.actions)
+    const resilience = record(capabilities.resilience)
+    expect(list(actions.read)).toContain('markdown')
+    expect(strOf(resilience.adaptiveRelocation)).toContain('relocated')
+    expect(strOf(resilience.navigationThrottle)).toContain('3 attempts')
+    expect(strOf(resilience.markdownRead)).toContain('remaining')
     expect(JSON.stringify(capabilities)).not.toContain('passwordCipher')
     expect(JSON.stringify(capabilities)).not.toContain('cdpPort')
   })
@@ -212,6 +219,99 @@ describe('browser service boundaries', () => {
     expect(escaped.length).toBeLessThanOrEqual(24_000)
     expect(JSON.parse(escaped)).toMatchObject({ truncated: true })
     expect(escaped).not.toContain('<')
+  })
+
+  it('reads Markdown from the main content and reports what a truncation left behind', async () => {
+    const long = 'Paragraph text. '.repeat(2000)
+    const expressions: string[] = []
+    const service = new BrowserAutomationService(deps({
+      wsClient: {
+        listPages: async () => [{ id: 'tab-1', targetId: 'tab-1', url: 'https://example.com/doc' }],
+        browserSession: async () => session({
+          call: async (_method: string, params: Record<string, unknown>) => {
+            expressions.push(strOf(params.expression))
+            return { result: { value: { ok: true, matched: true, value: long, truncated: false } } }
+          },
+        }),
+      },
+    }))
+    const result = await service.read({ mode: 'markdown', maxChars: 1_000 })
+    expect(result.mode).toBe('markdown')
+    expect(result.truncated).toBe(true)
+    expect(typeof result.text).toBe('string')
+    expect((result.text as string).length).toBeLessThanOrEqual(1_000)
+    expect((result.text as string).endsWith(' ')).toBe(false)
+    expect(result.remaining).toBe(long.length - (result.text as string).length)
+    expect(result.chunks).toBeGreaterThan(1)
+    expect(expressions[0]).toContain('"mode":"markdown"')
+    expect(expressions[0]).toContain('"main":true')
+  })
+
+  it('does not convert an unsupported read mode', async () => {
+    const service = new BrowserAutomationService(deps())
+    await expect(service.read({ mode: 'screenshot' })).rejects.toMatchObject({ code: 'BROWSER_ACTION_UNSUPPORTED' })
+  })
+
+  it('maps every supported read mode to its page step', async () => {
+    const steps: Record<string, unknown>[] = []
+    const service = new BrowserAutomationService(deps({
+      wsClient: {
+        listPages: async () => [{ id: 'tab-1', targetId: 'tab-1', url: 'https://example.com/' }],
+        browserSession: async () => session({
+          call: async (_method: string, params: Record<string, unknown>) => {
+            const expression = strOf(params.expression)
+            const json = expression.slice(expression.indexOf('})(') + 3, -1)
+            steps.push(record(JSON.parse(json)))
+            return { result: { value: { ok: true, matched: true, value: 'v', values: ['a'], count: 2 } } }
+          },
+        }),
+      },
+    }))
+    for (const mode of ['text', 'all', 'attribute', 'count', 'snapshot']) {
+      await service.read({ mode, selector: '#main', attribute: 'href', maxChars: 2_000 })
+    }
+    expect(steps.map(step => step.op)).toEqual(['read', 'read', 'read', 'count', 'snapshot'])
+    expect(steps[0]).toMatchObject({ mode: 'text', selectors: ['#main'] })
+    expect(steps[1]).toMatchObject({ mode: 'all' })
+    expect(steps[2]).toMatchObject({ mode: 'attribute', attribute: 'href' })
+    expect(steps[4]).toMatchObject({ maxElements: 100 })
+  })
+
+  it('maps each act action to its bounded page step', async () => {
+    const steps: Record<string, unknown>[] = []
+    const service = new BrowserAutomationService(deps({
+      wsClient: {
+        listPages: async () => [{ id: 'tab-1', targetId: 'tab-1', url: 'https://example.com/' }],
+        browserSession: async () => session({
+          call: async (_method: string, params: Record<string, unknown>) => {
+            const expression = strOf(params.expression)
+            const json = expression.slice(expression.indexOf('})(') + 3, -1)
+            const step = record(JSON.parse(json))
+            steps.push(step)
+            if (step.op === 'count') return { result: { value: { ok: true, count: 0 } } }
+            return { result: { value: { ok: true, matched: true } } }
+          },
+        }),
+      },
+    }))
+    await service.act({ action: 'fill', selector: '#name', value: 'Ada' })
+    await service.act({ action: 'select', selector: '#city', value: 'Paris' })
+    await service.act({ action: 'check', selector: '#agree', value: true })
+    await service.act({ action: 'wait', selector: '#done', gone: true, visible: false, timeoutMs: 50_000 })
+    await service.act({ action: 'press', selector: '#search', key: 'Escape' })
+    await service.act({ action: 'scroll', direction: 'up' })
+    await service.act({ action: 'submit', selector: '#form' })
+    await service.act({ action: 'focus', selector: '#email' })
+    expect(steps.filter(step => step.op !== 'count')).toEqual([
+      { op: 'fill', selectors: ['#name'], value: 'Ada' },
+      { op: 'select', selectors: ['#city'], value: 'Paris' },
+      { op: 'check', selectors: ['#agree'], checked: true },
+      { op: 'wait', selectors: ['#done'], gone: true, visible: false, timeoutMs: 20_000 },
+      { op: 'press', key: 'Escape', selectors: ['#search'] },
+      { op: 'scroll', direction: 'up' },
+      { op: 'submit', selectors: ['#form'] },
+      { op: 'focus', selectors: ['#email'] },
+    ])
   })
 
   it('forwards the operation signal into page CDP calls', async () => {

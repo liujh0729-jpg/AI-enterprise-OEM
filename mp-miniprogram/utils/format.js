@@ -1,22 +1,22 @@
-const ORDER_STATUS = {
+var ORDER_STATUS = {
   PENDING_PAYMENT: "待付款",
   PAID: "待发货",
   SHIPPED: "已发货",
   COMPLETED: "已完成",
-  CANCELLED: "已取消",
+  CANCELLED: "已取消"
 };
 
-const AFTER_SALE_STATUS = {
+var AFTER_SALE_STATUS = {
   PENDING: "待审核",
   AGREED: "待退货",
   REJECTED: "已驳回",
   REFUNDED: "已退款",
-  CANCELLED: "已撤销",
+  CANCELLED: "已撤销"
 };
 
-const AFTER_SALE_TYPE = {
+var AFTER_SALE_TYPE = {
   REFUND_ONLY: "仅退款",
-  RETURN_REFUND: "退货退款",
+  RETURN_REFUND: "退货退款"
 };
 
 function money(value) {
@@ -61,15 +61,15 @@ function orderAmountText(order) {
 }
 
 module.exports = {
-  ORDER_STATUS,
-  AFTER_SALE_STATUS,
-  AFTER_SALE_TYPE,
-  money,
-  time,
-  addressText,
-  orderStatusText,
-  orderStatusColor,
-  afterSaleStatusText,
-  afterSaleTypeText,
-  orderAmountText,
+  ORDER_STATUS: ORDER_STATUS,
+  AFTER_SALE_STATUS: AFTER_SALE_STATUS,
+  AFTER_SALE_TYPE: AFTER_SALE_TYPE,
+  money: money,
+  time: time,
+  addressText: addressText,
+  orderStatusText: orderStatusText,
+  orderStatusColor: orderStatusColor,
+  afterSaleStatusText: afterSaleStatusText,
+  afterSaleTypeText: afterSaleTypeText,
+  orderAmountText: orderAmountText
 };

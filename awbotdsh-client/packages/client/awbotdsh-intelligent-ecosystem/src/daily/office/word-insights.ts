@@ -41,7 +41,9 @@ export function blockPlainText (block: WordBlock): string {
   if (block.type === 'table') return block.rows.map(row => row.join(' | ')).join('\n')
   if (block.type === 'image') return '[图片]'
   if (block.type === 'page-break') return '[分页]'
-  return `${block.title} ${block.entries.map(entry => entry.text).join(' ')}`.trim()
+  if (block.type === 'toc') return `${block.title} ${block.entries.map(entry => entry.text).join(' ')}`.trim()
+  if (block.type === 'footnote-ref') return `[脚注 ${block.footnoteId}]`
+  return `[书签 ${block.name}]`
 }
 
 function countWords (text: string): number {

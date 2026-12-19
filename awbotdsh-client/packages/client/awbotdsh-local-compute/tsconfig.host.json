@@ -14,6 +14,7 @@
     { "path": "../../host/webserver" },
     { "path": "../../core/tools" },
     { "path": "../../subprocess/subprocess" },
+    { "path": "../../settings/settings" },
     { "path": "../awbotdsh-api-link/tsconfig.host.json" }
   ]
 }

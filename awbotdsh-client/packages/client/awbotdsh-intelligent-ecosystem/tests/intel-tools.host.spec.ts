@@ -95,6 +95,14 @@ describe('shrink', () => {
     expect(shrink([], 5)).toEqual([])
   })
 
+  it('keeps the paging total when the items array is also capped', () => {
+    const result = shrink({ total: 57, items: Array.from({ length: 25 }, (_, index) => index) }, 20) as Record<string, unknown>
+    // 结果自身的翻页总数不能被数组裁剪的 total（本页条数）覆盖。
+    expect(result.total).toBe(57)
+    expect((result.items as Record<string, unknown>).itemsTotal).toBe(25)
+    expect((result.items as { items: number[] }).items).toHaveLength(20)
+  })
+
   it('walks objects and stops below the depth ceiling', () => {
     const deep = { a: { b: { c: { d: { e: 1 } } } } }
     expect(shrink(deep, 5)).toEqual({ a: { b: { c: { d: { e: 1 } } } } })
@@ -138,7 +146,8 @@ describe('intel agent tools', () => {
       sort: 'heat',
       limit: '50',
     })
-    expect(value).toMatchObject({ ok: true, total: 25, method: 'smart', items: { total: 25 } })
+    // 外层 total 是翻页总数；数组被裁剪时的条数记在 items.itemsTotal。
+    expect(value).toMatchObject({ ok: true, total: 25, method: 'smart', items: { itemsTotal: 25 } })
   })
 
   it('clamps feed limits and stringifies typed arguments', async () => {

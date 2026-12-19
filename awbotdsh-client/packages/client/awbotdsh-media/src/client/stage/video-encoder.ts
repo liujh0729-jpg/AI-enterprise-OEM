@@ -51,24 +51,51 @@ interface MuxerOutput {
   readonly state: string
 }
 
+/** 编码选项：封装、编码器族与码率；缺省沿用 MP4 + 自动编码 + 高质量。 */
+export interface EncodeOptions {
+  readonly container?: 'mp4' | 'webm' | 'mov'
+  /** 期望的编码器族顺序；不可用时退回其余可用编码。 */
+  readonly codecs?: readonly ('avc' | 'hevc' | 'av1' | 'vp9' | 'vp8')[]
+  /** 目标码率（kbps）；缺省用封装的默认质量。 */
+  readonly bitrateKbps?: number
+  /**
+   * 实际使用的编码器族与首选不同时调用（如首选 HEVC 但浏览器只支持 AVC）：
+   * 调用方据此提示用户按实际编码而不是所选编码封装输出。
+   */
+  readonly onCodecFallback?: (requested: readonly string[], actual: string) => void
+}
+
+/** 封装名 → mediabunny 输出格式。 */
+function outputFormatOf(container: EncodeOptions['container'], mediabunny: Record<string, unknown>): unknown {
+  if (container === 'webm') return new (mediabunny.WebMOutputFormat as new () => unknown)()
+  if (container === 'mov') return new (mediabunny.MovOutputFormat as new () => unknown)()
+  return new (mediabunny.Mp4OutputFormat as new () => unknown)()
+}
+
 /**
  * 打开一个 MP4 帧编码器。
  *
  * @param width - 偶数宽。
  * @param height - 偶数高。
  * @param fps - 帧率。
+ * @param options - 封装、编码器族与码率
  * @returns 编码器；浏览器不支持 WebCodecs 或封装器加载失败时返回 null。
  */
-export async function openFrameEncoder(width: number, height: number, fps: number): Promise<FrameEncoder | null> {
+export async function openFrameEncoder(width: number, height: number, fps: number, options: EncodeOptions = {}): Promise<FrameEncoder | null> {
   const support = webCodecs()
   const Encoder = support.VideoEncoder
   const Frame = support.VideoFrame
   if (!Encoder || !Frame) return null
   const mediabunny = await import('mediabunny').catch(() => null)
   if (!mediabunny) return null
-  const { BufferTarget, CanvasSource, Mp4OutputFormat, Output, getFirstEncodableVideoCodec } = mediabunny
-  const codec = await getFirstEncodableVideoCodec(['avc', 'av1', 'vp9'], { width, height })
+  const { BufferTarget, CanvasSource, Output, getFirstEncodableVideoCodec } = mediabunny
+  // 用户选择的编码器族排在前面，其余作为后备。
+  type CodecFamily = 'avc' | 'hevc' | 'av1' | 'vp9' | 'vp8'
+  const preferred = (options.codecs ?? []) as readonly CodecFamily[]
+  const candidates = [...preferred, 'avc', 'av1', 'vp9'].filter((name, i, all): name is CodecFamily => all.indexOf(name) === i && name !== 'hevc')
+  const codec = await getFirstEncodableVideoCodec(candidates, { width, height })
   if (!codec) return null
+  if (preferred.length > 0 && !(preferred as readonly string[]).includes(codec)) options.onCodecFallback?.(preferred, codec)
 
   const canvas = document.createElement('canvas')
   canvas.width = width
@@ -76,8 +103,16 @@ export async function openFrameEncoder(width: number, height: number, fps: numbe
   const context = canvas.getContext('2d')
   if (!context) return null
 
-  const muxer = new Output({ format: new Mp4OutputFormat(), target: new BufferTarget() }) as unknown as MuxerOutput
-  const source = new CanvasSource(canvas, { codec, quality: 'high', keyFrameInterval: 2, latencyMode: 'quality' })
+  const muxer = new Output({
+    format: outputFormatOf(options.container, mediabunny as unknown as Record<string, unknown>) as never,
+    target: new BufferTarget(),
+  }) as unknown as MuxerOutput
+  const source = new CanvasSource(canvas, {
+    codec,
+    ...(options.bitrateKbps ? { bitrate: options.bitrateKbps * 1000 } : { quality: 'high' }),
+    keyFrameInterval: 2,
+    latencyMode: 'quality',
+  })
   muxer.addVideoTrack(source, { frameRate: fps })
   await muxer.start()
 
@@ -95,8 +130,9 @@ export async function openFrameEncoder(width: number, height: number, fps: numbe
     async finish(): Promise<Blob> {
       await muxer.finalize()
       const buffer = muxer.target.buffer
-      if (!buffer) throw new Error('MP4 文件生成失败')
-      return new Blob([buffer], { type: 'video/mp4' })
+      if (!buffer) throw new Error('视频文件生成失败')
+      const type = options.container === 'webm' ? 'video/webm' : options.container === 'mov' ? 'video/quicktime' : 'video/mp4'
+      return new Blob([buffer], { type })
     },
     cancel: (): void => {
       cancelled = true

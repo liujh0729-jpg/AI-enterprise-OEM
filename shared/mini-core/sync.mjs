@@ -57,6 +57,7 @@ export function es5Violations(text) {
   return bans.filter((ban) => ban[0].test(code)).map((ban) => ban[1]);
 }
 
+
 /** 真源越界的报告文本；null 表示合格。sync 与架构检查共用同一份判定。 */
 export function sourceViolationReport() {
   const bad = es5Violations(readFileSync(source, 'utf8'));

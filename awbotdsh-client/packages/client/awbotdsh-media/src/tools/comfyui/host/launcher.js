@@ -6,7 +6,7 @@ import {
 
 const isFile = path => fileExists(path);
 const isDirectory = path => directoryExists(path);
-const launchExtensions = new Set(['.exe', '.bat', '.cmd', '.ps1', '.lnk']);
+const launchExtensions = new Set(['.exe', '.bat', '.cmd', '.ps1']);
 const isLaunchFile = path => launchExtensions.has(extname(path).toLowerCase());
 const launcherHint = /comfy|aki|绘世|启动|launcher|^(run|start)([_. -]|$)/i;
 const maintenanceEntry = /^unins|(?:^|[ _.-])(?:uninstall|setup|update|updater|crashpad)(?:[ _.-]|$)/i;
@@ -19,7 +19,7 @@ export async function inspectInstallation(input, { automatic = false } = {}) {
   const selected = resolve(input);
   const file = await isFile(selected);
   if (file && !isLaunchFile(selected) && basename(selected).toLowerCase() !== 'main.py') {
-    throw new Error('请选择 exe、bat、cmd、ps1、lnk 启动文件，或 ComfyUI 的 main.py');
+    throw new Error('请选择 exe、bat、cmd、ps1 启动文件，或 ComfyUI 的 main.py');
   }
   let folder = file ? dirname(selected) : selected;
   if (!await isDirectory(folder)) throw new Error('所选路径不存在或不是文件夹');
@@ -116,7 +116,7 @@ ${kind === 'folder' ? `$dialog = New-Object System.Windows.Forms.FolderBrowserDi
 $dialog.Description = '选择启动器或 ComfyUI 安装目录'
 $dialog.ShowNewFolderButton = $false` : `$dialog = New-Object System.Windows.Forms.OpenFileDialog
 $dialog.Title = '选择启动器、启动脚本或 ComfyUI main.py'
-$dialog.Filter = '启动入口|*.exe;*.bat;*.cmd;*.ps1;*.lnk;main.py|所有文件|*.*'
+$dialog.Filter = '启动入口|*.exe;*.bat;*.cmd;*.ps1;main.py|所有文件|*.*'
 $dialog.DereferenceLinks = $false
 $dialog.CheckFileExists = $true`}
 try { if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Write(${kind === 'folder' ? '$dialog.SelectedPath' : '$dialog.FileName'}) } }
@@ -148,11 +148,6 @@ export function launchCommand(target, address) {
   // Windows PowerShell can silently exit before executing a script when created with
   // DETACHED_PROCESS. File-backed stdio + unref still allow it to outlive the host.
   if (extension === '.ps1') return { command: 'powershell.exe', args: ['-NoProfile', '-File', target.path], options: { detached: false } };
-  if (extension === '.lnk') {
-    const script = "$ErrorActionPreference = 'Stop'; try { Start-Process -FilePath $env:DSH_COMFY_LAUNCH_PATH -ErrorAction Stop } catch { [Console]::Error.WriteLine($_); exit 1 }";
-    return { command: 'powershell.exe', args: ['-NoProfile', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
-      options: { detached: false, env: { DSH_COMFY_LAUNCH_PATH: target.path } } };
-  }
   throw new Error('不支持的启动文件类型，请重新选择');
 }
 

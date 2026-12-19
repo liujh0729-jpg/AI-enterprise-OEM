@@ -131,6 +131,23 @@ describe('insight collector', () => {
     expect(snapshot.runs[0]?.mode).toBe('manual')
   })
 
+  it('dispose 清掉启动定时器，卸载后不再触发采集', async () => {
+    if (!store) throw new Error('store missing')
+    await store.mutate((db) => { db.subscriptions.push(subscription()) })
+    vi.useFakeTimers()
+    try {
+      const service = collector()
+      service.start()
+      service.dispose()
+      // 5 秒后的首次 tick 与每分钟的定时 tick 都不应再跑
+      await vi.advanceTimersByTimeAsync(65_000)
+      expect(store.snapshot().runs).toHaveLength(0)
+      expect(store.snapshot().subscriptions[0]?.lastRunAt).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('aborts in-flight collection when the plugin is disposed', async () => {
     if (!store) throw new Error('store missing')
     let aborted = false

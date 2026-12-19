@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import { SdkErrorCode, SdkHttpError } from '@modelcontextprotocol/client'
 import {
-  describeError, eventStreamRefused, McpLocalError, mcpRequestError, redactSecrets, sessionRejected,
+  describeError, errorText, eventStreamRefused, McpLocalError, mcpRequestError, McpToolError, redactSecrets, sessionRejected,
 } from '@deepseek-ai/dsh-mcp-client/src/diagnostic.ts'
 import { withDeadline } from '@deepseek-ai/dsh-mcp-client/src/deadline.ts'
 import { MissingTemplateValue, resolveTemplateString } from '@deepseek-ai/dsh-mcp-client/src/templates.ts'
@@ -81,11 +81,41 @@ describe('local failure codes', () => {
   it('keeps the original failure as cause only when no redaction applies', () => {
     const failure = new Error('rejected secret-value')
     expect(mcpRequestError(failure, 'resources/read')).toMatchObject({
-      message: 'MCP resources/read failed: Error: rejected secret-value', cause: failure,
+      message: 'MCP resources/read failed [MCP_REQUEST_FAILED]: rejected secret-value', cause: failure,
     })
     const redacted = mcpRequestError(failure, 'resources/read', text => text.replace('secret-value', '[redacted]'))
-    expect(redacted.message).toBe('MCP resources/read failed: Error: rejected [redacted]')
+    expect(redacted.message).toBe('MCP resources/read failed [MCP_REQUEST_FAILED]: rejected [redacted]')
     expect(redacted.cause).toBeUndefined()
+  })
+})
+
+describe('errorText', () => {
+  it('keeps the error message but drops the cause chain', () => {
+    const cause = new Error('connect ECONNREFUSED 127.0.0.1:8932')
+    const outer = new TypeError('fetch failed', { cause })
+    expect(errorText(outer)).toBe('TypeError: fetch failed')
+  })
+
+  it('reduces URLs to their origin and replaces absolute paths', () => {
+    expect(errorText(new Error('GET https://mcp.example.com/v1/sse?token=abc#frag failed')))
+      .toBe('GET https://mcp.example.com failed')
+    expect(errorText(new Error('cannot read C:\\Users\\admin\\secret\\config.json')))
+      .toBe('cannot read <path>')
+    expect(errorText(new Error('cannot read /home/admin/secret/config.json')))
+      .toBe('cannot read <path>')
+  })
+
+  it('keeps a stable code or error name in front of the reason', () => {
+    expect(errorText(new McpToolError('server said no', 'MCP_TOOL_ERROR'))).toBe('MCP_TOOL_ERROR: server said no')
+    expect(errorText(new RangeError('depth'))).toBe('RangeError: depth')
+    expect(errorText('wire literal')).toBe('wire literal')
+  })
+
+  it('collapses line breaks and bounds the reason', () => {
+    expect(errorText(new Error('first\nsecond'))).toBe('first second')
+    const long = errorText(new Error('x'.repeat(500)))
+    expect(long.length).toBe(301)
+    expect(long.endsWith('…')).toBe(true)
   })
 })
 

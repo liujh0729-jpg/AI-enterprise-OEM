@@ -1,6 +1,7 @@
 const app = getApp();
 const api = require("../../utils/api");
 const auth = require("../../utils/auth");
+const pay = require("../../utils/pay");
 const session = require("../../utils/session");
 
 function emptyParty() {
@@ -227,18 +228,14 @@ Page({
       )
       .then((created) => {
         if (created && created.payParams) {
-          return new Promise((resolve, reject) => {
-            wx.requestPayment(
-              Object.assign({}, created.payParams, {
-                success: resolve,
-                fail: reject,
-              })
-            );
-          })
+          return pay
+            .requestPayment(created.payParams)
             .then(() => this.afterCreated(created))
-            .catch(() => {
+            .catch((error) => {
+              // 取消与失败都只让顾客知道「订单已创建、可重付」，原文不进提示。
+              const cancelled = !!(error && error.cancelled);
               wx.showModal({
-                title: "支付未完成",
+                title: cancelled ? "已取消支付" : "支付未完成",
                 content: "订单已创建，可在「我的订单」里重新支付",
                 showCancel: false,
                 success: () => this.afterCreated(created),

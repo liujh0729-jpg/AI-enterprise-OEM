@@ -22,7 +22,7 @@ export class Store {
   repo:MarkdownRepo
   constructor(public root:string){this.repo=new MarkdownRepo(root)}
   read(id:string){const entry=this.entries.get(id);if(!entry)throw new Error('知识不存在');return this.repo.read(entry.file)}
-  local(...parts:string[]) {const p=path.resolve(this.root,...parts);if(p!==this.root&&!p.startsWith(this.root+path.sep))throw new Error('路径超出知识目录');return p}
+  local(...parts:string[]) {const p=path.resolve(this.root,...parts);if(parts.some(part=>/^[a-zA-Z]:/.test(part))||path.isAbsolute(parts[0]??'')||(p!==this.root&&!p.startsWith(this.root+path.sep)))throw new Error('路径超出知识目录');return p}
   async init(){for(const d of ['notes','cards','tools','sources','.awbotdsh-kb/jobs','.awbotdsh-kb/revisions','.awbotdsh-kb/staging'])await fs.mkdir(this.local(d),{ recursive:true });const selected=await createEngine(this.root,data=>atomic(this.local('.awbotdsh-kb','index.sqlite'),data));this.engine=selected.engine;this.engineWarning=selected.warning||'';this.tools=await json(this.local('tools','catalog.json'),[]);await this.rebuild();return this}
   async rebuild(){this.revision++;this.entries.clear();this.warnings=this.engineWarning?[this.engineWarning]:[];this.engine.reset();for(const file of await this.repo.files()){try{await this.repo.synchronize(file);const e=this.repo.read(file);if(this.entries.has(e.id))throw new Error('重复 ID');this.entries.set(e.id,this.repo.metadata(e));this.index(e)}catch(e){this.warnings.push(`${file}：${text(record(e).message)}`)}}await this.flush();this.warnings.push(...await restoreRecallIndex(this.root,this.engine));return { count:this.entries.size,warnings:this.warnings }}
   index(e:Entry){this.engine.index(e);this.revision++}

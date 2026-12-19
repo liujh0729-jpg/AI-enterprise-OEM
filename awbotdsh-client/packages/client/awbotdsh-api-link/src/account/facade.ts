@@ -86,14 +86,6 @@ export class LinkStore {
     return status
   }
 
-  async login(baseUrl: unknown, username: unknown, password: unknown) {
-    const status = await this.account.login(baseUrl, username, password)
-    await this.models.applyGrant({})
-    void this.models.sync(true)
-    this.commands?.start()
-    return status
-  }
-
   async switchServer(baseUrl: unknown) {
     this.commands?.stopHeartbeat()
     const status = await this.account.switchServer(baseUrl)

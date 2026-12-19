@@ -3590,26 +3590,6 @@ model WorkbuddyHostPairCode {
   @@map("workbuddy_host_pair_codes")
 }
 
-/// Bot 主机·平台模型授权（B 方案）：用户/管理员在平台选一个模型渠道 + 模型，
-/// 主机心跳时把该渠道的真实密钥一次性下发给客户端，客户端按「平台渠道」使用；
-/// 平台只在这里记录授权关系，不保存客户端本地配置。
-model WorkbuddyHostModelGrant {
-  id        Int      @id @default(autoincrement())
-  userId    String   @map("user_id") @db.VarChar(64)
-  hostId    Int      @unique @map("host_id")
-  /// 指向 content_model_channels；-1 为本站内置渠道（LocalAPI）
-  channelId Int      @map("channel_id")
-  model     String   @db.VarChar(128)
-  enabled   Boolean  @default(true)
-  /// default＝跟随平台默认文本模型 / platform＝平台为本机授权 / client＝客户端改动同步上来
-  source    String   @default("platform") @db.VarChar(16)
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
-
-  @@index([userId, enabled])
-  @@map("workbuddy_host_model_grants")
-}
-
 model AiCallAccount {
   id             Int                    @id @default(autoincrement())
   createdBy      String                 @map("created_by") @db.VarChar(64)

@@ -65,8 +65,11 @@ function exitText (exitCode: number | null): string {
   return exitCode === null ? '被中断' : `退出码 ${exitCode}`
 }
 
-/** 只读命令统一走这里：收集输出、超时 kill，失败原因写成人能照做的提示。 */
-async function runGit (
+/**
+ * 一条 git 命令的执行入口（工作树策略也复用它）：收集输出、超时 kill。
+ * 启动失败或超时抛错，普通非零退出码原样返回给调用方判断。
+ */
+export async function runGit (
   executor: CodeExecutor,
   cwd: string,
   args: string,

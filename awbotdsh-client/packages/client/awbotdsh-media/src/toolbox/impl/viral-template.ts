@@ -1,6 +1,7 @@
 import { writeFile } from 'node:fs/promises'
 import type { ToolExecutor } from '../fields.js'
 import type { ToolRun } from '../run.js'
+import { quoteFilterPath } from '../../media/filter-escape.js'
 import { oneOf, text, uploads } from './shared.js'
 
 /** 强调色：进度条用 ffmpeg 的 0xRRGGBB。 */
@@ -84,7 +85,7 @@ async function runViralTemplate(input: Record<string, unknown>, run: ToolRun): P
       cta: wantCta ? cta : '',
     }), 'utf8')
     const barHeight = Math.max(6, Math.round((info.height || 1920) / 120))
-    const filters = [`ass=${assFile.path.replace(/\\/g, '/').replace(/:/g, '\\:')}`]
+    const filters = [`ass=filename=${quoteFilterPath(assFile.path)}`]
     if (wantProgress) {
       filters.push(`drawbox=x=0:y=ih-${barHeight}:w='iw*t/${duration}':h=${barHeight}:color=${accent}@0.9:t=fill`)
     }

@@ -20,10 +20,15 @@ export async function transactionalFiles(repo: MarkdownRepo, changes: Record<str
       changed.push(file)
     }
   } catch (error) {
+    // 回滚必须尽力完成：单个文件恢复失败不能让其余文件停留在半写状态，也不能掩盖原始错误。
+    const failures: string[] = []
     for (const file of changed.reverse()) {
-      if (before[file] === null) await fs.rm(repo.local(file), { force: true })
-      else await atomic(repo.local(file), before[file])
+      try {
+        if (before[file] === null) await fs.rm(repo.local(file), { force: true })
+        else await atomic(repo.local(file), before[file])
+      } catch (restoreError) { failures.push(`${file}：${text(record(restoreError).message)}`) }
     }
+    if (failures.length) throw new Error(`写入失败且回滚未完成（原错误：${text(record(error).message)}）：${failures.join('；')}`)
     throw error
   }
   return backup

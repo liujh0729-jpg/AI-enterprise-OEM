@@ -42,8 +42,9 @@ export class RoutingTable {
     return [...this.buckets.values()].flat().sort((a, b) => b.lastSeen - a.lastSeen)
   }
 
+  /** 桶内节点副本，最久未见者在前：调用方据此决定先探活谁、淘汰谁。 */
   bucket(count: number): RoutingNode[] {
-    return [...(this.buckets.get(count) ?? [])]
+    return [...(this.buckets.get(count) ?? [])].sort((a, b) => a.lastSeen - b.lastSeen)
   }
 
   /**

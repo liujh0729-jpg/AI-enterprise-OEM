@@ -35,14 +35,25 @@ function writeJson(key, value) {
   }
 }
 
+// 这个地址会承载之后所有公开请求（站点码、参与人 id），所以只收 https；明文 http 仅限本机回环。
+function assertApiBase(base) {
+  var loopback = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(base);
+  if (base && !/^https:\/\//i.test(base) && !loopback) {
+    throw new Error("服务器地址需以 https:// 开头（本机调试可用 http://localhost）");
+  }
+  return base;
+}
+
 function getApiBase() {
   var saved = String(wx.getStorageSync(API_BASE_KEY) || "").trim();
   var base = saved || String(CONFIG.apiBase || "");
-  return base.replace(/\/+$/, "");
+  // 兜底值来自 config.js，同样要校验，否则明文 http 可从配置绕过。
+  return assertApiBase(base.replace(/\/+$/, ""));
 }
 
 function setApiBase(value) {
-  wx.setStorageSync(API_BASE_KEY, String(value || "").trim());
+  var base = assertApiBase(String(value || "").trim().replace(/\/+$/, ""));
+  wx.setStorageSync(API_BASE_KEY, base);
 }
 
 function getSiteCode() {

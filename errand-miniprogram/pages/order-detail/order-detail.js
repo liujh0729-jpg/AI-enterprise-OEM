@@ -1,6 +1,7 @@
 const api = require("../../utils/api");
 const auth = require("../../utils/auth");
 const fmt = require("../../utils/format");
+const pay = require("../../utils/pay");
 
 Page({
   data: {
@@ -55,15 +56,15 @@ Page({
           wx.showToast({ title: (created && created.message) || "暂不能在线支付", icon: "none" });
           return null;
         }
-        return new Promise((resolve, reject) => {
-          wx.requestPayment(
-            Object.assign({}, created.payParams, { success: resolve, fail: reject })
-          );
-        });
+        return pay.requestPayment(created.payParams);
       })
       .then(() => this.load())
       .catch((error) => {
-        wx.showToast({ title: (error && error.message) || "支付未完成", icon: "none" });
+        // 取消与失败分开提示：取消不当作错误，原文只留在错误对象上。
+        wx.showToast({
+          title: (error && error.cancelled ? "已取消支付" : (error && error.message)) || "支付未完成",
+          icon: "none",
+        });
       })
       .then(() => this.setData({ paying: false }));
   },
@@ -78,15 +79,14 @@ Page({
           wx.showToast({ title: (created && created.message) || "暂不能补款", icon: "none" });
           return null;
         }
-        return new Promise((resolve, reject) => {
-          wx.requestPayment(
-            Object.assign({}, created.payParams, { success: resolve, fail: reject })
-          );
-        });
+        return pay.requestPayment(created.payParams);
       })
       .then(() => this.load())
       .catch((error) =>
-        wx.showToast({ title: (error && error.message) || "补款未完成", icon: "none" })
+        wx.showToast({
+          title: (error && error.cancelled ? "已取消补款" : (error && error.message)) || "补款未完成",
+          icon: "none",
+        })
       )
       .then(() => this.setData({ paying: false }));
   },

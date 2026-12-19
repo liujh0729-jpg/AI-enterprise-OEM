@@ -6,32 +6,122 @@ import { mkdir, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pluginRoot } from '../../settings.ts'
 import { JsonDatabase } from '../../shared/json-database.ts'
-import type { CodePackageManager, CodeProject, CodeProjectKind, CodeRun, CodeRunKind, CodeRunStatus } from './types.ts'
+import type {
+  CodePackageManager,
+  CodePlanStatus,
+  CodePlanTask,
+  CodePlanTaskStatus,
+  CodeProject,
+  CodeProjectKind,
+  CodeRun,
+  CodeRunKind,
+  CodeRunStatus,
+  CodeWorkflowPlan,
+} from './types.ts'
 
 interface CodeDb {
   version: 1
   nextProjectId: number
   nextRunId: number
+  nextPlanId: number
   projects: CodeProject[]
   runs: CodeRun[]
+  plans: CodeWorkflowPlan[]
 }
 
 const MAX_RUNS = 200
+const MAX_PLANS = 200
+const PLAN_STATUSES: readonly CodePlanStatus[] = ['draft', 'active', 'completed', 'archived']
+const TASK_STATUSES: readonly CodePlanTaskStatus[] = ['pending', 'in_progress', 'done', 'blocked']
 
 function emptyDb (): CodeDb {
-  return { version: 1, nextProjectId: 1, nextRunId: 1, projects: [], runs: [] }
+  return { version: 1, nextProjectId: 1, nextRunId: 1, nextPlanId: 1, projects: [], runs: [], plans: [] }
+}
+
+function normalizePlanTask (raw: unknown, index: number): CodePlanTask | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const row = raw as Record<string, unknown>
+  const title = typeof row.title === 'string' ? row.title.trim().slice(0, 300) : ''
+  if (!title) return null
+  const status = typeof row.status === 'string' && (TASK_STATUSES as readonly string[]).includes(row.status)
+    ? row.status as CodePlanTaskStatus : 'pending'
+  const verification = row.verification && typeof row.verification === 'object' && !Array.isArray(row.verification)
+    ? (() => {
+      const v = row.verification as Record<string, unknown>
+      if (typeof v.command !== 'string') return undefined
+      const exitCode = typeof v.exitCode === 'number' ? v.exitCode : null
+      return {
+        command: v.command.slice(0, 500),
+        passed: v.passed === true,
+        exitCode,
+        output: typeof v.output === 'string' ? v.output.slice(0, 12000) : '',
+        at: typeof v.at === 'string' ? v.at : new Date().toISOString(),
+      }
+    })()
+    : undefined
+  const files = Array.isArray(row.files)
+    ? row.files.flatMap(item => typeof item === 'string' && item.trim() ? [item.trim().slice(0, 200)] : []).slice(0, 40)
+    : []
+  const task: CodePlanTask = {
+    id: typeof row.id === 'string' && row.id.trim() ? row.id.trim().slice(0, 80) : `task-${index + 1}`,
+    title,
+    status,
+    ...(typeof row.description === 'string' && row.description.trim() ? { description: row.description.slice(0, 4000) } : {}),
+    ...(files.length ? { files } : {}),
+    ...(typeof row.testCommand === 'string' && row.testCommand.trim() ? { testCommand: row.testCommand.slice(0, 500) } : {}),
+    ...(typeof row.acceptance === 'string' && row.acceptance.trim() ? { acceptance: row.acceptance.slice(0, 1000) } : {}),
+    ...(typeof row.notes === 'string' && row.notes.trim() ? { notes: row.notes.slice(0, 4000) } : {}),
+    ...(typeof row.worktreePath === 'string' && row.worktreePath.trim() ? { worktreePath: row.worktreePath.slice(0, 500) } : {}),
+    ...(verification ? { verification } : {}),
+    ...(typeof row.startedAt === 'string' ? { startedAt: row.startedAt } : {}),
+    ...(typeof row.completedAt === 'string' ? { completedAt: row.completedAt } : {}),
+  }
+  return task
+}
+
+function normalizePlan (raw: unknown): CodeWorkflowPlan | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const row = raw as Record<string, unknown>
+  const id = Math.floor(Number(row.id) || 0)
+  const projectId = Math.floor(Number(row.projectId) || 0)
+  if (id <= 0 || projectId <= 0) return null
+  const title = typeof row.title === 'string' && row.title.trim() ? row.title.trim().slice(0, 200) : `计划 ${id}`
+  const goal = typeof row.goal === 'string' && row.goal.trim() ? row.goal.trim().slice(0, 2000) : title
+  const status = typeof row.status === 'string' && (PLAN_STATUSES as readonly string[]).includes(row.status)
+    ? row.status as CodePlanStatus : 'draft'
+  const tasks = Array.isArray(row.tasks)
+    ? row.tasks.map(normalizePlanTask).filter((task): task is CodePlanTask => Boolean(task)).slice(0, 200)
+    : []
+  const list = (value: unknown): string[] => Array.isArray(value)
+    ? value.flatMap(item => typeof item === 'string' && item.trim() ? [item.trim().slice(0, 500)] : []).slice(0, 50)
+    : []
+  return {
+    id, projectId, title, goal, status, tasks,
+    ...(typeof row.architecture === 'string' && row.architecture.trim() ? { architecture: row.architecture.slice(0, 4000) } : {}),
+    ...(typeof row.spec === 'string' && row.spec.trim() ? { spec: row.spec.slice(0, 20000) } : {}),
+    ...(list(row.constraints).length ? { constraints: list(row.constraints) } : {}),
+    ...(list(row.reviewFocus).length ? { reviewFocus: list(row.reviewFocus) } : {}),
+    executionMode: row.executionMode === 'subagent' ? 'subagent' : 'inline',
+    createdAt: typeof row.createdAt === 'string' ? row.createdAt : new Date().toISOString(),
+    updatedAt: typeof row.updatedAt === 'string' ? row.updatedAt : new Date().toISOString(),
+  }
 }
 
 function normalize (raw: unknown): CodeDb {
   const base = emptyDb()
   if (!raw || typeof raw !== 'object') return base
   const input = raw as Partial<CodeDb>
+  const plans = Array.isArray(input.plans)
+    ? input.plans.map(normalizePlan).filter((plan): plan is CodeWorkflowPlan => Boolean(plan))
+    : []
   return {
     version: 1,
     nextProjectId: Math.max(Number(input.nextProjectId) || 1, 1),
     nextRunId: Math.max(Number(input.nextRunId) || 1, 1),
+    nextPlanId: Math.max(Number(input.nextPlanId) || 1, plans.reduce((max, plan) => Math.max(max, plan.id), 0) + 1),
     projects: Array.isArray(input.projects) ? input.projects : [],
     runs: Array.isArray(input.runs) ? input.runs : [],
+    plans,
   }
 }
 
@@ -140,7 +230,56 @@ export class CodeStore {
       const before = db.projects.length
       db.projects = db.projects.filter(project => project.id !== id)
       db.runs = db.runs.filter(run => run.projectId !== id)
+      db.plans = db.plans.filter(plan => plan.projectId !== id)
       return { removed: db.projects.length !== before }
+    })
+  }
+
+  listPlans (projectId?: number): CodeWorkflowPlan[] {
+    return structuredClone(this.db.get().plans
+      .filter(plan => projectId === undefined || plan.projectId === projectId)
+      .slice()
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .slice(0, MAX_PLANS))
+  }
+
+  getPlan (id: number): CodeWorkflowPlan {
+    const found = this.db.get().plans.find(plan => plan.id === id)
+    if (!found) throw new Error(`研发计划 #${id} 不存在`)
+    return structuredClone(found)
+  }
+
+  addPlan (input: Omit<CodeWorkflowPlan, 'id' | 'createdAt' | 'updatedAt'>): Promise<CodeWorkflowPlan> {
+    return this.db.mutate((db) => {
+      if (!db.projects.some(project => project.id === input.projectId)) throw new Error(`编程工程 #${input.projectId} 不存在`)
+      const now = new Date().toISOString()
+      const plan: CodeWorkflowPlan = {
+        ...input,
+        id: db.nextPlanId++,
+        createdAt: now,
+        updatedAt: now,
+      }
+      db.plans.push(plan)
+      if (db.plans.length > MAX_PLANS) db.plans = db.plans.slice(-MAX_PLANS)
+      return structuredClone(plan)
+    })
+  }
+
+  updatePlan (id: number, work: (plan: CodeWorkflowPlan) => void): Promise<CodeWorkflowPlan> {
+    return this.db.mutate((db) => {
+      const plan = db.plans.find(item => item.id === id)
+      if (!plan) throw new Error(`研发计划 #${id} 不存在`)
+      work(plan)
+      plan.updatedAt = new Date().toISOString()
+      return structuredClone(plan)
+    })
+  }
+
+  removePlan (id: number): Promise<{ removed: boolean }> {
+    return this.db.mutate((db) => {
+      const before = db.plans.length
+      db.plans = db.plans.filter(plan => plan.id !== id)
+      return { removed: db.plans.length !== before }
     })
   }
 

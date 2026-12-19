@@ -1,5 +1,5 @@
 /** 原型服务：本机 JSON/资源存储、导入、增量编辑与导出。界面与工具只经由这里。 */
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pluginRoot } from '../../settings.ts'
@@ -7,6 +7,8 @@ import { pdfFromJpegs } from './pdf.ts'
 import { rasterizeSvg } from './raster.ts'
 import { renderHtml, renderMarkdown, renderSvg, renderTextSheet, type RenderAsset } from './render.ts'
 import { packPackage, readPackage } from './package.ts'
+import { designTokensOf, getDesignTemplate } from './library.ts'
+import { extractTemplateHtml, sanitizeHtml } from './html.ts'
 import {
   applyPatch,
   findNode,
@@ -26,6 +28,7 @@ import {
   type PrototypeNode,
   type PrototypeOp,
   type PrototypePage,
+  type PrototypeMediaBridge,
   type PrototypeSummaryItem,
   type TextChange,
 } from './types.ts'
@@ -65,6 +68,27 @@ function mimeOf(ext: string): string {
   return ext === 'png' ? 'image/png' : 'image/jpeg'
 }
 
+
+/** 标题与设计绑定的增量修改；systemId/templateId 传 null 表示解绑。 */
+export interface PrototypeUpdatePatch {
+  title?: string
+  expectedRevision?: number
+  systemId?: string | null
+  templateId?: string | null
+}
+
+/** 按提示词生成图片的输入：坐标与尺寸缺省时用 80,80 与 320×200。 */
+export interface GenerateImageInput {
+  prompt: string
+  pageId?: string
+  x?: number
+  y?: number
+  w?: number
+  h?: number
+  model?: string
+  size?: string
+}
+
 /** AI 设计的输入与结果：设计器由日常工作域装配，服务不直接持有模型。 */
 export interface DesignInput {
   prompt: string
@@ -84,15 +108,19 @@ export interface PrototypeDesignerLike {
 
 export interface PrototypeServiceOptions {
   root?: string
+  /** 图片生成桥：宿主注入 awbotdsh-api-link 的媒体接口；缺省时生成入口报可行动错误。 */
+  media?: PrototypeMediaBridge | null
 }
 
 export class PrototypeService {
   private readonly root: string
+  private readonly media: PrototypeMediaBridge | null
   private index: PrototypeSummaryItem[] = []
   private queue: Promise<unknown> = Promise.resolve()
 
   constructor(options: PrototypeServiceOptions = {}) {
     this.root = options.root ?? join(pluginRoot(), 'prototypes')
+    this.media = options.media ?? null
   }
 
   async init(): Promise<void> {
@@ -230,6 +258,30 @@ export class PrototypeService {
     })
   }
 
+  /**
+   * 按模板新建：模板的 example.html 成为第一页的原生 HTML，
+   * 文档记录模板与设计系统绑定，后续 AI 设计据此带上对应上下文。
+   */
+  createFromTemplate(input: { templateId: string; systemId?: string; title?: string }): Promise<PrototypeDoc> {
+    return this.enqueue(async () => {
+      const template = getDesignTemplate(input.templateId)
+      if (!template) throw new PrototypeError('template_not_found', `模板不存在：${input.templateId}`, 'import')
+      const doc = newDoc(input.title || template.name)
+      const page = doc.pages[0]
+      if (page && template.example) {
+        const extracted = extractTemplateHtml(template.example)
+        const html = sanitizeHtml(extracted.body)
+        if (html) page.html = html
+        if (extracted.styles) page.css = extracted.styles.slice(0, PROTOTYPE_LIMITS.pageCss)
+      }
+      doc.design = { templateId: template.id, ...(input.systemId ? { systemId: input.systemId } : {}) }
+      await mkdir(this.docDir(doc.id), { recursive: true })
+      await this.persist(doc.id, doc)
+      await this.writeThumb(doc.id, doc)
+      return doc
+    })
+  }
+
   /** 导入 HTML 文件包（zip）：prototype.json 为文档，assets/ 为图片原件。 */
   importPackage(bytes: Uint8Array, options: { title?: string } = {}): Promise<PrototypeDoc> {
     return this.enqueue(async () => {
@@ -262,9 +314,15 @@ export class PrototypeService {
     })
   }
 
-  update(id: string, patch: { title?: string; expectedRevision?: number }): Promise<PrototypeDoc> {
+  update(id: string, patch: PrototypeUpdatePatch): Promise<PrototypeDoc> {
     return this.mutate(id, patch.expectedRevision, (doc) => {
       if (patch.title !== undefined) doc.title = patch.title.trim().slice(0, PROTOTYPE_LIMITS.title) || doc.title
+      if (patch.systemId !== undefined || patch.templateId !== undefined) {
+        const systemId = patch.systemId === undefined ? doc.design?.systemId : patch.systemId || undefined
+        const templateId = patch.templateId === undefined ? doc.design?.templateId : patch.templateId || undefined
+        if (systemId || templateId) doc.design = { ...(systemId ? { systemId } : {}), ...(templateId ? { templateId } : {}) }
+        else delete doc.design
+      }
     })
   }
 
@@ -363,10 +421,63 @@ export class PrototypeService {
     return { path, type: mimeOf(name.endsWith('.png') ? 'png' : 'jpg') }
   }
 
+  /**
+   * 按提示词生成图片并存入文档资源：调用媒体桥（awbotdsh-api-link），
+   * 下载第一张结果，按 sha256 命名后写入 assets/，同时在当前页面放一个图片元素。
+   * @returns 新资源名、元素 id 与生成模型。
+   */
+  async generateImage(id: string, input: GenerateImageInput): Promise<{ asset: string; nodeId: string; model: string }> {
+    const prompt = input.prompt.trim().slice(0, 4_000)
+    if (!prompt) throw new PrototypeError('empty_prompt', '请填写图片提示词', 'json')
+    if (!this.media?.imageGenerate) {
+      throw new PrototypeError('media_unavailable', '图片生成不可用：请安装并启用「接口能力」插件（awbotdsh-api-link），并在「设置 → 接口能力」确认平台已配对、开关已打开', 'asset')
+    }
+    const result = await this.media.imageGenerate({
+      prompt,
+      count: 1,
+      ...(input.model ? { model: input.model } : {}),
+      ...(input.size ? { size: input.size } : {}),
+    }, AbortSignal.timeout(300_000))
+    const first = result.images[0]
+    const source = first?.url || first?.path || ''
+    if (!source) throw new PrototypeError('image_empty', '图片接口没有返回结果', 'asset')
+    const bytes = /^https?:/u.test(source)
+      ? new Uint8Array(await (await fetch(source, { signal: AbortSignal.timeout(120_000) })).arrayBuffer())
+      : new Uint8Array(await readFile(source))
+    if (!bytes.byteLength) throw new PrototypeError('image_empty', '图片内容为空', 'asset')
+    if (bytes.byteLength > PROTOTYPE_LIMITS.assetBytes) throw new PrototypeError('asset_too_large', '图片超过 24MB', 'asset')
+    const ext: 'png' | 'jpg' = bytes[0] === 0x89 && bytes[1] === 0x50 ? 'png' : 'jpg'
+    const sha256 = createHash('sha256').update(bytes).digest('hex')
+    const name = `${sha256}.${ext}`
+    const doc = await this.get(id)
+    await mkdir(this.assetsDir(id), { recursive: true })
+    await writeFile(join(this.assetsDir(id), name), bytes)
+    const pageId = input.pageId && doc.pages.some(page => page.id === input.pageId) ? input.pageId : doc.pages[0]?.id
+    if (!pageId) throw new PrototypeError('no_pages', '没有可放置图片的页面', 'page')
+    const nodeId = `img-${sha256.slice(0, 8)}`
+    // 资源元数据与节点必须在同一次带 revision 保护的变更里落盘：单独先改内存文档会被后续重读覆盖。
+    await this.mutate(id, doc.revision, (next) => {
+      next.assets[name] = { sha256, ext, bytes: bytes.byteLength }
+      applyOp(next, {
+        op: 'addNode',
+        pageId,
+        node: {
+          id: nodeId, type: 'image', assetId: name, fit: 'fill',
+          x: Number.isFinite(input.x) ? input.x as number : 80,
+          y: Number.isFinite(input.y) ? input.y as number : 80,
+          w: Number.isFinite(input.w) ? input.w as number : 320,
+          h: Number.isFinite(input.h) ? input.h as number : 200,
+          name: prompt.slice(0, 60),
+        },
+      }, 'generateImage')
+    })
+    return { asset: name, nodeId, model: result.model }
+  }
+
   async previewHtml(id: string, pageId?: string): Promise<string> {
     const doc = await this.get(id)
     const assets = await this.loadAssets(doc)
-    return renderHtml(doc, assets.lookup, pageId ? { pageId } : {})
+    return renderHtml(doc, assets.lookup, { ...(pageId ? { pageId } : {}), designTokens: designTokensOf(doc) })
   }
 
   async thumbnailSvg(id: string): Promise<string> {

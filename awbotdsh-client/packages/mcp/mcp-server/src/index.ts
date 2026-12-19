@@ -7,8 +7,8 @@
  * by any loaded plugin become MCP tools without a second catalog.
  * @module @deepseek-ai/dsh-mcp-server
  */
-import { randomBytes } from 'node:crypto'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join, dirname } from 'node:path'
 import { Readable } from 'node:stream'
@@ -52,20 +52,46 @@ function workspacePath(config: Config): string {
   return config.workspace || join(resolveDshHome(), 'mcp-server', 'workspace')
 }
 
+/** A token record readable only by its owner; group and other bits stay clear. */
+const TOKEN_FILE_MODE = 0o600
+
+/**
+ * Read the bearer token record at `path`, creating it when absent.
+ *
+ * An existing record readable by group or others is narrowed to {@link TOKEN_FILE_MODE} before its
+ * token is used. Only a missing file (or missing parent directory) and an unparsable or invalid
+ * record are replaced; any other read failure, such as insufficient permission, propagates instead
+ * of overwriting a record this process cannot inspect.
+ * @param path - absolute token record path.
+ * @returns the stored or newly generated bearer token.
+ */
 async function readOrCreateToken(path: string): Promise<string> {
+  let text: string | undefined
   try {
-    const value: unknown = JSON.parse(await readFile(path, 'utf8'))
+    text = await readFile(path, 'utf8')
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error
+  }
+  if (text !== undefined) {
+    const mode = (await stat(path)).mode & 0o777
+    if (process.platform !== 'win32' && (mode & 0o077) !== 0) await chmod(path, TOKEN_FILE_MODE)
+    let value: unknown
+    try {
+      value = JSON.parse(text)
+    } catch (error) {
+      // A corrupt record is replaced below; JSON.parse raises only SyntaxError for a string input.
+      if (!(error instanceof SyntaxError)) throw error
+    }
     if (typeof value === 'object' && value !== null && !Array.isArray(value)
       && typeof (value as { token?: unknown }).token === 'string'
       && (value as { token: string }).token.length >= 32) {
       return (value as { token: string }).token
     }
-  } catch {
-    /* Missing or malformed records are replaced once below. */
   }
   const token = randomBytes(32).toString('hex')
   await mkdir(dirname(path), { recursive: true })
-  await writeFile(path, `${JSON.stringify({ token }, null, 2)}\n`, { mode: 0o600 })
+  await writeFile(path, `${JSON.stringify({ token }, null, 2)}\n`, { mode: TOKEN_FILE_MODE })
   return token
 }
 
@@ -75,6 +101,17 @@ function authToken(req: IncomingMessage): string {
   const token = req.headers['x-mcp-token']
   return typeof token === 'string' ? token.trim() : ''
 }
+
+/** Compare a presented bearer token with the stored one in constant time; a length mismatch is an immediate rejection. */
+function authorized(req: IncomingMessage, token: string): boolean {
+  const received = Buffer.from(authToken(req))
+  const expected = Buffer.from(token)
+  return received.length === expected.length && timingSafeEqual(received, expected)
+}
+
+// The server listens only on loopback, so request targets parse against a fixed local origin instead of the
+// client-supplied Host header.
+const LOOPBACK_ORIGIN = 'http://127.0.0.1'
 
 function toWebRequest(req: IncomingMessage): Request {
   const headers = new Headers()
@@ -87,7 +124,7 @@ function toWebRequest(req: IncomingMessage): Request {
     init.body = Readable.toWeb(req) as ReadableStream<Uint8Array>
     init.duplex = 'half'
   }
-  return new Request(new URL(req.url ?? '/', `http://${req.headers.host ?? '127.0.0.1'}`), init)
+  return new Request(new URL(req.url ?? '/', LOOPBACK_ORIGIN), init)
 }
 
 async function writeWebResponse(res: ServerResponse, response: Response): Promise<void> {
@@ -122,7 +159,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     path: config.path,
     auth: 'anonymous',
     handler: async (req, res) => {
-      if (authToken(req) !== token) {
+      if (!authorized(req, token)) {
         res.writeHead(401, { 'content-type': 'application/json; charset=utf-8' })
         res.end(JSON.stringify({ error: 'MCP token required' }))
         return

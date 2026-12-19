@@ -3,6 +3,7 @@
  */
 const api = require("../../utils/api");
 const format = require("../../utils/format");
+const richHtml = require("../../utils/rich-html");
 
 Page({
   data: {
@@ -25,8 +26,8 @@ Page({
         this.setData({
           detail: {
             title: info.title || "",
-            // 后端正文是富文本 HTML，rich-text 直接吃字符串，省掉解析。
-            content: info.content || "",
+            // 后端正文是富文本 HTML，先过端上白名单再交给 rich-text。
+            content: richHtml.sanitize(info.content),
             dateText: format.dateTime(info.createdAt),
           },
           loading: false,

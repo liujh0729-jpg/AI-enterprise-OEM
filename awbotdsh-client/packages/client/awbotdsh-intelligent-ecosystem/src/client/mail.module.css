@@ -1,12 +1,20 @@
+/* 主面板本身不滚动，入口页要自己占满高度并滚动；否则内容被框架裁掉。 */
 .root {
   display: flex;
   flex-direction: column;
   gap: 16px;
   box-sizing: border-box;
+  width: 100%;
   max-width: 1080px;
+  height: 100%;
   min-width: 0;
+  min-height: 0;
+  margin: 0 auto;
   padding: 16px;
+  overflow-y: auto;
   color: var(--dsw-alias-label-primary);
+  scrollbar-width: thin;
+  scrollbar-color: var(--dsh-scrollbar-thumb, var(--dsw-alias-border-l4)) transparent;
 }
 
 .header {
@@ -132,10 +140,12 @@
 .client {
   display: grid;
   grid-template-columns: 180px 340px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   gap: 0;
   align-items: stretch;
+  flex: 1 1 auto;
   min-width: 0;
-  min-height: 520px;
+  min-height: 420px;
   border: 0.5px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-lg);
   overflow: hidden;
@@ -165,6 +175,14 @@
   color: var(--dsw-alias-label-tertiary);
   font-size: 11px;
   font-weight: 500;
+}
+
+/* 文件夹分组的增删改入口：一行小按钮，窄屏自动换行。 */
+.folderActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 0 4px 2px;
 }
 
 .folderItem {
@@ -260,14 +278,32 @@
 }
 
 @media (max-width: 960px) {
+  /* 窄屏改为纵向堆叠，由外层 .root 统一滚动；
+     保留网格会把阅读区压进 0 高度的第二行并被裁掉。 */
   .client {
-    grid-template-columns: 150px minmax(0, 1fr);
+    display: flex;
+    flex-direction: column;
+    flex: 0 0 auto;
+    overflow: visible;
   }
 
-  /* 窄屏把阅读区放到列表下方而不是消失。 */
+  .folderPane {
+    flex: 0 0 auto;
+    max-height: 180px;
+    border-right: 0;
+    border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+  }
+
+  .listPane {
+    flex: 0 0 auto;
+    max-height: 360px;
+    border-right: 0;
+    border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+  }
+
   .readPane {
-    grid-column: 1 / -1;
-    border-top: 0.5px solid var(--dsw-alias-border-l2);
+    flex: 0 0 auto;
+    overflow: visible;
   }
 }
 
@@ -362,6 +398,15 @@
   margin-left: -10px;
 }
 
+/* 账号收信失败：右侧一个错误点，替代未读角标。 */
+.errorDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--dsw-alias-state-error-primary);
+  flex: none;
+}
+
 .badge {
   min-width: 18px;
   height: 18px;
@@ -373,6 +418,74 @@
   font-weight: 500;
   line-height: 18px;
   text-align: center;
+}
+
+.richEditor {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+  overflow: hidden;
+}
+
+.richEditor:focus-within {
+  border-color: var(--dsw-alias-state-business-primary);
+}
+
+.richToolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-wrap: wrap;
+  padding: 4px 6px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.richTool {
+  min-height: 24px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .richTool:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+.richTool:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+}
+
+.richSurface {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 10px;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 22px;
+  outline: none;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+}
+
+.richSurface blockquote {
+  margin: 6px 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-label-secondary);
 }
 
 .select,
@@ -398,12 +511,6 @@
   background-repeat: no-repeat;
   background-position: right 12px center;
   background-size: 12px 12px;
-}
-
-.selectCompact {
-  width: auto;
-  min-width: 140px;
-  max-width: 240px;
 }
 
 .textarea {
@@ -469,10 +576,66 @@
   font-weight: 500;
 }
 
+/* 会话状态：待回复用主色，等待回复用次级色，均为小号胶囊。 */
+.statusToReply,
+.statusAwaiting {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--dsw-radius-xl);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.statusToReply {
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent);
+  color: var(--dsw-alias-state-business-primary);
+}
+
+.statusAwaiting {
+  background: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* 会话标题是折叠开关：箭头随 aria-expanded 旋转。 */
+.threadToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 4px 2px 0;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.threadToggle:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
+}
+
+.threadChevron {
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid var(--dsw-alias-label-tertiary);
+  border-bottom: 1.5px solid var(--dsw-alias-label-tertiary);
+  transform: rotate(45deg);
+  transition: transform 0.12s ease;
+  flex: none;
+}
+
+.threadToggle[aria-expanded='false'] .threadChevron {
+  transform: rotate(-45deg);
+}
+
 /* Foxmail 式邮件行：固定行高、未读点、发件人固定列、主题弹性、右侧日期列。 */
 .mailRow {
   display: grid;
-  grid-template-columns: 14px 6px 84px minmax(0, 1fr) auto 42px auto;
+  grid-template-columns: 14px minmax(0, 1fr) auto 42px auto;
   align-items: center;
   gap: 8px;
   box-sizing: border-box;
@@ -483,7 +646,6 @@
   color: var(--dsw-alias-label-primary);
   font: inherit;
   font-size: 13px;
-  cursor: pointer;
 }
 
 @media (hover: hover) {
@@ -493,14 +655,31 @@
   }
 }
 
-.mailRow[aria-pressed='true'] {
+.mailRow[data-active] {
   background: var(--dsw-alias-bg-layer-1);
   border-color: var(--dsw-alias-border-l3);
 }
 
-.mailRow:focus-visible {
+/* 打开邮件的主按钮：撑满整行可点区域，内部仍是 未读点/发件人/主题 三列。 */
+.mailOpen {
+  display: grid;
+  grid-template-columns: 6px 84px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mailOpen:focus-visible {
   outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
-  outline-offset: -2px;
+  outline-offset: 2px;
+  border-radius: var(--dsw-radius-sm);
 }
 
 .pickBox {
@@ -698,8 +877,10 @@
 
 .selectCompact {
   box-sizing: border-box;
-  height: 28px;
-  max-width: 200px;
+  width: auto;
+  min-width: 120px;
+  max-width: 240px;
+  height: 32px;
   padding: 0 28px 0 8px;
   border: 0.5px solid var(--dsw-alias-border-l4);
   border-radius: var(--dsw-radius-sm);
@@ -761,6 +942,22 @@
   border: 0.5px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-bg-layer-1);
+}
+
+.mailPreview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.imageNotice {
+  justify-content: space-between;
+  padding: 6px 10px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
 }
 
 .plainDetails {

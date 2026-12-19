@@ -27,6 +27,10 @@ import HttpServer, {
   type WebAuthRequest,
 } from '../src/index.ts'
 import { materializeTlsFixture, type TlsFixture } from './tls-fixture.ts'
+import { probeNonLoopbackIpv4 } from '../../../../scripts/test-non-loopback-address.ts'
+
+/** A bindable non-loopback IPv4 of this host, or undefined when the case must skip. */
+const NON_LOOPBACK_IPV4 = await probeNonLoopbackIpv4()
 
 /** One-shot barrier for disposal overlapping a pending PEM read. */
 const tlsReadGate = vi.hoisted(() => {
@@ -93,6 +97,7 @@ async function loadComposition(
   gzip = false,
   host = '127.0.0.1',
   tls?: Partial<TlsConfig> | null,
+  extra: string[] = [],
 ): Promise<Context> {
   const root = await mkdtemp(join(tmpdir(), 'dsh-webserver-loader-'))
   const configPath = join(root, 'cordis.yml')
@@ -110,6 +115,7 @@ async function loadComposition(
           ...(tls.certFile === undefined ? [] : [`      certFile: '${tls.certFile}'`]),
           ...(tls.keyFile === undefined ? [] : [`      keyFile: '${tls.keyFile}'`]),
         ]),
+    ...extra,
     ...(gzip
       ? [
         '    compression: gzip',
@@ -555,6 +561,25 @@ describe('real Loader composition', () => {
     await expect(fiber?.await()).rejects.toThrow(/is an unspecified \(wildcard\) address/)
   })
 
+  it('rejects a non-loopback bind without TLS unless plaintext is explicitly allowed', async () => {
+    // The decision precedes the bind, so an unbindable literal still proves it.
+    const denied = await loadComposition(0, false, '10.1.2.3')
+    const fiber = webserverFiber(denied)
+    expect(fiber?.state).toBe(FiberState.FAILED)
+    await expect(fiber?.await()).rejects.toThrow(/is not loopback and no tls is configured/)
+    await expect(fiber?.await()).rejects.toThrow(/allowPlaintextLan: true/)
+  })
+
+  it.skipIf(NON_LOOPBACK_IPV4 === undefined)('serves a non-loopback bind over plain HTTP once allowPlaintextLan is true', { timeout: 60_000 }, async () => {
+    const loaded = await loadComposition(0, false, NON_LOOPBACK_IPV4!, undefined, ['    allowPlaintextLan: true'])
+    const server = loaded.webServer
+    expect(server.host).toBe(NON_LOOPBACK_IPV4)
+    expect(server.protocol).toBe('http:')
+    server.register({ auth: 'anonymous', kind: 'exact', path: '/lan', handler: (_req, res) => { res.writeHead(200); res.end('LAN') } })
+    const response = await fetch(`http://${NON_LOOPBACK_IPV4!}:${String(boundPort(server.port))}/lan`)
+    expect(await response.text()).toBe('LAN')
+  })
+
   it('classifies loopback bind addresses from the parsed value, including mapped and zone forms', () => {
     for (const host of ['127.0.0.1', '127.8.9.10', '127.5.5.5', '::1', '0:0:0:0:0:0:0:1', '::ffff:127.0.0.1', '::ffff:7f00:1', '::1%lo', '::0.0.0.1', '::0.0.0.1%lo']) {
       expect(isLoopbackHost(host)).toBe(true)
@@ -609,6 +634,7 @@ describe('real Loader composition', () => {
     expect(HttpServer.Config({ host: '127.0.0.1', port: 0 })).toEqual({
       host: '127.0.0.1',
       port: 0,
+      allowPlaintextLan: false,
       compression: 'none',
       compressionLevel: 1,
       compressionThresholdBytes: 1024,
@@ -1162,6 +1188,7 @@ describe('real Loader composition', () => {
       host: '127.0.0.1',
       port: 0,
       tls,
+      allowPlaintextLan: false,
       compression: 'none',
       compressionLevel: 1,
       compressionThresholdBytes: 1024,

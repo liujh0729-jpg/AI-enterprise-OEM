@@ -11,7 +11,7 @@ import { ImapFlow } from 'imapflow'
 import { simpleParser, type ParsedMail } from 'mailparser'
 import nodemailer from 'nodemailer'
 import { connect } from 'node:tls'
-import { MailEngine, type MailChannels, type MailSecrets } from './mail-engine.ts'
+import { MailEngine, type MailChannels, type MailEngineDeps, type MailSecrets } from './mail-engine.ts'
 import { imapClient, messageParser, pop3Lines, smtpTransport, type MailLibraries, type TcpSocket } from './mail-adapters.ts'
 import { createGeneration, type MailLlm } from './mail-generate.ts'
 import { MailStore, type MailAccount } from './mail-state.ts'
@@ -85,6 +85,14 @@ export async function createMailWiring(options: {
   libs?: MailLibraries
   llm: () => MailLlm | undefined
   knowledge?: MailKnowledge
+  /** 技能包正文读取面；宿主没有技能服务时缺省。 */
+  skill?: (name: string) => Promise<string>
+  /** 技能包列表（名称与说明），供自动回复设置选择。 */
+  listSkills?: () => Promise<Array<{ name: string; description: string }>>
+  /** 宿主自动化任务服务；缺席时不能在自动任务里收信。 */
+  schedule?: MailEngineDeps['schedule']
+  /** 附件保存目录；缺省时附件下载被拒绝。 */
+  attachmentsDir?: string
 }): Promise<MailWiring> {
   const libs = options.libs ?? realLibraries()
   const secrets = credentialSecrets(options.credentials)
@@ -104,6 +112,10 @@ export async function createMailWiring(options: {
     parse: messageParser(libs.parse),
     personas: async () => (options.knowledge === undefined ? [] : options.knowledge.personas()),
     knowledge: async query => (options.knowledge === undefined ? '' : options.knowledge.knowledge(query)),
+    ...(options.skill === undefined ? {} : { skill: options.skill }),
+    ...(options.listSkills === undefined ? {} : { listSkills: options.listSkills }),
+    ...(options.schedule === undefined ? {} : { schedule: options.schedule }),
+    ...(options.attachmentsDir === undefined ? {} : { attachmentsDir: options.attachmentsDir }),
   })
   return { store, engine, libs, secrets, channels }
 }
@@ -148,13 +160,22 @@ export function startMailIdle(wiring: MailWiring, warn: (message: string) => voi
   const isStopped = (): boolean => stopped
   const clients = new Map<string, ImapClientLike>()
   const timers = new Set<ReturnType<typeof setTimeout>>()
+  /** 每个账号连续失败次数：重连间隔按此指数退避，连上后清零。 */
+  const failures = new Map<string, number>()
+  const MAX_RECONNECT_MS = 60_000
+
+  const backoff = (account: MailAccount): number => {
+    // 首次失败按基础间隔，之后每失败一次翻倍，封顶 MAX_RECONNECT_MS。
+    const count = failures.get(account.id) ?? 0
+    return Math.min(reconnectMs * 2 ** Math.min(Math.max(0, count - 1), 6), Math.max(reconnectMs, MAX_RECONNECT_MS))
+  }
 
   const schedule = (account: MailAccount): void => {
     if (stopped) return
     const timer = setTimeout(() => {
       timers.delete(timer)
       void connect(account)
-    }, reconnectMs)
+    }, backoff(account))
     timers.add(timer)
   }
 
@@ -169,28 +190,33 @@ export function startMailIdle(wiring: MailWiring, warn: (message: string) => voi
         return
       }
       clients.set(account.id, client)
+      failures.delete(account.id)
       const current = client
       client.on?.('exists', () => {
         void wiring.engine.sync(account.id).catch((error: unknown) => {
           warn(error instanceof Error ? error.message : String(error))
         })
       })
-      client.on?.('close', () => {
+      /** 同一连接只安排一次重连：close 与 error 可能先后都到。 */
+      const drop = (): void => {
         if (clients.get(account.id) !== current) return
         clients.delete(account.id)
+        failures.set(account.id, (failures.get(account.id) ?? 0) + 1)
         schedule(account)
-      })
-      client.on?.('error', () => {
-        if (clients.get(account.id) !== current) return
-        clients.delete(account.id)
-      })
+      }
+      client.on?.('close', drop)
+      // 连接重置（ECONNRESET）时 ImapFlow 只发 error 不发 close：同样要重连，否则该账号永久掉线。
+      client.on?.('error', drop)
       await client.mailboxOpen('INBOX')
       // 没有 idle 能力的客户端只是一次连接；断开事件仍由上面的 close 处理重连。
       await client.idle?.()
     } catch (error) {
       clients.delete(account.id)
       if (client !== undefined) await client.logout().catch(() => undefined)
-      if (!isStopped()) warn(error instanceof Error ? error.message : String(error))
+      if (!isStopped()) {
+        failures.set(account.id, (failures.get(account.id) ?? 0) + 1)
+        warn(error instanceof Error ? error.message : String(error))
+      }
       schedule(account)
     }
   }

@@ -1,6 +1,8 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ParameterPropertySpec, ToolDefinition } from '@deepseek-ai/dsh-tools'
+import { basename } from 'node:path'
 import type { CreationService } from './service.js'
+import type { CreationSettings } from './types.js'
 import { scrub } from './api/job-events.js'
 import { modelToolView, resolveDirectoryModel, type CapabilityCatalogPayload } from './models/model-catalog.js'
 import { MODEL_TOOL_ALIAS, type ContextToolAlias } from './toolbox/spec.js'
@@ -17,6 +19,68 @@ const output = {
 
 function json(value: unknown): string {
   return JSON.stringify(value).replace(/[<>&]/g, character => ({ '<': '\\u003c', '>': '\\u003e', '&': '\\u0026' })[character] ?? character)
+}
+
+/** 工具结果的单项上限：长文本、长列表与深层对象先按结构裁剪。 */
+const MAX_TEXT_CHARS = 4000
+const MAX_ARRAY_ITEMS = 100
+const MAX_OBJECT_KEYS = 200
+const MAX_DEPTH = 6
+const MAX_RESULT_CHARS = 24_000
+
+/**
+ * 结构化裁剪：字符串截断、数组与对象限量、深度封顶。
+ *
+ * 只用于工具结果这一层，不改变服务返回的原始数据；裁剪标记写在值里，
+ * 调用方仍能看出「被截断」而不是拿到半个单词。
+ */
+function boundValue(value: unknown, depth = 0): unknown {
+  if (typeof value === 'string') {
+    return value.length > MAX_TEXT_CHARS ? `${value.slice(0, MAX_TEXT_CHARS)}…[truncated]` : value
+  }
+  if (value === null || typeof value !== 'object') return value
+  if (depth >= MAX_DEPTH) return '[truncated: depth]'
+  if (Array.isArray(value)) {
+    const rows = value.slice(0, MAX_ARRAY_ITEMS).map(item => boundValue(item, depth + 1))
+    if (value.length > MAX_ARRAY_ITEMS) rows.push(`[truncated: ${value.length - MAX_ARRAY_ITEMS} more]`)
+    return rows
+  }
+  const source = value as Record<string, unknown>
+  const entries = Object.entries(source).slice(0, MAX_OBJECT_KEYS)
+  const out: Record<string, unknown> = {}
+  for (const [key, item] of entries) out[key] = boundValue(item, depth + 1)
+  const dropped = Object.keys(source).length - entries.length
+  if (dropped > 0) out.truncatedKeys = dropped
+  return out
+}
+
+/**
+ * 有界 JSON 文本结果：先做结构化裁剪，再兜底限制总长度。
+ *
+ * 兜底仍是合法 JSON（`{ truncated, preview }`），模型解析不会拿到半截文本。
+ */
+function boundedJson(value: unknown): string {
+  const text = json(boundValue(value))
+  if (text.length <= MAX_RESULT_CHARS) return text
+  return json({ truncated: true, preview: text.slice(0, MAX_RESULT_CHARS) })
+}
+
+/** 解析 JSON 文本参数；不是合法 JSON 时给出带参数名的错误。 */
+function jsonArg(args: Record<string, unknown>, key: string, label = key): unknown {
+  const raw = text(args, key)
+  if (raw === '') throw new Error(`${label} 必填：需要合法的 JSON`)
+  try {
+    return JSON.parse(raw) as unknown
+  } catch {
+    throw new Error(`${label} 不是合法 JSON`)
+  }
+}
+
+/** JSON 文本参数必须是对象（`fieldsJson` / `patchJson` 这类）。 */
+function jsonObjectArg(args: Record<string, unknown>, key: string, label = key): Record<string, unknown> {
+  const value = jsonArg(args, key, label)
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label} 必须是 JSON 对象`)
+  return value as Record<string, unknown>
 }
 
 function text(args: Record<string, unknown>, key: string): string {
@@ -154,15 +218,16 @@ const CONTEXT_TOOL_SPECS: readonly ContextToolSpec[] = [
   },
   {
     name: 'creation_job',
-    description: '任务（creation_job）：status 查询任务或项目状态，cancel 取消任务。等价于 drama_status / drama_cancel，结果一致。',
+    description: '任务（creation_job）：status 查询任务或项目状态，cancel 取消任务，resume 断点恢复失败任务（只重跑失败且可重试的步骤）。等价于 drama_status / drama_cancel / drama_resume，结果一致。Job control: status, cancel, and resume (retry only failed, retryable steps).',
     parameters: {
-      action: actionParameter(['status', 'cancel']),
+      action: actionParameter(['status', 'cancel', 'resume']),
       projectId: { type: 'string', description: '项目 id；status 时只看该项目' },
-      jobId: { type: 'string', description: '任务 id' },
+      jobId: { type: 'string', description: '任务 id；cancel / resume 必填' },
     },
     routes: [
       { action: 'status', tool: 'drama_status' },
       { action: 'cancel', tool: 'drama_cancel' },
+      { action: 'resume', tool: 'drama_resume' },
     ],
   },
   {
@@ -516,12 +581,12 @@ export function dramaTools(service: CreationService): ToolDefinition[] {
     }),
     tool({
       name: 'creation_stage',
-      description: '3D导演台（白模预演）：list/get 查看；create 新建；save 保存整份文档；plan 用自然语言搭建场景（人物、机位、时长）；addShot/duplicateShot/deleteShot 管理镜头（最多 30 个）；addActor 加白模人物或几何体；cameraKey 记录相机关键帧；setTimeline 改帧率与时长。文档在项目 stage/<stageId>.json。',
+      description: '3D导演台（白模预演）：list/get 查看；create 新建；save 保存整份文档；plan 用自然语言搭建场景（人物、机位、时长）；addShot/duplicateShot/deleteShot 管理镜头（最多 30 个）；addActor 加白模人物或几何体；cameraKey 记录相机关键帧；setTimeline 改帧率与时长；delete 删除导演台（需 confirm）；export 导出渲染文件（base64，登记为白模素材）；import_blend 把 .blend 转 GLB；blender_status 检查本机 Blender。3D director stage: list/get/create/save, shot and actor edits, plan, delete, export, import_blend and blender_status.',
       parameters: {
         action: {
           type: 'string',
           required: true,
-          enum: ['list', 'get', 'create', 'save', 'addShot', 'duplicateShot', 'deleteShot', 'addActor', 'cameraKey', 'setTimeline', 'renameActor', 'plan'],
+          enum: ['list', 'get', 'create', 'save', 'addShot', 'duplicateShot', 'deleteShot', 'addActor', 'cameraKey', 'setTimeline', 'renameActor', 'plan', 'delete', 'export', 'import_blend', 'blender_status'],
           description: '操作',
         },
         projectId: { type: 'string', description: '项目 id；list 及以上写操作必填' },
@@ -535,19 +600,53 @@ export function dramaTools(service: CreationService): ToolDefinition[] {
         fps: { type: 'integer', description: 'setTimeline 的帧率（24/25/30）' },
         durationSeconds: { type: 'integer', description: 'setTimeline 的时长（1-60 秒）' },
         prompt: { type: 'string', description: 'plan 时的场景描述，例如「两人对峙，镜头环绕」' },
+        confirm: { type: 'boolean', description: 'delete 时必须为 true' },
+        shotId: { type: 'string', description: 'export 时的镜头 id；省略用活动镜头' },
+        mime: { type: 'string', enum: ['video/mp4', 'video/webm', 'application/zip'], description: 'export 时的文件类型' },
+        base64: { type: 'string', description: 'export 时的文件内容（base64）' },
+        frames: { type: 'integer', description: 'export 时的帧数（只写进素材备注）' },
+        codec: { type: 'string', description: 'export 时的编码名（只写进素材备注）' },
+        path: { type: 'string', description: 'import_blend 时 .blend 文件的本机绝对路径' },
+        blenderBin: { type: 'string', description: 'import_blend / blender_status 时的 Blender 可执行文件路径；省略自动探测' },
       },
       output,
       async execute(args: Record<string, unknown>) {
         const action = text(args, 'action') || 'list'
         const projectId = text(args, 'projectId')
         if (action === 'list') return json(await service.stageList(projectId))
+        if (action === 'blender_status') return json(await service.blenderStatus(text(args, 'blenderBin') || undefined))
         if (!projectId) throw new Error('请提供 projectId')
         if (action === 'create') return json({ stage: await service.createStage(projectId, text(args, 'title')) })
         const stageId = text(args, 'stageId')
+        if (action === 'import_blend') {
+          return json(await service.importBlend(projectId, text(args, 'path'), text(args, 'blenderBin') || undefined))
+        }
         if (!stageId) throw new Error('请提供 stageId')
         if (action === 'get') return json({ stage: await service.stageOf(projectId, stageId) })
         if (action === 'save') return json({ stage: await service.saveStage(args.document) })
         if (action === 'plan') return json(await service.planStage(projectId, stageId, text(args, 'prompt')))
+        if (action === 'delete') return json(await service.deleteStage(projectId, stageId, args.confirm === true))
+        if (action === 'export') {
+          const mime = text(args, 'mime')
+          if (!mime) throw new Error('export 需要 mime（video/mp4 / video/webm / application/zip）')
+          const base64 = typeof args.base64 === 'string' ? args.base64 : ''
+          if (!base64) throw new Error('export 需要 base64 文件内容')
+          const frames = numberOr(args, 'frames')
+          const fps = numberOr(args, 'fps')
+          const codec = text(args, 'codec')
+          const shotId = text(args, 'shotId')
+          const exported = await service.exportStage({
+            projectId,
+            stageId,
+            ...(shotId ? { shotId } : {}),
+            mime,
+            base64,
+            ...(frames ? { frames } : {}),
+            ...(fps ? { fps } : {}),
+            ...(codec ? { codec } : {}),
+          })
+          return boundedJson(exported)
+        }
         return json(await service.editStage(projectId, stageId, {
           addShot: 'add-shot', duplicateShot: 'duplicate-shot', deleteShot: 'delete-shot',
           addActor: 'add-actor', cameraKey: 'camera-key', setTimeline: 'set-timeline', renameActor: 'rename-actor',
@@ -578,6 +677,398 @@ export function dramaTools(service: CreationService): ToolDefinition[] {
       // 同上：取消任务是同步操作，包成 Promise 满足 execute 的返回类型。
       execute(args: Record<string, unknown>): Promise<string> {
         return Promise.resolve(json(redactJobText(service.cancelJob(text(args, 'jobId')))))
+      },
+    }),
+    tool({
+      name: 'drama_resume',
+      description: '断点恢复一个失败的任务：只重跑失败且可重试的步骤，已成功提交的步骤直接跳过（不重复扣费、不重复落产物）。任务仍在运行、已取消或没有可恢复步骤时会被拒绝并说明原因。Resume a failed job: retry only failed, retryable steps.',
+      parameters: {
+        jobId: { type: 'string', required: true, description: '要恢复的任务 id' },
+      },
+      output,
+      // 恢复在注册表里同步提交新任务，同样包成 Promise。
+      execute(args: Record<string, unknown>): Promise<string> {
+        return Promise.resolve(json(redactJobText(service.resumeJob(text(args, 'jobId')))))
+      },
+    }),
+
+    tool({
+      name: 'drama_canvas',
+      description: '读取或编辑项目画布图（创作里的节点编排）。read：返回节点位置 positions、连线 edges 与节点配置 configs，是发现所有节点 id 的入口。place：按 nodeId 新增或移动节点到 (x,y)，保留现有连线。remove：删除节点并从连线中移除它。connect/disconnect：在已有显式连线时增删一条 from→to 的边。set_edges：整体覆盖连线，edgesJson 为 [[from,to],…] 或 null（null 回到默认主链）。典型流程：read → place 新视频节点 → drama_node_config 设置模型/参数 → connect 把上游脚本节点接到视频节点。中文：读取或编辑创作画布：read 看节点/连线/配置；place 增移节点；remove 删节点；connect/disconnect 连断线；set_edges 覆盖连线。英文：Read or edit the creation canvas graph: read lists positions, edges and configs; place upserts a node position; remove deletes a node and its edges; connect/disconnect edits one edge when explicit edges exist; set_edges replaces all edges (array or null for the default chain).',
+      parameters: {
+        action: actionParameter(['read', 'place', 'remove', 'connect', 'disconnect', 'set_edges']),
+        projectId: requiredProjectId,
+        nodeId: { type: 'string', description: '节点 id（place / remove 必填）。' },
+        x: { type: 'number', description: 'place 的横坐标。' },
+        y: { type: 'number', description: 'place 的纵坐标。' },
+        from: { type: 'string', description: '连线的起点节点 id（connect / disconnect）。' },
+        to: { type: 'string', description: '连线的终点节点 id（connect / disconnect）。' },
+        edgesJson: { type: 'string', description: 'set_edges 的连线 JSON：[[from,to],…] 或 null。' },
+      },
+      output,
+      async execute(args: Record<string, unknown>) {
+        const projectId = text(args, 'projectId')
+        if (!projectId) throw new Error('projectId 必填')
+        const action = text(args, 'action')
+        const canvas = await service.canvasOf(projectId)
+        const positions = (canvas.positions && typeof canvas.positions === 'object' ? canvas.positions : {}) as Record<string, { x: number, y: number }>
+        const edges = Array.isArray(canvas.edges) ? canvas.edges as unknown[] : null
+        const nodeId = text(args, 'nodeId')
+        if (action === 'read') return json({ ...canvas, configs: await service.configsOf(projectId) })
+        if (action === 'place') {
+          if (!nodeId) throw new Error('nodeId 必填')
+          const x = Number(args.x)
+          const y = Number(args.y)
+          if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('x / y 必须是数字')
+          positions[nodeId] = { x, y }
+          return json(await service.saveCanvasOf(projectId, positions))
+        }
+        if (action === 'remove') {
+          if (!nodeId) throw new Error('nodeId 必填')
+          delete positions[nodeId]
+          const nextEdges = edges === null ? undefined : edges.filter(entry => {
+            const pair = Array.isArray(entry) ? entry : [entry && typeof entry === 'object' ? (entry as Record<string, unknown>).from : undefined, entry && typeof entry === 'object' ? (entry as Record<string, unknown>).to : undefined]
+            return pair[0] !== nodeId && pair[1] !== nodeId
+          })
+          return json(await service.saveCanvasOf(projectId, positions, undefined, nextEdges))
+        }
+        if (action === 'connect' || action === 'disconnect') {
+          const from = text(args, 'from')
+          const to = text(args, 'to')
+          if (!from || !to) throw new Error('from / to 必填')
+          if (edges === null) throw new Error('画布当前使用默认主链：先用 set_edges 显式化连线，再增删')
+          const nextEdges = action === 'connect'
+            ? [...edges, [from, to]]
+            : edges.filter(entry => {
+              const pair = Array.isArray(entry) ? entry : [entry && typeof entry === 'object' ? (entry as Record<string, unknown>).from : undefined, entry && typeof entry === 'object' ? (entry as Record<string, unknown>).to : undefined]
+              return !(pair[0] === from && pair[1] === to)
+            })
+          return json(await service.saveCanvasOf(projectId, positions, undefined, nextEdges))
+        }
+        if (action === 'set_edges') {
+          const raw = text(args, 'edgesJson')
+          if (raw === '') throw new Error('edgesJson 必填：[[from,to],…] 或 null')
+          let parsed: unknown
+          try { parsed = JSON.parse(raw) } catch { throw new Error('edgesJson 不是合法 JSON') }
+          if (parsed !== null && !Array.isArray(parsed)) throw new Error('edgesJson 必须是数组或 null')
+          return json(await service.saveCanvasOf(projectId, positions, undefined, parsed))
+        }
+        throw new Error(`未知 action：${action}`)
+      },
+    }),
+    tool({
+      name: 'drama_node_config',
+      description: '读取或修改画布节点的参数配置（节点模型、提示词、分辨率、开关等）。read：返回全部节点配置。set：写入一个值，路径为 nodeId → kind → key；valueJson 先按 JSON 解析（数字/布尔/对象），失败则按字符串保存，例如 valueJson="seedance-1.5-pro" 或 "0.7"。unset：删除一个键。节点 id 与现有参数名先用 drama_canvas(action=read) 的 configs 发现，不要猜。中文：读写画布节点参数；read 全量、set 单键、unset 删除；先 read 发现 nodeId/kind/key。英文：Read or write one canvas node setting (model, prompt, resolution, flags); read returns all, set writes nodeId/kind/key with JSON-parsed value, unset removes it; discover ids with drama_canvas read first.',
+      parameters: {
+        action: actionParameter(['read', 'set', 'unset']),
+        projectId: requiredProjectId,
+        nodeId: { type: 'string', description: '节点 id（set / unset 必填）。' },
+        kind: { type: 'string', description: '参数分组（set / unset 必填），例如节点类型名。' },
+        key: { type: 'string', description: '参数名（set / unset 必填）。' },
+        valueJson: { type: 'string', description: 'set 的值：合法 JSON 按 JSON 存储，否则按字符串。' },
+      },
+      output,
+      async execute(args: Record<string, unknown>) {
+        const projectId = text(args, 'projectId')
+        if (!projectId) throw new Error('projectId 必填')
+        const action = text(args, 'action')
+        const configs = (await service.configsOf(projectId)).configs as Record<string, Record<string, Record<string, string | number | boolean>>> | undefined
+        const document = configs && typeof configs === 'object' ? structuredClone(configs) : {}
+        if (action === 'read') return json({ projectId, configs: document })
+        const nodeId = text(args, 'nodeId')
+        const kind = text(args, 'kind')
+        const key = text(args, 'key')
+        if (!nodeId || !kind || !key) throw new Error('nodeId / kind / key 必填')
+        if (action === 'set') {
+          let value: string | number | boolean = text(args, 'valueJson')
+          try {
+            const parsed: unknown = JSON.parse(value as string)
+            if (typeof parsed === 'string' || typeof parsed === 'number' || typeof parsed === 'boolean') value = parsed
+          } catch { /* 非 JSON 一律按字符串保存。 */ }
+          document[nodeId] = { ...(document[nodeId] ?? {}), [kind]: { ...(document[nodeId]?.[kind] ?? {}), [key]: value } }
+        } else if (action === 'unset') {
+          const node = document[nodeId]
+          if (node?.[kind]) {
+            delete node[kind][key]
+            if (Object.keys(node[kind]).length === 0) delete node[kind]
+            if (Object.keys(node).length === 0) delete document[nodeId]
+          }
+        } else {
+          throw new Error(`未知 action：${action}`)
+        }
+        return json(await service.saveConfigsOf(projectId, document))
+      },
+    }),
+    tool({
+      name: 'creation_style',
+      description: '项目风格（creation_style）：get 读取项目风格与摘要；save 更新画面比例、目标集数、每集 beat 数与题材（未出现的字段保持原值）。Project style: read it, or save aspect ratio, target episodes, beats per episode and genre.',
+      parameters: {
+        action: actionParameter(['get', 'save']),
+        projectId: requiredProjectId,
+        styleJson: { type: 'string', description: 'save 时的风格 JSON 对象：{aspectRatio, targetEpisodes, targetBeats, genre}；也可直接传 {style:{…}}。' },
+      },
+      output,
+      async execute(args: Record<string, unknown>) {
+        const projectId = text(args, 'projectId')
+        const action = text(args, 'action')
+        if (action === 'get') {
+          const detail = await service.projectDetail(projectId)
+          return json({ project: detail.project, style: detail.detail && typeof detail.detail === 'object' ? (detail.detail as Record<string, unknown>).style : undefined })
+        }
+        if (action !== 'save') throw new Error(`未知 action：${action}`)
+        const parsed = jsonObjectArg(args, 'styleJson')
+        const style = parsed.style !== null && typeof parsed.style === 'object' && !Array.isArray(parsed.style)
+          ? parsed.style as Record<string, unknown>
+          : parsed
+        return json(await service.saveStyleOf(projectId, { ...style, projectId }))
+      },
+    }),
+    tool({
+      name: 'creation_prompt_preset',
+      description: '提示词预设（creation_prompt_preset）：list 列出全部内置预设与当前生效值；save 保存一个预设的覆盖值（key + valueJson）；reset 删除覆盖值回到内置默认。Prompt presets: list, save an override, or reset it to the built-in default.',
+      parameters: {
+        action: actionParameter(['list', 'save', 'reset']),
+        projectId: requiredProjectId,
+        key: { type: 'string', description: '预设 key（save/reset 必填），例如 story.style / firstFrame.style；以 list 结果为准。' },
+        valueJson: { type: 'string', description: 'save 时的预设文本：合法 JSON 字符串按内容保存，否则按原文保存。' },
+      },
+      output,
+      async execute(args: Record<string, unknown>) {
+        const projectId = text(args, 'projectId')
+        const action = text(args, 'action')
+        if (action === 'list') return json(await service.promptPresets(projectId))
+        const key = text(args, 'key')
+        if (!key) throw new Error('key 必填：先用 action=list 查看可用的预设 key')
+        if (action === 'reset') return json(await service.savePromptPreset(projectId, key, undefined, true))
+        if (action !== 'save') throw new Error(`未知 action：${action}`)
+        const raw = text(args, 'valueJson')
+        if (raw === '') throw new Error('valueJson 必填：预设文本不能为空')
+        let value: unknown = raw
+        try {
+          const parsed: unknown = JSON.parse(raw)
+          if (typeof parsed === 'string') value = parsed
+        } catch { /* 非 JSON 一律按原文保存。 */ }
+        return json(await service.savePromptPreset(projectId, key, value, false))
+      },
+    }),
+    tool({
+      name: 'creation_beat',
+      description: '分镜 Beat（creation_beat）：context 读取一个 Beat 的上下文（文案/场景/时间/角色/绑定）；save_context 更新单个 Beat 的允许字段；patch 批量写回多个 Beat（fieldsJson=[{episode,beat,fields}]）；reorder 重排或删除一集的 Beat（orderJson 必须是本集序号的完整排列，removedJson 为删除项）。Beat editing: read one beat, update it, batch-patch, or reorder/remove.',
+      parameters: {
+        action: actionParameter(['context', 'save_context', 'patch', 'reorder']),
+        projectId: requiredProjectId,
+        episode: { type: 'integer', description: '集数，从 1 开始（context / save_context / reorder 必填）。' },
+        beat: { type: 'integer', description: 'beat 序号，与 context / save_context 的 beat.index 一致。' },
+        fieldsJson: { type: 'string', description: 'save_context 时单个 Beat 的字段对象；patch 时为数组 [{episode, beat, fields}]（最多 200 条）。' },
+        orderJson: { type: 'string', description: 'reorder 时的序号数组，必须是本集现有 beat 序号的完整排列。' },
+        removedJson: { type: 'string', description: 'reorder 时可选：要删除的序号数组，不能与 order 重复。' },
+      },
+      output,
+      async execute(args: Record<string, unknown>) {
+        const projectId = text(args, 'projectId')
+        const action = text(args, 'action')
+        const episode = numberOr(args, 'episode')
+        if (action === 'context') return json(await service.beatContextOf(projectId, episode, numberOr(args, 'beat')))
+        if (action === 'save_context') {
+          if (!episode) throw new Error('save_context 需要 episode')
+          const beat = numberOr(args, 'beat')
+          const fields = jsonObjectArg(args, 'fieldsJson')
+          return json(await service.saveBeatContextOf(projectId, { ...fields, episode, ...(beat ? { beat } : {}) }))
+        }
+        if (action === 'patch') {
+          const raw = jsonArg(args, 'fieldsJson')
+          const patches = Array.isArray(raw)
+            ? raw
+            : (raw !== null && typeof raw === 'object' && Array.isArray((raw as Record<string, unknown>).patches) ? (raw as Record<string, unknown>).patches : null)
+          if (patches === null) throw new Error('fieldsJson 必须是 [{episode, beat, fields}] 数组')
+          return boundedJson(await service.patchBeatsOf(projectId, { patches }))
+        }
+        if (action === 'reorder') {
+          if (!episode) throw new Error('reorder 需要 episode')
+          const order = jsonArg(args, 'orderJson')
+          if (!Array.isArray(order)) throw new Error('orderJson 必须是序号数组')
+          const removed = text(args, 'removedJson') === '' ? undefined : jsonArg(args, 'removedJson')
+          if (removed !== undefined && !Array.isArray(removed)) throw new Error('removedJson 必须是序号数组')
+          return boundedJson(await service.reorderBeatsOf(projectId, {
+            episode,
+            order,
+            ...(removed === undefined ? {} : { removed }),
+          }))
+        }
+        throw new Error(`未知 action：${action}`)
+      },
+    }),
+    tool({
+      name: 'creation_asset',
+      description: '项目素材（creation_asset）：link 为项目内已有文件建外链并登记台账（relative 必填）；sync 把主链产物同步到素材库；create_folder / delete_folder 管理素材文件夹（name / id）；remove 删除一条素材（id）；node_assets 列出某节点的产物（nodeId）；remove_node_asset 删除节点产物（nodeId + assetId）。上传类动作需要原始请求体，不在工具里提供。Asset library: link, sync, folders, remove, node assets.',
+      parameters: {
+        action: actionParameter(['link', 'sync', 'create_folder', 'delete_folder', 'remove', 'node_assets', 'remove_node_asset']),
+        projectId: requiredProjectId,
+        relative: { type: 'string', description: 'link 时的项目内相对路径，例如 uploads/in.png' },
+        name: { type: 'string', description: 'link 时的显示名；create_folder 时的文件夹名。' },
+        folderId: { type: 'string', description: 'link 时可选：归入的素材文件夹 id。' },
+        kind: { type: 'string', enum: ['uploads', 'references'], description: 'link 时的素材种类；省略按目录推断。' },
+        id: { type: 'string', description: 'delete_folder / remove 时的目标 id。' },
+        nodeId: { type: 'string', description: 'node_assets / remove_node_asset 的节点 id。' },
+        assetId: { type: 'string', description: 'remove_node_asset 时的节点产物 id。' },
+      },
+      output,
+      async execute(args: Record<string, unknown>) {
+        const projectId = text(args, 'projectId')
+        const action = text(args, 'action')
+        if (action === 'link') {
+          return boundedJson(await service.assetLink({
+            projectId,
+            relative: text(args, 'relative'),
+            ...(text(args, 'name') ? { name: text(args, 'name') } : {}),
+            ...(text(args, 'folderId') ? { folderId: text(args, 'folderId') } : {}),
+            ...(text(args, 'kind') ? { kind: text(args, 'kind') } : {}),
+          }))
+        }
+        if (action === 'sync') return boundedJson(await service.syncAssets(projectId))
+        if (action === 'create_folder') return json(await service.createAssetFolder(projectId, text(args, 'name')))
+        if (action === 'delete_folder') return json(await service.deleteAssetFolder(projectId, text(args, 'id')))
+        if (action === 'remove') return json(await service.removeAsset(projectId, text(args, 'id')))
+        if (action === 'node_assets') return boundedJson(await service.listNodeAssetsOf(projectId, text(args, 'nodeId')))
+        if (action === 'remove_node_asset') {
+          return json(await service.removeNodeAssetOf(projectId, text(args, 'nodeId'), text(args, 'assetId')))
+        }
+        throw new Error(`未知 action：${action}`)
+      },
+    }),
+    tool({
+      name: 'creation_settings',
+      description: '创作设置（creation_settings）：get 读取当前设置与状态；update 合并一份设置补丁（patchJson）；asset_channel_save 保存资产通道配置（patchJson）；asset_channel_test 测试资产通道；mediakit_save 保存火山 MediaKit Key（patchJson.key）；mediakit_clear 清除已保存的 MediaKit Key。凭据只能由用户在本机保存，工具不回显明文。Creation settings: read, patch, asset channel, MediaKit key.',
+      parameters: {
+        action: actionParameter(['get', 'update', 'asset_channel_save', 'asset_channel_test', 'mediakit_save', 'mediakit_clear']),
+        patchJson: { type: 'string', description: 'update / asset_channel_save 的设置补丁 JSON 对象；mediakit_save 时为 {"key":"…"}。' },
+      },
+      output,
+      async execute(args: Record<string, unknown>) {
+        const action = text(args, 'action')
+        if (action === 'get') return boundedJson({
+          settings: stripInternalPaths(service.getSettings()),
+          state: stripInternalPaths(await service.state()),
+        })
+        if (action === 'asset_channel_test') return boundedJson(await service.assetChannelTest())
+        if (action === 'mediakit_clear') return json(await service.clearMediaKit())
+        if (action === 'update') return boundedJson(stripInternalPaths(await service.updateSettings(jsonObjectArg(args, 'patchJson') as Partial<CreationSettings>)))
+        if (action === 'asset_channel_save') return boundedJson(await service.saveAssetChannel(jsonObjectArg(args, 'patchJson')))
+        if (action === 'mediakit_save') {
+          const patch = jsonObjectArg(args, 'patchJson')
+          const key = typeof patch.key === 'string' ? patch.key : ''
+          if (!key.trim()) throw new Error('patchJson 需要 key：{"key":"<MediaKit API Key>"}')
+          return json(await service.saveMediaKit({ key }))
+        }
+        throw new Error(`未知 action：${action}`)
+      },
+    }),
+    tool({
+      name: 'creation_white_model',
+      description: '白模素材（creation_white_model）：list 列出项目的白模 / Previz 视频；import 导入本机视频文件（path 必须是本机绝对路径，复制到项目内）；remove 删除白模记录与项目内副本（id）。本机来源路径不会返回。White-model assets: list, import a local video, or remove one.',
+      parameters: {
+        action: actionParameter(['list', 'import', 'remove']),
+        projectId: requiredProjectId,
+        path: { type: 'string', description: 'import 时的本机视频绝对路径（mp4/mov/webm/mkv，≤2GB）。' },
+        name: { type: 'string', description: 'import 时的显示名；省略取文件名。' },
+        note: { type: 'string', description: 'import 时的备注（≤500 字）。' },
+        id: { type: 'string', description: 'remove 时的白模资产 id。' },
+      },
+      output,
+      async execute(args: Record<string, unknown>) {
+        const projectId = text(args, 'projectId')
+        const action = text(args, 'action')
+        if (action === 'list') return json(await service.listWhiteModels(projectId))
+        if (action === 'import') {
+          const path = text(args, 'path')
+          if (!path) throw new Error('import 需要 path：白模视频的本机绝对路径')
+          return json(await service.importWhiteModel(projectId, {
+            path,
+            ...(text(args, 'name') ? { name: text(args, 'name') } : {}),
+            ...(text(args, 'note') ? { note: text(args, 'note') } : {}),
+          }))
+        }
+        if (action === 'remove') {
+          const id = text(args, 'id')
+          if (!id) throw new Error('remove 需要 id：白模资产 id')
+          return json(await service.removeWhiteModel(projectId, id))
+        }
+        throw new Error(`未知 action：${action}`)
+      },
+    }),
+    tool({
+      name: 'creation_vectcut_automation',
+      description: 'AI 剪映自动化（creation_vectcut_automation）：主题 → 分镜 → 剪映/CapCut 草稿的后台任务入口。'
+        + 'plan 只规划分镜（不出媒体、不写草稿，参数 brief 必填，可带 mediaPaths/templateId/aspect/style/targetDurationSec/profile）；'
+        + 'batch 用同一模板批量出片，payloadJson 里给 briefs 数组，每条独立任务，单条失败不影响其余；'
+        + 'cancel 停止一条自动化记录关联的后台任务（automationId 必填）；resume 断点恢复，只重跑未完成的步骤（已完成/运行中会被拒绝）；'
+        + 'preview 读取已渲染的预览视频，只回文件名；open_editor 拉起本机剪映或 CapCut（editor=auto/jianying/capcut）；'
+        + 'template / preset / draft 分别管理「我的模板」、预设库与草稿库，子动作写在 payloadJson.action。'
+        + '复杂参数一律放 payloadJson（JSON 对象），原样并入服务请求。典型示例：'
+        + '{"action":"plan","brief":"秋季新品开场","templateId":"hook-3s"}；'
+        + '{"action":"batch","payloadJson":"{\\"briefs\\":[\\"A 主题\\",\\"B 主题\\"]}"}；'
+        + '{"action":"draft","payloadJson":"{\\"action\\":\\"install\\",\\"id\\":\\"draft-1\\",\\"editor\\":\\"jianying\\"}"}。'
+        + '要一条龙生成并安装草稿请用 vectcut_generate_draft；只做时间线增删改请用 vectcut_* 工具。\n\n'
+        + 'English: AI VectCut automation bridge. plan a storyboard from a brief (no media generated), batch-produce drafts from many briefs, '
+        + 'cancel or resume one automation record, read the rendered preview file, launch the local Jianying/CapCut editor, and manage '
+        + 'custom templates, presets and the draft library. Put sub-actions and complex parameters in payloadJson, e.g. '
+        + '{"action":"template","payloadJson":"{\\"action\\":\\"rename\\",\\"id\\":\\"tpl-1\\",\\"name\\":\\"新名\\"}"}. '
+        + 'Use vectcut_generate_draft to build and install a draft end to end, and vectcut_* tools for plain timeline edits.',
+      parameters: {
+        action: actionParameter(['plan', 'batch', 'cancel', 'resume', 'preview', 'open_editor', 'template', 'preset', 'draft']),
+        automationId: { type: 'string', description: '自动化记录 id：cancel / resume / preview 必填（也可放在 payloadJson.id）。' },
+        brief: { type: 'string', description: 'plan 时的主题、口播稿或营销活动；与 payloadJson.brief 等效，顶层优先。' },
+        editor: { type: 'string', enum: ['auto', 'jianying', 'capcut'], description: 'open_editor 时要拉起的剪辑器；默认 auto。' },
+        payloadJson: {
+          type: 'string',
+          description: '复杂参数的 JSON 对象，按 action 并入服务请求：plan 用 {brief, mediaPaths, templateId, aspect, style, targetDurationSec, profile}；'
+            + 'batch 用 {briefs, mediaPaths, templateId…}；template / preset / draft 用 {action, id, name, presetId, replacements…}。',
+        },
+      },
+      output,
+      async execute(args: Record<string, unknown>) {
+        const action = text(args, 'action')
+        const payload = text(args, 'payloadJson') === '' ? {} : jsonObjectArg(args, 'payloadJson')
+        const id = text(args, 'automationId') || (typeof payload.id === 'string' ? payload.id.trim() : '')
+        const requireId = (): string => {
+          if (!id) throw new Error(`${action} 需要 automationId：一条自动化记录 id（vectcut automation 列表或面板可见）`)
+          return id
+        }
+        if (action === 'plan') {
+          const brief = text(args, 'brief')
+          return boundedJson(await service.planVectcutAutomation({ ...payload, ...(brief === '' ? {} : { brief }) }))
+        }
+        if (action === 'batch') {
+          const brief = text(args, 'brief')
+          const briefs = Array.isArray(payload.briefs) ? payload.briefs : brief === '' ? undefined : [brief]
+          if (briefs === undefined) throw new Error('batch 需要 payloadJson.briefs：主题数组（或顶层 brief）')
+          return boundedJson(await service.batchVectcutAutomation({ ...payload, briefs }))
+        }
+        if (action === 'cancel') return boundedJson(await service.cancelVectcutAutomation(requireId()))
+        if (action === 'resume') return boundedJson(await service.resumeVectcutAutomation(requireId()))
+        if (action === 'preview') {
+          const target = requireId()
+          const file = await service.vectcutAutomationPreview(target)
+          // 预览是本机绝对路径：只回文件名，完整路径留在面板。
+          return json({ automationId: target, file: basename(file) })
+        }
+        if (action === 'open_editor') {
+          const launched = await service.openVectcutEditor(text(args, 'editor') || 'auto')
+          // 剪辑器安装路径是本机绝对路径，只回身份与名称。
+          return json({ ok: true, editor: { id: launched.id, name: launched.name } })
+        }
+        if (action === 'template' || action === 'preset' || action === 'draft') {
+          if (text(payload, 'action') === '') {
+            throw new Error(`${action} 需要 payloadJson.action：${action === 'draft'
+              ? 'rename / duplicate / delete / install / import / reveal'
+              : action === 'preset' ? 'create_from_automation / create / apply / apply_draft / delete / rename' : 'create / delete / rename'}`)
+          }
+          const result = action === 'template'
+            ? await service.vectcutTemplateAction(payload)
+            : action === 'preset' ? await service.vectcutPresetAction(payload) : await service.vectcutDraftAction(payload)
+          return boundedJson(result)
+        }
+        throw new Error(`未知 action：${action}`)
       },
     }),
   ]

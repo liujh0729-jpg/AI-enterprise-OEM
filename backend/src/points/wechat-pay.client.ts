@@ -274,7 +274,17 @@ export class WechatPayClient {
       },
       'wechat:jsapi',
     );
-    return text(data.prepay_id);
+    const prepayId = text(data.prepay_id);
+    // HTTP 200 但没给 prepay_id：拼出来的 package 会变成 `prepay_id=`（非空），
+    // 端上字段校验放行、微信却报参数错误，用户看不出是商户凭据问题。
+    // 在这里明确失败，任何调用方都拿不到残缺的调起参数。
+    if (!prepayId) {
+      throw new BusinessException(
+        ErrorCode.SERVICE_UNAVAILABLE,
+        '微信支付下单失败：微信未返回 prepay_id。请核对商户号、APIv3 密钥与证书序列号是否配对',
+      );
+    }
+    return prepayId;
   }
 
   /**

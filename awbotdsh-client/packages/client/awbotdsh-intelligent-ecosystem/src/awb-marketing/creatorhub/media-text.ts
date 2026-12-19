@@ -31,7 +31,13 @@ interface PlatformModelBridge {
 }
 
 const ASR_MODEL = /whisper|transcrib|\basr\b|sensevoice/i
-const VISION_MODEL = /vision|\bvl\b|omni|multimodal|gpt-4o|gemini/i
+
+/** 真正能看图的模型：宿主声明 image 输入，或 id 明确是视觉模型；纯文本 gpt-4o/gemini 不在此列。 */
+function isVisionModel (id: string, modalities: readonly string[] = []): boolean {
+  if (modalities.includes('image')) return true
+  if (/image|video|veo|sora|kling|seedream|flux|dall|tts|speech|audio|music|suno|embed|upscale/i.test(id)) return false
+  return /vision|\bvl\b|omni|multimodal/i.test(id)
+}
 
 /** 没有可用模型时的统一提示：指向用户自己的模型设置。 */
 export function missingModelError (kind: '字幕识别' | '视觉理解'): string {
@@ -39,19 +45,23 @@ export function missingModelError (kind: '字幕识别' | '视觉理解'): strin
 }
 
 /** 读取宿主模型目录里符合能力的模型 id（平台渠道优先）。 */
-async function modelOf (ctx: Context, pattern: RegExp, platformKey: string): Promise<string> {
+async function modelOf (ctx: Context, pattern: RegExp, platformKey: string, vision = false): Promise<string> {
   const platformDefault = ((ctx.get('awbotdshPlatformModel') as PlatformModelBridge | undefined)?.defaults?.() ?? {})[platformKey]?.trim()
-  if (platformDefault) return platformDefault
+  if (platformDefault && (!vision || isVisionModel(platformDefault))) return platformDefault
   const ids: string[] = []
   try {
     for (const provider of ctx.llm.listProviders()) {
-      let models: readonly { id: string }[] = []
+      let models: readonly { id: string; inputModalities?: readonly string[] }[] = []
       try {
         models = await ctx.llm.listModels(provider.id)
       } catch {
         models = []
       }
-      for (const model of models) if (pattern.test(model.id)) ids.push(model.id)
+      for (const model of models) {
+        if (!pattern.test(model.id)) continue
+        if (vision && !isVisionModel(model.id, model.inputModalities)) continue
+        ids.push(model.id)
+      }
     }
   } catch {
     // 模型目录不可用时按「未配置」处理，提示用户去设置里选模型。
@@ -98,7 +108,7 @@ export async function readMediaText (ctx: Context, input: MediaTextInput): Promi
   }
   const signal = AbortSignal.timeout(30 * 60 * 1000)
   if (input.kind === 'image') {
-    const model = await modelOf(ctx, VISION_MODEL, 'vision')
+    const model = await modelOf(ctx, /./, 'vision', true)
     if (!model) throw new Error(missingModelError('视觉理解'))
     const dataUrl = `data:${mimeOf(input.name)};base64,${input.bytes.toString('base64')}`
     const result = await api.apiJson(ctx, '/chat/completions', {

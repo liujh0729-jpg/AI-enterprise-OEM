@@ -196,8 +196,13 @@ describe('routes edges', () => {
     if (!api) throw new Error('missing routes')
     const owner = { principal: { kind: 'owner' } } as never
 
+    const invalid = reply()
+    await api.handler(request('POST', '/api/intelligent-work/bigdata/query', '{bad'), invalid.res, owner)
+    expect(invalid.status()).toBe(400)
+    expect(JSON.parse(invalid.text())).toEqual({ error: '请求 JSON 无效' })
+
     const r = reply()
-    await api.handler(request('POST', '/api/intelligent-work/bigdata/query', '{bad'), r.res, owner)
+    await api.handler(request('POST', '/api/intelligent-work/bigdata/query', '{}'), r.res, owner)
     expect(r.status()).toBe(500)
     expect(r.text()).toContain('BIGDATA_ERROR')
   })

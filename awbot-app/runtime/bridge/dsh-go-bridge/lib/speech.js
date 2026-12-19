@@ -25,6 +25,8 @@ class SpeechError extends Error {
 }
 const rejected = (message) => new SpeechError(400, "speech/rejected", message);
 const protocolError = () => new SpeechError(502, "speech/upstream-unreachable", "DeepSeek returned an invalid speech response");
+const misconfigured = () => new SpeechError(500, "speech/misconfigured",
+  "Inference origin must use https (plain http is allowed only on loopback)");
 const noCredential = () => new SpeechError(401, "speech/no-credential", "Sign in to DeepSeek or configure a host DeepSeek API key");
 const interrupted = () => new Error("Speech request interrupted");
 
@@ -71,10 +73,25 @@ async function credentialFor(ctx, account, url, apiKeyEnv, signal) {
   return undefined;
 }
 
+// URL keeps IPv6 hosts bracketed ("[::1]") and does not strip a trailing root
+// dot, so compare the bare address: any 127/8 IPv4, ::1, or localhost.
+function loopbackAddress(hostname) {
+  let host = hostname.toLowerCase().replace(/\.$/, "");
+  if (host.startsWith("[") && host.endsWith("]")) host = host.slice(1, -1);
+  if (host === "localhost" || host === "::1") return true;
+  const octets = host.split(".");
+  return octets.length === 4 && octets[0] === "127" &&
+    octets.every(part => /^\d{1,3}$/.test(part) && Number(part) <= 255);
+}
+
 function endpointFor(account, operation) {
-  const origin = new URL(account?.inferenceOrigin ?? OFFICIAL_ORIGIN);
+  let origin;
+  try { origin = new URL(account?.inferenceOrigin ?? OFFICIAL_ORIGIN); }
+  catch { throw misconfigured(); }
   if (!["http:", "https:"].includes(origin.protocol) || origin.username || origin.password ||
-      origin.pathname !== "/" || origin.search || origin.hash) throw protocolError();
+      origin.pathname !== "/" || origin.search || origin.hash) throw misconfigured();
+  // Credentials go in headers below, so plain http is only acceptable on loopback.
+  if (origin.protocol === "http:" && !loopbackAddress(origin.hostname)) throw misconfigured();
   return new URL(`/v1/tools/${operation}`, origin).href;
 }
 

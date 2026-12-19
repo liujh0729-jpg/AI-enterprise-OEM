@@ -45,6 +45,12 @@ Host 半边提供 `/api/awbotdsh-ai-surface` 路由（同源，经 Web 服务的
 
 Client 半继续在 `settings.app.general` 槽位注册原 `awbotdsh-browser-settings` 卡片，显示名「浏览器设置 / Browser settings」、文案命名空间 `awbotdsh-browser` 以及注入的浏览器设置 hook、load、execute、notify 面均保持不变。
 
+抗变化：`awbotdsh_browser_act` 会记住命中元素的有界指纹，选择器失效时按标签、文本、属性、路径与父元素相似度重新定位，并在结果里报告 `relocated.from` 与 `relocated.score`；指纹采集在页面内执行，打分留在 Host 侧（`src/browser/adaptive.ts`）。导航按主机依据实测延迟限速，最多重试三次，失败后指数退避（`src/browser/throttle.ts`）；浏览器设置文件中的 `throttleStartDelayMs`、`throttleMaxDelayMs`、`throttleConcurrency` 可覆盖默认值。这三个键在启动时从 `settings.json` 读取，设置卡片目前没有对应控件。
+
+供模型读页：`awbotdsh_browser_read` 的 `mode: 'markdown'` 会先挑正文（`main`、`article`、`[role="main"]`，否则取「文字量减去链接文字量」最大的容器），在页面内去掉脚本、导航、页眉页脚，并把标题、段落、链接、列表、代码块与表格转成 Markdown。随后 Host 按字符预算收口，截断点落在行、句或词的边界而不是半个词上（`src/browser/budget.ts`）；被截断的结果会报告 `remaining`（被丢弃的字符数）与 `chunks`（同一预算下该文本会切成几段），模型据此知道丢弃了多少，可用更大的 `maxChars`（最大 20000）重读。传 `main: false` 改为以选择器为根转换。
+
+Host 另提供 `awbotdshBrowser` 服务：`distribute`（通过内置 AIPDD 扩展把同一标题与正文发到多个平台）与 `cdpPublish`（作为兜底，用 CDP 填写并提交单个平台发布页），供多平台发送等其它插件复用；两者都不是模型工具。
+
 安全：CDP 只连 `127.0.0.1`；代理密码 AES-256-GCM 加密；RPA 只在本机窗口执行，敏感动作会请求用户确认；不保存模型密钥。
 
 ## 许可

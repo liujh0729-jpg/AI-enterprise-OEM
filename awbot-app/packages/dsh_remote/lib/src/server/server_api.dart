@@ -35,13 +35,17 @@ Uri normalizeServerUrl(Object input) {
   return Uri(scheme: scheme, host: uri.host, port: uri.hasPort ? uri.port : null);
 }
 
+/// Kept in sync with `awbot_link/lib/src/transport.dart` (`isPrivateHost`): the
+/// two packages do not depend on each other, so a change here must be mirrored there.
 bool _isPrivateHost(String host) {
   // Uri.host keeps brackets around IPv6 literals; parse bytes rather than
   // prefixes so expanded, compressed and uppercase spellings agree.
   final literal = host.startsWith('[') && host.endsWith(']') ? host.substring(1, host.length - 1) : host;
   final address = InternetAddress.tryParse(literal);
   if (address == null) {
-    return host == 'localhost' || host.endsWith('.local') || host.endsWith('.test') || host.endsWith('.localhost');
+    // Only `localhost` is trustworthy by name: `.local` (mDNS) and `.test` can be
+    // claimed by another host on the network or resolved to a public address.
+    return host == 'localhost';
   }
   final bytes = address.rawAddress;
   if (address.type == InternetAddressType.IPv6) {

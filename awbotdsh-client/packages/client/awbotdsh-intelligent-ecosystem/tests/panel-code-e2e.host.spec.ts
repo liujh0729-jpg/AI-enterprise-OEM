@@ -275,6 +275,118 @@ describe('coding card browser regression', () => {
     expect(runCall?.body).toMatchObject({ projectId: 1, kind: 'custom', command: 'npm run lint', confirm: true, timeoutMinutes: 480 })
   })
 
+  it('attaches UI/UX design guidance when copying a coding task and previews it', async () => {
+    const writeText = vi.fn(async (_prompt: string) => undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    const guidance = '## UI/UX Pro Max 设计规范\n:root { --color-primary: #1E40AF; }'
+    const calls = await openCodePanel((url) => {
+      if (url.includes('/daily/code/state')) return codeState({ projects: [project] })
+      if (url.includes('/daily/code/artifacts')) return []
+      if (url.includes('/daily/code/scripts')) return [{ name: 'build', command: 'npm run build' }]
+      if (url.includes('/daily/code/git')) return { repo: false, error: '' }
+      if (url.includes('/daily/ui-ux/guidance')) return { query: 'demo', guidance }
+      return shellAnswer(url)
+    })
+
+    const detail = document.getElementById('code-task-detail') as HTMLInputElement | null
+    if (!detail) throw new Error('code task detail input missing')
+    detail.value = '做一个商品列表页'
+    detail.dispatchEvent(new Event('change'))
+    const preset = document.getElementById('code-task-preset') as HTMLSelectElement | null
+    if (!preset) throw new Error('code task preset select missing')
+    preset.value = 'ui'
+    preset.dispatchEvent(new Event('change'))
+
+    requireButton('复制任务').click()
+    await flush()
+    const uxCall = calls.find(call => call.url.includes('/daily/ui-ux/guidance'))
+    expect(uxCall).toBeTruthy()
+    const decodedUrl = decodeURIComponent(uxCall?.url || '').replace(/\+/g, ' ')
+    expect(decodedUrl).toContain('query=demo 做一个商品列表页')
+    expect(decodedUrl).toContain('stack=html-tailwind')
+    expect(writeText).toHaveBeenCalledTimes(1)
+    const prompt = writeText.mock.calls[0]?.[0] ?? ''
+    expect(prompt).toContain('做一个商品列表页')
+    expect(prompt).toContain('UI/UX Pro Max 设计规范')
+    expect(prompt).toContain('--color-primary: #1E40AF')
+    expect(prompt).toContain('daily_ui_ux')
+
+    requireButton('预览设计规范').click()
+    await flush()
+    expect(document.getElementById('modal-root')?.textContent).toContain('UI/UX Pro Max 设计规范')
+    expect(document.querySelector('#modal-root .code-ux-preview')).toBeTruthy()
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
+  })
+
+  it('shows reverse engineering MCP status and copies a REA task prompt', async () => {
+    const writeText = vi.fn(async (_prompt: string) => undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    const reverseState = {
+      serverName: 'rea',
+      managerAvailable: true,
+      registered: true,
+      external: false,
+      configured: true,
+      ready: true,
+      statusState: 'connected',
+      toolCount: 6,
+      detail: '',
+      message: '',
+      command: 'npx.cmd',
+      args: ['-y', 'rea-agents@7.1.0', 'mcp'],
+      launchSource: 'npx',
+      toolLoading: 'on-demand',
+      startupTimeoutMs: 30000,
+      toolCallTimeoutMs: 600000,
+    }
+    const calls = await openCodePanel((url) => {
+      if (url.includes('/daily/code/state')) return codeState({ projects: [project] })
+      if (url.includes('/daily/code/artifacts')) return []
+      if (url.includes('/daily/code/scripts')) return [{ name: 'build', command: 'npm run build' }]
+      if (url.includes('/daily/code/git')) return { repo: false, error: '' }
+      if (url.includes('/daily/code/reverse/state')) return reverseState
+      if (url.includes('/daily/code/reverse/prompt')) return { prompt: 'REVERSE_TASK_PROMPT', state: reverseState }
+      if (url.includes('/daily/code/reverse/probe')) return { ok: true, state: reverseState }
+      return shellAnswer(url)
+    })
+
+    requireButton('逆向工程').click()
+    await flush()
+    expect(document.body.textContent).toContain('逆向工程 MCP（REA）')
+    expect(document.body.textContent).toContain('已连接')
+    expect(document.body.textContent).toContain('按需加载工具')
+    expect(document.body.textContent).toContain('6 个工具')
+    expect(document.body.textContent).toContain('npx.cmd -y rea-agents@7.1.0 mcp')
+
+    const question = document.getElementById('code-reverse-question') as HTMLInputElement | null
+    if (!question) throw new Error('reverse question input missing')
+    question.value = '登录流程怎么实现？'
+    question.dispatchEvent(new Event('change'))
+    const mode = document.getElementById('code-reverse-mode') as HTMLSelectElement | null
+    if (!mode) throw new Error('reverse mode select missing')
+    mode.value = 'android'
+    mode.dispatchEvent(new Event('change'))
+
+    requireButton('生成并复制逆向任务').click()
+    await flush()
+    const promptCall = calls.find(call => call.url.includes('/daily/code/reverse/prompt'))
+    expect(promptCall?.method).toBe('POST')
+    expect(promptCall?.body).toMatchObject({
+      projectId: 1,
+      targetPath: 'D:/code/shop',
+      question: '登录流程怎么实现？',
+      mode: 'android',
+    })
+    expect(writeText).toHaveBeenCalledWith('REVERSE_TASK_PROMPT')
+    expect(document.body.textContent).toContain('REVERSE_TASK_PROMPT')
+
+    requireButton('测试连接').click()
+    await flush()
+    const probeCall = calls.find(call => call.url.includes('/daily/code/reverse/probe'))
+    expect(probeCall?.method).toBe('POST')
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
+  })
+
   it('renders the timeout run status as a label instead of a bare locale key', async () => {
     const runs = [
       { id: 9, projectId: 1, kind: 'build', command: 'npm run build', status: 'timeout', exitCode: null, port: 0 },
@@ -299,6 +411,43 @@ describe('coding card browser regression', () => {
     // 非运行中的记录不给「停止」，但都能打开日志。
     expect(runRows.some(row => row.textContent?.includes('停止'))).toBe(false)
     expect(runRows.every(row => row.textContent?.includes('日志'))).toBe(true)
+  })
+
+  it('renders the Superpowers workflow panel, plans and skill library', async () => {
+    const skill = {
+      id: 'test-driven-development', name: '测试驱动开发', nameEn: 'Test-Driven Development',
+      summary: '先写失败测试，再写最小实现。', summaryEn: 'Write a failing test first.',
+      phase: 'build', triggers: ['新功能'], content: '铁律：没有先看到失败的测试，不写生产代码。',
+    }
+    const plan = {
+      id: 1, projectId: 1, title: '登录功能', goal: '实现登录并验证',
+      executionMode: 'inline', status: 'active', createdAt: '', updatedAt: '',
+      constraints: ['不引入新依赖'], reviewFocus: ['空密码'],
+      tasks: [{ id: 'task-1', title: '先写测试', status: 'pending', testCommand: 'npm test', files: ['tests/login.test.ts'] }],
+    }
+    const calls = await openCodePanel((url) => {
+      if (url.includes('/daily/code/state')) return codeState({ projects: [project] })
+      if (url.includes('/daily/code/artifacts')) return []
+      if (url.includes('/daily/code/scripts')) return [{ name: 'build', command: 'npm run build' }]
+      if (url.includes('/daily/code/git')) return { repo: false, error: '' }
+      if (url.includes('/daily/code/superpowers/plans')) return { projectId: 1, skills: [skill], plans: [plan] }
+      if (url.includes('/daily/code/superpowers/skills')) return [skill]
+      return shellAnswer(url)
+    })
+
+    expect(calls.some(call => call.url.includes('/daily/code/superpowers/plans'))).toBe(true)
+    expect(document.body.textContent).toContain('Superpowers 研发流程')
+    expect(document.body.textContent).toContain('登录功能')
+    expect(document.body.textContent).toContain('先写测试')
+    expect(document.body.textContent).toContain('完成 0/1')
+    expect(document.getElementById('code-task-skill')).toBeTruthy()
+    expect(document.getElementById('code-task-plan')).toBeTruthy()
+    expect(document.getElementById('code-task-plan')?.textContent).toContain('登录功能')
+
+    requireButton('技能库').click()
+    await flush()
+    expect(document.getElementById('modal-root')?.textContent).toContain('测试驱动开发')
+    expect(document.querySelector('#modal-root .code-skill-content')?.textContent).toContain('失败的测试')
   })
 
   it('switches the coding card labels between Chinese and English', async () => {
@@ -328,7 +477,7 @@ describe('coding card browser regression', () => {
     expect(document.body.textContent).not.toContain('编程工作台')
 
     // 回到工作台，卡片标题跟着语言走。
-    requireButton('← Back to tools').click()
+    requireButton('← Back to home').click()
     await flush()
     expect(toolTitles()).toContain('Coding')
     expect(toolTitles()).not.toContain('编程')

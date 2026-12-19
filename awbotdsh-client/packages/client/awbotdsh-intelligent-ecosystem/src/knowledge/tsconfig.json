@@ -4,14 +4,19 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": true,
     "strict": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
     "jsx": "react",
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["node"],
-    "rootDir": ".",
-    "outDir": "../../lib/types/knowledge",
+    // 知识库子工程引用了 shared 的公共实现（如 shared/device-binding.ts），
+    // rootDir 必须上提到 src，否则被引用的文件落在 rootDir 之外（TS6059）；
+    // outDir 与宿主工程一致（lib/types），同一份源码在两边映射到同一输出路径。
+    "rootDir": "..",
+    "outDir": "../../lib/types",
     "tsBuildInfoFile": "../../node_modules/.tmp/tsconfig.knowledge.tsbuildinfo",
     "declaration": true,
     "sourceMap": true,
@@ -21,6 +26,6 @@
     // 知识中心页面是浏览器脚本（非模块），匿名回调参数不强制标注；严格模式的其余检查保持开启。
     "noImplicitAny": false
   },
-  "include": ["**/*.ts"],
+  "include": ["**/*.ts", "../shared/device-binding.ts", "../shared/narrow.ts", "../shared/url-policy.ts"],
   "exclude": ["panel"]
 }

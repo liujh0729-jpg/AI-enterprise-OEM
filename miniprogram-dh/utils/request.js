@@ -1,19 +1,22 @@
-const config = require("../config");
-const session = require("./session");
-const core = require("./core");
+var config = require("../config");
+var session = require("./session");
+var core = require("./core");
 
 /**
  * 统一请求出口（骨架在 utils/core.js）：数字人公共接口固定挂在 `/api/public/digital-human`，
  * 且所有接口都靠 `?site=` 做租户寻址，这两件事在这里一次做完，页面层不再关心前缀和寻址码。
  * upload.js 走 wx.uploadFile 用不上 request，所以基址/前缀/查询串三件工具一并转出。
+ *
+ * 本文件与 core.js 同链路，必须停在 ES5：老基础库对整份文件做语法解析，
+ * 一处 ES6 语法就让整个请求出口不可用。
  */
-const API_PREFIX = "/api/public/digital-human";
+var API_PREFIX = "/api/public/digital-human";
 
 function baseUrl() {
   return String(config.apiBase || "").trim().replace(/\/+$/, "");
 }
 
-const send = core.createRequest({
+var send = core.createRequest({
   rawWhenNoCode: true,
   getSessionKey: session.storageKey,
   getApiBase: baseUrl,
@@ -25,8 +28,12 @@ const send = core.createRequest({
 });
 
 module.exports = function request(options) {
-  const opts = options || {};
-  return send(Object.assign({}, opts, { query: Object.assign({ site: config.siteCode }, opts.query || {}) }));
+  var opts = options || {};
+  return send(
+    core.assign({}, opts, {
+      query: core.assign({ site: config.siteCode }, opts.query || {}),
+    })
+  );
 };
 module.exports.baseUrl = baseUrl;
 module.exports.API_PREFIX = API_PREFIX;

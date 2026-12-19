@@ -1,6 +1,7 @@
 /** 原型渲染：SVG、交互 HTML、Markdown 与文字稿。全部纯 TS，不依赖 DOM。 */
 import { escapeXml, escapeHtml } from '../../shared/xml.ts'
 import { RUNTIME_SOURCE } from './runtime.ts'
+import { sanitizeHtml } from './html.ts'
 import type { PrototypeAction, PrototypeDoc, PrototypeNode, PrototypePage, TextStyle } from './types.ts'
 
 export interface RenderAsset {
@@ -357,6 +358,16 @@ function collectActions(doc: PrototypeDoc): {
 export interface HtmlOptions {
   pageId?: string
   title?: string
+  /** 绑定的设计系统 token（tokens.css 的 :root 块），注入在页面样式之前。 */
+  designTokens?: string
+}
+
+/** 原生 HTML 页面：清洗后的片段 + 清洗后的样式，节点叠加在上面。 */
+function nativePage(page: PrototypePage, assets: AssetLookup): string {
+  const css = page.css ? sanitizeHtml(`<style>${page.css}</style>`) : ''
+  const html = page.html ? sanitizeHtml(page.html) : ''
+  const nodes = page.nodes.map(node => htmlNode(node, assets)).join('')
+  return `${css}<div class="proto-native">${html}</div>${nodes}`
 }
 
 export function renderHtml(doc: PrototypeDoc, assets: AssetLookup, options: HtmlOptions = {}): string {
@@ -364,13 +375,17 @@ export function renderHtml(doc: PrototypeDoc, assets: AssetLookup, options: Html
   const tabs = doc.pages.map(page => `<button data-page-target="${attr(page.id)}"${page.id === initial ? ' class="active"' : ''}>${escapeHtml(page.name)}</button>`).join('')
   const sections = doc.pages.map((page) => {
     const active = page.id === initial
-    return `<section class="proto-page" data-page-id="${attr(page.id)}" style="width:${safeNumber(page.width, 0, 0, 100_000)}px;height:${safeNumber(page.height, 0, 0, 100_000)}px;background:${attr(page.background ?? doc.canvas.background)};${active ? '' : 'display:none'}">${page.nodes.map(node => htmlNode(node, assets)).join('')}</section>`
+    const body = page.html ? nativePage(page, assets) : page.nodes.map(node => htmlNode(node, assets)).join('')
+    return `<section class="proto-page" data-page-id="${attr(page.id)}" style="width:${safeNumber(page.width, 0, 0, 100_000)}px;height:${safeNumber(page.height, 0, 0, 100_000)}px;background:${attr(page.background ?? doc.canvas.background)};${active ? '' : 'display:none'}">${body}</section>`
   }).join('')
   const actions = JSON.stringify(collectActions(doc)).replace(/</gu, '\\u003c')
   const variables = JSON.stringify(Object.fromEntries((doc.variables ?? []).map(variable => [variable.name, variable.value]))).replace(/</gu, '\\u003c')
   const title = escapeHtml(options.title ?? doc.title)
+  // 设计系统 token 来自随包只读资产；去掉 </style 防止提前闭合。
+  const tokens = options.designTokens ? options.designTokens.replace(/<\/style/giu, '') : ''
   return `<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>${title}</title>
+<style>${tokens}</style>
 <style>
 *{box-sizing:border-box}html,body{margin:0;padding:0;background:#E5E7EB;font-family:${FONT_STACK}}
 #proto-bar{position:sticky;top:0;z-index:20;display:flex;gap:6px;padding:8px 12px;background:#111827;color:#F9FAFB;overflow:auto}
@@ -384,8 +399,8 @@ export function renderHtml(doc: PrototypeDoc, assets: AssetLookup, options: Html
 <body>
 <div id="proto-bar">${tabs}</div>
 <div id="proto-stage">${sections}</div>
-<script>window.__PROTO_ACTIONS__=${actions};window.__PROTO_VARS__=${variables};window.__PROTO_INITIAL__=${JSON.stringify(initial ?? null)};</script>
-<script>${RUNTIME_SOURCE}</script></body></html>`
+<script data-proto-fixed>window.__PROTO_ACTIONS__=${actions};window.__PROTO_VARS__=${variables};window.__PROTO_INITIAL__=${JSON.stringify(initial ?? null)};</script>
+<script data-proto-fixed>${RUNTIME_SOURCE}</script></body></html>`
 }
 
 export interface MarkdownOptions {

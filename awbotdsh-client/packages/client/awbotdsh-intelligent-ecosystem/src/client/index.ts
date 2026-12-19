@@ -13,6 +13,7 @@ import { apply as applyKnowledgeClient } from './knowledge/client.tsx'
 import { MailboxPanel } from './mail.tsx'
 import { AssetsPanel } from './assets.tsx'
 import { P2PSettingsCard } from './p2p-settings.tsx'
+import { FeishuSettingsCard } from './feishu-settings.tsx'
 import { WorldShell } from './world/world-shell.tsx'
 import { WorldGlyph } from './world/nav-icons.tsx'
 import styles from './index.module.css'
@@ -44,29 +45,40 @@ interface PendingDocument {
 /**
  * 待打开的文档队列（FIFO，最多 10 条）：面板还没就绪时先排队，
  * ready 后依次转发；相同 {what, path, sessionId} 只保留一条。
+ * 每次 apply 创建一份，随帧连接的生命周期复位，不做模块级单例。
  */
-const pendingDocuments: PendingDocument[] = []
 const MAX_PENDING_DOCUMENTS = 10
 
-function queueDocument(request: PendingDocument): void {
-  const duplicated = pendingDocuments.some(item =>
-    item.what === request.what && item.path === request.path && item.sessionId === request.sessionId)
-  if (duplicated) return
-  pendingDocuments.push(request)
-  while (pendingDocuments.length > MAX_PENDING_DOCUMENTS) pendingDocuments.shift()
+export interface DocumentHandoffQueue {
+  queueDocument(request: PendingDocument): void
+  drainPendingDocuments(): void
+  setReadyFrame(frame: HTMLIFrameElement | null): void
+  reset(): void
 }
 
-/** 已握手就绪的面板帧；为 null 时请求只排队。 */
-let readyDocumentFrame: HTMLIFrameElement | null = null
-
-/** 把队列里的文档全部发给已就绪的面板；没有就绪帧时什么都不做、继续排队。 */
-function drainPendingDocuments(): void {
-  const frame = readyDocumentFrame
-  if (!frame) return
-  let request = pendingDocuments.shift()
-  while (request) {
-    frame.contentWindow?.postMessage({ type: OPEN_DOCUMENT_MESSAGE, ...request }, window.location.origin)
-    request = pendingDocuments.shift()
+export function createDocumentHandoffQueue(): DocumentHandoffQueue {
+  const pendingDocuments: PendingDocument[] = []
+  let readyDocumentFrame: HTMLIFrameElement | null = null
+  const drainPendingDocuments = (): void => {
+    const frame = readyDocumentFrame
+    if (!frame) return
+    let request = pendingDocuments.shift()
+    while (request) {
+      frame.contentWindow?.postMessage({ type: OPEN_DOCUMENT_MESSAGE, ...request }, window.location.origin)
+      request = pendingDocuments.shift()
+    }
+  }
+  return {
+    queueDocument(request) {
+      const duplicated = pendingDocuments.some(item =>
+        item.what === request.what && item.path === request.path && item.sessionId === request.sessionId)
+      if (duplicated) return
+      pendingDocuments.push(request)
+      while (pendingDocuments.length > MAX_PENDING_DOCUMENTS) pendingDocuments.shift()
+    },
+    drainPendingDocuments,
+    setReadyFrame(frame) { readyDocumentFrame = frame },
+    reset() { readyDocumentFrame = null; pendingDocuments.length = 0 },
   }
 }
 
@@ -241,7 +253,7 @@ function DocumentHandoff(props: {
  * 注册比内置预览优先级更高的实现（priority: extension），挂载时切到日常工作主面板，
  * 面板就绪后由 connectFrame 把 { what, path, sessionId } 转发过去。
  */
-function registerDocumentHandoff(ctx: Context): void {
+function registerDocumentHandoff(ctx: Context, handoff: DocumentHandoffQueue): void {
   const previews = ctx.get('documentPreviews') as {
     register?: (definition: Record<string, unknown>) => () => void
   } | undefined
@@ -274,9 +286,9 @@ function registerDocumentHandoff(ctx: Context): void {
     const what = documentKindOf(path)
     const request = (): void => {
       if (!what) return
-      queueDocument({ what, path, sessionId })
+      handoff.queueDocument({ what, path, sessionId })
       // 面板已经开着时立即转发；还没开就等 ready 握手后再发。
-      drainPendingDocuments()
+      handoff.drainPendingDocuments()
       ctx.layout.selectPanel(DAILY_PANEL_ID)
     }
     request()
@@ -302,7 +314,7 @@ interface PanelInjected {
 
 type PanelProps = PropsLocale<typeof NS> & InjectFace<PanelInjected>
 
-function connectFrame(ctx: Context, frame: HTMLIFrameElement, protocol: FrameProtocol = INSIGHT_FRAME): () => void {
+function connectFrame(ctx: Context, frame: HTMLIFrameElement, protocol: FrameProtocol = INSIGHT_FRAME, handoff?: DocumentHandoffQueue): () => void {
   const sendLocale = (): void => {
     frame.contentWindow?.postMessage({
       type: protocol.locale,
@@ -333,8 +345,10 @@ function connectFrame(ctx: Context, frame: HTMLIFrameElement, protocol: FramePro
     if ('type' in event.data && event.data.type === protocol.ready) {
       sendLocale(); sendTheme(); sendSession()
       // 面板刚就绪：把排队的文档依次转给它，由它的 Word / PPT / Excel 编辑器接手。
-      readyDocumentFrame = frame
-      drainPendingDocuments()
+      if (handoff) {
+        handoff.setReadyFrame(frame)
+        handoff.drainPendingDocuments()
+      }
     }
     // 内嵌功能页里的「AI Agent」按钮：转发到基座，把该页移入右栏三栏。
     if ('type' in event.data && event.data.type === 'awbotdsh-ai-surface:open') {
@@ -377,6 +391,8 @@ function connectFrame(ctx: Context, frame: HTMLIFrameElement, protocol: FramePro
     frame.removeEventListener('load', sendSession)
     themeObserver?.disconnect()
     unsubscribe()
+    // 帧已分离：复位就绪帧并清空队列，避免继续向失效 iframe 投递。
+    handoff?.reset()
   }
 }
 
@@ -484,7 +500,8 @@ function Icon({ size = 18 }: { size?: number }) {
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'awbotdsh-intelligent-work: dictionaries')
   const t = ctx.locale.bind(NS)
-  const frameConnector = (frame: HTMLIFrameElement): (() => void) => connectFrame(ctx, frame)
+  const handoff = createDocumentHandoffQueue()
+  const frameConnector = (frame: HTMLIFrameElement): (() => void) => connectFrame(ctx, frame, INSIGHT_FRAME, handoff)
   // 「AI 处理」按钮：基座只给状态与回调；外观与位置由各页面自己决定。
   const aiToggle = (kind: string, title: string): ReturnType<typeof createElement> => {
     const face: AiSurfaceButtonInjected = ctx.aiSurface.button()
@@ -513,6 +530,18 @@ export function apply(ctx: Context): void {
     { kind: 'insight-consulting', titleKey: 'aiPage.insight.consulting', view: 'consulting' },
     { kind: 'insight-prospect', titleKey: 'aiPage.insight.prospect', view: 'prospect' },
     { kind: 'insight-asset', titleKey: 'aiPage.insight.asset', view: 'asset' },
+    { kind: 'insight-settings', titleKey: 'aiPage.insight.settings', view: 'settings' },
+  ]
+  const marketingPages: ReadonlyArray<{ readonly id: string; readonly titleKey: InsightKey }> = [
+    { id: 'geo', titleKey: 'aiPage.marketing.geo' },
+    { id: 'nav', titleKey: 'aiPage.marketing.nav' },
+    { id: 'seo', titleKey: 'aiPage.marketing.seo' },
+    { id: 'scrm', titleKey: 'aiPage.marketing.scrm' },
+    { id: 'google-leads', titleKey: 'aiPage.marketing.google-leads' },
+    { id: 'acq', titleKey: 'aiPage.marketing.acq' },
+    { id: 'kol', titleKey: 'aiPage.marketing.kol' },
+    { id: 'objection', titleKey: 'aiPage.marketing.objection' },
+    { id: 'settings', titleKey: 'aiPage.marketing.settings' },
   ]
   const dailyPages: ReadonlyArray<{ readonly kind: string; readonly titleKey: InsightKey; readonly view: string }> = [
     { kind: 'daily-word', titleKey: 'aiPage.daily.word', view: 'word' },
@@ -525,6 +554,8 @@ export function apply(ctx: Context): void {
     { kind: 'daily-flowchart', titleKey: 'aiPage.daily.flowchart', view: 'flowchart' },
     { kind: 'daily-meeting', titleKey: 'aiPage.daily.meeting', view: 'meeting' },
     { kind: 'daily-bid', titleKey: 'aiPage.daily.bid', view: 'bid-suite' },
+    { kind: 'daily-research', titleKey: 'aiPage.daily.research', view: 'research' },
+    { kind: 'daily-settings', titleKey: 'aiPage.daily.settings', view: 'settings' },
   ]
   // 右栏 iframe 页同样挂 connectFrame：主题/语言/当前会话 id 与主面板一致（编程页工作区依赖会话 id）。
   const connectedFramePage = (kind: string, src: string, titleKey: InsightKey) => ({
@@ -539,6 +570,12 @@ export function apply(ctx: Context): void {
   for (const definition of [
     ...insightPages.map(entry => connectedFramePage(entry.kind, `/intelligent-work?view=${entry.view}&aiSurface=side`, entry.titleKey)),
     ...dailyPages.map(entry => connectedFramePage(entry.kind, `/intelligent-work/daily?view=${entry.view}&aiSurface=side`, entry.titleKey)),
+    // 营销工具功能页与设置页：右栏加载同源深链 ?feature=<id> 直达。
+    ...marketingPages.map(entry => connectedFramePage(
+      entry.id === 'settings' ? 'marketing-settings' : `marketing-${entry.id}`,
+      entry.id === 'settings' ? '/marketing/settings?aiSurface=side' : `/marketing?feature=${entry.id}&aiSurface=side`,
+      entry.titleKey,
+    )),
     // 小世界是 React 壳而非 iframe：登记为普通页面，执行范围就是它的根节点。
     {
       kind: 'small-world',
@@ -555,7 +592,7 @@ export function apply(ctx: Context): void {
   const panelInject = (): PanelInjected => ({ connectFrame: frameConnector, ...aiTabs() })
   // 营销工具工作台并入本插件后仍保留独立入口：面板在 /marketing，用自带的消息名。
   const MARKETING_PANEL_ID = 'awbotdsh-intelligent-work-marketing'
-  const marketingConnector = (frame: HTMLIFrameElement): (() => void) => connectFrame(ctx, frame, MARKETING_FRAME)
+  const marketingConnector = (frame: HTMLIFrameElement): (() => void) => connectFrame(ctx, frame, MARKETING_FRAME, handoff)
   const marketingInject = (): PanelInjected => ({ connectFrame: marketingConnector, ...aiTabs() })
 
   ctx.slots.inject('main', () => ctx.slots.register({
@@ -616,7 +653,7 @@ export function apply(ctx: Context): void {
     ...props,
     pickDirectory,
   })))
-  registerDocumentHandoff(ctx)
+  registerDocumentHandoff(ctx, handoff)
   // 数字资产：与工作台同属本插件，独立菜单入口与主面板（本地 / 云端 / 设置三页签）。
   const ASSETS_PANEL_ID = 'awbotdsh-intelligent-work-assets' as MainPanelId
   const openBinding = (): void => { openSettingsSection(ctx, 'account') }
@@ -652,6 +689,14 @@ export function apply(ctx: Context): void {
     label: () => t('p2p.settingsTitle'),
     locale: NS,
   }, (props: PropsLocale<typeof NS>) => createElement(P2PSettingsCard, props)))
+  // 飞书设置：应用凭证、CLI、授权登录与同步设置。
+  ctx.slots.inject('settings.app.application', () => ctx.slots.register({
+    name: 'settings.app.application',
+    id: 'awbotdsh-intelligent-work-feishu',
+    order: 20,
+    label: () => t('feishu.settingsTitle'),
+    locale: NS,
+  }, (props: PropsLocale<typeof NS>) => createElement(FeishuSettingsCard, props)))
   // 小世界：社交 / 我的世界 / 私域直播 / 供需服务 / 应用中心收在同一个左侧导航下，
   // 不再为应用中心单独占宿主侧栏入口。
   const WORLD_PANEL_ID = 'awbotdsh-intelligent-ecosystem-world' as MainPanelId

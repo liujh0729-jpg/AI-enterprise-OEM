@@ -54,18 +54,6 @@ export class BotHostController {
     return ok(await this.hosts.modelGrant(user, hostId));
   }
 
-  async saveModelGrant(
-    user: CurrentUser,
-    hostId: string,
-    body: Record<string, unknown>,
-  ) {
-    return ok(await this.hosts.saveModelGrant(user, hostId, body));
-  }
-
-  async removeModelGrant(user: CurrentUser, hostId: string) {
-    return ok(await this.hosts.removeModelGrant(user, hostId));
-  }
-
   async conversation(user: CurrentUser, hostId: string) {
     return ok(await this.hosts.conversation(user, hostId));
   }

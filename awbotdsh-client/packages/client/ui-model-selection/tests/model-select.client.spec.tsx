@@ -545,7 +545,7 @@ describe('ModelSelect reasoning effort', () => {
     expect(screen.queryByRole('menu')).toBeNull()
   })
 
-  it('renders no Agent-bound control for an addressed subagent session', () => {
+  it('renders a read-only trigger for an addressed subagent session', () => {
     const load = vi.fn()
     render(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel}
       locked={false}
@@ -556,7 +556,16 @@ describe('ModelSelect reasoning effort', () => {
       t={t}
     />)
 
-    expect(screen.queryByRole('button')).toBeNull()
+    // The seat stays visible so the composer shows which model answers, but it
+    // is inert, opens nothing, and loads no catalog. aria-disabled rather than
+    // disabled keeps it focusable so the title reaches a screen reader.
+    const trigger = screen.getByRole('button')
+    expect((trigger as HTMLButtonElement).disabled).toBe(false)
+    expect(trigger.getAttribute('aria-disabled')).toBe('true')
+    expect(trigger.getAttribute('aria-readonly')).toBe('true')
+    expect(trigger.getAttribute('title')).toBeTruthy()
+    fireEvent.click(trigger)
+    expect(screen.queryByRole('menu')).toBeNull()
     expect(load).not.toHaveBeenCalled()
   })
 })

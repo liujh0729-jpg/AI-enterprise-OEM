@@ -3,7 +3,7 @@
  *
  * 由 packages/contracts/src/insight.ts 同步而来的客户端快照：AWBotDSH 客户端不依赖企业平台包，
  * 只能以生成物方式共享契约口径。重新生成：
- *   node awbotdsh-client/packages/client/awbotdsh-insight/scripts/sync-contracts.mjs
+ *   node awbotdsh-client/packages/client/awbotdsh-intelligent-ecosystem/scripts/sync-contracts.mjs
  * 一致性由 tests/contracts-sync.host.spec.ts 校验。
  */
 

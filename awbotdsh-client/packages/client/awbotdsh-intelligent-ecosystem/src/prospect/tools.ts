@@ -97,6 +97,7 @@ export function prospectTools (service: ProspectService): ToolDefinition[] {
         goal: { type: 'string' as const, description: 'outreach 目标' },
         status: { type: 'string' as const, enum: ['NEW', 'CONTACTED', 'REPLIED', 'QUALIFIED', 'IGNORED'], description: 'update 的状态' },
         notes: { type: 'string' as const, description: 'update 的备注' },
+        parserSelection: { type: 'object' as const, additionalProperties: true, description: 'score / outreach 本次使用的模型 { provider, model }；省略用默认模型' },
       },
       output,
       execute: async (args: Record<string, unknown>) => {
@@ -118,12 +119,22 @@ export function prospectTools (service: ProspectService): ToolDefinition[] {
                 : [],
             }))
           }
-          if (action === 'score') return jsonValue(await service.score({ id: num(args.id), scene: text(args.scene) }))
-          if (action === 'outreach') {
-            return jsonValue(await service.outreach({ id: num(args.id), channel: text(args.channel), goal: text(args.goal) }))
+          const id = num(args.id)
+          // 缺 id 时不能落到 id=0：那会让 update/remove 静默操作一个不存在的潜客。
+          if ((action === 'score' || action === 'outreach' || action === 'update' || action === 'remove') && !id) {
+            return jsonValue({ ok: false, error_code: 'PROSPECT_BAD_ID', error_message: `${action} 需要正整数 id`, guidance: '先 action=list 取潜客 id，再重试。' })
           }
-          if (action === 'update') return jsonValue(await service.update({ id: num(args.id), status: text(args.status), notes: args.notes }))
-          return jsonValue(await service.remove({ id: num(args.id) }))
+          if (action === 'score') {
+            return jsonValue(await service.score({ id, scene: text(args.scene), parserSelection: args.parserSelection }))
+          }
+          if (action === 'outreach') {
+            return jsonValue(await service.outreach({
+              id, channel: text(args.channel), goal: text(args.goal), parserSelection: args.parserSelection,
+            }))
+          }
+          if (action === 'update') return jsonValue(await service.update({ id, status: text(args.status), notes: args.notes }))
+          if (action === 'remove') return jsonValue(await service.remove({ id }))
+          return jsonValue({ ok: false, error_code: 'PROSPECT_BAD_ACTION', error_message: `未知操作：${action}`, guidance: 'action 只接受 list/save/score/outreach/update/remove。' })
         } catch (error) {
           return failure(error)
         }

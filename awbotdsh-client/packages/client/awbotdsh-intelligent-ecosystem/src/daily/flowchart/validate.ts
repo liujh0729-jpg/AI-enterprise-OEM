@@ -8,9 +8,13 @@ import {
   isFlowShape,
   type FlowDoc,
   type FlowEdge,
+  type FlowEdgeRole,
+  type FlowGroup,
   type FlowNode,
+  type FlowPhase,
   type FlowPoint,
   type FlowPort,
+  type FlowRoutePreset,
   type FlowRouter,
 } from './types.ts'
 
@@ -69,6 +73,8 @@ function normalizeNode(raw: unknown, path: string, ids: Set<string>, index: numb
   const textColor = colorOf(raw.textColor)
   const note = textOf(raw.note, FLOW_LIMITS.note)
   const link = hrefOf(raw.link)
+  const explanation = textOf(raw.explanation, 1200).trim()
+  const sources = stringList(raw.sources, 20)
   return {
     id,
     shape,
@@ -86,7 +92,39 @@ function normalizeNode(raw: unknown, path: string, ids: Set<string>, index: numb
     ...(z !== undefined ? { z } : {}),
     ...(typeof raw.group === 'string' && /^[a-zA-Z0-9_-]{1,80}$/u.test(raw.group) ? { group: raw.group } : {}),
     ...(raw.align === 'left' || raw.align === 'right' ? { align: raw.align } : {}),
+    ...(explanation ? { explanation } : {}),
+    ...(sources.length ? { sources } : {}),
+    ...(raw.variant === 'exception' ? { variant: 'exception' as const } : {}),
   }
+}
+
+const ROUTE_PRESETS = ['auto', 'straight', 'drop', 'outside-right', 'return-left', 'bottom-channel', 'up-channel'] as const
+const EDGE_ROLES = ['main', 'branch', 'async', 'return', 'error'] as const
+
+function stringList(raw: unknown, max: number, itemMax = 500): string[] {
+  return Array.isArray(raw)
+    ? raw.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+      .map(item => item.slice(0, itemMax))
+      .slice(0, max)
+    : []
+}
+
+/** 阶段/分组：列区间限幅到 0..5，id 与标签必填。 */
+function normalizeSpan(raw: unknown, field: 'phases' | 'groups'): FlowPhase | FlowGroup | null {
+  if (!isRecord(raw)) return null
+  const id = typeof raw.id === 'string' && /^[a-zA-Z0-9_-]{1,80}$/u.test(raw.id) ? raw.id : ''
+  const label = textOf(raw.label, 200).trim()
+  if (!id || !label) return null
+  const col = (value: unknown): number => Math.min(5, Math.max(0, Math.floor(Number(value) || 0)))
+  const fromCol = col(raw.fromCol)
+  const toCol = Math.max(fromCol, col(raw.toCol))
+  const variant = ['default', 'emphasis', 'security', 'dashed'].includes(String(raw.variant)) ? raw.variant as FlowPhase['variant'] : undefined
+  if (field === 'groups') {
+    const lane = textOf(raw.lane, 80)
+    if (!lane) return null
+    return { id, label, lane, fromCol, toCol, ...(variant ? { variant } : {}) }
+  }
+  return { id, label, fromCol, toCol, ...(variant ? { variant } : {}) }
 }
 
 function pointOf(raw: unknown): FlowPoint | null {
@@ -141,6 +179,8 @@ function normalizeEdge(raw: unknown, path: string, nodeIds: Set<string>, seen: S
     ...(raw.dashed === true ? { dashed: true } : {}),
     ...(raw.arrowStart === true ? { arrowStart: true } : {}),
     arrowEnd: raw.arrowEnd !== false,
+    ...(EDGE_ROLES.includes(raw.role as never) ? { role: raw.role as FlowEdgeRole } : {}),
+    ...(ROUTE_PRESETS.includes(raw.route as never) ? { route: raw.route as FlowRoutePreset } : {}),
   }
 }
 
@@ -182,6 +222,16 @@ export function normalizeFlowDoc(input: unknown, options: { id?: string; title?:
   const now = options.now ?? new Date().toISOString()
   const createdAt = typeof input.createdAt === 'string' && !Number.isNaN(Date.parse(input.createdAt)) ? new Date(input.createdAt).toISOString() : now
   const updatedAt = typeof input.updatedAt === 'string' && !Number.isNaN(Date.parse(input.updatedAt)) ? new Date(input.updatedAt).toISOString() : now
+  const phases = Array.isArray(input.phases)
+    ? input.phases.map(item => normalizeSpan(item, 'phases')).filter((item): item is FlowPhase => item !== null).slice(0, 20)
+    : []
+  const groups = Array.isArray(input.groups)
+    ? input.groups.map(item => normalizeSpan(item, 'groups')).filter((item): item is FlowGroup => item !== null).slice(0, 40)
+    : []
+  const nodeIds = new Set(nodes.map(node => node.id))
+  const mainPath = Array.isArray(input.mainPath)
+    ? input.mainPath.filter((id): id is string => typeof id === 'string' && nodeIds.has(id)).filter((id, index, list) => list.indexOf(id) === index).slice(0, FLOW_LIMITS.nodes)
+    : []
   return {
     version: 1,
     id: options.id ?? (typeof input.id === 'string' && input.id ? input.id.trim().slice(0, 80) : randomUUID()),
@@ -192,6 +242,9 @@ export function normalizeFlowDoc(input: unknown, options: { id?: string; title?:
     background: colorOf(input.background) ?? '#ffffff',
     nodes,
     edges,
+    ...(phases.length ? { phases } : {}),
+    ...(groups.length ? { groups } : {}),
+    ...(mainPath.length >= 2 ? { mainPath } : {}),
     createdAt,
     updatedAt,
   }

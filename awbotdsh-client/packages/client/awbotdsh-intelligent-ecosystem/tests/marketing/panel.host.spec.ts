@@ -7,6 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const state = {
   features: [
     {
+      id: 'creator-hub',
+      name: '新媒体矩阵运营',
+      description: '11 平台矩阵工作台。',
+      status: 'ready',
+      tags: ['矩阵'],
+      group: 'newmedia',
+    },
+    {
       id: 'geo',
       name: 'GEO-AI引擎优化',
       description: '监控品牌在生成式 AI 回答中的可见度。',
@@ -99,6 +107,10 @@ const state = {
 const projectDetail = {
   project: state.projects[0],
   questions: [],
+  questionLibraries: [],
+  enterpriseKbs: [],
+  productKbs: [],
+  deliveryTasks: [],
   batches: [],
   topics: [],
   auto: {
@@ -132,6 +144,15 @@ const report = {
   gaps: [],
   actions: [],
   summary: [],
+}
+
+const dashboardState = {
+  projectId: 1,
+  generatedAt: '2026-12-17T00:00:00.000Z',
+  platforms: [{ platform: 'DeepSeek', answers: 2, indexed: 1, mentionRate: 0.5, prevMentionRate: 0.25, momRate: 100, investmentCount: 3, lastInvestmentAt: '' }],
+  competitorTopics: [{ questionId: 1, question: '星链传媒和竞品A怎么选', competitors: ['竞品A'], platforms: ['DeepSeek'] }],
+  diagnosis: { id: 1, taskId: 0, projectId: 1, summary: '本周诊断摘要', suggestions: ['补充薄弱平台内容'], createdAt: '2026-12-17T00:00:00.000Z' },
+  weeklyDue: false,
 }
 
 const skillsState = {
@@ -393,14 +414,20 @@ async function flush (): Promise<void> {
 }
 
 async function backToOverview (): Promise<void> {
-  const back = Array.from(document.querySelectorAll('button')).find(button => button.textContent === '← 返回')
+  const back = Array.from(document.querySelectorAll('button')).find(button => button.textContent === '← 返回首页')
   if (!back) return
   back.dispatchEvent(new MouseEvent('click', { bubbles: true }))
   await flush()
 }
 
-async function openTool (name: string): Promise<void> {
-  await backToOverview()
+const HUB_MODULES = [
+  'hub-views-overview.js', 'hub-views-ai.js', 'hub-views-media.js', 'hub-views-accounts.js',
+  'hub-views-feed.js', 'hub-views-monitor.js', 'hub-views-hub.js', 'hub-views-growth.js',
+  'hub-views-publish.js', 'hub-views-queue.js', 'hub-views-download.js', 'hub-views-risk.js',
+  'hub-views-notify.js', 'hub-views-settings.js', 'hub-views-talent.js',
+]
+
+async function openTool (name: string): Promise<void> {  await backToOverview()
   const card = Array.from(document.querySelectorAll('article.feature-card'))
     .find(node => node.querySelector('h3')?.textContent === name)
   if (!card) throw new Error(`tool card is missing: ${name}`)
@@ -419,10 +446,14 @@ beforeEach(() => {
     if (input.startsWith('/api/marketing/state')) return json(state)
     if (input.startsWith('/api/marketing/project?')) return json(projectDetail)
     if (input.startsWith('/api/marketing/report?')) return json(report)
+    if (input.startsWith('/api/marketing/dashboard?')) return json(dashboardState)
     if (input.startsWith('/api/marketing/skills')) return json(skillsState)
     if (input.startsWith('/api/marketing/articles')) return json(articleState)
     if (input.startsWith('/api/marketing/seo')) return json(seoState)
     if (input.startsWith('/api/marketing/acq')) return json(acqState)
+    if (input.startsWith('/api/marketing/hub/overview')) return json({ online: 1, totalAccounts: 1, fans: 1280, fansDelta: 6, published: 2, captured: 5, downloaded: 3, todayCaptured: 1, runningMonitors: 1, comments: 10, activeTasks: 1, unreadDm: 2, platforms: [{ key: 'douyin', label: '抖音', color: '#fe2c55', online: 1, total: 1, fans: 1280, monitors: 1, todayCaptured: 1, unreadDm: 2, running: 1 }] })
+    if (input.startsWith('/api/marketing/hub/accounts')) return json({ accounts: [], groups: [], roles: [], platforms: {}, health: {} })
+    if (input.startsWith('/api/marketing/hub')) return json({ items: [], total: 0, tasks: [], conversations: [], messages: [] })
     if (input.startsWith('/api/marketing/scrm')) return json(scrmState)
     if (input.startsWith('/api/marketing/nav')) return json(navState)
     if (input.startsWith('/api/marketing/distribution')) return json(distributionState)
@@ -448,25 +479,43 @@ describe('marketing panel', () => {
       .find(candidate => existsSync(join(candidate, 'marketing-app.js')))
     if (!panelDir) throw new Error('panel directory not found for the panel suite')
     const locales = await readFile(join(panelDir, 'marketing-locales.js'), 'utf8')
-    const app = await readFile(join(panelDir, 'marketing-app.js'), 'utf8')
+    // 按 marketing.html 的顺序装载：hub-core → 各 hub 视图模块 → marketing-app。
+    const hubFiles = ['hub-core.js', ...HUB_MODULES, 'marketing-app.js']
+    const hubScripts: string[] = []
+    for (const name of hubFiles) hubScripts.push(await readFile(join(panelDir, name), 'utf8'))
     window.eval(locales)
-    window.eval(app)
+    window.eval(hubScripts.join('\n;\n'))
     await flush()
 
     expect(document.body.textContent).toContain('营销工具')
     expect(document.body.textContent).toContain('GEO-AI引擎优化')
     expect(document.body.textContent).toContain('独立启动')
-    // 总览按平台四大分组排布。
+    // 总览按平台四大分组排布；新媒体运营排在最前。
     expect(document.body.textContent).toContain('获客与转化')
     expect(document.body.textContent).toContain('内容与搜索增长')
     expect(document.body.textContent).toContain('数据与线索挖掘')
     expect(document.body.textContent).toContain('触达与客户运营')
+    expect(document.body.textContent).toContain('新媒体运营')
+    const groupOrder = Array.from(document.querySelectorAll('.group-title')).map(node => node.textContent)
+    expect(groupOrder.indexOf('新媒体运营')).toBe(0)
+    expect(groupOrder.indexOf('新媒体运营')).toBeLessThan(groupOrder.indexOf('内容与搜索增长'))
 
     await openTool('GEO-AI引擎优化')
 
     expect(document.body.textContent).toContain('星链传媒')
     expect(document.body.textContent).toContain('可见度报告')
     expect(document.body.textContent).toContain('监控问题库')
+    expect(document.body.textContent).toContain('看板')
+    expect(document.body.textContent).toContain('较上月提升率')
+    expect(document.body.textContent).toContain('竞品话题')
+
+    for (const tab of ['知识库', '投放任务', '任务监控', '监控问题库']) {
+      const button = Array.from(document.querySelectorAll('button')).find(node => node.textContent === tab)
+      if (!button) throw new Error('geo tab is missing: ' + tab)
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await flush()
+    }
+    expect(document.body.textContent).toContain('AI 蒸馏拓展')
 
     const batches = Array.from(document.querySelectorAll('button')).find(button => button.textContent === '采集批次')
     if (!batches) throw new Error('batch tab is missing')
@@ -550,12 +599,26 @@ describe('marketing panel', () => {
     expect(cardNames).not.toContain('多平台内容分发')
     expect(cardNames).not.toContain('公众号内容')
 
-    await openTool('达人建联')
-    expect(document.body.textContent).toContain('达人建联（AIworkin 建联资源）')
-    expect(document.body.textContent).toContain('达人大V')
-    expect(document.body.textContent).toContain('新增达人')
+    // 达人建联已并入「新媒体矩阵运营」：主页不再有独立卡片。
+    await backToOverview()
+    const mergedCardNames = Array.from(document.querySelectorAll('article.feature-card h3')).map(node => node.textContent)
+    expect(mergedCardNames).not.toContain('达人建联')
 
     await openTool('Google 潜客数据挖掘')
     expect(document.body.textContent).toContain('找客提示词')
-  }, 15_000)
+
+    // 新媒体矩阵运营：进入后左侧导航齐全，并逐页切换渲染各视图。
+    await openTool('新媒体矩阵运营')
+    expect(document.body.textContent).toContain('指挥概览')
+    const nav = (key: string): void => {
+      const button = Array.from(document.querySelectorAll('.hub-nav button')).find(node => (node.textContent || '').indexOf(key) >= 0)
+      if (!button) throw new Error(`hub nav item is missing: ${key}`)
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    }
+    for (const key of ['AI 助手', '汇总预览库', '账号矩阵', '首页推荐流', '矩阵数据与私信', '增长监控', '矩阵群发', '任务队列', '链接下载', '达人建联']) {
+      nav(key)
+      await flush()
+    }
+    expect(document.body.textContent).not.toContain('该视图正在建设中')
+  }, 25_000)
 })

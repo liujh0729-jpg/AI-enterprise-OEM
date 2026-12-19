@@ -1,13 +1,16 @@
-const session = require("./session");
-const core = require("./core");
+var session = require("./session");
+var core = require("./core");
 
 module.exports = core.createRequest({
   rawWhenNoCode: true,
   getSessionKey: session.storageKey,
-  getApiBase: () => session.getApiBase(),
-  getToken: (options) =>
-    options && options.staff ? session.getStaffToken() : session.getToken(),
-  clearSession: (options) => {
+  getApiBase: function () {
+    return session.getApiBase();
+  },
+  getToken: function (options) {
+    return options && options.staff ? session.getStaffToken() : session.getToken();
+  },
+  clearSession: function (options) {
     if (options && options.staff) session.clearStaffToken();
     else session.clearToken();
   },

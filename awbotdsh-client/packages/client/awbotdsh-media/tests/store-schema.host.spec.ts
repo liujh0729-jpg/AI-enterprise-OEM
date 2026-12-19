@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { patchBeats, reorderBeats } from '../src/story/beat-context.ts'
-import { loadSettings, saveSettings, settingsFile } from '../src/settings.ts'
+import { loadSettings, loadSettingsReport, saveSettings, settingsFile } from '../src/settings.ts'
 import {
   createProject,
   loadCanvas,
@@ -419,15 +419,17 @@ describe('settings.json 的 schemaVersion', () => {
     expect(await loadSettings()).toMatchObject({ aspectRatio: '16:9' })
   })
 
-  it('版本高于当前或非法时明确报错，而不是静默回默认值', async () => {
+  it('版本高于当前或非法时照常读取并提示，结构损坏才报错', async () => {
     const file = settingsFile()
     await mkdir(join(file, '..'), { recursive: true })
 
     await writeFile(file, JSON.stringify({ schemaVersion: 99 }), 'utf8')
-    await expect(loadSettings()).rejects.toThrow(/高于当前插件支持/)
+    const newer = await loadSettingsReport()
+    expect(newer.warnings.some(line => line.includes('比当前插件支持的'))).toBe(true)
 
     await writeFile(file, JSON.stringify({ schemaVersion: 0 }), 'utf8')
-    await expect(loadSettings()).rejects.toThrow(/schemaVersion 非法/)
+    const invalid = await loadSettingsReport()
+    expect(invalid.warnings.some(line => line.includes('schemaVersion 非法'))).toBe(true)
 
     await writeFile(file, '[]', 'utf8')
     await expect(loadSettings()).rejects.toThrow(/顶层必须是 JSON 对象/)

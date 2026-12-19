@@ -244,7 +244,8 @@ export class RecordStore {
     // 写入前校验：不合规的记录抛 RecordError，绝不落进本地表
     assertRecord(record)
     const existing = this.get(record.recordKey, record.publisher)
-    if (!fromNetwork && existing && existing.version >= record.version) return false
+    // 版本只能前进：网络来的旧版本同样不得覆盖本地较新的一份（同版本仍允许覆盖）
+    if (existing && (existing.version > record.version || (!fromNetwork && existing.version === record.version))) return false
     // 内部键含发布者：多母机各存各的，互不覆盖
     this.records.set(`${record.recordKey}\u0000${record.publisher}`, structuredClone(record))
     return true

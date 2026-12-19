@@ -8,12 +8,16 @@ import { assetChannelStatus as assetChannelStatusOf } from '../media/asset-oss.j
 import { clearMediaKitKey, mediaKitKeyStatus, saveMediaKitKey, type MediaKitKeyStatus } from '../media/mediakit.js'
 import { cleanArtifactSync } from '../settings.js'
 import { listProjects, projectSummary, projectDir } from '../store.js'
+import { probeEncoderAvailability } from '../pipeline/encoder.js'
+import { describeDependencies, probeDependencies } from '../pipeline/dependencies.js'
 import { hostModelDefaults, type HostModelDefault, type ModelCategory } from '../toolbox/models.js'
 import { AppService, asText, settingsCopy, updateDramaSettings } from './deps.js'
 import { tosUploadRelative } from './project-service.js'
 
 export interface DramaState {
   settings: DramaSettings
+  /** settings.json 读取提示（版本较新或非法）；空数组表示正常。 */
+  settingsWarnings: readonly string[]
   workspaceDir: string
   media: MediaStatus
   tos: unknown
@@ -41,6 +45,7 @@ export class SystemService extends AppService {
     const projects = (await listProjects(this.workspaceDir)).map(projectSummary)
     return {
       settings: this.getSettings(),
+      settingsWarnings: this.deps.host.getSettingsWarnings(),
       workspaceDir: this.workspaceDir,
       media: await probeMediaGateway(this.ctx),
       tos: await tosStatusOf(this.ctx, settings),
@@ -71,6 +76,10 @@ export class SystemService extends AppService {
       tos: await tosStatusOf(this.ctx, this.currentSettings()),
       workspaceDir: this.workspaceDir,      projectCount: projects.length,
       ffmpeg: '合成使用本机 ffmpeg；没有时只写 compose.json 并保留逐段视频',
+      // 硬件编码器的可用性（NVENC/QSV/AMF/VideoToolbox），不可用时说明会用软件编码。
+      videoEncoder: await probeEncoderAvailability().catch((error: unknown) => ({ available: false, encoder: 'libx264', detail: `编码器探测失败，将使用软件编码：${error instanceof Error ? error.message : String(error)}` })),
+      // 可选运行时（ffmpeg/ffprobe）：是否就绪与缺失时的安装建议。
+      dependencies: describeDependencies(await probeDependencies().catch(() => [])),
     }
   }
 

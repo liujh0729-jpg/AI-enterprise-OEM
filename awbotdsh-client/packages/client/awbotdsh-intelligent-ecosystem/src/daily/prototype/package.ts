@@ -3,6 +3,7 @@
  * index.html 是可交付的设计稿，prototype.json 保存结构化文档，assets/ 存图片原件。
  */
 import { renderHtml, type RenderAsset } from './render.ts'
+import { designTokensOf } from './library.ts'
 import { normalizeDoc } from './validate.ts'
 import { readZip, writeZip } from '../mindmap/xmind/zip.ts'
 import { PROTOTYPE_LIMITS, PrototypeError, type PrototypeDoc } from './types.ts'
@@ -29,7 +30,7 @@ export interface PrototypePackage {
 
 /** 生成 HTML 文件包的条目（未压缩的 zip 内容）。 */
 export function buildPackage(doc: PrototypeDoc, assets: (assetId: string) => RenderAsset | undefined): PrototypePackage {
-  const html = renderHtml(doc, assets)
+  const html = renderHtml(doc, assets, { designTokens: designTokensOf(doc) })
   const files = new Map<string, Uint8Array>()
   files.set(PACKAGE_INDEX, new Uint8Array(Buffer.from(html, 'utf8')))
   files.set(PACKAGE_DOC, new Uint8Array(Buffer.from(JSON.stringify(doc, null, 2), 'utf8')))

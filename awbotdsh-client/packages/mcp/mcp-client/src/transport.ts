@@ -13,6 +13,23 @@ import { scrubbedParentEnv } from '@deepseek-ai/dsh-subprocess'
 import type { Config } from './index.ts'
 
 /**
+ * `headers` may carry Authorization, so a plain `http` endpoint is only allowed
+ * on loopback; anything else must be `https`.
+ */
+function isCredentialSafeUrl(raw: string): boolean {
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    return false
+  }
+  if (url.protocol === 'https:') return true
+  if (url.protocol !== 'http:') return false
+  const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase()
+  return host === 'localhost' || host === '::1' || host === '127.0.0.1' || host.startsWith('127.')
+}
+
+/**
  * The subprocess seam's scrubbed parent env (credential-shaped and stale
  * `DSH_*` names dropped), plus the spec's explicit env. The MCP SDK owns the
  * actual spawn, so this transport shares the scrub definition rather than the
@@ -40,6 +57,10 @@ export function createTransport(config: Config, fetch?: FetchLike, authProvider?
         cwd: config.cwd,
       })
     case 'streamable-http':
+      // headers may carry Authorization: never send them over plain http to a non-loopback host.
+      if (!isCredentialSafeUrl(config.url)) {
+        throw new Error(`mcp-client: url must be https (http only on loopback): ${config.url}`)
+      }
       return new StreamableHTTPClientTransport(
         new URL(config.url),
         { requestInit: { headers: config.headers }, ...fetch === undefined ? {} : { fetch },

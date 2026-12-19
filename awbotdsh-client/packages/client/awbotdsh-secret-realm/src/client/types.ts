@@ -109,6 +109,7 @@ export interface RoomJoined {
 export interface PacksResult {
   packs: Array<{ id: string; name: string; version: string; characters: number }>
   imported: number
+  warnings?: string[]
 }
 
 export interface FriendRow {
@@ -141,7 +142,8 @@ export interface RemoteRoomOutcome {
 
 export interface RealmStatus {
   ok: boolean
-  dependency: { state: 'ready' } | { state: 'blocked'; problem: RealmProblem }
+  /** `ready` 可带非致命 `warnings`（契约版本较低或缺能力）：页面照常可用。 */
+  dependency: { state: 'ready'; warnings?: RealmProblem[] } | { state: 'blocked'; problem: RealmProblem }
   player?: {
     name: string
     realm: string

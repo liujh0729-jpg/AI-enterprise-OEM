@@ -267,6 +267,20 @@ describe('status report', () => {
     expect(JSON.stringify(status)).not.toContain(EK)
   })
 
+  it('degrades only the channel whose address is invalid, and still fails a real call', async () => {
+    process.env.AWBOTDSH_MEDIA_AWCOIN_BASE_URL = 'ftp://nope.test'
+    try {
+      const { service } = harness([success])
+      const status = await service.status(false)
+      expect(status.channels[1]).toMatchObject({ available: false, baseUrl: '', reason: '地址配置无效' })
+      expect(status.channels[0]?.available).toBe(true)
+      await expect(service.call('media_search', 'wx', 'search', { platform: 'wx', keyword: '周报' }, 'awcoin', signal))
+        .rejects.toThrow('不是合法的 http(s) 地址')
+    } finally {
+      delete process.env.AWBOTDSH_MEDIA_AWCOIN_BASE_URL
+    }
+  })
+
   it('keeps an unavailable points channel visible with its guidance', async () => {
     await writeFile(join(home, 'awbotdsh-media-api', 'plaza.json'), JSON.stringify({
       paired: true, enabled: false, baseUrl: '', reason: '平台已关闭 API 广场', keyConfigured: true, masked: 'ek_****aaaa', syncedAt: '',

@@ -124,13 +124,18 @@ describe('adaptive directory picker client half', () => {
     ['an unknown kind', { kind: 'future-interaction' }],
     ['a malformed value', { kind: 7 }],
     ['a non-object value', 'native'],
-  ])('occupies nothing when the advertisement is %s while both providers stay registered', async (_label, advertised) => {
+  ])('falls back to the in-app browser when the advertisement is %s while both providers stay registered', async (_label, advertised) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const { runtime } = await bench(advertised)
     await declareHoles(runtime)
-    expect(runtime.slots.snapshot(FLOW)).toEqual([])
-    for (const hole of HOLES) expect(runtime.slots.entries(hole)).toEqual([])
+    // An unusable advertisement is reported, not treated as "no picker":
+    // the in-app browser surface works everywhere, so the flows stay occupied.
+    expect(runtime.slots.snapshot(FLOW)).toMatchObject([{ type: 'factory', name: 'directory.browser', scope: 'root' }])
+    for (const hole of HOLES) expect(runtime.slots.entries(hole)).toHaveLength(1)
     expect(runtime.slots.snapshot('factory:directory.browser.web')).toHaveLength(1)
     expect(runtime.slots.snapshot('factory:directory.browser.native')).toHaveLength(1)
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('falling back to "browse"'))
+    warn.mockRestore()
   })
 
   it('withdraws the unified Factory and every occupancy with its fiber, leaving both providers registered', async () => {

@@ -7,13 +7,12 @@
  * 旧版平台没有这一段时按「积分通道不可用」处理，不静默改用 AIPDD 直连。
  * 明文 `ek_` 只写本机凭据库（`AWBOTDSH_API_PLAZA_KEY`），配置文件里只留引用与掩码。
  */
-import { mkdir, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { credentialRef, resolveCredentialRef } from '@deepseek-ai/dsh-credentials'
 import { AIPDD_KEY_REF, API_PLAZA_KEY_REF, PLATFORM_KEY_REF } from '../core/credentials.ts'
-import { dshHome, readJsonFile, statePath } from '../core/fs.ts'
+import { dshHome, readJsonFile, statePath, writeJson0600 } from '../core/fs.ts'
 import { recordOf, strOf } from '../core/json.js'
+import { isLoopbackHost } from '../core/platform-url.ts'
 import type { PlazaState } from './types.ts'
 
 /**
@@ -42,7 +41,7 @@ function plazaFile(): string {
   return statePath('awbotdsh-media-api', 'plaza.json')
 }
 
-/** 只接受 http(s) 的地址；非法值返回空串，由调用方按「未配置」处理。 */
+/** 只接受 https（回环可 http）的地址；非法值返回空串，由调用方按「未配置」处理。 */
 function cleanHttp(raw: unknown): string {
   const value = strOf(raw).trim().replace(/\/+$/, '')
   if (!value) return ''
@@ -52,7 +51,8 @@ function cleanHttp(raw: unknown): string {
   } catch {
     return ''
   }
-  return url.protocol === 'http:' || url.protocol === 'https:' ? value : ''
+  if (url.protocol === 'http:') return isLoopbackHost(url.hostname) ? value : ''
+  return url.protocol === 'https:' ? value : ''
 }
 
 /** 归一网关根地址：站点根补 `/v1`，已带 `/v1` 的原样保留，绝不叠出第二个 `/v1`。 */
@@ -279,9 +279,9 @@ export class PlazaProbe {
 
   private async remember(state: PlazaState): Promise<void> {
     this.cache = { state, fetchedAt: Date.now() }
-    const file = plazaFile()
-    await mkdir(dirname(file), { recursive: true }).catch(() => undefined)
-    await writeFile(file, JSON.stringify({
+    // plaza.json carries channel addresses and key masks: reuse the 0700 directory /
+    // 0600 file writer so an existing world-readable file is tightened too.
+    await writeJson0600(plazaFile(), {
       paired: state.paired,
       enabled: state.enabled,
       baseUrl: state.baseUrl,
@@ -290,7 +290,7 @@ export class PlazaProbe {
       masked: state.masked,
       keyRef: API_PLAZA_KEY_REF,
       syncedAt: state.syncedAt,
-    }, null, 2), { mode: 0o600 }).catch(() => undefined)
+    }).catch(() => undefined)
   }
 }
 

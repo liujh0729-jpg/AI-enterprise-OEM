@@ -72,6 +72,24 @@ describe('imapClient', () => {
     const noHost = { ...account(), imapHost: null }
     await expect(imapClient(vi.fn(), noHost, 'pw')).rejects.toThrow('该账号没有配置收信服务器')
   })
+
+  it('keeps a reset connection error from escaping as an uncaught exception', async () => {
+    // ImapFlow 是 EventEmitter：connect 期间 socket 被重置（ECONNRESET），没有 error 监听时会直接抛出。
+    const handlers: Array<(value?: unknown) => void> = []
+    const construct = vi.fn((): ImapClientLike => ({
+      ...idleClient(),
+      on: (event: 'exists' | 'close' | 'error', handler: (value?: unknown) => void) => {
+        if (event === 'error') handlers.push(handler)
+      },
+      connect: async () => {
+        const reset = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })
+        for (const handler of handlers) handler(reset)
+      },
+    }))
+    expect(handlers).toEqual([])
+    await expect(imapClient(construct, account(), 'pw')).resolves.toBeDefined()
+    expect(handlers).toHaveLength(1)
+  })
 })
 
 describe('smtpTransport', () => {

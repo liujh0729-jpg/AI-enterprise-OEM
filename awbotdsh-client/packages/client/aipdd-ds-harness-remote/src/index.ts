@@ -7,14 +7,13 @@ import type { SettingsForms } from '@deepseek-ai/dsh-settings'
 import { ClientModeRuntime, type HostConnectionHandle } from './client-runtime.js'
 import {
   Config,
-  entryConfigSchema,
   resolveConfig,
   type Config as ConfigShape,
   type ConfigInput,
   type EntryConfig,
   type ResolvedConfig,
 } from './config.js'
-import { PluginControlRuntime, type PluginSettingsBinding } from './control-runtime.js'
+import { PluginControlRuntime, sectionPathOps, type PluginSettingsBinding } from './control-runtime.js'
 import { HostRpcRegistry } from './host-rpc.js'
 import type { HostWebServerLike } from './control-route.js'
 import {
@@ -58,38 +57,10 @@ declare module '@deepseek-ai/cordis' {
 export const name = 'ds-harness-remote'
 export { Config }
 
-// The unscoped dsh-remote package belongs to another publisher. A bare name
-// cannot establish ownership of a legacy local alias, so leave it unchanged.
-const legacyLoaderModuleNames = new Set(['@dsh-remote/plugin'])
-// Settings-registry generation (≤0.1.6). The branded `SettingsNamespace` type
-// was removed with the registry in rc.1, so the literals stay plain strings.
-const pluginSettingsNamespace = 'ds-harness-remote'
-
 /** Fallback entry id when the Loader cannot locate this plugin's entry. */
 const DEFAULT_ENTRY_ID = 'ds-harness-remote'
 /** Root include entry id prefixing every profile row's Loader path id. */
 const INCLUDE_ENTRY_PREFIX = 'include:'
-
-/**
- * ≤0.1.6 settings registry seam (removed by DSH 0.1.7-rc.1, DSH-0.1.7-RC1-04).
- * Kept structural so the plugin can still activate on the registry generation
- * while `ctx.settings` types only describe the rc.1 `SettingsForms` face.
- */
-interface LegacySettingsScopeLike {
-  get(): ConfigInput
-  replace(section: Config): Promise<unknown>
-}
-
-interface LegacySettingsProviderLike {
-  register(ns: string, schema: unknown, options: {
-    base?: ConfigInput
-    applies?: 'live' | 'restart'
-    validate?: (value: ConfigInput) => void
-  }): LegacySettingsScopeLike
-}
-
-/** Union of the two settings service generations this plugin must activate on. */
-type SettingsServiceLike = SettingsForms | LegacySettingsProviderLike
 
 interface LoaderEntryLike {
   id: string
@@ -103,7 +74,6 @@ interface LoaderEntryLike {
 interface LoaderLike {
   entries(): Iterable<LoaderEntryLike>
   locate?(fiber?: unknown): string | undefined
-  update(id: string, options: { disabled?: boolean | null }): unknown
 }
 
 interface DshWebServerPortLike {
@@ -114,19 +84,12 @@ interface DshWebServerPortLike {
 export function apply(ctx: Context, entry: EntryConfig | ConfigShape | undefined = undefined): void {
   const readConfig = (): ConfigInput => readEntryConfig(entry)
   const entryId = locateEntryId(ctx)
-  // rc.1 (DSH-0.1.7-RC1-04): the settings-namespace registry is gone. The
-  // plugin declares its editable fields as the entry's volatile Cordis Config
-  // (config.ts) and only records its page policy here (`auto: false` — the
-  // plugin ships its own card); values persist in the active profile's
-  // `cordis.patch.yml` under this entry id.
-  //
-  // Only the rc.1 `SettingsForms` face has `configure`. On the ≤0.1.6 registry
-  // generation `register` owns the page policy (see `activate`), so feature
-  // detection keeps the retired call from throwing during activation.
+  // The settings-namespace registry is gone: the plugin declares its editable
+  // fields as the entry's volatile Cordis Config (config.ts) and only records
+  // its page policy here (`auto: false` — the plugin ships its own card);
+  // values persist in the active profile's `cordis.patch.yml` under this entry id.
   ctx.inject(['settings'], (settingsContext) => {
-    const settings = settingsContext.settings
-    if (isLegacySettingsProvider(settings)) return
-    settingsContext.effect(() => settings.configure({ auto: false }, ctx.fiber))
+    settingsContext.effect(() => settingsContext.settings.configure({ auto: false }, ctx.fiber))
   })
   // The default entry uses the browser/Desktop Host connection service.
   // The separate dsh-TUI entry starts through applyTuiHost.
@@ -216,7 +179,7 @@ async function activate(
   entryId: string,
   requireRemoteEvents = false,
 ): Promise<void> {
-  const settings = ctx.get('settings') as SettingsServiceLike | undefined
+  const settings = ctx.get('settings') as SettingsForms | undefined
   const connection = ctx.get('connection') as HostConnectionHandle | undefined
   const logStore = createHostLogStore(ctx)
   let settingsBinding: PluginSettingsBinding | undefined
@@ -257,8 +220,6 @@ async function activate(
   let initialStorageError: unknown
   try {
     settingsBinding = await createSettingsBinding(ctx, settings, readConfig, entryId)
-    // Reads resolve through the binding so the ≤0.1.6 scope's user layer (not the
-    // raw composition seed) is honored; the rc.1 binding reads the live Config.
     config = resolveConfig(settingsBinding?.get() ?? readConfig())
     fallbackLogLevel = config.logLevel
     try {
@@ -339,11 +300,21 @@ async function activate(
     // `@deepseek-ai/dsh-client-connection` peer is never imported here: its `Peer` is
     // already reachable through that service, and a dynamic import would also publish
     // an unbounded `*` runtime edge in the package dependency policy.
-    const createOwnerPeer = createOwnerPeerFactory(
-      ctx,
-      undefined,
-      () => safeGetService(ctx, 'connection') as OwnerPeerServiceLike | undefined,
-    )
+    const connectionService = (): OwnerPeerServiceLike | undefined =>
+      safeGetService(ctx, 'connection') as OwnerPeerServiceLike | undefined
+    // A host-only composition has no Connection Host service to mint official
+    // owner Peers, so every owner Peer is a stand-in and remote interaction
+    // stays limited. Report that once per activation (the flag lives in this
+    // activation closure, so it never outlives the plugin) instead of per Peer.
+    let standInPeerWarningReported = false
+    const warnStandInOwnerPeer = (): void => {
+      if (standInPeerWarningReported) return
+      if (typeof connectionService()?.createPeer === 'function') return
+      standInPeerWarningReported = true
+      logger.warn('connection service not found: falling back to a stand-in owner Peer, remote interaction is limited')
+    }
+    const createOwnerPeer = createOwnerPeerFactory(ctx, undefined, connectionService)
+    warnStandInOwnerPeer()
     const hostConnectionPeer = createOwnerPeer()
     let fallbackPeer: OwnerPeerLike | undefined = hostConnectionPeer
     // The fallback Peer pairs with the Host connection service when that service
@@ -356,6 +327,7 @@ async function activate(
     const hostGateway = new TypertGatewaySwitch(nativeTypertGateway, () => fallbackPeer)
     localTypertGateway = hostGateway.local()
     localTypertGateway.createPeer = (options) => {
+      warnStandInOwnerPeer()
       const peer = createOwnerPeer(options)
       if (peer === undefined) return undefined
       return {
@@ -527,7 +499,6 @@ async function activate(
         logger.warn('failed to provide remote binding control', { code: 'SERVICE_PROVIDE_CONFLICT' })
       }
     }
-    await disableLegacyLoaderEntries(ctx, logger)
   } catch (error) {
     return handleEarlyFailure(error)
   }
@@ -844,87 +815,25 @@ function locateEntryId(ctx: Context): string {
 /**
  * Build the live read/write face for this instance's settings.
  *
- * DSH 0.1.7-rc.1 (DSH-0.1.7-RC1-04) replaced the namespace registry with
- * profile-owned `SettingsForms`: reads come from the entry's live volatile
- * Config and writes go to `settings.replace(entryId, section)`. The ≤0.1.6
- * registry generation still exposes `register(ns, Config, …)`, whose scope is
- * the read/write pair. Feature detection keeps both generations on one binding
- * seam so `PluginControlRuntime` never branches on the host version.
+ * Reads come from the entry's live volatile Config and writes go to
+ * `settings.replace(entryId, section)`.
  */
 async function createSettingsBinding(
   ctx: Context,
-  settings: SettingsServiceLike | undefined,
+  settings: SettingsForms | undefined,
   readConfig: () => ConfigInput,
   entryId: string,
 ): Promise<PluginSettingsBinding | undefined> {
   if (settings === undefined) return undefined
   const hmr = ctx.get('hmr', false) as HmrContextLike | undefined
-  if (!isLegacySettingsProvider(settings)) {
-    return {
-      get: readConfig,
-      replace: section => runHmrSafe<void>(async () => { await settings.replace(entryId, section) }, hmr),
-    }
-  }
-  // `Config` is the volatile variant of the entry schema (the DSH 0.1.7-rc.1+
-  // live entry reference). A registry that still exposes `register()` calls the
-  // schema directly — `schema(mergeLayers(base, user))` — and a volatile schema
-  // resolves to a `{ get }` accessor instead of a plain Config, so the `validate`
-  // step below rejects activation on every host that has this registry
-  // (observed on DSH 0.2.1-rc.3 with `unrecognized key: "get"`).
-  //
-  // That registry also returns `mergeLayers(base, user)` unchanged while no
-  // section is stored (`user === undefined`), so the entry Config never reaches
-  // the schema on a fresh install: `serverUrl`, `loopback.ports` and `acp` all
-  // disappear. Resolve it inside the registered schema instead of merging on
-  // every read, so a stored section — including an explicit reset — keeps the
-  // registry's own precedence.
-  const base = readConfig()
-  const resolveRegistration = (input?: unknown) =>
-    entryConfigSchema((input === undefined ? base : input) as Parameters<typeof entryConfigSchema>[0])
-  const scope = settings.register(pluginSettingsNamespace, resolveRegistration, {
-    base,
-    applies: 'restart',
-    validate: value => { resolveConfig(value) },
-  })
+  const embedded = settingsBindingMount?.(entryId, ctx)
   return {
-    get: () => scope.get(),
-    replace: section => runHmrSafe<void>(async () => { await scope.replace(section) }, hmr),
+    get: readConfig,
+    replace: section => runHmrSafe<void>(async () => {
+      if (embedded === undefined) { await settings.replace(entryId, section); return }
+      await settings.mutate(entryId, sectionPathOps(section).map(op => ({ ...op, path: [...embedded.prefix, ...op.path] })))
+    }, hmr),
   }
-}
-
-/** Whether the settings service is the ≤0.1.6 registry generation. */
-function isLegacySettingsProvider(value: unknown): value is LegacySettingsProviderLike {
-  return typeof value === 'object' && value !== null
-    && typeof (value as { register?: unknown }).register === 'function'
-}
-
-async function disableLegacyLoaderEntries(ctx: Context, logger: SafeLogger): Promise<void> {
-  const loader = ctx.get('loader') as LoaderLike | undefined
-  if (!isLoaderLike(loader)) return
-
-  const currentEntryId = loader.locate?.(ctx.fiber)
-  for (const entry of loader.entries()) {
-    const moduleName = entry.options.name
-    if (moduleName === undefined || !legacyLoaderModuleNames.has(moduleName)) continue
-    if (entry.id === currentEntryId || entry.options.disabled === true) continue
-
-    try {
-      await loader.update(entry.id, { disabled: true })
-      logger.warn('disabled legacy loader entry', { entryId: entry.id, moduleName })
-    } catch {
-      logger.warn('failed to disable legacy loader entry', {
-        entryId: entry.id,
-        moduleName,
-        code: 'LOADER_UPDATE_FAILED',
-      })
-    }
-  }
-}
-
-function isLoaderLike(value: unknown): value is LoaderLike {
-  return typeof value === 'object' && value !== null
-    && typeof (value as { entries?: unknown }).entries === 'function'
-    && typeof (value as { update?: unknown }).update === 'function'
 }
 
 export type { ResolvedConfig } from './config.js'
@@ -950,6 +859,27 @@ export { HostAttentionTracker } from './attention-tracker.js'
 export { HostPluginRuntime } from './service.js'
 export { ClientModeError, ClientModeRuntime } from './client-runtime.js'
 export { PluginControlRuntime } from './control-runtime.js'
+
+/** A mount announces where this plugin's Config lives inside its parent entry. */
+export interface SettingsBindingMount {
+  /** Path prefix from the parent entry's root to this plugin's Config section. */
+  readonly prefix: readonly string[]
+}
+
+let settingsBindingMount: ((entryId: string, ctx: Context) => SettingsBindingMount | undefined) | undefined
+
+/**
+ * Register how this Config is embedded in a parent entry's settings.
+ * A standalone entry needs no mount; an embedded one must announce its prefix
+ * so writes stay inside the parent's volatile paths.
+ * @param resolve - returns the mount for an entry, or undefined for a standalone entry.
+ * @returns the disposer restoring the previous registration.
+ */
+export function setSettingsBindingMount(resolve: (entryId: string, ctx: Context) => SettingsBindingMount | undefined): () => void {
+  const previous = settingsBindingMount
+  settingsBindingMount = resolve
+  return () => { settingsBindingMount = previous }
+}
 export { ClientSecureTransport } from './client-secure-transport.js'
 export { HARNESS_REMOTE_ALLOWLIST, HarnessRemoteBridge } from './harness-remote-bridge.js'
 export { RemoteTypertGateway } from './remote-typert-gateway.js'

@@ -30,7 +30,12 @@
     migrated: '',
     // 主页技能卡的首个加载请求在途标记。
     skillsPending: false,
-    geoView: 'report',
+    geoView: 'dashboard',
+    dashboard: null,
+    taskMonitor: null,
+    monitorTaskId: 0,
+    geoLibraryId: 0,
+    geoDistill: { open: false, keyword: '', company: '', count: 50, busy: false, questions: [], selected: {}, libraryId: 0, libraryName: '' },
     skillsData: null,
     // 设置页左侧目录当前选中项：general 或某个功能卡片 id。
     settingsSection: 'general',
@@ -130,14 +135,47 @@
     observations: [],
     batchId: 0,
     error: '',
-    busy: false
+    busy: false,
+    // 新媒体矩阵运营（CreatorHub 复刻）的子状态：当前导航视图、平台、"收纳空置平台"开关。
+    hub: { nav: 'overview', platform: 'all', balcony: false }
   }
   var app = document.getElementById('app')
 
+  // 供 hub-*.js 各模块使用的共享核心：渲染原语、状态、接口与刷新入口。
+  if (window.__AWBHUB__) {
+    window.__AWBHUB__.core = {
+      h: h,
+      t: t,
+      api: api,
+      S: S,
+      table: table,
+      badge: badge,
+      statCard: statCard,
+      singleSelect: singleSelect,
+      openForm: openForm,
+      inlineModelSelect: inlineModelSelect,
+      aiModelOptions: aiModelOptions,
+      modelField: modelField,
+      pickedModel: pickedModel,
+      ensureAiModel: ensureAiModel,
+      confirmDialog: confirmDialog,
+      toast: toast,
+      reportError: reportError,
+      downloadText: downloadText,
+      safeHref: safeHref,
+      render: render
+    }
+  }
+
   function t (key, vars) {
+    // 视图模块经 window.__AWBHUB__.text 注册自己的文案，避免多个模块改同一份 locales 文件；
+    // 值可以是字符串（中文）或 { zh, en }。
+    var extra = (window.__AWBHUB__ && window.__AWBHUB__.text) || {}
     var dict = LOCALES[S.locale] || {}
     var fallback = LOCALES.zh || {}
-    var value = dict[key] || fallback[key] || key
+    var extraValue = extra[key]
+    if (extraValue && typeof extraValue === 'object') extraValue = extraValue[S.locale] || extraValue.zh
+    var value = dict[key] || fallback[key] || extraValue || key
     if (vars) {
       Object.keys(vars).forEach(function (name) {
         value = value.split('{' + name + '}').join(String(vars[name]))
@@ -347,7 +385,10 @@
     S.view = 'feature'
     S.feature = id
     S.detail = null
-    if (id === 'geo') {
+    if (id === 'creator-hub') {
+      // 新媒体矩阵运营：进入时拉一次渠道目录（旧数据只在首次进入时读）。
+      if (window.__AWBHUB__ && !S.hub) S.hub = { nav: 'overview', platform: 'all', balcony: false }
+    } else if (id === 'geo') {
       if (S.projectId) await loadProject()
     } else if (id === 'scrm') {
       S.scrmView = 'contacts'
@@ -388,6 +429,7 @@
   function featureShell () {
     if (!S.state) return h('main', { class: 'page' }, h('div', { class: 'notice' }, t('common.loading')))
     if (S.migrated) return migratedShell()
+    if (S.feature === 'creator-hub') return creatorHubShell()
     if (S.feature === 'scrm') return scrmShell()
     if (S.feature === 'acq') return acqShell()
     if (S.feature === 'seo') return seoShell()
@@ -652,10 +694,29 @@
       S.projectData = await api('project?id=' + S.projectId)
       S.auto = S.projectData.auto || null
       S.report = await api('report?projectId=' + S.projectId + '&batchId=' + (S.batchId || 0))
+      if (S.geoView === 'dashboard') S.dashboard = await api('dashboard?projectId=' + S.projectId)
+      if (S.geoView === 'monitor' && S.monitorTaskId) S.taskMonitor = await api('task/monitor?taskId=' + S.monitorTaskId)
       if (S.geoView === 'batchDetail') await loadObservations(S.batchId)
     } catch (error) {
       reportError(t('error.loadProject', { message: error.message || String(error) }), error)
     }
+  }
+
+  async function loadDashboard () {
+    if (!S.projectId) return
+    try {
+      S.dashboard = await api('dashboard?projectId=' + S.projectId)
+      render()
+    } catch (error) { reportError(t('common.error'), error) }
+  }
+
+  async function loadTaskMonitor (taskId) {
+    if (!taskId) return
+    S.monitorTaskId = Number(taskId)
+    try {
+      S.taskMonitor = await api('task/monitor?taskId=' + S.monitorTaskId)
+      render()
+    } catch (error) { reportError(t('common.error'), error) }
   }
 
   async function loadReport (batchId) {
@@ -681,6 +742,9 @@
     S.projectData = null
     S.report = null
     S.observations = []
+    S.dashboard = null
+    S.taskMonitor = null
+    S.monitorTaskId = 0
     await loadProject()
     render()
   }
@@ -753,6 +817,35 @@
     render()
   }
 
+  /** 当前视图是否在 AI Agent 右栏里（右栏实例不重复显示页内按钮）。 */
+  function aiSurfaceSide () {
+    try { return new URLSearchParams(window.location.search).get('aiSurface') === 'side' } catch (error) { return false }
+  }
+
+  /** 当前页面对应的 AI Agent 目标：功能页与设置页有，总览/分类页没有。 */
+  function aiSurfaceTarget () {
+    if (aiSurfaceSide()) return null
+    if (S.view === 'settings') return { kind: 'marketing-settings', title: t('settings.title') }
+    if (S.view === 'feature' && S.feature) {
+      var feature = currentFeature()
+      return { kind: 'marketing-' + S.feature, title: feature ? featureLabel(feature) : String(S.feature) }
+    }
+    return null
+  }
+
+  function aiAgentButton () {
+    var target = aiSurfaceTarget()
+    if (!target) return null
+    var kind = target.kind
+    var title = target.title
+    return h('button', {
+      class: 'btn small', 'data-ai-surface-toggle': kind, title: title,
+      onclick: function () {
+        try { window.parent.postMessage({ type: 'awbotdsh-ai-surface:open', kind: kind, title: title }, window.location.origin) } catch (error) { /* 独立打开面板时没有宿主。 */ }
+      },
+    }, '✦ AI Agent')
+  }
+
   function header () {
     var feature = currentFeature()
     var inSettings = S.view === 'settings'
@@ -763,8 +856,10 @@
       ),
       h('div', { class: 'topnav' },
         S.view === 'feature' && feature && !inSettings ? h('span', { class: 'muted' }, featureLabel(feature)) : null,
+        // 右上角按钮统一顺序：AI Agent、返回工具、设置。
+        aiAgentButton(),
         (S.view === 'feature' || S.view === 'settings')
-          ? h('button', { class: 'btn small', onclick: backToOverview }, '← ' + t('common.back'))
+          ? h('button', { class: 'btn small', onclick: backToOverview }, '← ' + t('common.backHome'))
           : null,
         h('button', {
           class: 'btn small' + (inSettings ? ' primary' : ''),
@@ -788,7 +883,7 @@
     SALES: 'acquisition'
   }
   // 已迁往创作工作台 / 已平铺为技能卡的功能不再作为主页功能卡出现。
-  var HIDDEN_FEATURE_IDS = [SKILLS_FEATURE_ID, 'distribution', 'wechat-mp']
+  var HIDDEN_FEATURE_IDS = [SKILLS_FEATURE_ID, 'distribution', 'wechat-mp', 'kol']
   // 长文创作与社媒多平台帖文已并入智慧生态 AI Word/Markdown/HTML/社媒编辑器，不再作为技能卡展示。
   var HIDDEN_SKILL_KEYS = ['content-blog', 'social-post']
 
@@ -817,9 +912,10 @@
       void loadSkills().then(function () { S.skillsPending = false; render() })
     }
     var features = ((S.state && S.state.features) || []).filter(function (feature) {
-      return HIDDEN_FEATURE_IDS.indexOf(feature.id) < 0
+      return HIDDEN_FEATURE_IDS.indexOf(feature.id) < 0 && !feature.hidden
     })
     var groups = [
+      { key: 'newmedia', label: t('group.newmedia'), desc: t('group.newmediaDesc') },
       { key: 'acquisition', label: t('group.acquisition'), desc: t('group.acquisitionDesc') },
       { key: 'content', label: t('group.content'), desc: t('group.contentDesc') },
       { key: 'data', label: t('group.data'), desc: t('group.dataDesc') },
@@ -924,6 +1020,7 @@
       }, projects.map(function (project) {
         return h('option', { value: project.id, selected: project.id === S.projectId }, project.brand + (project.industry ? '（' + project.industry + '）' : ''))
       })),
+      h('button', { class: 'btn', onclick: function () { openQuickCheckForm() } }, t('geo.quickCheck')),
       h('button', { class: 'btn primary', onclick: function () { openProjectForm(null) } }, '＋ ' + t('geo.newProject')),
       S.projectData ? h('button', { class: 'btn', onclick: function () { openProjectForm(S.projectData.project) } }, t('geo.projectSettings')) : null,
       S.projectData ? h('button', { class: 'btn danger', onclick: function () { deleteProject() } }, t('geo.deleteProject')) : null
@@ -955,14 +1052,17 @@
       projectToolbar(),
       geoSummary(),
       h('div', { class: 'tabs' }, [
-        ['report', t('geo.report')], ['questions', t('geo.questions')], ['batches', t('geo.batches')],
-        ['topics', t('geo.topics')], ['press', t('geo.press')]
+        ['dashboard', t('geo.dashboard')], ['report', t('geo.report')], ['questions', t('geo.questions')],
+        ['knowledge', t('geo.knowledge')], ['tasks', t('geo.tasks')], ['monitor', t('geo.monitor')],
+        ['batches', t('geo.batches')], ['topics', t('geo.topics')], ['press', t('geo.press')]
       ].map(function (item) {
         return h('button', {
           class: 'tab' + (S.geoView === item[0] || (S.geoView === 'batchDetail' && item[0] === 'batches') ? ' active' : ''),
           onclick: function () {
             S.geoView = item[0]
             if (item[0] === 'report') void loadReport(S.batchId)
+            else if (item[0] === 'dashboard') { S.dashboard = null; render(); void loadDashboard() }
+            else if (item[0] === 'monitor') { render(); if (S.monitorTaskId) void loadTaskMonitor(S.monitorTaskId) }
             else render()
           }
         }, item[1])
@@ -973,8 +1073,12 @@
 
   function geoViewContent () {
     if (!S.projectData) return h('div', { class: 'panel' }, h('p', { class: 'muted' }, t('common.loading')))
+    if (S.geoView === 'dashboard') return dashboardView()
     if (S.geoView === 'report') return reportView()
     if (S.geoView === 'questions') return questionsView()
+    if (S.geoView === 'knowledge') return knowledgeView()
+    if (S.geoView === 'tasks') return tasksView()
+    if (S.geoView === 'monitor') return monitorView()
     if (S.geoView === 'batches') return batchesView()
     if (S.geoView === 'batchDetail') return batchDetailView()
     if (S.geoView === 'topics') return topicsView()
@@ -1082,6 +1186,9 @@
         { title: t('report.platform'), key: 'platform', class: 'cell-strong' },
         { title: t('report.total'), key: 'total' },
         { title: t('report.mentioned'), key: 'mentioned' },
+        { title: t('geo.mentionRate'), render: function (row) { return row.mentionRate === undefined ? '—' : pct(row.mentionRate) } },
+        { title: t('geo.investmentCount'), render: function (row) { return row.investmentCount || 0 } },
+        { title: t('geo.momRate'), render: function (row) { return row.momRate === null || row.momRate === undefined ? '—' : (row.momRate >= 0 ? '+' : '') + row.momRate + '%' } },
         { title: t('report.listed'), key: 'listed' },
         { title: t('report.avgRank'), render: function (row) { return row.avgRank === null ? t('report.noRank') : score(row.avgRank) } },
         { title: t('report.topCitation'), key: 'topCitation' },
@@ -1092,7 +1199,8 @@
         ? table([
           { title: t('report.competitor'), key: 'name', class: 'cell-strong' },
           { title: t('report.mentionRate'), render: function (row) { return row.mentionRate + '%' } },
-          { title: t('report.coverGap'), render: function (row) { return row.coverGap ? badge(row.coverGap, 'red') : '0' } }
+          { title: t('report.coverGap'), render: function (row) { return row.coverGap ? badge(row.coverGap, 'red') : '0' } },
+          { title: t('geo.competitorTopics'), class: 'cell-wrap', render: function (row) { return (row.topics || []).length ? row.topics.join(' / ') : '—' } }
         ], report.competitors)
         : h('div', { class: 'notice' }, t('report.noCompetitors')),
       h('h3', { class: 'section-title' }, t('report.gaps')),
@@ -1228,23 +1336,523 @@
     } catch (error) { reportError(t('common.error'), error) }
   }
 
+  function fileToAttachment (file) {
+    return new Promise(function (resolve) {
+      var reader = new FileReader()
+      reader.onload = function () {
+        var data = String(reader.result || '')
+        var comma = data.indexOf(',')
+        resolve({
+          name: file.name || 'file',
+          mime: file.type || 'application/octet-stream',
+          size: file.size || 0,
+          base64: comma >= 0 ? data.slice(comma + 1) : data
+        })
+      }
+      reader.onerror = function () { resolve(null) }
+      reader.readAsDataURL(file)
+    })
+  }
+
+  function attachmentField (name, label, existing, accept, multiple) {
+    var list = (existing || []).slice()
+    var input = h('input', { type: 'file', accept: accept || '', multiple: Boolean(multiple) })
+    var summary = h('div', { class: 'muted', style: 'margin-top:4px' }, list.length ? t('geo.attachmentsCount', { count: list.length }) : t('geo.noAttachments'))
+    input.addEventListener('change', function () {
+      var files = Array.prototype.slice.call(input.files || [])
+      Promise.all(files.map(fileToAttachment)).then(function (items) {
+        items.forEach(function (item) { if (item) list.push(item) })
+        summary.textContent = t('geo.attachmentsCount', { count: list.length })
+      })
+    })
+    return {
+      name: name,
+      label: label,
+      type: 'custom',
+      full: true,
+      render: function () {
+        return h('div', null,
+          list.length ? h('div', { class: 'muted', style: 'margin-bottom:4px' }, list.map(function (item) { return item.name }).join(' / ')) : null,
+          input, summary)
+      },
+      getter: function () { return list.slice() }
+    }
+  }
+
+  function openQuickCheckForm () {
+    openForm({
+      title: t('geo.quickCheck'),
+      submitText: t('geo.quickCheckSubmit'),
+      notice: t('geo.quickCheckHint'),
+      fields: [
+        { name: 'companyName', label: t('geo.quickCompany') + ' *', required: true },
+        { name: 'industry', label: t('geo.quickIndustry') },
+        { name: 'competitors', label: t('geo.quickCompetitors') }
+      ],
+      onSubmit: async function (values) {
+        var result = await api('project/quick-check', {
+          companyName: values.companyName,
+          industry: values.industry,
+          competitors: values.competitors
+        })
+        setState(await api('state'))
+        S.projectId = result.projectId
+        S.geoView = 'dashboard'
+        S.dashboard = null
+        await loadProject()
+        toast(t('geo.quickCheckStarted'), 'ok')
+        render()
+      }
+    })
+  }
+
+  function dashboardView () {
+    var data = S.dashboard
+    if (!data) return h('div', { class: 'panel' }, h('p', { class: 'muted' }, t('common.loading')))
+    if (data.error) return h('div', { class: 'notice error' }, data.error)
+    var platforms = data.platforms || []
+    var diagnosis = data.diagnosis
+    return h('div', null,
+      h('div', { class: 'toolbar' },
+        h('h3', { style: 'margin:0' }, t('geo.dashboard')),
+        h('div', { class: 'spacer' }),
+        h('button', { class: 'btn', onclick: function () { void loadDashboard() } }, t('common.refresh'))
+      ),
+      h('div', { class: 'stat-grid' }, platforms.map(function (item) {
+        return h('div', { class: 'stat' },
+          h('div', { class: 'label' }, item.platform),
+          h('div', { class: 'value' }, String(item.indexed || 0) + ' ' + t('geo.unitCollected')),
+          h('div', { class: 'hint' },
+            t('geo.mentionRate') + ': ' + pct(item.mentionRate) +
+            ' · ' + t('geo.momRate') + ': ' + (item.momRate === null || item.momRate === undefined ? '—' : (item.momRate >= 0 ? '+' : '') + item.momRate + '%') +
+            ' · ' + t('geo.investmentCount') + ': ' + (item.investmentCount || 0)),
+          h('div', { class: 'hint' }, t('geo.answers') + ': ' + (item.answers || 0)))
+      })),
+      h('div', { class: 'panel', style: 'margin-top:12px' },
+        h('h3', { style: 'margin:0 0 6px' }, t('geo.weeklyDiagnosis')),
+        diagnosis
+          ? h('div', null,
+            h('div', { class: 'toolbar', style: 'margin:0 0 6px' },
+              h('strong', null, diagnosis.summary || ''),
+              badge(new Date(diagnosis.createdAt).toLocaleString(), 'gray')),
+            h('ul', { class: 'summary-list' }, (diagnosis.suggestions || []).map(function (line) { return h('li', null, line) })))
+          : h('div', { class: 'muted' }, data.weeklyDue ? t('geo.weeklyDiagnosisPending') : t('geo.noDiagnosis'))),
+      h('h3', { class: 'section-title' }, t('geo.competitorTopics')),
+      (data.competitorTopics || []).length
+        ? table([
+          { title: t('report.question'), key: 'question', class: 'cell-wrap' },
+          { title: t('geo.competitors'), render: function (row) { return (row.competitors || []).join(' / ') } },
+          { title: t('report.platforms'), render: function (row) { return (row.platforms || []).join(' / ') } }
+        ], data.competitorTopics)
+        : h('div', { class: 'notice' }, t('geo.noCompetitorTopics'))
+    )
+  }
+
+  function knowledgeView () {
+    var data = S.projectData || {}
+    var enterprise = data.enterpriseKbs || []
+    var products = data.productKbs || []
+    var round1 = function (value) { return value === undefined || value === null ? '—' : (Number(value) * 100).toFixed(1) + '%' }
+    void round1
+    return h('div', null,
+      h('div', { class: 'toolbar' },
+        h('h3', { style: 'margin:0' }, t('geo.enterpriseKb')),
+        h('div', { class: 'spacer' }),
+        h('button', { class: 'btn primary', onclick: function () { openEnterpriseKbForm(null) } }, '＋ ' + t('geo.addEnterpriseKb'))
+      ),
+      enterprise.length ? table([
+        { title: t('geo.kbName'), key: 'name', class: 'cell-strong' },
+        { title: t('geo.kbLegalName'), key: 'legalName' },
+        { title: t('geo.kbPhones'), key: 'phones' },
+        { title: t('geo.kbWebsite'), key: 'website' },
+        { title: t('geo.attachments'), render: function (row) { return String((row.attachments || []).length) } },
+        {
+          title: t('common.actions'),
+          render: function (row) {
+            return h('div', { class: 'toolbar', style: 'margin:0' },
+              h('button', { class: 'btn small', onclick: function () { openEnterpriseKbForm(row) } }, t('common.edit')),
+              h('button', { class: 'btn small danger', onclick: async function () {
+                if (!(await confirmDialog(t('confirm.deleteTitle'), t('geo.deleteKbConfirm', { name: row.name })))) return
+                try { await api('enterprise-kb/delete', { id: row.id }); await loadProject(); toast(t('common.deleted'), 'ok'); render() } catch (error) { reportError(t('common.error'), error) }
+              } }, t('common.delete')))
+          }
+        }
+      ], enterprise) : h('div', { class: 'notice' }, t('geo.noEnterpriseKb')),
+      h('div', { class: 'toolbar', style: 'margin-top:20px' },
+        h('h3', { style: 'margin:0' }, t('geo.productKb')),
+        h('div', { class: 'spacer' }),
+        h('button', { class: 'btn primary', onclick: function () { openProductKbForm(null) } }, '＋ ' + t('geo.addProductKb'))
+      ),
+      products.length ? table([
+        { title: t('geo.productName'), key: 'name', class: 'cell-strong' },
+        { title: t('geo.productSpec'), key: 'spec' },
+        { title: t('geo.productCategory'), key: 'category' },
+        { title: t('geo.productOrigin'), key: 'origin' },
+        { title: t('geo.productPositioning'), key: 'positioning' },
+        { title: t('geo.images'), render: function (row) { return String((row.images || []).length) } },
+        {
+          title: t('common.actions'),
+          render: function (row) {
+            return h('div', { class: 'toolbar', style: 'margin:0' },
+              h('button', { class: 'btn small', onclick: function () { openProductKbForm(row) } }, t('common.edit')),
+              h('button', { class: 'btn small danger', onclick: async function () {
+                if (!(await confirmDialog(t('confirm.deleteTitle'), t('geo.deleteKbConfirm', { name: row.name })))) return
+                try { await api('product-kb/delete', { id: row.id }); await loadProject(); toast(t('common.deleted'), 'ok'); render() } catch (error) { reportError(t('common.error'), error) }
+              } }, t('common.delete')))
+          }
+        }
+      ], products) : h('div', { class: 'notice' }, t('geo.noProductKb'))
+    )
+  }
+
+  function openEnterpriseKbForm (row) {
+    var value = row || {}
+    openForm({
+      title: row ? t('common.edit') + ' · ' + row.name : t('geo.addEnterpriseKb'),
+      submitText: t('common.save'),
+      fields: [
+        { name: 'name', label: t('geo.kbName') + ' *', value: value.name || '', required: true },
+        { name: 'legalName', label: t('geo.kbLegalName'), value: value.legalName || '' },
+        { name: 'brandName', label: t('geo.kbBrandName'), value: value.brandName || '' },
+        { name: 'brandShortName', label: t('geo.kbBrandShortName'), value: value.brandShortName || '' },
+        { name: 'address', label: t('geo.kbAddress'), value: value.address || '' },
+        { name: 'phones', label: t('geo.kbPhones'), value: value.phones || '' },
+        { name: 'website', label: t('geo.kbWebsite'), value: value.website || '' },
+        { name: 'icpSubject', label: t('geo.kbIcp'), value: value.icpSubject || '' },
+        { name: 'profile', label: t('geo.kbProfile'), type: 'textarea', value: value.profile || '', full: true },
+        { name: 'endorsements', label: t('geo.kbEndorsements'), type: 'textarea', value: value.endorsements || '', full: true },
+        { name: 'promoImages', label: t('geo.kbPromoImages'), type: 'textarea', value: value.promoImages || '', full: true },
+        { name: 'trustMaterials', label: t('geo.kbTrustMaterials'), type: 'textarea', value: value.trustMaterials || '', full: true },
+        attachmentField('attachments', t('geo.kbAttachments'), value.attachments || [], '.doc,.docx,.pdf,.xls,.xlsx,image/*', true)
+      ],
+      onSubmit: async function (values) {
+        await api('enterprise-kb/save', Object.assign({ projectId: S.projectId, id: row ? row.id : 0 }, values))
+        await loadProject()
+        toast(t('common.saved'), 'ok')
+        render()
+      }
+    })
+  }
+
+  function openProductKbForm (row) {
+    var value = row || {}
+    openForm({
+      title: row ? t('common.edit') + ' · ' + row.name : t('geo.addProductKb'),
+      submitText: t('common.save'),
+      fields: [
+        { name: 'name', label: t('geo.productName') + ' *', value: value.name || '', required: true },
+        { name: 'spec', label: t('geo.productSpec'), value: value.spec || '' },
+        { name: 'category', label: t('geo.productCategory'), value: value.category || '' },
+        { name: 'origin', label: t('geo.productOrigin'), value: value.origin || '' },
+        { name: 'year', label: t('geo.productYear'), value: value.year || '' },
+        { name: 'harvestSeason', label: t('geo.productHarvest'), value: value.harvestSeason || '' },
+        { name: 'grade', label: t('geo.productGrade'), value: value.grade || '' },
+        { name: 'treeType', label: t('geo.productTree'), value: value.treeType || '' },
+        { name: 'process', label: t('geo.productProcess'), type: 'textarea', value: value.process || '', full: true },
+        { name: 'flavor', label: t('geo.productFlavor'), type: 'textarea', value: value.flavor || '', full: true },
+        { name: 'brewing', label: t('geo.productBrewing'), value: value.brewing || '', full: true },
+        { name: 'storage', label: t('geo.productStorage'), value: value.storage || '', full: true },
+        { name: 'positioning', label: t('geo.productPositioning'), value: value.positioning || '' },
+        { name: 'sellingPoints', label: t('geo.productSellingPoints'), type: 'textarea', value: value.sellingPoints || '', full: true },
+        { name: 'priceRange', label: t('geo.productPrice'), value: value.priceRange || '' },
+        { name: 'services', label: t('geo.productServices'), type: 'textarea', value: value.services || '', full: true },
+        { name: 'other', label: t('geo.productOther'), type: 'textarea', value: value.other || '', full: true },
+        attachmentField('images', t('geo.productImages'), value.images || [], 'image/*', true)
+      ],
+      onSubmit: async function (values) {
+        await api('product-kb/save', Object.assign({ projectId: S.projectId, id: row ? row.id : 0 }, values))
+        await loadProject()
+        toast(t('common.saved'), 'ok')
+        render()
+      }
+    })
+  }
+
+  function taskChannelField (existing) {
+    var meta = S.state.meta || {}
+    var catalog = meta.channelCatalog || []
+    var picked = {}
+    catalog.forEach(function (platform) {
+      picked[platform.platform] = {}
+      ;(platform.sources || []).forEach(function (source) {
+        var key = platform.platform + ':' + source.key
+        picked[platform.platform][source.key] = {
+          checked: Boolean(existing && existing.channels && (existing.channels[platform.platform] || []).indexOf(source.key) >= 0),
+          account: (existing && existing.accounts && (existing.accounts[key] || existing.accounts[platform.platform])) || ''
+        }
+      })
+    })
+    var nodes = catalog.map(function (platform) {
+      var sourceNodes = platform.sources.map(function (source) {
+        var box = h('input', { type: 'checkbox', checked: picked[platform.platform][source.key].checked })
+        box.addEventListener('change', function () { picked[platform.platform][source.key].checked = box.checked })
+        var acc = h('input', { type: 'text', value: picked[platform.platform][source.key].account, placeholder: t('geo.channelAccount') })
+        acc.addEventListener('input', function () { picked[platform.platform][source.key].account = acc.value })
+        var links = []
+        if (source.registerUrl) links.push(h('a', { href: source.registerUrl, target: '_blank', rel: 'noreferrer' }, t('geo.channelRegister')))
+        if (source.loginUrl) links.push(h('a', { href: source.loginUrl, target: '_blank', rel: 'noreferrer' }, t('geo.channelLogin')))
+        if (source.needsSite) links.push(h('span', { class: 'muted' }, t('geo.channelSiteHint')))
+        return h('div', { class: 'check', style: 'align-items:flex-start;flex-wrap:wrap;gap:6px;padding:4px 0' },
+          h('label', { class: 'check' }, box, source.name),
+          acc, links,
+          source.hint ? h('div', { class: 'hint', style: 'width:100%' }, source.hint) : null)
+      })
+      return h('details', { style: 'margin-bottom:6px' },
+        h('summary', null, platform.platform),
+        h('div', { class: 'hint' }, t('geo.channelSourcesHint')),
+        sourceNodes)
+    })
+    return {
+      name: 'channelSelection',
+      label: t('geo.channelAccountConfig'),
+      type: 'custom',
+      full: true,
+      render: function () { return h('div', null, nodes) },
+      getter: function () {
+        var channels = {}
+        var accounts = {}
+        catalog.forEach(function (platform) {
+          var list = []
+          platform.sources.forEach(function (source) {
+            var row = picked[platform.platform][source.key]
+            if (row.checked) list.push(source.key)
+            var value = String(row.account || '').trim()
+            if (value) accounts[platform.platform + ':' + source.key] = value
+          })
+          if (list.length) channels[platform.platform] = list
+        })
+        return { channels: channels, accounts: accounts }
+      }
+    }
+  }
+
+  function tasksView () {
+    var rows = (S.projectData && S.projectData.deliveryTasks) || []
+    var questions = (S.projectData && S.projectData.questions) || []
+    var enterprise = (S.projectData && S.projectData.enterpriseKbs) || []
+    var products = (S.projectData && S.projectData.productKbs) || []
+    return h('div', null,
+      h('div', { class: 'toolbar' },
+        h('button', { class: 'btn primary', onclick: function () { openTaskForm(null) } }, '＋ ' + t('geo.newTask')),
+        h('span', { class: 'muted' }, t('geo.taskHint'))
+      ),
+      rows.length ? table([
+        { title: t('geo.taskName'), key: 'name', class: 'cell-strong cell-wrap' },
+        { title: t('geo.taskStatus'), render: function (row) { return badge(row.status === 'ACTIVE' ? t('geo.taskActive') : t('geo.taskPaused'), row.status === 'ACTIVE' ? 'green' : 'gray') } },
+        { title: t('geo.platforms'), render: function (row) { return (row.platforms || []).join(' / ') } },
+        {
+          title: t('geo.taskQuestion'),
+          render: function (row) {
+            var q = questions.find(function (item) { return item.id === row.questionId })
+            return q ? q.text : '—'
+          }
+        },
+        {
+          title: t('geo.taskKnowledge'),
+          render: function (row) {
+            var e = enterprise.find(function (item) { return item.id === row.enterpriseKbId })
+            var p = products.find(function (item) { return item.id === row.productKbId })
+            return [e && e.name, p && p.name].filter(Boolean).join(' + ') || '—'
+          }
+        },
+        { title: t('geo.taskAuto'), render: function (row) { return row.auto ? badge(row.cron === 'weekly' ? t('geo.autoWeekly') : t('geo.autoDaily'), 'sky') : badge(t('geo.autoOnce'), 'gray') } },
+        { title: t('geo.taskMonitorShort'), render: function (row) { return String(row.runCount || 0) + ' · ' + pct(row.aiIndexRate || 0) } },
+        {
+          title: t('common.actions'),
+          render: function (row) {
+            return h('div', { class: 'toolbar', style: 'margin:0;flex-wrap:wrap' },
+              h('button', { class: 'btn small', onclick: function () { openTaskForm(row) } }, t('common.edit')),
+              h('button', { class: 'btn small', onclick: async function () {
+                try {
+                  await api('task/save', { projectId: S.projectId, id: row.id, status: row.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE' })
+                  await loadProject(); toast(t('common.saved'), 'ok'); render()
+                } catch (error) { reportError(t('common.error'), error) }
+              } }, row.status === 'ACTIVE' ? t('common.disable') : t('common.enable')),
+              h('button', { class: 'btn small primary', onclick: async function () {
+                try {
+                  S.taskMonitor = await api('task/run', { id: row.id })
+                  S.monitorTaskId = row.id
+                  S.geoView = 'monitor'
+                  await loadProject(); render(); toast(t('common.saved'), 'ok')
+                } catch (error) { reportError(t('common.error'), error) }
+              } }, t('geo.runTask')),
+              h('button', { class: 'btn small', onclick: function () { S.geoView = 'monitor'; void loadTaskMonitor(row.id) } }, t('geo.taskMonitor')),
+              h('button', { class: 'btn small danger', onclick: async function () {
+                if (!(await confirmDialog(t('confirm.deleteTitle'), t('geo.deleteTaskConfirm', { name: row.name })))) return
+                try { await api('task/delete', { id: row.id }); await loadProject(); toast(t('common.deleted'), 'ok'); render() } catch (error) { reportError(t('common.error'), error) }
+              } }, t('common.delete'))
+            )
+          }
+        }
+      ], rows) : h('div', { class: 'notice' }, t('geo.noTasks'))
+    )
+  }
+
+  function openTaskForm (row) {
+    var meta = S.state.meta || {}
+    var data = S.projectData || {}
+    var questions = (data.questions || []).filter(function (item) { return item.status === 'ACTIVE' || (row && item.id === row.questionId) })
+    var enterprise = data.enterpriseKbs || []
+    var products = data.productKbs || []
+    var value = row || {}
+    openForm({
+      title: row ? t('common.edit') + ' · ' + row.name : t('geo.newTask'),
+      submitText: t('common.save'),
+      notice: t('geo.taskFormHint'),
+      fields: [
+        { name: 'name', label: t('geo.taskName') + ' *', value: value.name || '', required: true, placeholder: t('geo.taskNamePlaceholder') },
+        { name: 'platforms', label: t('geo.platforms') + ' *', type: 'multiselect', value: value.platforms || [], options: (meta.platforms || []).map(function (item) { return { value: item, label: item } }) },
+        taskChannelField(row),
+        {
+          name: 'questionId', label: t('geo.taskQuestion') + ' *', type: 'select', required: true,
+          value: value.questionId || '',
+          options: questions.map(function (item) { return { value: item.id, label: item.type + '｜' + item.text } })
+        },
+        {
+          name: 'enterpriseKbId', label: t('geo.enterpriseKb') + ' *', type: 'select', required: true,
+          value: value.enterpriseKbId || '',
+          options: enterprise.map(function (item) { return { value: item.id, label: item.name } })
+        },
+        {
+          name: 'productKbId', label: t('geo.productKb'), type: 'select',
+          value: value.productKbId || '',
+          options: [{ value: '', label: t('common.none') }].concat(products.map(function (item) { return { value: item.id, label: item.name } }))
+        },
+        { name: 'auto', label: t('geo.taskAuto'), type: 'checkbox', value: Boolean(value.auto), placeholder: t('geo.taskAutoHint') },
+        { name: 'cron', label: t('geo.taskRepeat'), type: 'select', value: value.cron || 'daily', options: [{ value: 'daily', label: t('geo.autoDaily') }, { value: 'weekly', label: t('geo.autoWeekly') }] },
+        { name: 'status', label: t('geo.taskStatus'), type: 'select', value: value.status || 'ACTIVE', options: [{ value: 'ACTIVE', label: t('geo.taskActive') }, { value: 'PAUSED', label: t('geo.taskPaused') }] }
+      ],
+      onSubmit: async function (values) {
+        var channelSelection = values.channelSelection || { channels: {}, accounts: {} }
+        var payload = {
+          projectId: S.projectId,
+          id: row ? row.id : 0,
+          name: values.name,
+          platforms: values.platforms,
+          channels: channelSelection.channels,
+          accounts: channelSelection.accounts,
+          questionId: Number(values.questionId || 0),
+          enterpriseKbId: Number(values.enterpriseKbId || 0),
+          productKbId: values.productKbId ? Number(values.productKbId) : 0,
+          auto: Boolean(values.auto),
+          cron: values.cron,
+          status: values.status
+        }
+        await api('task/save', payload)
+        await loadProject()
+        toast(t('common.saved'), 'ok')
+        render()
+      }
+    })
+  }
+
+  function monitorView () {
+    var rows = (S.projectData && S.projectData.deliveryTasks) || []
+    var data = S.taskMonitor
+    var select = rows.length
+      ? h('select', {
+        value: S.monitorTaskId || (rows[0] && rows[0].id) || '',
+        onchange: function (event) { void loadTaskMonitor(Number(event.target.value)) }
+      }, rows.map(function (row) { return h('option', { value: row.id, selected: Number(S.monitorTaskId) === row.id }, row.name) }))
+      : h('span', { class: 'muted' }, t('geo.noTasks'))
+    return h('div', null,
+      h('div', { class: 'toolbar' },
+        h('span', { class: 'muted' }, t('geo.selectTask')),
+        select,
+        h('div', { class: 'spacer' }),
+        S.monitorTaskId ? h('button', { class: 'btn', onclick: function () { void loadTaskMonitor(S.monitorTaskId) } }, t('common.refresh')) : null
+      ),
+      !data ? h('div', { class: 'notice' }, t('geo.monitorEmpty'))
+        : data.error ? h('div', { class: 'notice error' }, data.error)
+          : h('div', null,
+            h('div', { class: 'stat-grid' },
+              stat(t('geo.taskRuns'), String(data.totalRuns || 0), t('geo.investmentCount')),
+              stat(t('geo.aiIndexRate'), pct(data.aiIndexRate || 0), t('geo.unitCollected'))),
+            h('h3', { class: 'section-title' }, t('geo.platformMonitor')),
+            table([
+              { title: t('geo.platform'), key: 'platform', class: 'cell-strong' },
+              { title: t('geo.investmentCount'), key: 'total' },
+              { title: t('geo.successCount'), key: 'success' },
+              { title: t('geo.indexedCount'), key: 'indexed' },
+              { title: t('geo.aiIndexRate'), render: function (row) { return pct(row.aiIndexRate || 0) } }
+            ], data.platforms || []),
+            h('h3', { class: 'section-title' }, t('geo.diagnosisTitle')),
+            data.diagnosis
+              ? h('div', { class: 'panel' },
+                h('div', { class: 'toolbar', style: 'margin:0 0 6px' }, h('strong', null, data.diagnosis.summary), badge(new Date(data.diagnosis.createdAt).toLocaleString(), 'gray')),
+                h('ul', { class: 'summary-list' }, (data.diagnosis.suggestions || []).map(function (line) { return h('li', null, line) })))
+              : h('div', { class: 'notice' }, data.diagnosisDue ? t('geo.weeklyDiagnosisPending') : t('geo.noDiagnosis')),
+            h('h3', { class: 'section-title' }, t('geo.recentRuns')),
+            (data.recentRuns || []).length ? table([
+              { title: t('geo.platform'), key: 'platform' },
+              { title: t('geo.channelSource'), key: 'source' },
+              { title: t('geo.taskStatus'), render: function (row) { return badge(row.status, row.status === 'SUCCESS' ? 'green' : 'red') } },
+              { title: t('geo.aiIndexed'), render: function (row) { return row.aiIndexed ? badge(t('geo.yes'), 'green') : badge(t('geo.no'), 'gray') } },
+              { title: t('common.time'), render: function (row) { return new Date(row.createdAt).toLocaleString() } },
+              { title: t('geo.contentPreview'), class: 'cell-wrap', render: function (row) { return String(row.content || '').slice(0, 120) } }
+            ], data.recentRuns) : h('div', { class: 'notice' }, t('geo.noRuns'))
+          )
+    )
+  }
+
   function questionsView () {
     var data = S.projectData
-    var rows = data.questions || []
+    var allRows = data.questions || []
+    var libraries = data.questionLibraries || []
+    var rows = S.geoLibraryId ? allRows.filter(function (row) { return row.libraryId === S.geoLibraryId }) : allRows
     var meta = S.state.meta || {}
     var quota = (meta.questionTypes || []).map(function (item) {
       var count = rows.filter(function (row) { return row.type === item.type }).length
       return item.type + ' ' + count + '/' + item.target + '（' + item.share + '%）'
     }).join(' · ')
+    var distill = S.geoDistill
     return h('div', null,
       h('div', { class: 'notice' }, t('question.quota', { quota: quota })),
       h('div', { class: 'toolbar' },
+        h('select', {
+          value: S.geoLibraryId,
+          onchange: function (event) { S.geoLibraryId = Number(event.target.value) || 0; render() }
+        }, [{ value: 0, label: t('geo.allLibraries') }].concat(libraries.map(function (item) { return { value: item.id, label: item.name + (item.keyword ? '（' + item.keyword + '）' : '') } })).map(function (item) {
+          return h('option', { value: item.value, selected: Number(item.value) === Number(S.geoLibraryId) }, item.label)
+        })),
+        h('button', { class: 'btn small', onclick: function () { openLibraryForm(null) } }, '＋ ' + t('geo.newLibrary')),
+        h('button', { class: 'btn small', onclick: function () { S.geoDistill.open = !S.geoDistill.open; render() } }, t('geo.aiDistill')),
+        h('button', { class: 'btn small', onclick: function () { openBatchQuestionForm() } }, t('geo.batchAdd')),
         h('button', { class: 'btn primary', onclick: function () { openQuestionForm(null) } }, '＋ ' + t('question.add')),
         h('span', { class: 'muted' }, t('question.count', { count: rows.length }))
       ),
+      distill.open ? h('div', { class: 'panel', style: 'margin-bottom:12px' },
+        h('h3', { style: 'margin:0 0 8px' }, t('geo.aiDistillTitle')),
+        h('div', { class: 'form-grid' },
+          h('div', { class: 'field' }, h('label', null, t('geo.mainKeyword')),
+            h('input', { type: 'text', value: distill.keyword, placeholder: t('geo.mainKeywordPlaceholder'), oninput: function (event) { distill.keyword = event.target.value } })),
+          h('div', { class: 'field' }, h('label', null, t('geo.companyName')),
+            h('input', { type: 'text', value: distill.company, placeholder: t('geo.companyNamePlaceholder'), oninput: function (event) { distill.company = event.target.value } })),
+          h('div', { class: 'field' }, h('label', null, t('geo.distillCount')),
+            h('input', { type: 'number', min: 1, max: 50, value: distill.count, oninput: function (event) { distill.count = Number(event.target.value) || 50 } }))),
+        h('div', { class: 'toolbar', style: 'margin-top:8px' },
+          h('button', { class: 'btn primary', disabled: distill.busy, onclick: function () { void runGeoDistill() } }, distill.busy ? t('common.loading') : t('geo.generateQuestions'))),
+        distill.questions.length ? h('div', { style: 'margin-top:12px' },
+          h('div', { class: 'toolbar' },
+            h('span', { class: 'muted' }, t('geo.distillResult', { count: distill.questions.length })),
+            h('button', { class: 'btn small', onclick: function () { distill.questions.forEach(function (q) { distill.selected[q] = true }); render() } }, t('geo.selectAll')),
+            h('select', {
+              value: distill.libraryId || 0,
+              onchange: function (event) { distill.libraryId = Number(event.target.value) || 0; render() }
+            }, [{ value: 0, label: t('geo.newLibraryNamePlaceholder') }].concat(libraries.map(function (item) { return { value: item.id, label: item.name } })).map(function (item) {
+              return h('option', { value: item.value, selected: Number(item.value) === Number(distill.libraryId) }, item.label)
+            })),
+            !distill.libraryId ? h('input', { type: 'text', placeholder: t('geo.newLibraryName'), value: distill.libraryName, oninput: function (event) { distill.libraryName = event.target.value } }) : null,
+            h('button', { class: 'btn small primary', onclick: function () { void saveDistilledQuestions() } }, t('geo.addSelected'))),
+          h('div', { style: 'margin-top:8px;max-height:280px;overflow:auto;border:1px solid var(--in-border-soft);border-radius:8px;padding:8px' },
+            distill.questions.map(function (text) {
+              var box = h('input', { type: 'checkbox', checked: Boolean(distill.selected[text]), onchange: function (event) { distill.selected[text] = Boolean(event.target.checked) } })
+              return h('label', { class: 'check', style: 'display:flex;padding:3px 0' }, box, text)
+            }))) : null) : null,
       table([
         { title: t('question.seq'), key: 'seq' },
         { title: t('question.text'), key: 'text', class: 'cell-wrap' },
+        { title: t('geo.library'), render: function (row) { var lib = libraries.find(function (x) { return x.id === row.libraryId }); return lib ? lib.name : '—' } },
         { title: t('question.type'), key: 'type' },
         { title: t('question.scenario'), key: 'scenario' },
         { title: t('question.expectedForm'), key: 'expectedAnswerForm' },
@@ -1271,19 +1879,95 @@
     )
   }
 
+  async function runGeoDistill () {
+    var d = S.geoDistill
+    if (!d.keyword.trim() && !d.company.trim()) { toast(t('geo.distillNeedInput'), 'error'); return }
+    d.busy = true
+    render()
+    try {
+      var result = await api('geo/distill', {
+        projectId: S.projectId, keyword: d.keyword, companyName: d.company, count: d.count || 50
+      })
+      d.questions = result.questions || []
+      d.selected = {}
+      d.questions.forEach(function (q) { d.selected[q] = true })
+      d.busy = false
+      render()
+    } catch (error) {
+      d.busy = false
+      reportError(t('common.error'), error)
+    }
+  }
+
+  async function saveDistilledQuestions () {
+    var d = S.geoDistill
+    var texts = d.questions.filter(function (q) { return d.selected[q] })
+    if (!texts.length) { toast(t('geo.selectQuestionsRequired'), 'error'); return }
+    try {
+      await api('question/batch', {
+        projectId: S.projectId,
+        libraryId: d.libraryId || 0,
+        libraryName: d.libraryId ? '' : (d.libraryName || (d.keyword ? d.keyword + '问题库' : '蒸馏问题库')),
+        keyword: d.keyword,
+        companyName: d.company,
+        texts: texts
+      })
+      await loadProject()
+      d.questions = []; d.selected = {}; d.libraryName = ''; d.open = false
+      toast(t('common.saved'), 'ok')
+      render()
+    } catch (error) { reportError(t('common.error'), error) }
+  }
+
+  function openLibraryForm (row) {
+    openForm({
+      title: row ? t('common.edit') : t('geo.newLibrary'),
+      submitText: t('common.save'),
+      fields: [
+        { name: 'name', label: t('geo.libraryName') + ' *', value: row ? row.name : '', required: true },
+        { name: 'keyword', label: t('geo.mainKeyword'), value: row ? row.keyword : '' },
+        { name: 'companyName', label: t('geo.companyName'), value: row ? row.companyName : '' }
+      ],
+      onSubmit: async function (values) {
+        await api('library/save', Object.assign({ projectId: S.projectId, id: row ? row.id : 0 }, values))
+        await loadProject(); toast(t('common.saved'), 'ok'); render()
+      }
+    })
+  }
+
+  function openBatchQuestionForm () {
+    var libraries = (S.projectData && S.projectData.questionLibraries) || []
+    openForm({
+      title: t('geo.batchAdd'),
+      submitText: t('common.save'),
+      notice: t('geo.batchAddHint'),
+      fields: [
+        { name: 'libraryId', label: t('geo.library'), type: 'select', value: S.geoLibraryId || 0, options: [{ value: 0, label: t('geo.defaultLibrary') }].concat(libraries.map(function (item) { return { value: item.id, label: item.name } })) },
+        { name: 'text', label: t('geo.batchQuestions') + ' *', type: 'textarea', required: true, full: true, placeholder: t('geo.batchQuestionsPlaceholder') }
+      ],
+      onSubmit: async function (values) {
+        await api('question/batch', { projectId: S.projectId, libraryId: Number(values.libraryId || 0), texts: String(values.text || '').split(/\r?\n/).map(function (line) { return line.trim() }).filter(Boolean) })
+        await loadProject(); toast(t('common.saved'), 'ok'); render()
+      }
+    })
+  }
+
   function openQuestionForm (question) {
     var meta = S.state.meta || {}
+    var libraries = (S.projectData && S.projectData.questionLibraries) || []
     openForm({
       title: question ? t('common.edit') : t('question.add'),
       submitText: t('common.save'),
       fields: [
         { name: 'text', label: t('question.text') + ' *', value: question ? question.text : '', required: true },
+        { name: 'libraryId', label: t('geo.library'), type: 'select', value: question && question.libraryId ? question.libraryId : (S.geoLibraryId || 0), options: [{ value: 0, label: t('geo.defaultLibrary') }].concat(libraries.map(function (item) { return { value: item.id, label: item.name } })) },
         { name: 'type', label: t('question.type'), type: 'select', value: question ? question.type : '品类词', options: (meta.questionTypes || []).map(function (item) { return { value: item.type, label: item.type } }) },
         { name: 'priority', label: t('question.priority'), type: 'select', value: question ? question.priority : 'P1', options: ['P0', 'P1', 'P2'].map(function (item) { return { value: item, label: item } }) },
         { name: 'scenario', label: t('question.scenario'), value: question ? question.scenario : '' },
         { name: 'expected_answer_form', label: t('question.expectedForm'), value: question ? question.expectedAnswerForm : '' }
       ],
       onSubmit: async function (values) {
+        values.libraryId = Number(values.libraryId || 0)
         if (question) await api('question/update', Object.assign({ id: question.id }, values))
         else await api('question/create', Object.assign({ projectId: S.projectId }, values))
         await loadProject()
@@ -1592,6 +2276,14 @@
           }
         },
         { title: t('topic.platformCount'), key: 'platformCount' },
+        {
+          title: t('geo.deliveryDimension'),
+          render: function (row) {
+            var tasks = ((S.projectData && S.projectData.deliveryTasks) || []).filter(function (task) { return task.questionId === row.questionId })
+            if (!tasks.length) return '—'
+            return tasks.map(function (task) { return task.name + '（' + pct(task.aiIndexRate || 0) + '）' }).join(' / ')
+          }
+        },
         { title: t('topic.scores'), render: function (row) { return row.gapScore + ' / ' + row.citableScore + ' / ' + row.businessScore + ' / ' + row.supplyScore } },
         { title: t('topic.styleBonus'), key: 'styleBonus' },
         { title: t('topic.total'), render: function (row) { return row.blacklisted ? badge('0', 'red') : h('strong', null, score(row.totalScore)) } },
@@ -1692,7 +2384,7 @@
         { title: t('press.type'), render: function (row) { return badge(row.pricing === 'paid' ? t('press.paid') : t('press.free'), row.pricing === 'paid' ? 'orange' : 'green') } },
         { title: t('press.languages'), render: function (row) { return (row.languages || []).map(function (key) { return labels[key] || key }).join(' / ') } },
         { title: t('press.intro'), key: 'intro', class: 'cell-wrap' },
-        { title: t('press.url'), render: function (row) { return h('a', { href: row.url, target: '_blank', rel: 'noreferrer', class: 'muted' }, row.url) } }
+        { title: t('press.url'), render: function (row) { var href = safeHref(row.url); return href ? h('a', { href: href, target: '_blank', rel: 'noreferrer', class: 'muted' }, row.url) : h('span', { class: 'muted' }, row.url || t('common.none')) } }
       ], rows)
     )
   }
@@ -2973,6 +3665,60 @@
     )
   }
 
+  /**
+   * 新媒体矩阵运营（CreatorHub 复刻）：左侧导航 + 各平台切换 + 视图区。
+   * 视图由 hub-*.js 模块通过 window.__AWBHUB__.register(key, render) 提供；
+   * 导航与平台目录来自 panel/hub-core.js。未注册的视图显示占位说明。
+   */
+  function creatorHubShell () {
+    var hub = window.__AWBHUB__
+    if (!hub) return h('main', { class: 'page' }, h('div', { class: 'notice' }, t('hub.loading')))
+    if (!S.hub) S.hub = { nav: 'overview', platform: 'all', balcony: false }
+    var platform = hub.platform(S.hub.platform)
+    var visibleGroups = hub.NAV_GROUPS.map(function (group) {
+      var items = group.items.filter(function (item) {
+        return S.hub.balcony ? true : true
+      })
+      return { group: group, items: items }
+    })
+    var switchPlatform = function (key) {
+      S.hub.platform = key
+      render()
+    }
+    var chips = [{ key: 'all', label: t('hub.allPlatforms') }].concat(hub.PLATFORMS.map(function (item) { return { key: item.key, label: item.label } }))
+    return h('div', { class: 'hub-shell', style: 'display:flex;gap:16px;align-items:flex-start' },
+      // 左侧导航
+      h('aside', { class: 'hub-nav', style: 'min-width:200px;flex:0 0 auto' },
+        visibleGroups.map(function (entry) {
+          return h('div', { style: 'margin-bottom:12px' },
+            entry.group.label ? h('div', { class: 'muted', style: 'padding:4px 8px;font-size:12px' }, entry.group.label) : null,
+            entry.items.map(function (item) {
+              return h('button', {
+                class: 'btn' + (S.hub.nav === item.key ? ' primary' : ''),
+                style: 'display:flex;width:100%;justify-content:space-between;margin:2px 0;text-align:left',
+                onclick: function () { S.hub.nav = item.key; render() }
+              }, h('span', null, (item.icon ? item.icon + ' ' : '') + item.label), item.badge ? h('span', { class: 'muted' }, item.badge) : null)
+            })
+          )
+        })
+      ),
+      // 右侧主区
+      h('div', { style: 'flex:1;min-width:0' },
+        h('div', { class: 'toolbar', style: 'flex-wrap:wrap;gap:6px' },
+          chips.map(function (chip) {
+            return h('button', {
+              class: 'pill' + (S.hub.platform === chip.key ? ' active' : ''),
+              style: S.hub.platform === chip.key && platform ? 'outline:2px solid ' + platform.color : '',
+              onclick: function () { switchPlatform(chip.key) }
+            }, chip.label + (chip.key === 'all' ? ' · ' + hub.PLATFORMS.length : ''))
+          })
+        ),
+        h('div', { class: 'hub-breadcrumb muted', style: 'margin:10px 0 4px' }, t('hub.allMatrix') + (platform ? ' · ' + platform.label : '')),
+        h('div', { class: 'hub-view' }, hub.render(S.hub.nav, { S: S, platform: S.hub.platform }))
+      )
+    )
+  }
+
   function acqStatusLabel (data, status) {
     var item = ((data.meta && data.meta.leadStatuses) || []).find(function (row) { return row.value === status })
     return item ? item.label : status
@@ -3711,7 +4457,8 @@
         { title: t('seo.images'), key: 'images' },
         { title: 'JSON-LD', render: function (row) { return row.hasJsonLd ? badge('✓', 'green') : badge('✗', 'gray') } }
       ], result.pages) : null,
-      result && result.aiAnalysis ? h('div', { class: 'panel', style: 'margin-top:12px' }, h('h3', { class: 'section-title' }, t('seo.aiAnalysis')), h('div', { style: 'white-space:pre-wrap' }, result.aiAnalysis)) : null
+      result && result.aiAnalysis ? h('div', { class: 'panel', style: 'margin-top:12px' }, h('h3', { class: 'section-title' }, t('seo.aiAnalysis')), h('div', { style: 'white-space:pre-wrap' }, result.aiAnalysis)) : null,
+      result && result.aiAnalysisError ? h('div', { class: 'notice error', style: 'margin-top:12px' }, t('seo.aiAnalysisFailed', { message: result.aiAnalysisError })) : null
     )
   }
 
@@ -4086,7 +4833,7 @@
         h('h3', null, item.title),
         h('p', { text: item.description || '—' }),
         h('div', { class: 'actions' },
-          h('a', { class: 'btn primary', href: item.url, target: '_blank', rel: 'noreferrer' }, t('nav.open')),
+          h('a', { class: 'btn primary', href: safeHref(item.url) || '#', target: '_blank', rel: 'noreferrer' }, t('nav.open')),
           S.navManage ? h('button', { class: 'btn small', onclick: function () { openNavItemForm(item) } }, t('common.edit')) : null,
           S.navManage ? h('button', { class: 'btn small danger', onclick: function () { void deleteNavItem(item) } }, t('common.delete')) : null
         )
@@ -5334,7 +6081,9 @@
         infoField(t('creator.materialRef'), detail.materialId ? '#' + detail.materialId + (detail.materialTitle ? ' ' + detail.materialTitle : '') : t('common.none')),
         infoField(t('creator.assetRef'), detail.assetId ? '#' + detail.assetId + (detail.assetTitle ? ' ' + detail.assetTitle : '') : t('common.none')),
         infoField(t('creator.publishUrl'), detail.url
-          ? h('a', { href: detail.url, target: '_blank', rel: 'noreferrer noopener' }, detail.url)
+          ? (safeHref(detail.url)
+            ? h('a', { href: safeHref(detail.url), target: '_blank', rel: 'noreferrer noopener' }, detail.url)
+            : h('span', { class: 'muted' }, detail.url))
           : t('common.none')),
         infoField(t('creator.updatedAt'), detail.updatedAt)))
       body.appendChild(h('div', { class: 'field full', style: 'margin-top:12px' },
@@ -5494,7 +6243,7 @@
               { title: t('creator.recordTitle'), render: function (row) { return h('div', null, h('div', { class: 'cell-strong' }, row.title), h('div', { class: 'muted' }, (row.platform && (row.platform.label || row.platform.code)) || t('common.none'))) } },
               { title: t('creator.status'), render: function (row) { return creatorStatusBadge(row.status) } },
               { title: t('creator.plannedAt'), render: function (row) { return row.plannedAt ? row.plannedAt.slice(0, 16).replace('T', ' ') : t('common.none') } },
-              { title: t('creator.publishUrl'), render: function (row) { return row.url ? h('a', { href: row.url, target: '_blank', rel: 'noreferrer noopener' }, t('creator.openLink')) : t('common.none') } },
+              { title: t('creator.publishUrl'), render: function (row) { var href = safeHref(row.url); return href ? h('a', { href: href, target: '_blank', rel: 'noreferrer noopener' }, t('creator.openLink')) : (row.url ? h('span', { class: 'muted' }, row.url) : t('common.none')) } },
               { title: t('common.actions'), class: 'actions-cell', render: function (row) {
                 return h('div', { class: 'toolbar' },
                   h('button', { class: 'btn small', onclick: function () { openCreatorRecord(row.id) } }, t('creator.recordDetail')))

@@ -518,9 +518,10 @@ function listingOf(
       && pinnedGitOrigin(install.spec) === origin
     return { ...version, install, compatibility: compatibilityOf(plugin.name, version, exemptions, runtimeVersion), update }
   })
-  const compatible = versions.filter(version => version.compatibility.compatible)
   const stable = plugin.versions.some(version => semver.prerelease(version.version) === null)
-  const defaultVersion = compatible.find(version => !stable || semver.prerelease(version.version) === null)?.version
+  // The default is the highest version, compatible or not: an incompatible one still installs, with its warning.
+  // Versions are ordered newest first, so the first stable one is the highest stable version.
+  const defaultVersion = (stable ? versions.find(version => semver.prerelease(version.version) === null) : versions[0])?.version
   /* v8 ignore next -- parseMarketIndex guarantees a non-empty version list */
   const measured = defaultVersion ?? versions[0]?.version ?? ''
   return {

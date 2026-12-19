@@ -12,8 +12,16 @@ interface DefaultModelSource {
   currentSelection?(): unknown
 }
 export interface ModelChoice { provider: string; model: string }
+/** 目录条目：选择本身加宿主已声明的细节，消费方不必再回查目录。 */
+export interface CatalogModelChoice extends ModelChoice {
+  name: string
+  description?: string
+  inputModalities?: readonly string[]
+  contextWindow?: number
+  maxTokens?: number
+}
 export interface ModelCatalog {
-  models: (ModelChoice & { name: string })[]
+  models: CatalogModelChoice[]
   defaultModel?: ModelChoice
   warning?: string
 }
@@ -33,6 +41,21 @@ async function bounded<T>(work: Promise<T>, milliseconds = 3000): Promise<T> {
   finally { if (timer !== undefined) clearTimeout(timer) }
 }
 
+/**
+ * AI 整理只做纯文本任务：排除图片、视频、语音、音乐、向量与超分模型。
+ * 宿主目录只有输入模态，没有输出类型，因此按 id 兜底；无法归类的模型保留。
+ */
+export function isTextCapableModel(id: string, modalities: readonly string[] = []): boolean {
+  const value = id.toLowerCase()
+  if (/embed/i.test(value)) return false
+  if (/upscale|super[-_ ]?res|enhance|martencode|topaz|seedvr|esrgan/i.test(value)) return false
+  if (/whisper|transcrib|\basr\b/i.test(value)) return false
+  if (/image|dall[-_ ]?e|flux|seedream|imagen|t2i|midjourney|stable[-_ ]?diffusion|sdxl/i.test(value)) return false
+  if (/video|veo|sora|kling|seedance|t2v|i2v|runway|pika|luma/i.test(value)) return false
+  if (/tts|speech|audio|music|suno|udio/i.test(value) && !/gpt-4o-audio|omni/i.test(value)) return false
+  return !(modalities.length > 0 && !modalities.includes('text'))
+}
+
 /** Uses advertised metadata only. Never reads provider configuration or credentials. */
 export async function hostModelCatalog(llm: LlmDirectory | undefined, defaults?: DefaultModelSource): Promise<ModelCatalog> {
   if (!llm || typeof llm.listProviders !== 'function' || typeof llm.listModels !== 'function') {
@@ -50,9 +73,22 @@ export async function hostModelCatalog(llm: LlmDirectory | undefined, defaults?:
         const rows = list(await bounded(Promise.resolve(listModelsOf(providerId))))
         for (const item of rows) {
           const row = record(item)
-          const choice = modelChoice({ provider: row.provider, model: row.id })
+          const modelId = strOf(row.id)
+          const modalities = Array.isArray(row.inputModalities) ? row.inputModalities.map(strOf) : []
+          if (!isTextCapableModel(modelId, modalities)) continue
+          const choice = modelChoice({ provider: row.provider, model: modelId })
           if (choice && !models.some(model => model.provider === choice.provider && model.model === choice.model)) {
-            models.push({ ...choice, name: redacted(strOf(row.name) || strOf(row.id)).slice(0, 200) })
+            const description = strOf(row.description)
+            const contextWindow = Number(row.contextWindow)
+            const maxTokens = Number(row.maxTokens)
+            models.push({
+              ...choice,
+              name: redacted(strOf(row.name) || modelId).slice(0, 200),
+              ...(description ? { description } : {}),
+              ...(modalities.length ? { inputModalities: modalities } : {}),
+              ...(Number.isFinite(contextWindow) && contextWindow > 0 ? { contextWindow } : {}),
+              ...(Number.isFinite(maxTokens) && maxTokens > 0 ? { maxTokens } : {}),
+            })
           }
         }
       } catch { failed = true }

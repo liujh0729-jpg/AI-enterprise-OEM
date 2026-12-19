@@ -26,8 +26,18 @@ export function flexSource(
         (row) => row.status === 'SUBMITTED',
       );
       // 授权判定逐条查库，串行会把 refresh 拖成 N 次往返；并发判定后再按原序组装。
+      // 同一 (providerUserId, staffUserId) 的 canWorkOn 结果由同一轮绑定查询决定，
+      // 按该键记忆一次，避免同一服务商下的多行重复查 providerStaff。
+      const decisions = new Map<string, Promise<boolean>>();
       const allowed = await Promise.all(
-        rows.map((row) => identity.canWorkOn(user, row)),
+        rows.map((row) => {
+          const key = `${row.providerUserId || ''}:${row.staffUserId || ''}`;
+          const cached = decisions.get(key);
+          if (cached) return cached;
+          const pending = identity.canWorkOn(user, row);
+          decisions.set(key, pending);
+          return pending;
+        }),
       );
       const drafts: TaskDraft[] = rows
         .filter((_row, index) => allowed[index])

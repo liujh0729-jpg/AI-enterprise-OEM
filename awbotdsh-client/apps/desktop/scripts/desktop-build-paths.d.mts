@@ -8,6 +8,8 @@ export interface DesktopTargetBuildPaths {
   readonly unnotarizedArtifacts: string
   readonly runtime: string
   readonly kernels: string
+  readonly douyinCli: string
+  readonly larkCli: string
   readonly packageSet: string
   readonly dsh: string
   readonly dshPnpm: string

@@ -96,6 +96,8 @@ describe('asset network download tool', () => {
     expect(badVersion.error).toContain('正整数')
     const escape = await tool.execute({ fileSha256: SHA, destination: '../../etc/passwd' }, exec) as { error: string }
     expect(escape.error).toContain('插件下载目录内')
+    const dotted = await tool.execute({ fileSha256: SHA, destination: '../x.bin' }, exec) as { error: string }
+    expect(dotted.error).toContain('插件下载目录内')
     const absolute = await tool.execute({ fileSha256: SHA, destination: '/etc/passwd' }, exec) as { error: string }
     expect(absolute.error).toContain('插件下载目录内')
     const root = await tool.execute({ fileSha256: SHA, destination: '.' }, exec) as { error: string }

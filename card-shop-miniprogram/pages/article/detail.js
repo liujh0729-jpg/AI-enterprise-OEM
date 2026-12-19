@@ -1,5 +1,6 @@
 const api = require("../../utils/api");
 const format = require("../../utils/format");
+const richHtml = require("../../utils/rich-html");
 
 /** 内容详情：公告 / 资讯 / 单页共用；正文是后端下发的富文本子集。 */
 Page({
@@ -41,6 +42,8 @@ Page({
         this.setData({
           loading: false,
           item: Object.assign({}, data, {
+            // 正文交给 rich-text 前先在端上过白名单，后端 HTML 不直接进渲染。
+            content: richHtml.sanitize(data.content),
             createdText: format.dateTime(data.createdAt),
           }),
         });

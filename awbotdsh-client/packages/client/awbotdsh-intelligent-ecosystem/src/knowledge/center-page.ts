@@ -89,7 +89,7 @@ function cards() {
   const local = status.local || {}
   return `<div class="cards">
     <div class="card"><strong>平台账号</strong><div class="value ${platform.connected ? 'status-ok' : ''}">${platform.connected ? '已连接' : '未连接'}</div><div class="muted">${esc(platform.connected ? (platform.username || '设备已绑定') : '设置 → 账号与余额 中完成设备绑定')}</div></div>
-    <div class="card"><strong>本地知识</strong><div class="value">${local.entries || 0}</div><div class="muted">${(local.projects || []).length} 个分组</div></div>
+    <div class="card"><strong>本地知识</strong><div class="value">${esc(local.entries || 0)}</div><div class="muted">${esc((local.projects || []).length)} 个分组</div></div>
     <div class="card"><strong>P2P 服务</strong><div class="value ${p2p.connected ? 'status-ok' : 'status-warn'}">${p2p.connected ? '在线' : '未接入'}</div><div class="muted">${esc(p2p.error || p2p.peerId || 'bigdata 控制面')}</div></div>
   </div>`
 }
@@ -98,7 +98,7 @@ function localTab() {
   const entries = S.local || []
   const status = S.status || {}
   const local = status.local || {}
-  return `<div class="panel"><div class="row between"><h2>本地知识库</h2><span class="muted">${local.entries || 0} 条 · ${(local.projects || []).length} 个分组</span></div><p class="muted">本机知识库：可检索、可召回，按需同步到云平台或分享到 P2P。分享与同步入口在「分享与管理」。</p>${entries.length ? `<div class="list scroll">${entries.map(entry => `<div class="item"><div class="grow"><div class="name">${esc(entry.title)}</div><div class="muted">${esc(entry.project || '')} · ${entry.chars || 0} 字</div><div class="tags">${(entry.tags || []).map(tag => `<span class="tag">${esc(tag)}</span>`).join('')}</div></div></div>`).join('')}</div>` : '<div class="empty">本地知识库为空：可在知识库面板导入或生成知识。</div>'}</div>`
+  return `<div class="panel"><div class="row between"><h2>本地知识库</h2><span class="muted">${esc(local.entries || 0)} 条 · ${esc((local.projects || []).length)} 个分组</span></div><p class="muted">本机知识库：可检索、可召回，按需同步到云平台或分享到 P2P。分享与同步入口在「分享与管理」。</p>${entries.length ? `<div class="list scroll">${entries.map(entry => `<div class="item"><div class="grow"><div class="name">${esc(entry.title)}</div><div class="muted">${esc(entry.project || '')} · ${esc(entry.chars || 0)} 字</div><div class="tags">${(entry.tags || []).map(tag => `<span class="tag">${esc(tag)}</span>`).join('')}</div></div></div>`).join('')}</div>` : '<div class="empty">本地知识库为空：可在知识库面板导入或生成知识。</div>'}</div>`
 }
 
 function platformTab() {
@@ -107,7 +107,7 @@ function platformTab() {
   if (!topics.length) return '<div class="empty">平台还没有发布知识库内容</div>'
   const rows: string[] = []
   for (const topic of topics) for (const system of topic.systems || []) for (const item of system.items || []) {
-    rows.push(`<label class="item"><input class="check" type="checkbox" data-pick="${item.id}" /><div class="grow"><div class="name">${esc(item.title)}</div><div class="muted">${esc(topic.name)} / ${esc(system.name)} · ${esc(item.fileName)} · ${size(item.fileSize)}</div>${item.description ? `<div class="muted">${esc(item.description)}</div>` : ''}</div></label>`)
+    rows.push(`<label class="item"><input class="check" type="checkbox" data-pick="${esc(item.id)}" /><div class="grow"><div class="name">${esc(item.title)}</div><div class="muted">${esc(topic.name)} / ${esc(system.name)} · ${esc(item.fileName)} · ${esc(size(item.fileSize))}</div>${item.description ? `<div class="muted">${esc(item.description)}</div>` : ''}</div></label>`)
   }
   return `<div class="panel"><div class="row between"><h2>平台知识库</h2><div class="row"><button class="btn" data-action="platform-sync-all">同步全部</button><button class="btn primary" data-action="platform-sync-selected">同步选中</button></div></div><p class="muted">平台管理员发布的行业知识内容。同步后写入本地知识库。</p><div class="list scroll">${rows.join('')}</div></div>`
 }
@@ -135,7 +135,7 @@ function mineSection() {
   const section = (key: VisibilityKey) => {
     const rows = groups[key]
     if (!rows.length) return ''
-    return `<div class="panel"><h3>${VISIBILITY[key].label} <span class="muted">· ${VISIBILITY[key].hint}</span></h3><div class="list">${rows.map(space => `<div class="item"><div class="grow"><div class="name">${esc(space.name)}</div><div class="muted">${esc(space.description || '')} · ${space.pageCount || 0} 页 · ${esc(space.visibility)}</div></div><button class="btn" data-action="mine-sync" data-id="${space.id}">同步到本地</button></div>`).join('')}</div></div>`
+    return `<div class="panel"><h3>${VISIBILITY[key].label} <span class="muted">· ${VISIBILITY[key].hint}</span></h3><div class="list">${rows.map(space => `<div class="item"><div class="grow"><div class="name">${esc(space.name)}</div><div class="muted">${esc(space.description || '')} · ${esc(space.pageCount || 0)} 页 · ${esc(space.visibility)}</div></div><button class="btn" data-action="mine-sync" data-id="${esc(space.id)}">同步到本地</button></div>`).join('')}</div></div>`
   }
   const body = section('personal') + section('org') + section('shared')
   return body || '<div class="panel"><h2>我的知识库</h2><div class="empty">云平台上还没有可见的知识库。<button class="btn" data-action="ensure-internal">创建组织知识库</button></div></div>'
@@ -153,7 +153,7 @@ function industryTab() {
   const download = p2p.consented
     ? 'data-action="industry-download"'
     : 'disabled title="请先同意参与知识共享"'
-  return `<div class="panel"><div class="row between" style="margin-bottom:12px"><h2 style="margin:0">行业知识库（P2P）</h2><button class="btn" data-action="industry-refresh">刷新目录</button></div>${consent}${p2p.connected ? '' : `<div class="notice warn">P2P 未接入：${esc(p2p.error || '请稍后重试')}</div>`}${packs.length ? `<div class="list" style="margin-top:12px">${packs.map(pack => `<div class="item"><div class="grow"><div class="name">${esc(pack.title || pack.pack_id || pack.packId)}</div><div class="muted">${esc(pack.industry || '')} · ${pack.entry_count ?? pack.entryCount ?? 0} 条 · ${size(pack.bytes)}</div>${pack.description ? `<div class="muted">${esc(pack.description)}</div>` : ''}</div><button class="btn primary" ${download} data-id="${esc(pack.pack_id || pack.packId)}">加入我的知识库</button></div>`).join('')}</div>` : '<div class="empty" style="margin-top:12px">目录为空或 P2P 服务未就绪</div>'}</div>`
+  return `<div class="panel"><div class="row between" style="margin-bottom:12px"><h2 style="margin:0">行业知识库（P2P）</h2><button class="btn" data-action="industry-refresh">刷新目录</button></div>${consent}${p2p.connected ? '' : `<div class="notice warn">P2P 未接入：${esc(p2p.error || '请稍后重试')}</div>`}${packs.length ? `<div class="list" style="margin-top:12px">${packs.map(pack => `<div class="item"><div class="grow"><div class="name">${esc(pack.title || pack.pack_id || pack.packId)}</div><div class="muted">${esc(pack.industry || '')} · ${esc(pack.entry_count ?? pack.entryCount ?? 0)} 条 · ${esc(size(pack.bytes))}</div>${pack.description ? `<div class="muted">${esc(pack.description)}</div>` : ''}</div><button class="btn primary" ${download} data-id="${esc(pack.pack_id || pack.packId)}">加入我的知识库</button></div>`).join('')}</div>` : '<div class="empty" style="margin-top:12px">目录为空或 P2P 服务未就绪</div>'}</div>`
 }
 
 function shareTab() {
@@ -161,9 +161,9 @@ function shareTab() {
   const spaces = S.internal || []
   return `<div class="panel"><h2>分享本地知识</h2><p class="muted">只分享选中的知识，不必分享整个知识库。</p>
     <div class="row" style="margin-bottom:10px"><input id="local-query" placeholder="搜索本地知识" value="${esc(S.query)}" /><button class="btn" data-action="local-search">搜索</button></div>
-    <div class="list scroll" style="max-height:300px">${entries.length ? entries.map(entry => `<label class="item"><input class="check" type="checkbox" data-entry="${esc(entry.id)}" ${S.selected.has(entry.id) ? 'checked' : ''}/><div class="grow"><div class="name">${esc(entry.title)}</div><div class="muted">${esc(entry.project || '')} · ${entry.chars || 0} 字</div><div class="tags">${(entry.tags || []).map(tag => `<span class="tag">${esc(tag)}</span>`).join('')}</div></div></label>`).join('') : '<div class="empty">没有本地知识</div>'}</div>
+    <div class="list scroll" style="max-height:300px">${entries.length ? entries.map(entry => `<label class="item"><input class="check" type="checkbox" data-entry="${esc(entry.id)}" ${S.selected.has(entry.id) ? 'checked' : ''}/><div class="grow"><div class="name">${esc(entry.title)}</div><div class="muted">${esc(entry.project || '')} · ${esc(entry.chars || 0)} 字</div><div class="tags">${(entry.tags || []).map(tag => `<span class="tag">${esc(tag)}</span>`).join('')}</div></div></label>`).join('') : '<div class="empty">没有本地知识</div>'}</div>
     <div class="grid2" style="margin-top:14px">
-      <div class="panel" style="margin:0"><h3>同步到云平台知识库</h3><label>目标知识库<select id="share-space"><option value="0">请选择</option>${spaces.map(space => `<option value="${space.id}">${esc(space.name)} · ${esc(space.visibility)}</option>`).join('')}</select></label><div class="row" style="margin-top:8px"><button class="btn primary" data-action="share-cloud">同步选中知识</button></div></div>
+      <div class="panel" style="margin:0"><h3>同步到云平台知识库</h3><label>目标知识库<select id="share-space"><option value="0">请选择</option>${spaces.map(space => `<option value="${esc(space.id)}">${esc(space.name)} · ${esc(space.visibility)}</option>`).join('')}</select></label><div class="row" style="margin-top:8px"><button class="btn primary" data-action="share-cloud">同步选中知识</button></div></div>
       <div class="panel" style="margin:0"><h3>分享到行业知识库（P2P）</h3><label>知识包标题<input id="pack-title" placeholder="例如：AI 政策速查"/></label><div class="grid2" style="margin-top:8px"><label>行业<input id="pack-industry" placeholder="例如：人工智能"/></label><label>可见范围<select id="pack-visibility"><option value="PUBLIC">公开行业知识库</option><option value="ORG">仅企业/服务商内部</option></select></label></div><label style="margin-top:8px">说明<textarea id="pack-description" placeholder="内容范围、来源与许可证"></textarea></label><label style="flex-direction:row;align-items:center;gap:6px;margin-top:8px"><input id="pack-legal" type="checkbox" style="width:auto" />我确认内容来源合法、拥有分享权且不含敏感信息</label><div class="row" style="margin-top:8px"><button class="btn primary" data-action="publish-industry">发布选中知识</button></div></div>
     </div>
   </div>`

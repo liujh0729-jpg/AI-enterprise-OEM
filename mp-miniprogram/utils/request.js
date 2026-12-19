@@ -1,5 +1,5 @@
-const session = require("./session");
-const core = require("./core");
+var session = require("./session");
+var core = require("./core");
 
 /**
  * C 端请求唯一出口（骨架在 utils/core.js）。
@@ -11,11 +11,19 @@ const core = require("./core");
  * 域名没配是出包后最常见的错误，文案换成运营方能照做的说法。
  */
 module.exports = core.createRequest({
-  getApiBase: () => session.getApiBase(),
+  getApiBase: function () {
+    return session.getApiBase();
+  },
   apiPrefix: "/api/public/market",
-  getToken: () => session.getToken(),
-  authHeader: (token) => (token ? { "x-customer-token": token } : null),
-  clearSession: () => session.clear(),
+  getToken: function () {
+    return session.getToken();
+  },
+  authHeader: function (token) {
+    return token ? { "x-customer-token": token } : null;
+  },
+  clearSession: function () {
+    session.clear();
+  },
   rawWhenNoCode: true,
   missingBaseMessage: "未配置服务器地址：请在微信开发者工具里打开 config.js 填写 apiBase 后重新编译",
   unauthorizedMessage: "登录已过期，请重新进入小程序",

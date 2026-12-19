@@ -68,8 +68,9 @@ export interface Config extends PresetSelectionConfig {
   modelDiscovery?: boolean
   /**
    * Agent options applied to every child; omitted fields use child-loop defaults.
+   * The field itself may be absent, which the schema keeps distinct from `{}`.
    */
-  agentOptions?: AgentOptions
+  agentOptions?: AgentOptions | undefined
   /**
    * Maximum child depth: a non-negative safe integer (`0` forbids delegation),
    * or `'provider-managed'` to send no cap. A numeric cap
@@ -88,18 +89,17 @@ export const Config: z<Config> = z.object({
   toolName: z.string().default('subagent'),
   modelSelection: z.boolean().default(false),
   modelDiscovery: z.boolean().default(false),
-  // Prevent Schemastery from materializing omitted agentOptions as `{}`.
-  agentOptions: z.object({
-    provider: z.string(),
-    model: z.string(),
-    reasoningEffort: z.string().min(1) as z<ReasoningEffortId | undefined>,
-    maxTokens: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER),
-  }).default(undefined as unknown as {
-    provider: string
-    model: string
-    reasoningEffort: ReasoningEffortId
-    maxTokens: number
-  }),
+  // The union with `undefined` keeps an omitted agentOptions absent instead of letting Schemastery's
+  // object default materialize it as `{}`, and states in the type that the field may be missing.
+  agentOptions: z.union([
+    z.object({
+      provider: z.string(),
+      model: z.string(),
+      reasoningEffort: z.string().min(1) as z<ReasoningEffortId | undefined>,
+      maxTokens: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER),
+    }),
+    z.const(undefined),
+  ]),
   agentPreset: z.string().min(1),
   allowedAgentPresets: (z.array(z.string().min(1)).min(1) as z<string[] | undefined>).default(undefined),
   maxDepth: z.union([z.natural().max(Number.MAX_SAFE_INTEGER), z.const('provider-managed' as const)]),

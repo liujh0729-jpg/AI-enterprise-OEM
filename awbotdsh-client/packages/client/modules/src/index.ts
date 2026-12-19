@@ -925,10 +925,22 @@ export class ClientModuleRegistry extends Service {
       packageName,
       dsh !== null && typeof dsh === 'object' ? (dsh as Record<string, unknown>).client : undefined,
     )
-    if (decl === undefined || decl.platform !== 'web') return null
+    if (decl === undefined) return null
+    // An unrecognized platform is treated as web: a newer or renamed value must not
+    // silently drop this package's browser half. The hint stays visible in the log.
+    if (decl.platform !== 'web') {
+      this.ctx.logger.warn(
+        `client-modules: ${packageName} declares dsh.client.platform ${JSON.stringify(decl.platform)}; composing its browser half as for "web"`,
+      )
+    }
     const clientRel = clientExportOf(packageName, pkg.exports)
     if (clientRel === undefined) {
-      throw new Error(`client-modules: ${packageName} declares dsh.client but exports no "./client" bundle`)
+      if (decl.platform === 'web') {
+        throw new Error(`client-modules: ${packageName} declares dsh.client but exports no "./client" bundle`)
+      }
+      // A non-web declaration without a browser half has nothing to compose.
+      this.ctx.logger.warn(`client-modules: ${packageName} exports no "./client" bundle; skipping its browser half`)
+      return null
     }
     const meta: PkgMeta = {
       clientPath: join(dirname(pkgPath), clientRel),

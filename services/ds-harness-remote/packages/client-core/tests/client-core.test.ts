@@ -2015,6 +2015,32 @@ describe('HarnessAlphaClient', () => {
     expect(eventsCalled).not.toHaveBeenCalled()
     await client.close()
   })
+
+  it('reports stream/closed failures by code and redacted reason only', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const core = new ScriptedCore()
+    const raw = 'connect ECONNREFUSED https://host.example.com:8443/some/path?token=abc123 at C:\\Users\\me\\secret\\notes.txt'
+    vi.spyOn(core, 'rpc').mockImplementation(async (method, params) => {
+      core.rpcCalls.push({ method, params })
+      if (method === 'harness.remote.stream.open') throw Object.assign(new Error(raw), { code: 'TRANSPORT_CLOSED' })
+      return {}
+    })
+    const frames: Array<{ rpcId: string; payload: Record<string, unknown> }> = []
+    const client = new HarnessAlphaClient(core as unknown as RemoteClientCore, {}, frame => frames.push(frame))
+
+    client.start()
+    await vi.waitFor(() => expect(frames.some(f => f.payload.type === 'stream/closed' && f.payload.reason === 'failed')).toBe(true))
+    const error = frames.find(f => f.payload.type === 'stream/closed')!.payload.error as { code: string; message: string }
+    expect(error.code).toBe('TRANSPORT_CLOSED')
+    expect(error.message).toContain('https://host.example.com:8443')
+    expect(error.message).toContain('<path>')
+    expect(error.message).not.toContain('/some/path')
+    expect(error.message).not.toContain('token=abc123')
+    expect(error.message).not.toContain('secret')
+    expect(error.message).not.toContain('notes.txt')
+    expect(error.message).not.toContain('\n')
+    await client.close()
+  })
 })
 
 
@@ -2205,6 +2231,22 @@ describe('HarnessAlphaClient tracked compaction', () => {
     expect(store.records.size).toBe(0)
   })
 
+  it('promises no resume when the operation id could not be persisted', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { core } = trackedCore((method) => {
+      if (method === 'harness.remote.compaction.submit') return { operationId: 'op-5', state: 'accepted' }
+      throw Object.assign(new Error('offline'), { code: 'TRANSPORT_CLOSED' })
+    })
+    const store = new MemoryStore()
+    store.save = async () => { throw new Error('disk full') }
+    const client = new HarnessAlphaClient(core, { capabilities: [REMOTE_COMPACTION_CAPABILITY] }, undefined, {
+      store, scope: 'host-1',
+    })
+    const outcome = await client.compactSessionTracked('s1', { pollIntervalMs: 1 })
+    expect(outcome.kind).toBe('unconfirmed')
+    expect(outcome).toMatchObject({ message: expect.stringContaining('可能重复发起压缩') })
+    expect(store.records.size).toBe(0)
+  })
 
   it('cancels the saved operation on an explicit cancel request', async () => {
     const { core, calls } = trackedCore((method) => {

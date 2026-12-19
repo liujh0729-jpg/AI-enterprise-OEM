@@ -60,7 +60,20 @@ export interface ModelCatalogModel {
   readonly reasoning?: ModelReasoning
   /** Provider-authored label shown beside the name; display data only. */
   readonly badge?: LlmModelBadge
+  /** Accepted input modalities; absent means unknown, an explicit empty list means none declared. */
+  readonly inputModalities?: readonly LlmCatalogModality[]
+  /** Provider-owned context capacity in tokens, when the adapter resolves it. */
+  readonly contextWindow?: number
+  /** Adapter-configured per-request output cap, when the adapter resolves one. */
+  readonly defaultMaxTokens?: number
+  /** Whether the route accepts native system updates mid-conversation. */
+  readonly systemPromptUpdate?: 'in-history'
+  /** How the route accepts tool declarations that change mid-conversation. */
+  readonly toolUpdate?: 'in-history' | 'addition-only'
 }
+
+/** Input modality a catalog entry may accept; mirrors the LLM registry's own union. */
+export type LlmCatalogModality = 'text' | 'image'
 
 /** One provider and its successfully loaded model catalog. */
 export interface ModelProviderGroup {

@@ -265,8 +265,6 @@ export function ModelSelect(
   }, [changeQuery])
   const dismissToast = useCallback((): void => { setToast(null) }, [])
 
-  if (!available) return null
-
   const show = (): void => {
     setSelectionFocus(false)
     triggerRef.current?.focus()
@@ -490,6 +488,40 @@ export function ModelSelect(
   const itemRef = () => {
     const at = itemIndex++
     return (node: HTMLButtonElement | null) => { itemRefs.current[at] = node }
+  }
+
+  if (!available) {
+    // An addressed subagent session cannot switch models, but hiding the seat
+    // would leave the composer without any hint of which model answers. Keep a
+    // read-only trigger naming the current selection; it opens nothing.
+    const readOnlyModel = currentChoice === undefined ? modelLabel : currentChoice.model.name
+    const readOnlyTitle = effortLabel === undefined
+      ? t('trigger.readOnly', { model: readOnlyModel })
+      : t('trigger.readOnlyEffort', { model: readOnlyModel, effort: effortLabel })
+    return (
+      <div ref={rootRef} className={css.root}>
+        <button
+          ref={triggerRef}
+          type="button"
+          className={css.trigger}
+          // aria-disabled rather than disabled: the seat stays focusable so a
+          // screen reader reads the title, and the click guard keeps it inert.
+          // `.trigger[aria-disabled='true']` keeps the dimmed look.
+          style={anchorStyle}
+          aria-label={readOnlyTitle}
+          aria-readonly="true"
+          aria-disabled="true"
+          title={readOnlyTitle}
+          onClick={(event) => { event.preventDefault() }}
+        >
+          <IconDataOutlineRegular className={css.triggerIcon} size={16} />
+          <span className={css.triggerLabel}>
+            {currentChoice === undefined ? modelLabel : renderModelLabel(currentChoice.group.provider, currentChoice.model, 'trigger', true)}
+          </span>
+          {effortLabel !== undefined && <span className={css.triggerEffort}>{effortLabel}</span>}
+        </button>
+      </div>
+    )
   }
 
   return (

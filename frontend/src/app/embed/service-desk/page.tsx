@@ -1,9 +1,11 @@
 "use client";
 
-import { Button, Input, Rate, Space, Spin } from "antd";
+import { ApiError } from "@enterprise/contracts";
+import { Alert, Button, Input, Rate, Space, Spin } from "antd";
 import { useEffect, useRef, useState } from "react";
 import { publicDeskApi } from "@/api/collab";
 import { RawImg } from "@/components/ui/raw-img";
+import { useI18n } from "@/lib/i18n/i18n";
 
 type Message = {
   id: number;
@@ -12,6 +14,33 @@ type Message = {
   content: string;
   createdAt: string;
 };
+
+/**
+ * 访客窗口的错误分类：401 会话失效要能重新进入，网络错误与业务错误分开提示。
+ * 业务错误只展示后端中文业务提示；英文内部默认文案（如 service unavailable）一律换成通用中文。
+ */
+type Failure = { kind: "expired" | "network" | "business"; text: string };
+
+const GENERIC_FAILURE = "操作失败，请稍后重试";
+const NETWORK_FAILURE = "网络异常，请稍后再试";
+const EXPIRED_FAILURE = "会话已失效，请重新进入咨询";
+
+const hasCjk = (text: string) => /[\u4e00-\u9fff]/.test(text);
+
+function failureOf(reason: unknown): Failure {
+  if (reason instanceof ApiError) {
+    if (reason.status === 401 || reason.code === 401)
+      return { kind: "expired", text: EXPIRED_FAILURE };
+    if (reason.kind === "network" || reason.kind === "timeout")
+      return { kind: "network", text: NETWORK_FAILURE };
+    const message = (reason.message || "").trim();
+    return {
+      kind: "business",
+      text: hasCjk(message) ? message : GENERIC_FAILURE,
+    };
+  }
+  return { kind: "business", text: GENERIC_FAILURE };
+}
 
 type Session = {
   token: string;
@@ -27,17 +56,21 @@ type Session = {
   messages: Message[];
 };
 
-export default function ServiceDeskEmbedPage() {  const [siteKey, setSiteKey] = useState("");
+export default function ServiceDeskEmbedPage() {
+  const { t } = useI18n();
+  const [siteKey, setSiteKey] = useState("");
   const [session, setSession] = useState<Session | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [contact, setContact] = useState("");
   const [nickname, setNickname] = useState("");
   const [needContact, setNeedContact] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Failure | null>(null);
   const [sending, setSending] = useState(false);
   const [rating, setRating] = useState(0);
   const [closed, setClosed] = useState(false);
+  // 重进计数：会话失效或网络失败后由用户点按钮触发重建，effect 按它重跑
+  const [attempt, setAttempt] = useState(0);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   // 小程序客服页会把「店铺/订单」上下文塞进 ctx，随来源一起带给客服坐席
@@ -50,7 +83,7 @@ export default function ServiceDeskEmbedPage() {  const [siteKey, setSiteKey] = 
     const key = new URLSearchParams(window.location.search).get("key") || "";
     setSiteKey(key);
     if (!key) {
-      setError("缺少站点标识");
+      setError({ kind: "business", text: "缺少站点标识" });
       return;
     }
     const token = window.localStorage.getItem(`sd_${key}`) || "";
@@ -58,12 +91,12 @@ export default function ServiceDeskEmbedPage() {  const [siteKey, setSiteKey] = 
     publicDeskApi
       .ticket(key)
       .catch(() => null)
-      .then((t) =>
+      .then((ticket) =>
         publicDeskApi.session({
           siteKey: key,
           token: token || undefined,
           sourceUrl: sourceUrl(),
-          ...(t?.ticket ? { ticket: t.ticket } : {}),
+          ...(ticket?.ticket ? { ticket: ticket.ticket } : {}),
         }),
       )
       .then((value) => {
@@ -73,14 +106,31 @@ export default function ServiceDeskEmbedPage() {  const [siteKey, setSiteKey] = 
         setMessages(data.messages || []);
         setNeedContact(Boolean(data.settings.requireContact) && !data.token);
       })
-      .catch((reason: Error) => {
-        if (reason.message.includes("联系方式")) {
+      .catch((reason: unknown) => {
+        if (reason instanceof Error && reason.message.includes("联系方式")) {
           setNeedContact(true);
-        } else {
-          setError(reason.message);
+          return;
         }
+        const failure = failureOf(reason);
+        // 会话令牌已不可用：丢掉本地令牌，否则「重新进入」还会带着失效令牌
+        if (failure.kind === "expired")
+          window.localStorage.removeItem(`sd_${key}`);
+        setError(failure);
       });
-  }, []);
+  }, [attempt]);
+
+  /**
+   * 会话失效 / 网络失败后的可操作出口：重新建会话。
+   * 失效令牌已在各失败分支里清掉；网络失败保留令牌，重试后仍回到原来的会话。
+   */
+  const restart = () => {
+    setSession(null);
+    setMessages([]);
+    setNeedContact(false);
+    setClosed(false);
+    setError(null);
+    setAttempt((value) => value + 1);
+  };
 
   useEffect(() => {
     if (!session) return;
@@ -88,6 +138,8 @@ export default function ServiceDeskEmbedPage() {  const [siteKey, setSiteKey] = 
       publicDeskApi
         .messages(session.conversationId, session.token)
         .then((value) => {
+          // 网络恢复后撤掉上一次的断网提示；业务错误保持到用户处理
+          setError((prev) => (prev?.kind === "network" ? null : prev));
           const data = value as { messages: Message[] };
           if (data.messages?.length) {
             setMessages((prev) => {
@@ -100,10 +152,20 @@ export default function ServiceDeskEmbedPage() {  const [siteKey, setSiteKey] = 
             });
           }
         })
-        .catch(() => undefined);
+        .catch((reason: unknown) => {
+          // 401 不能永久静默：丢掉失效令牌、停轮询并给出「重新进入」出口；网络抖动只提示，继续轮询
+          const failure = failureOf(reason);
+          if (failure.kind === "expired") {
+            if (siteKey) window.localStorage.removeItem(`sd_${siteKey}`);
+            setSession(null);
+            setError(failure);
+          } else if (failure.kind === "network") {
+            setError(failure);
+          }
+        });
     }, 4000);
     return () => clearInterval(timer);
-  }, [session]);
+  }, [session, siteKey]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: "end" });
@@ -111,20 +173,27 @@ export default function ServiceDeskEmbedPage() {  const [siteKey, setSiteKey] = 
 
   const start = async () => {
     try {
-      const t = await publicDeskApi.ticket(siteKey).catch(() => null);
+      const ticket = await publicDeskApi.ticket(siteKey).catch(() => null);
       const data = (await publicDeskApi.session({
         siteKey,
         nickname,
         contact,
         sourceUrl: sourceUrl(),
-        ...(t?.ticket ? { ticket: t.ticket } : {}),
+        ...(ticket?.ticket ? { ticket: ticket.ticket } : {}),
       })) as Session;
       window.localStorage.setItem(`sd_${siteKey}`, data.token);
       setSession(data);
       setMessages(data.messages || []);
       setNeedContact(false);
+      setError(null);
     } catch (reason) {
-      setError((reason as Error).message);
+      const failure = failureOf(reason);
+      // 缺联系方式是表单可修复的错误：切到联系表单，不替换成错误页
+      if (failure.kind === "business" && failure.text.includes("联系方式")) {
+        setNeedContact(true);
+        return;
+      }
+      setError(failure);
     }
   };
 
@@ -138,8 +207,14 @@ export default function ServiceDeskEmbedPage() {  const [siteKey, setSiteKey] = 
       })) as Message;
       setMessages((prev) => [...prev, message]);
       setInput("");
+      setError(null);
     } catch (reason) {
-      setError((reason as Error).message);
+      const failure = failureOf(reason);
+      if (failure.kind === "expired") {
+        window.localStorage.removeItem(`sd_${siteKey}`);
+        setSession(null);
+      }
+      setError(failure);
     } finally {
       setSending(false);
     }
@@ -147,14 +222,33 @@ export default function ServiceDeskEmbedPage() {  const [siteKey, setSiteKey] = 
 
   const submitRating = async () => {
     if (!session || !rating) return;
-    await publicDeskApi
-      .rate(session.conversationId, { token: session.token, rating })
-      .catch(() => undefined);
-    setClosed(true);
+    try {
+      await publicDeskApi.rate(session.conversationId, {
+        token: session.token,
+        rating,
+      });
+      setClosed(true);
+    } catch (reason) {
+      const failure = failureOf(reason);
+      if (failure.kind === "expired") {
+        window.localStorage.removeItem(`sd_${siteKey}`);
+        setSession(null);
+      }
+      setError(failure);
+    }
   };
 
   if (error && !session) {
-    return <div className="embed-tip">{error}</div>;
+    return (
+      <div className="embed-tip">
+        <div>{t(error.text)}</div>
+        {error.kind === "business" ? null : (
+          <Button size="small" style={{ marginTop: 12 }} onClick={restart}>
+            {t("重新进入")}
+          </Button>
+        )}
+      </div>
+    );
   }
   if (needContact) {
     return (
@@ -209,6 +303,21 @@ export default function ServiceDeskEmbedPage() {  const [siteKey, setSiteKey] = 
         </div>
       </header>
       <div className="embed-messages">
+        {error ? (
+          <Alert
+            type={error.kind === "business" ? "warning" : "error"}
+            title={t(error.text)}
+            showIcon
+            closable={{ onClose: () => setError(null) }}
+            action={
+              error.kind === "expired" ? (
+                <Button size="small" onClick={restart}>
+                  {t("重新进入")}
+                </Button>
+              ) : undefined
+            }
+          />
+        ) : null}
         {messages.map((item) => (
           <div key={item.id} className={`embed-msg embed-msg-${item.senderType}`}>
             <div>{item.content}</div>

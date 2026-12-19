@@ -45,6 +45,7 @@ function build(assets?: typeof platform): SystemService {
     replaceSettings: () => undefined,
     host: {
       getSettings: () => settings,
+      getSettingsWarnings: () => [],
       updateSettings: async () => settings,
       create: (input: Record<string, unknown>) => project.create(input),
       researchMedia: async () => ({}),

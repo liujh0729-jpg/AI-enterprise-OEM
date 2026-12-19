@@ -39,6 +39,21 @@ export type SessionLogCompressionLevel = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9
 /** Balanced default used when Session export configuration omits a compression level. */
 export const DEFAULT_SESSION_LOG_COMPRESSION_LEVEL: SessionLogCompressionLevel = 6
 
+/**
+ * Upper bound on one exported Session-log text, in UTF-16 code units. The
+ * handle read API returns a whole log, so this bounds the one log held in
+ * memory at a time; it sits far above ordinary sessions.
+ */
+const MAX_SESSION_LOG_TEXT_CODE_UNITS = 32 << 20
+
+/**
+ * Upper bound on archive entries (session logs, images, files, and the
+ * missing-attachment note) in one export. Attachment references accumulate for
+ * the whole archive while it streams, so a pathological session fails with a
+ * clear error instead of growing the export without bound.
+ */
+const MAX_EXPORT_ENTRIES = 8192
+
 /** The services a session-log export needs (the live-session store is optional). */
 export interface SessionLogExportDeps {
   readonly sessionQuery: SessionQueryEngine | undefined
@@ -162,7 +177,16 @@ export async function readSessionLogText(
   }
   try {
     const { events } = await handle.read(0, undefined, options)
-    return serializeSessionLog(handle.header, events)
+    const content = serializeSessionLog(handle.header, events)
+    if (content.length > MAX_SESSION_LOG_TEXT_CODE_UNITS) {
+      // The handle read already materialized the events; refusing to stream the
+      // oversized text keeps one pathological log from exhausting the host heap
+      // and fails loud instead of exporting a silently truncated log.
+      throw new Error(
+        `session log ${String(id)} exceeds the export limit of ${MAX_SESSION_LOG_TEXT_CODE_UNITS} code units`,
+      )
+    }
+    return content
   } finally {
     await handle.close()
   }
@@ -177,6 +201,13 @@ const MEDIA_TYPE_EXTENSIONS: Record<ImageAttachmentRef['mediaType'], string> = {
 }
 
 /**
+ * Windows device names, case-insensitive and matched on the stem before the
+ * first dot: `con`, `CON`, and `con.txt` all name a device, so such an archive
+ * entry cannot be extracted as a file on Windows.
+ */
+const WINDOWS_RESERVED_NAME = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu
+
+/**
  * The zip path for one media object: content-addressed by the opaque
  * attachment id so shared images land once and the id in the log maps back to
  * the archive entry without a manifest.
@@ -184,15 +215,42 @@ const MEDIA_TYPE_EXTENSIONS: Record<ImageAttachmentRef['mediaType'], string> = {
  * @returns the archive path.
  */
 function mediaEntryPath(ref: ImageAttachmentRef): string {
-  return `media/${String(ref.attachmentId)}.${MEDIA_TYPE_EXTENSIONS[ref.mediaType]}`
+  const ext = MEDIA_TYPE_EXTENSIONS[ref.mediaType] ?? 'bin'
+  return `media/${safeZipSegment(String(ref.attachmentId))}.${ext}`
 }
 
 /** Archive path that preserves one stored file reference's digest and name. */
 function fileEntryPath(ref: FileAttachmentRef): string {
-  const digest = String(ref.attachmentId).replace(/^sha256:/u, '')
-  const name = ref.name.replace(/[\\/\u0000-\u001f\u007f]/gu, '_')
-  const safeName = name === '.' || name === '..' || name === '' ? 'file' : name
-  return `files/${digest.slice(0, 2)}/${digest}/${safeName}`
+  const digest = safeZipSegment(String(ref.attachmentId).replace(/^sha256:/u, ''))
+  return `files/${digest.slice(0, 2)}/${digest}/${safeFileName(ref.name)}`
+}
+
+/**
+ * One conservative, platform-independent zip entry name for an untrusted
+ * stored file name. Besides separators and control characters, a colon would
+ * create an NTFS alternate data stream (`a:b`) and a Windows device name
+ * (`con`, `nul.txt`) would fail to extract, so both are neutralized; a name
+ * that sanitizing empties falls back to `file`.
+ * @param name - the stored name from the session log.
+ * @returns a single safe file name usable as a zip entry.
+ */
+function safeFileName(name: string): string {
+  const cleaned = name.replace(/[\\/\u0000-\u001f\u007f:]/gu, '_')
+  if (cleaned === '' || cleaned === '.' || cleaned === '..') return 'file'
+  return WINDOWS_RESERVED_NAME.test(cleaned) ? `_${cleaned}` : cleaned
+}
+
+/**
+ * One safe zip path segment from an untrusted id. Attachment ids come from the
+ * session log (only checked to be strings), so `../`, separators, and dot
+ * segments must be neutralized before they can shape archive entries; a
+ * zip-slip on extraction would otherwise write outside the export directory.
+ * @param id - the raw id.
+ * @returns a filesystem-safe single path segment.
+ */
+function safeZipSegment(id: string): string {
+  const cleaned = id.replace(/[^A-Za-z0-9_-]/gu, '_')
+  return cleaned === '' || cleaned === '.' || cleaned === '..' ? 'unknown' : cleaned
 }
 
 /**
@@ -353,6 +411,13 @@ export async function* sessionLogZipEntries(
 ): AsyncGenerator<SessionLogZipEntry> {
   const media = new Map<string, ImageAttachmentRef>()
   const files = new Map<string, FileAttachmentRef>()
+  let entries = 1
+  const countEntry = (): void => {
+    if (entries >= MAX_EXPORT_ENTRIES) {
+      throw new Error(`session log export exceeds the limit of ${MAX_EXPORT_ENTRIES} archive entries`)
+    }
+    entries += 1
+  }
   const rememberAttachments = (content: string): void => {
     const refs = attachmentRefsInArtifact(content)
     for (const [id, ref] of refs.images) media.set(id, ref)
@@ -379,6 +444,7 @@ export async function* sessionLogZipEntries(
           throw new Error(`subagent "${id}" has no stored log`)
         }
         rememberAttachments(content)
+        countEntry()
         yield {
           path: `subagents/${safeSessionIdSegment(id)}/${SESSION_LOG_FILENAME}`,
           content,
@@ -398,6 +464,7 @@ export async function* sessionLogZipEntries(
       try {
         const stored = await deps.attachments.readImage(ref, signal)
         signal?.throwIfAborted()
+        countEntry()
         yield { path: mediaEntryPath(ref), data: stored.data }
       } catch (error) {
         if (!isUnreadableReference(error)) throw error
@@ -414,6 +481,7 @@ export async function* sessionLogZipEntries(
         missing.push(`${fileEntryPath(ref)}\t${error.message}`)
         continue
       }
+      countEntry()
       yield { path: fileEntryPath(ref), chunks }
     }
   } finally {

@@ -377,6 +377,16 @@ describe('profile reconciliation settlement', () => {
     await expect(reconcileProfilePatches(ctx, [], NAME)).rejects.toThrow('profile reload requires the root Include entry')
   })
 
+  it('resolves the root Include for a caller reaching the tree through a child context', async () => {
+    const dir = tmp()
+    writeFileSync(join(dir, 'cordis.yml'), '[]\n')
+    const ctx = await boot(NAME, join(dir, 'cordis.yml'))
+    onTestFinished(() => ctx.fiber.dispose())
+    const child = ctx.extend({})
+    onTestFinished(() => child.fiber.dispose())
+    await expect(reconcileProfilePatches(child, [], NAME)).resolves.toEqual([])
+  })
+
   it('removes a previously failed entry without reporting its old activation error', async () => {
     const dir = tmp()
     writeFileSync(join(dir, 'cordis.yml'), '[]\n')

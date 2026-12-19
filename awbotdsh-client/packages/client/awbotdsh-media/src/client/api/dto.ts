@@ -32,6 +32,14 @@ export interface UploadedFile {
 export interface ToolModelOption {
   readonly id: string
   readonly name: string
+  /** 提供商路由与展示名；媒体选择器列出时才有。 */
+  readonly provider?: string
+  readonly channel?: string
+  /** 宿主声明的模型细节：描述、输入模态、上下文、输出上限。 */
+  readonly description?: string
+  readonly inputModalities?: readonly string[]
+  readonly contextWindow?: number
+  readonly maxTokens?: number
 }
 
 /** 模型目录按能力分组。 */
@@ -89,7 +97,7 @@ export interface ToolField {
   readonly hint?: LocalizedText
   readonly placeholder?: LocalizedText
   readonly options?: ReadonlyArray<{ readonly value: string; readonly label: LocalizedText }>
-  readonly accept?: 'image' | 'video' | 'audio' | 'video-or-image'
+  readonly accept?: 'image' | 'video' | 'audio' | 'video-or-image' | 'audio-or-video'
   readonly required?: boolean
   readonly multiple?: boolean
   readonly maxFiles?: number

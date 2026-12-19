@@ -66,7 +66,7 @@ test('a broken plugin: bridge issues, app issues, loading issues, view issues', 
     'unknown-icon /dshGo/icon',
     'no-handler /dshGo/contributes/composer.actions/0',
   ]) assert.ok(codes.includes(want), `missing ${want}\n${codes.join('\n')}`)
-  assert.deepEqual(report.package.map((i) => i.path), ['/dsh/bundle/patch', '/engines/dsh'])
+  assert.deepEqual(report.package.map((i) => i.path), ['/dsh/bundle/patch'])
   assert.equal(report.load.notes.length, 2, 'top-level dshGo inject and dshGo?')
   assert.equal(report.views.length, 1)
   assert.equal(report.views[0].placeholders, 2)

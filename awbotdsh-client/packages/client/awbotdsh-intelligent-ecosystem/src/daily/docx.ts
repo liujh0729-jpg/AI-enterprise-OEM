@@ -126,16 +126,54 @@ function cellParagraphXml(text: string, bold: boolean): string {
   return `<w:p><w:pPr><w:spacing w:after="0" w:line="300" w:lineRule="auto"/></w:pPr><w:r><w:rPr>${FONT}${bold ? '<w:b/>' : ''}<w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr><w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r></w:p>`
 }
 
-/** 简单表格：单线边框、按列数均分页宽，首行可加粗。 */
-function tableXml(rows: string[][], header: boolean): string {
+function cellAlignOf(rows: string[][], rowIndex: number, columnIndex: number, text: string, alignment: DocxTableStyle['alignment']): 'left' | 'center' | 'right' {
+  if (alignment === 'left' || alignment === 'center' || alignment === 'right') return alignment
+  if (alignment !== 'smart') return 'left'
+  if (rowIndex === 0) return 'center'
+  if (text.includes('合计') || text.includes('总计')) return 'center'
+  const header = rows[0] ?? []
+  const serialColumn = header.findIndex(cell => cell.includes('序号') || cell.trim() === '序')
+  if (serialColumn >= 0 && columnIndex === serialColumn) return 'center'
+  if (/^[-+]?(?:\d+(?:\.\d+)?|\.\d+)%?$/.test(text.trim())) return 'right'
+  return text.trim().length <= 4 ? 'center' : 'left'
+}
+
+function richTableCellParagraphXml(
+  rows: string[][],
+  rowIndex: number,
+  columnIndex: number,
+  text: string,
+  headerBold: boolean,
+  style: DocxTableStyle | undefined,
+): string {
+  const isHeader = rowIndex === 0
+  const font = isHeader ? (style?.headerFontFamily ?? style?.fontFamily) : style?.fontFamily
+  const fontSize = style?.fontSize ?? 11
+  const bold = isHeader && headerBold
+  const align = style ? cellAlignOf(rows, rowIndex, columnIndex, text, style.alignment ?? 'smart') : undefined
+  const halfPoints = Math.max(2, Math.round(fontSize * 2))
+  const rFonts = font
+    ? `<w:rFonts w:ascii="${escapeXml(font)}" w:hAnsi="${escapeXml(font)}" w:eastAsia="${escapeXml(font)}"/>`
+    : FONT
+  const spacing = style?.lineSpacing
+    ? `<w:spacing w:after="0" w:line="${Math.max(1, Math.round(style.lineSpacing * 20))}" w:lineRule="exact"/>`
+    : '<w:spacing w:after="0" w:line="300" w:lineRule="auto"/>'
+  return `<w:p><w:pPr>${align && align !== 'left' ? `<w:jc w:val="${align}"/>` : ''}${spacing}</w:pPr>`
+    + `<w:r><w:rPr>${rFonts}${bold ? '<w:b/>' : ''}<w:sz w:val="${halfPoints}"/><w:szCs w:val="${halfPoints}"/></w:rPr>`
+    + `<w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r></w:p>`
+}
+
+/** 简单表格：单线边框、按列数均分页宽，首行可加粗；可选统一样式。 */
+function tableXml(rows: string[][], header: boolean, style?: DocxTableStyle): string {
   const columns = Math.max(1, ...rows.map(row => row.length))
   const colWidth = Math.floor(9360 / columns)
+  const borderColor = style?.borderColor?.replace(/^#/, '').toUpperCase() ?? 'BFBFBF'
   const borders = ['top', 'left', 'bottom', 'right', 'insideH', 'insideV']
-    .map(side => `<w:${side} w:val="single" w:sz="4" w:space="0" w:color="BFBFBF"/>`)
+    .map(side => `<w:${side} w:val="single" w:sz="4" w:space="0" w:color="${borderColor}"/>`)
     .join('')
   const body = rows.map((row, rowIndex) => {
     const cells = Array.from({ length: columns }, (_, index) => row[index] ?? '')
-    return `<w:tr>${cells.map(cell => `<w:tc><w:tcPr><w:tcW w:w="${colWidth}" w:type="dxa"/></w:tcPr>${cellParagraphXml(cell, header && rowIndex === 0)}</w:tc>`).join('')}</w:tr>`
+    return `<w:tr>${cells.map((cell, columnIndex) => `<w:tc><w:tcPr><w:tcW w:w="${colWidth}" w:type="dxa"/></w:tcPr>${style ? richTableCellParagraphXml(rows, rowIndex, columnIndex, cell, header && rowIndex === 0, style) : cellParagraphXml(cell, header && rowIndex === 0)}</w:tc>`).join('')}</w:tr>`
   }).join('')
   const grid = Array.from({ length: columns }, () => `<w:gridCol w:w="${colWidth}"/>`).join('')
   return `<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders>${borders}</w:tblBorders></w:tblPr><w:tblGrid>${grid}</w:tblGrid>${body}</w:tbl>`
@@ -230,8 +268,8 @@ export interface DocxRun {
   href?: string
 }
 
-/** 富文本段落样式：正文、六级标题、引用、无序 / 有序列表。 */
-export type DocxParagraphStyle = 'normal' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6' | 'quote' | 'bullet' | 'number'
+/** 富文本段落样式：正文、六级标题、引用、列表、目录缓存样式。 */
+export type DocxParagraphStyle = 'normal' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6' | 'quote' | 'bullet' | 'number' | 'toc1' | 'toc2' | 'toc3'
 
 /** 内嵌图片：媒体类型、base64 数据（不含 data: 前缀）与显示宽度（像素）。 */
 export interface DocxImage {
@@ -240,9 +278,17 @@ export interface DocxImage {
   width: number
 }
 
-/**
- * 富文本块：段落（同格式片段）或表格；图片按显示宽度换算成 EMU 内联绘制。
- */
+export type DocxTableStyle = {
+  fontFamily?: string
+  fontSize?: number
+  headerFontFamily?: string
+  headerBold?: boolean
+  lineSpacing?: number
+  alignment?: 'left' | 'center' | 'right' | 'smart'
+  borderColor?: string
+}
+
+/** 富文本块：段落（同格式片段）、表格或图片；图片按显示宽度换算成 EMU 内联绘制。 */
 export type DocxRichBlock =
   | {
     kind: 'paragraph'
@@ -251,17 +297,43 @@ export type DocxRichBlock =
     align?: 'left' | 'center' | 'right' | 'justify'
     /** 左缩进（磅）。 */
     indent?: number
+    /** 首行缩进（磅）。 */
+    firstLineIndent?: number
+    /** 固定行距（磅）。 */
+    lineSpacing?: number
+    /** 批注 id 列表：导出为包裹整段的 commentRangeStart/End。 */
+    commentIds?: string[]
   }
-  | { kind: 'table'; rows: string[][] }
+  | { kind: 'table'; rows: string[][]; style?: DocxTableStyle }
   | { kind: 'image'; image: DocxImage }
   | { kind: 'page-break' }
+  | { kind: 'toc'; title: string; minLevel: number; maxLevel: number; entries: Array<{ level: number; text: string }> }
+  | { kind: 'footnote-ref'; footnoteId: string }
+  | { kind: 'bookmark'; name: string }
+  | { kind: 'bookmark-ref'; target: string; text?: string }
 
-/** 页面设置（A4 固定；四边页边距单位为磅，1 磅 = 20 twips）。 */
+export interface DocxDocumentMeta {
+  title?: string
+  subject?: string
+  author?: string
+  keywords?: string
+  category?: string
+  company?: string
+  description?: string
+  lastModifiedBy?: string
+  comments?: Array<{ id: string; text: string; author: string; initials?: string }>
+  /** 脚注：id 与正文，按文档里的 footnote-ref 顺序编号。 */
+  footnotes?: Array<{ id: string; text: string; author?: string }>
+}
+
+/** 页面设置（A4 固定；四边页边距单位为磅，1 磅 = 20 twips；页眉页脚为纯文本）。 */
 export interface DocxPageSettings {
   marginTop: number
   marginRight: number
   marginBottom: number
   marginLeft: number
+  header?: string
+  footer?: string
 }
 
 /** 图片扩展名与内容类型：只接受 CommonMark 常引用的几种位图。 */
@@ -285,7 +357,7 @@ const HIGHLIGHT_COLORS: Readonly<Record<string, string>> = {
 }
 
 const STYLE_SIZE: Readonly<Record<DocxParagraphStyle, number>> = {
-  normal: 24, h1: 36, h2: 30, h3: 26, h4: 24, h5: 22, h6: 22, quote: 24, bullet: 24, number: 24,
+  normal: 24, h1: 36, h2: 30, h3: 26, h4: 24, h5: 22, h6: 22, quote: 24, bullet: 24, number: 24, toc1: 24, toc2: 24, toc3: 24,
 }
 
 const HEADING_LEVEL: Readonly<Record<string, number>> = { h1: 1, h2: 2, h3: 3, h4: 4, h5: 5, h6: 6 }
@@ -342,11 +414,16 @@ function richParagraphXml(block: Extract<DocxRichBlock, { kind: 'paragraph' }>, 
   const size = STYLE_SIZE[block.style]
   const heading = HEADING_LEVEL[block.style]
   const indent = Math.max(0, Math.round(block.indent ?? 0)) * 20
+  const firstLine = Math.max(0, Math.round(block.firstLineIndent ?? 0)) * 20
   const align = block.align && block.align !== 'left' ? `<w:jc w:val="${block.align}"/>` : ''
-  const spacing = block.style === 'normal' ? '<w:spacing w:after="120" w:line="360" w:lineRule="auto"/>' : ''
+  const lineSpacing = block.lineSpacing
+    ? `<w:spacing w:before="0" w:after="0" w:line="${Math.max(1, Math.round(block.lineSpacing * 20))}" w:lineRule="exact"/>`
+    : block.style === 'normal' ? '<w:spacing w:after="120" w:line="360" w:lineRule="auto"/>' : ''
   const listIndent = block.style === 'bullet' || block.style === 'number'
     ? `<w:ind w:left="${720 + indent}" w:hanging="360"/>`
-    : indent ? `<w:ind w:left="${indent}"/>` : ''
+    : indent || firstLine
+      ? `<w:ind${indent ? ` w:left="${indent}"` : ''}${firstLine ? ` w:firstLine="${firstLine}"` : ''}/>`
+      : ''
   const quote = block.style === 'quote'
     ? '<w:pBdr><w:left w:val="single" w:sz="12" w:space="8" w:color="BFBFBF"/></w:pBdr>'
     : ''
@@ -354,7 +431,25 @@ function richParagraphXml(block: Extract<DocxRichBlock, { kind: 'paragraph' }>, 
   const runs = prefix
     ? [{ ...block.runs[0], text: prefix }, ...block.runs.slice(1)]
     : block.runs
-  return `<w:p><w:pPr>${heading ? `<w:pStyle w:val="Heading${heading}"/><w:outlineLvl w:val="${heading - 1}"/>` : ''}${spacing}${align}${listIndent}${quote}</w:pPr>${runsXml(runs, size, linkRel)}</w:p>`
+  const commentIds = block.commentIds ?? []
+  const openComments = commentIds.map(id => `<w:commentRangeStart w:id="${escapeXml(id)}"/>`).join('')
+  const closeComments = commentIds.map(id => `<w:commentRangeEnd w:id="${escapeXml(id)}"/><w:r><w:commentReference w:id="${escapeXml(id)}"/></w:r>`).join('')
+  return `<w:p><w:pPr>${heading ? `<w:pStyle w:val="Heading${heading}"/><w:outlineLvl w:val="${heading - 1}"/>` : ''}${lineSpacing}${align}${listIndent}${quote}</w:pPr>${openComments}${runsXml(runs, size, linkRel)}${closeComments}</w:p>`
+}
+
+/** 目录域：TOC 指令 + 缓存条目；Word 打开后可右键更新目录。 */
+function tocXml(block: Extract<DocxRichBlock, { kind: 'toc' }>): string {
+  const instruction = ` TOC \\o "${block.minLevel}-${block.maxLevel}" \\h \\z \\u `
+  const title = `<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="32"/></w:rPr><w:t xml:space="preserve">${escapeXml(block.title)}</w:t></w:r></w:p>`
+  if (!block.entries.length) {
+    return `${title}<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve">${escapeXml(instruction)}</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>请在 Word 中更新目录</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>`
+  }
+  const entries = block.entries.map((entry, index) => {
+    const begin = index === 0 ? '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve">' + escapeXml(instruction) + '</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>' : ''
+    const end = index === block.entries.length - 1 ? '<w:r><w:fldChar w:fldCharType="end"/></w:r>' : ''
+    return `<w:p><w:pPr><w:ind w:left="${Math.max(0, entry.level - 1) * 360}"/></w:pPr>${begin}<w:r><w:t xml:space="preserve">${escapeXml(entry.text)}</w:t></w:r>${end}</w:p>`
+  }).join('')
+  return `${title}${entries}`
 }
 
 /** 图片段落：EMU 按 9525 EMU/像素换算，高度按 4:3 兜底（不解析图片尺寸）。 */
@@ -369,19 +464,39 @@ const PAGE_BREAK_XML = '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'
 
 /** 富文本块的 XML；图片的关系 id 由调用方预先分配，超链接关系由 linkRel 按需登记。 */
 function richBlockXml(block: DocxRichBlock, imageRelId: string, imageIndex: number, linkRel: LinkRel): string {
-  if (block.kind === 'table') return tableXml(block.rows, true) + '<w:p/>'
+  if (block.kind === 'table') return tableXml(block.rows, true, block.style) + '<w:p/>'
   if (block.kind === 'page-break') return PAGE_BREAK_XML
   if (block.kind === 'image') return imageXml(block.image, imageRelId, imageIndex)
+  if (block.kind === 'toc') return tocXml(block)
+  if (block.kind === 'bookmark') return `<w:p><w:bookmarkStart w:id="${imageIndex}" w:name="${escapeXml(block.name)}"/><w:bookmarkEnd w:id="${imageIndex}"/></w:p>`
+  if (block.kind === 'bookmark-ref') return bookmarkRefXml(block)
+  if (block.kind === 'footnote-ref') return ''
   return richParagraphXml(block, linkRel)
 }
 
-/** 页边距（磅）转 sectPr；A4 纸张固定。 */
-function pageSettingsXml(page: DocxPageSettings | undefined): string {
+/** 交叉引用：REF 域，缓存显示文字；打开 Word 后可按 F9 更新。 */
+function bookmarkRefXml(block: Extract<DocxRichBlock, { kind: 'bookmark-ref' }>): string {
+  const label = escapeXml(block.text || block.target)
+  return `<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> REF ${escapeXml(block.target)} \\h </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t xml:space="preserve">${label}</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>`
+}
+
+/** 页边距（磅）转 sectPr；A4 纸张固定；页眉页脚通过关系 id 引用。 */
+function pageSettingsXml(page: DocxPageSettings | undefined, headerRelId = '', footerRelId = ''): string {
   const twips = (points: number | undefined): number => Math.max(0, Math.round((Number(points) || 0) * 20))
   const margins = page
     ? ` w:top="${twips(page.marginTop)}" w:right="${twips(page.marginRight)}" w:bottom="${twips(page.marginBottom)}" w:left="${twips(page.marginLeft)}" w:header="720" w:footer="720" w:gutter="0"`
     : ' w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"'
-  return `<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar${margins}/></w:sectPr>`
+  const refs = (headerRelId ? `<w:headerReference w:type="default" r:id="${headerRelId}"/>` : '')
+    + (footerRelId ? `<w:footerReference w:type="default" r:id="${footerRelId}"/>` : '')
+  return `<w:sectPr>${refs}<w:pgSz w:w="11906" w:h="16838"/><w:pgMar${margins}/></w:sectPr>`
+}
+
+/** 页眉 / 页脚部件 XML：单段落居中。 */
+function headerFooterXml(tag: 'hdr' | 'ftr', text: string): string {
+  const paragraphs = text.replace(/\r\n/g, '\n').split('\n').map(line =>
+    `<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:sz w:val="18"/><w:szCs w:val="18"/></w:rPr><w:t xml:space="preserve">${escapeXml(line)}</w:t></w:r></w:p>`).join('')
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:${tag} xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${paragraphs}</w:${tag}>`
 }
 
 /** 解码 base64 图片数据；不合法时抛出可读错误。 */
@@ -400,7 +515,38 @@ function base64Bytes(base64: string): Uint8Array {
  * @param page 页面设置；省略时用 1 英寸页边距。
  * @returns 完整 DOCX 字节（ZIP store）。
  */
-export function buildRichDocx(blocks: DocxRichBlock[], page?: DocxPageSettings): Uint8Array {
+function commentsXml(comments: NonNullable<DocxDocumentMeta['comments']>, idOf: Map<string, number>): string {
+  const authors: string[] = []
+  const items = comments.map((comment) => {
+    const author = comment.author || '批注者'
+    let authorId = authors.indexOf(author)
+    if (authorId < 0) {
+      authorId = authors.length
+      authors.push(author)
+    }
+    return `<w:comment w:id="${idOf.get(comment.id) ?? 1}" w:author="${escapeXml(author)}" w:date="${new Date().toISOString()}" w:initials="${escapeXml(comment.initials || author.slice(0, 2))}">`
+      + `<w:p><w:r><w:t xml:space="preserve">${escapeXml(comment.text)}</w:t></w:r></w:p></w:comment>`
+  }).join('')
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${items}</w:comments>`
+}
+
+function corePropertiesXml(meta: DocxDocumentMeta | undefined): string {
+  const props = meta ?? {}
+  const parts = [
+    `<dc:title>${escapeXml(props.title ?? '')}</dc:title>`,
+    props.subject ? `<dc:subject>${escapeXml(props.subject)}</dc:subject>` : '',
+    props.author ? `<dc:creator>${escapeXml(props.author)}</dc:creator>` : '',
+    props.keywords ? `<cp:keywords>${escapeXml(props.keywords)}</cp:keywords>` : '',
+    props.description ? `<dc:description>${escapeXml(props.description)}</dc:description>` : '',
+    props.category ? `<cp:category>${escapeXml(props.category)}</cp:category>` : '',
+    props.lastModifiedBy ? `<cp:lastModifiedBy>${escapeXml(props.lastModifiedBy)}</cp:lastModifiedBy>` : '',
+  ].filter(Boolean).join('')
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">${parts}</cp:coreProperties>`
+}
+
+export function buildRichDocx(blocks: DocxRichBlock[], page?: DocxPageSettings, meta?: DocxDocumentMeta): Uint8Array {
   const encoder = new TextEncoder()
   const media: ZipEntry[] = []
   const imageRels: string[] = []
@@ -415,11 +561,40 @@ export function buildRichDocx(blocks: DocxRichBlock[], page?: DocxPageSettings):
     linkRels.push(`<Relationship Id="${relId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${escapeXml(href)}" TargetMode="External"/>`)
     return relId
   }
+  const commentIdMap = new Map<string, number>()
+  for (const comment of meta?.comments ?? []) {
+    if (!commentIdMap.has(comment.id)) commentIdMap.set(comment.id, commentIdMap.size + 1)
+  }
+  const mappedBlocks: DocxRichBlock[] = blocks.map((block) => {
+    if (block.kind !== 'paragraph' || !block.commentIds?.length) return block
+    const ids = block.commentIds.flatMap(id => commentIdMap.has(id) ? [String(commentIdMap.get(id))] : [])
+    return ids.length ? { ...block, commentIds: ids } : { ...block, commentIds: [] }
+  })
   /** 已写入的图片扩展名 → 媒体类型，用于 [Content_Types].xml 的 Default 项。 */
   const mediaTypes = new Map<string, string>()
   const body: string[] = []
   let imageIndex = 0
-  for (const block of blocks) {
+  let bookmarkIndex = 0
+  /** 脚注 id → Word 脚注号（1 起，0 保留给分隔符）。 */
+  const footnoteIds = new Map<string, number>()
+  for (const block of mappedBlocks) {
+    if (block.kind === 'footnote-ref' && !footnoteIds.has(block.footnoteId)) footnoteIds.set(block.footnoteId, footnoteIds.size + 1)
+  }
+  const footnoteItems = (meta?.footnotes ?? [])
+    .filter(footnote => footnoteIds.has(footnote.id))
+    .map(footnote => `<w:footnote w:id="${footnoteIds.get(footnote.id) ?? 0}"><w:p><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> ${escapeXml(footnote.text)}</w:t></w:r></w:p></w:footnote>`)
+  const hasFootnotes = footnoteItems.length > 0
+  for (const block of mappedBlocks) {
+    if (block.kind === 'footnote-ref') {
+      const number = footnoteIds.get(block.footnoteId) ?? 0
+      body.push(`<w:p><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="${number}"/></w:r></w:p>`)
+      continue
+    }
+    if (block.kind === 'bookmark' || block.kind === 'bookmark-ref') {
+      bookmarkIndex += 1
+      body.push(richBlockXml(block, '', bookmarkIndex, linkRel))
+      continue
+    }
     if (block.kind !== 'image') {
       body.push(richBlockXml(block, '', 0, linkRel))
       continue
@@ -434,10 +609,20 @@ export function buildRichDocx(blocks: DocxRichBlock[], page?: DocxPageSettings):
     imageRels.push(`<Relationship Id="${relId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${name}"/>`)
     body.push(richBlockXml(block, relId, imageIndex, linkRel))
   }
+  const headerText = page?.header?.trim() ?? ''
+  const footerText = page?.footer?.trim() ?? ''
+  const headerRelId = headerText ? 'rIdHeader' : ''
+  const footerRelId = footerText ? 'rIdFooter' : ''
+  const headerFooterRels = (headerRelId ? `<Relationship Id="${headerRelId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>` : '')
+    + (footerRelId ? `<Relationship Id="${footerRelId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>` : '')
+  const headerFooterParts = [
+    ...(headerRelId ? [{ name: 'word/header1.xml', data: encoder.encode(headerFooterXml('hdr', headerText)) }] : []),
+    ...(footerRelId ? [{ name: 'word/footer1.xml', data: encoder.encode(headerFooterXml('ftr', footerText)) }] : []),
+  ]
   const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>
 ${body.join('\n')}
-${pageSettingsXml(page)}
+${pageSettingsXml(page, headerRelId, footerRelId)}
 </w:body></w:document>`
   const styleIds: DocxParagraphStyle[] = ['normal', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'quote']
   const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -452,19 +637,39 @@ ${styleIds.map((id) => {
 <w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="${HYPERLINK_COLOR}"/><w:u w:val="single"/></w:rPr></w:style>
 </w:styles>`
   const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${[...mediaTypes].map(([ext, type]) => `<Default Extension="${ext}" ContentType="${type}"/>`).join('')}<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${[...mediaTypes].map(([ext, type]) => `<Default Extension="${ext}" ContentType="${type}"/>`).join('')}<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>${headerRelId ? '<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>' : ''}${footerRelId ? '<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>' : ''}${meta?.comments?.length ? '<Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/>' : ''}${hasFootnotes ? '<Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/>' : ''}<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/><Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>`
   const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/></Relationships>`
+  const commentRel = meta?.comments?.length
+    ? '<Relationship Id="rIdComments" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>'
+    : ''
+  const footnoteRel = hasFootnotes
+    ? '<Relationship Id="rIdFootnotes" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/>'
+    : ''
   const documentRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>${imageRels.join('')}${linkRels.join('')}</Relationships>`
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>${imageRels.join('')}${linkRels.join('')}${headerFooterRels}${commentRel}${footnoteRel}</Relationships>`
+  const appXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>智慧生态 AI Word</Application>${meta?.company ? `<Company>${escapeXml(meta.company)}</Company>` : ''}</Properties>`
   return zipStore([
     { name: '[Content_Types].xml', data: encoder.encode(contentTypes) },
     { name: '_rels/.rels', data: encoder.encode(rels) },
     { name: 'word/document.xml', data: encoder.encode(documentXml) },
     { name: 'word/styles.xml', data: encoder.encode(stylesXml) },
     { name: 'word/_rels/document.xml.rels', data: encoder.encode(documentRels) },
+    { name: 'docProps/core.xml', data: encoder.encode(corePropertiesXml(meta)) },
+    { name: 'docProps/app.xml', data: encoder.encode(appXml) },
+    ...(meta?.comments?.length ? [{ name: 'word/comments.xml', data: encoder.encode(commentsXml(meta.comments, commentIdMap)) }] : []),
+    ...(hasFootnotes ? [{ name: 'word/footnotes.xml', data: encoder.encode(footnotesXml(footnoteItems)) }] : []),
+    ...headerFooterParts,
     ...media,
   ])
+}
+
+/** 脚注部件：保留 Word 必需的 separator / continuationSeparator。 */
+function footnotesXml (items: string[]): string {
+  const separators = '<w:footnote w:type="separator" w:id="0"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type="continuationSeparator" w:id="1"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>'
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${separators}${items.join('')}</w:footnotes>`
 }
 
 /** 组装完整 DOCX 字节：标题（多级）、段落、项目符号与表格。 */
@@ -525,6 +730,26 @@ function paragraphText(xml: string): string {
   return out
 }
 
+/**
+ * 读取 DOCX 脚注：返回 id（与正文 footnoteReference 的 w:id 对应）与文字。
+ * @param parts 解包后的 DOCX 部件。
+ */
+export function importDocxFootnotes(parts: Map<string, Uint8Array>): Array<{ id: string; text: string }> {
+  const bytes = parts.get('word/footnotes.xml')
+  if (!bytes) return []
+  const xml = DOCX_DECODER.decode(bytes)
+  const out: Array<{ id: string; text: string }> = []
+  for (const match of xml.matchAll(/<w:footnote\b([^>]*)>([\s\S]*?)<\/w:footnote>/g)) {
+    const attrs = match[1] ?? ''
+    const id = attrOf(attrs, 'w:id')
+    if (!id || id === '0' || id === '1' || /w:type="/.test(attrs)) continue
+    const text = [...(match[2] ?? '').matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g)]
+      .map(item => decodeDocxText(item[1] ?? '')).join('').trim()
+    if (text) out.push({ id, text })
+  }
+  return out
+}
+
 /** 段落标题级别：优先 w:pStyle 的 Heading N / 标题 N，其次 w:outlineLvl。 */
 function paragraphHeading(xml: string): number {
   const styleMatch = xml.match(/<w:pStyle\s+w:val="([^"]+)"/)
@@ -577,4 +802,233 @@ export function importDocxParagraphs(parts: Map<string, Uint8Array>): ImportedPa
   }
   flushRow()
   return out
+}
+
+/** 读 DOCX 的页面边距与页眉页脚（纯文本）；没有对应部件时字段缺省。 */
+export function importDocxPageSettings(parts: Map<string, Uint8Array>): {
+  marginTop: number
+  marginRight: number
+  marginBottom: number
+  marginLeft: number
+  header?: string
+  footer?: string
+} | null {
+  const bytes = parts.get('word/document.xml')
+  if (!bytes) return null
+  const xml = DOCX_DECODER.decode(bytes)
+  const tag = xml.match(/<w:pgMar\b[^>]*>/)?.[0]
+  if (!tag) return null
+  const twips = (name: string, fallback: number): number => {
+    const matched = tag.match(new RegExp(`\\b${name}\\s*=\\s*"(-?[0-9]+)"`))
+    const value = matched?.[1] === undefined ? NaN : Number(matched[1])
+    return Number.isFinite(value) ? Math.max(0, Math.round(value / 20)) : fallback
+  }
+  const headerFooterText = (kind: 'header' | 'footer'): string | undefined => {
+    const relsData = parts.get('word/_rels/document.xml.rels')
+    if (!relsData) return undefined
+    const relsXml = DOCX_DECODER.decode(relsData)
+    const re = new RegExp(`<Relationship\\b[^>]*Type="[^"]*/${kind}"[^>]*>`)
+    const rel = relsXml.match(re)?.[0] ?? ''
+    const target = rel.match(/\bTarget="([^"]+)"/)?.[1]
+    if (!target) return undefined
+    const path = target.startsWith('/') ? target.replace(/^\/+/, '') : `word/${target.replace(/^\.\//, '')}`
+    const file = parts.get(path)
+    if (!file) return undefined
+    const text = [...DOCX_DECODER.decode(file).matchAll(/<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g)]
+      .map(match => decodeDocxText(match[1] ?? ''))
+      .join('')
+    const trimmed = text.trim()
+    return trimmed ? trimmed.slice(0, 2000) : undefined
+  }
+  const header = headerFooterText('header')
+  const footer = headerFooterText('footer')
+  return {
+    marginTop: twips('top', 72),
+    marginRight: twips('right', 72),
+    marginBottom: twips('bottom', 72),
+    marginLeft: twips('left', 72),
+    ...(header ? { header } : {}),
+    ...(footer ? { footer } : {}),
+  }
+}
+
+function docxFlag(properties: string, tag: string): boolean {
+  const match = properties.match(new RegExp(`<w:${tag}\\b([^>]*?)\\/?>`))
+  if (!match) return false
+  const val = match[1]?.match(/w:val\s*=\s*"([^"]*)"/)?.[1]
+  return val === undefined || (val !== '0' && val !== 'false' && val !== 'none')
+}
+
+function parseDocxRun(runBody: string, href?: string): DocxRun | null {
+  const props = runBody.match(/<w:rPr\b[^>]*>([\s\S]*?)<\/w:rPr>/)?.[1] ?? ''
+  let text = ''
+  for (const token of runBody.matchAll(/<w:t\b[^>]*>([\s\S]*?)<\/w:t>|<w:tab\/>|<w:br\/>|<w:cr\/>/g)) {
+    if (token[1] !== undefined) text += decodeDocxText(token[1])
+    else if (token[0] === '<w:tab/>') text += '\t'
+    else text += '\n'
+  }
+  if (!text) return null
+  const run: DocxRun = { text }
+  if (docxFlag(props, 'b')) run.bold = true
+  if (docxFlag(props, 'i')) run.italic = true
+  if (docxFlag(props, 'strike')) run.strike = true
+  if (docxFlag(props, 'u')) run.underline = true
+  const color = props.match(/<w:color\b[^>]*w:val="([0-9a-fA-F]{6})"/)?.[1]
+  if (color) run.color = color.toUpperCase()
+  const fill = props.match(/<w:shd\b[^>]*w:fill="([0-9a-fA-F]{6})"/)?.[1]
+  if (fill) run.highlight = fill.toUpperCase()
+  const fonts = props.match(/<w:rFonts\b[^>]*>/)?.[0] ?? ''
+  const family = fonts.match(/w:eastAsia="([^"]*)"/)?.[1] || fonts.match(/w:ascii="([^"]*)"/)?.[1]
+  if (family) run.fontFamily = decodeDocxText(family)
+  const size = props.match(/<w:sz\b[^>]*w:val="([0-9]+)"/)?.[1]
+  if (size) run.fontSize = Math.max(2, Number(size) / 2)
+  if (href) run.href = href
+  return run
+}
+
+function parseDocxParagraphRuns(paragraphXml: string, rels: Map<string, { target: string }>): DocxRun[] {
+  const runs: DocxRun[] = []
+  const token = /<w:hyperlink\b[^>]*r:id="([^"]+)"[^>]*>([\s\S]*?)<\/w:hyperlink>|<w:r\b[^>]*>([\s\S]*?)<\/w:r>/g
+  for (const match of paragraphXml.matchAll(token)) {
+    if (match[2] !== undefined) {
+      const href = rels.get(match[1] ?? '')?.target
+      for (const inner of match[2].matchAll(/<w:r\b[^>]*>([\s\S]*?)<\/w:r>/g)) {
+        const run = parseDocxRun(inner[1] ?? '', href)
+        if (run) runs.push(run)
+      }
+    } else {
+      const run = parseDocxRun(match[3] ?? '')
+      if (run) runs.push(run)
+    }
+  }
+  return runs
+}
+
+function attrOf(tag: string, name: string): string | null {
+  return tag.match(new RegExp(`\\b${name}\\s*=\\s*"([^"]*)"`))?.[1] ?? null
+}
+
+/**
+ * 富文本 DOCX 解析：保留标题、对齐、缩进、引用、列表前缀、行内格式、超链接、表格、内联图片与分页。
+ * 不支持的复杂部件（批注、修订标记、脚注、文本框等）会被安全忽略。
+ */
+export function importDocxRichBlocks(parts: Map<string, Uint8Array>): DocxRichBlock[] {
+  const documentBytes = parts.get('word/document.xml')
+  if (!documentBytes) throw new Error('不是有效的 DOCX：缺少 word/document.xml')
+  const xml = DOCX_DECODER.decode(documentBytes)
+  const body = xml.match(/<w:body>([\s\S]*)<\/w:body>/)?.[1] ?? xml
+  const rels = new Map<string, { target: string }>()
+  const relsXml = parts.get('word/_rels/document.xml.rels')
+  if (relsXml) {
+    const decoded = DOCX_DECODER.decode(relsXml)
+    for (const match of decoded.matchAll(/<Relationship\b[^>]*>/g)) {
+      const id = attrOf(match[0], 'Id')
+      const target = attrOf(match[0], 'Target')
+      if (id && target) rels.set(id, { target })
+    }
+  }
+  const blocks: DocxRichBlock[] = []
+  const mediaTarget = (target: string): string => {
+    if (target.startsWith('/')) return target.replace(/^\/+/, '')
+    const normalized = target.replace(/\\/g, '/')
+    const base = normalized.startsWith('word/') ? normalized : `word/${normalized.replace(/^\.\//, '')}`
+    return base
+  }
+  const imageFrom = (paragraphXml: string): DocxRichBlock | null => {
+    const embed = paragraphXml.match(/<a:blip\b[^>]*r:embed="([^"]+)"/)?.[1]
+    if (!embed) return null
+    const rel = rels.get(embed)
+    if (!rel) return null
+    const bytes = parts.get(mediaTarget(rel.target))
+    if (!bytes || bytes.length > 6_000_000) return null
+    const ext = rel.target.split('.').pop()?.toLowerCase() ?? ''
+    const mime = ext === 'png' ? 'image/png' : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'gif' ? 'image/gif' : ''
+    if (!mime) return null
+    const extent = paragraphXml.match(/<wp:extent\b[^>]*>/)?.[0] ?? ''
+    const cx = Number(attrOf(extent, 'cx') ?? 0)
+    const width = Math.max(16, Math.min(900, Math.round((cx || 480 * 9525) / 9525)))
+    return { kind: 'image', image: { mime, base64: Buffer.from(bytes).toString('base64'), width } }
+  }
+  const parseTable = (tableXml: string): DocxRichBlock | null => {
+    const rows: string[][] = []
+    for (const rowMatch of tableXml.matchAll(/<w:tr\b[^>]*>([\s\S]*?)<\/w:tr>/g)) {
+      const cells: string[] = []
+      for (const cellMatch of (rowMatch[1] ?? '').matchAll(/<w:tc\b[^>]*>([\s\S]*?)<\/w:tc>/g)) {
+        const text = [...(cellMatch[1] ?? '').matchAll(/<w:p\b[^>]*>[\s\S]*?<\/w:p>/g)]
+          .map(item => parseDocxParagraphRuns(item[0], rels).map(run => run.text).join(''))
+          .filter(Boolean)
+          .join('\n')
+        cells.push(text)
+      }
+      if (cells.length) rows.push(cells)
+    }
+    if (!rows.length) return null
+    const columns = Math.max(1, ...rows.map(row => row.length))
+    return { kind: 'table', rows: rows.map(row => Array.from({ length: columns }, (_, index) => row[index] ?? '')) }
+  }
+  const tokens = body.matchAll(/<w:tbl\b[^>]*>[\s\S]*?<\/w:tbl>|<w:p\b[^>]*>[\s\S]*?<\/w:p>/g)
+  for (const token of tokens) {
+    const chunk = token[0]
+    if (chunk.startsWith('<w:tbl')) {
+      const table = parseTable(chunk)
+      if (table) blocks.push(table)
+      continue
+    }
+    const paragraphXml = chunk
+    const pPr = paragraphXml.match(/<w:pPr\b[^>]*>([\s\S]*?)<\/w:pPr>/)?.[1] ?? ''
+    const runs = parseDocxParagraphRuns(paragraphXml, rels)
+    const rawText = runs.map(run => run.text).join('')
+    const hasPageBreak = /<w:br\b[^>]*w:type="page"/.test(paragraphXml)
+    if (hasPageBreak && !rawText.trim()) {
+      blocks.push({ kind: 'page-break' })
+      continue
+    }
+    if (!rawText.trim()) {
+      const image = imageFrom(paragraphXml)
+      if (image) blocks.push(image)
+      continue
+    }
+    let style: DocxParagraphStyle = 'normal'
+    const pStyle = attrOf(pPr.match(/<w:pStyle\b[^>]*>/)?.[0] ?? '', 'w:val') ?? ''
+    const namedHeading = pStyle.match(/(?:Heading|heading|标题)\s*(\d)/)
+    if (namedHeading?.[1]) style = `h${Math.min(6, Math.max(1, Number(namedHeading[1])))}` as DocxParagraphStyle
+    else if (/^(?:Title|标题)$/.test(pStyle)) style = 'h1'
+    else if (/Quote|IntenseQuote|引用/i.test(pStyle) || /<w:pBdr\b[^>]*>[\s\S]*<w:left\b/.test(pPr)) style = 'quote'
+    const outline = attrOf(pPr.match(/<w:outlineLvl\b[^>]*>/)?.[0] ?? '', 'w:val')
+    if (!namedHeading && outline !== null && style === 'normal') {
+      const level = Number(outline) + 1
+      if (level >= 1 && level <= 6) style = `h${level}` as DocxParagraphStyle
+    }
+    if (runs[0]?.text.startsWith('• ')) {
+      style = 'bullet'
+      runs[0].text = runs[0].text.slice(2)
+    } else if (/ListBullet/i.test(pStyle)) style = 'bullet'
+    else if (/ListNumber/i.test(pStyle)) style = 'number'
+    const jc = attrOf(pPr.match(/<w:jc\b[^>]*>/)?.[0] ?? '', 'w:val')
+    const align = jc === 'center' ? 'center' : jc === 'right' ? 'right' : jc === 'both' || jc === 'distribute' ? 'justify' : undefined
+    const indTag = pPr.match(/<w:ind\b[^>]*>/)?.[0] ?? ''
+    const leftTwips = Number(attrOf(indTag, 'w:left') ?? 0)
+    let indent = style === 'bullet' || style === 'number'
+      ? Math.max(0, Math.round((leftTwips - 720) / 20))
+      : Math.max(0, Math.round(leftTwips / 20))
+    if (indent > 360) indent = 360
+    const firstLineTwips = Number(attrOf(indTag, 'w:firstLine') ?? 0)
+    const firstLineIndent = Number.isFinite(firstLineTwips) && firstLineTwips > 0
+      ? Math.round((firstLineTwips / 20) * 10) / 10
+      : undefined
+    const spacingTag = pPr.match(/<w:spacing\b[^>]*>/)?.[0] ?? ''
+    const lineRule = attrOf(spacingTag, 'w:lineRule')
+    const lineTwips = Number(attrOf(spacingTag, 'w:line') ?? 0)
+    const lineSpacing = (lineRule === 'exact' || lineRule === 'atLeast') && Number.isFinite(lineTwips) && lineTwips > 0
+      ? Math.round((lineTwips / 20) * 10) / 10
+      : undefined
+    blocks.push({
+      kind: 'paragraph', style, runs,
+      ...(align ? { align } : {}),
+      ...(indent ? { indent } : {}),
+      ...(firstLineIndent ? { firstLineIndent } : {}),
+      ...(lineSpacing ? { lineSpacing } : {}),
+    })
+  }
+  return blocks
 }

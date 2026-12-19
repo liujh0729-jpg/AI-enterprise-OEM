@@ -6,7 +6,6 @@
  * phone ledgers, command execution) consumes `session()` / `call()` and is
  * composed by the plugin entry, so account state has exactly one owner.
  */
-import { hostname as osHostname } from 'node:os'
 import type { RemoteControl } from '../integrations/remote-control.ts'
 import { readJsonFile, statePath, writeJson0600 } from '../core/fs.ts'
 import { isRecord, recordOf, stringOf } from '../core/json.ts'
@@ -106,7 +105,14 @@ export class AccountStore {
   private persist(): Promise<void> {
     const snapshot = structuredClone(this.state)
     const write = this.persistChain.then(() => writeJson0600(this.file, snapshot))
-    this.persistChain = write.catch(() => undefined)
+    // The chain must survive a failed write, but the failure is not swallowed: the caller gets
+    // the rejecting promise, and one log line (no token, no path) records that it happened.
+    this.persistChain = write.catch((error: unknown) => {
+      const code = typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : ''
+      console.warn(`账号档案写入失败${code ? `（${code}）` : ''}：本次绑定可能未保存到本地`)
+    })
     return write
   }
 
@@ -206,13 +212,14 @@ export class AccountStore {
     const value = stringOf(code).trim().toUpperCase()
     if (!/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(value)) throw new Error('请输入 XXXX-XXXX 格式的绑定码')
     const control = this.options.remote()
-    if (typeof control?.claimBinding !== 'function') throw new Error('Remote 插件未就绪，请重启客户端后重试')
+    const claimBinding = control?.claimBinding
+    if (typeof claimBinding !== 'function') throw new Error('Remote 插件未就绪，请重启客户端后重试')
     const previous = {
       baseUrl: this.state.baseUrl,
       username: this.state.username,
       token: this.state.token,
     }
-    const claimOnce = () => control.claimBinding!({ serverUrl: url, code: value })
+    const claimOnce = () => claimBinding({ serverUrl: url, code: value })
     let result: Record<string, unknown>
     try {
       result = await claimOnce()
@@ -274,109 +281,6 @@ export class AccountStore {
     return reason instanceof Error ? reason : new Error(String(reason))
   }
 
-  /** Platform account/password login; a remote-host authorization failure is non-fatal. */
-  async login(baseUrl: unknown, username: unknown, password: unknown) {
-    const url = cleanBase(baseUrl)
-    const account = stringOf(username).trim()
-    const secret = typeof password === 'string' ? password : ''
-    if (!account) throw new Error('请填写平台账号')
-    if (!secret) throw new Error('请填写平台密码')
-    const response = await fetch(`${url}/api/public/awbotdsh/login`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify({ username: account, password: secret }),
-      signal: AbortSignal.timeout(20000),
-    })
-    const payload = recordOf(await response.json().catch((): null => null))
-    const platformToken = stringOf(payload.token)
-    if (!response.ok || payload.ok !== true || !platformToken) {
-      throw new Error(stringOf(payload.message) || '平台账号或密码不正确')
-    }
-    const control = this.options.remote()
-    if (typeof control?.configure === 'function') {
-      try {
-        await control.configure({ role: 'host', serverUrl: url, email: account, password: secret })
-      } catch {
-        /* Platform login already succeeded; the remote host channel is optional. */
-      }
-    }
-    let host: { host: PlatformJson; token: string }
-    try {
-      host = await this.attachLoginHost(apiRoot(url), platformToken)
-    } catch (reason: unknown) {
-      this.stateEpoch += 1
-      this.state.baseUrl = url
-      this.state.username = stringOf(recordOf(payload.user).username) || account
-      this.state.avatar = stringOf(recordOf(payload.user).avatar)
-      this.state.userToken = platformToken
-      this.state.token = ''
-      this.state.hostId = 0
-      this.state.hostName = ''
-      this.state.siteName = stringOf(recordOf(payload.site).name)
-      this.state.pairedAt = new Date().toISOString()
-      this.persistProfile()
-      await this.persist().catch(() => undefined)
-      throw new Error(`平台账号已登录，桌面主机登记失败：${stringOf(reason instanceof Error ? reason.message : reason) || '未知错误'}。再点一次「登录」只重试主机登记`)
-    }
-    const hostRow = recordOf(host.host)
-    this.stateEpoch += 1
-    this.state.baseUrl = url
-    this.state.username = stringOf(recordOf(payload.user).username) || account
-    this.state.avatar = stringOf(recordOf(payload.user).avatar)
-    this.state.userToken = platformToken
-    this.state.token = host.token
-    this.state.hostId = Number(hostRow.id) || 0
-    this.state.hostName = stringOf(hostRow.name)
-    this.state.siteName = stringOf(recordOf(payload.site).name)
-    this.state.pairedAt = new Date().toISOString()
-    this.persistProfile()
-    await this.persist()
-    return this.status()
-  }
-
-  /** Reuse the desktop host row and rotate its token instead of creating a duplicate. */
-  private async attachLoginHost(baseUrl: string, platformToken: string): Promise<{ host: PlatformJson; token: string }> {
-    const name = `${osHostname()} · AWBOTDSH`
-    const auth = { authorization: `Bearer ${platformToken}` }
-    const paired = await fetch(`${baseUrl}/enterprise/bot-hosts/pair`, {
-      method: 'POST',
-      headers: { ...auth, 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify({
-        name,
-        platform: process.platform,
-        clientKind: 'DESKTOP',
-        deviceInfo: { hostname: osHostname(), platform: process.platform },
-      }),
-      signal: AbortSignal.timeout(20000),
-    })
-    const payload = recordOf(await paired.json().catch((): null => null))
-    const pairedData = recordOf(payload.data)
-    if (paired.ok && payload.code === 0 && pairedData.token) {
-      return { host: recordOf(pairedData.host), token: stringOf(pairedData.token) }
-    }
-    const listed = await fetch(`${baseUrl}/enterprise/bot-hosts?kind=DESKTOP`, {
-      headers: { ...auth, accept: 'application/json' },
-      signal: AbortSignal.timeout(20000),
-    })
-    const listPayload = recordOf(await listed.json().catch((): null => null))
-    const listData = recordOf(listPayload.data)
-    const rows: unknown[] = Array.isArray(listData.list) ? listData.list : []
-    const existing = rows.map(row => recordOf(row)).find(row => stringOf(row.name) === name)
-    if (!existing) throw new Error(stringOf(payload.message) || '平台主机创建失败')
-    const rotated = await fetch(`${baseUrl}/enterprise/bot-hosts/${Number(existing.id)}/rotate-token`, {
-      method: 'POST',
-      headers: { ...auth, 'content-type': 'application/json', accept: 'application/json' },
-      body: '{}',
-      signal: AbortSignal.timeout(20000),
-    })
-    const rotatedPayload = recordOf(await rotated.json().catch((): null => null))
-    const rotatedData = recordOf(rotatedPayload.data)
-    if (!rotated.ok || rotatedPayload.code !== 0 || !stringOf(rotatedData.token)) {
-      throw new Error(stringOf(rotatedPayload.message) || '平台主机令牌获取失败')
-    }
-    return { host: existing, token: stringOf(rotatedData.token) }
-  }
-
   /** Read the nickname, avatar and site name with the platform session. */
   async refreshProfile(): Promise<void> {
     if (!this.state.baseUrl || !this.state.userToken) return
@@ -433,7 +337,8 @@ export class AccountStore {
   async logout() {
     await this.goPlatformOffline()
     const control = this.options.remote()
-    if (typeof control?.logout === 'function') await control.logout().catch(() => undefined)
+    const logout = control?.logout
+    if (typeof logout === 'function') await logout.call(control).catch(() => undefined)
     this.stateEpoch += 1
     this.state = emptyState()
     await this.persist()

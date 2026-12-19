@@ -65,6 +65,26 @@
       "@prisma/client",
       "@prisma/engines",
       "prisma"
-    ]
+    ],
+    "overrides": {
+      "adm-zip": ">=0.6.1",
+      "cross-spawn": ">=7.1.1",
+      "decode-uri-component": ">=0.5.1",
+      "fast-xml-parser": ">=4.5.5",
+      "form-data": ">=2.5.6",
+      "html-minifier": ">=5.0.1",
+      "http-cache-semantics": ">=4.1.1",
+      "image-size": ">=2.0.3",
+      "json5": ">=1.0.2",
+      "minimatch": ">=3.1.4",
+      "postcss": ">=8.5.18",
+      "protobufjs": ">=7.6.1",
+      "semver": ">=5.7.2",
+      "sharp": ">=0.35.5",
+      "source-map-js": ">=1.2.2",
+      "terser": ">=4.8.1",
+      "tmp": ">=0.2.6",
+      "unzipper": ">=0.12.5"
+    }
   }
 }

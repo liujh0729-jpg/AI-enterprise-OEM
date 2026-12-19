@@ -53,6 +53,26 @@ describe('BootPage', () => {
     expect(el.textContent).not.toContain('Loading plugins…')
   })
 
+  it('shows a non-fatal warning while the loading page stays up', () => {
+    const { el, page } = mount()
+    const report = 'web boot: warning: 1 entry did not activate\nbroken: failed: Error: boom'
+    page.warn(report)
+    expect(el.textContent).toContain('Some plugins did not load')
+    expect(el.textContent).toContain('broken: failed: Error: boom')
+    // 非致命：仍保留加载提示与转圈，应用继续挂载。
+    expect(el.textContent).toContain('Loading plugins…')
+    expect(el.querySelector('[data-dsh-boot-spinner]')).not.toBeNull()
+    expect(el.textContent).not.toContain('Failed to load plugins')
+  })
+
+  it('lets a later fatal failure replace the warning report', () => {
+    const { el, page } = mount()
+    page.warn('web boot: warning: 1 entry did not activate\nbroken: failed')
+    page.fail('web boot: 1 required entry did not activate\nrequired (required): failed')
+    expect(el.textContent).toContain('Failed to load plugins')
+    expect(el.textContent).not.toContain('Some plugins did not load')
+  })
+
   it('detaches on disposal', () => {
     const { el, page } = mount()
     page.dispose()

@@ -33,6 +33,9 @@ describe('AI prototype designer', () => {
     expect(result.ops.map(op => op.op)).toEqual(['addNode'])
     expect(seen[0]).toContain('加一个按钮')
     expect(seen[0]).toContain('当前页面')
+    expect(seen[0]).toContain('UI/UX Pro Max 设计规范')
+    expect(seen[0]).toContain('--color-primary')
+    expect(seen[0]).toContain('交付前检查')
   })
 
   it('includes the selected element as context and tolerates a non-object reply', async () => {

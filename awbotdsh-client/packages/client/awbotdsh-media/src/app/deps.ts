@@ -20,6 +20,8 @@ import type { DramaToolbox } from '../toolbox/service.js'
  */
 export interface DramaHostSurface {
   getSettings(): DramaSettings
+  /** settings.json 读取提示；正常文件为空数组。 */
+  getSettingsWarnings(): readonly string[]
   updateSettings(patch: Partial<DramaSettings>): Promise<DramaSettings>
   create(input: Record<string, unknown>): Promise<ProjectState>
   researchMedia(input: {

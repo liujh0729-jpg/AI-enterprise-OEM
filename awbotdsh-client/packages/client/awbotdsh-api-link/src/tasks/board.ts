@@ -369,6 +369,46 @@ export class TaskBoard {
     return counts
   }
 
+  /**
+   * 包装一段异步执行：先登记一条「执行中」，结束按结果收口；用户在面板关掉时中止并清理登记。
+   *
+   * 没有统一事件面的执行（浏览器自动化、外部 ACP 进程、媒体生成等）用它接入「系统任务」：
+   * 键相同的重复执行共享一行，状态只前进。
+   * @param spec - 执行编号、标题、来源展示名与可选外部信号。
+   * @param run - 真正的执行；收到 signal（关闭时中止）与 report（更新进度行）。
+   * @returns 执行结果原样返回。
+   */
+  async trackExecution<T>(
+    spec: { key: string; title: string; sourceLabel: string; signal?: AbortSignal },
+    run: (signal: AbortSignal, report: (line: string) => void) => Promise<T>,
+  ): Promise<T> {
+    const key = textOf(spec.key)
+    const controller = new AbortController()
+    const signal = spec.signal ? AbortSignal.any([spec.signal, controller.signal]) : controller.signal
+    const onUserClose = (tasks: readonly TaskRecord[]): void => {
+      const row = tasks.find(task => task.source === 'system' && task.commandCode === key)
+      if (row && row.status === 'canceled') controller.abort(new Error('用户已关闭任务'))
+    }
+    const off = key ? this.subscribe(onUserClose) : () => undefined
+    const report = (line: string): void => {
+      if (key) this.registerSystem({ key, title: spec.title, sourceLabel: spec.sourceLabel, status: 'running', progress: line })
+    }
+    if (key) this.registerSystem({ key, title: spec.title, sourceLabel: spec.sourceLabel, status: 'running' })
+    try {
+      const value = await run(signal, report)
+      if (key) this.registerSystem({ key, title: spec.title, sourceLabel: spec.sourceLabel, status: 'done' })
+      return value
+    } catch (error: unknown) {
+      if (key) {
+        const message = error instanceof Error ? error.message : String(error)
+        this.registerSystem({ key, title: spec.title, sourceLabel: spec.sourceLabel, status: signal.aborted ? 'canceled' : 'failed', detail: message.slice(0, 200) })
+      }
+      throw error
+    } finally {
+      off()
+    }
+  }
+
   private publish(): void {
     const snapshot = this.list()
     for (const listener of this.listeners) {

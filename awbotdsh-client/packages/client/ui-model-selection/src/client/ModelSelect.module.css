@@ -32,7 +32,7 @@
 }
 
 @media (hover: hover) {
-  .trigger:hover:not(:disabled) {
+  .trigger:hover:not(:disabled):not([aria-disabled='true']) {
     background: var(--dsw-alias-interactive-bg-hover);
   }
 }
@@ -41,7 +41,8 @@
   box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
 }
 
-.trigger:disabled {
+.trigger:disabled,
+.trigger[aria-disabled='true'] {
   color: var(--dsw-alias-label-dimmed);
   cursor: default;
 }

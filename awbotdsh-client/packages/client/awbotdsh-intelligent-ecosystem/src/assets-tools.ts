@@ -7,7 +7,7 @@
  * 宿主未暴露该能力时返回可行动错误，不阻断其它资产工具。
  * @module @aipdd/dsh-awbotdsh-intelligent-ecosystem/assets/tools
  */
-import { isAbsolute, join, relative, resolve } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { assetsRoot } from './assets-service.ts'
@@ -96,7 +96,8 @@ function destinationOf(value: unknown): { path?: string; error?: string } {
   const root = resolve(downloadRoot())
   const target = resolve(root, raw)
   const scope = relative(root, target)
-  if (!scope || scope.startsWith('..') || isAbsolute(scope)) {
+  // `..` 只按完整路径段拒绝：`..notes/a.bin` 仍落在下载目录内，不能被误伤。
+  if (!scope || scope === '..' || scope.startsWith(`..${sep}`) || isAbsolute(scope)) {
     return { error: `destination 只允许插件下载目录内的相对路径，收到：${raw.slice(0, 200)}` }
   }
   // 下载器按 process.cwd() 解析相对路径，这里先解析成目录内绝对路径，落点才真正被限制住。

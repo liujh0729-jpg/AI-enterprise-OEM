@@ -96,6 +96,65 @@ export function codeTools (service: CodeService): ToolDefinition[] {
       execute: async (args: Record<string, unknown>) => jsonValue(await service.scripts(num(args.projectId))),
     }),
     defineTool({
+      name: 'daily_code_superpowers',
+      description: 'Superpowers engineering workflow for the coding card: list/read methodology skills, create and manage task plans, start tasks (optionally in an isolated Git worktree), run fresh verification evidence, complete plans only when every task is verified, and build an agent prompt. 中文：编程卡片的 Superpowers 研发流程：查看技能库、创建/更新计划与任务、开始任务（可自动建工作树）、真实运行验证命令并记录证据、全任务验证通过后才能完成计划，以及生成给 AI 的完整流程提示词。',
+      parameters: {
+        action: {
+          type: 'string' as const,
+          enum: ['skills', 'skill', 'plans', 'plan', 'create-plan', 'update-plan', 'remove-plan', 'start-task', 'update-task', 'verify-task', 'complete-plan', 'prompt'],
+          required: true,
+          description: '动作：skills/skill 读技能；plans/plan 读计划；create-plan/update-plan/remove-plan 管计划；start-task/update-task/verify-task/complete-plan 管任务与验证；prompt 生成 AI 提示词。',
+        },
+        projectId: { type: 'number' as const, description: '工程 id；除 skills/skill 外必填。' },
+        id: { type: 'number' as const, description: '计划 id（update-plan/remove-plan/plan）。' },
+        planId: { type: 'number' as const, description: '计划 id（start-task/update-task/verify-task/complete-plan/prompt）。' },
+        taskId: { type: 'string' as const, description: '任务 id。' },
+        skillId: { type: 'string' as const, description: 'skill 时的技能 id。' },
+        skillIds: { type: 'array' as const, items: { type: 'string' }, description: 'prompt 时启用的技能 id 数组。' },
+        title: { type: 'string' as const, description: '计划标题。' },
+        goal: { type: 'string' as const, description: '计划目标。' },
+        architecture: { type: 'string' as const, description: '架构说明。' },
+        spec: { type: 'string' as const, description: '设计说明正文。' },
+        planText: { type: 'string' as const, description: 'Markdown 计划正文；支持 ### Task N: 标题 与 - [ ] 任务清单。' },
+        tasks: { type: 'array' as const, items: { type: 'object' as const, additionalProperties: true }, description: '任务数组 [{ id?, title, description?, files?, testCommand?, acceptance? }]。' },
+        constraints: { type: 'array' as const, items: { type: 'string' }, description: '全局约束列表。' },
+        reviewFocus: { type: 'array' as const, items: { type: 'string' }, description: '重点复查项列表。' },
+        executionMode: { type: 'string' as const, enum: ['inline', 'subagent'], description: '执行方式：inline 内联执行；subagent 子代理驱动。' },
+        status: { type: 'string' as const, description: '计划或任务状态。' },
+        worktree: { type: 'boolean' as const, description: 'start-task 时是否自动创建隔离 Git 工作树。' },
+        command: { type: 'string' as const, description: 'verify-task 时运行的验证命令；省略用任务 testCommand 或工程 test 脚本。' },
+        confirm: { type: 'boolean' as const, description: 'verify-task 运行非已知脚本时必须传 true（先向用户确认）。' },
+        timeoutMinutes: { type: 'number' as const, description: 'verify-task 验证超时分钟数。' },
+        testCommand: { type: 'string' as const, description: 'update-task 时设置任务测试命令。' },
+        description: { type: 'string' as const, description: 'update-task 时更新任务说明。' },
+        acceptance: { type: 'string' as const, description: 'update-task 时更新验收标准。' },
+        notes: { type: 'string' as const, description: 'update-task 时更新备注。' },
+        files: { type: 'array' as const, items: { type: 'string' }, description: 'update-task 时更新涉及文件。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => {
+        const projectId = num(args.projectId)
+        const planId = num(args.planId) || num(args.id)
+        const taskId = text(args.taskId)
+        if (args.action === 'skills') return jsonValue(service.superpowersSkills())
+        if (args.action === 'skill') {
+          const key = text(args.skillId) || text(args.id) || (num(args.id) ? String(num(args.id)) : '')
+          return jsonValue(service.superpowersSkill(key))
+        }
+        if (args.action === 'plans') return jsonValue(service.workflowState(projectId))
+        if (args.action === 'plan') return jsonValue(service.getPlan(projectId, planId))
+        if (args.action === 'create-plan') return jsonValue(await service.createPlan(projectId, args))
+        if (args.action === 'update-plan') return jsonValue(await service.updatePlan(projectId, planId, args))
+        if (args.action === 'remove-plan') return jsonValue(await service.removePlan(projectId, planId))
+        if (args.action === 'start-task') return jsonValue(await service.startPlanTask(projectId, planId, taskId, args))
+        if (args.action === 'update-task') return jsonValue(await service.updatePlanTask(projectId, planId, taskId, args))
+        if (args.action === 'verify-task') return jsonValue(await service.verifyPlanTask(projectId, planId, taskId, args))
+        if (args.action === 'complete-plan') return jsonValue(await service.completePlan(projectId, planId))
+        return jsonValue(service.planPrompt(projectId, args))
+      },
+    }),
+    defineTool({
       name: 'daily_code_open',
       description: 'Open a bound project folder in the OS file manager, or reveal one artifact under the project/code-artifacts directory. 中文：在系统文件管理器里打开工程目录，或定位工程目录/code-artifacts 里的一个产物。',
       parameters: {
@@ -124,6 +183,25 @@ export function codeTools (service: CodeService): ToolDefinition[] {
         if (args.action === 'init') return jsonValue(await service.gitInit(num(args.projectId)))
         if (args.action === 'diff') return jsonValue(await service.gitDiff(num(args.projectId)))
         return jsonValue(await service.gitState(num(args.projectId)))
+      },
+    }),
+    defineTool({
+      name: 'daily_code_worktree',
+      description: "Create, list or remove an isolated Git worktree for a bound project so a task edits its own checkout instead of the user's own checkout. create fetches the base branch first when possible, cuts `<repo>/.awbotdsh/worktrees/<slug>` (or a sibling/custom location) on branch `awbotdsh/<slug>`, and adds the directory to .git/info/exclude (never .gitignore); list parses `git worktree list`; remove refuses a dirty worktree unless force=true and never removes the main worktree. 中文：为工程创建、列出或删除独立的 Git 工作树，让任务在自己的检出里改代码、不碰用户的主检出。create 会先尽力拉取基线分支，在 `awbotdsh/<slug>` 分支上切出 `<仓库>/.awbotdsh/worktrees/<slug>`（可配置为同级或自定义目录），并把该目录写进 `.git/info/exclude`（绝不改 .gitignore）；list 解析 `git worktree list`；remove 在工作树不干净时拒绝，除非 force=true，且永远不删主工作树。",
+      parameters: {
+        action: { type: 'string' as const, enum: ['create', 'list', 'remove'], required: true, description: 'create 创建工作树；list 列出工作树；remove 删除工作树。' },
+        projectId: { type: 'number' as const, required: true, description: '工程 id。' },
+        name: { type: 'string' as const, description: 'create 时的工作树名称（会转成 slug 与分支名）。' },
+        path: { type: 'string' as const, description: 'remove 时要删除的工作树路径（来自 list）。' },
+        force: { type: 'boolean' as const, description: 'remove 时强制删除有未提交改动的工作树；确认不再需要才用。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => {
+        const projectId = num(args.projectId)
+        if (args.action === 'remove') return jsonValue(await service.worktreeRemove(projectId, text(args.path), args.force === true))
+        if (args.action === 'create') return jsonValue(await service.worktreeCreate(projectId, text(args.name)))
+        return jsonValue(await service.worktreeList(projectId))
       },
     }),
     defineTool({

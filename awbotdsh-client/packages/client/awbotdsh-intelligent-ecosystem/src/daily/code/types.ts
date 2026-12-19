@@ -90,3 +90,46 @@ export interface CodeGitState {
   changes: CodeGitChange[]
   error?: string
 }
+
+export type CodePlanStatus = 'draft' | 'active' | 'completed' | 'archived'
+
+export type CodePlanTaskStatus = 'pending' | 'in_progress' | 'done' | 'blocked'
+
+export interface CodePlanVerification {
+  command: string
+  passed: boolean
+  exitCode: number | null
+  output: string
+  at: string
+}
+
+export interface CodePlanTask {
+  id: string
+  title: string
+  description?: string
+  files?: string[]
+  testCommand?: string
+  acceptance?: string
+  status: CodePlanTaskStatus
+  notes?: string
+  worktreePath?: string
+  verification?: CodePlanVerification
+  startedAt?: string
+  completedAt?: string
+}
+
+export interface CodeWorkflowPlan {
+  id: number
+  projectId: number
+  title: string
+  goal: string
+  architecture?: string
+  spec?: string
+  constraints?: string[]
+  reviewFocus?: string[]
+  executionMode: 'subagent' | 'inline'
+  status: CodePlanStatus
+  tasks: CodePlanTask[]
+  createdAt: string
+  updatedAt: string
+}

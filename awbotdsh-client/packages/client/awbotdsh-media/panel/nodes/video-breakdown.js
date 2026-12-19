@@ -545,6 +545,7 @@
     var meta = []
     if (result.frame_count) meta.push(DP.t('node.vbFrames', { count: result.frame_count }))
     if (result.duration_sec) meta.push(DP.t('node.vbDuration', { seconds: Number(result.duration_sec).toFixed(1) }))
+    if (result.visual_class) meta.push(DP.t('node.vbVisualClass', { name: result.visual_class, confidence: Number(result.visual_class_confidence || 0).toFixed(2) }))
     if (result.txt_url) meta.push('<a href="' + DP.esc(result.txt_url) + '" target="_blank" rel="noopener">' + DP.esc(DP.t('node.vbDownloadTxt')) + '</a>')
     var writeRow = ''
     if (st.task && st.task.status === 'done' && scriptText().trim()) {
@@ -671,6 +672,7 @@
         'node.vbShotTitle': '镜头 {index}',
         'node.vbFrames': '{count} 帧',
         'node.vbDuration': '{seconds} 秒',
+        'node.vbVisualClass': '画面方式：{name}（置信度 {confidence}）',
         'node.vbDownloadTxt': '下载剧本 txt',
         'node.vbWriteStory': '写入故事',
         'node.vbWriteHint': '把拆解文本写进该集故事稿（会覆盖原故事）',
@@ -715,6 +717,7 @@
         'node.vbShotTitle': 'Shot {index}',
         'node.vbFrames': '{count} frames',
         'node.vbDuration': '{seconds}s',
+        'node.vbVisualClass': 'Made with: {name} (confidence {confidence})',
         'node.vbDownloadTxt': 'Download script txt',
         'node.vbWriteStory': 'Write to story',
         'node.vbWriteHint': 'Write the breakdown into that episode story (overwrites it)',

@@ -12,6 +12,9 @@
  *   - 语法必须停在 ES5：微信基础库直接执行这份文件，card-shop 这类回调风格的老端也吃得下。
  *     具体禁什么由 `sync.mjs` 的 assertEs5 判定（箭头函数 / let·const / 模板串 / 展开运算符 /
  *     调用参数尾逗号 / Object.assign），跑 sync 与 --check 都会拦，不靠人记住。
+ *   - 运行时内建依赖 Promise（请求收口）：Promise 不是语法，老基础库不保证有。
+ *     微信基础库自 1.0.0 起提供 Promise，因此各端 project.config.json 的 libVersion
+ *     必须 >= 1.0.0；`sync.mjs` 的 es5RuntimeHints 只作提示，不代替这条人工核对。
  *
  * 各端注入参数（createRequest）：
  *   getSessionKey   字符串或函数 → 会话对象所在的 storage key；给了它，token 读取与清会话走默认实现
@@ -45,6 +48,8 @@ function readState(storageKey) {
 }
 
 function writeState(storageKey, value) {
+  // 空 key（未登记的令牌槽位）不写：与 readState 对称，避免往空 key 写垃圾数据。
+  if (!storageKey) return;
   // 写失败只影响下次冷启动的缓存：本次内存态照常可用，不打断用户操作。
   try {
     wx.setStorageSync(storageKey, value);
@@ -165,7 +170,9 @@ function createRequest(config) {
   }
 
   function storageKeyFor(options) {
-    if (slots) return String(slots[slotName(options)] || slots['default'] || '');
+    // 未登记的槽位不回落到 default：否则会把另一身份（如 default 槽）的令牌带出去，
+    // 401 时也会清错槽位。未知槽位按「未登录」处理（空 key → 无令牌）。
+    if (slots) return String(slots[slotName(options)] || '');
     return pickStorageKey(sessionKey);
   }
 
@@ -348,4 +355,5 @@ module.exports = {
   errorText: errorText,
   bizError: bizError,
   toQuery: toQuery,
+  assign: assign,
 };

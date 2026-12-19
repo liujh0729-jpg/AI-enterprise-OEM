@@ -7,12 +7,14 @@ export const VERSION_LIST_FIELDS = ['versions', 'time', 'dist-tags'] as const
 /** The fields read for one version: what decides whether it can replace an installed bundle. */
 export const VERSION_FIELDS = ['name', 'version', 'engines', 'peerDependencies', 'deprecated', 'dsh'] as const
 
-/** One published version newer than the installed one, before its own manifest is read. */
+/** One published version, before its own manifest is read. */
 export interface PublishedVersion {
   readonly version: string
   readonly publishedAt?: string
   readonly tags: readonly string[]
   readonly prerelease: boolean
+  /** Whether the version is newer than the installed one; a version the list keeps without offering it reads false. */
+  readonly newer: boolean
 }
 
 /** What one version's manifest says about replacing an installed bundle. */
@@ -29,13 +31,13 @@ function recordOf(value: unknown): Record<string, unknown> | undefined {
 }
 
 /**
- * The published versions newer than the installed one, newest first.
+ * The published versions of a package, newest first, each marked whether it is newer than the installed one.
  * @param answer - parsed `pnpm view <name> versions time dist-tags --json` output.
  * @param installed - the installed version.
- * @returns the newer versions with their publication times and dist-tags.
+ * @returns every valid published version with its publication time, dist-tags, and whether it is newer.
  * @throws when the answer names no versions.
  */
-export function newerVersions(answer: unknown, installed: string): PublishedVersion[] {
+export function publishedVersions(answer: unknown, installed: string): PublishedVersion[] {
   const fields = recordOf(answer)
   // pnpm prints a package with one version as a string rather than a one-element array.
   const listed: unknown = typeof fields?.versions === 'string' ? [fields.versions] : fields?.versions
@@ -43,7 +45,7 @@ export function newerVersions(answer: unknown, installed: string): PublishedVers
   const time = recordOf(fields?.time) ?? {}
   const tags = Object.entries(recordOf(fields?.['dist-tags']) ?? {})
   return listed
-    .filter((version): version is string => typeof version === 'string' && semver.valid(version) !== null && semver.gt(version, installed))
+    .filter((version): version is string => typeof version === 'string' && semver.valid(version) !== null)
     .sort(semver.rcompare)
     .map((version) => {
       const published = time[version]
@@ -52,8 +54,20 @@ export function newerVersions(answer: unknown, installed: string): PublishedVers
         ...typeof published === 'string' ? { publishedAt: published } : {},
         tags: tags.filter(([, tagged]) => tagged === version).map(([tag]) => tag),
         prerelease: semver.prerelease(version) !== null,
+        newer: semver.gt(version, installed),
       }
     })
+}
+
+/**
+ * The published versions newer than the installed one, newest first.
+ * @param answer - parsed `pnpm view <name> versions time dist-tags --json` output.
+ * @param installed - the installed version.
+ * @returns the newer versions with their publication times and dist-tags.
+ * @throws when the answer names no versions.
+ */
+export function newerVersions(answer: unknown, installed: string): PublishedVersion[] {
+  return publishedVersions(answer, installed).filter(version => version.newer)
 }
 
 /**

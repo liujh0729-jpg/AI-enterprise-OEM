@@ -38,8 +38,24 @@ function upload(filePath) {
         } catch (error) {
           data = {};
         }
-        if (res.statusCode >= 200 && res.statusCode < 300) resolve(data);
-        else reject(new Error((data && data.message) || "上传失败"));
+        // 401 由此处统一收口：清会话并抛出带 code=401 的错误，页面据此重登。
+        if (res.statusCode === 401 || data.code === 401) {
+          session.clear();
+          var expired = new Error((data && data.message) || "登录已过期，请重新进入小程序");
+          expired.code = 401;
+          reject(expired);
+          return;
+        }
+        // 2xx 也可能是业务失败（code !== 0），不能一律 resolve；公开通道也可能不带信封。
+        if (
+          res.statusCode >= 200 &&
+          res.statusCode < 300 &&
+          (typeof data.code !== "number" || data.code === 0)
+        ) {
+          resolve(data.data || data);
+          return;
+        }
+        reject(new Error((data && data.message) || "上传失败"));
       },
       fail: function () {
         reject(new Error("上传失败，请检查网络或域名配置"));

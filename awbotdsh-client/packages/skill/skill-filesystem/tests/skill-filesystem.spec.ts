@@ -437,16 +437,22 @@ describe('FileSystemSkillProvider', () => {
     expect((await ctx.skills.list()).map(skill => skill.name)).toEqual(['good-skill'])
   })
 
-  it.each([false, true])('publishes regular-file paths for linked skills while retaining their resource roots (filesystem service: %s)', async (withFileSystem) => {
+  it.each([false, true])('reads linked skills that stay inside their root and skips links that escape it (filesystem service: %s)', async (withFileSystem) => {
     const home = await tempDir('skill-symlink-home')
     const external = await tempDir('skill-symlink-external')
-    await writeSkill(external, 'linked-dir', 'Linked directory')
-    await writeFlatSkill(external, 'linked-flat', 'Linked flat')
-    await mkdir(join(home, '.dsh/skills'), { recursive: true })
-    await symlink(join(external, 'linked-dir'), join(home, '.dsh/skills/linked-dir'))
-    await symlink(join(external, 'linked-flat.md'), join(home, '.dsh/skills/linked-flat.md'))
-    await symlink(join(external, 'missing'), join(home, '.dsh/skills/broken-link'))
-    await symlink('/dev/null', join(home, '.dsh/skills/device-link'))
+    const root = join(home, '.dsh/skills')
+    const targets = join(root, 'targets')
+    await writeSkill(targets, 'linked-dir', 'Linked directory')
+    await writeFlatSkill(targets, 'linked-flat', 'Linked flat')
+    await writeSkill(external, 'escaped-dir', 'Escaped directory')
+    await writeFlatSkill(external, 'escaped-flat', 'Escaped flat')
+    await mkdir(root, { recursive: true })
+    await symlink(join(targets, 'linked-dir'), join(root, 'linked-dir'))
+    await symlink(join(targets, 'linked-flat.md'), join(root, 'linked-flat.md'))
+    await symlink(join(external, 'escaped-dir'), join(root, 'escaped-dir'))
+    await symlink(join(external, 'escaped-flat.md'), join(root, 'escaped-flat.md'))
+    await symlink(join(external, 'missing'), join(root, 'broken-link'))
+    await symlink('/dev/null', join(root, 'device-link'))
 
     const ctx = new Context()
     await ctx.plugin(SkillRegistry)
@@ -464,16 +470,16 @@ describe('FileSystemSkillProvider', () => {
       const catalog = await ctx.skills.list()
       expect(catalog.map(skill => skill.name)).toEqual(['linked-dir', 'linked-flat'])
       for (const name of ['linked-dir', 'linked-flat']) {
-        const path = name === 'linked-dir' ? join(external, name, 'SKILL.md') : join(external, `${name}.md`)
+        const path = name === 'linked-dir' ? join(targets, name, 'SKILL.md') : join(targets, `${name}.md`)
         expect(catalog.find(skill => skill.name === name)?.path).toBe(path)
         const loaded = await ctx.skills.get(name)
         expect(loaded?.path).toBe(path)
-        expect(loaded?.resourceBase).toEqual({ kind: 'directory', path: name === 'linked-dir' ? join(home, '.dsh/skills', name) : join(home, '.dsh/skills') })
+        expect(loaded?.resourceBase).toEqual({ kind: 'directory', path: name === 'linked-dir' ? join(root, name) : root })
         expect((await lstat(path)).isFile()).toBe(true)
       }
-      await writeFile(join(external, 'replacement.md'), '---\nname: linked-flat\ndescription: Replacement\n---\n\nReplacement body.\n')
-      await rm(join(home, '.dsh/skills/linked-flat.md'))
-      await symlink(join(external, 'replacement.md'), join(home, '.dsh/skills/linked-flat.md'))
+      await writeFile(join(targets, 'replacement.md'), '---\nname: linked-flat\ndescription: Replacement\n---\n\nReplacement body.\n')
+      await rm(join(root, 'linked-flat.md'))
+      await symlink(join(targets, 'replacement.md'), join(root, 'linked-flat.md'))
       expect((await ctx.skills.get('linked-flat'))?.content).toBe('Replacement body.')
     } finally {
       await fiber.dispose()
@@ -938,11 +944,11 @@ describe('FileSystemSkillProvider', () => {
 
   it('refreshes frontmatter through a followed skill symlink', { timeout: 10000 }, async () => {
     const home = await tempDir('skill-watch-symlink-home')
-    const external = await tempDir('skill-watch-symlink-external')
     const root = join(home, '.dsh/skills')
-    await writeSkill(external, 'linked-skill', 'First linked description')
+    const shared = join(root, 'targets')
+    await writeSkill(shared, 'linked-skill', 'First linked description')
     await mkdir(root, { recursive: true })
-    await symlink(join(external, 'linked-skill'), join(root, 'linked-skill'))
+    await symlink(join(shared, 'linked-skill'), join(root, 'linked-skill'))
     const ctx = new Context()
     await ctx.plugin(SkillRegistry)
     const fiber = await ctx.plugin(SkillFileSystem, {
@@ -955,7 +961,7 @@ describe('FileSystemSkillProvider', () => {
     })
     try {
       expect((await ctx.skills.list())[0]?.description).toBe('First linked description')
-      await writeSkill(external, 'linked-skill', 'Second linked description')
+      await writeSkill(shared, 'linked-skill', 'Second linked description')
       const refreshed = await waitFor(
         async () => await ctx.skills.list(),
         skills => skills[0]?.description === 'Second linked description',

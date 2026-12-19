@@ -27,6 +27,8 @@ export interface SessionStorageCompaction {
 
 const COMPACTION_BUSY_TIMEOUT_MS = 1000
 const SQLITE_BUSY = 5
+/** Default bound on the whole isolated compaction, so a stuck worker cannot hang the caller. */
+const DEFAULT_COMPACTION_WORKER_TIMEOUT_MS = 120_000
 const requestSchema = z.object({ path: z.string(), appId: z.number().int(), version: z.number().int(),
   vacuum: z.string(), checkpoint: z.string() })
 const appIdRow = z.object({ application_id: z.number().int() })
@@ -86,12 +88,72 @@ export function runCompaction(rawRequest: unknown): CompactionResponse {
   }
 }
 
+/** Normalize a worker-thrown value, which is untrusted across the thread boundary. */
+function workerFailure(error: unknown): Error {
+  return error instanceof Error ? error : new Error(String(error))
+}
+
+/** One worker outcome: its reply when it produced one, or the first failure it reported. */
+interface WorkerOutcome {
+  readonly reply: unknown
+  readonly failure: Error | undefined
+  readonly exit: number | undefined
+}
+
+/**
+ * Run one compaction worker to completion, first failure, or the timeout.
+ * Settles once, and only after the worker thread is gone: an `error` event or
+ * the timeout terminates the worker and awaits that termination before
+ * settling, so the caller never proceeds while the worker may still hold the
+ * SQLite file. Termination failures are contained; the original cause stands.
+ * @param worker - the started compaction worker.
+ * @param timeoutMs - bound on the whole run, in milliseconds.
+ * @returns the worker's reply, first failure, or exit code.
+ */
+function runCompactionWorker(worker: Worker, timeoutMs: number): Promise<WorkerOutcome> {
+  return new Promise((resolve, reject) => {
+    let reply: unknown
+    let failure: Error | undefined
+    let settled = false
+    const stop = (): Promise<unknown> => worker.terminate().catch((_terminationFailure: unknown) => {
+      // The worker is already failing; a failed terminate must not mask the cause.
+    })
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      void stop().then(() => {
+        reject(new HarnessError('SQLite compaction did not complete; check disk space and storage access',
+          'SESSION_STORAGE_COMPACTION_FAILED', {
+            cause: new Error(`compaction worker did not finish within ${timeoutMs}ms`),
+          }))
+      })
+    }, timeoutMs)
+    worker.once('message', (message: unknown) => { reply = message })
+    worker.once('error', (error: unknown) => {
+      failure = workerFailure(error)
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      // An errored worker never produces a usable result; stop it before settling.
+      void stop().then(() => { resolve({ reply, failure, exit: undefined }) })
+    })
+    worker.once('exit', (code: number) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve({ reply, failure, exit: code })
+    })
+  })
+}
+
 /** Compact a validated SQLite store and join the worker before returning.
  * @param path - the provider's database path, not a caller-supplied path.
  * @param sql - the owning store's SQL files.
+ * @param timeoutMs - bound on the whole compaction run; defaults to two minutes.
  * @returns measured bytes and whether the post-rewrite checkpoint was blocked.
  */
-export async function vacuumStorage(path: string, sql: SqlFiles): Promise<SessionStorageCompaction> {
+export async function vacuumStorage(path: string, sql: SqlFiles,
+  timeoutMs: number = DEFAULT_COMPACTION_WORKER_TIMEOUT_MS): Promise<SessionStorageCompaction> {
   const request: CompactionRequest = { path, appId: APPLICATION_ID, version: SCHEMA_VERSION,
     vacuum: sql.text('store/vacuum'), checkpoint: sql.text('store/checkpoint') }
   let entry: string | URL
@@ -103,11 +165,14 @@ export async function vacuumStorage(path: string, sql: SqlFiles): Promise<Sessio
     const loader = `import { register } from ${JSON.stringify(import.meta.resolve('tsx/esm/api'))}; register(); await import(${JSON.stringify(tsEntry)})`
     entry = new URL(`data:text/javascript,${encodeURIComponent(loader)}`)
   }
-  const worker = new Worker(entry, { workerData: request, execArgv: [] })
-  let reply: unknown, failure: Error | undefined
-  worker.once('message', (message: unknown) => { reply = message })
-  worker.once('error', (error: Error) => { failure = error })
-  const exit = await new Promise<number>((resolve) => { worker.once('exit', resolve) })
+  let worker: Worker
+  try {
+    worker = new Worker(entry, { workerData: request, execArgv: [] })
+  } catch (error: unknown) {
+    throw new HarnessError('SQLite compaction did not complete; check disk space and storage access',
+      'SESSION_STORAGE_COMPACTION_FAILED', { cause: workerFailure(error) })
+  }
+  const { reply, failure, exit } = await runCompactionWorker(worker, timeoutMs)
   const result = response.safeParse(reply)
   if (exit === 0 && result.success) {
     if (result.data.status === 'done') {
@@ -120,7 +185,7 @@ export async function vacuumStorage(path: string, sql: SqlFiles): Promise<Sessio
     throw new HarnessError('SQLite compaction did not complete; check disk space and storage access',
       'SESSION_STORAGE_COMPACTION_FAILED', { cause: new Error(result.data.message) })
   }
-  const cause = failure ?? new Error(`Compaction worker exited without a valid result (exit ${exit})`)
+  const cause = failure ?? new Error(`Compaction worker exited without a valid result (exit ${exit ?? 'unknown'})`)
   throw new HarnessError('SQLite compaction did not complete; check disk space and storage access',
     'SESSION_STORAGE_COMPACTION_FAILED', { cause })
 }

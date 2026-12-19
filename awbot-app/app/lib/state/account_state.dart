@@ -589,7 +589,9 @@ class AccountController extends Notifier<AccountState> {
         if (_run case final run?) _fail(run, const SignInFailure(SignInFailureKind.unsupported));
         return;
       }
-    } catch (_) {}
+    } catch (_) {
+      // 非 404（网络中断等）：保持当前视图，下面安排退避重订阅，不把瞬时失败当致命错误。
+    }
     if (_scopeCurrent(api, generation)) _scheduleResubscribe(api);
   }
 
@@ -679,7 +681,9 @@ class AccountController extends Notifier<AccountState> {
         // Dropped by the Host (a concurrent sign-out clears attempts).
         _settle(run, SignInResult.cancelled);
       }
-    } catch (_) {}
+    } catch (_) {
+      // 复核失败：保留 pending 的登录尝试，由后续事件或重订阅收敛，不在此误判取消。
+    }
   }
 
   void _onView(AccountView view, AccountApi api, int generation) {
@@ -816,7 +820,10 @@ class AccountController extends Notifier<AccountState> {
     if (api != null && _scopeCurrent(api, generation)) {
       try {
         _onView(await api.getState(), api, generation);
-      } catch (_) {}
+      } catch (_) {
+        // Best effort refresh: the network failure is dropped silently; the
+        // timeout failure below still ends the run, so it cannot stay pending.
+      }
     }
     if (!identical(_run, run) ||
         !ref.mounted ||

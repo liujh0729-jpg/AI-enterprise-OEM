@@ -1,5 +1,6 @@
 const api = require("../../utils/api");
 const format = require("../../utils/format");
+const richHtml = require("../../utils/rich-html");
 
 /** 详情只渲染接口给到的字段；车费模式只做文案说明，价格一律由后端计算。 */
 function travelText(data) {
@@ -84,7 +85,8 @@ Page({
             id: row.id,
             title: row.title || "未命名服务",
             subtitle: row.subtitle || "",
-            detail: row.detail || "",
+            // 服务介绍是后端富文本，先过端上白名单再交给 rich-text。
+            detail: richHtml.sanitize(row.detail),
             priceText: format.yuan(row.priceCents),
             marketText: row.marketPriceCents ? format.yuan(row.marketPriceCents) : "",
             durationText: format.duration(row.durationMinutes),

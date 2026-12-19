@@ -196,6 +196,9 @@ Options:
                                  --tls-key
   --tls-key <file>               unencrypted PEM private key; requires
                                  --tls-cert
+  --allow-plaintext-lan          accept plain HTTP on a non-loopback --host;
+                                 cookies and content are then readable on that
+                                 network
   -h, --help                     show this help
 
 Examples:

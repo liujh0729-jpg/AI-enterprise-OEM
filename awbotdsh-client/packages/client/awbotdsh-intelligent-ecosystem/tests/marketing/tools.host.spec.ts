@@ -23,6 +23,11 @@ describe('marketing agent tools', () => {
       'marketing_wechat',
       'marketing_connections',
       'marketing_nav',
+      'marketing_geo_admin',
+      'marketing_seo_admin',
+      'marketing_acq_admin',
+      'marketing_scrm_admin',
+      'marketing_objection_admin',
     ])
   })
 

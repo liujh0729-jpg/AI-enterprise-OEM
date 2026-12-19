@@ -49,6 +49,12 @@ function fakeService () {
     local,
     cloud,
     bid,
+    code: {
+      reverseState: vi.fn(async () => ({ serverName: 'rea', ready: true })),
+      reverseProbe: vi.fn(async () => ({ ok: true })),
+      reverseRestart: vi.fn(async () => ({ ok: true })),
+      reversePrompt: vi.fn((input: Record<string, unknown>) => ({ prompt: 'reverse task', ...input })),
+    },
     state: vi.fn(async () => ({ sources: [] })),
     account: vi.fn(async () => ({ connected: true })),
     listSkills: vi.fn(async () => []),
@@ -91,6 +97,46 @@ describe('daily action dispatch', () => {
     // 保存默认启用的招标数据源。
     await dailyAction(service, 'POST', 'tender/source/enabled', { keys: ['ccgp', 'ggzy'] }, new URLSearchParams())
     expect(mocks.setTenderSources).toHaveBeenCalledWith({ keys: ['ccgp', 'ggzy'] })
+  })
+
+  it('serves the bundled UI/UX knowledge base through read actions', async () => {
+    const service = asService(fakeService())
+    const catalog = await dailyAction(service, 'GET', 'ui-ux/catalog', {}, new URLSearchParams()) as { stacks: string[] }
+    expect(catalog.stacks).toContain('react')
+    const guidance = await dailyAction(service, 'GET', 'ui-ux/guidance', {}, new URLSearchParams({
+      query: '茶叶电商管理后台',
+      projectName: '茶叶后台',
+      stack: 'html-tailwind',
+    })) as { query: string; guidance: string }
+    expect(guidance.query).toBe('茶叶电商管理后台')
+    expect(guidance.guidance).toContain('UI/UX Pro Max 设计规范')
+    expect(guidance.guidance).toContain('--color-primary')
+    const search = await dailyAction(service, 'GET', 'ui-ux/search', {}, new URLSearchParams({
+      query: 'dashboard', domain: 'style', maxResults: '2',
+    })) as { count: number }
+    expect(search.count).toBeGreaterThan(0)
+    await expect(dailyAction(service, 'GET', 'ui-ux/search', {}, new URLSearchParams())).rejects.toThrow(/query/)
+  })
+
+  it('routes reverse engineering MCP actions to the coding service', async () => {
+    const mocks = fakeService()
+    const service = asService(mocks)
+    await expect(dailyAction(service, 'GET', 'code/reverse/state', {}, new URLSearchParams())).resolves.toMatchObject({ serverName: 'rea', ready: true })
+    await expect(dailyAction(service, 'POST', 'code/reverse/probe', {}, new URLSearchParams())).resolves.toEqual({ ok: true })
+    await expect(dailyAction(service, 'POST', 'code/reverse/restart', {}, new URLSearchParams())).resolves.toEqual({ ok: true })
+    const prompt = await dailyAction(service, 'POST', 'code/reverse/prompt', {
+      projectId: '3',
+      targetPath: 'C:/app/demo.apk',
+      question: '登录流程',
+      mode: 'android',
+    }, new URLSearchParams())
+    expect(prompt).toMatchObject({ prompt: 'reverse task', targetPath: 'C:/app/demo.apk', question: '登录流程', mode: 'android' })
+    expect(mocks.code.reversePrompt).toHaveBeenCalledWith({
+      projectId: 3,
+      targetPath: 'C:/app/demo.apk',
+      question: '登录流程',
+      mode: 'android',
+    })
   })
 
   it('rejects unknown actions and normalizes invalid ids to zero', async () => {

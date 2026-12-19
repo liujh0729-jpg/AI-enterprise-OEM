@@ -174,7 +174,8 @@ export interface Config {
    * for example the container's own Pod address from `hostname -i`. A loopback
    * literal (any address in 127/8, `::1`, or a mapped form of either) keeps the
    * server on this machine; any other literal serves the network that address
-   * belongs to, over plain HTTP unless `tls` is set. The unspecified address —
+   * belongs to, over HTTPS when `tls` is set and over plain HTTP only with
+   * `allowPlaintextLan`. The unspecified address —
    * IPv4 any, IPv6 any, and the IPv4-mapped forms of IPv4 any — is rejected at
    * load: it would expose the port on every interface at once.
    */
@@ -190,6 +191,12 @@ export interface Config {
    * over plain HTTP.
    */
   tls?: TlsConfig
+  /**
+   * Allow plain HTTP on a non-loopback address. Without `tls`, binding any
+   * address outside loopback serves cookies and request bodies to the network
+   * in cleartext, so activation rejects it unless this is true. @default false
+   */
+  allowPlaintextLan?: boolean
   /** Response compression for socket-backed HTTP requests. @default 'none' */
   compression?: 'none' | 'gzip'
   /** Gzip DEFLATE level from 0 through 9. @default 1 */
@@ -445,6 +452,7 @@ export class WebServer extends Service {
       certFile: z.string().required(),
       keyFile: z.string().required(),
     }).default(undefined as never),
+    allowPlaintextLan: z.boolean().default(false),
     compression: z.union([z.const('none'), z.const('gzip')]).default(DEFAULT_COMPRESSION),
     compressionLevel: z.number().step(1).min(0).max(9).default(DEFAULT_COMPRESSION_LEVEL),
     compressionThresholdBytes: z.natural().default(DEFAULT_COMPRESSION_THRESHOLD_BYTES),
@@ -666,6 +674,12 @@ export class WebServer extends Service {
       else this.gzip(req, res, next)
     }
     const tls = this.tlsConfig
+    // A non-loopback bind without TLS sends every cookie and request body over
+    // the network in cleartext. Serving it takes the explicit
+    // `allowPlaintextLan` opt-in; the warning below still reports it once.
+    if (tls === undefined && !isLoopbackHost(this.config.host) && this.config.allowPlaintextLan !== true) {
+      throw new Error(`webserver: host ${JSON.stringify(this.config.host)} is not loopback and no tls is configured, so the listener would serve plain HTTP to the network; set tls, or set allowPlaintextLan: true to accept unencrypted traffic`)
+    }
     // Disposal waits for in-flight acquisition and closes any listener it produces.
     await this.ctx.effect(async () => {
       if (tls === undefined) {
@@ -751,6 +765,14 @@ export class WebServer extends Service {
           resolve()
         })
       })
+
+      // The unspecified address is rejected at load, so a non-loopback bind always
+      // serves one concrete interface reachable from its network. Without TLS every
+      // cookie and request body crosses that network in cleartext; say so once at
+      // startup instead of silently serving plain HTTP.
+      if (tls === undefined && !isLoopbackHost(this.config.host)) {
+        this.ctx.logger.warn(`webserver: listening on ${this.config.host}:${String(this.listenedPort)} over plain HTTP; cookies and request content are readable on the local network. Configure tls to encrypt them.`)
+      }
 
       // Node does not include upgraded sockets in closeAllConnections(), and a TLS
       // connection joins that table only after its handshake. The service owns both

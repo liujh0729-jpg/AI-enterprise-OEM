@@ -47,6 +47,9 @@
       "path": "../../util/p2p-core"
     },
     {
+      "path": "../../util/atomic-write"
+    },
+    {
       "path": "../../web/web"
     },
     {

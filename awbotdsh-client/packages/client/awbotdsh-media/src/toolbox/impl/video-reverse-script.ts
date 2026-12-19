@@ -1,5 +1,7 @@
 import type { ToolExecutor } from '../fields.js'
+import { modelFieldHint } from '../fields.js'
 import type { ToolRun } from '../run.js'
+import { classifyShot, classificationHint, VISUAL_CLASS_LABELS } from '../../reverse/visual-class.js'
 import { text } from './shared.js'
 
 function buildPrompt(frameCount: number, durationSec: number, extra: string): string {
@@ -34,20 +36,28 @@ async function runVideoReverseScript(input: Record<string, unknown>, run: ToolRu
   const name = typeof (source as Record<string, unknown>).name === 'string' ? String((source as Record<string, unknown>).name) : 'video.mp4'
   const model = text(input.model)
   const extra = text(input.prompt)
-  run.progress(1, 3, '抽取关键帧')
+  run.progress(1, 4, '抽取关键帧')
   const info = await run.probe(relative)
   const frames = await run.frames(relative, 20)
   if (frames.length === 0) throw new Error('未能从视频抽取到关键帧，请确认视频可被 ffmpeg 读取')
-  run.progress(2, 3, `视觉模型反推剧本（${frames.length} 帧）`)
+  // 先测后推：用实测的画面比例做初步判定，结论作为参考交给视觉模型看图核对。
+  run.progress(2, 4, '测量画面信号')
+  const ratio = info.height > 0 ? info.width / info.height : 0
+  const signals = {
+    // 超宽幅（约 2.39:1 上下）常是影视素材；竖屏不一定，只作弱信号，交由图确认。
+    ...(ratio > 0 && ratio >= 2.0 ? { seen: ['film'] } : {}),
+  }
+  const verdict = classifyShot(signals)
+  run.progress(3, 4, `视觉模型反推剧本（${frames.length} 帧）`)
   const images = []
   for (const frame of frames) images.push({ name: frame.relative.split('/').pop() || 'frame.jpg', bytes: await run.read(frame.relative) })
   const script = await run.vision({
-    prompt: buildPrompt(frames.length, info.durationSec, extra),
+    prompt: [buildPrompt(frames.length, info.durationSec, extra), '', classificationHint(signals)].join('\n'),
     images,
     system: '你是影视分镜师。只根据给出的关键帧写分镜剧本，不编造画面里没有的内容。',
     ...(model ? { model } : {}),
   })
-  run.progress(3, 3, '保存剧本')
+  run.progress(4, 4, '保存剧本')
   const txt = await run.save(`script-reverse-${Date.now()}.txt`, Buffer.from(script, 'utf8'))
   return {
     title: name,
@@ -55,6 +65,8 @@ async function runVideoReverseScript(input: Record<string, unknown>, run: ToolRu
     frame_count: frames.length,
     duration_sec: info.durationSec,
     model,
+    visual_class: VISUAL_CLASS_LABELS[verdict.visualClass],
+    visual_class_confidence: verdict.confidence,
     txt_relative: txt.relative,
     txt_url: txt.url,
   }
@@ -71,7 +83,7 @@ export const videoReverseScriptExecutor: ToolExecutor = {
       label: { zh: '视频', en: 'Video' },
       hint: { zh: '支持常见视频格式；会先用 ffmpeg 抽取关键帧。', en: 'Common video formats are supported; key frames are extracted with ffmpeg first.' },
     },
-    { key: 'model', type: 'model', modelKind: 'vision', label: { zh: '视觉模型', en: 'Vision model' }, hint: { zh: '留空使用 AIPDD 网关默认文本/视觉模型。', en: 'Leave empty to use the gateway default model.' } },
+    { key: 'model', type: 'model', modelKind: 'vision', label: { zh: '视觉模型', en: 'Vision model' }, hint: modelFieldHint() },
     {
       key: 'prompt',
       type: 'textarea',

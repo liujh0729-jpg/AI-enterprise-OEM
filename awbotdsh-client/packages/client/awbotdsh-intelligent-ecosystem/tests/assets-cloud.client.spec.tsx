@@ -53,4 +53,25 @@ describe('digital assets cloud tab feedback', () => {
       expect(screen.getByText('还没有绑定平台账号：请先完成设备绑定，或切换到 OSS 来源')).toBeTruthy()
     })
   })
+
+  it('never renders, opens or copies a non-http(s) asset url', async () => {
+    stubFetch('ok')
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const writeText = vi.fn(async () => undefined)
+    vi.stubGlobal('navigator', { ...window.navigator, clipboard: { writeText } })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response
+      if (url.endsWith('/status')) return ok(STATUS)
+      if (url.endsWith('/cloud')) return ok({ source: 'platform', items: [{ id: 2, name: '恶意链接.bin', url: 'javascript:alert(1)' }], total: 1 })
+      if (url.endsWith('/local')) return ok({ items: [] })
+      return ok({})
+    }))
+    await openCloudTab()
+    expect(await screen.findByText('恶意链接.bin')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: zh['assets.openOriginal'] })).toBeNull()
+    expect(screen.queryByRole('button', { name: zh['assets.copyLink'] })).toBeNull()
+    expect(open).not.toHaveBeenCalled()
+    expect(writeText).not.toHaveBeenCalled()
+  })
 })

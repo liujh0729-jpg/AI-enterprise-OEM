@@ -7,7 +7,13 @@ import { CanvasGraph, graphColors } from './canvas.js'
 
 const htmlEscapes: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
 const esc = (value: string | number | null | undefined) => String(value ?? '').replace(/[&<>"']/g, c => htmlEscapes[c] ?? c)
-const names: Record<string, string> = { note: '笔记', method: '方法', pitfall: '踩坑', project: '项目' }
+const names: Record<string, string> = { note: '笔记', method: '方法', pitfall: '踩坑', project: '项目', tool: '工具' }
+/** 节点类型显示名：未登记中文名的类型退回类型键本身。 */
+export const kindName = (kind: string) => names[kind] ?? kind
+/** 图例项由 graphColors 生成，新增节点类型只需在 canvas.graphColors 登记颜色。 */
+export function graphLegend(kinds: Set<string>, countOf: (kind: string) => number): string {
+  return Object.keys(graphColors).map(kind => `<button type="button" data-graph-kind="${kind}" aria-pressed="${kinds.has(kind)}"><i style="background:${graphColors[kind]}"></i>${kindName(kind)} ${countOf(kind)}</button>`).join('')
+}
 export interface GraphViewState {
   layout: Layout
   selected: string
@@ -16,7 +22,8 @@ export interface GraphViewState {
   networkRotation: number
   activityEnabled?: boolean
 }
-export const newGraphState = (): GraphViewState => ({ layout: 'sphere', networkRotation: 0, selected: '', text: '', kinds: new Set(Object.keys(names)) })
+// 默认筛选覆盖所有可绘制的节点类型（含 tool），否则该类节点恒为非激活且永不显示标签。
+export const newGraphState = (): GraphViewState => ({ layout: 'sphere', networkRotation: 0, selected: '', text: '', kinds: new Set(Object.keys(graphColors)) })
 export function graphMarkup(title = '知识图谱') {
   return `<section class="wx-graph" aria-label="${esc(title)}"><div class="wx-graph-head"><h2>${esc(title)}</h2><span class="wx-graph-loading">正在读取本地关系…</span></div></section>`
 }
@@ -89,7 +96,7 @@ export class GraphView {
       </div><div class="wx-graph-rotation" hidden>
       <label>网络旋转 <input type="range" min="-180" max="180" step="1" value="0" aria-label="网络旋转角度"><output>0°</output></label>
       <span>Shift＋拖拽旋转 · 普通拖拽平移 · 滚轮缩放</span>
-      </div><div class="wx-graph-legend">${Object.entries(names).map(([kind, name]) => `<button type="button" data-graph-kind="${kind}" aria-pressed="${this.state.kinds.has(kind)}"><i style="background:${graphColors[kind]}"></i>${name} ${data.nodes.filter(n=>n.kind===kind).length}</button>`).join('')}</div>
+      </div><div class="wx-graph-legend">${graphLegend(this.state.kinds, kind => data.nodes.filter(n=>n.kind===kind).length)}</div>
       <p class="wx-graph-activity-status" aria-live="polite">等待知识使用事件</p><p class="wx-graph-count">${raw.total} 个条目 · 已加载 ${data.nodes.length} 个真实节点 · ${data.edges.length} 条关系 · ${raw.clusters.length} 个分组</p>
       <div class="wx-graph-body"><canvas class="wx-graph-canvas" aria-label="知识关系图；下方节点列表提供等价键盘操作"></canvas>
       <aside class="wx-graph-info" aria-live="polite">点击节点查看关联信息</aside></div>
@@ -148,7 +155,7 @@ export class GraphView {
     this.engine?.setFilter(this.state.text, this.state.kinds)
     const rows = this.data?.nodes.filter(node => this.state.kinds.has(node.kind) && (!this.state.text || (node.title + ' ' + node.tags.join(' ')).toLocaleLowerCase().includes(this.state.text.toLocaleLowerCase()))) || []
     const list = this.element.querySelector('[data-graph-list]')
-    if (list) list.innerHTML = rows.slice(0,this.listLimit).map(node=>`<button type="button" data-graph-node="${esc(node.id)}">${esc(node.title)}<small>${names[node.kind]} · ${esc(node.status)}</small></button>`).join('')
+    if (list) list.innerHTML = rows.slice(0,this.listLimit).map(node=>`<button type="button" data-graph-node="${esc(node.id)}">${esc(node.title)}<small>${kindName(node.kind)} · ${esc(node.status)}</small></button>`).join('')
     const more = this.element.querySelector<HTMLButtonElement>('[data-graph-action="more-list"]')
     if (more) { more.hidden = rows.length <= this.listLimit; more.textContent = `继续显示节点（${Math.min(rows.length,this.listLimit)} / ${rows.length}）` }
   }
@@ -171,7 +178,7 @@ export class GraphView {
     const info = this.element.querySelector('.wx-graph-info')
     if (!node || !info) return
     const cluster = id.startsWith('cluster:')
-    info.innerHTML = `<strong>${esc(node.title)}</strong><p>${cluster ? '聚合簇' : names[node.kind]} · ${esc(node.status)}</p><p>${esc(node.project || '未分配项目')}</p><small>更新：${esc(node.updatedAt || '未记录')}<br>关联数量：${node.degree}</small>
+    info.innerHTML = `<strong>${esc(node.title)}</strong><p>${cluster ? '聚合簇' : kindName(node.kind)} · ${esc(node.status)}</p><p>${esc(node.project || '未分配项目')}</p><small>更新：${esc(node.updatedAt || '未记录')}<br>关联数量：${node.degree}</small>
       ${this.activityDetail(id)}<button type="button" data-graph-open="${esc(id)}">${cluster ? '展开成员' : '打开详情'}</button>`
   }
   private activityDetail(id: string) {

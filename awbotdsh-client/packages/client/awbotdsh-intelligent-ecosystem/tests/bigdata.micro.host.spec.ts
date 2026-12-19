@@ -95,6 +95,9 @@ describe('micro edge coverage', () => {
     expect(await wm.traces({ code })).toHaveLength(1)
     expect(await wm.traces({ requester: 'r2' })).toHaveLength(1)
     expect(await wm.traces({})).toHaveLength(2)
+    // 非法 limit 不能拼进 SQL：NaN/负数一律回落到合法区间
+    expect(await wm.traces({ limit: Number.NaN })).toHaveLength(2)
+    expect(await wm.traces({ limit: -5 })).toHaveLength(1)
     await wm.purge()
     wm.close()
   })
@@ -248,5 +251,31 @@ describe('micro edge coverage', () => {
     await route.handler(request('POST', JSON.stringify({ jsonrpc: '2.0', id: 1, method: 42 })), odd.res as never)
     expect(odd.text()).toContain('-32601')
     expect(() => new P2PError('P2P_NO_LICENSE')).not.toThrow()
+  })
+
+  it('mcp: declares scene required for query and guides non-protocol failures', async () => {
+    const service = {
+      acceptsToken: () => true,
+      query: async () => { throw new Error('boom') },
+    }
+    const ctx = new Context()
+    Object.defineProperty(ctx, 'effect', { value: (fn: () => unknown) => { fn() } })
+    const routes: WebRoute[] = []
+    ctx.provide('webServer', { register(route: WebRoute) { routes.push(route); return () => {} } } as never)
+    registerBigdataMcp(ctx, service as never)
+    const route = routes[0]
+    if (!route) throw new Error('missing mcp route')
+    let body = ''
+    const res = { writeHead: () => res, end: (chunk?: string) => { body += chunk ?? '' } }
+    const request = (payload: unknown): never => Object.assign(Readable.from([JSON.stringify(payload)]), { method: 'POST', url: '/intelligent-work/mcp', headers: { authorization: 'Bearer k' } }) as never
+    // MCP 调用方不是 owner/tool，scene 必须由 schema 声明为必填
+    await route.handler(request({ jsonrpc: '2.0', id: 1, method: 'tools/list' }), res as never)
+    const tools = (JSON.parse(body) as { result: { tools: Array<{ name: string; inputSchema: { required?: string[] } }> } }).result.tools
+    expect(tools.find(tool => tool.name === 'bigdata_query')?.inputSchema.required).toEqual(['dataset', 'scene'])
+    body = ''
+    await route.handler(request({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'bigdata_query', arguments: { dataset: 'd', scene: 's' } } }), res as never)
+    const result = (JSON.parse(body) as { result: { isError: boolean; content: Array<{ text: string }> } }).result
+    expect(result.isError).toBe(true)
+    expect(JSON.parse(result.content[0]?.text ?? '{}')).toMatchObject({ error_code: 'BIGDATA_ERROR', guidance: expect.stringContaining('P2P 设置') as unknown as string })
   })
 })

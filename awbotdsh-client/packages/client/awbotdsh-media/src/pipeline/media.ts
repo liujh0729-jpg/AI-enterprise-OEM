@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { join, relative } from 'node:path'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import type { Artifact, ArtifactKind, ArtifactSlot, Channel, Cost, Provenance } from '../contract/artifact.js'
 import { isId, newJobStepId, type JobId, type ProjectId } from '../contract/ids.js'
 import type { JobStepKind } from '../contract/job.js'
@@ -21,6 +21,7 @@ import {
 import type { EpisodeState, ProjectState } from '../types.js'
 import { episodeDir, projectDir, writeJson, writeText } from '../store.js'
 import type { PipelineContext } from './content.js'
+import { currentEncoder, h264Args } from './encoder.js'
 
 export interface MediaOptions {
   episodes?: number[]
@@ -82,7 +83,12 @@ function explicitText(value: unknown): string {
 }
 
 function absolute(pipe: PipelineContext, rel: string | undefined): string | null {
-  return rel ? join(projectDir(pipe.workspaceDir, pipe.project.id), rel) : null
+  if (!rel) return null
+  const root = projectDir(pipe.workspaceDir, pipe.project.id)
+  const file = join(root, rel)
+  const within = relative(resolve(root), resolve(file))
+  if (within === '' || within.startsWith('..') || isAbsolute(within)) throw new Error(`项目内路径越界：${rel}`)
+  return file
 }
 
 async function exists(file: string | null): Promise<boolean> {
@@ -1252,7 +1258,7 @@ async function composeEpisodeFile(
     // 指定分辨率时每段都要重编码成同一档位，否则拼接会因参数不一致失败。
     const scale = `scale='if(gt(iw,ih),-2,${profile.shortSide})':'if(gt(iw,ih),${profile.shortSide},-2)':flags=lanczos`
     const encode = profile.shortSide > 0
-      ? ['-vf', scale, '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-pix_fmt', 'yuv420p']
+      ? ['-vf', scale, ...h264Args(profile.shortSide, profile.shortSide, await currentEncoder({ ffmpegPath: 'ffmpeg', run: async args => runProcess('ffmpeg', args, pipe.signal, 60_000) }))]
       : ['-c:v', 'copy']
     for (const beat of episode.beats) {
       if (!beat.videoFile) continue
@@ -1348,9 +1354,10 @@ async function enhanceVideoLocal(pipe: PipelineContext, source: string, dest: st
     if (Math.min(width ?? 0, height ?? 0) >= side) return { engine: '本机 ffmpeg', from: before, to: before, skipped: `成片已是 ${before}，短边不低于 ${side}，无需放大` }
   }
   const scale = `scale='if(gt(iw,ih),-2,${side})':'if(gt(iw,ih),${side},-2)':flags=lanczos`
+  const codec = h264Args(side, side, await currentEncoder({ ffmpegPath: 'ffmpeg', run: async args => runProcess('ffmpeg', args, pipe.signal, 60_000) }))
   const result = await runProcess('ffmpeg', [
     '-y', '-i', source, '-vf', `${scale},unsharp=5:5:0.6:5:5:0.0`,
-    '-c:v', 'libx264', '-preset', 'slow', '-crf', '17', '-pix_fmt', 'yuv420p',
+    ...codec,
     '-c:a', 'copy', '-movflags', '+faststart', dest,
   ], pipe.signal, 30 * 60 * 1000)
   if (result.code !== 0) throw new Error(result.stderr.slice(-600) || 'ffmpeg 增强失败')

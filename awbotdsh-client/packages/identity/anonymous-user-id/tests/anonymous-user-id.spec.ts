@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -35,6 +35,12 @@ describe('getOrCreateAnonymousUserId', () => {
     const home = join(tempHome(), 'nested', 'home')
     const id = getOrCreateAnonymousUserId({ env: { DSH_HOME: home } })
     expect(readFileSync(join(home, ANONYMOUS_USER_ID_FILE_NAME), 'utf8')).toBe(`${id}\n`)
+  })
+
+  it.skipIf(process.platform === 'win32')('creates the id file readable only by its owner', () => {
+    const home = tempHome()
+    getOrCreateAnonymousUserId({ env: { DSH_HOME: home } })
+    expect(statSync(join(home, ANONYMOUS_USER_ID_FILE_NAME)).mode & 0o777).toBe(0o600)
   })
 
   it('returns the persisted id on subsequent calls, tolerating surrounding whitespace', () => {

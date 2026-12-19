@@ -100,6 +100,10 @@ export function normalizeSettings(raw: unknown, base: MarketingSettings = defaul
     modelBindings: bindings,
     wechat: wechatOf(input.wechat, base.wechat),
     objectionPush: { wecomWebhookRef },
+    // hub 设置由 hub-settings 归一化；这里只保留可序列化的对象，避免旧数据被整段丢弃。
+    ...(input.hub && typeof input.hub === 'object' && !Array.isArray(input.hub)
+      ? { hub: input.hub as Record<string, unknown> }
+      : base.hub === undefined ? {} : { hub: base.hub }),
   }
 }
 

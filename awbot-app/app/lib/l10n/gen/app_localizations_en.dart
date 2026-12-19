@@ -2168,6 +2168,11 @@ class L10nEn extends L10n {
   String get awbotDirectPaired => 'Direct link established; messages go both ways';
 
   @override
+  String awbotMachineCode(String code) {
+    return 'This phone\'s machine code $code';
+  }
+
+  @override
   String get awbotDirectReplyFailed => 'The local engine is not running: the message arrived but was not executed';
 
   @override
@@ -7519,6 +7524,9 @@ class L10nEn extends L10n {
 
   @override
   String get engineProvidersOfficial => 'Official';
+
+  @override
+  String get engineProvidersDeepSeekModel => 'DeepSeek model';
 
   @override
   String get engineProvidersAipdd => 'AIPDD models';
@@ -16879,6 +16887,10 @@ class L10nEn extends L10n {
   String get remoteAwbotPaired => 'Paired; tap to switch';
 
   @override
+  String get remoteDirectPlaintextHint =>
+      'Direct links on a local network send data in plain HTTP, so the token can be sniffed by other devices on that network. Use only on a trusted network.';
+
+  @override
   String get remoteDirectTunnelFailed => 'The direct tunnel is down: this computer offered no usable channel';
 
   @override
@@ -17608,6 +17620,47 @@ class L10nEn extends L10n {
 
   @override
   String get searchKwRemoteCompactHistory => 'compact slim lite history tools transfer bandwidth remote';
+
+  @override
+  String get remoteUnbindTitle => 'Unbind this server?';
+
+  @override
+  String remoteUnbindBody(String origin) {
+    return 'This phone will no longer be able to reach $origin.';
+  }
+
+  @override
+  String get remoteUnbind => 'Unbind';
+
+  @override
+  String get remoteRemove => 'Remove';
+
+  @override
+  String get remoteSwitch => 'Switch';
+
+  @override
+  String get remoteCurrentServer => 'Current server';
+
+  @override
+  String get remoteBoundServers => 'Bound servers';
+
+  @override
+  String get remoteBindCodeLabel => 'Binding code';
+
+  @override
+  String get remoteBindCodeHint => 'XXXX-XXXX (created in the platform’s “My devices”)';
+
+  @override
+  String get remoteBindWithCode => 'Bind with code';
+
+  @override
+  String get remoteClaimInvalid => 'Enter the server address and a XXXX-XXXX binding code';
+
+  @override
+  String get remoteUnbindFailed => 'Unbind failed';
+
+  @override
+  String get remoteOrAccountLogin => 'Or sign in with your account (fallback)';
 
   @override
   String get remotePairEntry => 'Pair a computer by scanning';
@@ -21720,6 +21773,48 @@ class L10nEn extends L10n {
 
   @override
   String get tavernReportCounts => 'Contains';
+
+  @override
+  String get tavernCountWorldInfoBooks => 'Lorebooks';
+
+  @override
+  String get tavernCountEntriesStored => 'Lorebook entries';
+
+  @override
+  String get tavernCountEntriesEnabled => 'Entries on';
+
+  @override
+  String get tavernCountEntriesDisabled => 'Entries off';
+
+  @override
+  String get tavernCountRegexScripts => 'Regex scripts';
+
+  @override
+  String get tavernCountRegexIncompatible => 'Regex that will not run';
+
+  @override
+  String get tavernCountScripts => 'Scripts';
+
+  @override
+  String get tavernCountHelperScripts => 'Helper scripts';
+
+  @override
+  String get tavernCountHtmlFragments => 'HTML fragments';
+
+  @override
+  String get tavernCountAssets => 'Assets';
+
+  @override
+  String get tavernCountEmbeddedFiles => 'Embedded files';
+
+  @override
+  String get tavernCountPrompts => 'Prompts';
+
+  @override
+  String get tavernCountMacroOccurrences => 'Macros';
+
+  @override
+  String get tavernCountDecoratorLines => 'Decorators';
 
   @override
   String get tavernReportFindings => 'Not run, or worth a look';

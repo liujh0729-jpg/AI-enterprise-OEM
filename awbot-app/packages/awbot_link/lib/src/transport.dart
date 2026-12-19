@@ -48,7 +48,13 @@ final class HttpAWBotTransport implements AWBotTransport {
   final HttpClient _client;
 
   /// Only used by the app when it points the phone at a dev server on the LAN.
-  void allowInsecureCertificates() => _client.badCertificateCallback = (_, _, _) => true;
+  ///
+  /// Still restricted to loopback / private hosts so a mis-set base URL can never
+  /// turn certificate checking off for a public host.
+  void allowInsecureCertificates() {
+    if (!isPrivateHost(base.host)) return;
+    _client.badCertificateCallback = (_, _, _) => true;
+  }
 
   void close() => _client.close(force: true);
 
@@ -83,6 +89,9 @@ final class HttpAWBotTransport implements AWBotTransport {
 }
 
 /// Validates what the connection page typed in: an origin with a host and http(s).
+///
+/// Plain `http` is only accepted for loopback / private hosts (LAN dev
+/// servers); a public host must use `https`.
 Uri normalizeBaseUrl(String raw) {
   final uri = Uri.tryParse(raw.trim());
   if (uri == null) {
@@ -94,5 +103,37 @@ Uri normalizeBaseUrl(String raw) {
   if (uri.host.isEmpty) {
     throw ArgumentError.value(raw, 'baseUrl', '站点地址缺少域名');
   }
+  if (uri.scheme == 'http' && !isPrivateHost(uri.host)) {
+    throw ArgumentError.value(raw, 'baseUrl', '公网地址必须使用 https://，http:// 仅限本机或局域网');
+  }
   return uri.replace(path: uri.path.endsWith('/') ? uri.path.substring(0, uri.path.length - 1) : uri.path);
+}
+
+/// Loopback, link-local or RFC 1918 private address, by literal or by host name.
+///
+/// Kept in sync with the private copy in `dsh_remote/lib/src/server/server_api.dart`
+/// (`_isPrivateHost`): the two packages do not depend on each other, so a change
+/// here must be mirrored there (and vice versa).
+bool isPrivateHost(String host) {
+  final literal = host.startsWith('[') && host.endsWith(']') ? host.substring(1, host.length - 1) : host;
+  final address = InternetAddress.tryParse(literal);
+  if (address == null) {
+    // Only `localhost` is trustworthy by name: `.local` (mDNS) and `.test` can be
+    // claimed by another host on the network or resolved to a public address.
+    return host == 'localhost';
+  }
+  final bytes = address.rawAddress;
+  if (address.type == InternetAddressType.IPv6) {
+    return (bytes[0] & 0xfe) == 0xfc ||
+        (bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80) ||
+        (bytes.last == 1 && bytes.take(15).every((byte) => byte == 0));
+  }
+  final a = bytes[0];
+  final b = bytes[1];
+  return a == 10 ||
+      a == 127 ||
+      (a == 172 && b >= 16 && b <= 31) ||
+      (a == 192 && b == 168) ||
+      (a == 169 && b == 254) ||
+      (a == 100 && b >= 64 && b <= 127);
 }

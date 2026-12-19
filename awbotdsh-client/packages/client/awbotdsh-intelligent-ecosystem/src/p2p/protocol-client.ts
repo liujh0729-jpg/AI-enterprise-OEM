@@ -443,7 +443,12 @@ export class ProtocolClient {
       throw new P2PError('P2P_UPSTREAM_UNAVAILABLE', error instanceof Error ? error.message : String(error), { retryable: true })
     }
     if (!response.ok) throw await errorFromResponse(response, `delta ${seq} HTTP ${response.status}`)
-    return { body: Buffer.from(await response.arrayBuffer()), sha256: (response.headers.get('x-delta-sha256') ?? '').toLowerCase() }
+    // 与 piece 同一硬上限：对端返回巨型 Delta 时拒绝，而不是整块读进内存。
+    const declared = Number(response.headers.get('content-length') ?? 0)
+    if (declared > P2P_LIMITS.pieceBytesMax) throw new P2PError('P2P_QUOTA_EXCEEDED', `delta ${seq} 声明 ${declared} 字节`)
+    const body = Buffer.from(await response.arrayBuffer())
+    if (body.length > P2P_LIMITS.pieceBytesMax) throw new P2PError('P2P_QUOTA_EXCEEDED', `delta ${seq} 返回 ${body.length} 字节`)
+    return { body, sha256: (response.headers.get('x-delta-sha256') ?? '').toLowerCase() }
   }
 
   /** 提交增长事件；母机回执（accepted/staging/rejected）原样返回给调用方写回执表。 */

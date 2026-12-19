@@ -1,7 +1,9 @@
 import { unlink } from 'node:fs/promises'
 import { extname } from 'node:path'
 import type { ToolExecutor, ToolField } from '../fields.js'
+import { modelFieldHint } from '../fields.js'
 import type { ToolFile, ToolRun } from '../run.js'
+import { quoteFilterPath } from '../../media/filter-escape.js'
 import { flag, oneOf, text, uploads, type UploadedInput } from './shared.js'
 
 const FPS = 30
@@ -310,11 +312,6 @@ function planClips(materials: readonly MixMaterial[], clipCap: number, targetSec
 // ffmpeg stages
 // --------------------------------------------------------------------------- //
 
-/** Escape a filesystem path for a filtergraph option: forward slashes, drive colon, quotes. */
-function escapeFilterPath(path: string): string {
-  return path.split('\\').join('/').replace(/:/g, '\\:').replace(/'/g, "\\'")
-}
-
 function concatListLine(path: string): string {
   return `file '${path.split('\\').join('/').replace(/'/g, "'\\''")}'`
 }
@@ -427,7 +424,7 @@ async function mixFinal(input: {
   }
   let videoLabel = '0:v:0'
   if (input.burnSubtitles) {
-    filters.push(`[0:v]subtitles=filename='${escapeFilterPath(input.srtPath)}':force_style='${input.style}'[v]`)
+    filters.push(`[0:v]subtitles=filename=${quoteFilterPath(input.srtPath)}:force_style='${input.style}'[v]`)
     videoLabel = '[v]'
   }
   args.push(
@@ -631,10 +628,10 @@ const fields: readonly ToolField[] = [
     type: 'model',
     modelKind: 'text',
     label: { zh: '文案模型', en: 'Script model' },
-    hint: { zh: '只在生成文案时使用；留空跟随 DSH 默认模型。', en: 'Only used when generating the script; empty follows the DSH default model.' },
+    hint: modelFieldHint({ zh: '只在生成文案时使用', en: 'Only used when generating the script' }),
     section: { zh: '文案与配音', en: 'Script and narration' },
   },
-  { key: 'model_audio', type: 'model', modelKind: 'audio', label: { zh: '语音模型', en: 'Speech model' }, hint: { zh: '留空由网关自动选择可用语音模型。', en: 'Leave empty to let the gateway choose a speech model.' } },
+  { key: 'model_audio', type: 'model', modelKind: 'audio', label: { zh: '语音模型', en: 'Speech model' }, hint: modelFieldHint() },
   { key: 'voice', type: 'text', label: { zh: '音色', en: 'Voice' }, placeholder: { zh: '音色 ID，如 alloy；留空用模型默认', en: 'Voice id, e.g. alloy; empty uses the model default' } },
   {
     key: 'aspect',

@@ -10,6 +10,7 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
     page: () => any
     back: () => boolean
     openFile: (request: { path: string; sessionId: string }) => void
+    openById: (id: any) => void
   } {
     var h = kit.h
     var t = kit.t
@@ -18,6 +19,7 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
     var reportError = kit.reportError
     var formatTime = kit.formatTime
     var render = kit.render
+    var showModal = kit.showModal
 
     /** 共享图标：图标库未加载时退回原字符/文案，保证脚本单独可用。 */
     function iconOr (name: string, fallback: string): any {
@@ -43,6 +45,10 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
       aiInstruction: '',
       aiScope: 'slide',
       aiPreview: null,
+      aiQueue: [],
+      checkIssues: [],
+      checkCounts: null,
+      checkDone: false,
       revisions: [],
       aiTopic: '',
       aiPages: '',
@@ -56,7 +62,10 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
       notesOpen: true,
       transition: 'none',
       presentFade: false,
+      presenterMode: false,
+      presentTimer: null,
       newSlideTemplate: 'title',
+      dragSlideId: '',
       presentNode: null,
       zoom: 1,
       busy: false,
@@ -202,6 +211,59 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
       })
     }
 
+    /** 打开本地演示：.pptx 解析为画布模型，.json 读取 v2 项目文件。 */
+    function importPptxFile (file: any): void {
+      if (!file || D.busy) return
+      var name = String(file.name || '')
+      var isJson = /\.json$/i.test(name)
+      if (!isJson && !/\.pptx?$/i.test(name)) {
+        toast(t('pp2.importPptxFailed'), 'error')
+        return
+      }
+      D.busy = true
+      D.error = ''
+      render()
+      var reader = new FileReader()
+      reader.onerror = function () {
+        D.busy = false
+        D.error = t('pp2.importPptxFailed')
+        render()
+      }
+      if (isJson) {
+        reader.onload = function () {
+          api('import', { doc: String(reader.result || '') }).then(function (deck: any) {
+            D.busy = false
+            D.decks = null
+            if (deck && deck.id) openDeck(deck.id)
+            else render()
+          }).catch(function (error) {
+            D.busy = false
+            D.error = errorText(error)
+            reportError(error)
+            render()
+          })
+        }
+        reader.readAsText(file)
+        return
+      }
+      reader.onload = function () {
+        var dataUrl = String(reader.result || '')
+        var base64 = dataUrl.slice(dataUrl.indexOf(',') + 1)
+        api('import-pptx', { base64: base64, title: name.replace(/\.[^.]+$/, ''), filename: name }).then(function (deck) {
+          D.busy = false
+          D.decks = null
+          if (deck && deck.id) openDeck(deck.id)
+          else render()
+        }).catch(function (error) {
+          D.busy = false
+          D.error = errorText(error)
+          reportError(error)
+          render()
+        })
+      }
+      reader.readAsDataURL(file)
+    }
+
     function removeDeck (deck: any): void {
       if (!deck) return
       if (!window.confirm(t('pp2.deleteConfirm'))) return
@@ -245,7 +307,17 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
             h('h2', { class: 'pp2-head-title' }, t('pp2.title')),
             h('p', { class: 'muted' }, t('pp2.desc'))),
           h('div', { class: 'pp2-head-actions' },
-            h('button', { class: 'btn primary', disabled: D.busy, onclick: createDeck }, t('pp2.newBlank')))),
+            h('button', { class: 'btn primary', disabled: D.busy, onclick: createDeck }, t('pp2.newBlank')),
+            h('label', { class: 'btn' }, t('pp2.open'),
+              h('input', {
+                type: 'file', class: 'file-input-hidden', accept: '.pptx,.ppt,.json',
+                onchange: function (event: any) {
+                  var input = event.target
+                  var file = input.files && input.files[0]
+                  input.value = ''
+                  if (file) importPptxFile(file)
+                },
+              })))),
         notice(),
         h('div', { class: 'panel' }, body))
     }
@@ -454,7 +526,7 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
      * 同源下载：先 fetch 字节流再走临时 <a download>，避免 iframe / Electron 里
      * 直接改 location 不落盘（或被沙箱拦截）。文件名优先取 Content-Disposition。
      */
-    function exportDeck (format: string): void {
+    function exportDeck (format: string, patch?: boolean): void {
       if (!D.deck || D.exporting) return
       var deckId = D.deck.id
       var requested = format === 'markdown' || format === 'md' ? 'markdown' : 'pptx'
@@ -463,7 +535,7 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
       D.error = ''
       render()
       flushEdits().then(function () {
-        return fetch('/api/intelligent-work/daily/download?what=ppt&id=' + encodeURIComponent(String(deckId)) + '&format=' + encodeURIComponent(requested), { credentials: 'same-origin' })
+        return fetch('/api/intelligent-work/daily/download?what=ppt&id=' + encodeURIComponent(String(deckId)) + '&format=' + encodeURIComponent(requested) + (patch ? '&patch=1' : ''), { credentials: 'same-origin' })
       }).then(function (response) {
         if (!response || !response.ok) {
           var read = response && typeof response.text === 'function' ? response.text() : Promise.resolve('')
@@ -645,102 +717,169 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
     function ribbon (): any {
       var hasSlide = Boolean(currentSlide())
       var busy = D.busy
-      return h('div', { class: 'pp2-ribbon-box' },
-        ribbonTabs(),
-        h('div', { class: 'pp2-ribbon' },
-          ribbonGroup(t('pp2.history'), [
-            ribbonButton('', t('pp2.undo'), function () { act('undo') }, { disabled: busy || !D.deck, icon: 'undo', iconFallback: '↶' }),
-            ribbonButton('', t('pp2.redo'), function () { act('redo') }, { disabled: busy || !D.deck, icon: 'redo', iconFallback: '↷' }),
-          ]),
-          ribbonGroup(t('pp2.slides'), [
-            h('select', {
-              class: 'pp2-ribbon-select', title: t('pp2.newSlideTemplate'), 'aria-label': t('pp2.newSlideTemplate'),
-              disabled: busy || !D.deck,
-              onchange: function (event: any) { D.newSlideTemplate = String(event.target.value); render() },
-            }, SLIDE_TEMPLATES.map(function (item) {
-              return h('option', { value: item.id, selected: D.newSlideTemplate === item.id }, t('pp2.tpl.' + item.id))
-            })),
-            ribbonButton(t('pp2.addSlide'), t('pp2.addSlide'), addSlide, { disabled: busy || !D.deck, icon: 'plus', iconFallback: '' }),
-            ribbonButton(t('pp2.duplicateSlide'), t('pp2.duplicateSlide'), function () { if (D.slideId) act('slide/duplicate', { slideId: D.slideId }) }, { disabled: busy || !hasSlide, icon: 'duplicate', iconFallback: '' }),
-            ribbonButton(t('pp2.removeSlide'), t('pp2.removeSlide'), removeSlide, { disabled: busy || !hasSlide, icon: 'trash', iconFallback: '' }),
-            ribbonButton('', t('pp2.moveUp'), function () { act('slide/move', { slideId: D.slideId, direction: 'up' }) }, { disabled: busy || !hasSlide, icon: 'arrowUp', iconFallback: '↑' }),
-            ribbonButton('', t('pp2.moveDown'), function () { act('slide/move', { slideId: D.slideId, direction: 'down' }) }, { disabled: busy || !hasSlide, icon: 'arrowDown', iconFallback: '↓' }),
-          ]),
-          D.ribbonTab === 'design' ? ribbonGroup(t('pp2.layoutGroup'), [
-            h('select', {
-              class: 'pp2-ribbon-select', title: t('pp2.themeStyle'), 'aria-label': t('pp2.themeStyle'),
-              disabled: busy || !D.deck,
-              onchange: function (event: any) { setDeckStyle(String(event.target.value)) },
-            }, (D.styles || []).map(function (style: any) {
-              return h('option', { value: style.id, title: style.desc || '', selected: D.deck && D.deck.styleId === style.id }, style.name || style.id)
-            })),
-            h('select', {
-              class: 'pp2-ribbon-select', title: t('pp2.layoutGroup'), disabled: busy || !hasSlide,
-              onchange: function (event: any) { setSlideKind(String(event.target.value)) },
-            }, ['cover', 'section', 'content', 'blank'].map(function (kind: string) {
-              var slide = currentSlide()
-              return h('option', { value: kind, selected: slide && slide.kind === kind }, t('pp2.kind.' + kind))
-            })),
-            h('input', {
-              type: 'color', title: t('pp2.background'), 'aria-label': t('pp2.background'),
-              value: (currentSlide() && currentSlide().background) || '#ffffff', disabled: busy || !hasSlide,
-              onchange: function (event: any) { setSlideBackground(String(event.target.value)) },
-            }),
-          ]) : null,
-          D.ribbonTab === 'insert' ? ribbonGroup(t('pp2.insertGroup'), [
-            ribbonButton(t('pp2.addText'), t('pp2.addText'), function () { addElement('text') }, { disabled: busy || !hasSlide, icon: 'text', iconFallback: '' }),
-            ribbonButton(t('pp2.addRect'), t('pp2.addRect'), function () { addElement('rect') }, { disabled: busy || !hasSlide, icon: 'rect', iconFallback: '' }),
-            ribbonButton(t('pp2.addEllipse'), t('pp2.addEllipse'), function () { addElement('ellipse') }, { disabled: busy || !hasSlide, icon: 'ellipse', iconFallback: '' }),
-            ribbonButton(t('pp2.addImage'), t('pp2.addImage'), addImage, { disabled: busy || !hasSlide, icon: 'image', iconFallback: '' }),
-          ]) : null,
-          D.ribbonTab === 'animate' ? ribbonGroup(t('pp2.present'), [
-            h('select', {
-              class: 'pp2-ribbon-select', title: t('pp2.transition'), 'aria-label': t('pp2.transition'),
-              onchange: function (event: any) { D.transition = String(event.target.value); render() },
-            }, ['none', 'fade'].map(function (id: string) {
-              return h('option', { value: id, selected: D.transition === id }, t('pp2.transition.' + id))
-            })),
-            h('span', { class: 'pp2-ribbon-hint' }, t('pp2.transitionHint')),
-            ribbonButton(t('pp2.present'), t('pp2.present'), startPresent, { disabled: busy || !hasSlide, icon: 'play', iconFallback: '▶' }),
-          ]) : null,
-          ribbonGroup(t('pp2.export'), [
-            ribbonButton(t('pp2.exportPptx'), t('pp2.exportPptx'), function () { exportDeck('pptx') }, { disabled: busy || D.exporting, icon: 'download', iconFallback: '' }),
-            ribbonButton(t('pp2.exportMd'), t('pp2.exportMd'), function () { exportDeck('markdown') }, { disabled: busy || D.exporting, icon: 'download', iconFallback: '' }),
-            ribbonButton(t('pp2.syncAsset'), t('pp2.syncAsset'), syncAsset, { disabled: busy, icon: 'cloud', iconFallback: '' }),
-            ribbonButton(t('pp2.nativeOpen'), t('pp2.nativeOpen'), openNative, { disabled: busy, icon: 'upload', iconFallback: '' }),
-          ]),
-          ribbonGroup(t('pp2.ai'), [
-            ribbonButton('', t('pp2.ai'), function () { D.aiOpen = !D.aiOpen; render(); if (D.aiOpen) loadRevisions() }, { active: D.aiOpen, icon: 'spark', iconFallback: '✦' }),
-          ])))
+      var groups: any[] = [
+        ribbonGroup(t('pp2.history'), [
+          ribbonButton('', t('pp2.undo'), function () { act('undo') }, { disabled: busy || !D.deck, icon: 'undo', iconFallback: '↶' }),
+          ribbonButton('', t('pp2.redo'), function () { act('redo') }, { disabled: busy || !D.deck, icon: 'redo', iconFallback: '↷' }),
+        ]),
+      ]
+      if (D.ribbonTab === 'home') {
+        groups.push(ribbonGroup(t('pp2.slides'), [
+          h('select', {
+            class: 'pp2-ribbon-select', title: t('pp2.newSlideTemplate'), 'aria-label': t('pp2.newSlideTemplate'),
+            disabled: busy || !D.deck,
+            onchange: function (event: any) { D.newSlideTemplate = String(event.target.value); render() },
+          }, SLIDE_TEMPLATES.map(function (item) {
+            return h('option', { value: item.id, selected: D.newSlideTemplate === item.id }, t('pp2.tpl.' + item.id))
+          })),
+          ribbonButton(t('pp2.addSlide'), t('pp2.addSlide'), addSlide, { disabled: busy || !D.deck, icon: 'plus', iconFallback: '' }),
+          ribbonButton(t('pp2.duplicateSlide'), t('pp2.duplicateSlide'), function () { if (D.slideId) act('slide/duplicate', { slideId: D.slideId }) }, { disabled: busy || !hasSlide, icon: 'duplicate', iconFallback: '' }),
+          ribbonButton(t('pp2.removeSlide'), t('pp2.removeSlide'), removeSlide, { disabled: busy || !hasSlide, icon: 'trash', iconFallback: '' }),
+          ribbonButton('', t('pp2.moveUp'), function () { act('slide/move', { slideId: D.slideId, direction: 'up' }) }, { disabled: busy || !hasSlide, icon: 'arrowUp', iconFallback: '↑' }),
+          ribbonButton('', t('pp2.moveDown'), function () { act('slide/move', { slideId: D.slideId, direction: 'down' }) }, { disabled: busy || !hasSlide, icon: 'arrowDown', iconFallback: '↓' }),
+        ]))
+        groups.push(ribbonGroup(t('pp2.export'), [
+          ribbonButton(t('pp2.exportPptx'), t('pp2.exportPptx'), function () { exportDeck('pptx') }, { disabled: busy || D.exporting, icon: 'download', iconFallback: '' }),
+          ribbonButton(t('pp2.exportMd'), t('pp2.exportMd'), function () { exportDeck('markdown') }, { disabled: busy || D.exporting, icon: 'download', iconFallback: '' }),
+          ribbonButton(t('pp2.exportPatch'), t('pp2.exportPatch'), function () { exportDeck('pptx', true) }, { disabled: busy || D.exporting, icon: 'download', iconFallback: '' }),
+          ribbonButton(t('pp2.syncAsset'), t('pp2.syncAsset'), syncAsset, { disabled: busy, icon: 'cloud', iconFallback: '' }),
+          ribbonButton(t('pp2.nativeOpen'), t('pp2.nativeOpen'), openNative, { disabled: busy, icon: 'upload', iconFallback: '' }),
+        ]))
+      } else if (D.ribbonTab === 'design') {
+        groups.push(ribbonGroup(t('pp2.layoutGroup'), [
+          h('select', {
+            class: 'pp2-ribbon-select', title: t('pp2.themeStyle'), 'aria-label': t('pp2.themeStyle'),
+            disabled: busy || !D.deck,
+            onchange: function (event: any) { setDeckStyle(String(event.target.value)) },
+          }, (D.styles || []).map(function (style: any) {
+            return h('option', { value: style.id, title: style.desc || '', selected: D.deck && D.deck.styleId === style.id }, style.name || style.id)
+          })),
+          h('select', {
+            class: 'pp2-ribbon-select', title: t('pp2.layoutGroup'), disabled: busy || !hasSlide,
+            onchange: function (event: any) { setSlideKind(String(event.target.value)) },
+          }, ['cover', 'section', 'content', 'blank'].map(function (kind: string) {
+            var slide = currentSlide()
+            return h('option', { value: kind, selected: slide && slide.kind === kind }, t('pp2.kind.' + kind))
+          })),
+          h('input', {
+            type: 'color', title: t('pp2.background'), 'aria-label': t('pp2.background'),
+            value: (currentSlide() && currentSlide().background) || '#ffffff', disabled: busy || !hasSlide,
+            onchange: function (event: any) { setSlideBackground(String(event.target.value)) },
+          }),
+          ribbonButton(t('pp2.master'), t('pp2.master'), openMasterDialog, { disabled: busy || !D.deck }),
+        ]))
+      } else if (D.ribbonTab === 'insert') {
+        groups.push(ribbonGroup(t('pp2.insertGroup'), [
+          ribbonButton(t('pp2.addText'), t('pp2.addText'), function () { addElement('text') }, { disabled: busy || !hasSlide, icon: 'text', iconFallback: '' }),
+          ribbonButton(t('pp2.addRect'), t('pp2.addRect'), function () { addElement('rect') }, { disabled: busy || !hasSlide, icon: 'rect', iconFallback: '' }),
+          ribbonButton(t('pp2.addEllipse'), t('pp2.addEllipse'), function () { addElement('ellipse') }, { disabled: busy || !hasSlide, icon: 'ellipse', iconFallback: '' }),
+          ribbonButton(t('pp2.addTable'), t('pp2.addTable'), function () { addElement('table') }, { disabled: busy || !hasSlide, icon: 'table', iconFallback: '' }),
+          ribbonButton(t('pp2.addChart'), t('pp2.addChart'), openChartDialog, { disabled: busy || !hasSlide, icon: 'table', iconFallback: '' }),
+          ribbonButton(t('pp2.moreShapes'), t('pp2.moreShapes'), openShapesDialog, { disabled: busy || !hasSlide, icon: 'rect', iconFallback: '' }),
+          ribbonButton(t('pp2.addImage'), t('pp2.addImage'), addImage, { disabled: busy || !hasSlide, icon: 'image', iconFallback: '' }),
+        ]))
+      } else if (D.ribbonTab === 'animate') {
+        groups.push(ribbonGroup(t('pp2.present'), [
+          h('select', {
+            class: 'pp2-ribbon-select', title: t('pp2.transition'), 'aria-label': t('pp2.transition'),
+            value: (currentSlide() && currentSlide().transition) || 'none',
+            onchange: function (event: any) {
+              if (!currentSlide()) return
+              var next = String(event.target.value)
+              saveSlide({ transition: next === 'none' ? '' : next })
+            },
+          }, ['none', 'fade', 'push', 'wipe'].map(function (id: string) {
+            return h('option', { value: id, selected: ((currentSlide() && currentSlide().transition) || 'none') === id }, t('pp2.transition.' + id))
+          })),
+          h('span', { class: 'pp2-ribbon-hint' }, t('pp2.transitionHint')),
+          ribbonButton(t('pp2.animations'), t('pp2.animations'), openAnimationDialog, { disabled: busy || !hasSlide }),
+          ribbonButton(t('pp2.present'), t('pp2.present'), function () { startPresent(false) }, { disabled: busy || !hasSlide, icon: 'play', iconFallback: '▶' }),
+          ribbonButton(t('pp2.presenter'), t('pp2.presenter'), function () { startPresent(true) }, { disabled: busy || !hasSlide, icon: 'play', iconFallback: '▶' }),
+        ]))
+      } else if (D.ribbonTab === 'ai') {
+        groups.push(ribbonGroup(t('pp2.ai'), [
+          ribbonButton(t('pp2.ai'), t('pp2.ai'), function () { D.aiOpen = !D.aiOpen; render(); if (D.aiOpen) loadRevisions() }, { active: D.aiOpen, icon: 'spark', iconFallback: '✦' }),
+          ribbonButton(t('pp2.checkLayout'), t('pp2.checkLayout'), function () { runPptCheck() }, { disabled: busy || !D.deck, icon: 'search', iconFallback: '' }),
+          ribbonButton(t('pp2.fixLayout'), t('pp2.fixLayout'), function () { fixPptLayout() }, { disabled: busy || !D.deck, icon: 'brush', iconFallback: '' }),
+        ]))
+      }
+      return h('div', { class: 'pp2-ribbon-box' }, ribbonTabs(), h('div', { class: 'pp2-ribbon' }, groups))
     }
 
     /**
      * 放映：画布全屏显示当前页，Esc 或点击退出。
      * 空格 / PageDown 前进，PageUp 后退，方向键左右上下切页；切换效果只是前端的淡入动画。
      */
-    function startPresent (): void {
+    function startPresent (presenter?: boolean): void {
       var slide = currentSlide()
       if (!slide) return
-      var fade = D.presentFade && D.transition === 'fade'
+      if (presenter !== undefined) D.presenterMode = presenter === true
+      var isPresenter = D.presenterMode === true
+      var transition = slide.transition || 'none'
+      var fade = D.presentFade && transition !== 'none'
       D.presentFade = false
-      var overlay = h('div', { class: 'pp2-present', tabindex: 0, onclick: stopPresent, onkeydown: function (event: any) {
-        if (event.key === 'Escape') { event.preventDefault(); stopPresent(); return }
-        if (event.key === ' ' || event.key === 'Spacebar' || event.key === 'PageDown' || event.key === 'ArrowRight' || event.key === 'ArrowDown' || event.key === 'Enter') {
-          event.preventDefault(); nextPresent(1); return
+      if (D.presentTimer) { clearInterval(D.presentTimer); D.presentTimer = null }
+      var list = slides()
+      var index = Math.max(0, slideIndex())
+      var nextSlide = list[index + 1] || null
+      var nextElements = nextSlide
+        ? elementsOf(nextSlide).sort(function (a: any, b: any) { return (Number(a.z) || 0) - (Number(b.z) || 0) })
+        : []
+      var renderOverlay = function (): void {
+        var current = currentSlide()
+        if (!current) return
+        var notes = isPresenter
+          ? h('aside', { class: 'pp2-presenter-panel' },
+            h('div', { class: 'pp2-presenter-block' },
+              h('strong', null, t('pp2.presenterTimer')),
+              h('span', { id: 'pp2-presenter-timer', class: 'pp2-presenter-timer' }, '00:00')),
+            h('div', { class: 'pp2-presenter-block' },
+              h('strong', null, t('pp2.presenterNotes')),
+              h('div', { class: 'pp2-presenter-notes' }, String(current.speakerNotes || '').trim() || t('pp2.presenterNoNotes'))),
+            h('div', { class: 'pp2-presenter-block' },
+              h('strong', null, t('pp2.presenterNext')),
+              nextSlide
+                ? h('div', { class: 'pp2-presenter-thumb', style: 'background:' + (nextSlide.background || styleColors().background || '#ffffff') },
+                  nextElements.map(thumbElement))
+                : h('div', { class: 'muted' }, '—')))
+          : null
+        var overlay = h('div', {
+          class: 'pp2-present' + (isPresenter ? ' pp2-present-mode-presenter' : ''), tabindex: 0,
+          onclick: function () { if (!isPresenter) stopPresent() },
+          onkeydown: function (event: any) {
+            if (event.key === 'Escape') { event.preventDefault(); stopPresent(); return }
+            if (event.key === ' ' || event.key === 'Spacebar' || event.key === 'PageDown' || event.key === 'ArrowRight' || event.key === 'ArrowDown' || event.key === 'Enter') {
+              event.preventDefault(); nextPresent(1); return
+            }
+            if (event.key === 'PageUp' || event.key === 'ArrowLeft' || event.key === 'ArrowUp' || event.key === 'Backspace') {
+              event.preventDefault(); nextPresent(-1)
+            }
+          },
+        },
+        h('div', { class: 'pp2-present-stage' },
+          h('div', { class: 'pp2-present-slide' },
+            h('div', { class: 'pp2-present-canvas' + (fade ? ' pp2-fade' : ''), style: css({ background: current.background || styleColors().background || '#ffffff' }) },
+              elementsOf(current).sort(function (a: any, b: any) { return (Number(a.z) || 0) - (Number(b.z) || 0) }).map(elementNode))),
+          notes),
+        h('div', { class: 'pp2-present-footer' },
+          h('span', { class: 'pp2-present-page' }, t('pp2.presentPage', { index: Math.max(0, slideIndex()) + 1, total: slides().length })),
+          h('span', { class: 'pp2-present-hint' }, t('pp2.presentHint'))))
+        document.body.appendChild(overlay)
+        D.presentNode = overlay
+        if (isPresenter) {
+          var started = Date.now()
+          D.presentTimer = setInterval(function () {
+            var node = document.getElementById('pp2-presenter-timer')
+            if (!node) return
+            var seconds = Math.floor((Date.now() - started) / 1000)
+            var mins = String(Math.floor(seconds / 60)).padStart(2, '0')
+            var secs = String(seconds % 60).padStart(2, '0')
+            node.textContent = mins + ':' + secs
+          }, 1000)
         }
-        if (event.key === 'PageUp' || event.key === 'ArrowLeft' || event.key === 'ArrowUp' || event.key === 'Backspace') {
-          event.preventDefault(); nextPresent(-1)
-        }
-      } },
-      h('div', { class: 'pp2-present-slide' },
-        h('div', { class: 'pp2-present-canvas' + (fade ? ' pp2-fade' : ''), style: css({ background: slide.background || styleColors().background || '#ffffff' }) },
-          elementsOf(slide).sort(function (a: any, b: any) { return (Number(a.z) || 0) - (Number(b.z) || 0) }).map(elementNode))),
-      h('div', { class: 'pp2-present-footer' },
-        h('span', { class: 'pp2-present-page' }, t('pp2.presentPage', { index: Math.max(0, slideIndex()) + 1, total: slides().length })),
-        h('span', { class: 'pp2-present-hint' }, t('pp2.presentHint'))))
-      document.body.appendChild(overlay)
-      D.presentNode = overlay
-      overlay.focus()
+        overlay.focus()
+      }
+      renderOverlay()
     }
 
     function nextPresent(delta: number): void {
@@ -754,13 +893,15 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
       if (D.presentNode && document.body.contains(D.presentNode)) {
         D.presentNode.remove()
         D.presentNode = null
-        startPresent()
+        startPresent(undefined)
       }
     }
 
     function stopPresent (): void {
+      if (D.presentTimer) { clearInterval(D.presentTimer); D.presentTimer = null }
       if (D.presentNode) D.presentNode.remove()
       D.presentNode = null
+      D.presenterMode = false
     }
 
     /** AI 预览 / 应用：dryRun 只显示摘要，应用后刷新整套文档。 */
@@ -776,6 +917,11 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
       api('apply', body).then(function (result) {
         if (result && result.deck) applyDeck(result.deck)
         D.aiPreview = Array.isArray(result && result.summary) ? result.summary : []
+        if (result && Array.isArray(result.issues)) {
+          D.checkIssues = result.issues
+          D.checkCounts = null
+          D.checkDone = true
+        }
         if (!dryRun) toast(t('pp2.aiApplied'), 'ok')
       }).catch(function (error) {
         D.error = errorText(error)
@@ -784,6 +930,88 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
         D.busy = false
         render()
       })
+    }
+
+    /** 调用后端检查版式，把问题展示在 AI 侧栏；点击问题可定位到页与元素。 */
+    function runPptCheck (): void {
+      if (!D.deck || D.busy) return
+      var deckId = D.deck.id
+      D.busy = true
+      D.error = ''
+      render()
+      api('check', { id: deckId }).then(function (result) {
+        if (!D.deck || D.deck.id !== deckId) return
+        D.checkIssues = result && Array.isArray(result.issues) ? result.issues : []
+        D.checkCounts = result && result.counts ? result.counts : null
+        D.checkDone = true
+        D.aiOpen = true
+        var counts = D.checkCounts || { error: 0, warning: 0, info: 0 }
+        toast(D.checkIssues.length ? t('office.issueCount', { errors: counts.error || 0, warnings: counts.warning || 0, infos: counts.info || 0 }) : t('office.noIssues'), D.checkIssues.length ? 'error' : 'ok')
+      }).catch(function (error) {
+        D.error = errorText(error)
+        reportError(error)
+      }).finally(function () {
+        D.busy = false
+        render()
+      })
+    }
+
+    /** 按后端返回的 suggest 一键修复版式，可撤销。 */
+    function fixPptLayout (): void {
+      if (!D.deck || D.busy) return
+      var deckId = D.deck.id
+      D.busy = true
+      D.error = ''
+      render()
+      api('fix', { id: deckId }).then(function (result) {
+        if (!D.deck || D.deck.id !== deckId) return
+        if (result && result.deck) applyDeck(result.deck)
+        D.checkIssues = result && Array.isArray(result.issues) ? result.issues : []
+        D.checkCounts = null
+        D.checkDone = true
+        D.aiOpen = true
+        var fixed = result && Array.isArray(result.fixed) ? result.fixed.length : 0
+        toast(fixed ? t('pp2.fixDone', { count: fixed }) : t('pp2.fixNone'), fixed ? 'ok' : 'info')
+      }).catch(function (error) {
+        D.error = errorText(error)
+        reportError(error)
+      }).finally(function () {
+        D.busy = false
+        render()
+      })
+    }
+
+    function issueBox (): any {
+      var issues = Array.isArray(D.checkIssues) ? D.checkIssues : []
+      if (!D.checkDone) return null
+      var counts = D.checkCounts || {
+        error: issues.filter(function (item: any) { return item.level === 'error' }).length,
+        warning: issues.filter(function (item: any) { return item.level === 'warning' }).length,
+        info: issues.filter(function (item: any) { return item.level === 'info' }).length,
+      }
+      return h('div', { class: 'office-check-box' },
+        h('div', { class: 'office-check-head' },
+          h('strong', null, t('office.issues')),
+          h('div', { class: 'row' },
+            h('button', { class: 'btn small ghost', disabled: D.busy, onclick: function () { runPptCheck() } }, t('office.recheck')),
+            h('button', { class: 'btn small ghost', disabled: D.busy, onclick: function () { fixPptLayout() } }, t('pp2.fixLayout')))),
+        h('div', { class: 'office-check-counts' }, t('office.issueCount', { errors: counts.error || 0, warnings: counts.warning || 0, infos: counts.info || 0 })),
+        issues.length
+          ? h('div', { class: 'office-check-list' }, issues.slice(0, 12).map(function (issue: any) {
+            return h('button', {
+              class: 'office-check-row office-level-' + String(issue.level || 'info'),
+              disabled: D.busy || !issue.slideId,
+              title: issue.message || '',
+              onclick: function () {
+                if (!issue.slideId) return
+                D.slideId = String(issue.slideId)
+                D.selected = issue.elementId ? String(issue.elementId) : ''
+                D.editingElement = ''
+                render()
+              },
+            }, h('span', { class: 'office-check-code' }, String(issue.path || '')), h('span', null, String(issue.message || '')))
+          }))
+          : h('div', { class: 'muted' }, t('office.noIssues')))
     }
 
     /** 生成整套初稿：主题 + 页数，AI 新建页面后保留可用页面。 */
@@ -799,6 +1027,9 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
         instruction: String(D.aiInstruction || '').trim() || undefined,
       }).then(function (result) {
         if (result && result.deck) applyDeck(result.deck)
+        D.checkIssues = result && Array.isArray(result.issues) ? result.issues : []
+        D.checkCounts = null
+        D.checkDone = true
         var failures = result && Array.isArray(result.failures) ? result.failures : []
         toast(failures.length ? t('pp2.aiPartial', { count: failures.length }) : t('pp2.aiGenerated'), failures.length ? 'error' : 'ok')
       }).catch(function (error) {
@@ -810,10 +1041,55 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
       })
     }
 
+    /** 把当前指令加入队列，稍后按需逐条执行。 */
+    function addAiQueue (): void {
+      var instruction = String(D.aiInstruction || '').trim()
+      if (!instruction) { toast(t('pp2.aiNeedInstruction'), 'error'); return }
+      if (!Array.isArray(D.aiQueue)) D.aiQueue = []
+      if (D.aiQueue.length >= 20) { toast(t('office.queueFull'), 'error'); return }
+      D.aiQueue.push(instruction)
+      D.aiInstruction = ''
+      render()
+    }
+
+    function aiQueueBox (): any {
+      var list = Array.isArray(D.aiQueue) ? D.aiQueue : []
+      if (!list.length) return null
+      return h('div', { class: 'office-queue-box' },
+        h('div', { class: 'office-queue-head' }, h('strong', null, t('office.queueTitle')), h('span', { class: 'muted' }, String(list.length))),
+        list.map(function (item: string, index: number) {
+          return h('div', { class: 'office-queue-row' },
+            h('span', { class: 'ellipsis', title: item }, String(index + 1) + '. ' + item),
+            h('button', {
+              class: 'btn small', disabled: D.busy,
+              onclick: function () {
+                if (D.busy) return
+                var next = D.aiQueue.splice(index, 1)[0]
+                if (typeof next !== 'string') return
+                D.aiInstruction = next
+                render()
+                runPptAi(false)
+              },
+            }, t('office.queueRun')),
+            h('button', {
+              class: 'btn small ghost', 'aria-label': t('common.delete'), disabled: D.busy,
+              onclick: function () { D.aiQueue.splice(index, 1); render() },
+            }, '×'))
+        }))
+    }
+
     function aiPanel (): any {
       if (!D.aiOpen) return null
+      var chips = [
+        { key: 'pp2.chipBeautify', prompt: '美化当前页：统一字体与配色，调整层级和间距，避免元素重叠与越界。' },
+        { key: 'pp2.chipShorten', prompt: '精简当前页文字：保留结论与关键数字，删掉重复和空话。' },
+        { key: 'pp2.chipStructure', prompt: '给当前页补一个清晰的结构：标题、三到五条要点与一句结论。' },
+      ]
       return h('aside', { class: 'pp2-ai' },
         h('h4', null, t('pp2.aiTitle')),
+        h('div', { class: 'office-quick-prompts', role: 'group', 'aria-label': t('office.quickPrompts') }, chips.map(function (chip: any) {
+          return h('button', { class: 'office-chip', type: 'button', disabled: D.busy, onclick: function () { D.aiInstruction = chip.prompt; render() } }, t(chip.key))
+        })),
         h('label', { class: 'field' }, h('span', { class: 'field-label' }, t('pp2.aiInstruction')),
           h('textarea', {
             rows: 3, value: D.aiInstruction,
@@ -826,10 +1102,13 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
               h('option', { value: 'deck', selected: D.aiScope === 'deck' }, t('pp2.aiScopeDeck'))))),
         h('div', { class: 'toolbar' },
           h('button', { class: 'btn small', disabled: D.busy, onclick: function () { runPptAi(true) } }, t('pp2.aiPreview')),
-          h('button', { class: 'btn small primary', disabled: D.busy, onclick: function () { runPptAi(false) } }, t('pp2.aiApply'))),
+          h('button', { class: 'btn small primary', disabled: D.busy, onclick: function () { runPptAi(false) } }, t('pp2.aiApply')),
+          h('button', { class: 'btn small', disabled: D.busy, onclick: addAiQueue }, t('office.queueAdd'))),
         D.aiPreview && D.aiPreview.length
           ? h('div', { class: 'pp2-ai-summary' }, D.aiPreview.map(function (line: string) { return h('div', null, line) }))
           : null,
+        issueBox(),
+        aiQueueBox(),
         h('hr'),
         h('label', { class: 'field' }, h('span', { class: 'field-label' }, t('pp2.aiTopic')),
           h('input', { type: 'text', value: D.aiTopic, oninput: function (event: any) { D.aiTopic = event.target.value } })),
@@ -891,11 +1170,25 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
       }
       if (element.type === 'shape') {
         var shape = element.shape || 'rect'
+        Object.assign(style, shapeVisual(shape))
         style.background = shape === 'line' ? 'transparent' : (element.fill || 'transparent')
-        if (shape === 'ellipse') style.borderRadius = '50%'
         if (shape === 'line') style.borderTop = '2px solid ' + String(element.stroke || '#333')
-        else if (Number(element.strokeWidth)) style.border = String(Number(element.strokeWidth)) + 'px solid ' + String(element.stroke || '#333')
+        else if (Number(element.strokeWidth) && !SHAPE_CLIPS[shape]) style.border = String(Number(element.strokeWidth)) + 'px solid ' + String(element.stroke || '#333')
         return h('div', { style: css(style) })
+      }
+      if (element.type === 'chart') {
+        style.background = 'transparent'
+        return h('div', { style: css(style) }, chartView(element, true))
+      }
+      if (element.type === 'table') {
+        var tableRows = Array.isArray(element.rows) ? element.rows : []
+        style.background = (element.style && element.style.fill) || '#ffffff'
+        style.color = (element.style && element.style.color) || '#111'
+        style.fontSize = 'max(4px, ' + (Math.max(6, Number(element.style && element.style.fontSize) || 14) * 0.14) + 'px)'
+        style.lineHeight = '1.25'
+        style.whiteSpace = 'pre-wrap'
+        style.border = '1px solid #cbd5e1'
+        return h('div', { style: css(style) }, tableRows.map(function (row: any) { return Array.isArray(row) ? row.join(' | ') : '' }).join('\n'))
       }
       var text = element.style || {}
       style.color = text.color || '#111'
@@ -953,7 +1246,27 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
             return h('button', {
               class: 'pp2-strip-thumb' + (slide && slide.id === D.slideId ? ' active' : ''),
               title: slideText(slide) || t('pp2.emptySlide'),
+              draggable: 'true',
               onclick: function () { D.slideId = slide.id; render() },
+              ondragstart: function (event: any) {
+                D.dragSlideId = slide.id
+                if (event.dataTransfer) {
+                  try { event.dataTransfer.setData('text/plain', slide.id) } catch (error) { /* 忽略不支持的环境 */ }
+                  event.dataTransfer.effectAllowed = 'move'
+                }
+              },
+              ondragover: function (event: any) {
+                if (!D.dragSlideId || D.dragSlideId === slide.id) return
+                if (event.preventDefault) event.preventDefault()
+              },
+              ondrop: function (event: any) {
+                if (event.preventDefault) event.preventDefault()
+                if (event.stopPropagation) event.stopPropagation()
+                var source = D.dragSlideId
+                D.dragSlideId = ''
+                if (source && source !== slide.id) act('slide/reorder', { slideId: source, targetId: slide.id, position: 'before' })
+              },
+              ondragend: function () { D.dragSlideId = '' },
             },
             slideThumb(slide),
             h('span', { class: 'pp2-strip-index' }, String(index + 1)))
@@ -970,7 +1283,11 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
 
     function styleColors (): any {
       var style = currentStyle()
-      return (style && style.colors) || {}
+      var colors = Object.assign({}, (style && style.colors) || {})
+      var master = D.deck && D.deck.master ? D.deck.master : null
+      if (master && master.background) colors.background = master.background
+      if (master && master.accentColor) colors.accent = master.accentColor
+      return colors
     }
 
     function elementsOf (slide: any): any[] {
@@ -1037,6 +1354,61 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
       })
       if (changed) saveElements(elements)
       else toast(t('pp2.fitNoChange'), 'ok')
+    }
+
+    var SHAPE_CLIPS: Record<string, string> = {
+      triangle: 'polygon(50% 0,100% 100%,0 100%)',
+      diamond: 'polygon(50% 0,100% 50%,50% 100%,0 50%)',
+      hexagon: 'polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%)',
+      pentagon: 'polygon(50% 0,100% 38%,82% 100%,18% 100%,0 38%)',
+      star: 'polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 91%,50% 70%,21% 91%,32% 57%,2% 35%,39% 35%)',
+      arrow: 'polygon(0 25%,65% 25%,65% 0,100% 50%,65% 100%,65% 75%,0 75%)',
+      chevron: 'polygon(0 0,75% 0,100% 50%,75% 100%,0 100%,25% 50%)',
+      parallelogram: 'polygon(20% 0,100% 0,80% 100%,0 100%)',
+      trapezoid: 'polygon(20% 0,80% 0,100% 100%,0 100%)',
+    }
+
+    function shapeVisual (shape: string): any {
+      if (shape === 'ellipse') return { borderRadius: '50%' }
+      if (shape === 'roundRect') return { borderRadius: '16%' }
+      if (shape === 'cloud') return { borderRadius: '50% 40% 55% 45%' }
+      if (SHAPE_CLIPS[shape]) return { clipPath: SHAPE_CLIPS[shape] }
+      return {}
+    }
+
+    function chartView (element: any, compact?: boolean): any {
+      var series = Array.isArray(element.series) ? element.series : []
+      var categories = Array.isArray(element.categories) ? element.categories : []
+      var values = series[0] && Array.isArray(series[0].values) ? series[0].values : []
+      var max = Math.max(1, Math.max.apply(null, values.map(function (value: number) { return Math.abs(Number(value) || 0) })))
+      var palette = ['#4472c4', '#ed7d31', '#70ad47', '#7030a0', '#ffc000', '#00b0f0']
+      var content: any
+      if (element.chartType === 'pie' || element.chartType === 'doughnut') {
+        var total = Math.max(1, values.reduce(function (sum: number, value: number) { return sum + Math.abs(Number(value) || 0) }, 0))
+        var stops: string[] = []
+        var offset = 0
+        values.forEach(function (value: number, index: number) {
+          var span = Math.abs(Number(value) || 0) / total * 360
+          stops.push(palette[index % palette.length] + ' ' + offset + 'deg ' + (offset + span) + 'deg')
+          offset += span
+        })
+        content = h('div', {
+          class: 'pp2-chart-pie',
+          style: 'background:conic-gradient(' + (stops.join(',') || '#e5e7eb 0deg 360deg') + ');' + (element.chartType === 'doughnut' ? 'mask:radial-gradient(circle,transparent 45%,#000 46%);-webkit-mask:radial-gradient(circle,transparent 45%,#000 46%);' : ''),
+        })
+      } else {
+        content = h('div', { class: 'pp2-chart-bars' }, values.map(function (value: number, index: number) {
+          return h('div', { class: 'pp2-chart-bar-col', title: String(categories[index] || index + 1) + ': ' + value },
+            h('span', {
+              class: 'pp2-chart-bar',
+              style: 'height:' + Math.max(3, Math.round(Math.abs(Number(value) || 0) / max * 100)) + '%;background:' + palette[index % palette.length],
+            }),
+            compact ? null : h('span', { class: 'pp2-chart-label' }, String(categories[index] || '')))
+        }))
+      }
+      return h('div', { class: 'pp2-chart' },
+        h('div', { class: 'pp2-chart-title' }, String(element.title || '')),
+        content)
     }
 
     /** 单个元素：文本 / 形状 / 图片；点击选中。 */
@@ -1108,17 +1480,127 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
           src: 'data:' + String(element.mime || 'image/png') + ';base64,' + String(element.base64 || ''),
         })
       }
+      if (element.type === 'table') {
+        var tableStyle = element.style || {}
+        var tableRows = Array.isArray(element.rows) ? element.rows : []
+        var tableCols = Math.max(1, tableRows.reduce(function (max: number, row: any) {
+          return Math.max(max, Array.isArray(row) ? row.length : 0)
+        }, 0))
+        var headerRow = tableStyle.headerRow !== false
+        var cellSize = scaledFont(Number(tableStyle.fontSize) || 14)
+        return h('div', {
+          class: classes + ' pp2-element-table',
+          style: css(Object.assign({}, base, {
+            display: 'grid',
+            gridTemplateColumns: 'repeat(' + tableCols + ', minmax(0, 1fr))',
+            gridAutoRows: 'minmax(0, 1fr)',
+            overflow: 'hidden',
+            background: tableStyle.fill || '#ffffff',
+            color: tableStyle.color || '#1a1a1a',
+            fontSize: cellSize,
+            textAlign: tableStyle.align || 'left',
+          })),
+          onclick: onclick, onmousedown: onmousedown,
+          ondblclick: function (event: any) { event.stopPropagation(); openTableEditor(element.id) },
+        }, tableRows.map(function (row: any, rowIndex: number) {
+          var cells = Array.isArray(row) ? row : []
+          return Array.from({ length: tableCols }, function (_, columnIndex: number) {
+            var isHeader = headerRow && rowIndex === 0
+            return h('div', {
+              class: 'pp2-table-cell' + (isHeader ? ' pp2-table-head' : ''),
+              style: css({
+                padding: '4px 6px',
+                border: '1px solid ' + String(tableStyle.borderColor || '#cbd5e1'),
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'pre-wrap',
+                background: isHeader ? String(tableStyle.headerFill || '#eef2f6') : (tableStyle.fill || '#ffffff'),
+                fontWeight: isHeader ? '700' : '400',
+                display: 'flex', alignItems: 'center',
+              }),
+            }, String(cells[columnIndex] ?? ''))
+          })
+        }),
+        selected ? h('span', { class: 'pp2-resize-handle', onmousedown: function (event: any) { event.stopPropagation(); event.preventDefault(); startElementDrag(event, element, 'resize') } }) : null)
+      }
+      if (element.type === 'chart') {
+        return h('div', {
+          class: classes + ' pp2-element-chart',
+          style: css(Object.assign({}, base, { background: 'transparent', overflow: 'hidden' })),
+          onclick: onclick, onmousedown: onmousedown,
+        }, chartView(element, true),
+        selected ? h('span', { class: 'pp2-resize-handle', onmousedown: function (event: any) { event.stopPropagation(); event.preventDefault(); startElementDrag(event, element, 'resize') } }) : null)
+      }
       var shape = element.shape || 'rect'
       return h('div', {
-        class: classes, style: css(Object.assign({}, base, {
+        class: classes, style: css(Object.assign({}, base, shapeVisual(shape), {
           background: shape === 'line' ? 'transparent' : (element.fill || 'transparent'),
-          borderRadius: shape === 'ellipse' ? '50%' : undefined,
           border: shape === 'line'
             ? '2px solid ' + String(element.stroke || '#333')
-            : (Number(element.strokeWidth) ? String(Number(element.strokeWidth)) + 'px solid ' + String(element.stroke || '#333') : undefined),
+            : (Number(element.strokeWidth) && !SHAPE_CLIPS[shape] ? String(Number(element.strokeWidth)) + 'px solid ' + String(element.stroke || '#333') : undefined),
         })),
         onclick: onclick, onmousedown: onmousedown,
       }, selected ? h('span', { class: 'pp2-resize-handle', onmousedown: function (event: any) { event.stopPropagation(); event.preventDefault(); startElementDrag(event, element, 'resize') } }) : null)
+    }
+
+    /** 清除拖拽时显示的智能参考线。 */
+    function clearSmartGuides (canvasNode: any): void {
+      if (!canvasNode || !canvasNode.querySelectorAll) return
+      var nodes = canvasNode.querySelectorAll('.pp2-smart-guide')
+      for (var i = 0; i < nodes.length; i += 1) if (nodes[i].parentNode) nodes[i].parentNode.removeChild(nodes[i])
+    }
+
+    /** 在画布上绘制水平 / 垂直参考线（按 960×540 百分比定位）。 */
+    function paintSmartGuides (canvasNode: any, guideX: number | null, guideY: number | null): void {
+      clearSmartGuides(canvasNode)
+      if (!canvasNode || !canvasNode.appendChild) return
+      if (guideX !== null) {
+        canvasNode.appendChild(h('span', { class: 'pp2-smart-guide pp2-smart-guide-v', style: 'left:' + (guideX / 960 * 100) + '%', 'aria-hidden': 'true' }))
+      }
+      if (guideY !== null) {
+        canvasNode.appendChild(h('span', { class: 'pp2-smart-guide pp2-smart-guide-h', style: 'top:' + (guideY / 540 * 100) + '%', 'aria-hidden': 'true' }))
+      }
+    }
+
+    /** 拖动吸附：与其他元素或画布中线/边缘对齐，阈值 6px。 */
+    function snapElementPosition (
+      slide: any,
+      element: any,
+      rawX: number,
+      rawY: number,
+    ): { x: number; y: number; guideX: number | null; guideY: number | null } {
+      var targetsX = [0, 480, 960]
+      var targetsY = [0, 270, 540]
+      elementsOf(slide).forEach(function (other: any) {
+        if (!other || other.id === element.id) return
+        var ox = Number(other.x) || 0
+        var oy = Number(other.y) || 0
+        var ow = Number(other.w) || 0
+        var oh = Number(other.h) || 0
+        targetsX.push(ox, ox + ow / 2, ox + ow)
+        targetsY.push(oy, oy + oh / 2, oy + oh)
+      })
+      var threshold = 6
+      var snapAxis = function (start: number, size: number, targets: number[]): { value: number; guide: number | null } {
+        var edges = [start, start + size / 2, start + size]
+        var bestAbs = threshold + 1
+        var bestDelta = 0
+        var bestGuide: number | null = null
+        edges.forEach(function (edge) {
+          targets.forEach(function (target) {
+            var delta = target - edge
+            if (Math.abs(delta) <= threshold && Math.abs(delta) < bestAbs) {
+              bestAbs = Math.abs(delta)
+              bestDelta = delta
+              bestGuide = target
+            }
+          })
+        })
+        return bestGuide !== null ? { value: start + bestDelta, guide: bestGuide } : { value: start, guide: null }
+      }
+      var sx = snapAxis(rawX, Number(element.w) || 0, targetsX)
+      var sy = snapAxis(rawY, Number(element.h) || 0, targetsY)
+      return { x: sx.value, y: sy.value, guideX: sx.guide, guideY: sy.guide }
     }
 
     /**
@@ -1148,13 +1630,19 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
         }
         var dx = rawX / (scale || 1)
         var dy = rawY / (scale || 1)
+        var guideX: number | null = null
+        var guideY: number | null = null
         if (mode === 'resize') {
-          element.w = Math.max(16, Math.round(origin.w + dx))
-          element.h = Math.max(16, Math.round(origin.h + dy))
+          element.w = Math.max(16, Math.min(960, Math.round(origin.w + dx)))
+          element.h = Math.max(16, Math.min(540, Math.round(origin.h + dy)))
         } else {
-          element.x = Math.max(0, Math.min(960 - (element.w || 0), Math.round(origin.x + dx)))
-          element.y = Math.max(0, Math.min(540 - (element.h || 0), Math.round(origin.y + dy)))
+          var snapped = snapElementPosition(slide, element, origin.x + dx, origin.y + dy)
+          guideX = snapped.guideX
+          guideY = snapped.guideY
+          element.x = Math.max(0, Math.min(960 - (element.w || 0), Math.round(snapped.x)))
+          element.y = Math.max(0, Math.min(540 - (element.h || 0), Math.round(snapped.y)))
         }
+        paintSmartGuides(canvasNode, guideX, guideY)
         var node = document.querySelector('.pp2-element-selected') as any
         if (node) {
           node.style.left = ((element.x / 960) * 100) + '%'
@@ -1166,6 +1654,7 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
       var up = function (): void {
         window.removeEventListener('mousemove', move)
         window.removeEventListener('mouseup', up)
+        clearSmartGuides(canvasNode)
         if (!dragging) return
         var elements = before.map(function (item: any) {
           return item && item.id === element.id ? Object.assign({}, item, { x: element.x, y: element.y, w: element.w, h: element.h }) : item
@@ -1307,11 +1796,20 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
           type: 'text', x: 80, y: 80, w: 400, h: 80, rotation: 0, z: z, text: t('pp2.newText'),
           style: { fontFamily: 'inherit', fontSize: 24, bold: false, italic: false, underline: false, align: 'left', color: colors.text || '#111111' },
         }
-        : {
-          id: 'el-' + Date.now().toString(36) + Math.random().toString(16).slice(2, 6),
-          type: 'shape', shape: type === 'ellipse' ? 'ellipse' : 'rect', x: 120, y: 120, w: 200, h: 120, rotation: 0, z: z,
-          fill: colors.accent || '#5ba0ff', stroke: colors.primary || '#333333', strokeWidth: 0,
-        }
+        : type === 'table'
+          ? {
+            id: 'el-' + Date.now().toString(36) + Math.random().toString(16).slice(2, 6),
+            type: 'table', x: 120, y: 120, w: 520, h: 220, rotation: 0, z: z,
+            rows: [[t('pp2.tableHeader'), t('pp2.tableHeader')], ['', ''], ['', '']],
+            style: { fontSize: 14, headerRow: true, align: 'left', color: colors.text || '#111111' },
+          }
+          : {
+            id: 'el-' + Date.now().toString(36) + Math.random().toString(16).slice(2, 6),
+            type: 'shape',
+            shape: type.indexOf('shape:') === 0 ? type.slice(6) : (type === 'ellipse' ? 'ellipse' : 'rect'),
+            x: 120, y: 120, w: 200, h: 120, rotation: 0, z: z,
+            fill: colors.accent || '#5ba0ff', stroke: colors.primary || '#333333', strokeWidth: 0,
+          }
       saveElements(elementsOf(slide).concat([element]))
     }
 
@@ -1341,6 +1839,201 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
         reader.readAsDataURL(file)
       }
       input.click()
+    }
+
+    /** 更多形状选择弹窗。 */
+    function openShapesDialog (): void {
+      if (!currentSlide()) return
+      var kinds = ['roundRect', 'triangle', 'diamond', 'hexagon', 'pentagon', 'star', 'arrow', 'chevron', 'cloud', 'parallelogram', 'trapezoid', 'line']
+      var select = h('select', { class: 'pp2-ribbon-select', 'aria-label': t('pp2.shapesTitle') }, kinds.map(function (kind: string) {
+        return h('option', { value: kind }, t('pp2.shape' + kind.charAt(0).toUpperCase() + kind.slice(1)))
+      }))
+      showModal(t('pp2.shapesTitle'), h('div', { class: 'office-modal-grid' },
+        h('label', { class: 'field' }, h('span', { class: 'field-label' }, t('pp2.shapesTitle')), select)), [
+        { label: t('common.cancel'), onClick: function (close: () => void) { close() } },
+        { label: t('common.save'), kind: 'primary', onClick: function (close: () => void) {
+          var kind = String(select.value || 'rect')
+          close()
+          addElement('shape:' + kind)
+          toast(t('pp2.shapeSaved'), 'ok')
+        } },
+      ])
+    }
+
+    /** 图表弹窗：分类逗号分隔，系列每行「名称=值1,值2」。 */
+    function openChartDialog (): void {
+      if (!currentSlide()) return
+      var type = h('select', { class: 'pp2-ribbon-select', 'aria-label': t('pp2.chartType') },
+        ['column', 'bar', 'line', 'pie', 'area', 'doughnut'].map(function (id: string) { return h('option', { value: id }, id) }))
+      var title = h('input', { type: 'text', class: 'pp2-ribbon-select', 'aria-label': t('pp2.chartTitle') })
+      var categories = h('input', { type: 'text', class: 'pp2-ribbon-select', value: 'Q1,Q2,Q3,Q4', 'aria-label': t('pp2.chartCategories') })
+      var series = h('textarea', { class: 'pp2-table-editor', rows: '3', value: '系列1=10,20,30,40', 'aria-label': t('pp2.chartSeries') })
+      showModal(t('pp2.chartTitle'), h('div', { class: 'office-modal-grid' },
+        h('label', { class: 'field' }, h('span', { class: 'field-label' }, t('pp2.chartType')), type),
+        h('label', { class: 'field' }, h('span', { class: 'field-label' }, t('pp2.chartTitle')), title),
+        h('label', { class: 'field' }, h('span', { class: 'field-label' }, t('pp2.chartCategories')), categories),
+        h('label', { class: 'field' }, h('span', { class: 'field-label' }, t('pp2.chartSeries')), series)), [
+        { label: t('common.cancel'), onClick: function (close: () => void) { close() } },
+        { label: t('pp2.addChart'), kind: 'primary', onClick: function (close: () => void) {
+          var cats = String(categories.value || '').split(',').map(function (item: string) { return item.trim() }).filter(Boolean)
+          var list = String(series.value || '').replace(/\r/g, '').split('\n').map(function (line: string) {
+            var parts = line.split('=')
+            var name = (parts[0] || '').trim()
+            var values = (parts[1] || '').split(',').map(function (item: string) { return Number(item.trim()) }).filter(function (num: number) { return isFinite(num) })
+            return values.length ? { name: name || '系列', values: values } : null
+          }).filter(Boolean)
+          if (!list.length) { toast(t('pp2.chartSeries'), 'error'); return }
+          close()
+          var slide = currentSlide()
+          if (!slide) return
+          D.busy = true
+          render()
+          api('chart/add', {
+            id: D.deck.id, slideId: slide.id, chartType: String(type.value), title: String(title.value || t('pp2.chartTitle')),
+            categories: cats, series: list, x: 120, y: 100, w: 520, h: 300,
+          }).then(function (deck: any) {
+            applyDeck(deck)
+            toast(t('pp2.chartSaved'), 'ok')
+          }).catch(reportError).finally(function () { D.busy = false; render() })
+        } },
+      ])
+    }
+
+    /** 母版编辑弹窗。 */
+    function openMasterDialog (): void {
+      if (!D.deck) return
+      var master = D.deck.master || {}
+      var background = h('input', { type: 'color', value: String(master.background || '#ffffff'), 'aria-label': t('pp2.masterBackground') })
+      var accent = h('input', { type: 'color', value: String(master.accentColor || styleColors().accent || '#e0322b'), 'aria-label': t('pp2.masterAccent') })
+      var headingFont = h('input', { type: 'text', class: 'pp2-ribbon-select', value: String(master.headingFont || ''), 'aria-label': t('pp2.masterHeadingFont') })
+      var bodyFont = h('input', { type: 'text', class: 'pp2-ribbon-select', value: String(master.bodyFont || ''), 'aria-label': t('pp2.masterBodyFont') })
+      var footer = h('input', { type: 'text', class: 'pp2-ribbon-select', value: String(master.footer || ''), 'aria-label': t('pp2.masterFooter') })
+      var logo = h('input', { type: 'text', class: 'pp2-ribbon-select', value: String(master.logoText || ''), 'aria-label': t('pp2.masterLogo') })
+      var showFooter = h('input', { type: 'checkbox', checked: master.showFooter !== false })
+      var field = function (label: string, control: any): any {
+        return h('label', { class: 'field' }, h('span', { class: 'field-label' }, label), control)
+      }
+      showModal(t('pp2.masterTitle'), h('div', { class: 'office-modal-grid' },
+        field(t('pp2.masterBackground'), background),
+        field(t('pp2.masterAccent'), accent),
+        field(t('pp2.masterHeadingFont'), headingFont),
+        field(t('pp2.masterBodyFont'), bodyFont),
+        field(t('pp2.masterFooter'), footer),
+        field(t('pp2.masterLogo'), logo),
+        h('label', { class: 'office-check-row-inline' }, showFooter, ' ', t('pp2.masterShowFooter'))), [
+        { label: t('common.cancel'), onClick: function (close: () => void) { close() } },
+        { label: t('common.save'), kind: 'primary', onClick: function (close: () => void) {
+          close()
+          D.busy = true
+          render()
+          api('master', {
+            id: D.deck.id, background: String(background.value), accentColor: String(accent.value),
+            headingFont: String(headingFont.value || ''), bodyFont: String(bodyFont.value || ''),
+            footer: String(footer.value || ''), logoText: String(logo.value || ''), showFooter: showFooter.checked,
+          }).then(function (deck: any) {
+            applyDeck(deck)
+            toast(t('pp2.masterSaved'), 'ok')
+          }).catch(reportError).finally(function () { D.busy = false; render() })
+        } },
+      ])
+    }
+
+    /** 动画时间轴弹窗：增删、调整效果与顺序。 */
+    function openAnimationDialog (): void {
+      var slide = currentSlide()
+      if (!slide || !D.deck) return
+      var animations: any[] = Array.isArray(slide.animations)
+        ? slide.animations.map(function (item: any) { return Object.assign({}, item) })
+        : []
+      var list = h('div', { class: 'office-check-list' })
+      var elements = elementsOf(slide)
+      var target = h('select', { class: 'pp2-ribbon-select', 'aria-label': t('pp2.animationTarget') }, elements.map(function (element: any, index: number) {
+        var label = element.type === 'text' ? String(element.text || '').slice(0, 20) : String(element.type) + ' ' + String(index + 1)
+        return h('option', { value: String(element.id) }, label)
+      }))
+      var effect = h('select', { class: 'pp2-ribbon-select', 'aria-label': t('pp2.animationEffect') },
+        ['appear', 'fade', 'flyIn', 'zoom', 'wipe', 'floatIn'].map(function (id: string) {
+          return h('option', { value: id }, t('pp2.effect' + id.charAt(0).toUpperCase() + id.slice(1)))
+        }))
+      var trigger = h('select', { class: 'pp2-ribbon-select', 'aria-label': t('pp2.animationTrigger') },
+        ['click', 'withPrevious', 'afterPrevious'].map(function (id: string) {
+          return h('option', { value: id }, t('pp2.trigger' + id.charAt(0).toUpperCase() + id.slice(1)))
+        }))
+      var duration = h('input', { type: 'number', class: 'pp2-ribbon-select', value: '500', min: '1', max: '60000', 'aria-label': t('pp2.animationDuration') })
+      var delay = h('input', { type: 'number', class: 'pp2-ribbon-select', value: '0', min: '0', max: '60000', 'aria-label': t('pp2.animationDelay') })
+      var modal: any
+      var save = function (): void {
+        api('animations', { id: D.deck.id, slideId: slide.id, animations: animations }).then(function (deck: any) {
+          applyDeck(deck)
+          toast(t('pp2.animationSaved'), 'ok')
+          render()
+        }).catch(reportError)
+      }
+      var renderList = function (): void {
+        if (!animations.length) { list.replaceChildren(h('div', { class: 'muted' }, t('pp2.animationsEmpty'))); return }
+        list.replaceChildren.apply(list, animations.map(function (item: any, index: number) {
+          var el = elementsOf(slide).filter(function (candidate: any) { return candidate.id === item.elementId })[0]
+          return h('div', { class: 'office-check-row' },
+            h('div', null,
+              h('strong', null, String(index + 1) + '. ' + t('pp2.effect' + String(item.effect || 'fade').charAt(0).toUpperCase() + String(item.effect || 'fade').slice(1))),
+              h('div', { class: 'muted' }, (el && el.type === 'text' ? String(el.text || '').slice(0, 20) : String(item.elementId)) + ' · ' + String(item.trigger) + ' · ' + String(item.duration) + 'ms +' + String(item.delay) + 'ms')),
+            h('div', { class: 'row' },
+              h('button', { class: 'btn small', disabled: index === 0, onclick: function () { var moved = animations.splice(index, 1)[0]; animations.splice(index - 1, 0, moved); save(); renderList() } }, '↑'),
+              h('button', { class: 'btn small', disabled: index >= animations.length - 1, onclick: function () { var moved = animations.splice(index, 1)[0]; animations.splice(index + 1, 0, moved); save(); renderList() } }, '↓'),
+              h('button', { class: 'btn small danger', onclick: function () { animations.splice(index, 1); save(); renderList() } }, '×')))
+        }))
+      }
+      renderList()
+      var form = h('div', { class: 'office-modal-grid' },
+        h('div', { class: 'row' }, target, effect, trigger),
+        h('div', { class: 'row' }, duration, delay,
+          h('button', { class: 'btn small primary', disabled: !elements.length, onclick: function () {
+            if (!String(target.value || '')) { toast(t('pp2.animationTarget'), 'error'); return }
+            animations.push({
+              id: 'anim-' + Date.now().toString(36) + Math.random().toString(16).slice(2, 6),
+              elementId: String(target.value), effect: String(effect.value), trigger: String(trigger.value),
+              duration: Math.max(1, Number(duration.value) || 500), delay: Math.max(0, Number(delay.value) || 0),
+            })
+            save(); renderList()
+          } }, t('pp2.addAnimation'))),
+        h('hr'), list)
+      modal = showModal(t('pp2.animationsTitle'), form, [
+        { label: t('common.close'), onClick: function (close: () => void) { close() } },
+      ])
+      if (modal && modal.close) { /* 保留引用 */ }
+    }
+
+    /** 表格编辑弹窗：每行一条、单元格用制表符分隔；双击表格或点击“编辑表格”打开。 */
+    function openTableEditor (elementId: string): void {
+      var slide = currentSlide()
+      var element = elementById(elementId)
+      if (!slide || !element || element.type !== 'table') return
+      var rows = Array.isArray(element.rows) ? element.rows : []
+      var area = h('textarea', {
+        class: 'pp2-table-editor', rows: String(Math.min(14, Math.max(3, rows.length + 2))),
+        value: rows.map(function (row: any) { return Array.isArray(row) ? row.join('\t') : '' }).join('\n'),
+        'aria-label': t('pp2.editTable'),
+      })
+      showModal(t('pp2.editTableTitle'), h('div', { class: 'office-modal-grid' },
+        h('p', { class: 'muted' }, t('pp2.editTableHint')), area), [
+        { label: t('common.cancel'), onClick: function (close: () => void) { close() } },
+        { label: t('common.save'), kind: 'primary', onClick: function (close: () => void) {
+          var lines = String(area.value || '').replace(/\r/g, '').split('\n')
+          var nextRows = lines
+            .map(function (line: string) { return line.split('\t').map(function (cell: string) { return cell.trim() }) })
+            .filter(function (row: string[]) { return row.some(function (cell: string) { return cell !== '' }) })
+          if (!nextRows.length) { toast(t('pp2.editTableEmpty'), 'error'); return }
+          close()
+          var columns = Math.max(1, nextRows.reduce(function (max: number, row: string[]) { return Math.max(max, row.length) }, 1))
+          nextRows = nextRows.map(function (row: string[]) {
+            return Array.from({ length: columns }, function (_, index: number) { return row[index] ?? '' })
+          })
+          var next = elementsOf(slide).map(function (item: any) {
+            return item && item.id === elementId ? Object.assign({}, item, { rows: nextRows }) : item
+          })
+          saveElements(next)
+        } },
+      ])
     }
 
     /** 删除所选元素。 */
@@ -1398,7 +2091,7 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
     function styleToolbar (): any {
       var element = selectedElement()
       if (!element) return null
-      var style = element.type === 'text' ? (element.style || {}) : null
+      var style = element.type === 'text' || element.type === 'table' ? (element.style || {}) : null
       var maxZ = elementsOf(currentSlide()).reduce(function (max: number, item: any) { return Math.max(max, Number(item.z) || 0) }, 0)
       return h('div', { class: 'pp2-element-toolbar pp2-props' },
         propNumber(t('pp2.propX'), Number(element.x) || 0, 0, 960, function (next) { patchSelected({ x: next }) }),
@@ -1414,9 +2107,9 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
               patchSelectedStyle({ fontSize: Math.max(6, Math.min(200, Number(event.target.value) || 18)) })
             },
           })) : null,
-        style ? h('button', { class: 'btn small' + (style.bold ? ' active' : ''), title: t('wrd.bold'), onclick: function () { patchSelectedStyle({ bold: !style.bold }) } }, 'B') : null,
-        style ? h('button', { class: 'btn small' + (style.italic ? ' active' : ''), title: t('wrd.italic'), onclick: function () { patchSelectedStyle({ italic: !style.italic }) } }, 'I') : null,
-        style ? h('button', { class: 'btn small' + (style.underline ? ' active' : ''), title: t('wrd.underline'), onclick: function () { patchSelectedStyle({ underline: !style.underline }) } }, 'U') : null,
+        style && element.type === 'text' ? h('button', { class: 'btn small' + (style.bold ? ' active' : ''), title: t('wrd.bold'), onclick: function () { patchSelectedStyle({ bold: !style.bold }) } }, 'B') : null,
+        style && element.type === 'text' ? h('button', { class: 'btn small' + (style.italic ? ' active' : ''), title: t('wrd.italic'), onclick: function () { patchSelectedStyle({ italic: !style.italic }) } }, 'I') : null,
+        style && element.type === 'text' ? h('button', { class: 'btn small' + (style.underline ? ' active' : ''), title: t('wrd.underline'), onclick: function () { patchSelectedStyle({ underline: !style.underline }) } }, 'U') : null,
         style ? h('label', { class: 'pp2-inline-field' }, t('pp2.color'),
           h('input', { type: 'color', value: String(style.color || '#111111'), onchange: function (event: any) { patchSelectedStyle({ color: event.target.value }) } })) : null,
         style ? h('label', { class: 'pp2-inline-field' }, t('pp2.textFill'),
@@ -1424,6 +2117,7 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
         style ? h('button', { class: 'btn small', title: t('wrd.alignLeft'), onclick: function () { patchSelectedStyle({ align: 'left' }) } }, iconOr('alignLeft', '⇤')) : null,
         style ? h('button', { class: 'btn small', title: t('wrd.alignCenter'), onclick: function () { patchSelectedStyle({ align: 'center' }) } }, iconOr('alignCenter', '↔')) : null,
         style ? h('button', { class: 'btn small', title: t('wrd.alignRight'), onclick: function () { patchSelectedStyle({ align: 'right' }) } }, iconOr('alignRight', '⇥')) : null,
+        element.type === 'table' ? h('button', { class: 'btn small', title: t('pp2.editTableTitle'), onclick: function () { openTableEditor(element.id) } }, [iconOr('table', ''), t('pp2.editTable')]) : null,
         element.type === 'shape' ? h('label', { class: 'pp2-inline-field' }, t('pp2.shapeFill'),
           h('input', { type: 'color', value: String(element.fill || '#dddddd'), onchange: function (event: any) { patchSelected({ fill: event.target.value }) } })) : null,
         element.type === 'shape' ? h('label', { class: 'pp2-inline-field' }, t('pp2.shapeStroke'),
@@ -1453,12 +2147,16 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
           h('button', { class: 'btn small', disabled: disabled, onclick: function () { addElement('text') } }, [iconOr('text', ''), t('pp2.addText')]),
           h('button', { class: 'btn small', disabled: disabled, onclick: function () { addElement('rect') } }, [iconOr('rect', ''), t('pp2.addRect')]),
           h('button', { class: 'btn small', disabled: disabled, onclick: function () { addElement('ellipse') } }, [iconOr('ellipse', ''), t('pp2.addEllipse')]),
+          h('button', { class: 'btn small', disabled: disabled, onclick: openShapesDialog }, [iconOr('rect', ''), t('pp2.moreShapes')]),
+          h('button', { class: 'btn small', disabled: disabled, onclick: openChartDialog }, [iconOr('table', ''), t('pp2.addChart')]),
+          h('button', { class: 'btn small', disabled: disabled, onclick: function () { addElement('table') } }, [iconOr('table', ''), t('pp2.addTable')]),
           h('button', { class: 'btn small', disabled: disabled, onclick: addImage }, [iconOr('image', ''), t('pp2.addImage')]),
           h('button', { class: 'btn small', disabled: disabled || !D.selected, onclick: function () { reorderSelected(true) } }, [iconOr('arrowUp', ''), t('pp2.bringForward')]),
           h('button', { class: 'btn small', disabled: disabled || !D.selected, onclick: function () { reorderSelected(false) } }, [iconOr('arrowDown', ''), t('pp2.sendBackward')]),
           h('button', { class: 'btn small danger', disabled: disabled || !D.selected, onclick: removeSelected }, [iconOr('trash', ''), t('pp2.removeElement')])),
         h('div', { class: 'pp2-element-toolbar' },
           h('button', { class: 'btn small', disabled: disabled, title: t('pp2.fitTitle'), onclick: fitAllFonts }, [iconOr('autofit', ''), t('pp2.fitFonts')]),
+          h('button', { class: 'btn small', disabled: disabled || !currentSlide(), title: t('pp2.checkLayout'), onclick: function () { runPptCheck() } }, [iconOr('search', ''), t('pp2.checkLayout')]),
           h('button', { class: 'btn small', disabled: disabled || !currentSlide(), onclick: function () { quickAi('压缩这一页的文字：保留结论与关键数字，删掉重复和空话。') } }, [iconOr('spark', ''), t('pp2.aiShortenPage')]),
           h('button', { class: 'btn small', disabled: disabled || !currentSlide(), onclick: function () { quickAi('给这一页补一条有数据支撑的结论要点。') } }, [iconOr('spark', ''), t('pp2.aiAddPoint')])),
         styleToolbar())
@@ -1635,7 +2333,7 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
       })
     }
 
-    return { page: page, back: back, openFile: openFile }
+    return { page: page, back: back, openFile: openFile, openById: openDeck }
   }
 
   ;(window as any).AwbotdshInsightPptEditor = { install: install }

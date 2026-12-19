@@ -494,7 +494,8 @@ export function riskContributions(weights: number[], covariance: number[][]): nu
   )
   const portfolioVariance = products.reduce((sum, value) => sum + value, 0)
   if (!finite(portfolioVariance) || portfolioVariance <= 0) return Array<number>(size).fill(Number.NaN)
-  const contributions = normalized.map((weight, index) => (weight * (products[index] ?? 0)) / portfolioVariance)
+  // products 已是 w_i·(Σw)_i（欧拉分解的分子），再乘一次权重会把贡献算成 w_i²·(Σw)_i。
+  const contributions = products.map(value => value / portfolioVariance)
   const contributionTotal = contributions.reduce((sum, value) => sum + value, 0)
   return contributionTotal > 0 && finite(contributionTotal)
     ? contributions.map(value => value / contributionTotal)

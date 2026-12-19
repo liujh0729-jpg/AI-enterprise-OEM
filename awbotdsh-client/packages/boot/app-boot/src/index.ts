@@ -351,7 +351,10 @@ async function recompose(
   // The rows stopped first, which a failure before the generation applies puts back.
   let stopped: StoppedRow[] = []
   try {
-    const entry = bootstrapIncludes.get(ctx)
+    // The mount records the entry under the context it mounted from; a caller
+    // reaching the same tree through another fiber context resolves it through
+    // the root, where the Include row itself lives.
+    const entry = bootstrapIncludes.get(ctx) ?? bootstrapIncludes.get(ctx[Context.root])
     if (entry === undefined) throw new Error(`${binName}: profile reload requires the root Include entry`)
     // Reading the prior state imports nothing, so plugin code does not run before the next resolution publishes.
     const previousFailures = (await inactiveEntries(ctx, false)).map((failure): RecordedFailure => ({

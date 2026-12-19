@@ -1,7 +1,9 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { peerErrorBody, peerErrorLogLine, peerErrorStatus } from '@deepseek-ai/dsh-p2p-core'
 import type { DhtNode, NodeInfo } from './dht.ts'
-import { isPeerId } from './identity.ts'
+import { isPeerId, peerIdOf } from './identity.ts'
+import { endpointAllowed } from './endpoint.ts'
 import { strOf } from './narrow.ts'
 import type { SignedRecord } from './record-store.ts'
 
@@ -19,11 +21,15 @@ function recordOf(value: unknown): Record<string, unknown> {
 function fromOf(body: Record<string, unknown>): NodeInfo | null {
   const from = recordOf(body.from)
   const peerId = typeof from.peerId === 'string' ? from.peerId : ''
-  const endpoint = typeof from.endpoint === 'string' ? from.endpoint : ''
+  const endpoint = typeof from.endpoint === 'string' ? from.endpoint.replace(/\/+$/, '') : ''
   const publicKey = typeof from.publicKey === 'string' ? from.publicKey : ''
   if (!isPeerId(peerId) || !publicKey) return null
-  if (endpoint && !/^https?:\/\//i.test(endpoint)) return null
-  return { peerId, endpoint: endpoint.replace(/\/+$/, ''), publicKey }
+  // 对端自报地址同样过 SSRF 白名单；空地址仅表示对端未知自己的对外端点。
+  if (endpoint && !endpointAllowed(endpoint)) return null
+  // peerId 必须由 publicKey 派生：否则可冒用他人 peerId 刷入路由表、挤掉诚实节点。
+  const rawKey = Buffer.from(publicKey, 'base64')
+  if (rawKey.length !== 32 || peerIdOf(rawKey) !== peerId) return null
+  return { peerId, endpoint, publicKey }
 }
 
 async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -100,7 +106,10 @@ export class DhtServer {
       }
       sendJson(res, 404, { error: '接口不存在' })
     } catch (error) {
-      sendJson(res, 500, { error: error instanceof Error ? error.message : String(error) })
+      // 本机日志一条；对远端只回稳定码 + 通用说明，不回异常原文
+      console.warn(peerErrorLogLine('dht', error))
+      const body = peerErrorBody(error)
+      sendJson(res, peerErrorStatus(body.error_code), body)
     }
     return true
   }

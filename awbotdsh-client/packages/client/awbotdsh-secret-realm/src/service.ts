@@ -17,7 +17,11 @@ import { randomUUID } from 'node:crypto'
 
 export interface RealmStatus {
   ok: boolean
-  dependency: { state: 'ready' } | { state: 'blocked'; problem: EcosystemProblem }
+  /**
+   * 生态依赖状态。`ready` 时可能带 `warnings`（契约版本较低或缺能力）：
+   * 页面照常可用，只有依赖缺失能力的联网子功能会失败并给出可见错误。
+   */
+  dependency: { state: 'ready'; warnings?: EcosystemProblem[] } | { state: 'blocked'; problem: EcosystemProblem }
   player?: {
     name: string
     realm: string
@@ -103,6 +107,8 @@ export interface ImportResult {
 export interface PacksResult {
   packs: Array<{ id: string; name: string; version: string; characters: number }>
   imported: number
+  /** 读取时容忍了未知 schema 的内容包提示；空数组表示全部完全兼容。 */
+  warnings: string[]
 }
 
 export interface EnvoyResult {
@@ -175,6 +181,12 @@ export class RealmService {
     return current.ok ? null : current.problem
   }
 
+  /** 非致命依赖提示（版本较低或缺能力）；服务齐备时为空数组。 */
+  get dependencyWarnings(): readonly EcosystemProblem[] {
+    const current = this.current()
+    return current.ok ? current.warnings : []
+  }
+
   /** 每次进入游戏操作时重新解析；生态后加载时无需重启即可恢复。 */
   private current(): EcosystemResolution {
     if (this.resolution?.ok) return this.resolution
@@ -206,7 +218,7 @@ export class RealmService {
     const ai = await store.aiToday(day.day)
     return {
       ok: true,
-      dependency: { state: 'ready' },
+      dependency: { state: 'ready', warnings: [...this.dependencyWarnings] },
       player: { name: player.name, realm: player.realm, spirit: player.spirit, stones: player.stones },
       day: {
         day: day.day,
@@ -727,7 +739,7 @@ export class RealmService {
     return { removed: await this.requireStore().removeFriend(realmId) }
   }
 
-  /** 扫描应用中心与本机内容包，导入角色卡。 */
+  /** 扫描应用中心与本机内容包，导入角色卡；未知 schema 的包按已知字段读取并返回提示。 */
   async syncPacks(): Promise<PacksResult> {
     const store = this.requireStore()
     const packs = await scanPacks([ecosystemAppsDir(), packsDir()])
@@ -736,6 +748,7 @@ export class RealmService {
     return {
       packs: packs.map(pack => ({ id: pack.id, name: pack.name, version: pack.version, characters: pack.characters.length })),
       imported,
+      warnings: packs.flatMap(pack => pack.warnings ?? []),
     }
   }
 

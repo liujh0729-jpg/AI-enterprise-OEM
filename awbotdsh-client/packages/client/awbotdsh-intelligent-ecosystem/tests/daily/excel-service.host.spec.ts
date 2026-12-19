@@ -102,6 +102,19 @@ describe('excel service storage', () => {
     expect(() => service.get(id)).toThrow(`Excel 项目 #${id} 不存在`)
     await expect(service.remove(id)).rejects.toThrow('不存在')
   })
+
+  it('copies a dragged fill range with formulas translated and styles preserved', async () => {
+    const id = await imported()
+    const styled = await service.setStyle(id, { sheet: '订单', range: 'D2', style: { bold: true, fill: '#FFF2CC' } })
+    expect(styled.sheets[0]?.rows[1]?.[3]?.style).toMatchObject({ bold: true, fill: '#FFF2CC' })
+    const filled = await service.copyRange(id, { sheet: '订单', source: 'D2', target: 'D2:D4' })
+    const rows = filled.sheets[0]?.rows ?? []
+    expect(rows[2]?.[3]?.formula).toBe('B3*C3')
+    expect(rows[3]?.[3]?.formula).toBe('B4*C4')
+    expect(rows[2]?.[3]?.style).toMatchObject({ bold: true, fill: '#FFF2CC' })
+    expect(rows[1]?.[3]?.formula).toBe('B2*C2')
+    await expect(service.copyRange(id, { sheet: '订单', source: 'B2:C3', target: 'B2:B3' })).rejects.toThrow('包含源区域')
+  })
 })
 
 describe('excel service AI operations', () => {

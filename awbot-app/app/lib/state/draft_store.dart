@@ -115,7 +115,11 @@ class DraftStore extends Notifier<DraftState> {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(preferenceKey, json);
-    } catch (_) {}
+    } catch (_) {
+      // Best effort: a failed write is dropped silently. The draft stays in
+      // memory and the next edit schedules another flush; otherwise it is lost
+      // on restart.
+    }
   }
 }
 

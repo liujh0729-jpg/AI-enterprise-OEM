@@ -4,6 +4,7 @@ import { isAbsolute, join, resolve, sep } from 'node:path'
 import type { LlmRunner } from '../../llm.js'
 import { parseJsonReply } from '../../llm.js'
 import { pluginRoot } from '../../settings.js'
+import { h264Args, currentEncoder, markEncoderBroken, SOFTWARE_ENCODER } from '../../pipeline/encoder.js'
 import { ffmpegCommand, hasFfmpeg, runProcess } from './process.js'
 import type {
   AutomationInput,
@@ -137,6 +138,7 @@ export function normalizeAutomationInput(raw: Record<string, unknown>, settings:
     openEditor: raw.openEditor === true,
     templateId: template?.id ?? '',
     install: raw.install !== false,
+    model: text(raw.model),
   }
 }
 
@@ -356,16 +358,19 @@ async function completePlanJson(
   prompt: { system: string; user: string },
   signal?: AbortSignal,
   purpose: 'plan' | 'repair' = 'plan',
+  selection?: { provider: string; model: string },
 ): Promise<{ parsed: RawPlan; rawText: string }> {
   const parse = (rawText: string): { parsed: RawPlan; rawText: string } => {
     const parsed = parseJsonReply(rawText)
     return { parsed: parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}, rawText }
   }
+  const picked = selection === undefined || selection.provider === '' ? {} : { selection }
   const first = await llm.complete({
     system: prompt.system,
     user: prompt.user,
     maxTokens: 8000,
     purpose,
+    ...picked,
     ...(signal === undefined ? {} : { signal }),
   })
   try {
@@ -377,6 +382,7 @@ async function completePlanJson(
       user: buildRepairPrompt(prompt, [`输出不是合法 JSON：${reason}`], '').user,
       maxTokens: 8000,
       purpose,
+      ...picked,
       ...(signal === undefined ? {} : { signal }),
     })
     return parse(retry)
@@ -405,15 +411,17 @@ export async function planAutomation(
   const descriptions = options.describeAssets === undefined
     ? []
     : await describeAssets(assets, options.describeAssets, signal, warnings)
-  const selection = llm.selection()
+  const selection = input.model.trim() === ''
+    ? llm.selection()
+    : { provider: input.model.includes('|') ? input.model.slice(0, input.model.indexOf('|')) : '', model: input.model.includes('|') ? input.model.slice(input.model.indexOf('|') + 1) : input.model }
   const prompt = buildPlanPrompt(input, assets, descriptions)
-  let { parsed, rawText } = await completePlanJson(llm, prompt, signal)
+  let { parsed, rawText } = await completePlanJson(llm, prompt, signal, 'plan', selection)
   const extraWarnings: string[] = []
   for (let round = 0; round < MAX_REPAIR_ROUNDS; round += 1) {
     const issues = checkRawPlan(parsed, input, assetDurationsFor(parsed, assets))
     if (issues.length === 0) break
     try {
-      const repaired = await completePlanJson(llm, buildRepairPrompt(prompt, issues, rawText), signal, 'repair')
+      const repaired = await completePlanJson(llm, buildRepairPrompt(prompt, issues, rawText), signal, 'repair', selection)
       if (checkRawPlan(repaired.parsed, input, assetDurationsFor(repaired.parsed, assets)).length > issues.length) {
         extraWarnings.push(`自动修复未生效，沿用首次分镜（问题 ${issues.length} 项）`)
         break
@@ -722,9 +730,18 @@ export async function renderAutomationPreview(
   if (withAudio) base.push('-map', `${audioIndex}:a:0`, '-c:a', 'aac', '-b:a', '128k')
   const tail = ['-t', totalSeconds, '-pix_fmt', 'yuv420p', '-movflags', '+faststart', output]
   const ffmpeg = ffmpegCommand()
-  let result = await runProcess(ffmpeg, [...base, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', ...tail], signal, 30 * 60 * 1000)
+  // 硬件编码器能跑就跑，跑不了自动回 x264；x264 也失败才降级 mpeg4。
+  const probeRun = async (args: string[]): Promise<{ code: number }> => ({ code: (await runProcess(ffmpeg, args, signal, 10_000)).code })
+  const hardware = await currentEncoder({ ffmpegPath: ffmpeg, run: probeRun })
+  const codecArgs = h264Args(plan.width, plan.height, hardware, plan.fps)
+  let result = await runProcess(ffmpeg, [...base, ...codecArgs, ...tail], signal, 30 * 60 * 1000)
+  if (result.code !== 0 && hardware !== SOFTWARE_ENCODER) {
+    markEncoderBroken(hardware)
+    const softwareArgs = h264Args(plan.width, plan.height, SOFTWARE_ENCODER, plan.fps)
+    result = await runProcess(ffmpeg, [...base, ...softwareArgs, ...tail], signal, 30 * 60 * 1000)
+  }
   if (result.code !== 0) {
-    warnings.push('libx264 不可用，已改用 mpeg4 编码')
+    warnings.push('H.264 编码不可用，已改用 mpeg4 编码')
     result = await runProcess(ffmpeg, [...base, '-c:v', 'mpeg4', '-q:v', '3', ...tail], signal, 30 * 60 * 1000)
   }
   if (result.code !== 0) throw new Error(`预览渲染失败：${result.stderr.slice(-600) || `ffmpeg 退出码 ${result.code}`}`)

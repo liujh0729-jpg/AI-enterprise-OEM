@@ -1,6 +1,7 @@
 const api = require("../../utils/api");
 const format = require("../../utils/format");
 const labels = require("../../utils/labels");
+const richHtml = require("../../utils/rich-html");
 
 Page({
   data: {
@@ -39,7 +40,8 @@ Page({
       const isConsult = String(row.bizType || "").indexOf("CONSULT_") === 0;
       this.setData({
         loading: false,
-        service: row,
+        // 服务说明是后端富文本，先过端上白名单再交给 rich-text。
+        service: { ...row, desc: richHtml.sanitize(row.desc) },
         bizLabel: labels.pick(labels.BIZ_LABELS, row.bizType),
         priceText: format.yuan(selected ? selected.priceCents : row.priceCents),
         originText:

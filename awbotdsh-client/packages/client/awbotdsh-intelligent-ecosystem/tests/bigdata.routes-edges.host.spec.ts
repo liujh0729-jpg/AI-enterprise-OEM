@@ -69,6 +69,10 @@ describe('routes action coverage', () => {
     expect((await call('POST', '/query', Buffer.from('{"a":1}'))).status()).toBe(200)
     expect((await call('POST', '/query', 'x'.repeat(300 * 1024))).status()).toBe(500)
     expect((await call('POST', '/query', '[]')).status()).toBe(200)
+    // 非 JSON 请求体不再静默当作空对象
+    const invalid = await call('POST', '/query', 'not-json')
+    expect(invalid.status()).toBe(400)
+    expect(JSON.parse(invalid.text())).toEqual({ error: '请求 JSON 无效' })
   })
 
   it('no longer exposes the pairing-key backend routes', async () => {

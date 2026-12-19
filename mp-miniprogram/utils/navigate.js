@@ -5,13 +5,13 @@
  * PRODUCT/CATEGORY/COUPON 用 targetId。编辑器里的 PAGE 候选是通用命名，
  * 与本模板目录结构不一致的在这里改名，保证装修好的跳转不会点了没反应。
  */
-const TAB_PAGES = [
+var TAB_PAGES = [
   "/pages/index/index",
   "/pages/cart/cart",
-  "/pages/mine/mine",
+  "/pages/mine/mine"
 ];
 
-const PATH_ALIASES = {
+var PATH_ALIASES = {
   "pages/index/index": "pages/index/index",
   "pages/cart/index": "pages/cart/cart",
   "pages/me/index": "pages/mine/mine",
@@ -23,7 +23,7 @@ const PATH_ALIASES = {
   "pages/address-list/index": "pages/address/list",
   "pages/shop/index": "pages/shop/shop",
   "pages/follow-list/index": "pages/follow/follow",
-  "pages/service/index": "pages/service/service",
+  "pages/service/index": "pages/service/service"
 };
 
 function str(value) {
@@ -32,12 +32,12 @@ function str(value) {
 
 /** 脏数据（类型不认识、id 为 0）一律当「不跳转」，不能把 undefined 拼进 url。 */
 function normalize(raw) {
-  const item = raw && typeof raw === "object" ? raw : {};
+  var item = raw && typeof raw === "object" ? raw : {};
   return {
     type: str(item.type) || "NONE",
     name: str(item.name),
     path: str(item.path).trim(),
-    targetId: Number(item.targetId || 0),
+    targetId: Number(item.targetId || 0)
   };
 }
 
@@ -58,7 +58,7 @@ function push(url, title) {
       url: url,
       fail: function () {
         toast("页面不可用");
-      },
+      }
     });
     return;
   }
@@ -69,18 +69,18 @@ function push(url, title) {
         url: url,
         fail: function () {
           toast("页面打开失败");
-        },
+        }
       });
-    },
+    }
   });
 }
 
 function pageUrl(link) {
-  const raw = link.path.replace(/^\/+/, "");
+  var raw = link.path.replace(/^\/+/, "");
   if (!raw) return "";
-  const parts = raw.split("?");
-  const route = PATH_ALIASES[parts[0]] || parts[0];
-  const query = parts[1] ? "?" + parts[1] : "";
+  var parts = raw.split("?");
+  var route = PATH_ALIASES[parts[0]] || parts[0];
+  var query = parts[1] ? "?" + parts[1] : "";
   return "/" + route + query;
 }
 
@@ -94,7 +94,7 @@ function webviewUrl(link) {
 }
 
 function open(rawLink) {
-  const link = normalize(rawLink);
+  var link = normalize(rawLink);
   if (!link.type || link.type === "NONE") return;
   if (link.type === "PRODUCT") {
     if (!link.targetId) return toast("还没选择商品");
@@ -110,7 +110,7 @@ function open(rawLink) {
   }
   if (link.type === "WEBVIEW") return push(webviewUrl(link));
   if (link.type === "PAGE") {
-    const url = pageUrl(link);
+    var url = pageUrl(link);
     if (!url) return toast("还没配置跳转页面");
     return push(url, link.name);
   }
@@ -131,7 +131,7 @@ module.exports = {
     push("/pages/shop/shop?id=" + id);
   },
   goService: function (context) {
-    const params = [];
+    var params = [];
     if (context && context.shopName) {
       params.push("shopName=" + encodeURIComponent(context.shopName));
     }
@@ -139,5 +139,5 @@ module.exports = {
       params.push("orderNo=" + encodeURIComponent(context.orderNo));
     }
     push("/pages/service/service" + (params.length ? "?" + params.join("&") : ""));
-  },
+  }
 };

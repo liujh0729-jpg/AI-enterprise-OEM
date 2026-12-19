@@ -19,6 +19,8 @@ type RemotePlugin = {
   readonly inject?: readonly string[]
   readonly Config?: unknown
   readonly apply: (ctx: Context, config?: unknown) => void | Promise<void>
+  /** Announces that Config is embedded under the parent entry's `remote` section. */
+  readonly setSettingsBindingMount?: (resolve: (entryId: string) => { readonly prefix: readonly string[] }) => () => void
 }
 
 /**
@@ -31,19 +33,36 @@ function isServiceNames(value: readonly string[] | undefined): value is readonly
   return Array.isArray(value)
 }
 
+/** 本机平台来源：桌面端把平台地址经 AIPDD_REMOTE_SERVER_URL 传给宿主进程。 */
+function withPlatformServerUrl(config: Record<string, unknown>): Record<string, unknown> {
+  // 原先由 Remote 独立条目的 cordis.patch.yml 做这个映射；条目删除后由挂载点承担。
+  // 已显式配置（含空串，空串按 Remote 语义表示「未配置」）时不覆盖。
+  const configured = typeof config.serverUrl === 'string' ? config.serverUrl.trim() : ''
+  const url = process.env.AIPDD_REMOTE_SERVER_URL?.trim()
+  if (configured !== '' || url === undefined || url === '') return config
+  return { ...config, serverUrl: url }
+}
+
 /**
  * 把 Remote 挂成子 fiber。
  * @param ctx - 本插件的 context。
+ * @param config - Remote 的条目配置（字段由 Remote 自己的 schema 校验），默认空对象。
  */
-export async function mountRemote(ctx: Context): Promise<void> {
+export async function mountRemote(ctx: Context, config: Record<string, unknown> = {}): Promise<void> {
   // 该包只发布产物，说明符走 string 变量以免编译期解析；边界类型就是上面的 RemotePlugin。
   const specifier: string = '@aipdd/aipdd-ds-harness-remote'
   const module = await import(specifier) as RemotePlugin
+  // Remote 的 Config 挂在本条目 `remote` 子节下：保存设置时只写这些 volatile 路径，
+  // 不整节替换本条目（否则会碰到本条目自己的非 volatile 字段而被拒绝）。
+  const setMount = module.setSettingsBindingMount
+  if (setMount !== undefined) {
+    ctx.effect(() => setMount(() => ({ prefix: ['remote'] })), 'awbotdsh-api-link: remote settings mount')
+  }
   // Config 来自无类型的构建产物，无法在这里约束成 schema；边界已收敛到本文件。
   ctx.plugin({
     name: module.name,
     ...(isServiceNames(module.inject) ? { inject: [...module.inject] } : {}),
     ...(module.Config === undefined ? {} : { Config: module.Config }),
     apply: module.apply,
-  } as never, undefined as never)
+  } as never, withPlatformServerUrl(config) as never)
 }

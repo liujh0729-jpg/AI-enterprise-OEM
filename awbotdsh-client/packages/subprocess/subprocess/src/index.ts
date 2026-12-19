@@ -50,8 +50,25 @@ export type {
  * process implicitly). One heuristic for every in-repo spawner; a
  * deliberately supplied entry survives because explicit env layers merge
  * after the scrub.
+ *
+ * Covers `*_KEY`, `*_SECRET`, `*_TOKEN`, `*_PASSWORD`/`*_PASS`/`*_PWD`,
+ * `*_CREDENTIAL(S)`, `*_AUTHORIZATION`, `*_COOKIE`, `*_CONNECTION_STRING`, and
+ * `*_DSN` (which also reaches `AWS_*`, `AZURE_*`, and `GITHUB_TOKEN` through
+ * their KEY/SECRET/TOKEN suffix). `PATH`, `HOME`, locale, proxy, and mirror
+ * variables are not matched.
  */
-export const SENSITIVE_ENV_PATTERN = /KEY|PASSWORD|SECRET|TOKEN/i
+export const SENSITIVE_ENV_PATTERN =
+  /KEY|PASSWORD|PASSWD|SECRET|TOKEN|CREDENTIAL|AUTHORIZATION|COOKIE|CONNECTION_STRING|DSN|(^|_)PASS(_|$)|(^|_)PWD(_|$)/i
+
+/**
+ * A value that embeds credentials in a URL (`scheme://user:password@host`), as
+ * connection strings do (`DATABASE_URL`, `REDIS_URL`). Matched by value rather
+ * than name so a credential-free mirror/registry URL survives while a
+ * password-bearing one is dropped whatever its variable is called. A
+ * token-only userinfo (`scheme://token@host`) is not matched here; the name
+ * heuristic catches the variables that usually carry it.
+ */
+export const EMBEDDED_URL_CREDENTIALS = /^[a-z][a-z0-9+.-]*:\/\/[^/@\s]*:[^/@\s]+@/i
 
 /**
  * The ambient parent environment minus credential-shaped names and minus all
@@ -73,7 +90,10 @@ export const SENSITIVE_ENV_PATTERN = /KEY|PASSWORD|SECRET|TOKEN/i
 export function scrubbedParentEnv(): Record<string, string> {
   const env: Record<string, string> = {}
   for (const [key, value] of Object.entries(process.env)) {
-    if (value !== undefined && !SENSITIVE_ENV_PATTERN.test(key) && !key.toUpperCase().startsWith(DSH_ENV_PREFIX)) env[key] = value
+    if (value === undefined) continue
+    if (SENSITIVE_ENV_PATTERN.test(key) || key.toUpperCase().startsWith(DSH_ENV_PREFIX)) continue
+    if (EMBEDDED_URL_CREDENTIALS.test(value)) continue
+    env[key] = value
   }
   // A child Node ignores the inherited proxy variables unless the flag this adds is set, so an MCP
   // stdio server or subagent CLI would connect directly while its parent proxies. The same overlay

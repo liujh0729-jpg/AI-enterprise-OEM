@@ -14,6 +14,7 @@ import { registerKbCommand } from './kb-command.js'
 import { discoverHostTools } from './tool-discovery.js'
 import { manualToolDirectory } from './tool-directory.js'
 import { knowledgeTools } from './knowledge-tools.js'
+import { knowledgeAdminTools } from './admin-tools.js'
 import { mediaImportTools } from './media-import.js'
 import { securityTools } from './security-tools.js'
 import { OnlineKb } from './online-kb.js'
@@ -23,6 +24,7 @@ import { KnowledgeCenter, LocalP2PAdapter } from './center.js'
 export { KnowledgeCenter, LocalP2PAdapter } from './center.js'
 export { securityTools, runSecurity, securityRuntime } from './security-tools.js'
 export { knowledgeTools } from './knowledge-tools.js'
+export { knowledgeAdminTools, knowledgeAdminNeedsConfirm } from './admin-tools.js'
 import { recallApi } from './recall-api.js'
 export { RecallLog } from './recall-log.js'
 export { recallApi } from './recall-api.js'
@@ -48,7 +50,7 @@ export { SqlJsEngine } from './sqljs-engine.js'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { KnowledgeService } from './service.js'
 import { harnessHost } from './harness.js'
 import { buildGraph, relatedGraph } from './graph.js'
@@ -65,6 +67,8 @@ export interface KnowledgeAssembly {
   context(query: string, limit?: number): string
   /** 项目清单与条目数（界面用于绑定选择）。 */
   projects(): Array<{ name: string; count: number }>
+  /** 已初始化的知识库服务：内置 MCP 等域复用同一实例，不另建一套。 */
+  service: KnowledgeService
 }
 
 /** 知识库装配：由智慧分析入口在 apply 内直接调用，不作为独立 cordis 插件加载。 */
@@ -89,7 +93,7 @@ export async function apply(ctx:Context):Promise<KnowledgeAssembly>{
   ctx.inject(['systemPrompt'],child=>child.effect(()=>service.recall.setProvider(child.get('systemPrompt'))))
   ctx.on('session/event',(session,event)=>{if(strOf(record(event).type)==='session/title')service.pendingTitles.forget(session.id);try{service.recall.event(session,event)}catch{ctx.logger.warn('自动召回事件处理失败，本轮跳过')}if(event.type==='turn/end'){void service.markPending(session.id,text(record(session.header).title)||session.id).catch((e:unknown)=>{ctx.logger.warn(messageOf(e))})}})
   ctx.inject(['tools'],(toolCtx)=>{
-    const defs=[...knowledgeTools(service, online), ...securityTools(service), ...onlineTools(online), ...centerTools(center), ...mediaImportTools(service, () => ctx.get('awbotdshMediaApi'))]
+    const defs=[...knowledgeTools(service, online, ctx), ...knowledgeAdminTools(service), ...securityTools(service), ...onlineTools(online), ...centerTools(center), ...mediaImportTools(service, () => ctx.get('awbotdshMediaApi'))]
     for(const def of defs)toolCtx.effect(()=>{
       const dispose=toolCtx.tools.register(def)
       if(def.name.startsWith('security_'))service.registeredSecurityTools.add(def.name)
@@ -114,7 +118,7 @@ export async function apply(ctx:Context):Promise<KnowledgeAssembly>{
     personas:listPersonas,
     knowledge:(query:string,limit=6)=>knowledgeExcerpt(service.store.entries.values(),query||'',limit),
   }))
-  return { context, projects }
+  return { context, projects, service }
 }
 
 /** 进程内的知识检索句柄：由 apply 装配时写入，Agent 工具与日常工作域共用同一份知识库。 */
@@ -187,18 +191,24 @@ function centerPageRoute(token:string):WebRoute{
     if(!['GET','HEAD'].includes(req.method??'')){res.writeHead(405,{ 'content-type':'application/json; charset=utf-8' });res.end(JSON.stringify({ error:'不支持的方法' }));return}
     try{
       const html=(await fs.readFile(new URL('./center.html',import.meta.url),'utf8')).replace('__KB_TOKEN__',token)
-      res.writeHead(200,{ 'content-type':'text/html; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'same-origin','content-security-policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'" })
+      res.writeHead(200,{ 'content-type':'text/html; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'same-origin','content-security-policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'" })
       res.end(req.method==='HEAD'?'':html)
     }catch(e){res.writeHead(500,{ 'content-type':'application/json; charset=utf-8' });res.end(JSON.stringify({ error:messageOf(e) }))}
   } }
 }
 type Send=(res:ServerResponse,code:number,data:unknown)=>void
 type ReadBody=(req:IncomingMessage)=>Promise<Record<string,unknown>>
+/** 常量时间比较请求头里的令牌：先比长度，再比内容，避免按前缀泄露。 */
+function tokenMatches(expected:string,given:string|string[]|undefined):boolean{
+  if(typeof given!=='string')return false
+  const a=Buffer.from(given),b=Buffer.from(expected)
+  return a.length===b.length&&timingSafeEqual(a,b)
+}
 function centerApiRoute(center:KnowledgeCenter,token:string,send:Send,readBody:ReadBody):WebRoute{
   return { kind:'prefix',path:'/api/kb/center',handler:async(req,res,peer)=>{
     if(peer?.principal.kind!=='owner'){send(res,403,{ error:'仅宿主所有者可访问知识库' });return}
     try{
-      if(req.headers['x-kb-token']!==token){send(res,403,{ error:'请从知识中心页面访问' });return}
+      if(!tokenMatches(token,req.headers['x-kb-token'])){send(res,403,{ error:'请从知识中心页面访问' });return}
       if(!['GET','POST'].includes(req.method??'')){send(res,405,{ error:'不支持的方法' });return}
       const url=new URL(req.url??'','http://local')
       const action=url.pathname.slice('/api/kb/center/'.length).replace(/^\/+/,'')
@@ -243,8 +253,8 @@ export function registerRoutes(ctx:Context,service:KnowledgeService,online:Onlin
   /** POST 只接受 JSON 请求体；返回 false 时由调用方给可行动提示。 */
   const isJson=(req:IncomingMessage)=>(req.headers['content-type']??'').split(';')[0].trim().toLowerCase()==='application/json'
   /** 页面内嵌 token 的同一份凭据：所有 /api/kb 系列接口都按它校验，避免只判 owner。 */
-  const tokenOf=(req:IncomingMessage)=>req.headers['x-kb-token']===token
-  const routes:WebRoute[]=[{ kind:'exact',path:'/kb',handler:async(req,res,peer)=>{if(peer?.principal.kind!=='owner'){send(res,403,{ error:'仅宿主所有者可访问知识库' });return}if(!['GET','HEAD'].includes(req.method??'')){send(res,405,{ error:'不支持的方法' });return}try{const html=(await fs.readFile(new URL('./panel.html',import.meta.url),'utf8')).replace('__KB_TOKEN__',token);res.writeHead(200,{ 'content-type':'text/html; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'same-origin','content-security-policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'" });res.end(req.method==='HEAD'?'':html)}catch(e){send(res,500,{ error:messageOf(e) })}} },
+  const tokenOf=(req:IncomingMessage)=>tokenMatches(token,req.headers['x-kb-token'])
+  const routes:WebRoute[]=[{ kind:'exact',path:'/kb',handler:async(req,res,peer)=>{if(peer?.principal.kind!=='owner'){send(res,403,{ error:'仅宿主所有者可访问知识库' });return}if(!['GET','HEAD'].includes(req.method??'')){send(res,405,{ error:'不支持的方法' });return}try{const html=(await fs.readFile(new URL('./panel.html',import.meta.url),'utf8')).replace('__KB_TOKEN__',token);res.writeHead(200,{ 'content-type':'text/html; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'same-origin','content-security-policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'" });res.end(req.method==='HEAD'?'':html)}catch(e){send(res,500,{ error:messageOf(e) })}} },
     { kind:'prefix',path:'/kb/assets',handler:async(req,res)=>{const name=new URL(req.url??'','http://local').pathname.split('/').at(-1)||'';if(req.method!=='GET'||!['panel.js','style.css','center-page.js','center-page.css'].includes(name)){send(res,404,{ error:'资源不存在' });return}try{const data=await fs.readFile(new URL('./'+name,import.meta.url));res.writeHead(200,{ 'content-type':name.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff' });res.end(data)}catch(e){send(res,500,{ error:messageOf(e) })}} },
     { kind:'exact',path:'/api/kb/token',handler:(req,res,peer)=>{
       // 只给宿主所有者：React 客户端用它取得页面内嵌的同一份 token，再带 x-kb-token 调 /api/kb 与 /api/kb-online。
@@ -269,7 +279,7 @@ export function registerRoutes(ctx:Context,service:KnowledgeService,online:Onlin
         else if(action==='service-download')result=await online.downloadServices()
         else{send(res,404,{ error:'接口不存在' });return}
         send(res,200,result)}catch(e){send(res,400,{ error:messageOf(e) })}} },
-    centerApiRoute(center,token,send,req=>body(req,8*1024*1024)),{ kind:'prefix',path:'/api/kb',handler:async(req,res,peer)=>{if(peer?.principal.kind!=='owner'){send(res,403,{ error:'仅宿主所有者可访问知识库' });return}try{const url=new URL(req.url??'','http://local');const action=url.pathname.slice('/api/kb/'.length);if(req.headers['x-kb-token']!==token&&!(req.method==='GET'&&action==='asset'&&url.searchParams.get('token')===token)){send(res,403,{ error:'请从知识库页面访问' });return}const data=req.method==='POST'?await body(req):{};if(!['GET','POST'].includes(req.method??'')){send(res,405,{ error:'不支持的方法' });return}let result:unknown
+    centerApiRoute(center,token,send,req=>body(req,8*1024*1024)),{ kind:'prefix',path:'/api/kb',handler:async(req,res,peer)=>{if(peer?.principal.kind!=='owner'){send(res,403,{ error:'仅宿主所有者可访问知识库' });return}try{const url=new URL(req.url??'','http://local');const action=url.pathname.slice('/api/kb/'.length);if(!tokenMatches(token,req.headers['x-kb-token'])){send(res,403,{ error:'请从知识库页面访问' });return}const data=req.method==='POST'?await body(req):{};if(!['GET','POST'].includes(req.method??'')){send(res,405,{ error:'不支持的方法' });return}let result:unknown
       if(req.method==='GET'&&action==='asset'){await serveKnowledgeAsset(service.store,url.searchParams,res);return}
       if(req.method==='GET'&&action==='graph-page'){send(res,200,graphPages.page(service.store,{ scope:url.searchParams.get('scope')||'library',project:url.searchParams.get('project')||'',type:url.searchParams.get('type')||'',archived:url.searchParams.get('archived')==='1',cluster:url.searchParams.get('cluster')||'',focus:url.searchParams.get('focus')||'' },Number(url.searchParams.get('offset')||0),url.searchParams.get('snapshot')||'',url.searchParams.get('q')||''));return}
       if(action==='recall'||action.startsWith('recall/')){send(res,200,await recallApi(service,req.method??'',action,data,url.searchParams));return}

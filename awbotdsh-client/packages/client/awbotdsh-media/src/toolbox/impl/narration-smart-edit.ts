@@ -2,6 +2,7 @@ import { parseJsonReply } from '../../llm.js'
 import { modelFieldHint } from '../fields.js'
 import type { ToolExecutor } from '../fields.js'
 import type { ToolRun } from '../run.js'
+import { quoteFilterPath } from '../../media/filter-escape.js'
 import { count, flag, oneOf, text, uploads } from './shared.js'
 
 /** Half-open time window in seconds. */
@@ -487,7 +488,6 @@ async function overlayBroll(
 
 /** Burn the SRT into the picture; the caller degrades to the side-car file on failure. */
 async function burnSubtitles(run: ToolRun, basePath: string, srtPath: string, stamp: string): Promise<string> {
-  const escaped = srtPath.split('\\').join('/').replace(/:/g, '\\:').replace(/'/g, "\\'")
   const style = [
     'FontName=Microsoft YaHei',
     'FontSize=17',
@@ -503,7 +503,7 @@ async function burnSubtitles(run: ToolRun, basePath: string, srtPath: string, st
   await run.ffmpeg([
     '-y',
     '-i', basePath,
-    '-vf', `subtitles='${escaped}':force_style='${style}'`,
+    '-vf', `subtitles=filename=${quoteFilterPath(srtPath)}:force_style='${style}'`,
     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
     '-c:a', 'copy',
     target.path,
@@ -903,6 +903,7 @@ export const narrationSmartEditExecutor: ToolExecutor = {
       key: 'asr_model',
       type: 'model',
       modelKind: 'asr',
+      required: false,
       label: { zh: '音频 / 识别模型', en: 'Audio / ASR model' },
       hint: modelFieldHint({ zh: '用于口播转写', en: 'Transcribes the narration' }),
       section: { zh: '模型与要求', en: 'Models' },
@@ -919,6 +920,7 @@ export const narrationSmartEditExecutor: ToolExecutor = {
       key: 'image_model',
       type: 'model',
       modelKind: 'image',
+      required: false,
       label: { zh: '图像模型', en: 'Image model' },
       hint: modelFieldHint({ zh: '用于生成 B-roll 画面', en: 'Generates B-roll stills' }),
       section: { zh: '模型与要求', en: 'Models' },

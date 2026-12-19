@@ -1,9 +1,14 @@
+import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
-import { P2PError, failureMessage } from './errors.ts'
+import {
+  peerErrorBody, peerErrorLogLine, peerErrorStatus, peerHealthBody, peerNotFoundBody,
+  type PeerErrorBody,
+} from '@deepseek-ai/dsh-p2p-core'
+import { P2PError } from './errors.ts'
 import { QUERY_LIMITS, deltaFileName, shardIdOf } from './protocol.ts'
 import type { QueryRequest } from './protocol.ts'
 import type { P2PDirs, P2PLicenseGate, P2PPeerSettings, P2PQueryEngine, P2PShardStore, P2PSqlState } from './ports.ts'
@@ -41,6 +46,11 @@ function sendError(res: ServerResponse, status: number, code: string, message: s
   sendJson(res, status, { status: 'error', error_code: code, error_message: message }, { 'x-p2p-error': code })
 }
 
+/** 错误信封：码决定状态与文案，调用方不自行拼异常原文。 */
+function sendPeerError(res: ServerResponse, body: PeerErrorBody): void {
+  sendError(res, peerErrorStatus(body.error_code), body.error_code, body.error_message)
+}
+
 async function readBody(req: IncomingMessage): Promise<string> {
   req.setEncoding('utf8')
   let raw = ''
@@ -55,6 +65,23 @@ function bearer(req: IncomingMessage): string {
   const header = req.headers.authorization ?? ''
   const match = /^Bearer\s+(.+)$/i.exec(header)
   return match ? (match[1] ?? '').trim() : ''
+}
+
+/** 等待响应缓冲排空；对端断开或报错时同样返回，由调用方按 destroyed 决定是否停止。 */
+async function drain(res: ServerResponse): Promise<void> {
+  if (res.destroyed) return
+  const abort = new AbortController()
+  const onClose = (): void => { abort.abort() }
+  res.once('close', onClose)
+  try {
+    // 注册期间对端可能已经断开：再查一次，避免等一个不会再来的 drain
+    if (res.destroyed) return
+    await once(res, 'drain', { signal: abort.signal })
+  } catch {
+    // 断开/出错不再等待：循环头部与写后检查 destroyed 决定退出
+  } finally {
+    res.off('close', onClose)
+  }
 }
 
 function parseRange(header: string | string[] | undefined, size: number): { start: number; end: number } | null {
@@ -126,7 +153,8 @@ export class PeerServer {
       // DHT 面（发现/FIND_NODE/STORE）走独立鉴权：节点互认靠自签公钥，不靠成员令牌
       if (this.deps.dht && await this.deps.dht.handle(req, res, url.pathname)) return
       if (req.method === 'GET' && url.pathname === '/p2p/health') {
-        sendJson(res, 200, { status: 'ok', data: { peer_id: this.deps.license.peerId(), holds: this.deps.store.declaredHolds().length } })
+        // 公开端点：只表示进程在服务，不回 peer_id、持有分片数等身份信息
+        sendJson(res, 200, peerHealthBody())
         return
       }
       const auth = this.authenticate(req, url.pathname.startsWith('/p2p/query') ? 'query' : 'download')
@@ -150,11 +178,9 @@ export class PeerServer {
       }
       sendError(res, 404, 'P2P_UPSTREAM_UNAVAILABLE', '接口不存在')
     } catch (error) {
-      if (error instanceof P2PError) {
-        sendError(res, error.code === 'P2P_QUOTA_EXCEEDED' ? 429 : 403, error.code, error.message)
-        return
-      }
-      sendError(res, 500, 'P2P_UPSTREAM_UNAVAILABLE', failureMessage(error))
+      // 本机日志一条，只含作用域、错误码与错误类别名；响应体只回稳定码 + 通用说明
+      console.warn(peerErrorLogLine('peer', error))
+      sendPeerError(res, peerErrorBody(error))
     }
   }
 
@@ -180,10 +206,11 @@ export class PeerServer {
     return { peerId }
   }
 
+  /** 本机声明持有且可用的分片；否则返回 null，由出口回统一未找到。 */
   private shardOf(dataset: string, dimKey: string, dimHash: string, revision: number) {
     const shardId = shardIdOf(dataset, dimKey, dimHash, revision)
     const shard = this.deps.store.get(shardId)
-    if (!shard || shard.status !== 'active' || !shard.declared) throw new P2PError('P2P_SHARD_NOT_HELD', `未声明持有 ${shardId}`)
+    if (!shard || shard.status !== 'active' || !shard.declared) return null
     return shard
   }
 
@@ -194,15 +221,20 @@ export class PeerServer {
     const revision = Number(match[4] ?? 0)
     const index = Number(match[5] ?? 0)
     if (!Number.isInteger(index) || index < 0) {
-      sendError(res, 400, 'P2P_SHARD_NOT_HELD', 'piece 序号非法')
+      // 参数非法与未持有同用一个未找到信封：不回显序号，也不暗示分片存在
+      sendPeerError(res, peerNotFoundBody())
       return
     }
     // 配额只约束查询；piece 传输由上传限速与总量统计约束
     const shard = this.shardOf(dataset, dimKey, dimHash, revision)
+    if (!shard) {
+      sendPeerError(res, peerNotFoundBody())
+      return
+    }
     const range = parseRange(req.headers.range, shard.piece_size)
     const piece = await this.deps.store.readPiece(shard, index, range ?? undefined)
     if (!piece) {
-      sendError(res, 404, 'P2P_SHARD_NOT_HELD', 'piece 超出分片范围')
+      sendPeerError(res, peerNotFoundBody())
       return
     }
     const total = piece.total
@@ -227,7 +259,8 @@ export class PeerServer {
     )
     const path = row?.path || join(this.deps.deltasDir(), dataset, deltaFileName(seq))
     if (!row || !existsSync(path)) {
-      sendError(res, 404, 'P2P_DELTA_MISSING', `未持有 ${dataset} 的增量 d${seq}`)
+      // 统一未找到：不回 dataset/序号，也不区分「不存在」与「存在但无权」
+      sendPeerError(res, peerNotFoundBody())
       return
     }
     const body = await readFile(path)
@@ -294,16 +327,24 @@ export class PeerServer {
     this.queryTimes.push(now)
   }
 
-  /** 上传限速：按 64KB 分块写出，超速时补等待，避免把本机带宽打满。 */
+  /**
+   * 上传限速：按 64KB 分块写出，超速时补等待，避免把本机带宽打满。
+   * 写满内核缓冲（write 返回 false）时等 drain 再继续，否则并发下载会让响应缓冲无界增长；
+   * 对端断开（destroyed/close）时立即停止，不再等一个永远不会到来的 drain。
+   */
   private async writeThrottled(res: ServerResponse, body: Buffer): Promise<void> {
     const rate = Math.max(32 * 1024, this.deps.settings().uploadBytesPerSec)
     const chunk = 64 * 1024
     for (let offset = 0; offset < body.length; offset += chunk) {
+      if (res.destroyed) return
       const piece = body.subarray(offset, offset + chunk)
-      res.write(piece)
+      if (!res.write(piece)) {
+        await drain(res)
+        if (res.destroyed) return
+      }
       const expectedMs = (piece.length / rate) * 1000
       if (expectedMs > 5) await new Promise(resolve => setTimeout(resolve, expectedMs))
     }
-    res.end()
+    if (!res.destroyed) res.end()
   }
 }

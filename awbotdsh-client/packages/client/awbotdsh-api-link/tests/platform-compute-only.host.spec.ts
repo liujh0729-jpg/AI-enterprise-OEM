@@ -148,6 +148,27 @@ describe('platformComputeOnly gating', () => {
   })
 })
 
+describe('model details', () => {
+  it('把平台下发的 modelDetails 合并进提供商模型条目', async () => {
+    const { sync, settings } = harness({
+      channels: [{
+        key: '7', name: '自定义渠道', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-x', protocol: 'openai',
+        models: ['gpt-x', 'plain-y'],
+        modelDetails: [
+          { id: 'gpt-x', displayName: 'GPT X', contextWindow: 128000, maxOutputTokens: 8192, modalities: { input: ['text', 'image'] } },
+        ],
+      }],
+    })
+    await sync.sync(true)
+    const row = Object.entries(settings.providers).find(([id]) => id !== 'aipdd')?.[1]
+    expect(row?.models).toEqual([
+      { id: 'gpt-x', name: 'GPT X', contextWindow: 128000, maxTokens: 8192, input: ['text', 'image'] },
+      // 没有细节的模型只保留 id / name，不凭空补字段。
+      { id: 'plain-y', name: 'plain-y' },
+    ])
+  })
+})
+
 describe('model defaults', () => {
   it('只保留十个合法分类键中的已设置值', () => {
     expect(modelDefaultsOf({ text: 'a', vision: 'b', other: 'x', asr: ' ' })).toEqual({ text: 'a', vision: 'b' })

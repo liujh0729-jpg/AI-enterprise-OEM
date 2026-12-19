@@ -40,9 +40,16 @@ export function parseFetchUrl(input: string): URL {
 }
 
 /**
- * Validate a request URL against the provider's complete pre-network policy:
- * bounded length plus the restrictions enforced by {@link parseFetchUrl}.
- * Public-address resolution and connection pinning run after this check.
+ * Validate a request URL against the provider's pre-network policy: bounded
+ * length plus the restrictions enforced by {@link parseFetchUrl} (HTTP(S) only,
+ * no embedded credentials). Redirect targets are validated again by this
+ * function and must stay same-origin ({@link isSameOrigin}).
+ *
+ * This is URL-shape validation only. The provider does not resolve the host
+ * ahead of the request, does not reject private, loopback, link-local, or
+ * metadata addresses, does not pin the connection, and provides no SSRF
+ * protection: reaching intranet and local hosts is intended behavior. A
+ * deployment that must prevent it needs its own network policy or a tool guard.
  *
  * @param input - the raw URL string from the fetch request.
  * @returns the parsed `URL`.

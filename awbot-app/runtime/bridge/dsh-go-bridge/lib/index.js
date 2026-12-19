@@ -424,15 +424,24 @@ export function apply(ctx, config) {
       if (await companionRoutes.handle(req, res, path)) return;
       if (path.startsWith(`${PREFIX}/v1/`) && await nativeRoutes.handle(req, res, path, url)) return;
       if (path === `${PREFIX}/v1/capabilities`) {
-        if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { error: { code: "method-not-allowed", message: "method not allowed" } });
+        if (req.method !== "GET" && req.method !== "HEAD") {
+          req.resume();
+          return send(res, 405, { error: { code: "method-not-allowed", message: "method not allowed" } });
+        }
         return send(res, 200, { v: 1, bridge: VERSION, capabilities: CAPABILITIES });
       }
       if (path === `${PREFIX}/v1/inventory`) {
-        if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { error: { code: "method-not-allowed", message: "method not allowed" } });
+        if (req.method !== "GET" && req.method !== "HEAD") {
+          req.resume();
+          return send(res, 405, { error: { code: "method-not-allowed", message: "method not allowed" } });
+        }
         return send(res, 200, await inventory());
       }
       if (path === `${PREFIX}/v1/occupancy`) {
-        if (req.method !== "POST") return send(res, 405, { error: { code: "method-not-allowed", message: "method not allowed" } });
+        if (req.method !== "POST") {
+          req.resume();
+          return send(res, 405, { error: { code: "method-not-allowed", message: "method not allowed" } });
+        }
         if (String(req.headers["content-type"]).split(";", 1)[0].trim().toLowerCase() !== "application/json") {
           req.resume();
           return send(res, 415, { error: { code: "unsupported-media-type", message: "content-type must be application/json" } });

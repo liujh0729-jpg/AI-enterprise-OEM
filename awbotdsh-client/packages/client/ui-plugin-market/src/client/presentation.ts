@@ -91,7 +91,7 @@ export interface SourceFact {
  */
 export function sourceFacts(name: string, version: MarketListingVersion): SourceFact[] {
   const { source } = version
-  if (source.type === 'npm') {
+  if (source.type !== 'git') {
     return [
       { kind: 'package', value: `${name}@${version.version}` },
       ...source.registry === undefined ? [] : [{ kind: 'registry' as const, value: source.registry }],

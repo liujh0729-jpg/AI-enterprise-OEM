@@ -74,6 +74,7 @@
   "awbotDirectUnpair": "Disconnect",
   "awbotDirectEmpty": "No messages yet. Messages from the computer appear here.",
   "awbotDirectPaired": "Direct link established; messages go both ways",
+  "awbotMachineCode": "This phone's machine code {code}",
   "awbotDirectReplyFailed": "The local engine is not running: the message arrived but was not executed",
   "awbotPeerLinked": "Messages use the computer's DSH Remote connection",
   "awbotPeerConnecting": "Joining the computer's DSH Remote connection…",

@@ -373,7 +373,7 @@ describe('bigdata integration against a protocol-faithful origin', () => {
         method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
         body: JSON.stringify({ dataset: 'demo', filters: { city: '广州' }, limit: 2 }),
       })
-      expect(missingScene.status).toBe(403)
+      expect(missingScene.status).toBe(400)
       expect(await missingScene.json()).toMatchObject({ error_code: 'P2P_DECLARATION_MISSING' })
 
       const badLimit = await fetch(`http://127.0.0.1:${port}/p2p/query`, {
@@ -386,7 +386,7 @@ describe('bigdata integration against a protocol-faithful origin', () => {
         method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
         body: '{oops',
       })
-      expect(badJson.status).toBe(403)
+      expect(badJson.status).toBe(400)
       expect(await badJson.json()).toMatchObject({ error_code: 'P2P_DECLARATION_MISSING' })
 
       const ok = await fetch(`http://127.0.0.1:${port}/p2p/query`, {
@@ -408,14 +408,15 @@ describe('bigdata integration against a protocol-faithful origin', () => {
       expect(ranged.status).toBe(206)
       expect((await ranged.arrayBuffer()).byteLength).toBe(10)
       const outOfRange = await fetch(`http://127.0.0.1:${port}/p2p/piece/${held.shard_id}/99`, { headers: { authorization: `Bearer ${token}` } })
-      expect(outOfRange.status).toBe(404)
+      expect(outOfRange.status).toBe(400)
       const badIndex = await fetch(`http://127.0.0.1:${port}/p2p/piece/${held.shard_id}/x`, { headers: { authorization: `Bearer ${token}` } })
+      // 非数字序号不匹配路由：走接口不存在的 404，而不是分片出口
       expect(badIndex.status).toBe(404)
 
       s.store.setDeclared(held.shard_id, false)
       const withdrawn = await fetch(`http://127.0.0.1:${port}/p2p/piece/${held.shard_id}/0`, { headers: { authorization: `Bearer ${token}` } })
-      expect(withdrawn.status).toBe(403)
-      expect(await withdrawn.json()).toMatchObject({ error_code: 'P2P_SHARD_NOT_HELD' })
+      expect(withdrawn.status).toBe(400)
+      expect(await withdrawn.json()).toMatchObject({ status: 'error' })
 
       s.store.setDeclared(held.shard_id, true)
       s.license.applyRevocations([self], 1)

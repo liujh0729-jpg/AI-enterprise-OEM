@@ -22,6 +22,11 @@ async function buildModelCatalog(ctx: Context): Promise<ModelCatalog> {
       const models = await ctx.llm.listModels(provider.id)
       const entries = await Promise.all(models.map(async (model) => {
         const resolved = await ctx.llm.resolveModelInfo(provider.id, model.id)
+        // The exact-route result extends the catalog entry, so a detail only the
+        // adapter resolves still reaches the browser; the catalog value wins
+        // because it is the adapter-preferred listing.
+        const description = model.description ?? resolved.description
+        const inputModalities = model.inputModalities ?? resolved.inputModalities
         let reasoning: ModelReasoning | undefined
         if (resolved.reasoning !== undefined) {
           reasoning = {
@@ -38,9 +43,16 @@ async function buildModelCatalog(ctx: Context): Promise<ModelCatalog> {
         return {
           id: model.id,
           name: model.name,
-          ...(model.description === undefined ? {} : { description: model.description }),
+          ...(description === undefined ? {} : { description }),
           ...(reasoning === undefined ? {} : { reasoning }),
           ...(model.badge === undefined ? {} : { badge: model.badge }),
+          // Keep every adapter-disclosed detail: downstream consumers (category
+          // tabs, pickers, tools) decide from modalities and capacity, not just the name.
+          ...(inputModalities === undefined ? {} : { inputModalities: [...inputModalities] }),
+          ...(resolved.context === undefined ? {} : { contextWindow: resolved.context.contextWindow }),
+          ...(resolved.defaultMaxTokens === undefined ? {} : { defaultMaxTokens: resolved.defaultMaxTokens }),
+          ...(resolved.systemPromptUpdate === undefined ? {} : { systemPromptUpdate: resolved.systemPromptUpdate }),
+          ...(resolved.toolUpdate === undefined ? {} : { toolUpdate: resolved.toolUpdate }),
         }
       }))
       return {

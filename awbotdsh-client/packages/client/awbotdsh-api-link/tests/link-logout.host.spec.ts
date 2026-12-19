@@ -182,26 +182,6 @@ describe('退出与重新绑定的凭据闭环', () => {
     expect(cleared).toHaveLength(1)
   })
 
-  it('登录成功但主机登记失败时，平台会话仍落盘并给出可重试的报错', async () => {
-    const invoke = await boot(async (input) => {
-      const url = String(input)
-      if (url.includes('/api/public/awbotdsh/login')) {
-        return new Response(JSON.stringify({
-          ok: true, token: 'pt-1', user: { username: '李四' }, site: { name: '正式站' },
-        }), { status: 200 })
-      }
-      if (url.includes('/enterprise/bot-hosts/pair')) {
-        return new Response(JSON.stringify({ ok: false, message: '登记不上' }), { status: 500 })
-      }
-      return new Response(JSON.stringify({ ok: true, data: { list: [] } }), { status: 200 })
-    })
-    const response = await invoke('login', { baseUrl: 'https://platform.test', username: 'lisi', password: 'pw' })
-    expect(String(response.body.error)).toContain('平台账号已登录，桌面主机登记失败')
-    expect(String(response.body.error)).toContain('再点一次「登录」')
-    const saved = await readSaved()
-    expect(saved).toMatchObject({ baseUrl: 'https://platform.test', userToken: 'pt-1', token: '', username: '李四', siteName: '正式站' })
-  })
-
   it('平台调用遇到 401 时整份档案清空，界面上的旧身份不再滞留', async () => {
     const invoke = await boot(async () => new Response('{}', { status: 401 }))
     const response = await invoke('qr')
@@ -216,21 +196,18 @@ describe('撤销后换账号重绑，前后端与数据必须统一', () => {
     if (url.includes('/api/public/awbotdsh/session') || url.includes('/api/public/awbotdsh/heartbeat')) {
       return new Response(JSON.stringify({ ok: false }), { status: 403 })
     }
-    if (url.includes('/api/public/awbotdsh/login')) {
-      return new Response(JSON.stringify({
-        ok: true, token: 'pt-2', user: { username: '李四', avatar: 'https://platform.test/li.png' }, site: { name: '新站' },
-      }), { status: 200 })
-    }
-    if (url.includes('/enterprise/bot-hosts/pair')) {
-      return new Response(JSON.stringify({ ok: true, code: 0, data: { token: 'bot-2', host: { id: 9, name: 'PC · AWBotDSH' } } }), { status: 200 })
-    }
     return new Response(JSON.stringify({ ok: true, code: 0, data: {} }), { status: 200 })
   }
 
-  it('退出后重新登录另一账号：状态与 link.json 只剩新账号', async () => {
-    const invoke = await boot(refuseSession)
+  it('退出后用绑定码换另一账号：状态与 link.json 只剩新账号', async () => {
+    const invoke = await boot(refuseSession, {
+      claimBinding: async () => ({
+        displayName: '李四', platformToken: 'pt-2', siteName: '新站',
+        bot: { token: 'bot-2', hostId: 9, hostName: 'PC · AWBotDSH' },
+      }),
+    })
     expect((await invoke('logout')).status).toBe(200)
-    const response = await invoke('login', { baseUrl: 'https://platform.test', username: 'lisi', password: 'pw' })
+    const response = await invoke('claim', { baseUrl: 'https://platform.test', code: 'AB12-CD34' })
     expect(response.status).toBe(200)
     expect(response.body).toMatchObject({ username: '李四', loggedIn: true, paired: true, active: 'https://platform.test' })
     const saved = await readSaved()
@@ -238,7 +215,7 @@ describe('撤销后换账号重绑，前后端与数据必须统一', () => {
     expect(text).not.toContain('张三')
     expect(text).not.toContain('user-token')
     expect(text).not.toContain('bot-token')
-    expect(saved).toMatchObject({ username: '李四', userToken: 'pt-2', token: 'bot-2', hostId: 9, avatar: 'https://platform.test/li.png' })
+    expect(saved).toMatchObject({ username: '李四', userToken: 'pt-2', token: 'bot-2', hostId: 9 })
     const servers = saved.servers as Record<string, Record<string, unknown>>
     expect(Object.keys(servers)).toEqual(['https://platform.test'])
     // 顶层字段必须与 active 档案一致（投影不变量）。

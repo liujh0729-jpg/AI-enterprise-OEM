@@ -14,6 +14,7 @@ import { ErrorCode } from '../common/error-code';
 import { normalizeSiteUrl, resolveSiteUrl } from '../common/site-url';
 import { issueSsoSession, REMEMBER_TTL_SECONDS } from '../auth/token';
 import { httpRequest } from '../http/transport';
+import { Prisma } from '../../generated/prisma';
 
 /** 绑定码 alphabet：去掉 0/O/1/I，8 位用户可手抄。 */
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -224,10 +225,12 @@ export class RemoteBindService {
     if (!account || account.status !== 'ACTIVE') {
       throw new RemoteBindError('BINDING_DENIED', 403);
     }
+    // 条件更新（consumedAt: null）是并发闸门：两个请求只有一个 count=1，另一个拿到 USED。
+    const consumedAt = new Date();
     const consumed = await this.prisma.remoteBindCode.updateMany({
       where: { id: row.id, consumedAt: null },
       data: {
-        consumedAt: new Date(),
+        consumedAt,
         consumedBy: input.devices.map((device) => ({
           deviceId: device.deviceId,
           role: device.role,
@@ -250,13 +253,25 @@ export class RemoteBindService {
     const botName = `${hostDevice?.name?.trim() || 'AWBotDSH'} · ${
       hostDevice?.deviceId?.slice(0, 8) || 'device'
     }`;
-    const bot = hostDevice
-      ? await this.botHost.issueBindingHost(
+    let bot;
+    if (hostDevice) {
+      try {
+        bot = await this.botHost.issueBindingHost(
           String(account.id),
           botName,
           hostDevice.platform,
-        )
-      : undefined;
+        );
+      } catch (error) {
+        // 登记失败不白烧一次性码：只释放本次占用，调用方可原码重试。
+        await this.prisma.remoteBindCode
+          .updateMany({
+            where: { id: row.id, consumedAt },
+            data: { consumedAt: null, consumedBy: Prisma.DbNull },
+          })
+          .catch(() => undefined);
+        throw error;
+      }
+    }
     return {
       account: { userId: String(account.id), username: account.username },
       roles: allowed,

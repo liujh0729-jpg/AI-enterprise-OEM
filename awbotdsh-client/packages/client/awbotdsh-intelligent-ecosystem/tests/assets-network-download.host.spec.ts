@@ -220,6 +220,18 @@ describe('network asset download protocol', () => {
     expect(hits.every(count => count === 1)).toBe(true)
   })
 
+  it('refuses a piece path that would retarget the request to another host', async () => {
+    const home = await tempDir('awbotdsh-net-home-')
+    const payload = Buffer.from('01234567')
+    const { origin, hits } = await pieceServer(index => ({ body: slicePiece(payload, index) }))
+    // `endpoint + '@evil.com/…'` 会把 127.0.0.1:port 变成 userinfo，真正的主机变成 evil.com。
+    const record = { ...recordOf(payload, origin), piecePath: '@evil.example/x/{index}' }
+    await expect(service(home, p2pOf([record])).networkDownload({ fileSha256: sha256(payload) }))
+      .rejects.toThrow(/越出了发布者主机/u)
+    expect(hits.length).toBe(0)
+    expect(await readdir(downloadsDir(home))).toEqual([])
+  })
+
   it('does not follow redirects from a piece endpoint', async () => {
     const home = await tempDir('awbotdsh-net-home-')
     const payload = Buffer.from('01234567')

@@ -17,13 +17,35 @@ import type {
   CellPrimitive,
   CellRange,
   CellStyle,
+  ConditionalFormatCondition,
+  ConditionalFormatStyle,
+  DataValidationOperator,
+  DataValidationType,
   ExcelCell,
+  ExcelCellComment,
+  ExcelChart,
+  ExcelChartSeries,
+  ExcelChartType,
+  ExcelCheckResult,
+  ExcelConditionalFormat,
+  ExcelDataValidation,
+  ExcelFilterRule,
+  ExcelFilterState,
   ExcelOperation,
+  ExcelPivotTable,
+  ExcelPivotValue,
   ExcelSheet,
   ExcelWorkbook,
+  FilterOperator,
+  PivotAggregate,
 } from './excel-types.ts'
-import { buildXlsx, columnIndex, columnName, formatA1, parseA1, readXlsx } from './xlsx-codec.ts'
+import { buildXlsx, columnIndex, columnName, extractEntry, formatA1, parseA1, readCentralDirectory, readXlsx } from './xlsx-codec.ts'
+import { patchZip } from './office/zip-patch.ts'
+import { dirname } from 'node:path'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import type { OfficeDocumentAdapter } from './office-adapter.ts'
+import { buildCheckResult, isPlaceholder, stripXmlInvalid, type IssueDraft } from './office/checks.ts'
+import { OFFICE_EDIT_RULES, SHEET_ANALYSIS_GUIDE } from './office/prompts.ts'
 
 /** 库格式版本：与 v2 工作簿模型对应；版本不符时整体按空库重来。 */
 const DB_VERSION = 2
@@ -78,9 +100,14 @@ export const EXCEL_OPS_PROMPT = [
   '{"summary":"一句话说明这次改了什么","operations":[...]}',
   '',
   '可用操作（闭集，op 必须是其中之一）：',
-  '- {"op":"setCell","sheet":"表名","cell":"B2","value":"文本或数字或布尔或 null"}',
-  '- {"op":"setFormula","sheet":"表名","cell":"D2","formula":"=C2*B2"}',
+  '- {"op":"setCell","sheet":"表名","cell":"B2","value":"文本或数字或布尔或 null","expectedValue"?: "校验原值一致后才写入"}',
+  '- {"op":"setFormula","sheet":"表名","cell":"D2","formula":"=C2*B2","expectedFormula"?: "校验原公式一致后才写入"}',
   '- {"op":"fillRange","sheet":"表名","range":"D2:D10","formula":"=C2*B2"} 或 {"op":"fillRange","range":"A1:A3","value":"待定"}',
+  '- {"op":"clearRange","sheet":"表名","range":"A2:D5"}（清空值、公式与样式）',
+  '- {"op":"copyRange","sheet":"表名","source":"D2","target":"D2:D10"}（目标包含源时平铺填充；否则复制到等大区域）',
+  '- {"op":"findReplace","sheet":"表名（可省略表示全部表）","find":"旧文本","replace":"新文本"}',
+  '- {"op":"sortRange","sheet":"表名","range":"A1:D10","byColumn":"C","direction":"asc|desc","hasHeader":true}',
+  '- {"op":"setFreeze","sheet":"表名","rows":1,"columns":0}（冻结前几行 / 前几列）',
   '- {"op":"insertRow","sheet":"表名","at":3,"count":1}（在第 3 行前插入，1-based）',
   '- {"op":"deleteRow","sheet":"表名","at":3,"count":1}（删除第 3 行起，1-based）',
   '- {"op":"insertColumn","sheet":"表名","at":"C","count":1}（在 C 列前插入）',
@@ -88,7 +115,9 @@ export const EXCEL_OPS_PROMPT = [
   '- {"op":"renameSheet","sheet":"旧名","name":"新名"}',
   '- {"op":"addSheet","name":"新表名"}',
   '- {"op":"mergeRange","sheet":"表名","range":"A1:D1"}',
-  '- {"op":"setStyle","sheet":"表名","range":"A1:D1","style":{"bold":true,"fill":"#FFF2CC","align":"center"}}',
+  '- {"op":"setStyle","sheet":"表名","range":"A1:D1","style":{"bold":true,"fill":"#FFF2CC","align":"center","numberFormat":"0.00"}}',
+  '- {"op":"addConditionalFormat","sheet":"表名","range":"F2:F100","condition":"textContains|cellGreater|cellLess|cellEqual|between|duplicate","text"?:"异常","value"?:0,"min"?:0,"max"?:100,"fill":"#FFC7CE","color":"#9C0006","bold"?:true}',
+  '- {"op":"clearConditionalFormats","sheet":"表名","range"?:"F2:F100"}（省略 range 清空整表条件格式）',
   '',
   '规则：',
   '1. sheet 必须是工作簿清单里已有的表名（addSheet 除外，且新表名不能重复）；',
@@ -98,6 +127,8 @@ export const EXCEL_OPS_PROMPT = [
   '5. fillRange 的公式模板按相对引用逐格平移（$ 锁定不位移），写 D2:D10 时模板用首行 D2 的写法；',
   '6. 用户只给了目标而没给数据时，用 setCell 写入「待补充」等占位文本，不要编造具体数字；',
   '7. 一次最多 200 条操作，按执行顺序排列。',
+  SHEET_ANALYSIS_GUIDE,
+  ...OFFICE_EDIT_RULES,
   '',
   '公式示例（按场景选用）：',
   '- 精确查找：=VLOOKUP(A2,价格表!$A$2:$B$100,2,FALSE)',
@@ -106,6 +137,48 @@ export const EXCEL_OPS_PROMPT = [
   '- 条件判断：=IF(C2>=1000,"达标","未达标")',
   '- 多条件求和：=SUMIFS(明细!$D$2:$D$999,明细!$B$2:$B$999,A2,明细!$C$2:$C$999,"已付")',
 ].join('\n')
+
+/** CSV 文本解析：处理引号、转义引号与字段内换行；空行忽略。 */
+function parseCsvGrid(text: string): string[][] {
+  const source = text.replace(/^\uFEFF/, '')
+  const rows: string[][] = []
+  let row: string[] = []
+  let field = ''
+  let quoted = false
+  for (let index = 0; index < source.length; index += 1) {
+    const char = source[index] ?? ''
+    if (quoted) {
+      if (char === '"') {
+        if (source[index + 1] === '"') { field += '"'; index += 1 }
+        else quoted = false
+      } else field += char
+      continue
+    }
+    if (char === '"') { quoted = true; continue }
+    if (char === ',') { row.push(field); field = ''; continue }
+    if (char === '\n' || char === '\r') {
+      if (char === '\r' && source[index + 1] === '\n') index += 1
+      row.push(field); field = ''
+      if (row.some(cell => cell.trim() !== '')) rows.push(row)
+      row = []
+      continue
+    }
+    field += char
+  }
+  if (field !== '' || row.length) {
+    row.push(field)
+    if (row.some(cell => cell.trim() !== '')) rows.push(row)
+  }
+  return rows
+}
+
+function csvImportedCell(raw: string): ExcelCell {
+  const text = raw.trim()
+  if (!text) return emptyCell()
+  if (/^(?:true|false)$/i.test(text)) return { value: text.toLowerCase() === 'true' }
+  if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(text) && Number.isFinite(Number(text))) return { value: Number(text) }
+  return { value: stripXmlInvalid(raw).slice(0, 32_000) }
+}
 
 function excelFile(): string {
   return join(pluginRoot(), 'excel-projects.json')
@@ -156,6 +229,211 @@ function normalizeStyle(raw: unknown): CellStyle | undefined {
   return Object.keys(style).length ? style : undefined
 }
 
+const CONDITIONAL_FORMATS: readonly ConditionalFormatCondition[] = ['textContains', 'cellGreater', 'cellLess', 'cellEqual', 'between', 'duplicate']
+const MAX_CONDITIONAL_FORMATS = 50
+const DATA_VALIDATION_TYPES: readonly DataValidationType[] = ['list', 'whole', 'decimal', 'textLength', 'custom']
+const DATA_VALIDATION_OPERATORS: readonly DataValidationOperator[] = ['between', 'notBetween', 'greaterThan', 'lessThan', 'greaterThanOrEqual', 'lessThanOrEqual', 'equal', 'notEqual']
+const FILTER_OPERATORS: readonly FilterOperator[] = ['equals', 'notEquals', 'contains', 'greaterThan', 'lessThan', 'between', 'notEmpty', 'empty']
+const MAX_VALIDATIONS = 100
+const MAX_CHARTS = 20
+const MAX_PIVOTS = 20
+const MAX_COMMENT_CHARS = 2000
+const CHART_TYPES: readonly ExcelChartType[] = ['column', 'bar', 'line', 'pie', 'area', 'scatter']
+const PIVOT_AGGREGATES: readonly PivotAggregate[] = ['sum', 'count', 'avg', 'max', 'min']
+
+function normalizeComment(raw: unknown): ExcelCellComment | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const input = raw as Record<string, unknown>
+  const text = stripXmlInvalid(typeof input.text === 'string' ? input.text : '').trim().slice(0, MAX_COMMENT_CHARS)
+  if (!text) return undefined
+  const author = typeof input.author === 'string' ? stripXmlInvalid(input.author).trim().slice(0, 80) : ''
+  const updatedAt = typeof input.updatedAt === 'string' ? input.updatedAt.slice(0, 40) : ''
+  return { text, ...(author ? { author } : {}), ...(updatedAt ? { updatedAt } : {}) }
+}
+
+function normalizeDataValidation(raw: unknown): ExcelDataValidation | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const input = raw as Record<string, unknown>
+  const range = typeof input.range === 'string' ? input.range.trim().toUpperCase() : ''
+  if (!range) return null
+  try { parseRange(range) } catch { return null }
+  const type = typeof input.type === 'string' && (DATA_VALIDATION_TYPES as readonly string[]).includes(input.type)
+    ? input.type as DataValidationType : null
+  if (!type) return null
+  const operator = typeof input.operator === 'string' && (DATA_VALIDATION_OPERATORS as readonly string[]).includes(input.operator)
+    ? input.operator as DataValidationOperator : undefined
+  const values = type === 'list' && Array.isArray(input.values)
+    ? input.values.flatMap(item => typeof item === 'string' && item.trim() ? [item.trim().slice(0, 200)] : []).slice(0, 200)
+    : undefined
+  const formula1 = typeof input.formula1 === 'string' ? stripXmlInvalid(input.formula1).trim().slice(0, 500) : ''
+  const formula2 = typeof input.formula2 === 'string' ? stripXmlInvalid(input.formula2).trim().slice(0, 500) : ''
+  const error = typeof input.error === 'string' ? stripXmlInvalid(input.error).trim().slice(0, 300) : ''
+  const prompt = typeof input.prompt === 'string' ? stripXmlInvalid(input.prompt).trim().slice(0, 300) : ''
+  if (type === 'list' && !values?.length && !formula1) return null
+  if (type !== 'list' && type !== 'custom' && !formula1) return null
+  if (type === 'custom' && !formula1) return null
+  return {
+    range, type,
+    ...(operator ? { operator } : {}),
+    ...(formula1 ? { formula1 } : {}),
+    ...(formula2 ? { formula2 } : {}),
+    ...(values?.length ? { values } : {}),
+    ...(input.allowBlank === true ? { allowBlank: true } : {}),
+    ...(error ? { error } : {}),
+    ...(prompt ? { prompt } : {}),
+  }
+}
+
+function normalizeDataValidations(raw: unknown): ExcelDataValidation[] {
+  if (!Array.isArray(raw)) return []
+  return raw.slice(0, MAX_VALIDATIONS)
+    .map(normalizeDataValidation)
+    .filter((item): item is ExcelDataValidation => Boolean(item))
+}
+
+function normalizeFilterRule(raw: unknown): ExcelFilterRule | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const input = raw as Record<string, unknown>
+  const column = typeof input.column === 'string' ? input.column.trim().toUpperCase() : ''
+  if (!columnIndex(column)) return null
+  const operator = typeof input.operator === 'string' && (FILTER_OPERATORS as readonly string[]).includes(input.operator)
+    ? input.operator as FilterOperator : null
+  if (!operator) return null
+  const value = typeof input.value === 'number' ? input.value : typeof input.value === 'string' ? stripXmlInvalid(input.value).slice(0, 200) : undefined
+  const value2 = typeof input.value2 === 'number' ? input.value2 : typeof input.value2 === 'string' ? stripXmlInvalid(input.value2).slice(0, 200) : undefined
+  if (!['notEmpty', 'empty'].includes(operator) && value === undefined) return null
+  return {
+    column, operator,
+    ...(value !== undefined ? { value } : {}),
+    ...(value2 !== undefined ? { value2 } : {}),
+  }
+}
+
+function normalizeFilter(raw: unknown): ExcelFilterState | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const input = raw as Record<string, unknown>
+  const range = typeof input.range === 'string' ? input.range.trim().toUpperCase() : ''
+  if (!range) return undefined
+  try { parseRange(range) } catch { return undefined }
+  const rules = Array.isArray(input.rules)
+    ? input.rules.map(normalizeFilterRule).filter((item): item is ExcelFilterRule => Boolean(item))
+    : []
+  return { range, rules, ...(input.hasHeader === false ? { hasHeader: false } : { hasHeader: true }) }
+}
+
+function normalizeChartSeries(raw: unknown): ExcelChartSeries | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const input = raw as Record<string, unknown>
+  const range = typeof input.range === 'string' ? input.range.trim().toUpperCase() : ''
+  if (!range) return null
+  try { parseRange(range) } catch { return null }
+  const name = typeof input.name === 'string' ? stripXmlInvalid(input.name).trim().slice(0, 200) : ''
+  return { ...(name ? { name } : {}), range }
+}
+
+function normalizeChart(raw: unknown): ExcelChart | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const input = raw as Record<string, unknown>
+  const type = typeof input.type === 'string' && (CHART_TYPES as readonly string[]).includes(input.type)
+    ? input.type as ExcelChartType : null
+  if (!type) return null
+  const categoryRange = typeof input.categoryRange === 'string' ? input.categoryRange.trim().toUpperCase() : ''
+  if (!categoryRange) return null
+  try { parseRange(categoryRange) } catch { return null }
+  const series = Array.isArray(input.series)
+    ? input.series.map(normalizeChartSeries).filter((item): item is ExcelChartSeries => Boolean(item)).slice(0, 10)
+    : []
+  if (!series.length) return null
+  const title = typeof input.title === 'string' ? stripXmlInvalid(input.title).trim().slice(0, 200) : ''
+  return {
+    id: typeof input.id === 'string' && input.id.trim() ? input.id.trim().slice(0, 80) : randomUUID(),
+    type, title: title || '图表', categoryRange, series,
+    x: Math.max(0, finiteNumber(input.x) ?? 40), y: Math.max(0, finiteNumber(input.y) ?? 40),
+    w: Math.max(120, finiteNumber(input.w) ?? 480), h: Math.max(80, finiteNumber(input.h) ?? 300),
+  }
+}
+
+function normalizePivot(raw: unknown): ExcelPivotTable | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const input = raw as Record<string, unknown>
+  const sourceSheet = typeof input.sourceSheet === 'string' ? input.sourceSheet.trim().slice(0, 31) : ''
+  const sourceRange = typeof input.sourceRange === 'string' ? input.sourceRange.trim().toUpperCase() : ''
+  if (!sourceSheet || !sourceRange) return null
+  try { parseRange(sourceRange) } catch { return null }
+  const values: ExcelPivotValue[] = Array.isArray(input.values)
+    ? input.values.flatMap((item) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return []
+      const row = item as Record<string, unknown>
+      const column = typeof row.column === 'string' ? row.column.trim().toUpperCase() : ''
+      const aggregate = typeof row.aggregate === 'string' && (PIVOT_AGGREGATES as readonly string[]).includes(row.aggregate)
+        ? row.aggregate as PivotAggregate : 'sum'
+      return column ? [{ column, aggregate }] : []
+    }).slice(0, 10)
+    : []
+  if (!values.length) return null
+  return {
+    id: typeof input.id === 'string' && input.id.trim() ? input.id.trim().slice(0, 80) : randomUUID(),
+    name: typeof input.name === 'string' && input.name.trim() ? input.name.trim().slice(0, 100) : '数据透视表',
+    sourceSheet, sourceRange,
+    rows: Array.isArray(input.rows) ? input.rows.flatMap(item => typeof item === 'string' && item.trim() ? [item.trim().toUpperCase()] : []).slice(0, 5) : [],
+    columns: Array.isArray(input.columns) ? input.columns.flatMap(item => typeof item === 'string' && item.trim() ? [item.trim().toUpperCase()] : []).slice(0, 5) : [],
+    values,
+    targetSheet: typeof input.targetSheet === 'string' && input.targetSheet.trim() ? input.targetSheet.trim().slice(0, 31) : '',
+    targetCell: typeof input.targetCell === 'string' && parseA1(input.targetCell.trim().toUpperCase()) ? input.targetCell.trim().toUpperCase() : 'A1',
+  }
+}
+
+function normalizeConditionalStyle(raw: unknown): ConditionalFormatStyle | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const input = raw as Record<string, unknown>
+  const fill = normalizeColor(input.fill)
+  const color = normalizeColor(input.color)
+  const style: ConditionalFormatStyle = {
+    ...(fill ? { fill } : {}),
+    ...(color ? { color } : {}),
+    ...(input.bold === true ? { bold: true } : {}),
+  }
+  return Object.keys(style).length ? style : undefined
+}
+
+function normalizeConditionalFormat(raw: unknown, requireRange = true): ExcelConditionalFormat | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const input = raw as Record<string, unknown>
+  const condition = typeof input.condition === 'string' ? input.condition as ConditionalFormatCondition : null
+  if (!condition || !CONDITIONAL_FORMATS.includes(condition)) return null
+  const range = typeof input.range === 'string' ? input.range.trim().toUpperCase() : ''
+  if (requireRange) {
+    if (!range) return null
+    try { parseRange(range) } catch { return null }
+  }
+  const style = normalizeConditionalStyle(input.style ?? input)
+  if (!style) return null
+  const rule: ExcelConditionalFormat = { range, condition, style }
+  if (condition === 'textContains') {
+    const text = stripXmlInvalid(typeof input.text === 'string' ? input.text : '').slice(0, 500)
+    if (!text) return null
+    rule.text = text
+  } else if (condition === 'cellGreater' || condition === 'cellLess' || condition === 'cellEqual') {
+    const value = Number(input.value)
+    if (!Number.isFinite(value)) return null
+    rule.value = value
+  } else if (condition === 'between') {
+    const min = Number(input.min)
+    const max = Number(input.max)
+    if (!Number.isFinite(min) || !Number.isFinite(max) || min > max) return null
+    rule.min = min
+    rule.max = max
+  }
+  return rule
+}
+
+function normalizeConditionalFormats(raw: unknown): ExcelConditionalFormat[] {
+  if (!Array.isArray(raw)) return []
+  return raw.slice(0, MAX_CONDITIONAL_FORMATS)
+    .map(item => normalizeConditionalFormat(item, false))
+    .filter((item): item is ExcelConditionalFormat => Boolean(item))
+}
+
 /** 单元格值：只接受文本、有限数字、布尔或空。 */
 function cellValueOf(raw: unknown): CellPrimitive {
   if (raw === null || raw === undefined) return null
@@ -193,7 +471,13 @@ function normalizeCell(raw: unknown): ExcelCell {
   }
   const formula = typeof input.formula === 'string' && input.formula.trim() ? input.formula.trim().replace(/^=/, '').slice(0, MAX_FORMULA_CHARS) : undefined
   const style = normalizeStyle(input.style)
-  return { value, ...(formula ? { formula } : {}), ...(style ? { style } : {}) }
+  const comment = normalizeComment(input.comment)
+  return {
+    value,
+    ...(formula ? { formula } : {}),
+    ...(style ? { style } : {}),
+    ...(comment ? { comment } : {}),
+  }
 }
 
 function normalizeSheet(raw: unknown): ExcelSheet | null {
@@ -220,6 +504,20 @@ function normalizeSheet(raw: unknown): ExcelSheet | null {
   const frozen = input.frozen && typeof input.frozen === 'object' ? input.frozen as Record<string, unknown> : null
   const frozenRows = frozen ? Math.max(0, Math.floor(Number(frozen.rows) || 0)) : 0
   const frozenColumns = frozen ? Math.max(0, Math.floor(Number(frozen.columns) || 0)) : 0
+  const conditionalFormats = normalizeConditionalFormats(input.conditionalFormats)
+  const validations = normalizeDataValidations(input.validations)
+  const filter = normalizeFilter(input.filter)
+  const hiddenRows = Array.isArray(input.hiddenRows)
+    ? [...new Set(input.hiddenRows
+      .map(item => Math.floor(Number(item) || 0))
+      .filter(row => row >= 1 && row <= MAX_ROWS))].slice(0, MAX_ROWS)
+    : []
+  const charts = Array.isArray(input.charts)
+    ? input.charts.map(normalizeChart).filter((item): item is ExcelChart => Boolean(item)).slice(0, MAX_CHARTS)
+    : []
+  const pivotTables = Array.isArray(input.pivotTables)
+    ? input.pivotTables.map(normalizePivot).filter((item): item is ExcelPivotTable => Boolean(item)).slice(0, MAX_PIVOTS)
+    : []
   return {
     id,
     name,
@@ -228,6 +526,12 @@ function normalizeSheet(raw: unknown): ExcelSheet | null {
     ...(columnWidths.some(Boolean) ? { columnWidths: Array.from(columnWidths, value => value ?? 8.43) } : {}),
     ...(rowHeights.some(Boolean) ? { rowHeights: Array.from(rowHeights, value => value ?? 15) } : {}),
     ...(frozenRows || frozenColumns ? { frozen: { rows: frozenRows, columns: frozenColumns } } : {}),
+    ...(conditionalFormats.length ? { conditionalFormats } : {}),
+    ...(validations.length ? { validations } : {}),
+    ...(filter ? { filter } : {}),
+    ...(hiddenRows.length ? { hiddenRows } : {}),
+    ...(charts.length ? { charts } : {}),
+    ...(pivotTables.length ? { pivotTables } : {}),
   }
 }
 
@@ -383,7 +687,15 @@ export function parseExcelOperations(reply: unknown): ExcelOperation[] {
   return operations
 }
 
-const OPERATION_NAMES = 'setCell/setFormula/fillRange/insertRow/deleteRow/insertColumn/deleteColumn/renameSheet/addSheet/mergeRange/setStyle'
+const OPERATION_NAMES = 'setCell/setFormula/fillRange/clearRange/copyRange/findReplace/sortRange/setFreeze/addConditionalFormat/clearConditionalFormats/setDataValidation/clearDataValidations/setFilter/clearFilter/addChart/removeChart/addPivotTable/removePivotTable/setComment/removeComment/insertRow/deleteRow/insertColumn/deleteColumn/renameSheet/addSheet/mergeRange/setStyle'
+
+function optionalNonNegativeInt(raw: unknown, key: string, limit: number): number {
+  const value = Math.floor(Number(raw ?? 0))
+  if (!Number.isFinite(value) || value < 0 || !Number.isInteger(value) || value > limit) {
+    throw new Error(`${key} 必须是 0 到 ${limit} 之间的整数`)
+  }
+  return value
+}
 
 function normalizeOperation(raw: unknown): ExcelOperation {
   if (!raw || typeof raw !== 'object') throw new Error('操作必须是对象')
@@ -394,13 +706,26 @@ function normalizeOperation(raw: unknown): ExcelOperation {
       const sheet = requireText(row, 'sheet')
       const cell = requireCellRef(row, 'cell')
       const value = cellValueOf(row.value)
+      const expectedValue = row.expectedValue !== undefined ? cellValueOf(row.expectedValue) : undefined
       if (typeof value === 'string' && value.trim().startsWith('=')) {
-        return { op: 'setFormula', sheet, cell, formula: normalizeFormula(value) }
+        const expectedFormula = typeof row.expectedFormula === 'string'
+          ? normalizeFormula(row.expectedFormula)
+          : typeof row.expectedValue === 'string' && row.expectedValue.trim().startsWith('=')
+            ? normalizeFormula(row.expectedValue)
+            : undefined
+        return { op: 'setFormula', sheet, cell, formula: normalizeFormula(value), ...(expectedFormula ? { expectedFormula } : {}) }
       }
-      return { op: 'setCell', sheet, cell, value }
+      return { op: 'setCell', sheet, cell, value, ...(expectedValue !== undefined ? { expectedValue } : {}) }
     }
-    case 'setFormula':
-      return { op: 'setFormula', sheet: requireText(row, 'sheet'), cell: requireCellRef(row, 'cell'), formula: normalizeFormula(row.formula) }
+    case 'setFormula': {
+      const expectedFormula = row.expectedFormula !== undefined && row.expectedFormula !== null && row.expectedFormula !== ''
+        ? normalizeFormula(row.expectedFormula)
+        : undefined
+      return {
+        op: 'setFormula', sheet: requireText(row, 'sheet'), cell: requireCellRef(row, 'cell'),
+        formula: normalizeFormula(row.formula), ...(expectedFormula ? { expectedFormula } : {}),
+      }
+    }
     case 'fillRange': {
       const sheet = requireText(row, 'sheet')
       const range = requireText(row, 'range').toUpperCase()
@@ -412,6 +737,177 @@ function normalizeOperation(raw: unknown): ExcelOperation {
         ? { op: 'fillRange', sheet, range, formula: normalizeFormula(row.formula) }
         : { op: 'fillRange', sheet, range, value: cellValueOf(row.value) }
     }
+    case 'clearRange': {
+      const sheet = requireText(row, 'sheet')
+      const range = requireText(row, 'range').toUpperCase()
+      parseRange(range)
+      return { op: 'clearRange', sheet, range }
+    }
+    case 'copyRange': {
+      const sheet = requireText(row, 'sheet')
+      const source = requireText(row, 'source').toUpperCase()
+      const target = requireText(row, 'target').toUpperCase()
+      parseRange(source)
+      parseRange(target)
+      return { op: 'copyRange', sheet, source, target }
+    }
+    case 'findReplace': {
+      const find = stripXmlInvalid(typeof row.find === 'string' ? row.find : '')
+      if (!find) throw new Error('findReplace 需要非空的 find')
+      if (find.length > 2000) throw new Error('find 超过 2000 字符上限')
+      const replace = stripXmlInvalid(typeof row.replace === 'string' ? row.replace.slice(0, 2000) : '')
+      const sheet = typeof row.sheet === 'string' && row.sheet.trim() ? row.sheet.trim() : undefined
+      return {
+        op: 'findReplace', find, replace,
+        ...(sheet ? { sheet } : {}),
+        ...(row.matchCase === true ? { matchCase: true } : {}),
+        ...(row.all === false ? { all: false } : {}),
+      }
+    }
+    case 'sortRange': {
+      const sheet = requireText(row, 'sheet')
+      const range = requireText(row, 'range').toUpperCase()
+      parseRange(range)
+      const byColumn = requireText(row, 'byColumn').toUpperCase()
+      if (!columnIndex(byColumn)) throw new Error(`byColumn 不是有效的列：${byColumn}`)
+      const direction = row.direction === 'desc' ? 'desc' : 'asc'
+      if (row.direction !== undefined && row.direction !== 'asc' && row.direction !== 'desc') throw new Error('direction 只能是 asc 或 desc')
+      return { op: 'sortRange', sheet, range, byColumn, direction, ...(row.hasHeader === false ? { hasHeader: false } : { hasHeader: true }) }
+    }
+    case 'setFreeze': {
+      const sheet = requireText(row, 'sheet')
+      const rows = optionalNonNegativeInt(row.rows, 'rows', MAX_ROWS)
+      const columns = optionalNonNegativeInt(row.columns, 'columns', MAX_COLUMNS)
+      return { op: 'setFreeze', sheet, rows, columns }
+    }
+    case 'addConditionalFormat': {
+      const sheet = requireText(row, 'sheet')
+      const range = requireText(row, 'range').toUpperCase()
+      parseRange(range)
+      const condition = requireText(row, 'condition') as ConditionalFormatCondition
+      if (!CONDITIONAL_FORMATS.includes(condition)) {
+        throw new Error(`addConditionalFormat 的 condition 只能是 ${CONDITIONAL_FORMATS.join('/')}`)
+      }
+      const style = normalizeConditionalStyle(row.style ?? row)
+      if (!style) throw new Error('addConditionalFormat 需要 fill / color / bold 至少一项样式')
+      const rule = normalizeConditionalFormat({ ...row, sheet, range, condition, style }, true)
+      if (!rule) {
+        if (condition === 'textContains') throw new Error('textContains 需要非空 text')
+        if (condition === 'between') throw new Error('between 需要 min / max 且 min 不能大于 max')
+        throw new Error(`${condition} 需要有限的 value`)
+      }
+      return { op: 'addConditionalFormat', sheet, range, condition, style, ...(rule.text !== undefined ? { text: rule.text } : {}), ...(rule.value !== undefined ? { value: rule.value } : {}), ...(rule.min !== undefined ? { min: rule.min } : {}), ...(rule.max !== undefined ? { max: rule.max } : {}) }
+    }
+    case 'clearConditionalFormats': {
+      const sheet = requireText(row, 'sheet')
+      if (row.range === undefined || row.range === null || row.range === '') return { op: 'clearConditionalFormats', sheet }
+      const range = requireText(row, 'range').toUpperCase()
+      parseRange(range)
+      return { op: 'clearConditionalFormats', sheet, range }
+    }
+    case 'setDataValidation': {
+      const sheet = requireText(row, 'sheet')
+      const range = requireText(row, 'range').toUpperCase()
+      parseRange(range)
+      const validationType = requireText(row, 'validationType') as DataValidationType
+      if (!DATA_VALIDATION_TYPES.includes(validationType)) {
+        throw new Error(`setDataValidation 的 validationType 只能是 ${DATA_VALIDATION_TYPES.join('/')}`)
+      }
+      const operator = typeof row.operator === 'string' ? row.operator as DataValidationOperator : undefined
+      if (operator && !DATA_VALIDATION_OPERATORS.includes(operator)) throw new Error('数据验证 operator 无效')
+      const normal = normalizeDataValidation({ ...row, range, type: validationType, operator })
+      if (!normal) {
+        if (validationType === 'list') throw new Error('列表验证需要 values 或 formula1')
+        throw new Error(`${validationType} 验证需要 formula1`)
+      }
+      return {
+        op: 'setDataValidation', sheet, range, validationType: normal.type,
+        ...(normal.operator ? { operator: normal.operator } : {}),
+        ...(normal.formula1 ? { formula1: normal.formula1 } : {}),
+        ...(normal.formula2 ? { formula2: normal.formula2 } : {}),
+        ...(normal.values?.length ? { values: normal.values } : {}),
+        ...(normal.allowBlank ? { allowBlank: true } : {}),
+        ...(normal.error ? { error: normal.error } : {}),
+        ...(normal.prompt ? { prompt: normal.prompt } : {}),
+      }
+    }
+    case 'clearDataValidations': {
+      const sheet = requireText(row, 'sheet')
+      if (row.range === undefined || row.range === null || row.range === '') return { op: 'clearDataValidations', sheet }
+      const range = requireText(row, 'range').toUpperCase()
+      parseRange(range)
+      return { op: 'clearDataValidations', sheet, range }
+    }
+    case 'setFilter': {
+      const sheet = requireText(row, 'sheet')
+      const range = requireText(row, 'range').toUpperCase()
+      parseRange(range)
+      const rules = Array.isArray(row.rules)
+        ? row.rules.map(normalizeFilterRule).filter((item): item is ExcelFilterRule => Boolean(item))
+        : []
+      return { op: 'setFilter', sheet, range, rules, ...(row.hasHeader === false ? { hasHeader: false } : { hasHeader: true }) }
+    }
+    case 'clearFilter':
+      return { op: 'clearFilter', sheet: requireText(row, 'sheet') }
+    case 'addChart': {
+      const sheet = requireText(row, 'sheet')
+      const categoryRange = requireText(row, 'categoryRange').toUpperCase()
+      parseRange(categoryRange)
+      const series = Array.isArray(row.series)
+        ? row.series.map(normalizeChartSeries).filter((item): item is ExcelChartSeries => Boolean(item))
+        : []
+      if (!series.length) throw new Error('addChart 需要至少一个 series（range 为数值区域）')
+      const chartType = requireText(row, 'chartType') as ExcelChartType
+      if (!CHART_TYPES.includes(chartType)) throw new Error(`addChart 的 chartType 只能是 ${CHART_TYPES.join('/')}`)
+      const title = typeof row.title === 'string' ? stripXmlInvalid(row.title).trim().slice(0, 200) : ''
+      const int = (value: unknown, fallback: number): number => {
+        const parsed = Number(value)
+        return Number.isFinite(parsed) ? Math.min(2000, Math.max(0, Math.round(parsed))) : fallback
+      }
+      return {
+        op: 'addChart', sheet, chartType, title: title || '图表', categoryRange, series,
+        x: int(row.x, 40), y: int(row.y, 40), w: Math.max(120, int(row.w, 480)), h: Math.max(80, int(row.h, 300)),
+      }
+    }
+    case 'removeChart': {
+      return { op: 'removeChart', sheet: requireText(row, 'sheet'), chartId: requireText(row, 'chartId') }
+    }
+    case 'addPivotTable': {
+      const sheet = requireText(row, 'sheet')
+      const sourceRange = requireText(row, 'sourceRange').toUpperCase()
+      parseRange(sourceRange)
+      const values: ExcelPivotValue[] = Array.isArray(row.values)
+        ? row.values.flatMap((item) => {
+          if (!item || typeof item !== 'object' || Array.isArray(item)) return []
+          const entry = item as Record<string, unknown>
+          const column = typeof entry.column === 'string' ? entry.column.trim().toUpperCase() : ''
+          const aggregate = typeof entry.aggregate === 'string' && (PIVOT_AGGREGATES as readonly string[]).includes(entry.aggregate)
+            ? entry.aggregate as PivotAggregate : 'sum'
+          return column ? [{ column, aggregate }] : []
+        })
+        : []
+      if (!values.length) throw new Error('addPivotTable 需要至少一个 values（column + aggregate）')
+      const name = typeof row.name === 'string' && row.name.trim() ? stripXmlInvalid(row.name).trim().slice(0, 100) : '数据透视表'
+      return {
+        op: 'addPivotTable', sheet, name, sourceRange, values,
+        rows: Array.isArray(row.rows) ? row.rows.flatMap(item => typeof item === 'string' && item.trim() ? [item.trim().toUpperCase()] : []) : [],
+        columns: Array.isArray(row.columns) ? row.columns.flatMap(item => typeof item === 'string' && item.trim() ? [item.trim().toUpperCase()] : []) : [],
+        ...(typeof row.targetSheet === 'string' && row.targetSheet.trim() ? { targetSheet: row.targetSheet.trim() } : {}),
+        ...(typeof row.targetCell === 'string' && row.targetCell.trim() ? { targetCell: row.targetCell.trim().toUpperCase() } : {}),
+      }
+    }
+    case 'removePivotTable':
+      return { op: 'removePivotTable', sheet: requireText(row, 'sheet'), pivotId: requireText(row, 'pivotId') }
+    case 'setComment': {
+      const sheet = requireText(row, 'sheet')
+      const cell = requireCellRef(row, 'cell')
+      const text = stripXmlInvalid(typeof row.text === 'string' ? row.text : '').trim().slice(0, MAX_COMMENT_CHARS)
+      if (!text) throw new Error('setComment 需要非空的 text')
+      const author = typeof row.author === 'string' ? stripXmlInvalid(row.author).trim().slice(0, 80) : ''
+      return { op: 'setComment', sheet, cell, text, ...(author ? { author } : {}) }
+    }
+    case 'removeComment':
+      return { op: 'removeComment', sheet: requireText(row, 'sheet'), cell: requireCellRef(row, 'cell') }
     case 'insertRow':
     case 'deleteRow':
       return { op, sheet: requireText(row, 'sheet'), at: requireRowIndex(row.at), count: positiveCount(row.count, 1, MAX_ROWS) }
@@ -452,6 +948,10 @@ function validateOperation(operation: ExcelOperation, sheets: ExcelSheet[]): voi
     if (sheets.length >= MAX_SHEETS) throw new Error(`工作表数量已达 ${MAX_SHEETS} 张上限`)
     return
   }
+  if (operation.op === 'findReplace') {
+    if (operation.sheet) findSheet(sheets, operation.sheet)
+    return
+  }
   const sheet = findSheet(sheets, operation.sheet)
   if (operation.op === 'renameSheet') {
     if (operation.name === sheet.name) throw new Error('新表名与原表名相同')
@@ -475,10 +975,104 @@ function validateOperation(operation: ExcelOperation, sheets: ExcelSheet[]): voi
     if (column > Math.max(1, widthOf(sheet))) throw new Error(`${operation.at} 列不存在`)
     return
   }
+  if (operation.op === 'setFreeze') return
+  if (operation.op === 'clearFilter') return
+  if (operation.op === 'removeChart') {
+    if (!(sheet.charts ?? []).some(chart => chart.id === operation.chartId)) throw new Error(`图表 ${operation.chartId} 不存在`)
+    return
+  }
+  if (operation.op === 'removePivotTable') {
+    if (!(sheet.pivotTables ?? []).some(pivot => pivot.id === operation.pivotId)) throw new Error(`透视表 ${operation.pivotId} 不存在`)
+    return
+  }
+  if (operation.op === 'setComment' || operation.op === 'removeComment') {
+    const ref = parseA1(operation.cell)
+    if (!ref) throw new Error(`单元格引用无效：${operation.cell}`)
+    return
+  }
+  if (operation.op === 'clearDataValidations') {
+    if (operation.range) {
+      const range = parseRange(operation.range)
+      if (range.endRow > MAX_ROWS || range.endColumn > MAX_COLUMNS) throw new Error(`区域超出 ${MAX_ROWS} 行 × ${MAX_COLUMNS} 列上限`)
+    }
+    return
+  }
+  if (operation.op === 'setDataValidation') {
+    const range = parseRange(operation.range)
+    if (range.endRow > MAX_ROWS || range.endColumn > MAX_COLUMNS) throw new Error(`区域超出 ${MAX_ROWS} 行 × ${MAX_COLUMNS} 列上限`)
+    if ((sheet.validations?.length ?? 0) >= MAX_VALIDATIONS) throw new Error(`数据验证最多 ${MAX_VALIDATIONS} 条`)
+    return
+  }
+  if (operation.op === 'setFilter') {
+    const range = parseRange(operation.range)
+    if (range.endRow > MAX_ROWS || range.endColumn > MAX_COLUMNS) throw new Error(`区域超出 ${MAX_ROWS} 行 × ${MAX_COLUMNS} 列上限`)
+    for (const rule of operation.rules) {
+      const column = columnIndex(rule.column)
+      if (!column || column < range.startColumn || column > range.endColumn) {
+        throw new Error(`筛选列 ${rule.column} 必须在筛选区域 ${operation.range} 内`)
+      }
+    }
+    return
+  }
+  if (operation.op === 'addChart') {
+    const category = parseRange(operation.categoryRange)
+    if (category.endRow > MAX_ROWS || category.endColumn > MAX_COLUMNS) throw new Error('图表分类区域超出范围')
+    for (const series of operation.series) {
+      const range = parseRange(series.range)
+      if (range.endRow > MAX_ROWS || range.endColumn > MAX_COLUMNS) throw new Error('图表数值区域超出范围')
+    }
+    if ((sheet.charts?.length ?? 0) >= MAX_CHARTS) throw new Error(`图表最多 ${MAX_CHARTS} 个`)
+    return
+  }
+  if (operation.op === 'addPivotTable') {
+    const source = parseRange(operation.sourceRange)
+    if (source.endRow > MAX_ROWS || source.endColumn > MAX_COLUMNS) throw new Error('透视表源区域超出范围')
+    if ((sheet.pivotTables?.length ?? 0) >= MAX_PIVOTS) throw new Error(`透视表最多 ${MAX_PIVOTS} 个`)
+    const targetName = operation.targetSheet ?? sheet.name
+    const targetSheet = sheets.find(item => item.name === targetName || item.id === targetName)
+    if (!targetSheet) throw new Error(`透视表目标表「${targetName}」不存在`)
+    return
+  }
+  if (operation.op === 'clearConditionalFormats') {
+    if (operation.range) {
+      const range = parseRange(operation.range)
+      if (range.endRow > MAX_ROWS || range.endColumn > MAX_COLUMNS) throw new Error(`区域超出 ${MAX_ROWS} 行 × ${MAX_COLUMNS} 列上限`)
+    }
+    return
+  }
   if (operation.op === 'setCell' || operation.op === 'setFormula') {
     const ref = parseA1(operation.cell)
     if (!ref) throw new Error(`单元格引用无效：${operation.cell}`)
     if (ref.row > MAX_ROWS || ref.column > MAX_COLUMNS) throw new Error(`单元格超出 ${MAX_ROWS} 行 × ${MAX_COLUMNS} 列上限`)
+    const current = sheet.rows[ref.row - 1]?.[ref.column - 1]
+    if (operation.op === 'setCell' && operation.expectedValue !== undefined) {
+      const actual = current?.formula ? undefined : (current?.value ?? null)
+      if (actual === undefined || JSON.stringify(actual) !== JSON.stringify(operation.expectedValue)) {
+        const actualText = actual === undefined ? `公式 =${current?.formula ?? ''}` : JSON.stringify(actual)
+        throw new Error(`预期原值不一致：预期 ${JSON.stringify(operation.expectedValue)}，当前 ${actualText}；请刷新后重试`)
+      }
+    }
+    if (operation.op === 'setFormula' && operation.expectedFormula !== undefined) {
+      const actual = current?.formula ?? ''
+      if (actual !== operation.expectedFormula) {
+        throw new Error(`预期原公式不一致：预期 =${operation.expectedFormula}，当前 ${actual ? `=${actual}` : '空'}；请刷新后重试`)
+      }
+    }
+    return
+  }
+  if (operation.op === 'copyRange') {
+    const source = parseRange(operation.source)
+    const target = parseRange(operation.target)
+    for (const range of [source, target]) {
+      if (range.endRow > MAX_ROWS || range.endColumn > MAX_COLUMNS) throw new Error(`区域超出 ${MAX_ROWS} 行 × ${MAX_COLUMNS} 列上限`)
+    }
+    const targetContains = target.startRow <= source.startRow && target.endRow >= source.endRow
+      && target.startColumn <= source.startColumn && target.endColumn >= source.endColumn
+    const sameSize = (target.endRow - target.startRow) === (source.endRow - source.startRow)
+      && (target.endColumn - target.startColumn) === (source.endColumn - source.startColumn)
+    if (!targetContains && !sameSize) {
+      throw new Error('copyRange 的目标区域必须包含源区域（平铺填充），或与源区域等大（整块复制）')
+    }
     return
   }
   const range = parseRange(operation.range)
@@ -497,6 +1091,30 @@ function validateOperation(operation: ExcelOperation, sheets: ExcelSheet[]): voi
   }
   if (operation.op === 'setStyle') {
     if (!Object.keys(operation.style).length) throw new Error('setStyle 需要非空的样式对象')
+  }
+  if (operation.op === 'addConditionalFormat') {
+    if (!Object.keys(operation.style).length) throw new Error('addConditionalFormat 需要非空的样式对象')
+  }
+  if (operation.op === 'sortRange') {
+    const column = columnIndex(operation.byColumn)
+    if (!column || column < range.startColumn || column > range.endColumn) {
+      throw new Error(`byColumn ${operation.byColumn} 必须在排序区域 ${operation.range} 内`)
+    }
+    const hasHeader = operation.hasHeader !== false
+    const firstDataRow = hasHeader ? range.startRow + 1 : range.startRow
+    if (range.endRow < firstDataRow) throw new Error('排序区域没有数据行')
+    for (const merge of sheet.merges) {
+      const parsed = mergeRangeOf(merge)
+      if (!parsed) continue
+      const overlap = parsed.startRow <= range.endRow && parsed.endRow >= range.startRow
+        && parsed.startColumn <= range.endColumn && parsed.endColumn >= range.startColumn
+      if (overlap) throw new Error(`排序区域与合并区域 ${merge} 重叠，请先取消合并`)
+    }
+    for (let row = firstDataRow; row <= range.endRow; row += 1) {
+      for (let col = range.startColumn; col <= range.endColumn; col += 1) {
+        if (sheet.rows[row - 1]?.[col - 1]?.formula) throw new Error(`排序区域包含公式单元格 ${formatA1(row, col)}，请先转为值`)
+      }
+    }
   }
 }
 
@@ -617,6 +1235,239 @@ export function translateFormula(template: string, rowDelta: number, columnDelta
   return out
 }
 
+function inParsedRange(range: CellRange, row: number, column: number): boolean {
+  return row >= range.startRow && row <= range.endRow && column >= range.startColumn && column <= range.endColumn
+}
+
+function numberFromCell(cell: ExcelCell | undefined): number | null {
+  if (!cell) return null
+  if (typeof cell.value === 'number') return Number.isFinite(cell.value) ? cell.value : null
+  if (typeof cell.value === 'string' && cell.value.trim() && Number.isFinite(Number(cell.value))) return Number(cell.value)
+  if (typeof cell.value === 'boolean') return cell.value ? 1 : 0
+  return null
+}
+
+function validationFails(rule: ExcelDataValidation, cell: ExcelCell | undefined): boolean {
+  const value = cell?.value ?? null
+  if (rule.allowBlank && (value === null || value === '')) return false
+  if (rule.type === 'list') {
+    const values = rule.values ?? (rule.formula1 ? rule.formula1.replace(/^"|"$/g, '').split(',').map(item => item.trim()) : [])
+    if (value === null) return false
+    return !values.includes(String(value))
+  }
+  if (rule.type === 'custom') return false
+  if (rule.type === 'textLength') {
+    if (value === null) return false
+    const length = String(value).length
+    const target = Number(rule.formula1)
+    if (!Number.isFinite(target)) return false
+    switch (rule.operator ?? 'between') {
+      case 'between': return length < Math.min(target, Number(rule.formula2)) || length > Math.max(target, Number(rule.formula2))
+      case 'notBetween': return length >= Math.min(target, Number(rule.formula2)) && length <= Math.max(target, Number(rule.formula2))
+      case 'greaterThan': return length <= target
+      case 'lessThan': return length >= target
+      case 'greaterThanOrEqual': return length < target
+      case 'lessThanOrEqual': return length > target
+      case 'equal': return length !== target
+      case 'notEqual': return length === target
+    }
+  }
+  const number = numberFromCell(cell)
+  if (number === null) return value !== null && value !== ''
+  const first = Number(rule.formula1)
+  const second = Number(rule.formula2)
+  if (!Number.isFinite(first)) return false
+  switch (rule.operator ?? 'between') {
+    case 'between': return !Number.isFinite(second) || number < Math.min(first, second) || number > Math.max(first, second)
+    case 'notBetween': return Number.isFinite(second) && number >= Math.min(first, second) && number <= Math.max(first, second)
+    case 'greaterThan': return number <= first
+    case 'lessThan': return number >= first
+    case 'greaterThanOrEqual': return number < first
+    case 'lessThanOrEqual': return number > first
+    case 'equal': return number !== first
+    case 'notEqual': return number === first
+  }
+  return false
+}
+
+function assertDataValidation(sheet: ExcelSheet, row: number, column: number, cell: ExcelCell): void {
+  if (!sheet.validations?.length) return
+  for (const rule of sheet.validations) {
+    let parsed: CellRange
+    try { parsed = parseRange(rule.range) } catch { continue }
+    if (!inParsedRange(parsed, row, column)) continue
+    if (validationFails(rule, cell)) {
+      const label = formatA1(row, column)
+      throw new Error(`单元格 ${label} 不符合数据验证：${rule.error || `需要 ${rule.type} 校验 ${rule.formula1 ?? (rule.values?.join(' / ') ?? '')}`}`)
+    }
+  }
+}
+
+function filterRuleMatches(rule: ExcelFilterRule, cell: ExcelCell | undefined): boolean {
+  const raw = cell?.value ?? null
+  const text = raw === null ? '' : String(raw)
+  const number = numberFromCell(cell)
+  const wanted = rule.value
+  switch (rule.operator) {
+    case 'empty': return raw === null || text === ''
+    case 'notEmpty': return raw !== null && text !== ''
+    case 'equals': return text === String(wanted ?? '')
+    case 'notEquals': return text !== String(wanted ?? '')
+    case 'contains': return text.toLowerCase().includes(String(wanted ?? '').toLowerCase())
+    case 'greaterThan': return number !== null && typeof wanted === 'number' ? number > wanted : text.localeCompare(String(wanted ?? '')) > 0
+    case 'lessThan': return number !== null && typeof wanted === 'number' ? number < wanted : text.localeCompare(String(wanted ?? '')) < 0
+    case 'between': {
+      const second = rule.value2
+      if (number !== null && typeof wanted === 'number' && typeof second === 'number') {
+        return number >= Math.min(wanted, second) && number <= Math.max(wanted, second)
+      }
+      return text.localeCompare(String(wanted ?? '')) >= 0 && text.localeCompare(String(second ?? '')) <= 0
+    }
+  }
+}
+
+function applyFilterHiddenRows(sheet: ExcelSheet): void {
+  if (!sheet.filter?.range) return
+  const range = parseRange(sheet.filter.range)
+  const rules = sheet.filter.rules
+  if (!rules.length) {
+    delete sheet.hiddenRows
+    return
+  }
+  const columns = new Map<number, ExcelFilterRule[]>()
+  for (const rule of rules) {
+    const column = columnIndex(rule.column)
+    if (!column) continue
+    const list = columns.get(column) ?? []
+    list.push(rule)
+    columns.set(column, list)
+  }
+  if (!columns.size) {
+    delete sheet.hiddenRows
+    return
+  }
+  const hidden = new Set<number>()
+  const firstRow = sheet.filter.hasHeader === false ? range.startRow : range.startRow + 1
+  for (let row = firstRow; row <= range.endRow; row += 1) {
+    const line = sheet.rows[row - 1] ?? []
+    let matched = true
+    for (const [column, list] of columns) {
+      const cell = line[column - 1]
+      if (!list.every(rule => filterRuleMatches(rule, cell))) {
+        matched = false
+        break
+      }
+    }
+    if (!matched) hidden.add(row)
+  }
+  if (hidden.size) sheet.hiddenRows = [...hidden].sort((a, b) => a - b)
+  else delete sheet.hiddenRows
+}
+
+function computePivot(sheets: ExcelSheet[], pivot: ExcelPivotTable, targetSheet: ExcelSheet): void {
+  const source = sheets.find(sheet => sheet.name === pivot.sourceSheet || sheet.id === pivot.sourceSheet)
+  if (!source) throw new Error(`透视表源工作表「${pivot.sourceSheet}」不存在`)
+  const range = parseRange(pivot.sourceRange)
+  const headerRow = source.rows[range.startRow - 1] ?? []
+  const columnIndexByHeader = (name: string): number => {
+    const wanted = name.toUpperCase()
+    for (let column = range.startColumn; column <= range.endColumn; column += 1) {
+      const header = headerRow[column - 1]?.value
+      if (header === null || header === undefined) continue
+      if (String(header).trim().toUpperCase() === wanted || columnName(column) === wanted) return column
+    }
+    throw new Error(`透视表引用的列「${name}」不在源区域表头中`)
+  }
+  const rowColumns = pivot.rows.map(columnIndexByHeader)
+  const colColumns = pivot.columns.map(columnIndexByHeader)
+  const valueColumns = pivot.values.map(value => ({ columnIndex: columnIndexByHeader(value.column), aggregate: value.aggregate, label: `${value.column}(${value.aggregate})` }))
+  type Bucket = { rowKey: string[]; colKey: string[]; numbers: number[][]; values: Array<number | null> }
+  const buckets = new Map<string, Bucket>()
+  const rowKeys = new Map<string, string[]>()
+  const colKeys = new Map<string, string[]>()
+  for (let row = range.startRow + 1; row <= range.endRow; row += 1) {
+    const line = (source.rows[row - 1] ?? []) as Array<ExcelCell | undefined>
+    if (line.every(cell => !cell || cell.value === null || cell.value === '')) continue
+    const rowKey = rowColumns.map(column => String(line[column - 1]?.value ?? ''))
+    const colKey = colColumns.map(column => String(line[column - 1]?.value ?? ''))
+    const rk = rowKey.join('\u0001')
+    const ck = colKey.join('\u0001')
+    if (!rowKeys.has(rk)) rowKeys.set(rk, rowKey)
+    if (!colKeys.has(ck)) colKeys.set(ck, colKey)
+    const bucketKey = `${rk}\u0002${ck}`
+    let bucket = buckets.get(bucketKey)
+    if (!bucket) {
+      bucket = { rowKey, colKey, numbers: valueColumns.map(() => []), values: [] }
+      buckets.set(bucketKey, bucket)
+    }
+    valueColumns.forEach((value, index) => {
+      const number = numberFromCell(line[value.columnIndex - 1])
+      if (number !== null) {
+        const list = bucket.numbers[index]
+        if (list) list.push(number)
+        else bucket.numbers[index] = [number]
+      }
+    })
+  }
+  const aggregate = (list: number[], mode: PivotAggregate): number | string => {
+    if (mode === 'count') return list.length
+    if (!list.length) return 0
+    if (mode === 'sum') return Math.round(list.reduce((sum, item) => sum + item, 0) * 1e6) / 1e6
+    if (mode === 'avg') return Math.round((list.reduce((sum, item) => sum + item, 0) / list.length) * 1e6) / 1e6
+    if (mode === 'max') return Math.max(...list)
+    return Math.min(...list)
+  }
+  const rowList = [...rowKeys.entries()].sort((a, b) => a[0].localeCompare(b[0], 'zh-CN'))
+  const colList = [...colKeys.entries()].sort((a, b) => a[0].localeCompare(b[0], 'zh-CN'))
+  const start = parseA1(pivot.targetCell) ?? { row: 1, column: 1 }
+  const rowsOut: Array<Array<string | number | null>> = []
+  const header: Array<string | number | null> = [...pivot.rows, ...(colColumns.length ? ['列'] : []), ...valueColumns.map(item => item.label)]
+  rowsOut.push(header)
+  if (!colColumns.length) {
+    for (const [rk, rowKey] of rowList) {
+      const line: Array<string | number | null> = [...rowKey]
+      valueColumns.forEach((value, index) => {
+        const bucket = buckets.get(`${rk}\u0002`)
+        const list: number[] = []
+        // 同一行键可能跨多个列键（无列维度时只有一个），汇总所有桶
+        for (const item of buckets.values()) {
+          if (item.rowKey.join('\u0001') === rk) list.push(...(item.numbers[index] ?? []))
+        }
+        line.push(aggregate(list.length ? list : bucket?.numbers[index] ?? [], value.aggregate))
+      })
+      rowsOut.push(line)
+    }
+  } else {
+    for (const [rk, rowKey] of rowList) {
+      for (const [ck, colKey] of colList) {
+        const bucket = buckets.get(`${rk}\u0002${ck}`)
+        const line: Array<string | number | null> = [...rowKey, colKey.join(' / ')]
+        valueColumns.forEach((value, index) => line.push(aggregate(bucket?.numbers[index] ?? [], value.aggregate)))
+        rowsOut.push(line)
+      }
+    }
+  }
+  // 清空目标区域原有输出，再写入新结果
+  const neededRows = rowsOut.length
+  const neededColumns = Math.max(1, ...rowsOut.map(line => line.length))
+  for (let row = start.row; row < start.row + Math.max(neededRows + 5, sheetRowCount(targetSheet, start.row) + 1); row += 1) {
+    for (let column = start.column; column < start.column + Math.max(neededColumns + 3, 8); column += 1) {
+      if (targetSheet.rows[row - 1]?.[column - 1]) writeCell(targetSheet, row, column, emptyCell())
+    }
+  }
+  rowsOut.forEach((line, rowOffset) => {
+    line.forEach((value, columnOffset) => {
+      const cell: ExcelCell = { value }
+      if (rowOffset === 0) cell.style = { bold: true, fill: '#EEF2F6' }
+      writeCell(targetSheet, start.row + rowOffset, start.column + columnOffset, cell)
+    })
+  })
+}
+
+function sheetRowCount(sheet: ExcelSheet, fromRow: number): number {
+  return Math.max(0, sheet.rows.length - fromRow + 1)
+}
+
 /**
  * 把操作清单落到工作表的副本上（内部使用，不对外导出）。
  * @param sheets 当前工作表模型（不会被修改）。
@@ -636,14 +1487,27 @@ function applyExcelOperations(sheets: ExcelSheet[], operations: ExcelOperation[]
         const sheet = findSheet(draft, operation.sheet)
         const ref = parseA1(operation.cell)
         if (!ref) throw new Error(`单元格引用无效：${operation.cell}`)
-        writeCell(sheet, ref.row, ref.column, { value: operation.value })
+        const existing = sheet.rows[ref.row - 1]?.[ref.column - 1]
+        const nextCell: ExcelCell = {
+          ...(existing?.style ? { style: structuredClone(existing.style) } : {}),
+          ...(existing?.comment ? { comment: structuredClone(existing.comment) } : {}),
+          value: operation.value,
+        }
+        assertDataValidation(sheet, ref.row, ref.column, nextCell)
+        writeCell(sheet, ref.row, ref.column, nextCell)
         break
       }
       case 'setFormula': {
         const sheet = findSheet(draft, operation.sheet)
         const ref = parseA1(operation.cell)
         if (!ref) throw new Error(`单元格引用无效：${operation.cell}`)
-        writeCell(sheet, ref.row, ref.column, { value: null, formula: operation.formula })
+        const existing = sheet.rows[ref.row - 1]?.[ref.column - 1]
+        writeCell(sheet, ref.row, ref.column, {
+          ...(existing?.style ? { style: structuredClone(existing.style) } : {}),
+          ...(existing?.comment ? { comment: structuredClone(existing.comment) } : {}),
+          value: null,
+          formula: operation.formula,
+        })
         break
       }
       case 'fillRange': {
@@ -651,13 +1515,287 @@ function applyExcelOperations(sheets: ExcelSheet[], operations: ExcelOperation[]
         const range = parseRange(operation.range)
         for (let row = range.startRow; row <= range.endRow; row += 1) {
           for (let column = range.startColumn; column <= range.endColumn; column += 1) {
+            const existing = sheet.rows[row - 1]?.[column - 1]
+            const style = existing?.style ? { style: structuredClone(existing.style) } : {}
+            const comment = existing?.comment ? { comment: structuredClone(existing.comment) } : {}
             if (operation.formula !== undefined) {
               const formula = translateFormula(operation.formula, row - range.startRow, column - range.startColumn)
-              writeCell(sheet, row, column, { value: null, formula })
+              writeCell(sheet, row, column, { ...style, ...comment, value: null, formula })
             } else {
-              writeCell(sheet, row, column, { value: operation.value ?? null })
+              const valueCell: ExcelCell = { ...style, ...comment, value: operation.value ?? null }
+              assertDataValidation(sheet, row, column, valueCell)
+              writeCell(sheet, row, column, valueCell)
             }
           }
+        }
+        break
+      }
+      case 'clearRange': {
+        const sheet = findSheet(draft, operation.sheet)
+        const range = parseRange(operation.range)
+        for (let row = range.startRow; row <= range.endRow; row += 1) {
+          for (let column = range.startColumn; column <= range.endColumn; column += 1) {
+            writeCell(sheet, row, column, emptyCell())
+          }
+        }
+        break
+      }
+      case 'copyRange': {
+        const sheet = findSheet(draft, operation.sheet)
+        const source = parseRange(operation.source)
+        const target = parseRange(operation.target)
+        const sourceHeight = source.endRow - source.startRow + 1
+        const sourceWidth = source.endColumn - source.startColumn + 1
+        const snapshot: ExcelCell[][] = []
+        for (let row = source.startRow; row <= source.endRow; row += 1) {
+          const line: ExcelCell[] = []
+          for (let column = source.startColumn; column <= source.endColumn; column += 1) {
+            const cell = sheet.rows[row - 1]?.[column - 1]
+            line.push(cell ? structuredClone(cell) : emptyCell())
+          }
+          snapshot.push(line)
+        }
+        const tiled = target.startRow <= source.startRow && target.endRow >= source.endRow
+          && target.startColumn <= source.startColumn && target.endColumn >= source.endColumn
+        for (let row = target.startRow; row <= target.endRow; row += 1) {
+          for (let column = target.startColumn; column <= target.endColumn; column += 1) {
+            if (tiled && row >= source.startRow && row <= source.endRow
+              && column >= source.startColumn && column <= source.endColumn) continue
+            const sourceRow = source.startRow + ((row - target.startRow) % sourceHeight)
+            const sourceColumn = source.startColumn + ((column - target.startColumn) % sourceWidth)
+            const template = snapshot[sourceRow - source.startRow]?.[sourceColumn - source.startColumn] ?? emptyCell()
+            const copied: ExcelCell = { value: template.value }
+            if (template.formula !== undefined) {
+              copied.formula = translateFormula(template.formula, row - sourceRow, column - sourceColumn)
+              copied.value = null
+            }
+            if (template.style !== undefined) copied.style = structuredClone(template.style)
+            writeCell(sheet, row, column, copied)
+          }
+        }
+        break
+      }
+      case 'findReplace': {
+        const matchCase = operation.matchCase === true
+        const needle = matchCase ? operation.find : operation.find.toLowerCase()
+        let remaining = operation.all === false ? 1 : Number.POSITIVE_INFINITY
+        const replaceAll = (input: string): string => {
+          if (remaining <= 0 || !input) return input
+          let out = ''
+          let rest = input
+          while (rest) {
+            const haystack = matchCase ? rest : rest.toLowerCase()
+            const at = haystack.indexOf(needle)
+            if (at < 0) { out += rest; break }
+            out += rest.slice(0, at) + operation.replace
+            rest = rest.slice(at + operation.find.length)
+            remaining -= 1
+            if (remaining <= 0) { out += rest; break }
+          }
+          return out
+        }
+        const targets = operation.sheet ? [findSheet(draft, operation.sheet)] : draft
+        for (const sheet of targets) {
+          for (const row of sheet.rows) {
+            for (let index = 0; index < row.length; index += 1) {
+              const cell = row[index]
+              if (!cell) continue
+              if (cell.formula !== undefined) cell.formula = replaceAll(cell.formula)
+              if (typeof cell.value === 'string') {
+                const next = replaceAll(cell.value)
+                cell.value = next === '' ? null : next
+              }
+            }
+          }
+        }
+        break
+      }
+      case 'sortRange': {
+        const sheet = findSheet(draft, operation.sheet)
+        const range = parseRange(operation.range)
+        const column = columnIndex(operation.byColumn)
+        if (!column) throw new Error(`byColumn 引用无效：${operation.byColumn}`)
+        const hasHeader = operation.hasHeader !== false
+        const firstDataRow = hasHeader ? range.startRow + 1 : range.startRow
+        const width = range.endColumn - range.startColumn + 1
+        const segmentOf = (row: number): ExcelCell[] => Array.from({ length: width }, (_, offset) => {
+          const cell = sheet.rows[row - 1]?.[range.startColumn - 1 + offset]
+          return cell ? structuredClone(cell) : emptyCell()
+        })
+        const rows: Array<{ original: number; cells: ExcelCell[] }> = []
+        for (let row = firstDataRow; row <= range.endRow; row += 1) rows.push({ original: row, cells: segmentOf(row) })
+        const compareCell = (left: ExcelCell | undefined, right: ExcelCell | undefined): number => {
+          const a = left?.value ?? null
+          const b = right?.value ?? null
+          const emptyA = a === null || a === ''
+          const emptyB = b === null || b === ''
+          if (emptyA !== emptyB) return emptyA ? 1 : -1
+          if (emptyA && emptyB) return 0
+          if (typeof a === 'number' && typeof b === 'number') return a - b
+          return String(a).localeCompare(String(b), 'zh-CN', { numeric: true })
+        }
+        const direction = operation.direction === 'desc' ? -1 : 1
+        rows.sort((left, right) => {
+          const diff = compareCell(left.cells[column - range.startColumn], right.cells[column - range.startColumn])
+          return diff !== 0 ? diff * direction : left.original - right.original
+        })
+        rows.forEach((entry, index) => {
+          const targetRow = firstDataRow + index
+          entry.cells.forEach((cell, offset) => {
+            writeCell(sheet, targetRow, range.startColumn + offset, cell)
+          })
+        })
+        break
+      }
+      case 'setFreeze': {
+        const sheet = findSheet(draft, operation.sheet)
+        if (operation.rows === 0 && operation.columns === 0) delete sheet.frozen
+        else sheet.frozen = { rows: operation.rows, columns: operation.columns }
+        break
+      }
+      case 'addConditionalFormat': {
+        const sheet = findSheet(draft, operation.sheet)
+        const list = sheet.conditionalFormats ?? []
+        if (list.length >= MAX_CONDITIONAL_FORMATS) throw new Error(`条件格式最多 ${MAX_CONDITIONAL_FORMATS} 条`)
+        const rule: ExcelConditionalFormat = {
+          range: operation.range, condition: operation.condition, style: operation.style,
+          ...(operation.text !== undefined ? { text: operation.text } : {}),
+          ...(operation.value !== undefined ? { value: operation.value } : {}),
+          ...(operation.min !== undefined ? { min: operation.min } : {}),
+          ...(operation.max !== undefined ? { max: operation.max } : {}),
+        }
+        sheet.conditionalFormats = [...list, rule]
+        break
+      }
+      case 'clearConditionalFormats': {
+        const sheet = findSheet(draft, operation.sheet)
+        if (!operation.range) {
+          delete sheet.conditionalFormats
+          break
+        }
+        const range = parseRange(operation.range)
+        const keep = (sheet.conditionalFormats ?? []).filter((rule) => {
+          const parsed = mergeRangeOf(rule.range)
+          if (!parsed) return false
+          const overlap = parsed.startRow <= range.endRow && parsed.endRow >= range.startRow
+            && parsed.startColumn <= range.endColumn && parsed.endColumn >= range.startColumn
+          return !overlap
+        })
+        if (keep.length) sheet.conditionalFormats = keep
+        else delete sheet.conditionalFormats
+        break
+      }
+      case 'setDataValidation': {
+        const sheet = findSheet(draft, operation.sheet)
+        const nextRule: ExcelDataValidation = {
+          range: operation.range, type: operation.validationType,
+          ...(operation.operator ? { operator: operation.operator } : {}),
+          ...(operation.formula1 ? { formula1: operation.formula1 } : {}),
+          ...(operation.formula2 ? { formula2: operation.formula2 } : {}),
+          ...(operation.values?.length ? { values: operation.values } : {}),
+          ...(operation.allowBlank ? { allowBlank: true } : {}),
+          ...(operation.error ? { error: operation.error } : {}),
+          ...(operation.prompt ? { prompt: operation.prompt } : {}),
+        }
+        const targetRange = parseRange(operation.range)
+        const kept = (sheet.validations ?? []).filter((rule) => {
+          const existing = mergeRangeOf(rule.range)
+          if (!existing) return false
+          return !(existing.startRow <= targetRange.endRow && existing.endRow >= targetRange.startRow
+            && existing.startColumn <= targetRange.endColumn && existing.endColumn >= targetRange.startColumn)
+        })
+        sheet.validations = [...kept, nextRule]
+        break
+      }
+      case 'clearDataValidations': {
+        const sheet = findSheet(draft, operation.sheet)
+        if (!operation.range) {
+          delete sheet.validations
+          break
+        }
+        const range = parseRange(operation.range)
+        const kept = (sheet.validations ?? []).filter((rule) => {
+          const existing = mergeRangeOf(rule.range)
+          if (!existing) return false
+          return !(existing.startRow <= range.endRow && existing.endRow >= range.startRow
+            && existing.startColumn <= range.endColumn && existing.endColumn >= range.startColumn)
+        })
+        if (kept.length) sheet.validations = kept
+        else delete sheet.validations
+        break
+      }
+      case 'setFilter': {
+        const sheet = findSheet(draft, operation.sheet)
+        sheet.filter = {
+          range: operation.range, rules: operation.rules,
+          ...(operation.hasHeader === false ? { hasHeader: false } : { hasHeader: true }),
+        }
+        applyFilterHiddenRows(sheet)
+        break
+      }
+      case 'clearFilter': {
+        const sheet = findSheet(draft, operation.sheet)
+        delete sheet.filter
+        delete sheet.hiddenRows
+        break
+      }
+      case 'addChart': {
+        const sheet = findSheet(draft, operation.sheet)
+        const chart: ExcelChart = {
+          id: randomUUID(), type: operation.chartType, title: operation.title, categoryRange: operation.categoryRange,
+          series: operation.series.map(series => ({ ...series })),
+          x: operation.x ?? 40, y: operation.y ?? 40, w: operation.w ?? 480, h: operation.h ?? 300,
+        }
+        sheet.charts = [...(sheet.charts ?? []), chart]
+        break
+      }
+      case 'removeChart': {
+        const sheet = findSheet(draft, operation.sheet)
+        const kept = (sheet.charts ?? []).filter(chart => chart.id !== operation.chartId)
+        if (kept.length) sheet.charts = kept
+        else delete sheet.charts
+        break
+      }
+      case 'addPivotTable': {
+        const sheet = findSheet(draft, operation.sheet)
+        const targetName = operation.targetSheet ?? sheet.name
+        const target = sheet.name === targetName ? sheet : findSheet(draft, targetName)
+        const pivot: ExcelPivotTable = {
+          id: randomUUID(), name: operation.name, sourceSheet: sheet.name, sourceRange: operation.sourceRange,
+          rows: operation.rows ?? [], columns: operation.columns ?? [], values: operation.values,
+          targetSheet: target.name, targetCell: operation.targetCell ?? 'A1',
+        }
+        computePivot(draft, pivot, target)
+        sheet.pivotTables = [...(sheet.pivotTables ?? []), pivot]
+        break
+      }
+      case 'removePivotTable': {
+        const sheet = findSheet(draft, operation.sheet)
+        const kept = (sheet.pivotTables ?? []).filter(pivot => pivot.id !== operation.pivotId)
+        if (kept.length) sheet.pivotTables = kept
+        else delete sheet.pivotTables
+        break
+      }
+      case 'setComment': {
+        const sheet = findSheet(draft, operation.sheet)
+        const ref = parseA1(operation.cell)
+        if (!ref) throw new Error(`单元格引用无效：${operation.cell}`)
+        const existing = sheet.rows[ref.row - 1]?.[ref.column - 1] ?? emptyCell()
+        const comment: ExcelCellComment = {
+          text: operation.text, ...(operation.author ? { author: operation.author } : {}),
+          updatedAt: new Date().toISOString(),
+        }
+        writeCell(sheet, ref.row, ref.column, { ...existing, comment })
+        break
+      }
+      case 'removeComment': {
+        const sheet = findSheet(draft, operation.sheet)
+        const ref = parseA1(operation.cell)
+        if (!ref) throw new Error(`单元格引用无效：${operation.cell}`)
+        const existing = sheet.rows[ref.row - 1]?.[ref.column - 1]
+        if (existing) {
+          const { comment: _dropped, ...rest } = existing
+          writeCell(sheet, ref.row, ref.column, rest)
         }
         break
       }
@@ -728,7 +1866,7 @@ function applyExcelOperations(sheets: ExcelSheet[], operations: ExcelOperation[]
 /** 对外可见的单元格：无值、无公式、无样式时视为空。 */
 function visibleCell(cell: ExcelCell | undefined): ExcelCell | null {
   if (!cell) return null
-  if (cell.value === null && !cell.formula && !cell.style) return null
+  if (cell.value === null && !cell.formula && !cell.style && !cell.comment) return null
   return cell
 }
 
@@ -829,6 +1967,19 @@ function safeFilename(title: string): string {
   return title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 120) || 'workbook'
 }
 
+function unpackZipParts(bytes: Uint8Array): Map<string, Uint8Array> {
+  const parts = new Map<string, Uint8Array>()
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  for (const entry of readCentralDirectory(bytes)) {
+    try {
+      parts.set(entry.name, extractEntry(bytes, view, entry))
+    } catch {
+      // 忽略无法解压的未知部件，补丁时原样保留。
+    }
+  }
+  return parts
+}
+
 function csvCell(cell: ExcelCell | undefined): string {
   if (!cell) return ''
   const raw = cell.formula && cell.value === null ? `=${cell.formula}` : cell.value
@@ -878,6 +2029,7 @@ export interface ExcelApplyInput {
   sheet?: unknown
   range?: unknown
   dryRun?: unknown
+  baseRevision?: unknown
   signal?: AbortSignal | undefined
 }
 
@@ -886,6 +2038,7 @@ export interface ExcelApplyResult {
   operations: ExcelOperation[]
   summary: string[]
   changed: number
+  changes: CellChange[]
   dryRun: boolean
 }
 
@@ -895,13 +2048,129 @@ export interface ExcelExport {
   type: string
   body: Uint8Array | string
 }
+
+const EXCEL_ERROR_PATTERN = /#(?:REF!|DIV\/0!|VALUE!|NAME\?|N\/A|NUM!|NULL!)/i
+const EXCEL_UNSAFE_FORMULA = /\b(?:WEBSERVICE|FILTERXML|DDE|EXEC|CALL|RUN|REGISTER\.ID)\s*\(|\[[^\]]+\]/i
+
+/**
+ * 工作簿检查：错误值、非法/外部公式、占位文本、空表、合并区域冲突与冻结窗格越界。
+ * 纯函数，供界面、Agent 工具与测试共用。
+ */
+export function checkExcelWorkbook(workbook: ExcelWorkbook): ExcelCheckResult {
+  const drafts: IssueDraft[] = []
+  for (const sheet of workbook.sheets) {
+    const headerSeen = new Map<string, string>()
+    const merges: CellRange[] = []
+    for (const merge of sheet.merges) {
+      const parsed = mergeRangeOf(merge)
+      if (!parsed || parsed.endRow > MAX_ROWS || parsed.endColumn > MAX_COLUMNS) {
+        drafts.push({
+          level: 'error', code: 'EXCEL_BAD_MERGE', path: `工作表「${sheet.name}」`, sheet: sheet.name, range: merge,
+          message: `合并区域 ${merge} 无效或超出范围。`,
+        })
+        continue
+      }
+      const overlap = merges.find(item => item.startRow <= parsed.endRow && item.endRow >= parsed.startRow
+        && item.startColumn <= parsed.endColumn && item.endColumn >= parsed.startColumn)
+      if (overlap) {
+        drafts.push({
+          level: 'warning', code: 'EXCEL_MERGE_OVERLAP', path: `工作表「${sheet.name}」`, sheet: sheet.name, range: merge,
+          message: `合并区域 ${merge} 与 ${formatA1(overlap.startRow, overlap.startColumn)}:${formatA1(overlap.endRow, overlap.endColumn)} 重叠。`,
+        })
+      }
+      merges.push(parsed)
+    }
+    if (sheet.frozen && (sheet.frozen.rows > MAX_ROWS || sheet.frozen.columns > MAX_COLUMNS)) {
+      drafts.push({
+        level: 'warning', code: 'EXCEL_FROZEN_OUT_OF_RANGE', path: `工作表「${sheet.name}」`, sheet: sheet.name,
+        message: '冻结窗格超出工作表行列上限。',
+        suggest: { op: 'setFreeze', sheet: sheet.name, rows: Math.min(sheet.frozen.rows, MAX_ROWS), columns: Math.min(sheet.frozen.columns, MAX_COLUMNS) },
+      })
+    }
+    sheet.rows.forEach((row, rowIndex) => {
+      row.forEach((cell, columnIndex) => {
+        if (cell.value === null && cell.formula === undefined && !cell.style && !cell.comment) return
+        const cellRef = formatA1(rowIndex + 1, columnIndex + 1)
+        const path = `工作表「${sheet.name}」${cellRef}`
+        if (cell.formula) {
+          if (EXCEL_UNSAFE_FORMULA.test(cell.formula)) {
+            drafts.push({
+              level: 'error', code: 'EXCEL_UNSAFE_FORMULA', path, sheet: sheet.name, cell: cellRef,
+              message: `公式 =${cell.formula.slice(0, 60)} 含外部引用或不安全的取数函数。`,
+            })
+          }
+          if (EXCEL_ERROR_PATTERN.test(cell.value === null ? '' : String(cell.value))) {
+            drafts.push({
+              level: 'error', code: 'EXCEL_FORMULA_ERROR', path, sheet: sheet.name, cell: cellRef,
+              message: `公式 =${cell.formula.slice(0, 60)} 返回错误值 ${String(cell.value)}。`,
+            })
+          }
+        } else if (typeof cell.value === 'string') {
+          if (EXCEL_ERROR_PATTERN.test(cell.value)) {
+            drafts.push({
+              level: 'warning', code: 'EXCEL_ERROR_TEXT', path, sheet: sheet.name, cell: cellRef,
+              message: `单元格包含错误值文本 ${cell.value}。`,
+            })
+          }
+          if (isPlaceholder(cell.value)) {
+            drafts.push({
+              level: 'warning', code: 'EXCEL_PLACEHOLDER', path, sheet: sheet.name, cell: cellRef,
+              message: `单元格包含占位内容「${cell.value.slice(0, 30)}」。`,
+            })
+          }
+        }
+        if (rowIndex === 0 && typeof cell.value === 'string' && cell.value.trim()) {
+          const key = cell.value.trim()
+          const previous = headerSeen.get(key)
+          if (previous) {
+            drafts.push({
+              level: 'warning', code: 'EXCEL_DUPLICATE_HEADER', path, sheet: sheet.name, cell: cellRef, range: `${previous}:${cellRef}`,
+              message: `表头「${key}」重复出现。`,
+            })
+          } else {
+            headerSeen.set(key, cellRef)
+          }
+        }
+      })
+    })
+    for (const rule of sheet.validations ?? []) {
+      let range: CellRange
+      try { range = parseRange(rule.range) } catch { continue }
+      for (let row = range.startRow; row <= Math.min(range.endRow, sheet.rows.length); row += 1) {
+        for (let column = range.startColumn; column <= Math.min(range.endColumn, MAX_COLUMNS); column += 1) {
+          const cell = sheet.rows[row - 1]?.[column - 1]
+          if (!cell || cell.value === null || cell.formula) continue
+          if (!validationFails(rule, cell)) continue
+          const cellRef = formatA1(row, column)
+          drafts.push({
+            level: 'error', code: 'EXCEL_VALIDATION_FAILED', path: `工作表「${sheet.name}」${cellRef}`,
+            sheet: sheet.name, cell: cellRef, range: rule.range,
+            message: `单元格不符合数据验证：${rule.error || rule.type}`,
+          })
+        }
+      }
+    }
+    const hasContent = sheet.rows.some(row => row.some(cell =>
+      cell.value !== null || cell.formula !== undefined || Boolean(cell.style) || Boolean(cell.comment)))
+    if (!hasContent && sheet.merges.length === 0) {
+      drafts.push({
+        level: 'info', code: 'EXCEL_EMPTY_SHEET', path: `工作表「${sheet.name}」`, sheet: sheet.name,
+        message: '工作表为空，可以填写数据或删除该表。',
+      })
+    }
+  }
+  return buildCheckResult(drafts)
+}
+
 /**
  * 工作簿项目服务：一处管理导入的项目、AI 操作、行列 / 工作表 / 合并编辑与撤销重做，落盘为单个 JSON。
  */
 export class ExcelService {
   private readonly db: JsonDatabase<ExcelDb>
+  private readonly sourceDir: string
 
   constructor(private readonly deps: { llm: LlmRunner; office?: OfficeDocumentAdapter }, file: string = excelFile()) {
+    this.sourceDir = join(dirname(file), 'excel-sources')
     this.db = new JsonDatabase<ExcelDb>({
       file,
       label: 'Excel 项目库',
@@ -941,6 +2210,20 @@ export class ExcelService {
   /** 取单个工作簿的完整模型（深拷贝）。 */
   get(id: number): ExcelWorkbook {
     return publicView(this.record(id))
+  }
+
+  /** 检查工作簿：错误值、非法公式、占位文本、空表与合并冲突。 */
+  check(id: number): ExcelCheckResult {
+    return checkExcelWorkbook(this.get(id))
+  }
+
+  /** 设置冻结窗格：rows / columns 为 0 时取消冻结。 */
+  setFreeze(id: number, input: { sheet?: unknown; rows?: unknown; columns?: unknown }): Promise<ExcelWorkbook> {
+    const record = this.record(id)
+    const sheet = this.sheetRef(record, input.sheet)
+    const rows = optionalNonNegativeInt(input.rows, 'rows', MAX_ROWS)
+    const columns = optionalNonNegativeInt(input.columns, 'columns', MAX_COLUMNS)
+    return this.commit(id, [{ op: 'setFreeze', sheet: sheet.name, rows, columns }], rows || columns ? '冻结窗格' : '取消冻结')
   }
 
   /**
@@ -996,7 +2279,7 @@ export class ExcelService {
     }
     const fallbackTitle = filename.replace(/\.[^.]+$/, '').slice(0, 200)
     const title = typeof input.title === 'string' && input.title.trim() ? input.title.trim().slice(0, 200) : fallbackTitle || '未命名工作簿'
-    return this.db.mutate((db) => {
+    const workbook = await this.db.mutate((db) => {
       const now = new Date().toISOString()
       const record: ExcelRecord = {
         id: db.nextId++,
@@ -1008,6 +2291,121 @@ export class ExcelService {
         updatedAt: now,
         history: [],
         future: [],
+      }
+      db.projects.push(record)
+      return structuredClone(publicView(record))
+    })
+    await this.saveSource(workbook.id, bytes)
+    return workbook
+  }
+
+  private async saveSource(id: number, bytes: Uint8Array): Promise<void> {
+    try {
+      await mkdir(this.sourceDir, { recursive: true })
+      await writeFile(join(this.sourceDir, `${id}.xlsx`), bytes)
+    } catch {
+      // 原包缓存失败不影响项目使用；补丁保存会回退为完整导出。
+    }
+  }
+
+  /** 在原 XLSX 包上做字节级补丁保存：仅更新模型核心部件，保留原包里的图表、批注与未知扩展。 */
+  async exportPatched(id: number): Promise<ExcelExport> {
+    const record = this.record(id)
+    const filename = `${safeFilename(record.title)}-patch.xlsx`
+    let original: Uint8Array | null = null
+    try {
+      original = new Uint8Array(await readFile(join(this.sourceDir, `${id}.xlsx`)))
+    } catch {
+      original = null
+    }
+    const generated = buildXlsx(record.sheets)
+    if (!original) {
+      return { filename, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', body: generated }
+    }
+    const generatedParts = unpackZipParts(generated)
+    const originalParts = unpackZipParts(original)
+    const updates: Record<string, Uint8Array> = {}
+    const coreNames = new Set<string>([
+      'xl/workbook.xml',
+      'xl/_rels/workbook.xml.rels',
+      'xl/styles.xml',
+      ...record.sheets.map((_sheet, index) => `xl/worksheets/sheet${index + 1}.xml`),
+    ])
+    for (const name of coreNames) {
+      if (!originalParts.has(name)) continue
+      const data = generatedParts.get(name)
+      if (data) updates[name] = data
+    }
+    const hasCustomParts = [...originalParts.keys()].some(name =>
+      !name.startsWith('xl/worksheets/') && !name.startsWith('xl/theme/') && !name.startsWith('_rels/')
+      && !name.startsWith('xl/_rels/') && !['[Content_Types].xml', 'xl/workbook.xml', 'xl/styles.xml', 'xl/sharedStrings.xml', 'docProps/core.xml', 'docProps/app.xml'].includes(name)
+      && !name.startsWith('docProps/') && !name.startsWith('xl/calcChain'))
+    if (!hasCustomParts) {
+      for (const [name, data] of generatedParts) updates[name] = data
+    }
+    return {
+      filename,
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      body: patchZip(original, { updates }),
+    }
+  }
+
+  /** 从二维文本网格创建单表工作簿（供 PDF/文本转换等内部联动使用）。 */
+  async importRows(input: { rows?: unknown; title?: unknown; sheetName?: unknown }): Promise<ExcelWorkbook> {
+    const rawRows = Array.isArray(input.rows) ? input.rows : []
+    const grid: ExcelCell[][] = []
+    let cells = 0
+    for (const raw of rawRows.slice(0, MAX_ROWS)) {
+      if (!Array.isArray(raw)) continue
+      const line: ExcelCell[] = []
+      for (const item of (raw as unknown[]).slice(0, MAX_COLUMNS)) {
+        if (typeof item === 'number' || typeof item === 'boolean' || item === null) line.push({ value: item })
+        else line.push(csvImportedCell(typeof item === 'string' ? item : item === undefined ? '' : JSON.stringify(item)))
+        cells += 1
+        if (cells > MAX_CELLS) throw new Error(`导入内容超过 ${MAX_CELLS} 个单元格上限`)
+      }
+      grid.push(line)
+    }
+    if (!grid.length) throw new Error('没有可导入的表格内容')
+    const title = typeof input.title === 'string' && input.title.trim() ? input.title.trim().slice(0, 200) : '导入的表格'
+    const wanted = typeof input.sheetName === 'string' && input.sheetName.trim() ? input.sheetName.trim() : 'Sheet1'
+    const name = isSheetNameValid(wanted) ? wanted : 'Sheet1'
+    const sheet: ExcelSheet = { id: randomUUID(), name, rows: grid, merges: [] }
+    return this.db.mutate((db) => {
+      const now = new Date().toISOString()
+      const record: ExcelRecord = {
+        id: db.nextId++, title, sheets: [sheet], activeSheet: sheet.id,
+        revision: 0, createdAt: now, updatedAt: now, history: [], future: [],
+      }
+      db.projects.push(record)
+      return structuredClone(publicView(record))
+    })
+  }
+
+  /**
+   * 导入 CSV（UTF-8，可带 BOM）创建单表工作簿；支持引号、转义引号与字段内换行。
+   * 数值 / 布尔自动识别，其余按文本保存；超出工作簿行列与单元格上限时拒绝。
+   */
+  async importCsv(input: { bytes: Uint8Array; filename?: unknown; title?: unknown }): Promise<ExcelWorkbook> {
+    const filename = typeof input.filename === 'string' ? input.filename.slice(0, 200) : ''
+    if (!input.bytes.length) throw new Error('请选择要导入的 .csv 文件')
+    if (input.bytes.length > MAX_SOURCE_BYTES) throw new Error(`文件超过 ${Math.floor(MAX_SOURCE_BYTES / 1024 / 1024)} MB 上限`)
+    const grid = parseCsvGrid(new TextDecoder('utf-8', { fatal: false }).decode(input.bytes))
+    if (!grid.length) throw new Error('CSV 里没有可读取的数据行')
+    if (grid.length > MAX_ROWS) throw new Error(`CSV 有 ${grid.length} 行，超过 ${MAX_ROWS} 行上限`)
+    const columns = Math.max(...grid.map(row => row.length))
+    if (columns > MAX_COLUMNS) throw new Error(`CSV 有 ${columns} 列，超过 ${MAX_COLUMNS} 列上限`)
+    if (grid.reduce((sum, row) => sum + row.length, 0) > MAX_CELLS) throw new Error(`CSV 超过 ${MAX_CELLS} 个单元格上限`)
+    const rows = grid.map(row => Array.from({ length: columns }, (_, index) => csvImportedCell(row[index] ?? '')))
+    const fallbackTitle = filename.replace(/\.[^.]+$/, '').slice(0, 200)
+    const title = typeof input.title === 'string' && input.title.trim() ? input.title.trim().slice(0, 200) : fallbackTitle || '导入的表格'
+    const rawName = (fallbackTitle || 'Sheet1').replace(/[[\]:*?/\\]/g, '_').slice(0, MAX_SHEET_NAME_CHARS) || 'Sheet1'
+    const sheet: ExcelSheet = { id: randomUUID(), name: rawName, rows, merges: [] }
+    return this.db.mutate((db) => {
+      const now = new Date().toISOString()
+      const record: ExcelRecord = {
+        id: db.nextId++, title, sheets: [sheet], activeSheet: sheet.id,
+        revision: 0, createdAt: now, updatedAt: now, history: [], future: [],
       }
       db.projects.push(record)
       return structuredClone(publicView(record))
@@ -1113,6 +2511,57 @@ export class ExcelService {
     return this.commit(id, [operation], '填充区域')
   }
 
+  /**
+   * 拖拽填充柄复制：把源区域的值 / 公式 / 样式按块平铺到目标区域（目标需包含源区域）。
+   * 公式按相对引用平移；落在源区域内的单元格保持原样。
+   */
+  async copyRange(id: number, input: { sheet?: unknown; source?: unknown; target?: unknown }): Promise<ExcelWorkbook> {
+    const record = this.record(id)
+    const sheet = this.sheetRef(record, input.sheet)
+    const sourceText = typeof input.source === 'string' ? input.source.trim().toUpperCase() : ''
+    const targetText = typeof input.target === 'string' ? input.target.trim().toUpperCase() : ''
+    if (!sourceText || !targetText) throw new Error('复制填充需要源区域和目标区域')
+    const source = parseRange(sourceText)
+    const target = parseRange(targetText)
+    if (target.startRow > source.startRow || target.endRow < source.endRow
+      || target.startColumn > source.startColumn || target.endColumn < source.endColumn) {
+      throw new Error('目标区域必须包含源区域')
+    }
+    const sourceHeight = source.endRow - source.startRow + 1
+    const sourceWidth = source.endColumn - source.startColumn + 1
+    const snapshot: ExcelCell[][] = []
+    for (let row = source.startRow; row <= source.endRow; row += 1) {
+      const line: ExcelCell[] = []
+      for (let column = source.startColumn; column <= source.endColumn; column += 1) {
+        const cell = sheet.rows[row - 1]?.[column - 1]
+        line.push(cell ? structuredClone(cell) : emptyCell())
+      }
+      snapshot.push(line)
+    }
+    return this.db.mutate((db) => {
+      const project = findRecord(db, id)
+      pushHistory(project, '拖拽填充')
+      const targetSheet = findSheet(project.sheets, sheet.name)
+      for (let row = target.startRow; row <= target.endRow; row += 1) {
+        for (let column = target.startColumn; column <= target.endColumn; column += 1) {
+          if (row >= source.startRow && row <= source.endRow && column >= source.startColumn && column <= source.endColumn) continue
+          const sourceRow = source.startRow + ((row - target.startRow) % sourceHeight)
+          const sourceColumn = source.startColumn + ((column - target.startColumn) % sourceWidth)
+          const template = snapshot[sourceRow - source.startRow]?.[sourceColumn - source.startColumn] ?? emptyCell()
+          const copied: ExcelCell = { value: template.value }
+          if (template.formula !== undefined) {
+            copied.formula = translateFormula(template.formula, row - sourceRow, column - sourceColumn)
+            copied.value = null
+          }
+          if (template.style !== undefined) copied.style = structuredClone(template.style)
+          writeCell(targetSheet, row, column, copied)
+        }
+      }
+      project.future = []
+      return this.finishEdit(project)
+    })
+  }
+
   /** 在第 at 行前插入若干空行。 */
   insertRows(id: number, input: { sheet?: unknown; at?: unknown; count?: unknown }): Promise<ExcelWorkbook> {
     return this.rowOperation(id, 'insertRow', input, '插入行')
@@ -1146,6 +2595,27 @@ export class ExcelService {
       const created = blankSheet(uniqueSheetName(target.sheets, wanted))
       target.sheets.push(created)
       target.activeSheet = created.id
+      return this.finishEdit(target)
+    })
+  }
+
+  /** 把其他工作簿的工作表追加到当前工作簿；同名表自动加序号。 */
+  async appendWorkbook(id: number, otherId: number): Promise<ExcelWorkbook> {
+    if (id === otherId) throw new Error('不能把工作簿追加到自己')
+    const other = this.get(otherId)
+    const record = this.record(id)
+    const names = new Set(record.sheets.map(sheet => sheet.name))
+    const incoming = other.sheets.map(sheet => {
+      let name = sheet.name
+      for (let suffix = 2; names.has(name); suffix += 1) name = `${sheet.name} (${suffix})`
+      names.add(name)
+      return { ...structuredClone(sheet), id: randomUUID(), name }
+    })
+    return this.db.mutate((db) => {
+      const target = findRecord(db, id)
+      pushHistory(target, `追加工作簿 #${otherId}`)
+      target.sheets.push(...incoming)
+      target.future = []
       return this.finishEdit(target)
     })
   }
@@ -1187,6 +2657,137 @@ export class ExcelService {
       project.activeSheet = copy.id
       return this.finishEdit(project)
     })
+  }
+
+  /** 查找替换：默认作用于当前工作表，支持大小写与替换全部。 */
+  findReplace(id: number, input: { sheet?: unknown; find?: unknown; replace?: unknown; matchCase?: unknown }): Promise<ExcelWorkbook> {
+    const record = this.record(id)
+    const sheet = this.sheetRef(record, input.sheet)
+    const operation = normalizeOperation({
+      op: 'findReplace', sheet: sheet.name, find: input.find, replace: input.replace,
+      ...(input.matchCase === true ? { matchCase: true } : {}),
+    })
+    return this.commit(id, [operation], '查找替换')
+  }
+
+  /** 给选区添加条件格式（文本包含 / 数值比较 / 区间 / 重复值）。 */
+  addConditionalFormat(id: number, input: Record<string, unknown>): Promise<ExcelWorkbook> {
+    const record = this.record(id)
+    const sheet = this.sheetRef(record, input.sheet)
+    const operation = normalizeOperation({ ...input, op: 'addConditionalFormat', sheet: sheet.name })
+    return this.commit(id, [operation], '添加条件格式')
+  }
+
+  /** 清除当前表或指定范围内的条件格式。 */
+  clearConditionalFormats(id: number, input: { sheet?: unknown; range?: unknown }): Promise<ExcelWorkbook> {
+    const record = this.record(id)
+    const sheet = this.sheetRef(record, input.sheet)
+    const operation = normalizeOperation({
+      op: 'clearConditionalFormats', sheet: sheet.name,
+      ...(typeof input.range === 'string' && input.range.trim() ? { range: input.range } : {}),
+    })
+    return this.commit(id, [operation], '清除条件格式')
+  }
+
+  setDataValidation(id: number, input: Record<string, unknown>): Promise<ExcelWorkbook> {
+    const record = this.record(id)
+    const sheet = this.sheetRef(record, input.sheet)
+    const operation = normalizeOperation({ ...input, op: 'setDataValidation', sheet: sheet.name })
+    return this.commit(id, [operation], '设置数据验证')
+  }
+
+  clearDataValidations(id: number, input: { sheet?: unknown; range?: unknown }): Promise<ExcelWorkbook> {
+    const record = this.record(id)
+    const sheet = this.sheetRef(record, input.sheet)
+    const operation = normalizeOperation({
+      op: 'clearDataValidations', sheet: sheet.name,
+      ...(typeof input.range === 'string' && input.range.trim() ? { range: input.range } : {}),
+    })
+    return this.commit(id, [operation], '清除数据验证')
+  }
+
+  setFilter(id: number, input: { sheet?: unknown; range?: unknown; rules?: unknown; hasHeader?: unknown }): Promise<ExcelWorkbook> {
+    const record = this.record(id)
+    const sheet = this.sheetRef(record, input.sheet)
+    const operation = normalizeOperation({
+      op: 'setFilter', sheet: sheet.name, range: input.range, rules: input.rules,
+      ...(input.hasHeader === false ? { hasHeader: false } : {}),
+    })
+    return this.commit(id, [operation], '设置筛选')
+  }
+
+  clearFilter(id: number, input: { sheet?: unknown }): Promise<ExcelWorkbook> {
+    const record = this.record(id)
+    const sheet = this.sheetRef(record, input.sheet)
+    return this.commit(id, [{ op: 'clearFilter', sheet: sheet.name }], '清除筛选')
+  }
+
+  addChart(id: number, input: Record<string, unknown>): Promise<ExcelWorkbook> {
+    const record = this.record(id)
+    const sheet = this.sheetRef(record, input.sheet)
+    const operation = normalizeOperation({ ...input, op: 'addChart', sheet: sheet.name })
+    return this.commit(id, [operation], '添加图表')
+  }
+
+  removeChart(id: number, input: { sheet?: unknown; chartId?: unknown }): Promise<ExcelWorkbook> {
+    const record = this.record(id)
+    const sheet = this.sheetRef(record, input.sheet)
+    const chartId = typeof input.chartId === 'string' ? input.chartId : ''
+    return this.commit(id, [{ op: 'removeChart', sheet: sheet.name, chartId }], '删除图表')
+  }
+
+  addPivotTable(id: number, input: Record<string, unknown>): Promise<ExcelWorkbook> {
+    const record = this.record(id)
+    const sheet = this.sheetRef(record, input.sheet)
+    const operation = normalizeOperation({ ...input, op: 'addPivotTable', sheet: sheet.name })
+    return this.commit(id, [operation], '创建数据透视表')
+  }
+
+  removePivotTable(id: number, input: { sheet?: unknown; pivotId?: unknown }): Promise<ExcelWorkbook> {
+    const record = this.record(id)
+    const sheet = this.sheetRef(record, input.sheet)
+    const pivotId = typeof input.pivotId === 'string' ? input.pivotId : ''
+    return this.commit(id, [{ op: 'removePivotTable', sheet: sheet.name, pivotId }], '删除数据透视表')
+  }
+
+  /** 按当前源数据重算所有或指定透视表输出。 */
+  refreshPivotTables(id: number, input: { sheet?: unknown; pivotId?: unknown } = {}): Promise<ExcelWorkbook> {
+    const record = this.record(id)
+    const sheet = input.sheet ? this.sheetRef(record, input.sheet) : undefined
+    const pivotId = typeof input.pivotId === 'string' ? input.pivotId : ''
+    return this.db.mutate((db) => {
+      const project = findRecord(db, id)
+      const pivots = project.sheets.flatMap(item => (item.pivotTables ?? []).map(pivot => ({ sheetName: item.name, pivot })))
+        .filter(item => (!sheet || item.sheetName === sheet.name) && (!pivotId || item.pivot.id === pivotId))
+      if (!pivots.length) throw new Error(pivotId ? `透视表 ${pivotId} 不存在` : '没有可刷新的数据透视表')
+      const draft = structuredClone(project.sheets)
+      for (const item of pivots) {
+        const source = draft.find(candidate => candidate.name === item.pivot.sourceSheet)
+          ?? draft.find(candidate => candidate.id === item.pivot.sourceSheet)
+        if (!source) throw new Error(`透视表源工作表「${item.pivot.sourceSheet}」不存在`)
+        item.pivot.sourceSheet = source.name
+        const target = draft.find(candidate => candidate.name === (item.pivot.targetSheet || item.sheetName)) ?? source
+        computePivot(draft, item.pivot, target)
+      }
+      pushHistory(project, '刷新数据透视表')
+      project.sheets = draft
+      project.future = []
+      return this.finishEdit(project)
+    })
+  }
+
+  setComment(id: number, input: { sheet?: unknown; cell?: unknown; text?: unknown; author?: unknown }): Promise<ExcelWorkbook> {
+    const record = this.record(id)
+    const sheet = this.sheetRef(record, input.sheet)
+    const operation = normalizeOperation({ ...input, op: 'setComment', sheet: sheet.name })
+    return this.commit(id, [operation], '设置批注')
+  }
+
+  removeComment(id: number, input: { sheet?: unknown; cell?: unknown }): Promise<ExcelWorkbook> {
+    const record = this.record(id)
+    const sheet = this.sheetRef(record, input.sheet)
+    const operation = normalizeOperation({ ...input, op: 'removeComment', sheet: sheet.name })
+    return this.commit(id, [operation], '删除批注')
   }
 
   /** 合并区域；与已有合并重叠时拒绝。 */
@@ -1277,6 +2878,12 @@ export class ExcelService {
    */
   async applyInstruction(id: number, input: ExcelApplyInput): Promise<ExcelApplyResult> {
     const record = this.record(id)
+    if (input.baseRevision !== undefined && input.baseRevision !== null && input.baseRevision !== '') {
+      const expectedRevision = Math.floor(Number(input.baseRevision))
+      if (!Number.isFinite(expectedRevision) || expectedRevision !== record.revision) {
+        throw new Error(`工作簿已更新（当前修订 ${record.revision}），请刷新后重试`)
+      }
+    }
     const instruction = typeof input.instruction === 'string' ? input.instruction.trim().slice(0, MAX_INSTRUCTION_CHARS) : ''
     if (!instruction) throw new Error('请先输入要做的表格操作')
     const sheet = typeof input.sheet === 'string' && input.sheet.trim() ? this.sheetRef(record, input.sheet).name : undefined
@@ -1288,7 +2895,7 @@ export class ExcelService {
     const applied = applyExcelOperations(record.sheets, operations)
     const summary = summarize(applied.changes)
     if (input.dryRun === true) {
-      return { workbook: publicView(record), operations, summary, changed: applied.changes.length, dryRun: true }
+      return { workbook: publicView(record), operations, summary, changed: applied.changes.length, changes: applied.changes, dryRun: true }
     }
     const workbook = await this.db.mutate((db) => {
       const project = findRecord(db, id)
@@ -1297,7 +2904,7 @@ export class ExcelService {
       project.future = []
       return this.finishEdit(project)
     })
-    return { workbook, operations, summary, changed: applied.changes.length, dryRun: false }
+    return { workbook, operations, summary, changed: applied.changes.length, changes: applied.changes, dryRun: false }
   }
 
   /**

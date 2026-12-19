@@ -33,6 +33,14 @@ import type { BrowserWorkspace } from './workspace-browser.js'
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 /** 配对码有效期。 */
 export const DIRECT_CODE_TTL_MS = 10 * 60 * 1000
+/** 同一来源连续输错配对码的上限：达到即作废当前待用码。 */
+export const DIRECT_PAIR_MAX_FAILURES = 5
+/** 配对失败计数保留的时限：与配对码同量级，过期条目在下次写入时清掉。 */
+const PAIR_FAILURE_TTL_MS = DIRECT_CODE_TTL_MS
+/** 配对失败计数的来源条目上限：来源再多也封顶，先清过期再淘汰最旧。 */
+const PAIR_FAILURE_SOURCES_MAX = 1024
+/** 配对失败统一文案：不区分无待用码 / 已过期 / 不匹配，避免状态预言机。 */
+const PAIR_REJECTED = '配对码无效或已过期，请在电脑上重新生成'
 /** 默认监听端口；被占用时退回系统分配的端口。 */
 export const DIRECT_DEFAULT_PORT = 47655
 /** 单个请求体上限。 */
@@ -443,6 +451,8 @@ export class DirectLink {
   private port = 0
   private pendingCode = ''
   private codeAt = 0
+  /** 每来源（IP）的配对失败计数：达到上限即作废当前码；条目有 TTL、总量封顶，成功或换码后删除。 */
+  private readonly pairFailures = new Map<string, { count: number; at: number }>()
   /** 每台设备的 WebRTC 会话：DataChannel 打开后消息优先走它。 */
   private readonly rtc = new Map<string, { transport: RtcDataChannelTransport; pump: ReturnType<typeof setInterval>; ready: boolean }>()
   /** 每台设备的 DataChannel 入站监听方。 */
@@ -502,6 +512,7 @@ export class DirectLink {
     for (const peerId of [...this.peers.keys()]) this.options.tunnel?.()?.drop(peerId)
     this.rtcListeners.clear()
     this.claims.clear()
+    this.pairFailures.clear()
     if (server) await new Promise<void>((resolve) => { server.close(() => { resolve() }) })
     // Let a queued ledger write finish before the owner clears the test home.
     await this.saving.catch(() => undefined)
@@ -513,6 +524,8 @@ export class DirectLink {
     if (!this.pendingCode || Date.now() - this.codeAt > DIRECT_CODE_TTL_MS) {
       this.pendingCode = makeDirectCode()
       this.codeAt = Date.now()
+      // 新码即解锁：上一轮的失败计数作废，不再牵连新码。
+      this.pairFailures.clear()
     }
     const payload = this.pairPayload(this.pendingCode)
     const relay = await this.relayPayloadText()
@@ -802,7 +815,7 @@ export class DirectLink {
       if (url.pathname === '/direct/pair') {
         const startedAt = Date.now()
         try {
-          const result = await this.pair(body)
+          const result = await this.pair(body, req.socket.remoteAddress ?? 'unknown')
           this.options.logger?.info(`手机直连配对成功：${textOf(body.name) || 'AWBot 手机'} peer=${textOf(result.peerId)} ${Date.now() - startedAt}ms`)
           reply(200, result)
         } catch (error) {
@@ -832,17 +845,45 @@ export class DirectLink {
     }
   }
 
+  /**
+   * 记一次配对失败：按来源累加，达到上限即作废当前待用码并清空计数。
+   * 条目带 TTL、总量封顶（先清过期，再淘汰最旧），避免来源无限增长撑爆内存。
+   * @returns 本次失败是否触发了作废。
+   */
+  private notePairFailure(source: string): boolean {
+    const now = Date.now()
+    for (const [key, entry] of this.pairFailures) {
+      if (now - entry.at > PAIR_FAILURE_TTL_MS) this.pairFailures.delete(key)
+    }
+    const previous = this.pairFailures.get(source)
+    const count = (previous?.count ?? 0) + 1
+    if (this.pairFailures.size >= PAIR_FAILURE_SOURCES_MAX && !this.pairFailures.has(source)) {
+      // 先淘汰最旧的来源：新来源总能被记录，内存有界。
+      const oldest = this.pairFailures.keys().next().value
+      if (oldest !== undefined) this.pairFailures.delete(oldest)
+    }
+    // 重新插入让条目按最近一次失败排序（Map 保持插入顺序）。
+    this.pairFailures.delete(source)
+    this.pairFailures.set(source, { count, at: now })
+    if (count < DIRECT_PAIR_MAX_FAILURES) return false
+    this.pendingCode = ''
+    this.codeAt = 0
+    this.pairFailures.clear()
+    return true
+  }
+
   /** 配对：一次性码 + 手机公钥 → 设备令牌（明文只返回这一次）。 */
-  private async pair(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  private async pair(body: Record<string, unknown>, source: string): Promise<Record<string, unknown>> {
     const code = normalizeDirectCode(body.code)
     const expired = this.pendingCode !== '' && Date.now() - this.codeAt > DIRECT_CODE_TTL_MS
     if (!this.pendingCode || expired || !codeMatches(this.pendingCode, code)) {
-      const reason = !this.pendingCode
-        ? '本机没有待用配对码（已配对过或插件重启过）'
-        : expired ? '配对码已过期' : '配对码不匹配'
-      this.options.logger?.warn(`手机直连配对被拒：${reason}，请重新生成配对码`)
-      throw new Error('配对码无效或已过期，请在电脑上重新生成')
+      // 失败原因不外泄、日志也不区分：同一来源连续失败到上限即作废当前码。
+      const voided = this.notePairFailure(source)
+      this.options.logger?.warn(`手机直连配对被拒${voided ? '：失败次数过多，当前配对码已作废' : ''}，请重新生成配对码`)
+      throw new Error(PAIR_REJECTED)
     }
+    // 成功即清空计数：一码一机，码马上作废。
+    this.pairFailures.clear()
     const publicKey = textOf(body.publicKey)
     const shared = this.sharedKey(publicKey)
     const peerId = createHash('sha256').update(Buffer.from(publicKey, 'base64')).digest('hex').slice(0, 20)

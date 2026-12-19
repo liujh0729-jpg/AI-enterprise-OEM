@@ -93,6 +93,12 @@ export class AppWebEntry {
         onEntryState: (name, state) => {
           if (state !== 'failed') this.page.setState(name, state)
         },
+        // Optional-entry failures do not stop startup, but the boot page must say
+        // why they are missing: keep the console copy and show the same report.
+        onWarning: (message) => {
+          console.warn(message)
+          this.page.warn(message)
+        },
       })
       // The shell owns the one watcher that keeps Electron's window drag rects in
       // step with the rows that own them (electron#32341), so no chrome row has to

@@ -4,8 +4,17 @@
  * 由调用方走既有的 revision 保护提交到画布。模型不直接改文档。
  */
 import type { LlmRunner } from '../../llm.ts'
+import { craftRulesFor, getDesignSystem, getDesignTemplate, listDesignSkills } from './library.ts'
 import { nodeIds, walkNodes } from './validate.ts'
 import { PROTOTYPE_LIMITS, PrototypeError, type PrototypeDoc, type PrototypeOp } from './types.ts'
+import { uiUxGuidance } from '../ui-ux.ts'
+
+export interface DesignContextLimits {
+  design?: number
+  tokens?: number
+  template?: number
+  craft?: number
+}
 
 export interface DesignTurnInput {
   prompt: string
@@ -28,9 +37,15 @@ const SYSTEM = [
   '只能输出 JSON 对象：{"reply":"给用户看的一句话说明","ops":[原型操作数组]}。',
   '可用操作：{"op":"addNode","pageId":"...","node":{...}}, {"op":"updateNode","pageId":"...","nodeId":"...","patch":{...}},',
   '{"op":"removeNode","pageId":"...","nodeId":"..."}, {"op":"addPage","page":{"name":"...","width":1440,"height":900}},',
-  '{"op":"renamePage","pageId":"...","name":"..."}。',
+  '{"op":"renamePage","pageId":"...","name":"..."}, {"op":"setVariable","name":"...","value":"..."}。',
+  '给节点加交互时在 node.interactions 里写 Axure 式结构：{event:"click",cases:[{actions:[{type:"navigate",pageId:"..."}]}]}；',
+  '可用事件 click/dblclick/mouseenter/mouseleave/focus/blur/input/change/keydown/keyup；',
+  '可用动作 navigate/openLink/show/hide/toggle/setPanelState/setText/moveBy/setVariable。',
   '新节点的 id 用短标识符（如 "n-title"），同一批操作内不得重复，也不得与现有节点重名。',
   '坐标从页面左上角开始；按钮/卡片类元素要给合理的 fill、radius 和文字。',
+  '必须遵循用户消息中的「UI/UX Pro Max 设计规范」：使用其中的色板 token、字体层级、布局模式、间距与状态要求；',
+  '颜色写进节点的 style.fill（主按钮用主色 token，卡片用卡片背景色，文字用前景色），标题与正文用不同字号/字重，',
+  '表单/按钮/列表需体现清晰层级、留白与可访问性（对比度、触控尺寸至少 44px），并覆盖空/加载/错误等关键状态。',
   '如果需求只是询问或不需要修改，ops 返回空数组。不要输出 JSON 以外的任何内容。',
 ].join('\n')
 
@@ -50,6 +65,35 @@ function pageContext(doc: PrototypeDoc, pageId?: string): string {
   if (outline.length) lines.push('结构：', ...outline)
   if (doc.variables?.length) lines.push(`变量：${doc.variables.map(variable => variable.name).join('、')}`)
   return lines.join('\n')
+}
+
+/**
+ * 设计上下文：绑定的设计系统（DESIGN.md 摘录 + tokens.css）、模板说明与 craft 规则。
+ * 这些资产随插件分发，只读；没有绑定时只带模板默认的 craft 规则。
+ */
+export function designContext(doc: PrototypeDoc, limits: DesignContextLimits = {}): string {
+  const parts: string[] = []
+  const systemId = doc.design?.systemId
+  if (systemId) {
+    const system = getDesignSystem(systemId)
+    if (system) {
+      parts.push(`设计系统：${system.name}（${system.category}）\n${system.design.slice(0, limits.design ?? 12_000)}`)
+      if (system.tokens) parts.push(`设计系统 token（tokens.css，优先用 var(--…)）：\n${system.tokens.slice(0, limits.tokens ?? 8_000)}`)
+    }
+  }
+  const templateId = doc.design?.templateId
+  const template = templateId ? getDesignTemplate(templateId) : null
+  if (template) parts.push(`页面模板：${template.name}（${template.mode}）\n${template.skill.slice(0, limits.template ?? 6_000)}`)
+  const required = template
+    ? (/craft:\s*\n(?:\s+requires:\s*\[([^\]]*)\])/u.exec(template.skill)?.[1] ?? '').split(',').map(item => item.trim()).filter(Boolean)
+    : []
+  for (const rule of craftRulesFor(required)) parts.push(`设计规则 ${rule.title}：\n${rule.content.slice(0, limits.craft ?? 4_000)}`)
+  // 技能只给清单（名称 + 一句描述），需要正文时由模型经 daily_prototype_library 按 id 读取，避免挤占上下文。
+  const skills = listDesignSkills().slice(0, 120)
+  if (skills.length) {
+    parts.push(`可用的设计技能（需要时用 daily_prototype_library kind=skill 读取）：\n${skills.map(skill => `- ${skill.id}：${skill.description.slice(0, 120)}`).join('\n')}`)
+  }
+  return parts.join('\n\n')
 }
 
 function selectedContext(doc: PrototypeDoc, selectedNodeId?: string): string {
@@ -94,11 +138,17 @@ export class PrototypeDesigner {
   async turn(doc: PrototypeDoc, input: DesignTurnInput, signal?: AbortSignal): Promise<DesignTurnResult> {
     const prompt = input.prompt.trim()
     if (!prompt) throw new PrototypeError('empty_prompt', '请输入设计需求', 'json')
+    const page = doc.pages.find(item => item.id === input.pageId) ?? doc.pages[0]
+    const uxGuidance = uiUxGuidance([prompt, doc.title, page?.name ?? ''].filter(Boolean).join(' ').slice(0, 2_000), {
+      projectName: doc.title,
+    })
     const user = [
       `设计需求：${prompt.slice(0, 8_000)}`,
+      designContext(doc),
       pageContext(doc, input.pageId),
       selectedContext(doc, input.selectedNodeId),
-    ].join('\n\n')
+      uxGuidance,
+    ].filter(Boolean).join('\n\n')
     const raw = await this.llm.json({
       system: SYSTEM,
       user,

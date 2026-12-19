@@ -82,7 +82,7 @@ function linksOf(plain: string): SegmentLink[] {
     const arrow = tokens[index]
     const from = tokens[index - 1]
     const to = tokens[index + 1]
-    if (arrow.kind !== 'arrow' || from.kind !== 'id' || to.kind !== 'id') continue
+    if (arrow?.kind !== 'arrow' || from?.kind !== 'id' || to?.kind !== 'id') continue
     links.push({ from: from.id, to: to.id, label: arrow.label })
   }
   return links

@@ -43,7 +43,7 @@ kind: "package-reference"
 - 注册统一 Factory `directory.browser`，其定义把每个 occurrence 转发给 `directory.browser.web` 或 `directory.browser.native`；
 - 向 `conversation.hero.workspace.directoryFlow`、`sidebar.workspaces.directoryFlow`、`workspace.picker.directoryFlow` 各注册一个普通占用组件，使 `ui-workspace` 恰在流程可用时显示添加工作区的入口。
 
-没有通告或未知 kind 时所有 slot 保持为空，而两个 provider Factory 仍然注册。访问行为按 provider 各自保持不变：browse 对所有 Peer 占 slot；native 只在当前 Peer 可以调用 `directoryPicker/pick` 时占 slot。
+没有通告或未知 kind 时回退到应用内浏览器：浏览器半记录警告并以 `browse` 占用 slot，而不是全部留空，两个 provider Factory 仍然注册。native 后端挂载失败时同样被报告并替换为 browse 后端，因此通告始终代表实际提供的交互。访问行为按 provider 各自保持不变：browse 对所有 Peer 占 slot；native 只在当前 Peer 可以调用 `directoryPicker/pick` 时占 slot。
 
 ### 可观察的失败
 

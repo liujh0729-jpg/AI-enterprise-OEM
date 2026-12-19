@@ -57,6 +57,8 @@ Page({
           messages: [],
         });
         that.append((data.messages || []), true);
+        // 建立会话是异步的：回调返回时可能已有别的定时器在跑，先清旧的再起。
+        that.stop();
         that.timer = setInterval(function () {
           if (!that.data.sending) that.pull();
         }, POLL_MS);
@@ -79,12 +81,24 @@ Page({
   pull: function () {
     var that = this;
     if (!this.token || !this.conversationId) return;
+    // 上一次请求未返回时跳过，慢网络下避免请求叠加。
+    if (this.pulling) return;
+    this.pulling = true;
     api
       .serviceMessages(this.conversationId, this.token, this.lastId)
       .then(function (data) {
         that.append((data && data.messages) || [], false);
       })
-      .catch(function () {});
+      .catch(function (error) {
+        // 401：会话已被清掉，令牌不会再恢复，停轮询并提示重新进入。
+        if (error && error.code === 401) {
+          that.stop();
+          that.setData({ error: "客服会话已过期，请退出后重新进入" });
+        }
+      })
+      .then(function () {
+        that.pulling = false;
+      });
   },
 
   append: function (rows, reset) {

@@ -38,12 +38,15 @@
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { watch as chokidarWatch } from 'chokidar'
-import { mkdir, readFile, stat } from 'node:fs/promises'
+import { mkdir, open, readFile } from 'node:fs/promises'
+import type { FileHandle } from 'node:fs/promises'
+import type { Stats } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { Document, isMap, isScalar, parseDocument, type YAMLError } from 'yaml'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { canonicalizeWatchPath, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
+import { assertPrivateFileWin32 } from '@deepseek-ai/dsh-fs-local'
 import { CredentialProvider, credentialRef, parseCredentialKey } from '@deepseek-ai/dsh-credentials'
 import type {
   ApiKeyRecord,
@@ -112,37 +115,74 @@ const GROUP_OTHER_BITS = 0o077
 const DOCUMENT_LOCK_WAIT_MS = 30_000
 
 /**
- * Reject a credentials document other OS users can read, before its contents
- * are read at all. The provider creates and replaces the file at `0600`, but a
- * hand-written or externally generated one carries whatever umask produced it,
- * and silently serving secrets out of a world-readable file would make the
- * mode the provider promises meaningless.
+ * Reject a credentials document other OS users can read or write. The provider
+ * creates and replaces the file at `0600`, but a hand-written or externally
+ * generated one carries whatever umask produced it, and silently serving
+ * secrets out of a world-readable file would make the mode the provider
+ * promises meaningless.
  *
- * POSIX only: Windows has no mode to inspect — its ACLs are not expressible
- * here — so the check is skipped rather than faked, and the file's protection
- * there is whatever the create and replace APIs express.
- * @param filename - absolute path of the document.
- * @throws when the path hierarchy is invalid or the file exists with group or other permission bits set.
+ * The stats come from the handle the caller is about to read, not from the
+ * path: a path check followed by a separate read leaves a window in which the
+ * checked file is replaced, and the replacement is what gets served.
+ *
+ * On Windows there is no POSIX mode to inspect and `st_uid` is not an owner
+ * identity, so the document's DACL is checked instead: a broad trustee
+ * (Everyone, Users, Authenticated Users, ...) with write access is refused by
+ * `assertPrivateFileWin32`, which reads the DACL of the path and reports the
+ * `icacls` command that restricts it.
+ * @param filename - absolute path of the document, quoted in the error.
+ * @param stats - stats of the already-opened document handle.
+ * @throws when the file carries group or other permission bits, or (POSIX, non-root) is owned
+ * by another user, or (Windows) its DACL grants write access to a broad trustee.
  */
-async function assertOwnerOnly(filename: string): Promise<void> {
-  let mode: number
+async function assertOwnerOnly(filename: string, stats: Stats): Promise<void> {
+  if (process.platform === 'win32') {
+    await assertPrivateFileWin32(filename)
+    return
+  }
+  /* v8 ignore start -- Windows has no POSIX mode enforcement; POSIX behavior tests enforce this peer. */
+  const offending = stats.mode & GROUP_OTHER_BITS
+  if (offending !== 0) {
+    throw new Error(
+      `credentials-local: ${filename} is readable beyond its owner (mode ${(stats.mode & 0o777).toString(8)});`
+      + ` run "chmod 600 ${filename}" before starting again`,
+    )
+  }
+  // Root reads anything regardless of ownership, and a non-POSIX runtime has
+  // no effective uid to compare against; both keep the mode check alone.
+  const euid = process.geteuid?.()
+  if (euid === undefined || euid === 0 || stats.uid === euid) return
+  throw new Error(
+    `credentials-local: ${filename} is owned by uid ${stats.uid}, not the current user (uid ${euid});`
+    + ` run "chown ${euid} ${filename}" or move the document under your own home before starting again`,
+  )
+  /* v8 ignore stop */
+}
+
+/**
+ * Read the credentials document through one file handle: open it, check the
+ * opened file's protection, then read the content from that same handle. A
+ * swap between a path check and a later read can no longer serve a document
+ * the check never saw, because both steps name the one opened file.
+ * @param filename - absolute path of the document.
+ * @returns the document text, or `undefined` when the file is absent.
+ * @throws when the path hierarchy is invalid, the file is not owner-only, or the read fails for another reason.
+ */
+async function readDocumentChecked(filename: string): Promise<string | undefined> {
+  let handle: FileHandle
   try {
-    mode = (await stat(filename)).mode
+    handle = await open(filename, 'r')
   } catch (error) {
     if (!isENOENT(error)) throw error
     await canonicalizeWatchPath(filename)
-    return
+    return undefined
   }
-  /* v8 ignore next -- POSIX coverage cannot take the Windows peer; native Windows coverage does. */
-  if (process.platform === 'win32') return
-  /* v8 ignore start -- Windows has no POSIX mode enforcement; POSIX behavior tests enforce this peer. */
-  const offending = mode & GROUP_OTHER_BITS
-  if (offending === 0) return
-  throw new Error(
-    `credentials-local: ${filename} is readable beyond its owner (mode ${(mode & 0o777).toString(8)});`
-    + ` run "chmod 600 ${filename}" before starting again`,
-  )
-  /* v8 ignore stop */
+  try {
+    await assertOwnerOnly(filename, await handle.stat())
+    return await handle.readFile('utf8')
+  } finally {
+    await handle.close()
+  }
 }
 
 /** Whether a filesystem error means absence; every non-ENOENT failure must surface. */
@@ -798,20 +838,15 @@ export class LocalCredentialProvider extends CredentialProvider {
    * the layout change without a hand edit.
    */
   private async loadInitial(): Promise<void> {
-    await assertOwnerOnly(this.spec.filename)
-    let text: string
-    try {
-      text = await readFile(this.spec.filename, 'utf8')
-    } catch (error) {
-      if (!isENOENT(error)) throw error
-      return
-    }
-    if (renderFlatLayoutMigration(text) !== undefined) text = await this.migrateFlatDocument()
-    const document = parseCredentialsDocument(text, this.spec.filename)
+    const text = await readDocumentChecked(this.spec.filename)
+    if (text === undefined) return
+    const admitted = renderFlatLayoutMigration(text) === undefined ? text : await this.migrateFlatDocument()
+    if (admitted === undefined) return
+    const document = parseCredentialsDocument(admitted, this.spec.filename)
     this.warnIgnoredKeys(document)
     this.values = document.refs
     this.records = document.records
-    this.text = text
+    this.text = admitted
   }
 
   /**
@@ -871,14 +906,7 @@ export class LocalCredentialProvider extends CredentialProvider {
   private async reconcileFromDisk(): Promise<void> {
     // Re-checked on every reload and before every write: an external editor or
     // a restored backup can loosen the mode after boot.
-    await assertOwnerOnly(this.spec.filename)
-    let text: string | undefined
-    try {
-      text = await readFile(this.spec.filename, 'utf8')
-    } catch (error) {
-      if (!isENOENT(error)) throw error
-      text = undefined
-    }
+    const text = await readDocumentChecked(this.spec.filename)
     if (text === this.text || this.isClosed()) return
     const next = text === undefined
       ? { refs: new Map<string, string>(), records: new Map<string, CredentialRecord>(), ignoredKeys: [] }

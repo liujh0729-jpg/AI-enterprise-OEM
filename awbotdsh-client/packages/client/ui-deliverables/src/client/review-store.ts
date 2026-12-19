@@ -7,6 +7,16 @@
 import { defineStore, type EngineStoreHandle } from '@deepseek-ai/dsh-client-store'
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 
+/** One inline note on a drawn diff line: which side, which line number, and the comment. */
+export interface ReviewAnnotation {
+  /** `old` for a deletion/context left side, `new` for an addition/context right side. */
+  readonly side: 'old' | 'new'
+  /** Line number on that side, as the diff shows it. */
+  readonly line: number
+  /** The user's comment (Markdown allowed). */
+  readonly text: string
+}
+
 /** One review tab's choices. */
 export interface ReviewTabState {
   /** Original index of the shown file in the summary's files array. */
@@ -17,6 +27,10 @@ export interface ReviewTabState {
   wrap: boolean
   /** The navigation revision whose file index was last applied. */
   navigated: number
+  /** Inline notes keyed by file index, then by `side:line`. */
+  annotations: Record<number, Record<string, ReviewAnnotation>>
+  /** Keys of annotations currently collapsed (resolved) in the view. */
+  resolved: Record<string, true>
 }
 
 /** Every review tab's choices, keyed by tab id. */
@@ -36,7 +50,28 @@ type ReviewActions = {
   selected: (draft: ReviewState, tabId: TabId, index: number) => void
   toggledSplit: (draft: ReviewState, tabId: TabId) => void
   toggledWrap: (draft: ReviewState, tabId: TabId) => void
+  annotated: (draft: ReviewState, tabId: TabId, fileIndex: number, annotation: ReviewAnnotation) => void
+  unannotated: (draft: ReviewState, tabId: TabId, fileIndex: number, side: 'old' | 'new', line: number) => void
+  batchSent: (draft: ReviewState, tabId: TabId, fileIndex: number) => void
   forget: (draft: ReviewState, tabId: TabId) => void
+}
+
+/** 一个批注在视图里的键：文件以内由 side:line 区分。 */
+export function annotationKey(side: 'old' | 'new', line: number): string {
+  return `${side}:${String(line)}`
+}
+
+/** `resolved` 里的键：文件前缀加上 {@link annotationKey}，读写两处共用。 */
+export function resolvedKey(fileIndex: number, side: 'old' | 'new', line: number): string {
+  return `${String(fileIndex)}:${annotationKey(side, line)}`
+}
+
+/** 某文件的全部批注，先按 side（old 在前），再按行号排序，供批量发送。 */
+export function annotationsOf(tab: ReviewTabState, fileIndex: number): ReviewAnnotation[] {
+  // fileIndex 已由参数固定，文件维度天然有序；同一文件内 old/new 混排会让清单顺序跳动。
+  const rank = (side: 'old' | 'new'): number => side === 'old' ? 0 : 1
+  return Object.values(tab.annotations[fileIndex] ?? {}).sort((left, right) =>
+    rank(left.side) - rank(right.side) || left.line - right.line)
 }
 
 /**
@@ -57,7 +92,7 @@ export function createReviewStore(): EngineStoreHandle<ReviewState, ReviewAction
        */
       navigated: (d, tabId: TabId, revision: number, index: number) => {
         const tab = d.byTab[tabId]
-        if (tab === undefined) d.byTab[tabId] = { index, split: true, wrap: false, navigated: revision }
+        if (tab === undefined) d.byTab[tabId] = { index, split: true, wrap: false, navigated: revision, annotations: {}, resolved: {} }
         else { tab.index = index; tab.navigated = revision }
       },
       /**
@@ -79,6 +114,41 @@ export function createReviewStore(): EngineStoreHandle<ReviewState, ReviewAction
        * @param tabId - the tab being drawn.
        */
       toggledWrap: (d, tabId: TabId) => { const tab = bucket(d, tabId); tab.wrap = !tab.wrap },
+      /**
+       * Add or replace the note pinned to one drawn line.
+       * @param d - draft state.
+       * @param tabId - the tab being drawn.
+       * @param fileIndex - original index in the summary's files array.
+       * @param annotation - the note to keep.
+       */
+      annotated: (d, tabId: TabId, fileIndex: number, annotation: ReviewAnnotation) => {
+        const tab = bucket(d, tabId)
+        ;(tab.annotations[fileIndex] ??= {})[annotationKey(annotation.side, annotation.line)] = annotation
+        delete tab.resolved[resolvedKey(fileIndex, annotation.side, annotation.line)]
+      },
+      /**
+       * Drop one note.
+       * @param d - draft state.
+       * @param tabId - the tab being drawn.
+       * @param fileIndex - original index in the summary's files array.
+       * @param side - which side the note pinned.
+       * @param line - the line number.
+       */
+      unannotated: (d, tabId: TabId, fileIndex: number, side: 'old' | 'new', line: number) => {
+        delete bucket(d, tabId).annotations[fileIndex]?.[annotationKey(side, line)]
+      },
+      /**
+       * Mark every note of one file as sent (collapsed) after a batch went to the agent.
+       * @param d - draft state.
+       * @param tabId - the tab being drawn.
+       * @param fileIndex - original index in the summary's files array.
+       */
+      batchSent: (d, tabId: TabId, fileIndex: number) => {
+        const tab = bucket(d, tabId)
+        for (const annotation of Object.values(tab.annotations[fileIndex] ?? {})) {
+          tab.resolved[resolvedKey(fileIndex, annotation.side, annotation.line)] = true
+        }
+      },
       /**
        * Drop a tab's bucket once its record is gone.
        * @param d - draft state.

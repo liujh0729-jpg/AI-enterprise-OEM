@@ -56,6 +56,8 @@ export function desktopTargetBuildPaths(target, environment = process.env) {
     unnotarizedArtifacts: join(root, 'unnotarized-artifacts'),
     runtime: join(root, 'runtime'),
     kernels: join(root, 'kernels'),
+    douyinCli: join(root, 'douyin-open-cli'),
+    larkCli: join(root, 'lark-cli'),
     packageSet: join(root, 'package-set'),
     dsh: join(root, 'dsh'),
     dshPnpm: join(root, 'dsh-pnpm'),

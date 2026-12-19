@@ -109,9 +109,15 @@ Page({
   },
 
   onSaveApiBase() {
-    const value = String(this.data.apiBase || "").trim();
+    const value = String(this.data.apiBase || "").trim().replace(/\/+$/, "");
     if (!value) {
       wx.showToast({ title: "请填写服务器地址", icon: "none" });
+      return;
+    }
+    // 令牌走明文 http 会在线路上暴露：只有本机回环允许 http，其余必须 https。
+    const loopback = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(value);
+    if (!/^https:\/\//i.test(value) && !loopback) {
+      wx.showToast({ title: "请填写 https:// 开头的地址", icon: "none" });
       return;
     }
     session.setApiBase(value);

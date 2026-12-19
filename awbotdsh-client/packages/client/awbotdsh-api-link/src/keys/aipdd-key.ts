@@ -7,6 +7,7 @@ import { credentialRef, resolveCredentialRef } from '@deepseek-ai/dsh-credential
 import { AIPDD_KEY_REF } from '../core/credentials.ts'
 import { readJsonFile, statePath, writeJson0600 } from '../core/fs.ts'
 import { recordOf } from '../core/json.ts'
+import { isLoopbackHost } from '../core/platform-url.ts'
 
 /** 平台各消费方共用的凭据名；真源在 `core/credentials`，这里按旧导出继续转发。 */
 export { AIPDD_KEY_REF }
@@ -68,6 +69,8 @@ export function aipddAccountBaseUrl(): string {
     throw new Error('AIPDD_ACCOUNT_BASE_URL 不是合法地址')
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('AIPDD_ACCOUNT_BASE_URL 只支持 http/https')
+  // The API key travels in x-api-key: plain http only on loopback.
+  if (url.protocol === 'http:' && !isLoopbackHost(url.hostname)) throw new Error('AIPDD_ACCOUNT_BASE_URL 使用 http 仅限本机回环地址')
   return raw
 }
 

@@ -36,17 +36,48 @@ function growthType (value: string): GrowthLeadType {
   return value === 'GOOGLE' ? 'GOOGLE' : 'KOL'
 }
 
+/** 解析 payloadJson：空串视为空对象，必须是 JSON 对象。 */
+function payloadOf (args: Record<string, unknown>): Record<string, unknown> {
+  const raw = text(args, 'payloadJson')
+  if (!raw) return {}
+  let parsed: unknown
+  try { parsed = JSON.parse(raw) } catch { throw new Error('payloadJson 不是合法 JSON') }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('payloadJson 必须是 JSON 对象')
+  return parsed as Record<string, unknown>
+}
+
+/** 显式 id 参数优先，其次 payload.id；动作需要记录 id 时统一报错。 */
+function requiredId (action: string, id: number, payload: Record<string, unknown>): number {
+  const value = id || Number(payload.id || 0)
+  if (!Number.isFinite(value) || value <= 0) throw new Error(`${action} 需要 id`)
+  return value
+}
+
+/** 把显式 id 合入 payload（payload 自己带的 id 优先）。 */
+function withId (payload: Record<string, unknown>, id: number): Record<string, unknown> {
+  return id > 0 && payload.id === undefined ? { ...payload, id } : payload
+}
+
+function requiredText (action: string, payload: Record<string, unknown>, key: string): string {
+  const value = text(payload, key)
+  if (!value) throw new Error(`${action} 需要在 payloadJson 里提供 ${key}`)
+  return value
+}
+
 /** Agent 工具：所有操作都落在插件本地数据；发布与发送保持半自动。 */
 export function marketingTools (service: MarketingService): ReturnType<typeof defineTool>[] {
   return [
     defineTool({
       name: 'marketing_geo',
-      description: 'GEO 可见度：查看项目/问题/报告，创建项目，立即采集或开关每周自动采集，查看品牌平台声量。采集与解析使用平台「模型设置」同步到本机的模型渠道；平台声量走媒体接口，按次计费。英文：GEO visibility: inspect projects, questions and reports, create a project, collect now or toggle weekly auto-collection, and read platform brand voice; collection uses this machine\'s configured model and platform voice is billed per query.',
+      description: 'GEO 可见度：看板、快速企业检测、问题蒸馏、项目/问题/报告/采集、品牌平台声量。平台沿用全部现有监控平台；采集解析使用平台「模型设置」同步的本机模型渠道；平台声量走媒体接口按次计费。英文：GEO dashboard, quick company check, question distillation, projects/questions/reports/collection and platform voice across all configured platforms.',
       parameters: {
-        action: { type: 'string', enum: ['meta', 'projects', 'create_project', 'questions', 'report', 'collect_now', 'set_auto', 'platform_voice'], description: '操作，默认 meta；platform_voice 搜索三平台公开内容（按次计费）' },
+        action: { type: 'string', enum: ['meta', 'projects', 'create_project', 'questions', 'report', 'dashboard', 'quick_check', 'distill', 'collect_now', 'set_auto', 'platform_voice'], description: '操作，默认 meta；platform_voice 搜索三平台公开内容（按次计费）' },
         projectId: { type: 'number', description: 'GEO 项目 id' },
         batchId: { type: 'number', description: '报告批次 id，0 表示最新有观测批次' },
         brand: { type: 'string', description: '创建项目时的品牌名称；platform_voice 时作为搜索词' },
+        companyName: { type: 'string', description: 'quick_check 企业名称；distill 公司名称' },
+        keyword: { type: 'string', description: 'distill 主关键词' },
+        count: { type: 'number', description: 'distill 生成条数，最多 50' },
         industry: { type: 'string', description: '行业' },
         competitors: { type: 'string', description: '竞品，逗号分隔' },
         platforms: { type: 'string', description: '监控平台，逗号分隔' },
@@ -75,8 +106,24 @@ export function marketingTools (service: MarketingService): ReturnType<typeof de
             platforms: list(args, 'platforms'),
           }))
         }
+        if (action === 'quick_check') {
+          return json(await service.quickGeoCheck({
+            companyName: text(args, 'companyName') || text(args, 'brand'),
+            industry: text(args, 'industry'),
+            competitors: list(args, 'competitors'),
+            platforms: list(args, 'platforms'),
+          }))
+        }
         const projectId = num(args, 'projectId')
         if (action === 'questions') return json(await service.projectDetail(projectId))
+        if (action === 'dashboard') return json(await service.geoDashboard(projectId))
+        if (action === 'distill') {
+          return json(await service.distillQuestions(projectId, {
+            keyword: text(args, 'keyword'),
+            companyName: text(args, 'companyName') || text(args, 'brand'),
+            count: num(args, 'count') || 50,
+          }))
+        }
         if (action === 'report') return json(service.report(projectId, num(args, 'batchId')))
         if (action === 'collect_now') return json(await service.collectNow(projectId))
         if (action === 'set_auto') return json(await service.setAutoCollect(projectId, args.enabled === true))
@@ -499,6 +546,305 @@ export function marketingTools (service: MarketingService): ReturnType<typeof de
           return json(await service.importNav(parsed as Record<string, unknown>))
         }
         throw new Error('未知导航操作')
+      },
+    }),
+    defineTool({
+      name: 'marketing_geo_admin',
+      description: 'Administer GEO projects and their working data after marketing_geo(meta) shows the current project ids. Actions: project_create/update/remove; question/batch/observation/topic create/update/remove; kb_enterprise_save/remove; kb_product_save/remove; question_library_save/remove; questions_batch_create; task_save/remove/run/monitor; collect_now/collect_cancel; set_auto. Pass projectId (or id / batchId / runId where the action needs a record) and put the body fields in payloadJson, for example project_create with {"brand":"Acme","industry":"SaaS"} or task_run with id. Running a task or collecting calls the configured model channels and may consume points; other actions only change local data. 中文：在 marketing_geo(meta) 给出项目 id 后管理 GEO 项目数据。动作：项目/问题/批次/观测/主题增删改；企业/产品知识库、问题库保存与删除；批量建问题；任务保存/删除/运行/监控；开始/取消采集；自动采集开关。用 projectId（或动作需要的 id/batchId/runId），请求体放 payloadJson，例如 project_create 传 {"brand":"Acme","industry":"SaaS"}、task_run 传 id。运行任务或采集会调用模型渠道并可能消耗积分，其余只改本地数据。',
+      parameters: {
+        action: {
+          type: 'string',
+          required: true,
+          enum: [
+            'project_create', 'project_update', 'project_remove',
+            'question_create', 'question_update', 'question_remove',
+            'batch_create', 'batch_update', 'batch_remove',
+            'observation_create', 'observation_update', 'observation_remove',
+            'topic_create', 'topic_update', 'topic_remove',
+            'kb_enterprise_save', 'kb_enterprise_remove', 'kb_product_save', 'kb_product_remove',
+            'question_library_save', 'question_library_remove', 'questions_batch_create',
+            'task_save', 'task_remove', 'task_run', 'task_monitor',
+            'collect_now', 'collect_cancel', 'set_auto',
+          ],
+          description: '要执行的操作。',
+        },
+        projectId: { type: 'number', description: 'GEO 项目 id（多数动作必填）。' },
+        id: { type: 'number', description: '对象 id：问题/批次/观测/主题/知识库/问题库/任务等项目内记录 id。' },
+        batchId: { type: 'number', description: 'observation_create 时的批次 id。' },
+        runId: { type: 'number', description: 'collect_cancel 的采集运行 id。' },
+        enabled: { type: 'boolean', description: 'set_auto 是否开启自动采集。' },
+        payloadJson: { type: 'string', description: '动作参数的 JSON 对象，如 {"title":"…","keywords":["…"]}。' },
+      },
+      output,
+      async execute (raw: unknown) {
+        const args = objectOf(raw)
+        const action = text(args, 'action')
+        let payload: Record<string, unknown> = {}
+        if (text(args, 'payloadJson')) {
+          try { payload = JSON.parse(text(args, 'payloadJson')) as Record<string, unknown> } catch { throw new Error('payloadJson 不是合法 JSON') }
+          if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('payloadJson 必须是 JSON 对象')
+        }
+        const projectId = num(args, 'projectId')
+        const id = num(args, 'id')
+        const needProject = (): number => {
+          if (!projectId) throw new Error(`${action} 需要 projectId`)
+          return projectId
+        }
+        const needId = (): number => {
+          if (!id) throw new Error(`${action} 需要 id`)
+          return id
+        }
+        switch (action) {
+          case 'project_create': return json(await service.createProject(payload))
+          case 'project_update': return json(await service.updateProject(needId(), payload))
+          case 'project_remove': return json(await service.removeProject(needId()))
+          case 'question_create': return json(await service.createQuestion(needProject(), payload))
+          case 'question_update': return json(await service.updateQuestion(needId(), payload))
+          case 'question_remove': return json(await service.removeQuestion(needId()))
+          case 'batch_create': return json(await service.createBatch(needProject(), payload))
+          case 'batch_update': return json(await service.updateBatch(needId(), payload))
+          case 'batch_remove': return json(await service.removeBatch(needId()))
+          case 'observation_create': {
+            const batchId = num(args, 'batchId')
+            if (!batchId) throw new Error('observation_create 需要 batchId')
+            return json(await service.createObservation(batchId, payload))
+          }
+          case 'observation_update': return json(await service.updateObservation(needId(), payload))
+          case 'observation_remove': return json(await service.removeObservation(needId()))
+          case 'topic_create': return json(await service.createTopic(needProject(), payload))
+          case 'topic_update': return json(await service.updateTopic(needId(), payload))
+          case 'topic_remove': return json(await service.removeTopic(needId()))
+          case 'kb_enterprise_save': return json(await service.saveEnterpriseKb(needProject(), payload, id))
+          case 'kb_enterprise_remove': return json(await service.removeEnterpriseKb(needId()))
+          case 'kb_product_save': return json(await service.saveProductKb(needProject(), payload, id))
+          case 'kb_product_remove': return json(await service.removeProductKb(needId()))
+          case 'question_library_save': return json(await service.saveQuestionLibrary(needProject(), payload, id))
+          case 'question_library_remove': return json(await service.removeQuestionLibrary(needId()))
+          case 'questions_batch_create': return json(await service.createQuestionsBatch(needProject(), payload))
+          case 'task_save': return json(await service.saveGeoTask(needProject(), payload, id))
+          case 'task_remove': return json(await service.removeGeoTask(needId()))
+          case 'task_run': return json(await service.runGeoTask(needId()))
+          case 'task_monitor': return json(await service.geoTaskMonitor(needId()))
+          case 'collect_now': return json(await service.collectNow(needProject()))
+          case 'collect_cancel': {
+            const runId = num(args, 'runId')
+            if (!runId) throw new Error('collect_cancel 需要 runId')
+            return json(await service.cancelCollect(runId))
+          }
+          case 'set_auto': return json(await service.setAutoCollect(needProject(), args.enabled === true))
+          default: throw new Error(`未知 GEO 管理操作：${action}`)
+        }
+      },
+    }),
+    defineTool({
+      name: 'marketing_seo_admin',
+      description: 'SEO 优化工作台：项目、站点体检、关键词、排名跟踪、外链机会、程序化页面、结构化数据、搜索引擎提交与报告。Use after the SEO panel has projects: manage projects, run site audits, save/research/cluster keywords, maintain rank trackers, manage link prospects, generate programmatic pages, JSON-LD, submit URLs and write reports. Pass projectId or id and put body fields in payloadJson, for example project_save with {"domain":"example.com","brandName":"Acme"} or keywords_save with {"projectId":1,"keywords":[{"keyword":"crm"}]}. Actions audit_run, keywords_research, tracker_run, keywords_metrics, competitors, programmatic_generate, schema_generate and report_generate call the model or external SEO/SERP APIs and may consume points: only run them after the user has authorized it. 英文：SEO workbench covering projects, audits, keywords, rank tracking, link prospects, programmatic pages, schema, search-engine submission and reports; model or external-API actions need prior user authorization.',
+      parameters: {
+        action: {
+          type: 'string',
+          required: true,
+          enum: [
+            'project_save', 'project_remove', 'audit_run',
+            'keywords_save', 'keywords_research', 'keywords_cluster', 'keyword_remove', 'keywords_metrics',
+            'tracker_save', 'tracker_add_keywords', 'tracker_run',
+            'backlinks', 'competitors',
+            'prospect_save', 'prospect_update', 'prospect_remove',
+            'programmatic_generate', 'programmatic_remove',
+            'schema_generate', 'indexnow_submit', 'baidu_submit',
+            'report_generate', 'report_remove',
+          ],
+          description: '要执行的操作。',
+        },
+        projectId: { type: 'number', description: 'SEO 项目 id（cluster/backlinks 等项目级动作用）。' },
+        id: { type: 'number', description: '记录 id：项目、关键词、外链机会、程序化任务或报告。' },
+        payloadJson: { type: 'string', description: '动作参数的 JSON 对象，如 {"domain":"example.com"}、{"projectId":1,"keywords":[{"keyword":"crm"}]}。' },
+        model: { type: 'string', description: '可选的模型名（研究关键词、竞品分析与报告用）。' },
+      },
+      output,
+      async execute (raw: unknown) {
+        const args = objectOf(raw)
+        const action = text(args, 'action')
+        const payload = payloadOf(args)
+        const id = num(args, 'id')
+        const projectId = num(args, 'projectId')
+        const needProject = (): number => {
+          const value = projectId || Number(payload.projectId || 0)
+          if (!value) throw new Error(`${action} 需要 projectId`)
+          return value
+        }
+        switch (action) {
+          case 'project_save': return json(await service.saveSeoProject(payload))
+          case 'project_remove': return json(await service.removeSeoProject(requiredId(action, id, payload)))
+          case 'audit_run': return json(await service.runSeoAudit({ ...payload, projectId: needProject() }))
+          case 'keywords_save': return json(await service.saveSeoKeywords({ ...payload, projectId: needProject() }))
+          case 'keywords_research': return json(await service.researchSeoKeywords({ ...payload, projectId: needProject(), model: text(args, 'model') || payload.model }))
+          case 'keywords_cluster': return json(await service.clusterSeoKeywords(needProject()))
+          case 'keyword_remove': return json(await service.removeSeoKeyword(requiredId(action, id, payload)))
+          case 'keywords_metrics': return json(await service.refreshSeoKeywordMetrics({ ...payload, projectId: needProject() }))
+          case 'tracker_save': return json(await service.saveSeoRankTracker({ ...payload, projectId: needProject() }))
+          case 'tracker_add_keywords': return json(await service.addSeoRankKeywords(withId(payload, id)))
+          case 'tracker_run': return json(await service.runSeoRankCheck(withId(payload, id)))
+          case 'backlinks': return json(service.seoBacklinks(needProject()))
+          case 'competitors': return json(await service.seoCompetitors({ ...payload, projectId: needProject(), model: text(args, 'model') || payload.model }))
+          case 'prospect_save': return json(await service.saveSeoProspect({ ...payload, projectId: needProject() }))
+          case 'prospect_update': return json(await service.updateSeoProspect(withId(payload, id)))
+          case 'prospect_remove': return json(await service.removeSeoProspect(requiredId(action, id, payload)))
+          case 'programmatic_generate': return json(await service.generateSeoProgrammatic({ ...payload, projectId: needProject(), model: text(args, 'model') || payload.model }))
+          case 'programmatic_remove': return json(await service.removeSeoProgrammaticRun(requiredId(action, id, payload)))
+          case 'schema_generate': return json(await service.generateSeoSchema({ ...payload, model: text(args, 'model') || payload.model }))
+          case 'indexnow_submit': return json(await service.submitSeoIndexnow(payload))
+          case 'baidu_submit': return json(await service.submitSeoBaidu(payload))
+          case 'report_generate': return json(await service.generateSeoReport({ ...payload, projectId: needProject(), model: text(args, 'model') || payload.model }))
+          case 'report_remove': return json(await service.removeSeoReport(requiredId(action, id, payload)))
+          default: throw new Error(`未知 SEO 管理操作：${action}`)
+        }
+      },
+    }),
+    defineTool({
+      name: 'marketing_acq_admin',
+      description: '获客自动化管理：线索状态、批量导入、提示词导入、搜索任务、AI 打分、触达、销售剧本、客户档案、跟进与质检。Manage acquisition leads and tasks: update lead status, import leads or let the model parse a prompt, start or cancel a background search task and import its candidates, score a lead, draft or update outreach, maintain playbooks, promote a lead into a profile, plan follow-ups and run QC. Pass id or taskId plus payloadJson, for example lead_update with {"status":"CONTACTED"} or task_start with kind=GOOGLE_PROSPECT and {"prompt":"上海 SaaS 公司","channelKeys":["google"]}. Actions leads_import_prompt, lead_score, outreach_create, task_start and qc_run call the model and may consume points: only run them after the user has authorized it. 英文：Acquisition automation for leads, imports, search tasks, scoring, outreach, playbooks, profiles, follow-ups and QC; model-backed actions need prior user authorization.',
+      parameters: {
+        action: {
+          type: 'string',
+          required: true,
+          enum: [
+            'lead_update', 'leads_import', 'leads_import_prompt',
+            'task_start', 'task_cancel', 'task_import',
+            'lead_score', 'outreach_create', 'outreach_update',
+            'playbook_save', 'playbook_remove',
+            'profile_promote', 'profile_update',
+            'followup_create', 'followup_update', 'qc_run',
+          ],
+          description: '要执行的操作。',
+        },
+        id: { type: 'number', description: '记录 id：线索、触达、剧本、档案或跟进。' },
+        taskId: { type: 'number', description: '获客任务 id（task_start/cancel/import 用，等同 payload.id）。' },
+        kind: { type: 'string', enum: ['LEAD_IMPORT', 'GOOGLE_PROSPECT'], description: 'task_start 的任务类型。' },
+        payloadJson: { type: 'string', description: '动作参数的 JSON 对象，如 {"status":"CONTACTED"}、{"leads":[…]}、{"prompt":"…","channelKeys":["google"]}。' },
+        model: { type: 'string', description: '可选的模型名（提示词导入、打分、触达起草与质检用）。' },
+      },
+      output,
+      async execute (raw: unknown) {
+        const args = objectOf(raw)
+        const action = text(args, 'action')
+        const payload = payloadOf(args)
+        const id = num(args, 'id')
+        const taskId = num(args, 'taskId')
+        const model = text(args, 'model') || undefined
+        const needId = (): number => requiredId(action, id, payload)
+        const needTask = (): number => {
+          const value = taskId || id || Number(payload.id || 0)
+          if (!value) throw new Error(`${action} 需要 taskId`)
+          return value
+        }
+        switch (action) {
+          case 'lead_update': return json(await service.updateAcqLead(needId(), payload))
+          case 'leads_import': return json(await service.importAcqLeads(payload))
+          case 'leads_import_prompt': return json(await service.importAcqLeadsByPrompt(requiredText(action, payload, 'prompt'), model))
+          case 'task_start': {
+            const kind = text(args, 'kind') === 'LEAD_IMPORT' ? 'LEAD_IMPORT' : 'GOOGLE_PROSPECT'
+            return json(await service.startAcqTask(kind, { ...payload, model: model || payload.model }))
+          }
+          case 'task_cancel': return json(await service.cancelAcqTask(needTask()))
+          case 'task_import': return json(await service.importAcqTask(needTask()))
+          case 'lead_score': return json(await service.scoreAcqLead(needId(), model))
+          case 'outreach_create': return json(await service.createAcqOutreach(payload, model))
+          case 'outreach_update': return json(await service.updateAcqOutreach(withId(payload, id)))
+          case 'playbook_save': return json(await service.saveAcqPlaybook(payload))
+          case 'playbook_remove': return json(await service.removeAcqPlaybook(needId()))
+          case 'profile_promote': return json(await service.promoteAcqLead(payload))
+          case 'profile_update': return json(await service.updateAcqProfile(withId(payload, id)))
+          case 'followup_create': return json(await service.createAcqFollowUp(payload))
+          case 'followup_update': return json(await service.updateAcqFollowUp(withId(payload, id)))
+          case 'qc_run': return json(await service.runAcqQc({ ...payload, model: model || payload.model }))
+          default: throw new Error(`未知获客管理操作：${action}`)
+        }
+      },
+    }),
+    defineTool({
+      name: 'marketing_scrm_admin',
+      description: '企微 SCRM 管理：客户、标签、活码、欢迎语、群发、SOP、敏感词与素材。Manage the local WeCom SCRM mirror: save or update contacts, remove contacts, maintain tags, live codes, welcome messages, mass messages and their review, SOPs, sensitive words, text checks and materials. Pass id and payloadJson, for example contact_save with {"externalUserId":"wmXX","name":"张三"} or mass_save with {"name":"新品","content":{"text":"…"},"confirm":true}. Removing records and submitting or approving a mass message are irreversible or reach real customers: only do them when the user explicitly authorized that exact change (mass_save with confirm=true marks it SUBMITTED, and actual sending still happens in WeCom by the user). 英文：Manage the local WeCom SCRM mirror (contacts, tags, codes, welcomes, mass messages, SOPs, sensitive words, materials); deletes and mass submission need explicit user authorization and real sending stays manual in WeCom.',
+      parameters: {
+        action: {
+          type: 'string',
+          required: true,
+          enum: [
+            'contact_save', 'contact_update', 'contact_remove',
+            'tag_save', 'code_save', 'code_remove', 'welcome_save',
+            'mass_save', 'mass_review',
+            'sop_save', 'sensitive_save', 'text_check', 'material_save',
+          ],
+          description: '要执行的操作。',
+        },
+        id: { type: 'number', description: '记录 id：客户、活码、群发、SOP、敏感词或素材。' },
+        payloadJson: { type: 'string', description: '动作参数的 JSON 对象，如 {"externalUserId":"wmXX","name":"张三"}、{"text":"…","direction":"OUTBOUND"}。' },
+      },
+      output,
+      async execute (raw: unknown) {
+        const args = objectOf(raw)
+        const action = text(args, 'action')
+        const payload = payloadOf(args)
+        const id = num(args, 'id')
+        const needId = (): number => requiredId(action, id, payload)
+        switch (action) {
+          case 'contact_save': return json(await service.saveScrmContact(payload))
+          case 'contact_update': return json(await service.updateScrmContact(withId(payload, id)))
+          case 'contact_remove': return json(await service.removeScrmContact(needId()))
+          case 'tag_save': return json(await service.saveScrmTag(payload))
+          case 'code_save': return json(await service.saveScrmCode(payload))
+          case 'code_remove': return json(await service.removeScrmCode(needId()))
+          case 'welcome_save': return json(await service.saveScrmWelcome(payload))
+          case 'mass_save': return json(await service.saveScrmMass(payload))
+          case 'mass_review': return json(await service.reviewScrmMass(withId(payload, id)))
+          case 'sop_save': return json(await service.saveScrmSop(payload))
+          case 'sensitive_save': return json(await service.saveScrmSensitiveWord(payload))
+          case 'text_check': return json(service.checkScrmText(payload))
+          case 'material_save': return json(await service.saveScrmMaterial(payload))
+          default: throw new Error(`未知 SCRM 管理操作：${action}`)
+        }
+      },
+    }),
+    defineTool({
+      name: 'marketing_objection_admin',
+      description: '销售异议库：看板、推送配置、预设、AI 诊断、记录检索与推送。Inspect the objection workbench, save the WeCom webhook or presets, diagnose an objection with the model, search, edit, delete or push records. Pass id, key or payloadJson, for example diagnose with {"objection":"太贵了","product":"CRM"} or records_search with {"q":"预算"}. The webhook is stored in host credentials and only a masked form is returned. diagnose calls the model and record_push sends to WeCom/WeChat: only run them after the user has authorized it. 英文：Sales objection library for the dashboard, push config, presets, AI diagnosis, record search and pushing; diagnosis and pushing need prior user authorization.',
+      parameters: {
+        action: {
+          type: 'string',
+          required: true,
+          enum: [
+            'state', 'push_config_save', 'preset_save', 'preset_remove',
+            'diagnose', 'records_search', 'record_update', 'record_remove', 'record_push',
+          ],
+          description: '要执行的操作。',
+        },
+        id: { type: 'number', description: '异议记录 id（更新/删除/推送用）。' },
+        key: { type: 'string', description: 'preset_remove 的预设 key。' },
+        payloadJson: { type: 'string', description: '动作参数的 JSON 对象，如 {"objection":"太贵了"}、{"q":"预算","stage":"价格"}、{"webhook":"https://…"}。' },
+        model: { type: 'string', description: '可选的模型名（诊断用）。' },
+      },
+      output,
+      async execute (raw: unknown) {
+        const args = objectOf(raw)
+        const action = text(args, 'action')
+        const payload = payloadOf(args)
+        const id = num(args, 'id')
+        const needId = (): number => requiredId(action, id, payload)
+        switch (action) {
+          case 'state': return json(await service.objectionState())
+          case 'push_config_save': return json(await service.saveObjectionPushConfig(payload))
+          case 'preset_save': return json(await service.saveObjectionPreset(payload))
+          case 'preset_remove': {
+            const key = text(args, 'key') || text(payload, 'key')
+            if (!key) throw new Error('preset_remove 需要 key')
+            return json(await service.removeObjectionPreset(key))
+          }
+          case 'diagnose': return json(await service.diagnoseObjection({ ...payload, model: text(args, 'model') || payload.model }))
+          case 'records_search': return json(service.searchObjectionRecords(payload as Record<string, string | string[]>))
+          case 'record_update': return json(await service.updateObjectionRecord(needId(), payload))
+          case 'record_remove': return json(await service.removeObjectionRecord(needId()))
+          case 'record_push': return json(await service.pushObjectionRecord(needId(), payload))
+          default: throw new Error(`未知异议库操作：${action}`)
+        }
       },
     }),
   ]

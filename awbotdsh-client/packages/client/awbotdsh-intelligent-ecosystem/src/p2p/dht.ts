@@ -3,6 +3,7 @@ import { canonicalJson, verifyEd25519 } from './crypto.ts'
 import { isPeerId, peerIdOf, type NodeIdentity } from './identity.ts'
 import { RecordStore, verifyRecord, type SignedRecord } from './record-store.ts'
 import { RoutingTable, bucketIndex, type RoutingNode } from './routing.ts'
+import { endpointAllowed } from './endpoint.ts'
 
 const ALPHA = 3
 const LOOKUP_ROUNDS = 8
@@ -70,9 +71,10 @@ interface FindValueAnswer {
 function nodeFromWire(value: unknown): RoutingNode | null {
   const row = recordOf(value)
   const id = typeof row.id === 'string' ? row.id : ''
-  const endpoint = typeof row.endpoint === 'string' ? row.endpoint : ''
-  if (!isPeerId(id) || !/^https?:\/\//i.test(endpoint)) return null
-  return { id, endpoint: endpoint.replace(/\/+$/, ''), publicKey: typeof row.publicKey === 'string' ? row.publicKey : '', lastSeen: Date.now(), reachable: true }
+  const endpoint = typeof row.endpoint === 'string' ? row.endpoint.replace(/\/+$/, '') : ''
+  // 对端自报的地址不可信：只允许公网/局域网 http(s)，拒绝链路本地与组播等 SSRF 目标。
+  if (!isPeerId(id) || !endpointAllowed(endpoint)) return null
+  return { id, endpoint, publicKey: typeof row.publicKey === 'string' ? row.publicKey : '', lastSeen: Date.now(), reachable: true }
 }
 
 /**
@@ -99,13 +101,19 @@ export class DhtNode {
     return this.identity.peerId
   }
 
+  /** 出站 RPC 唯一出口：任何地址在使用前再过一次白名单，防止路由表里的脏数据被访问。 */
+  private rpc(endpoint: string, action: string, body: Record<string, unknown>): Promise<unknown> {
+    if (!endpointAllowed(endpoint)) return Promise.reject(new Error(`拒绝访问不合规的节点地址：${endpoint}`))
+    return this.options.rpc(endpoint, action, body)
+  }
+
   info(): NodeInfo {
     return nodeInfoOf(this.identity.peerId, this.options.endpoint(), this.identity.publicKeyBase64)
   }
 
   /** 读取公开的 peer 目录：列表是线索不是信任，每个条目都必须分别验 id/地址/公钥。 */
   private seedEndpoints(): string[] {
-    return this.options.bootstrap.map(value => value.trim().replace(/\/+$/, '')).filter(value => /^https?:\/\//i.test(value))
+    return this.options.bootstrap.map(value => value.trim().replace(/\/+$/, '')).filter(value => endpointAllowed(value))
   }
 
   /** 启动/周期刷新：向种子（及其返回的邻居）做一次 FIND_NODE，逐步填满路由表。 */
@@ -115,7 +123,7 @@ export class DhtNode {
     let added = 0
     for (const endpoint of seeds) {
       try {
-        const info = recordOf(await this.options.rpc(endpoint, 'info', {}))
+        const info = recordOf(await this.rpc(endpoint, 'info', {}))
         const node = nodeFromWire({ id: info.peerId, endpoint: info.endpoint || endpoint, publicKey: info.publicKey })
         if (!node) continue
         if (this.routing.touch(node)) added += 1
@@ -133,7 +141,7 @@ export class DhtNode {
 
   /** 对端自报身份后回填路由表；自己发出的报文不回写，避免把本机算进邻居。 */
   private learnPeer(from: NodeInfo): void {
-    if (from.peerId === this.selfId) return
+    if (from.peerId === this.selfId || !endpointAllowed(from.endpoint)) return
     this.routing.touch({ id: from.peerId, endpoint: from.endpoint, publicKey: from.publicKey, reachable: true })
   }
 
@@ -204,7 +212,7 @@ export class DhtNode {
 
   private async findNode(node: RoutingNode, target: string): Promise<RoutingNode[]> {
     try {
-      const raw = await this.options.rpc(node.endpoint, 'find_node', { from: this.info(), target })
+      const raw = await this.rpc(node.endpoint, 'find_node', { from: this.info(), target })
       const list = Array.isArray(recordOf(raw).nodes) ? recordOf(raw).nodes as unknown[] : []
       this.routing.touch({ ...node, reachable: true })
       return list.map(nodeFromWire).filter((item): item is RoutingNode => item !== null)
@@ -232,7 +240,7 @@ export class DhtNode {
       const results = await Promise.all(candidates.map(async (node) => {
         try {
           if (wantRecord) {
-            const raw = recordOf(await this.options.rpc(node.endpoint, 'find_value', { from: this.info(), key: target }))
+            const raw = recordOf(await this.rpc(node.endpoint, 'find_value', { from: this.info(), key: target }))
             this.routing.touch({ ...node, reachable: true })
             const nodes = Array.isArray(raw.nodes) ? raw.nodes.map(nodeFromWire).filter((item): item is RoutingNode => item !== null) : []
             const records = Array.isArray(raw.records) ? (raw.records as SignedRecord[]) : raw.record ? [raw.record as SignedRecord] : []
@@ -269,7 +277,7 @@ export class DhtNode {
     let stored = this.records.get(record.recordKey, record.publisher) ? 1 : 0
     await Promise.all(nodes.slice(0, 8).map(async (node) => {
       try {
-        const raw = recordOf(await this.options.rpc(node.endpoint, 'store', { from: this.info(), record }))
+        const raw = recordOf(await this.rpc(node.endpoint, 'store', { from: this.info(), record }))
         if (raw.stored === true) stored += 1
         this.routing.touch({ ...node, reachable: true })
       } catch (error) {
@@ -314,18 +322,19 @@ export class DhtNode {
 
   /** 局域网发现得到的节点（已验签宣告）：直接加入路由表，无需种子。 */
   addDiscovered(peer: { id: string; endpoint: string; publicKey: string }): boolean {
+    if (!endpointAllowed(peer.endpoint)) return false
     return this.routing.touch({ ...peer, reachable: true })
   }
 
   /** 桶满时先探活最久未见者，失败再淘汰，符合 Kademlia 的 LRU 语义。 */
   async touchOrEvict(from: NodeInfo): Promise<void> {
-    if (from.peerId === this.selfId || !isPeerId(from.peerId)) return
+    if (from.peerId === this.selfId || !isPeerId(from.peerId) || !endpointAllowed(from.endpoint)) return
     if (this.routing.touch({ id: from.peerId, endpoint: from.endpoint, publicKey: from.publicKey, reachable: true })) return
     const index = bucketIndex(this.selfId, from.peerId)
     const oldest = this.routing.bucket(index)[0]
-    if (oldest) {
+    if (oldest && endpointAllowed(oldest.endpoint)) {
       try {
-        await this.options.rpc(oldest.endpoint, 'ping', { from: this.info() })
+        await this.rpc(oldest.endpoint, 'ping', { from: this.info() })
       } catch (error) {
         void error
         this.routing.markUnreachable(oldest.id)

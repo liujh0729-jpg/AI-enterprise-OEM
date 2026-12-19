@@ -738,13 +738,47 @@ export class ModelCatalogService {
         minimumRmb: Number(item.minimumRmb || 0),
         tiers: Array.isArray(item.tiers) ? item.tiers : [],
         components: Array.isArray(item.components) ? item.components : [],
-        metering: toJsonInput(
-          item.metering && typeof item.metering === 'object'
-            ? item.metering
-            : {},
-        ),
         enabled,
         createdBy: userId,
+      };
+      // 上游声明的模型细节随条目入库，下游（模型广场、AWBotDSH）据此了解模型。
+      // 拉取结果通常不带细节（DiscoverdModel 只有 key/分类/端点/价格），所以只有真正
+      // 声明过的值才算「提供」：更新时缺省字段整键跳过，避免把已有细节覆盖成零值。
+      const vendor = text(item.vendor).trim();
+      const description = text(item.description).trim();
+      const contextWindow = Number(item.contextWindow || 0);
+      const maxOutputTokens = Number(item.maxOutputTokens || 0);
+      const modalityList = (value: unknown): string[] => {
+        if (!Array.isArray(value)) return [];
+        const out: string[] = [];
+        for (const entry of value as unknown[]) {
+          const label = text(entry).trim();
+          if (label) out.push(label);
+        }
+        return out;
+      };
+      const rawModalities =
+        item.modalities && typeof item.modalities === 'object'
+          ? (item.modalities as Record<string, unknown>)
+          : null;
+      const hasModalities =
+        !!rawModalities &&
+        (modalityList(rawModalities.input).length > 0 ||
+          modalityList(rawModalities.output).length > 0);
+      const rawMetering =
+        item.metering && typeof item.metering === 'object'
+          ? (item.metering as Record<string, unknown>)
+          : item.capabilities && typeof item.capabilities === 'object'
+            ? { capabilities: item.capabilities }
+            : null;
+      const hasMetering = !!rawMetering && Object.keys(rawMetering).length > 0;
+      const details = {
+        ...(vendor ? { vendor } : {}),
+        ...(description ? { description } : {}),
+        ...(contextWindow > 0 ? { contextWindow } : {}),
+        ...(maxOutputTokens > 0 ? { maxOutputTokens } : {}),
+        ...(hasModalities ? { modalities: toJsonInput(rawModalities) } : {}),
+        ...(hasMetering ? { metering: toJsonInput(rawMetering) } : {}),
       };
       const exists = await this.prisma.modelCatalog.findUnique({
         where: {
@@ -755,11 +789,23 @@ export class ModelCatalogService {
       if (exists) {
         await this.prisma.modelCatalog.update({
           where: { id: exists.id },
-          data,
+          data: { ...data, ...details },
         });
         updated += 1;
       } else {
-        await this.prisma.modelCatalog.create({ data });
+        await this.prisma.modelCatalog.create({
+          data: {
+            ...data,
+            vendor,
+            description,
+            contextWindow,
+            maxOutputTokens,
+            modalities: hasModalities
+              ? toJsonInput(rawModalities)
+              : toJsonInput({ input: ['text'], output: ['text'] }),
+            metering: hasMetering ? toJsonInput(rawMetering) : toJsonInput({}),
+          },
+        });
         created += 1;
       }
     }

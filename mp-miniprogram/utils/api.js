@@ -1,5 +1,6 @@
-const request = require("./request");
-const session = require("./session");
+var request = require("./request");
+var session = require("./session");
+var core = require("./core");
 
 /**
  * 买家通道薄封装：一个方法对应 backend/src/marketplace/mp.buyer.routes.ts 的一条路由，
@@ -12,155 +13,155 @@ function code() {
 
 module.exports = {
   // ---------- 公开浏览 ----------
-  bootstrap() {
+  bootstrap: function () {
     return request({ path: "/bootstrap", query: { marketCode: code() } });
   },
-  products(query) {
+  products: function (query) {
     return request({
       path: "/product/list",
-      query: Object.assign({ marketCode: code() }, query || {}),
+      query: core.assign({ marketCode: code() }, query || {})
     });
   },
-  product(id) {
+  product: function (id) {
     return request({ path: "/product/detail", query: { marketCode: code(), id: id } });
   },
   /** 店铺首页装修：未发布过返回 null，端上回落默认店铺页。 */
-  shopDiy(shopId) {
+  shopDiy: function (shopId) {
     return request({
       path: "/diy/shop",
-      query: { marketCode: code(), shopId: shopId },
+      query: { marketCode: code(), shopId: shopId }
     });
   },
 
   // ---------- 优惠券 / 关注 ----------
-  coupons(shopId) {
+  coupons: function (shopId) {
     return request({
       path: "/coupon/list",
-      query: { marketCode: code(), shopId: shopId || 0 },
+      query: { marketCode: code(), shopId: shopId || 0 }
     });
   },
-  claimCoupon(couponId) {
+  claimCoupon: function (couponId) {
     return request({
       path: "/coupon/claim",
       method: "POST",
-      data: { couponId: couponId },
+      data: { couponId: couponId }
     });
   },
-  tickets(status) {
+  tickets: function (status) {
     return request({
       path: "/coupon/tickets",
-      query: { status: status || "" },
+      query: { status: status || "" }
     });
   },
-  follows() {
+  follows: function () {
     return request({ path: "/follow/list" });
   },
-  follow(shopId) {
+  follow: function (shopId) {
     return request({ path: "/follow", method: "POST", data: { shopId: shopId } });
   },
-  unfollow(shopId) {
+  unfollow: function (shopId) {
     return request({
       path: "/follow/cancel",
       method: "POST",
-      data: { shopId: shopId },
+      data: { shopId: shopId }
     });
   },
 
   // ---------- 顾客会话 ----------
-  login(payload) {
+  login: function (payload) {
     return request({
       path: "/login",
       method: "POST",
-      data: Object.assign({ marketCode: code() }, payload),
+      data: core.assign({ marketCode: code() }, payload)
     });
   },
-  profile() {
+  profile: function () {
     return request({ path: "/profile" });
   },
 
   // ---------- 地址簿 ----------
-  addresses() {
+  addresses: function () {
     return request({ path: "/address/list" });
   },
-  saveAddress(payload) {
+  saveAddress: function (payload) {
     return request({ path: "/address/save", method: "POST", data: payload });
   },
-  removeAddress(id) {
+  removeAddress: function (id) {
     return request({ path: "/address/remove", method: "POST", data: { id: id } });
   },
 
   // ---------- 购物车 ----------
-  cart() {
+  cart: function () {
     return request({ path: "/cart/list" });
   },
-  addCart(productId, skuId, quantity) {
+  addCart: function (productId, skuId, quantity) {
     return request({
       path: "/cart/add",
       method: "POST",
-      data: { productId: productId, skuId: skuId || 0, quantity: quantity || 1 },
+      data: { productId: productId, skuId: skuId || 0, quantity: quantity || 1 }
     });
   },
-  updateCart(id, quantity) {
+  updateCart: function (id, quantity) {
     return request({
       path: "/cart/quantity",
       method: "POST",
-      data: { id: id, quantity: quantity },
+      data: { id: id, quantity: quantity }
     });
   },
-  selectCart(id, selected) {
+  selectCart: function (id, selected) {
     return request({
       path: "/cart/select",
       method: "POST",
-      data: { id: id || 0, selected: selected !== false },
+      data: { id: id || 0, selected: selected !== false }
     });
   },
-  removeCart(ids) {
+  removeCart: function (ids) {
     return request({ path: "/cart/remove", method: "POST", data: { ids: ids } });
   },
 
   // ---------- 结算与订单 ----------
-  settle(cartIds) {
+  settle: function (cartIds) {
     return request({ path: "/order/settle", method: "POST", data: { cartIds: cartIds } });
   },
-  createOrder(payload) {
+  createOrder: function (payload) {
     return request({ path: "/order/create", method: "POST", data: payload });
   },
-  repay(id) {
+  repay: function (id) {
     return request({ path: "/order/repay", method: "POST", data: { id: id } });
   },
-  orders(status, page, pageSize) {
+  orders: function (status, page, pageSize) {
     return request({
       path: "/order/list",
-      query: { status: status || "", page: page || 1, pageSize: pageSize || 10 },
+      query: { status: status || "", page: page || 1, pageSize: pageSize || 10 }
     });
   },
-  order(id) {
+  order: function (id) {
     return request({ path: "/order/detail", query: { id: id } });
   },
-  cancelOrder(id) {
+  cancelOrder: function (id) {
     return request({ path: "/order/cancel", method: "POST", data: { id: id } });
   },
-  confirmOrder(id) {
+  confirmOrder: function (id) {
     return request({ path: "/order/confirm", method: "POST", data: { id: id } });
   },
 
   // ---------- 售后 ----------
-  afterSales(status, page, pageSize) {
+  afterSales: function (status, page, pageSize) {
     return request({
       path: "/aftersale/list",
-      query: { status: status || "", page: page || 1, pageSize: pageSize || 10 },
+      query: { status: status || "", page: page || 1, pageSize: pageSize || 10 }
     });
   },
-  afterSale(id) {
+  afterSale: function (id) {
     return request({ path: "/aftersale/detail", query: { id: id } });
   },
-  applyAfterSale(payload) {
+  applyAfterSale: function (payload) {
     return request({ path: "/aftersale/apply", method: "POST", data: payload });
   },
-  cancelAfterSale(id) {
+  cancelAfterSale: function (id) {
     return request({ path: "/aftersale/cancel", method: "POST", data: { id: id } });
   },
-  returnAfterSale(payload) {
+  returnAfterSale: function (payload) {
     return request({ path: "/aftersale/return", method: "POST", data: payload });
-  },
+  }
 };

@@ -281,12 +281,14 @@
     var style = document.getElementById('vcai-style')
     var duration = document.getElementById('vcai-duration')
     var templateName = document.getElementById('vcai-template-name')
+    var coverPath = document.getElementById('vcai-cover-path')
     if (brief) auto.brief = brief.value
     if (media) auto.media = media.value
     if (aspect && aspect.value) auto.aspect = aspect.value
     if (style && style.value) auto.style = style.value
     if (duration && duration.value) auto.duration = duration.value
     if (templateName) auto.templateName = String(templateName.value || '').trim()
+    if (coverPath) auto.templateCoverPath = String(coverPath.value || '').trim()
   }
 
   /** 选中精选模板：回填画幅/风格/时长，空主题时用模板示例，并进入深度制作。 */
@@ -328,7 +330,13 @@
     auto.aspect = template.aspect || auto.aspect
     auto.duration = String(template.targetDurationSec || auto.duration || 30)
     if (template.brief) auto.brief = template.brief
+    // 熔炼进模板的参考材料（方法与工作流要点）注入简介，规划时一并使用。
+    var reference = template.sections && template.sections.length
+      ? template.sections.map(function (section) { return '## ' + section.title + '\n' + section.body }).join('\n\n')
+      : ''
+    if (reference) auto.brief = [auto.brief, reference].filter(Boolean).join('\n\n')
     if (template.mediaHint) auto.media = template.mediaHint
+    if (template.cover) auto.templateCoverKind = template.cover.kind
     auto.mode = 'custom'
     auto.tab = 'library'
     DP.render()
@@ -337,6 +345,8 @@
   /** 创建模板 / 保存为我的模板共用：把当前输入折成自建模板载荷。 */
   function customTemplatePayload(name) {
     var auto = DP.state.automation
+    var coverKind = auto.templateCoverKind || ''
+    var coverPath = readValue('vcai-cover-path') || auto.templateCoverPath || ''
     return {
       action: 'create',
       name: name,
@@ -344,7 +354,9 @@
       brief: readValue('vcai-brief') || auto.brief || '',
       aspect: readValue('vcai-aspect') || auto.aspect || '',
       targetDurationSec: Number(readValue('vcai-duration')) || Number(auto.duration) || 30,
-      mediaHint: readValue('vcai-media') || auto.media || ''
+      mediaHint: readValue('vcai-media') || auto.media || '',
+      ...(readValue('vcai-sections').trim() ? { sections: readValue('vcai-sections') } : {}),
+      ...(coverKind && coverPath.trim() ? { coverKind: coverKind, coverPath: coverPath.trim() } : {})
     }
   }
 
@@ -392,6 +404,44 @@
       DP.notify('ok', 'vc.templateSaved')
       DP.loadVectcutLibrary()
     }).catch(function (error) { DP.setMessage('error', error.message) })
+  }
+
+  /** AI 创建模板：需求 + 用户自选的文本模型 → 草稿（不保存，确认后回填）。 */
+  function planTemplateWithAi() {
+    var auto = DP.state.automation
+    var request = readValue('vcai-ai-request').trim()
+    var model = readValue('vcai-ai-model')
+    auto.aiRequest = request
+    auto.aiModel = model
+    if (!request) { DP.notify('error', 'vc.aiCreateRequestRequired'); DP.render(); return }
+    auto.aiBusy = true
+    auto.aiError = ''
+    DP.render()
+    DP.api('/vectcut/templates', { action: 'ai-plan', request: request, model: model }).then(function (data) {
+      auto.aiBusy = false
+      auto.aiDraft = data && data.draft ? data.draft : null
+      DP.render()
+    }).catch(function (error) {
+      auto.aiBusy = false
+      auto.aiError = error && error.message ? error.message : String(error)
+      DP.render()
+    })
+  }
+
+  /** 把 AI 草稿回填到表单字段，用户仍可修改后再保存。 */
+  function applyAiTemplateDraft() {
+    var auto = DP.state.automation
+    var draft = auto.aiDraft
+    if (!draft) return
+    auto.templateName = draft.name || auto.templateName
+    auto.templateType = draft.type || auto.templateType
+    auto.style = draft.type || auto.style
+    auto.aspect = draft.aspect || auto.aspect
+    auto.duration = String(draft.targetDurationSec || auto.duration)
+    auto.brief = draft.brief || auto.brief
+    auto.media = draft.mediaHint || auto.media
+    DP.notify('ok', 'vc.aiApplied')
+    DP.render()
   }
 
   /** 结果区「保存为预设」：直接拿这条生成记录的 id 回存成可复用结构。 */
@@ -495,6 +545,7 @@
       state.promptLibrary = null
       state.promptLibraryFor = ''
       DP.render()
+      if (state.view === 'home') DP.requestComfyProbe()
       return
     }
     if (action === 'open-tools') {
@@ -515,7 +566,7 @@
       return
     }
     if (action === 'open-comfyui') {
-      if (state.comfyOpening) return
+      if (state.comfyOpening || !state.comfyReady) return
       state.comfyOpening = true
       state.comfyOpeningPhase = 'opening'
       state.message = null
@@ -786,6 +837,14 @@
       DP.render()
       return
     }
+    if (action === 'vc-template-cover-kind') {
+      captureAutomationForm()
+      // 视频/图片二选一：选同一项再次点击即取消封面。
+      var kind = button.getAttribute('data-kind') || ''
+      state.automation.templateCoverKind = state.automation.templateCoverKind === kind ? '' : kind
+      DP.render()
+      return
+    }
     if (action === 'vc-template-use') {
       chooseVectcutTemplate(button.getAttribute('data-template') || '')
       return
@@ -805,6 +864,14 @@
     }
     if (action === 'vc-save-template') {
       saveCurrentAsTemplate()
+      return
+    }
+    if (action === 'vc-template-ai-plan') {
+      planTemplateWithAi()
+      return
+    }
+    if (action === 'vc-template-ai-apply') {
+      applyAiTemplateDraft()
       return
     }
     if (action === 'vc-save-preset') {

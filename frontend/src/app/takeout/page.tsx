@@ -63,7 +63,7 @@ export default function TakeoutPage() {
   const loadShops = useCallback(async () => {
     setLoading(true);
     try {
-      const rows = await takeoutApi.shops();
+      const rows = (await takeoutApi.shops()) ?? [];
       setShops(rows);
       const next = shopId && rows.some((row) => row.id === shopId) ? shopId : rows[0]?.id || 0;
       setShopId(next);
@@ -355,7 +355,7 @@ function ShopTab({ shop, onSaved }: { shop: TakeoutShop; onSaved: () => void }) 
             const state = await takeoutApi.scrmToggle({
               body: { shopId: shop.id, enabled },
             });
-            if (state.ok) {
+            if (state?.ok) {
               setScrm(await takeoutApi.scrmState({ query: { shopId: shop.id } }));
               message.success(enabled ? "已开启来源打标" : "已关闭来源打标");
             }
@@ -444,8 +444,8 @@ function ShopTab({ shop, onSaved }: { shop: TakeoutShop; onSaved: () => void }) 
           <Button
             onClick={async () => {
               const result = await takeoutApi.appTest({ body: { shopId: shop.id } });
-              if (result.ok) message.success("AppID / AppSecret 自检通过");
-              else message.error(result.message || "自检失败");
+              if (result?.ok) message.success("AppID / AppSecret 自检通过");
+              else message.error(result?.message || "自检失败");
             }}
           >
             连通自检
@@ -469,8 +469,8 @@ function MenuTab({ shopId }: { shopId: number }) {
       takeoutApi.categoryList({ query: { shopId } }),
       takeoutApi.productList({ query: { shopId, keyword: keyword || undefined, page: 1, pageSize: 100 } }),
     ]);
-    setCategories(cats);
-    setProducts(list.list);
+    setCategories(cats ?? []);
+    setProducts(list?.list ?? []);
   }, [keyword, shopId]);
 
   useEffect(() => {
@@ -895,7 +895,7 @@ function OrderTab({ shopId }: { shopId: number }) {
         pageSize: 100,
       },
     });
-    setRows(data.list);
+    setRows(data?.list ?? []);
   }, [shopId, status]);
 
   useEffect(() => {
@@ -1023,7 +1023,7 @@ function CouponTab({ shopId }: { shopId: number }) {
 
   const load = useCallback(async () => {
     const data = await takeoutApi.couponList({ query: { shopId, page: 1, pageSize: 100 } });
-    setRows(data.list);
+    setRows(data?.list ?? []);
   }, [shopId]);
 
   useEffect(() => {

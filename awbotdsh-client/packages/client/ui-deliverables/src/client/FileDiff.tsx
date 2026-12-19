@@ -1,6 +1,7 @@
 /** Shared file comparison for the turn-tail hover preview and Sidebar review. */
-import { useMemo, useRef } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import type { ReactNode, UIEvent } from 'react'
+import { annotationKey, resolvedKey, type ReviewAnnotation } from './review-store.ts'
 import { Button, languageForPath, useCodeHighlighter } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { CodeHighlighter, HighlightSpan } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -138,11 +139,26 @@ function noteOf(diff: Extract<ChangesDiff, { kind: 'text' }>): 'diff.created' | 
  * @param props - comparison state, layout choices, retry action, and localized copy.
  * @returns the comparison or its loading, unavailable, or error state.
  */
-export function FileDiff({ state, split, wrap, retry, t }: {
+/** 行级批注面：只在 review 标签里提供，预览不传。 */
+export interface DiffAnnotationFace {
+  /** 当前文件在 summary 的 files 数组里的原始下标；`resolved` 的键带它作前缀。 */
+  readonly fileIndex: number
+  /** 当前文件的批注，键为 `side:line`。 */
+  readonly notes: Readonly<Record<string, ReviewAnnotation>>
+  /** 已发送（折叠）的键，由 {@link resolvedKey} 构造。 */
+  readonly resolved: Readonly<Record<string, true>>
+  /** 保存或更新一条批注。 */
+  readonly save: (annotation: ReviewAnnotation) => void
+  /** 删除一条批注。 */
+  readonly remove: (side: 'old' | 'new', line: number) => void
+}
+
+export function FileDiff({ state, split, wrap, retry, t, annotation }: {
   state: ChangesDiffState | undefined
   split: boolean
   wrap: boolean
   retry: () => void
+  annotation?: DiffAnnotationFace
 } & PropsLocale<typeof NS>): ReactNode {
   if (state === undefined || state === 'loading') return <p className={css.status} role="status">{t('diff.loading')}</p>
   if (state === 'missing') return <p className={css.status}>{t('diff.missing')}</p>
@@ -154,7 +170,11 @@ export function FileDiff({ state, split, wrap, retry, t }: {
   const hasAdditions = state.hunks.some(hunk => hunk.lines.some(line => line.startsWith('+')))
   const hasDeletions = state.hunks.some(hunk => hunk.lines.some(line => line.startsWith('-')))
   const oneSided = hasAdditions !== hasDeletions
-  return <TextDiff diff={state} split={split && !oneSided} wrap={wrap} t={t} />
+  // 有批注面时才开行级交互：预览（无批注面）保持只读。
+  const annotatable = annotation !== undefined
+  const live = annotatable && !oneSided && annotation !== undefined
+  return <TextDiff diff={state} split={split && !oneSided} wrap={wrap} t={t} annotatable={live}
+    {...live ? { annotation } : {}} />
 }
 
 /** The kind a paired row carries: a deletion or addition on either side, otherwise context. */
@@ -217,14 +237,80 @@ function SplitColumns({ hunks, highlights }: { hunks: readonly WorkspaceDiffHunk
   )
 }
 
+/**
+ * One drawn line with its optional annotation controls: a `+` in the gutter on
+ * hover opens the note editor, and a saved note renders pinned under the line.
+ * @param props - line identity, content, and the annotation face.
+ * @returns the line row plus any pinned note.
+ */
+function AnnotatedLine({ side, line, kind, children, annotation, t }: {
+  side: 'old' | 'new'
+  line: number | undefined
+  kind: DiffRow['kind']
+  children: ReactNode
+  annotation: DiffAnnotationFace
+  t: PropsLocale<typeof NS>['t']
+}): ReactNode {
+  const [editing, setEditing] = useState(false)
+  const [text, setText] = useState('')
+  if (line === undefined) return children
+  const key = annotationKey(side, line)
+  const note = annotation.notes[key]
+  const resolved = annotation.resolved[resolvedKey(annotation.fileIndex, side, line)] === true
+  const commit = (): void => {
+    const value = text.trim()
+    if (value === '') { setEditing(false); return }
+    annotation.save({ side, line, text: value })
+    setText('')
+    setEditing(false)
+  }
+  return (
+    <>
+      <div className={css.annotatedRow} data-diff-annotatable={kind}>
+        {children}
+        <button type="button" className={css.annotateButton} aria-label={t('review.annotate')} data-review-annotate={key}
+          onClick={() => { setEditing(value => !value); setText(note?.text ?? '') }}>+</button>
+      </div>
+      {note !== undefined && (
+        <div className={css.noteRow} data-review-note={key} data-review-note-resolved={resolved || undefined}>
+          <span className={css.noteBadge}>{side === 'new' ? `+${String(line)}` : `-${String(line)}`}</span>
+          <span className={css.noteText}>{note.text}</span>
+          <button type="button" className={css.noteAction} onClick={() => { setEditing(true); setText(note.text) }}>{t('review.noteEdit')}</button>
+          <button type="button" className={css.noteAction} onClick={() => { annotation.remove(side, line) }}>{t('review.noteRemove')}</button>
+        </div>
+      )}
+      {editing && (
+        <div className={css.noteEditor} data-review-note-editor={key}>
+          <textarea className={css.noteInput} value={text} autoFocus rows={2} placeholder={t('review.notePlaceholder')}
+            onChange={(event) => { setText(event.currentTarget.value) }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); commit() }
+              else if (event.key === 'Escape') { event.preventDefault(); setEditing(false) }
+            }} />
+          <span className={css.noteActions}>
+            <button type="button" className={css.noteAction} onClick={() => { setEditing(false) }}>{t('review.noteCancel')}</button>
+            <Button size="sm" onClick={commit}>{t('review.noteSave')}</Button>
+          </span>
+        </div>
+      )}
+    </>
+  )
+}
+
 /** The hunks of a text comparison with their line numbers, unified or side by side. */
-function TextDiff({ diff, split, wrap, t }: { diff: Extract<ChangesDiff, { kind: 'text' }>; split: boolean; wrap: boolean } & PropsLocale<typeof NS>): ReactNode {
+function TextDiff({ diff, split, wrap, t, annotation, annotatable }: {
+  diff: Extract<ChangesDiff, { kind: 'text' }>
+  split: boolean
+  wrap: boolean
+  annotatable: boolean
+  annotation?: DiffAnnotationFace
+} & PropsLocale<typeof NS>): ReactNode {
   const note = noteOf(diff)
   const { hunks, truncated } = useMemo(() => renderedHunks(diff.hunks), [diff.hunks])
   const highlighter = useCodeHighlighter(languageForPath(diff.path))
   const highlights = useMemo(() => hunks.map(hunk => hunkHighlights(hunk, highlighter)), [hunks, highlighter])
   return (
-    <div className={css.body} data-review-view={split ? 'split' : 'unified'} data-review-wrap={wrap || undefined}>
+    <div className={css.body} data-review-view={split ? 'split' : 'unified'} data-review-wrap={wrap || undefined} data-review-annotatable={annotatable || undefined}>
       {note !== undefined && <p className={css.note} data-diff-note={hunks.length === 0 ? 'empty' : 'metadata'}>{t(note)}</p>}
       {diff.coarse && <p className={css.note} data-diff-coarse>{t('diff.coarse')}</p>}
       {truncated && <p className={css.note} data-diff-truncated>{t('diff.truncated', { count: String(MAX_RENDERED_LINES) })}</p>}
@@ -243,14 +329,23 @@ function TextDiff({ diff, split, wrap, t }: { diff: Extract<ChangesDiff, { kind:
                 <DiffText text={row.right?.text ?? ''} spans={row.right === undefined ? undefined : highlighted?.new?.get(row.right.no)} />
               </span>
             </div>
-          )) : hunkRows(hunk).map((row, at) => (
-            <div key={at} className={`${css.line} ${css[row.kind]}`} data-diff-line={row.kind}>
-              <span className={css.number}>{row.old ?? ''}</span>
-              <span className={css.number}>{row.new ?? ''}</span>
-              <span className={css.sign}>{row.kind === 'add' ? '+' : row.kind === 'del' ? '-' : ' '}</span>
-              <DiffText text={row.text} spans={row.kind === 'add' ? highlighted?.new?.get(row.new as number) : highlighted?.old?.get(row.old as number)} />
-            </div>
-          ))}
+          )) : hunkRows(hunk).map((row, at) => {
+            // 上下文行两侧行号相同：批注优先钉在右侧（新文件行号），与 agent 看到的当前文件一致。
+            const side: 'old' | 'new' = row.kind === 'del' ? 'old' : 'new'
+            const lineNo = side === 'old' ? row.old : row.new
+            const line = (
+              <div className={`${css.line} ${css[row.kind]}`} data-diff-line={row.kind}>
+                <span className={css.number}>{row.old ?? ''}</span>
+                <span className={css.number}>{row.new ?? ''}</span>
+                <span className={css.sign}>{row.kind === 'add' ? '+' : row.kind === 'del' ? '-' : ' '}</span>
+                <DiffText text={row.text} spans={row.kind === 'add' ? highlighted?.new?.get(row.new as number) : highlighted?.old?.get(row.old as number)} />
+              </div>
+            )
+            return annotation === undefined
+              ? <div key={at}>{line}</div>
+              // 键带文件维度：切换文件时行组件重挂，编辑器状态不残留到上一文件的行号上。
+              : <AnnotatedLine key={`${String(annotation.fileIndex)}:${String(at)}`} side={side} line={lineNo} kind={row.kind} annotation={annotation} t={t}>{line}</AnnotatedLine>
+          })}
         </section>
       })}
     </div>

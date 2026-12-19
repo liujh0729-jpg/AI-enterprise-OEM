@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { readDeviceBinding, useLinkServiceScope, type LinkServiceScope } from '../../src/knowledge/device-binding.ts'
+import { readDeviceBinding, useLinkServiceScope, type LinkServiceScope } from '../../src/shared/device-binding.ts'
 import { OnlineKb } from '../../src/knowledge/online-kb.ts'
 
 let home = ''

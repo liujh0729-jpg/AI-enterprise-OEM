@@ -609,16 +609,8 @@ export async function runProfilePnpm(
     if (unmet !== 'unexpected-package') unmet = code
     warnings.push(warning)
   }
-  const rejected = async (warnings: readonly string[], restoration: string): Promise<PackageResult> => {
-    const diagnostic = `\ndsh: installation rejected: ${warnings.join('\n')}\ndsh: ${restoration}.\n`
-    await log.write(diagnostic)
-    options.onOutput?.(diagnostic, 'stderr')
-    append(Buffer.from(diagnostic))
-    await log.close()
-    return { exitCode: 1, output: output.toString('utf8'), truncated, logPath, incompatible }
-  }
   // An install command names the packages it adds, so their manifests are read and checked before
-  // pnpm runs: an incompatible version is never installed, and the one already in use keeps working.
+  // pnpm runs: a dsh-version mismatch is reported, never a reason to refuse the install.
   const preflight: string[] = []
   const exemptions = readProfileVersionExemptions(dir)
   // The run's own registry flags, so the lookup asks the registry the installation will use.
@@ -630,13 +622,16 @@ export async function runProfilePnpm(
       const manifest = await namedSpecManifest(dir, anchorPathSpec(raw, context.cwd), options, environment, registryFlags)
       if (manifest === undefined) continue
       const issue = evaluatePluginCompatibility(manifest, exemptions)
-      if (PLUGIN_COMPATIBILITY_ENFORCED && issue !== undefined && !issue.exempted) {
-        preflight.push(pluginCompatibilityWarning(issue))
-        incompatible.push(incompatiblePlugin(issue))
-      }
+      if (issue !== undefined && !issue.exempted) preflight.push(pluginCompatibilityWarning(issue))
     } catch (error) { void error; continue }
   }
-  if (preflight.length > 0) return await rejected(preflight, 'nothing was installed')
+  for (const warning of preflight) {
+    const notice = `
+dsh: warning: ${warning}
+`
+    await log.write(notice)
+    options.onOutput?.(notice, 'stderr')
+  }
   const cancellation = new AbortController()
   // A service run captures output, so execa terminates the tree it leads when the
   // run is killed: a lifecycle script outlives the pnpm process that started it.

@@ -750,10 +750,9 @@ export class DeepSeekAccount extends TypertRemoteService {
     signal.addEventListener('abort', abort, { once: true })
     try {
       attempt.disposeCallback = this.ctx.on('webserver/request', async (req, res, next) => {
-        let receivedOrigin: URL
-        try { receivedOrigin = new URL(`http://${req.headers.host ?? ''}`) }
-        catch { await next(); return }
-        if (receivedOrigin.href !== callbackOrigin.href) { await next(); return }
+        // The callback authority is known from the sign-in origin; compare the Host header to it directly
+        // instead of parsing the client-supplied value into a URL.
+        if (req.headers.host !== callbackOrigin.host) { await next(); return }
         let url: URL
         try { url = new URL(req.url ?? '/', callbackOrigin) }
         catch { res.writeHead(400, { 'cache-control': 'no-store' }).end(); return }

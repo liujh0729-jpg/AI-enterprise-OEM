@@ -476,7 +476,8 @@ module.exports = {
   /** 打卡照片 / 签名图 / 评价图：multipart 单文件，返回 { url }。 */
   upload(filePath, kind) {
     const session = require("./session");
-    const token = session.getStaffToken() || session.getToken();
+    const staffToken = session.getStaffToken();
+    const token = staffToken || session.getToken();
     return new Promise((resolve, reject) => {
       wx.uploadFile({
         url: session.getApiBase() + "/api/public/onsite/upload?kind=" + encodeURIComponent(kind || "image"),
@@ -489,6 +490,14 @@ module.exports = {
             body = JSON.parse(res.data) || {};
           } catch (e) {
             reject(new Error("上传返回内容无法解析，请重试"));
+            return;
+          }
+          if (res.statusCode === 401 || body.code === 401) {
+            if (staffToken) session.clearStaffToken();
+            else session.clearToken();
+            const expired = new Error("登录已过期，请重新进入小程序");
+            expired.code = 401;
+            reject(expired);
             return;
           }
           if (res.statusCode >= 400 || (body.code && body.code !== 0)) {

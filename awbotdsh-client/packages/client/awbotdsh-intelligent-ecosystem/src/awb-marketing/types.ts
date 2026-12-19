@@ -27,10 +27,12 @@ export interface MarketingSettings {
   wechat: WechatMpConfig
   /** 销售异议推送配置；webhook 明文只存凭据服务，这里只留引用名。 */
   objectionPush?: { wecomWebhookRef: string }
+  /** 新媒体矩阵运营的设置（外观、下载、默认模型、MCP 开关）；缺省用内置默认值。 */
+  hub?: Record<string, unknown>
 }
 
-/** 功能分组：与平台营销工具页的四个业务动线一致。 */
-export type MarketingGroupKey = 'acquisition' | 'content' | 'data' | 'touch'
+/** 功能分组：与平台营销工具页的业务动线一致；newmedia 是新媒体矩阵运营。 */
+export type MarketingGroupKey = 'newmedia' | 'acquisition' | 'content' | 'data' | 'touch'
 
 /** 营销功能项目录。 */
 export interface MarketingFeature {
@@ -40,6 +42,8 @@ export interface MarketingFeature {
   status: 'ready'
   tags: string[]
   group: MarketingGroupKey
+  /** 已并入其它卡片的子功能：保留目录项与入口，主页不再单列。 */
+  hidden?: boolean
 }
 
 export type GeoQuestionType = '品类词' | '决策词' | '竞品对比词' | '品牌词'
@@ -72,6 +76,7 @@ export interface GeoProject {
 export interface GeoQuestion {
   id: number
   projectId: number
+  libraryId?: number
   seq: string
   text: string
   type: GeoQuestionType
@@ -81,6 +86,138 @@ export interface GeoQuestion {
   status: GeoQuestionStatus
   createdAt: string
   updatedAt: string
+}
+
+export interface GeoAttachment {
+  id: string
+  name: string
+  mime: string
+  size: number
+  kind: 'word' | 'pdf' | 'excel' | 'image' | 'other'
+  base64?: string
+  note?: string
+}
+
+/** 企业通用知识库：字段对齐需求文档图2。 */
+export interface GeoEnterpriseKb {
+  id: number
+  projectId: number
+  name: string
+  legalName: string
+  brandName: string
+  brandShortName: string
+  address: string
+  phones: string
+  website: string
+  icpSubject: string
+  profile: string
+  endorsements: string
+  promoImages: string
+  trustMaterials: string
+  attachments: GeoAttachment[]
+  createdAt: string
+  updatedAt: string
+}
+
+/** 产品知识库（SKS 单品）：字段对齐需求文档产品知识库要求。 */
+export interface GeoProductKb {
+  id: number
+  projectId: number
+  name: string
+  spec: string
+  category: string
+  origin: string
+  year: string
+  harvestSeason: string
+  grade: string
+  treeType: string
+  process: string
+  flavor: string
+  brewing: string
+  storage: string
+  positioning: string
+  sellingPoints: string
+  priceRange: string
+  services: string
+  other: string
+  images: GeoAttachment[]
+  createdAt: string
+  updatedAt: string
+}
+
+/** 问题词库：同一项目可建多个，用于承接关键词蒸馏与人工批量问题。 */
+export interface GeoQuestionLibrary {
+  id: number
+  projectId: number
+  name: string
+  keyword: string
+  companyName: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface GeoChannelSource {
+  key: string
+  name: string
+  hint: string
+  accountMode: 'required' | 'optional'
+  /** 账号缺失时的注册/开通链接。 */
+  registerUrl?: string
+  /** 官网来源是否需要官网地址，缺失时提示建站。 */
+  needsSite?: boolean
+  /** 登录/开通地址。 */
+  loginUrl?: string
+}
+
+export interface GeoChannelCatalogItem {
+  platform: string
+  sources: GeoChannelSource[]
+}
+
+/** GEO 投放任务：问题 + 企业知识库 + 产品知识库 -> 多平台渠道账号投放。 */
+export interface GeoDeliveryTask {
+  id: number
+  projectId: number
+  name: string
+  status: 'ACTIVE' | 'PAUSED'
+  platforms: string[]
+  /** platform -> source keys */
+  channels: Record<string, string[]>
+  /** `${platform}:${source}` -> 账号信息 */
+  accounts: Record<string, string>
+  questionId: number
+  enterpriseKbId: number
+  productKbId: number
+  auto: boolean
+  cron: string
+  lastRunAt: string
+  nextRunAt: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface GeoTaskRun {
+  id: number
+  taskId: number
+  projectId: number
+  platform: string
+  source: string
+  questionId: number
+  status: 'SUCCESS' | 'FAILED'
+  content: string
+  aiIndexed: 0 | 1
+  error: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface GeoTaskDiagnosis {
+  id: number
+  taskId: number
+  projectId: number
+  summary: string
+  suggestions: string[]
+  createdAt: string
 }
 
 export interface GeoBatch {
@@ -525,6 +662,7 @@ export interface ObjectionPreset {
 }
 
 export type CounterKey = 'projects' | 'questions' | 'batches' | 'observations' | 'topics' | 'runs' | 'items'
+  | 'geoEnterpriseKbs' | 'geoProductKbs' | 'geoQuestionLibraries' | 'geoDeliveryTasks' | 'geoTaskRuns' | 'geoTaskDiagnoses'
   | 'skills' | 'skillRuns' | 'artifacts' | 'navCategories' | 'navItems'
   | 'distributionContents' | 'distributionLogs'
   | 'articles' | 'articlePublishLogs' | 'loops'
@@ -550,6 +688,12 @@ export interface MarketingDatabase {
   observations: GeoObservation[]
   topics: GeoTopic[]
   runs: GeoCollectRun[]
+  geoEnterpriseKbs: GeoEnterpriseKb[]
+  geoProductKbs: GeoProductKb[]
+  geoQuestionLibraries: GeoQuestionLibrary[]
+  geoDeliveryTasks: GeoDeliveryTask[]
+  geoTaskRuns: GeoTaskRun[]
+  geoTaskDiagnoses: GeoTaskDiagnosis[]
   skills: MktSkill[]
   skillRuns: MktSkillRun[]
   artifacts: MktArtifact[]
@@ -639,6 +783,10 @@ export interface GeoReport {
     platform: string
     total: number
     mentioned: number
+    mentionRate?: number
+    prevMentionRate?: number | null
+    momRate?: number | null
+    investmentCount?: number
     listed: number
     avgRank: number | null
     topCitation: string
@@ -651,6 +799,7 @@ export interface GeoReport {
     listRate: number | null
     avgRank: number | null
     exposureScore: number | null
+    topics?: string[]
   }>
   gaps: GeoGap[]
   actions: Array<{

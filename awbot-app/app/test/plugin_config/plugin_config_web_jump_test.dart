@@ -10,11 +10,11 @@ import 'dart:async';
 import 'package:dsh_app/state/plugin_config/plugin_config_memory.dart';
 import 'package:dsh_app/state/plugin_config/plugin_config_state.dart';
 import 'package:dsh_app/state/plugins_state.dart' show installedPluginsProvider;
-import 'package:dsh_app/state/ui_mode_state.dart';
 import 'package:dsh_app/ui/engine_settings/field_row.dart';
 import 'package:dsh_app/ui/plugins/config/plugin_config_page.dart';
 import 'package:dsh_app/ui/plugins/seats/seat_links.dart' show seatWebOpenerProvider;
 import 'package:dsh_app/ui/web/dsh_web_launcher.dart';
+import 'package:dsh_app/ui/web/local_web_screen.dart';
 import 'package:dsh_app/ui/web/web_target.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -165,7 +165,7 @@ void main() {
     expect(opened, hasLength(1));
   });
 
-  testWidgets('elsewhere, an entry id still lands on its plugin\'s card (网页模式)', (tester) async {
+  testWidgets('elsewhere, an entry id still lands on its plugin\'s card', (tester) async {
     SharedPreferences.setMockInitialValues({});
     await pumpPage(
       tester,
@@ -183,10 +183,9 @@ void main() {
       ),
       overrides: configOverrides(sampleConfigApi()),
     );
-    final c = ProviderScope.containerOf(tester.element(find.text('go')));
-    await tester.runAsync(() => c.read(uiModeProvider.notifier).set(UiMode.web));
     await tester.tap(find.text('go'));
     await settle(tester);
-    expect(c.read(webOpenProvider)!.target.pluginItem, ['weather', ..._card]);
+    final page = tester.widget<LocalWebScreen>(find.byType(LocalWebScreen));
+    expect(page.target!.pluginItem, ['weather', ..._card]);
   });
 }

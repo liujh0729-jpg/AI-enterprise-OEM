@@ -80,6 +80,11 @@ interface ModelResource {
   readonly name: string
   readonly channel: string
   readonly capabilities: readonly string[]
+  /** 宿主声明的输入模态；未声明时缺省。 */
+  readonly inputModalities?: readonly string[]
+  /** 上下文容量与输出上限；宿主未声明时缺省。 */
+  readonly contextWindow?: number
+  readonly maxTokens?: number
 }
 
 /**
@@ -387,6 +392,9 @@ async function readModels(api: ApiContext, url: URL, requestId: string, read: Se
     name: model.name,
     channel: model.channel,
     capabilities: [...model.capabilities],
+    ...(model.inputModalities.length ? { inputModalities: [...model.inputModalities] } : {}),
+    ...(model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }),
+    ...(model.maxTokens === undefined ? {} : { maxTokens: model.maxTokens }),
   }))
   const pageResult = paginate(items, page)
   read(catalog.error === undefined ? pageResult : { ...pageResult, warning: catalog.error })

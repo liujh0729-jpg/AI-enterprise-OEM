@@ -73,7 +73,7 @@ export const StreamableHttpSchema = z.object({
   transport: z.const('streamable-http'),
   oauth: z.union([z.const(undefined), OAuthSchema]),
   serverName: z.string().required().pattern(SERVER_NAME_PATTERN),
-  url: z.string().required(),
+  url: z.string().required().description('https:// URL (http:// only for loopback)'),
   headers: z.dict(String).default({}),
   toolCallTimeoutMs: z.number().default(DEFAULT_TOOL_CALL_TIMEOUT_MS),
   startupTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS),

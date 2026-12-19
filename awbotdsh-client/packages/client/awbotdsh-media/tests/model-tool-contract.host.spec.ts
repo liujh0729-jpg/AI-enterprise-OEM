@@ -119,6 +119,8 @@ describe('目录单源：四个接口投影同一份宿主目录', () => {
 
     const media = mediaLegacyFields(catalog, null)
     expect(media.media.groups.image?.map(option => option.id)).toEqual(catalog.pickers.image.map(option => option.id))
+    // 文本模型同样分组：面板的文本模型下拉从这里取列表。
+    expect(media.media.groups.text?.map(option => option.id)).toEqual(catalog.textModels.map(option => option.id))
     expect(media.text).toEqual(catalog.textSelection)
 
     // 工具页与能力目录看到同一份 picker：渠道来自宿主，依据带 basis。
@@ -139,6 +141,16 @@ describe('目录单源：四个接口投影同一份宿主目录', () => {
     const unknown = catalog.models.find(entry => entry.modelId === 'mystery-vl')
     expect(unknown?.capabilities).toEqual(['vision'])
     expect(unknown?.capabilityBasis).toEqual(['input-modalities'])
+  })
+
+  it('a host declaration that omits image input overrides a vision-looking id', async () => {
+    const catalog = await buildModelCatalog(
+      fakeContext({ models: { host: [{ id: 'mystery-vl', inputModalities: ['text'] }] } }),
+      settingsWith({}),
+    )
+    // 名字像视觉模型，但宿主声明只收文本：不得进入视觉列表，仍留在文本列表。
+    expect(catalog.pickers.vision.find(option => option.id === 'mystery-vl')).toBeUndefined()
+    expect(catalog.textModels.some(option => option.id === 'host|mystery-vl')).toBe(true)
   })
 })
 

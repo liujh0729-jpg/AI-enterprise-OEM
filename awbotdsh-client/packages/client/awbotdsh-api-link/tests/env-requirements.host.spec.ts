@@ -51,7 +51,9 @@ describe('创作功能要求矩阵', () => {
     ])
     expect(checksOf('image-editor')).toEqual(['memory', 'disk'])
     expect(checksOf('media-gen')).toEqual(['key-aipdd', 'key-mediakit', 'key-tos', 'disk'])
-    expect(checksOf('comfyui-workflow')).toEqual(['comfyui', 'comfyui-custom-nodes'])
+    expect(checksOf('comfyui-workflow')).toEqual([
+      'comfyui-source', 'comfyui-python', 'comfyui-torch', 'ffmpeg', 'comfyui', 'comfyui-custom-nodes', 'code-git',
+    ])
     expect(checksOf('blockout-3d')).toEqual(['blender', 'comfyui', 'disk', 'memory'])
     expect(checksOf('capture-360')).toEqual(['chromium-render', 'chrome-cdp'])
     for (const capability of ENV_CAPABILITIES) {

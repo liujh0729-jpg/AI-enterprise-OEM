@@ -43,7 +43,7 @@ function selectionOf (body: Record<string, unknown>): TextSelection | null {
   return provider && model ? { provider, model } : null
 }
 
-function buildMessages (tool: string, prompt: string, materials: ReturnType<typeof extractMaterials>): { system: string; user: string } {
+function buildMessages (tool: string, prompt: string, materials: Awaited<ReturnType<typeof extractMaterials>>): { system: string; user: string } {
   const label = TOOL_LABELS[tool] ?? '资产分析'
   const system = [
     `你是资深的${label}顾问，同时具备量化分析、信用风险与金融合规经验。`,
@@ -75,7 +75,7 @@ export function createAssetAssist (llm: LlmRunner): AssetAssistService {
       const files = Array.isArray(body.files)
         ? body.files.filter((file): file is MaterialFile => !!file && typeof file === 'object' && typeof (file as MaterialFile).name === 'string')
         : []
-      const materials = extractMaterials(files)
+      const materials = await extractMaterials(files)
       const messages = buildMessages(tool, prompt, materials)
       const preferred = selectionOf(body)
       const answer = await llm.complete({ ...messages, maxTokens: MAX_TOKENS, signal }, preferred)

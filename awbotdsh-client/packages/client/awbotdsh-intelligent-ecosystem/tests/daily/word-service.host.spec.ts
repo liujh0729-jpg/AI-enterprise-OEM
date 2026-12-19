@@ -71,6 +71,28 @@ describe('word service', () => {
     expect(service.list()[0]).toMatchObject({ id: doc.id, title: '新文档', blockCount: 1, charCount: 0 })
   })
 
+  it('replaces the whole block list atomically and keeps undo history', async () => {
+    const doc = await service.create({ title: '连续编辑' })
+    const firstId = doc.blocks[0]?.id
+    const next = await service.replaceBlocks(doc.id, {
+      blocks: [
+        { id: firstId, type: 'paragraph', style: 'normal', runs: [{ text: '第一段' }] },
+        { type: 'paragraph', style: 'h2', runs: [{ text: '第二段' }] },
+        { id: 't1', type: 'table', rows: [['a', 'b']] },
+      ],
+    })
+    expect(next.blocks).toHaveLength(3)
+    expect(next.blocks[0]?.id).toBe(firstId)
+    expect(next.blocks[1]?.type).toBe('paragraph')
+    expect(paragraphText(next, 0)).toBe('第一段')
+    const undone = await service.undo(doc.id)
+    expect(undone.blocks).toHaveLength(1)
+    expect(paragraphText(undone, 0)).toBe('')
+    const empty = await service.replaceBlocks(doc.id, { blocks: [] })
+    expect(empty.blocks).toHaveLength(1)
+    expect(empty.blocks[0]?.type).toBe('paragraph')
+  })
+
   it('lists, renames and removes documents; unknown ids throw', async () => {
     const doc = await service.create({})
     expect(doc.title).toBe(`文档 ${doc.id}`)
@@ -397,6 +419,30 @@ describe('word service', () => {
     expect(applied.blocks).toHaveLength(3)
     expect(applied.changes).toHaveLength(2)
     expect(() => applyWordOperations(doc.blocks, [{ op: 'insertBlock', index: 99, block: { id: 'y', type: 'page-break' } }])).toThrow('越界')
+  })
+
+  it('clamps sequential AI insert indexes instead of failing the whole edit', () => {
+    const make = (id: string, text: string): WordBlock => ({ id, type: 'paragraph', style: 'normal', runs: [{ text }] })
+    const doc: WordDoc = {
+      id: 2,
+      title: '下标',
+      blocks: [make('b1', '一'), make('b2', '二'), make('b3', '三')],
+      page: { size: 'a4', marginTop: 0, marginRight: 0, marginBottom: 0, marginLeft: 0 },
+      createdAt: '',
+      updatedAt: '',
+    }
+    const operations = parseWordOperations({
+      operations: [
+        { op: 'insertBlock', index: 3, block: { type: 'paragraph', runs: [{ text: '尾一' }] } },
+        // 按插入后的新序列累计到 4：原校验只看原始长度 3 会误报「index 必须是 0 到 3」。
+        { op: 'insertBlock', index: 4, block: { type: 'paragraph', runs: [{ text: '尾二' }] } },
+        { op: 'insertBlock', index: 99, block: { type: 'paragraph', runs: [{ text: '越界收敛到末尾' }] } },
+      ],
+    }, doc)
+    const applied = applyWordOperations(doc.blocks, operations)
+    expect(applied.blocks.map(block => (block.type === 'paragraph' ? block.runs.map(run => run.text).join('') : ''))).toEqual([
+      '一', '二', '三', '尾一', '尾二', '越界收敛到末尾',
+    ])
   })
 
   it('imports a DOCX file back into blocks, keeping headings', async () => {

@@ -31,7 +31,7 @@ import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import type { DshBundleManifest, DshPackageManifest } from '@deepseek-ai/dsh-package-manifest'
 import { INSTALLATION_OWNED_PROFILE_TUPLES, PROFILE_TEMPLATES, RETIRED_BUNDLES } from '@deepseek-ai/dsh-official-bundles'
 import { assertBundlePlatform } from './bundle-platform.ts'
-import { evaluatePluginCompatibility, pluginCompatibilityWarning, PLUGIN_COMPATIBILITY_ENFORCED } from './plugin-compatibility.ts'
+import { evaluatePluginCompatibility, pluginCompatibilityWarning } from './plugin-compatibility.ts'
 import { readProfileVersionExemptions } from './profile-compatibility.ts'
 import { loadOverlayPatches } from './index.ts'
 import { realModuleDirectory } from './profile-resolution/legacy-links.ts'
@@ -223,14 +223,15 @@ autoInstallPeers: false
  * 解析走运行时（app.asar/dsh 的依赖树），不需要启动时联网安装。
  * 版本口径：每个 `@aipdd/*` 包只在该插件自身有改动时升版；只有
  * `@deepseek-ai/dsh-cua-bundle` 跟随 dsh 发版号。
+ * Remote 不在这里：`awbotdsh-api-link` 在 apply 里以子 fiber 挂载它
+ * （`mountRemote`），再作为独立 bundle 加载会让 `dshRemote` 注册两次。
  */
 export const DEFAULT_PROFILE_PLUGINS: Readonly<Record<string, string>> = {
   '@aipdd/dsh-awbotdsh-media': '0.6.0',
   '@aipdd/dsh-awbotdsh-intelligent-ecosystem': '0.2.1',
-  '@aipdd/dsh-awbotdsh-market': '0.2.6',
+  '@aipdd/dsh-awbotdsh-market': '0.2.7',
   '@aipdd/dsh-awbotdsh-api-link': '0.3.0',
   '@aipdd/dsh-awbotdsh-local-compute': '0.1.0',
-  '@aipdd/aipdd-ds-harness-remote': '0.2.3',
   // Computer Use 属于默认桌面自动化面；权限仍按应用单独授予。
   '@deepseek-ai/dsh-cua-bundle': '1.8.4',
 }
@@ -920,8 +921,11 @@ export function loadProfileDirectory(
       }
       assertBundlePlatform(bundle.platforms, process.platform)
       // A bundle is not a plugin row, so row admission never reads its own dsh requirements.
+      // A version mismatch is reported, never a reason to skip the bundle.
       const issue = evaluatePluginCompatibility(bundleManifest, exemptions)
-      if (PLUGIN_COMPATIBILITY_ENFORCED && issue !== undefined && !issue.exempted) throw new Error(pluginCompatibilityWarning(issue))
+      if (issue !== undefined && !issue.exempted) {
+        process.stderr.write(`${binName}: profile bundle ${JSON.stringify(packageName)}: ${pluginCompatibilityWarning(issue)}\n`)
+      }
       const patchPaths = bundlePatchPaths(packageDir, bundle)
       const patches = patchPaths.flatMap(patchPath => loadOverlayPatches(binName, patchPath))
       layers.push({ packageName, packageDir, patchPaths, patches })

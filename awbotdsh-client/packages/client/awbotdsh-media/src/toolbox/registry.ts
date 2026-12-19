@@ -1,12 +1,33 @@
 import type { ToolExecutor } from './fields.js'
 import { articleVideoExecutor } from './impl/article-video.js'
+import { audioEnhanceExecutor } from './impl/audio-enhance.js'
 import { captionPolishExecutor, voiceoverEditExecutor } from './impl/caption-polish.js'
+import { silenceCutExecutor } from './impl/silence-cut.js'
+import { videoTrimmerExecutor } from './impl/video-trimmer.js'
+import { rankBoardExecutor } from './impl/rank-board.js'
+import { videoHealthExecutor } from './impl/video-health.js'
+import { beatCutExecutor } from './impl/beat-cut.js'
+import { commentStickerExecutor } from './impl/comment-sticker.js'
+import { highlightClipExecutor } from './impl/highlight-clip.js'
 import { dynamicCaptionsExecutor } from './impl/dynamic-captions.js'
 import { channelShortVideoExecutor } from './impl/channel-short-video.js'
 import { explainerVideoExecutor } from './impl/explainer-video.js'
 import { faceSwapLiveExecutor } from './impl/face-swap-live.js'
 import { imageEditExecutor } from './impl/image-edit.js'
 import { imageGenerateExecutor } from './impl/image-generate.js'
+import { imageLayerSplitExecutor } from './impl/image-layer-split.js'
+import { imageCutoutExecutor } from './impl/image-cutout.js'
+import { imageExpandExecutor } from './impl/image-expand.js'
+import { imageFaceSwapExecutor } from './impl/image-face-swap.js'
+import { imageOutfitExecutor } from './impl/image-outfit.js'
+import { imageInpaintExecutor } from './impl/image-inpaint.js'
+import { imageStyleExecutor } from './impl/image-style.js'
+import { imageBgReplaceExecutor } from './impl/image-bg-replace.js'
+import { imageColorizeExecutor } from './impl/image-colorize.js'
+import { imageDescribeExecutor } from './impl/image-describe.js'
+import { imageProductShotExecutor } from './impl/image-product-shot.js'
+import { imageIdPhotoExecutor } from './impl/image-id-photo.js'
+import { imageSketchToImageExecutor } from './impl/image-sketch-to-image.js'
 import { imageRestoreExecutor } from './impl/image-restore.js'
 import { imageSmartEraseExecutor } from './impl/smart-erase.js'
 import { imageWatermarkExecutor } from './impl/image-watermark.js'
@@ -36,6 +57,19 @@ export const EXECUTORS: Partial<Record<ToolKind, ToolExecutor>> = {
   'image-edit': imageEditExecutor,
   'image-restore': imageRestoreExecutor,
   'image-smart-erase': imageSmartEraseExecutor,
+  'image-layer-split': imageLayerSplitExecutor,
+  'image-cutout': imageCutoutExecutor,
+  'image-expand': imageExpandExecutor,
+  'image-face-swap': imageFaceSwapExecutor,
+  'image-outfit': imageOutfitExecutor,
+  'image-inpaint': imageInpaintExecutor,
+  'image-style': imageStyleExecutor,
+  'image-bg-replace': imageBgReplaceExecutor,
+  'image-colorize': imageColorizeExecutor,
+  'image-describe': imageDescribeExecutor,
+  'image-product-shot': imageProductShotExecutor,
+  'image-id-photo': imageIdPhotoExecutor,
+  'image-sketch-to-image': imageSketchToImageExecutor,
   'oral-script': oralScriptExecutor,
   'media-copywrite': mediaCopywriteExecutor,
   'image-watermark': imageWatermarkExecutor,
@@ -64,4 +98,12 @@ export const EXECUTORS: Partial<Record<ToolKind, ToolExecutor>> = {
   'face-swap-live': faceSwapLiveExecutor,
   'caption-polish': captionPolishExecutor,
   'voiceover-edit': voiceoverEditExecutor,
+  'silence-cut': silenceCutExecutor,
+  'video-trimmer': videoTrimmerExecutor,
+  'rank-board': rankBoardExecutor,
+  'video-health': videoHealthExecutor,
+  'beat-cut': beatCutExecutor,
+  'comment-sticker': commentStickerExecutor,
+  'highlight-clip': highlightClipExecutor,
+  'audio-enhance': audioEnhanceExecutor,
 }

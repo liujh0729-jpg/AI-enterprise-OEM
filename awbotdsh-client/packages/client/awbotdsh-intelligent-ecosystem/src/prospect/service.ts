@@ -26,6 +26,14 @@ function numberValue (value: unknown): number {
   return Number.isFinite(parsed) ? Math.max(0, Math.floor(parsed)) : 0
 }
 
+/** 本次调用的模型覆盖：provider 与 model 都必须非空，否则返回 null 走默认。 */
+function selectionOf (value: unknown): { provider: string; model: string } | null {
+  const row = recordOf(value)
+  const provider = text(row.provider)
+  const model = text(row.model)
+  return provider && model ? { provider, model } : null
+}
+
 function recordOf (value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 }
@@ -165,12 +173,13 @@ export class ProspectService {
     const db = this.store.snapshot()
     const prospect = db.prospects.find(row => row.id === id)
     if (!prospect) throw new Error('潜客不存在')
+    const preferred = selectionOf(body.parserSelection)
     const raw = await this.llm.json({
       system: '你是严谨的潜客分析师，只输出 JSON，不编造事实。',
       user: buildProspectScorePrompt(prospect, text(body.scene) || prospect.scene),
       maxTokens: 2000,
       signal: AbortSignal.timeout(90_000),
-    })
+    }, preferred)
     const score = normalizeProspectScore(raw)
     return this.store.mutate((next) => {
       const row = next.prospects.find(item => item.id === id)
@@ -191,12 +200,13 @@ export class ProspectService {
     const prospect = db.prospects.find(row => row.id === id)
     if (!prospect) throw new Error('潜客不存在')
     const channel = PROSPECT_OUTREACH_CHANNELS.some(item => item.value === body.channel) ? String(body.channel) : 'EMAIL'
+    const preferred = selectionOf(body.parserSelection)
     const message = await this.llm.complete({
       system: '你是销售开发代表，输出可直接发送的中文消息，不夸大、不编造案例。',
       user: buildProspectOutreachPrompt(prospect, channel, text(body.goal)),
       maxTokens: 800,
       signal: AbortSignal.timeout(60_000),
-    })
+    }, preferred)
     return this.store.mutate((next) => {
       const row = next.prospects.find(item => item.id === id)
       if (!row) throw new Error('潜客不存在')

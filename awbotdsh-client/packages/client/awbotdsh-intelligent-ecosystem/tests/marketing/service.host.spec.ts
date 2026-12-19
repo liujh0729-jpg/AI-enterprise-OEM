@@ -652,4 +652,20 @@ describe('marketing service', () => {
       app.dispose()
     }
   })
+
+  it('keeps appearance across settings saves and falls back on unknown values', async () => {
+    const { service: app } = await service()
+    try {
+      await app.updateSettings({ appearance: 'dark' })
+      expect(app.getSettings().appearance).toBe('dark')
+      // 只改模型绑定不应把外观重置回 follow。
+      await app.updateSettings({ parserSelection: null })
+      expect(app.getSettings().appearance).toBe('dark')
+      // 非法外观回落到上一次的合法值。
+      await app.updateSettings({ appearance: 'purple' })
+      expect(app.getSettings().appearance).toBe('dark')
+    } finally {
+      app.dispose()
+    }
+  })
 })

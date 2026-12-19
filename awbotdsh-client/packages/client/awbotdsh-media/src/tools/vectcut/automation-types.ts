@@ -53,6 +53,8 @@ export interface AutomationInput {
   readonly openEditor: boolean
   readonly templateId: string
   readonly install: boolean
+  /** 文本模型（`provider|model` 或 model）；空串表示跟随创作/全局默认。 */
+  readonly model: string
 }
 
 export interface AutomationSegment {

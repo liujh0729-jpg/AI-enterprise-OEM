@@ -70,17 +70,23 @@ Page({
 
   onSaveBase() {
     const value = String(this.data.apiBase || "").trim();
-    if (value && !/^https?:\/\//i.test(value)) {
-      wx.showToast({ title: "地址需以 http:// 或 https:// 开头", icon: "none" });
+    try {
+      session.setApiBase(value);
+    } catch (error) {
+      wx.showToast({ title: error.message, icon: "none" });
       return;
     }
-    session.setApiBase(value);
     this.refreshBase();
     wx.showToast({ title: value ? "已保存" : "已恢复出包地址" });
   },
 
   onResetBase() {
-    session.setApiBase("");
+    try {
+      session.setApiBase("");
+    } catch (error) {
+      wx.showToast({ title: error.message, icon: "none" });
+      return;
+    }
     this.refreshBase();
     wx.showToast({ title: "已恢复出包地址" });
   },

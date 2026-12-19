@@ -101,6 +101,9 @@ export function repositoryGitDirty(root: string): boolean | undefined {
     cwd: root,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
+    // Only emptiness matters, but a checkout with a large untracked tree exceeds the 1 MiB default and
+    // spawnSync then fails with ENOBUFS.
+    maxBuffer: 256 * 1024 * 1024,
   })
   if (status.error !== undefined) throw status.error
   if (status.status !== 0) {

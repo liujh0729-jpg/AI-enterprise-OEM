@@ -41,6 +41,38 @@ const ERROR_FILE_NOT_FOUND = 2
 const ERROR_PATH_NOT_FOUND = 3
 const ERROR_ACCESS_DENIED = 5
 
+/** Byte offset of the DACL pointer inside a self-relative security descriptor (after Revision, Control, Owner, Group, Sacl). */
+const DESCRIPTOR_DACL_OFFSET = 16
+/** First ACE's offset inside an ACL (AclRevision, Sbz1, AclSize, AceCount, Sbz2 precede it). */
+const ACL_HEADER_SIZE = 8
+/** ACE type of an allowed-access entry (a deny entry shares its Mask@4 / inline SID@8 layout but removes access). */
+const ACCESS_ALLOWED_ACE_TYPE = 0
+
+/**
+ * Access mask bits that let a trustee modify a file or its protection:
+ * FILE_WRITE_DATA, FILE_APPEND_DATA, FILE_WRITE_EA, FILE_WRITE_ATTRIBUTES, FILE_DELETE_CHILD,
+ * DELETE, WRITE_DAC, WRITE_OWNER, plus the GENERIC_WRITE and GENERIC_ALL aliases a DACL may store verbatim.
+ */
+const WRITE_ACCESS_MASK = 0x00000002 | 0x00000004 | 0x00000010 | 0x00000100 | 0x00000040
+  | 0x00010000 | 0x00040000 | 0x00080000 | 0x40000000 | 0x10000000
+
+/**
+ * Well-known principals that stand for "any local account or any caller" and must therefore hold no write
+ * access to a private file. Spelled as icacls prints them so the failure reads like the tool's own output.
+ */
+const BROAD_TRUSTEES: ReadonlyMap<string, string> = new Map([
+  ['S-1-1-0', 'Everyone'],
+  ['S-1-2-0', 'LOCAL'],
+  ['S-1-2-1', 'CONSOLE LOGON'],
+  ['S-1-5-2', 'NETWORK'],
+  ['S-1-5-4', 'INTERACTIVE'],
+  ['S-1-5-7', 'ANONYMOUS LOGON'],
+  ['S-1-5-11', 'Authenticated Users'],
+  ['S-1-5-32-545', 'Users'],
+  ['S-1-5-32-546', 'Guests'],
+  ['S-1-5-32-555', 'Remote Desktop Users'],
+])
+
 let bindings: Win32Bindings | undefined
 
 async function win32(): Promise<Win32Bindings> {
@@ -97,6 +129,72 @@ export async function readFileDaclWin32(path: string): Promise<Buffer> {
     throw win32Error('GetFileSecurityW', api.getLastError(), path)
   }
   return descriptor.subarray(0, needed[0])
+}
+
+/**
+ * Render the inline SID of an ACE as its string form (`S-1-5-21-...`). The SID starts at the ACE's
+ * `aceOffset` and is Revision@0, SubAuthorityCount@1, 6 big-endian authority bytes@2, then uint32
+ * sub-authorities@8.
+ * @param descriptor - the self-relative security descriptor.
+ * @param aceOffset - byte offset of the SID inside `descriptor`.
+ * @returns the SID string, or undefined when the declared sub-authority count overruns the descriptor.
+ */
+function sidStringAt(descriptor: Buffer, aceOffset: number): string | undefined {
+  const count = descriptor.readUInt8(aceOffset + 1)
+  if (aceOffset + 8 + count * 4 > descriptor.length) return undefined
+  // The authority is 6 bytes but values above 2^32 only exist for SIDs no Windows principal uses here.
+  const authority = descriptor.readUInt32BE(aceOffset + 4)
+  const parts = [`S-${descriptor.readUInt8(aceOffset)}`, String(authority)]
+  for (let index = 0; index < count; index++) parts.push(String(descriptor.readUInt32LE(aceOffset + 8 + index * 4)))
+  return parts.join('-')
+}
+
+/**
+ * Assert that a file's DACL grants no write access to a broad trustee (Everyone, Users,
+ * Authenticated Users, INTERACTIVE, ...), so its inherited protection is not the only thing keeping
+ * other local accounts from reading or replacing it.
+ *
+ * Read-only: the DACL is read through {@link readFileDaclWin32} and never modified. Only allow ACEs
+ * naming a {@link BROAD_TRUSTEES} principal with any {@link WRITE_ACCESS_MASK} bit are rejected;
+ * denials, owner/Administrators/SYSTEM grants and unrelated capability SIDs pass. This is a coarse
+ * check, not a full access evaluation: it does not resolve group membership or inherited deny ordering.
+ *
+ * Windows only in effect: it inspects a DACL, which is the mechanism protecting files on Windows
+ * (POSIX callers check mode bits instead).
+ * @param path - existing file whose DACL is checked.
+ * @throws Error naming the offending trustees and the `icacls` command that removes their inheritance.
+ */
+export async function assertPrivateFileWin32(path: string): Promise<void> {
+  const descriptor = await readFileDaclWin32(path)
+  const offenders = new Set<string>()
+  const daclOffset = descriptor.readUInt32LE(DESCRIPTOR_DACL_OFFSET)
+  if (daclOffset !== 0) {
+    const aclSize = descriptor.readUInt16LE(daclOffset + 2)
+    const aceCount = descriptor.readUInt16LE(daclOffset + 4)
+    const end = Math.min(daclOffset + aclSize, descriptor.length)
+    let offset = daclOffset + ACL_HEADER_SIZE
+    for (let index = 0; index < aceCount && offset + ACL_HEADER_SIZE <= end; index++) {
+      const aceSize = descriptor.readUInt16LE(offset + 2)
+      if (aceSize < ACL_HEADER_SIZE || offset + aceSize > end) break
+      const aceType = descriptor.readUInt8(offset)
+      const mask = descriptor.readUInt32LE(offset + 4)
+      if (aceType === ACCESS_ALLOWED_ACE_TYPE && (mask & WRITE_ACCESS_MASK) !== 0) {
+        const sid = sidStringAt(descriptor, offset + 8)
+        const name = sid === undefined ? undefined : BROAD_TRUSTEES.get(sid)
+        if (name !== undefined) offenders.add(name)
+      }
+      offset += aceSize
+    }
+  }
+  if (offenders.size === 0) return
+  const names = [...offenders].join(', ')
+  // /inheritance:r drops inherited entries, /grant:r restores the owner, /remove:g drops explicit broad
+  // ones (/grant:r alone leaves an explicitly granted Authenticated Users ACE in place).
+  throw new Error(
+    `file is writable beyond its owner (DACL grants write to ${names}): ${path};`
+    + ` run "icacls \\"${path}\\" /inheritance:r /grant:r \\"%USERNAME%:(F)\\"`
+    + ' /remove:g *S-1-1-0 *S-1-2-0 *S-1-5-11 *S-1-5-4 *S-1-5-32-545" to restrict it to you',
+  )
 }
 
 /**

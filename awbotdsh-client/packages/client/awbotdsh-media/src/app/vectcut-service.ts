@@ -9,6 +9,7 @@ import {
 } from '../tools/vectcut/presets.js'
 import {
   createCustomTemplate,
+  customTemplateCoverFile,
   deleteCustomTemplate,
   listCustomTemplates,
   renameCustomTemplate,
@@ -63,6 +64,14 @@ type AutomationRecordWithJob = AutomationRecord & { jobId?: string }
 function libraryErrorText(area: string, reason: unknown): string {
   const detail = reason instanceof Error ? reason.message : String(reason)
   return `${area}读取失败：${detail}`
+}
+
+/** 模型网关里的模型标识：`provider|model`；不是该形状时返回 undefined（交给默认解析）。 */
+function parseModelSelection(value: string): { provider: string; model: string } | undefined {
+  const raw = value.trim()
+  const index = raw.indexOf('|')
+  if (index <= 0 || index === raw.length - 1) return undefined
+  return { provider: raw.slice(0, index), model: raw.slice(index + 1) }
 }
 
 /** Tools 上下文（VectCut 分支）：AI 剪映自动化、草稿、预设与编辑器。 */
@@ -404,6 +413,9 @@ export class VectcutService extends AppService {
           aspect: asText(body.aspect) || undefined,
           targetDurationSec: body.targetDurationSec === undefined ? undefined : Number(body.targetDurationSec),
           mediaHint: asText(body.mediaHint) || undefined,
+          coverPath: asText(body.coverPath) || undefined,
+          coverKind: asText(body.coverKind) || undefined,
+          sections: body.sections === undefined ? undefined : body.sections,
         }),
       }
     }
@@ -413,11 +425,76 @@ export class VectcutService extends AppService {
     if (action === 'rename') {
       return { ok: true, template: await renameCustomTemplate(asText(body.id), asText(body.name)) }
     }
-    throw new Error('不支持的模板操作：只支持 create、delete、rename')
+    if (action === 'ai-plan') {
+      return { ok: true, draft: await this.planTemplateWithAi(body) }
+    }
+    throw new Error('不支持的模板操作：只支持 create、ai-plan、delete、rename')
+  }
+
+  /**
+   * AI 创建模板：按用户描述生成「我的模板」草稿（不落盘，用户确认后再 create）。
+   *
+   * 文本模型由用户自选（`model`），留空走创作默认/全局默认；输出必须是 JSON，
+   * 校验失败把错误回喂模型重试，最多两次。
+   */
+  private async planTemplateWithAi(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const request = asText(body.request)
+    if (!request) throw new Error('请描述想要的模板，例如「30 秒竖屏口播，节奏快，带封面」')
+    const model = asText(body.model)
+    const system = [
+      '你是短视频模板设计师。根据用户需求输出一个 JSON 对象，不要解释。',
+      '字段：{"name":"模板名","type":"voiceover|storyboard|montage","aspect":"9:16|16:9|1:1|4:3|3:4|4:5|21:9",',
+      ' "targetDurationSec":5-1800,"brief":"给生成模型看的制作说明，写清镜头结构、节奏、字幕与配乐要点",',
+      ' "mediaHint":"建议的素材形态"}',
+      'type 含义：voiceover=口播，storyboard=图文，montage=混剪。',
+    ].join('\n')
+    let lastError = ''
+    // 用户自选的文本模型：`provider/model` 或纯模型 id，从模型网关里解析。
+    const selection = model ? parseModelSelection(model) : undefined
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const user = attempt === 0 ? request : `${request}\n\n上一次输出无效（${lastError}）。请重新输出完整 JSON。`
+      const reply = await this.llm.complete({
+        system,
+        user,
+        maxTokens: 3000,
+        purpose: 'plan',
+        ...(selection ? { selection } : {}),
+      })
+      try {
+        const { parseJsonReply } = await import('../llm.js')
+        const parsed = parseJsonReply(reply)
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('需要 JSON 对象')
+        const draft = parsed as Record<string, unknown>
+        const type = asText(draft.type)
+        if (!['voiceover', 'storyboard', 'montage'].includes(type)) throw new Error('type 必须是 voiceover / storyboard / montage')
+        const aspect = asText(draft.aspect)
+        if (!['9:16', '16:9', '1:1', '4:3', '3:4', '4:5', '21:9'].includes(aspect)) throw new Error('aspect 不受支持')
+        const duration = Math.round(Number(draft.targetDurationSec))
+        if (!Number.isFinite(duration) || duration < 5 || duration > 1800) throw new Error('targetDurationSec 必须在 5-1800')
+        const name = asText(draft.name).slice(0, 80)
+        if (!name) throw new Error('缺少 name')
+        return {
+          name,
+          type,
+          aspect,
+          targetDurationSec: duration,
+          brief: asText(draft.brief).slice(0, 8000),
+          mediaHint: asText(draft.mediaHint).slice(0, 200),
+        }
+      } catch (error) {
+        lastError = error instanceof Error ? error.message : String(error)
+      }
+    }
+    throw new Error(`AI 模板草稿生成失败：模型输出无法校验。${lastError}`)
   }
 
   vectcutDraftCover(id: string): string {
     return draftCoverFile(id)
+  }
+
+  /** 自建模板封面的本机文件；没有封面返回 null。 */
+  async vectcutTemplateCover(id: string): Promise<{ file: string; kind: 'video' | 'image' } | null> {
+    return customTemplateCoverFile(id)
   }
 
   async vectcutDraftAction(body: Record<string, unknown>): Promise<Record<string, unknown>> {

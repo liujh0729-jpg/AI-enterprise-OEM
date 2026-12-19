@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  firstSender, flattenUids, MAIL_PORTS, plainBody, probeIncoming, probeOutgoing, receiveImap, receivePop3, sendViaSmtp,
+  buildDraftRaw,
+  firstSender, flattenUids, MAIL_PORTS, plainBody, probeIncoming, probeOutgoing, receiveImap, receivePop3,
+  searchImap, sendViaSmtp, createFolder, deleteFolder, listFolders, renameFolder,
   type ImapClientLike, type ImapFetchLike, type ParsedMessage, type PopLines, type SmtpTransportLike,
 } from '../../src/mail/mail-net.ts'
 import { fetchStream } from './fetch-stream.ts'
@@ -212,11 +214,30 @@ describe('receivePop3', () => {
     await expect(receivePop3(lines, async () => message(), account(), options())).rejects.toThrow('无法读取邮件：连接已断开')
   })
 
+  it('ends the POP3 session even when a step fails', async () => {
+    // 口令错误时若直接抛出，socket 会一直挂着；finally 里必须关掉会话。
+    const lines = popLines(['+OK hi', '+OK u', '-ERR bad pass'])
+    await expect(receivePop3(lines, async () => message(), account(), options())).rejects.toThrow('口令错误')
+    expect(lines.sent.at(-1)).toBe('END')
+  })
+
   it('ignores listing rows that are not pairs', async () => {
     const lines = popLines([...login, 'single', '', '2 8', '.', '+OK top', 'From: a@b.test', '.', '+OK bye'])
     const mails = await receivePop3(lines, async () => message(), account(), options([], false))
     expect(mails.map(row => row.uid)).toEqual(['8'])
     expect(lines.sent.some(line => line.startsWith('DELE'))).toBe(false)
+  })
+})
+
+describe('buildDraftRaw', () => {
+  it('collapses newlines in recipient fields so no extra header can be injected', () => {
+    const raw = buildDraftRaw({ name: '我', address: 'me@corp.test' }, {
+      to: 'a@b.test\r\nBcc: hidden@evil.test', cc: 'c@d.test\nX-Evil: 1', subject: '主题', body: '正文',
+    })
+    const headerBlock = raw.slice(0, raw.indexOf('\r\n\r\n'))
+    expect(headerBlock).toContain('To: a@b.test Bcc: hidden@evil.test')
+    expect(headerBlock).toContain('Cc: c@d.test X-Evil: 1')
+    expect(headerBlock.split('\r\n').filter(line => /^(?:Bcc|X-Evil):/.test(line))).toEqual([])
   })
 })
 
@@ -248,6 +269,62 @@ describe('sendViaSmtp', () => {
     expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({ secure: false, from: 'me@corp.test' }))
     await sendViaSmtp(transport, account({ encryption: 'NONE', smtpPort: null }), draft, 'pw')
     expect(sendMail).toHaveBeenLastCalledWith(expect.objectContaining({ ignoreTLS: true, port: MAIL_PORTS.smtpTls }))
+  })
+
+  it('carries In-Reply-To and References headers for a reply', async () => {
+    const sendMail = vi.fn(async () => ({}))
+    const transport: SmtpTransportLike = { sendMail, verify: vi.fn(async () => true) }
+    await sendViaSmtp(transport, account(), {
+      ...draft, inReplyTo: '<m1@corp.test>', references: '<m0@corp.test> <m1@corp.test>',
+    }, 'pw')
+    expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({
+      headers: expect.objectContaining({
+        'In-Reply-To': '<m1@corp.test>', References: '<m0@corp.test> <m1@corp.test>',
+      }),
+    }))
+    await sendViaSmtp(transport, account(), draft, 'pw')
+    const headers = (sendMail.mock.calls[1] as unknown as [{ headers: Record<string, unknown> }])[0].headers
+    expect(headers['In-Reply-To']).toBeUndefined()
+    expect(headers.References).toBeUndefined()
+  })
+})
+
+describe('folder listing and mutations', () => {
+  it('lists folders with their status unread count, skipping rows without a path', async () => {
+    const { client } = imapClient([])
+    client.list = async () => [{ path: 'INBOX', name: 'INBOX' }, { name: '无路径' }, { path: 'Archive', name: 'Archive' }]
+    client.status = async (path: string) => {
+      if (path === 'Archive') throw new Error('STATUS 不支持')
+      return { unseen: 3, messages: 10 }
+    }
+    expect(await listFolders(client)).toEqual([
+      { path: 'INBOX', name: 'INBOX', unseen: 3 },
+      { path: 'Archive', name: 'Archive' },
+    ])
+    await expect(listFolders(imapClient([]).client)).rejects.toThrow('当前邮箱不支持文件夹列表')
+  })
+
+  it('creates, renames and deletes through the optional client capabilities', async () => {
+    const { client } = imapClient([])
+    const create = vi.fn(async () => undefined)
+    const rename = vi.fn(async () => undefined)
+    const remove = vi.fn(async () => undefined)
+    client.mailboxCreate = create
+    client.mailboxRename = rename
+    client.mailboxDelete = remove
+    await createFolder(client, 'Projects')
+    await renameFolder(client, 'Projects', 'Projects/2026')
+    await deleteFolder(client, 'Projects/2026')
+    expect(create).toHaveBeenCalledWith('Projects')
+    expect(rename).toHaveBeenCalledWith('Projects', 'Projects/2026')
+    expect(remove).toHaveBeenCalledWith('Projects/2026')
+  })
+
+  it('explains in Chinese when the client cannot mutate folders', async () => {
+    const { client } = imapClient([])
+    await expect(createFolder(client, 'X')).rejects.toThrow('当前邮箱不支持新建文件夹')
+    await expect(renameFolder(client, 'X', 'Y')).rejects.toThrow('当前邮箱不支持重命名文件夹')
+    await expect(deleteFolder(client, 'X')).rejects.toThrow('当前邮箱不支持删除文件夹')
   })
 })
 
@@ -342,5 +419,42 @@ describe('branches the happy path never reaches', () => {
     expect(await probeIncoming(async () => {
       throw new Error('无法解析主机')
     }, account())).toEqual({ ok: false, message: '无法解析主机' })
+  })
+})
+
+describe('server-side search', () => {
+  it('searches subject, sender and body and returns header rows', async () => {
+    const search = vi.fn(async () => [[5]])
+    const client: ImapClientLike = {
+      connect: vi.fn(async () => undefined),
+      mailboxOpen: vi.fn(async () => ({})),
+      search,
+      fetch: sequence => fetchStream([{
+        uid: 5,
+        flags: new Set(['\\Seen', '\\Flagged']),
+        envelope: { subject: '合同评审', from: [{ address: 'peer@other.test', name: '对方' }], date: new Date('2026-12-05T08:00:00.000Z') },
+      }].filter(row => String(row.uid) === sequence) as ImapFetchLike[]),
+      messageFlags: vi.fn(async () => undefined),
+      logout: vi.fn(async () => undefined),
+    }
+    const rows = await searchImap(client, '合同', 10)
+    expect(search).toHaveBeenCalledWith(
+      { or: [{ subject: '合同' }, { from: '合同' }, { body: '合同' }] }, { uid: true })
+    expect(rows).toEqual([{
+      uid: 5, key: 'uid:INBOX:5', subject: '合同评审', fromAddress: 'peer@other.test', fromName: '对方',
+      receivedAt: '2026-12-05T08:00:00.000Z', unread: false, starred: true,
+    }])
+  })
+
+  it('returns nothing for an empty query', async () => {
+    const client: ImapClientLike = {
+      connect: vi.fn(async () => undefined),
+      mailboxOpen: vi.fn(async () => ({})),
+      search: vi.fn(async () => []),
+      fetch: () => fetchStream([]),
+      messageFlags: vi.fn(async () => undefined),
+      logout: vi.fn(async () => undefined),
+    }
+    expect(await searchImap(client, '   ')).toEqual([])
   })
 })

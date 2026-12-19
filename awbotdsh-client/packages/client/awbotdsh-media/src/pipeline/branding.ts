@@ -4,6 +4,7 @@
  * 能力划分参考 autoclip（MIT）的 output_branding.py 与 OpenMontage（AGPLv3）
  * 的 showcase_card.py，独立实现。
  */
+import { escapeFilterQuoted, quoteFilterPath } from '../media/filter-escape.js'
 
 /** 角标水印位置。 */
 export type WatermarkCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
@@ -60,13 +61,17 @@ export function outroArgs(
   input: string,
   spec: BrandingSpec,
   canvas: { width: number; height: number },
+  options: { readonly textFilePath?: string } = {},
 ): { args: string[]; durationSec: number } | null {
   const text = (spec.outroText ?? '').trim()
   if (!text) return null
   const durationSec = Math.min(15, Math.max(0.5, spec.outroSec ?? 2.5))
   const fontSize = Math.round(canvas.height / 18)
-  const escaped = text.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/:/g, '\\:').replace(/%/g, '\\%')
-  const card = `color=c=0x14131A:s=${canvas.width}x${canvas.height}:d=${durationSec.toFixed(2)},drawtext=text='${escaped}':fontcolor=white:fontsize=${fontSize}:x=(w-text_w)/2:y=(h-text_h)/2:enable='between(t\\,0\\,${durationSec.toFixed(2)})'[card]`
+  // 文本优先走 textfile=：片尾文字来自用户，内联时 `'`、`%`、`:` 都会变成滤镜语法。
+  const textOption = options.textFilePath
+    ? `textfile=${quoteFilterPath(options.textFilePath)}`
+    : `text='${escapeFilterQuoted(text)}'`
+  const card = `color=c=0x14131A:s=${canvas.width}x${canvas.height}:d=${durationSec.toFixed(2)},drawtext=${textOption}:fontcolor=white:fontsize=${fontSize}:x=(w-text_w)/2:y=(h-text_h)/2:enable='between(t\\,0\\,${durationSec.toFixed(2)})'[card]`
   const filter = '[card]format=yuv420p[o];[0:v][o]concat=n=2:v=1:a=0[v]'
   return { args: ['-y', '-i', input, '-filter_complex', `${card};${filter}`, '-map', '[v]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p'], durationSec }
 }

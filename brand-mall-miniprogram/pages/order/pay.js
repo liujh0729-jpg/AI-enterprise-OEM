@@ -96,16 +96,37 @@ Page({
           throw { message: "商家还未完成微信支付配置，请改用线下支付" };
         }
         return new Promise((resolve, reject) => {
+          // signType 由后端下发：端上不回落默认值，缺字段直接说明缺什么。
+          const missing = [];
+          if (!params.timeStamp) missing.push("timeStamp");
+          if (!params.nonceStr) missing.push("nonceStr");
+          if (!params.package) missing.push("package");
+          if (!params.signType) missing.push("signType");
+          if (!params.paySign) missing.push("paySign");
+          if (missing.length) {
+            reject(
+              new Error(
+                "支付参数不完整（缺少 " + missing.join("、") + "），请返回订单页重新发起支付",
+              ),
+            );
+            return;
+          }
           wx.requestPayment({
             timeStamp: params.timeStamp,
             nonceStr: params.nonceStr,
             package: params.package,
-            signType: params.signType || "RSA",
+            signType: params.signType,
             paySign: params.paySign,
             success: resolve,
             // 用户主动取消不算失败：留在收银台，让他可以改线下或稍后再付。
             fail(err) {
-              reject(err);
+              const raw = (err && err.errMsg) || "";
+              const cancelled = raw.indexOf("cancel") >= 0;
+              const error = new Error(cancelled ? "已取消支付" : "支付未完成，请重试");
+              error.cancelled = cancelled;
+              // 微信原文只挂在错误对象上供排查，不直接回显给用户。
+              error.errMsg = raw;
+              reject(error);
             },
           });
         });
@@ -118,12 +139,13 @@ Page({
       })
       .catch((error) => {
         this.setData({ paying: false });
-        const message = (error && error.errMsg) || (error && error.message) || "支付未完成";
-        if (message.indexOf("cancel") >= 0 || message.indexOf("取消") >= 0) {
+        // 微信原文只用来判断「是不是用户取消」，不回显给用户。
+        const raw = (error && error.errMsg) || "";
+        if ((error && error.cancelled) || raw.indexOf("cancel") >= 0 || raw.indexOf("取消") >= 0) {
           wx.showToast({ title: "已取消支付", icon: "none" });
           return;
         }
-        auth.showError({ message: message });
+        auth.showError({ message: (error && error.message) || "支付未完成" });
       });
   },
 

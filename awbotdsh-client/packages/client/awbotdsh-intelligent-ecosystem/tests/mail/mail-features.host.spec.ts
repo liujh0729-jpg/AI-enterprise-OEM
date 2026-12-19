@@ -54,6 +54,10 @@ function harness(options: {
   smtp?: SmtpTransportLike
   parse?: MailEngineDeps['parse']
   attachmentsDir?: string
+  schedule?: MailEngineDeps['schedule']
+  skill?: MailEngineDeps['skill']
+  listSkills?: MailEngineDeps['listSkills']
+  generation?: MailEngineDeps['generation']
 } = {}): Harness {
   const mailbox = store()
   mailbox.saveAccount({
@@ -76,7 +80,7 @@ function harness(options: {
       smtp: async () => options.smtp ?? { sendMail, verify: async () => undefined },
       secret: async () => 'pw',
     },
-    generation: {
+    generation: options.generation ?? {
       summarize: async () => '一句话摘要',
       draft: async () => ({ subject: 'Re: 标题', body: '草稿正文' }),
     },
@@ -88,6 +92,9 @@ function harness(options: {
     knowledge: async () => '',
   }
   if (options.attachmentsDir !== undefined) deps.attachmentsDir = options.attachmentsDir
+  if (options.schedule !== undefined) deps.schedule = options.schedule
+  if (options.skill !== undefined) deps.skill = options.skill
+  if (options.listSkills !== undefined) deps.listSkills = options.listSkills
   return { engine: new MailEngine(deps), mailbox, sendMail }
 }
 
@@ -158,6 +165,43 @@ describe('MailEngine light index and compose', () => {
     expect(await engine.handle('archive', { id: 'a1', key: 'mid:<m1@corp.test>', to: 'Archive' }))
       .toEqual({ moved: true })
     expect(move).toHaveBeenCalledWith('1', 'Archive')
+  })
+
+  it('creates, renames and deletes folders, returning the refreshed list', async () => {
+    const paths = ['INBOX']
+    const client = Object.assign(imapRows([]), {
+      list: async () => paths.map(path => ({ path, name: path })),
+      mailboxCreate: vi.fn(async (path: string) => { paths.push(path) }),
+      mailboxRename: vi.fn(async (path: string, newPath: string) => {
+        const at = paths.indexOf(path)
+        if (at >= 0) paths[at] = newPath
+      }),
+      mailboxDelete: vi.fn(async (path: string) => {
+        const at = paths.indexOf(path)
+        if (at >= 0) paths.splice(at, 1)
+      }),
+    })
+    const { engine } = harness({ client })
+    expect(await engine.handle('create-folder', { id: 'a1', path: 'Projects' }))
+      .toEqual([{ path: 'INBOX', name: 'INBOX' }, { path: 'Projects', name: 'Projects' }])
+    expect(await engine.handle('rename-folder', { id: 'a1', path: 'Projects', newPath: 'Archive' }))
+      .toEqual([{ path: 'INBOX', name: 'INBOX' }, { path: 'Archive', name: 'Archive' }])
+    expect(await engine.handle('delete-folder', { id: 'a1', path: 'Archive' }))
+      .toEqual([{ path: 'INBOX', name: 'INBOX' }])
+  })
+
+  it('refuses to delete or rename INBOX and requires a folder name', async () => {
+    const client = Object.assign(imapRows([]), {
+      list: async () => [{ path: 'INBOX', name: 'INBOX' }],
+      mailboxDelete: vi.fn(async () => undefined),
+      mailboxRename: vi.fn(async () => undefined),
+    })
+    const { engine } = harness({ client })
+    await expect(engine.handle('delete-folder', { id: 'a1', path: 'INBOX' })).rejects.toThrow('收件箱不能重命名或删除')
+    await expect(engine.handle('rename-folder', { id: 'a1', path: 'INBOX', newPath: 'X' }))
+      .rejects.toThrow('收件箱不能重命名或删除')
+    await expect(engine.handle('create-folder', { id: 'a1', path: '' })).rejects.toThrow('请填写文件夹名称')
+    await expect(engine.handle('rename-folder', { id: 'a1', path: 'X', newPath: '' })).rejects.toThrow('请填写新的文件夹名称')
   })
 
   it('refuses POP3 for message, folders and archive', async () => {
@@ -490,5 +534,211 @@ describe('MailEngine raw view, receipts and attachments', () => {
     await engine.handle('send-draft', { id: (mailbox.state.drafts[0] as { id: string }).id })
     expect((sendMail.mock.calls[0]?.[0] as Record<string, unknown>).attachments)
       .toEqual([{ path: file, filename: 'a.txt', contentType: 'text/plain' }])
+  })
+})
+
+describe('MailEngine sent copy and reply headers', () => {
+  const sentClient = (append: ReturnType<typeof vi.fn>): ImapClientLike => Object.assign(imapRows([]), {
+    list: async () => [
+      { path: 'INBOX', name: 'INBOX' },
+      { path: 'Sent', name: 'Sent', specialUse: '\\Sent' },
+    ],
+    append,
+  })
+
+  it('threads a reply and saves the sent copy into the Sent folder', async () => {
+    const append = vi.fn(async () => undefined)
+    const sendMail = vi.fn(async () => ({ messageId: '<reply@corp.test>' }))
+    const { engine, mailbox } = harness({
+      client: sentClient(append),
+      smtp: { sendMail, verify: async () => undefined },
+    })
+    const draft = await engine.handle('compose', {
+      accountId: 'a1', to: 'p@t.test', subject: 'Re: 标题', body: '回信',
+      inReplyTo: '<m1@corp.test>', references: '<m0@corp.test> <m1@corp.test>', sendNow: true,
+    }) as MailDraft
+    expect(draft.status).toBe('SENT')
+    expect(mailbox.draft(draft.id)?.inReplyTo).toBe('<m1@corp.test>')
+    const options = (sendMail.mock.calls[0] as unknown as [{ headers: Record<string, unknown> }])[0]
+    expect(options.headers).toMatchObject({
+      'In-Reply-To': '<m1@corp.test>', References: '<m0@corp.test> <m1@corp.test>',
+    })
+    expect(append).toHaveBeenCalledTimes(1)
+    const [folder, raw, flags] = append.mock.calls[0] as unknown as [string, string, string[]]
+    expect(folder).toBe('Sent')
+    expect(flags).toEqual(['\\Seen'])
+    expect(raw).toContain('In-Reply-To: <m1@corp.test>')
+    expect(raw).toContain('References: <m0@corp.test> <m1@corp.test>')
+  })
+
+  it('does not fail the send when the Sent copy cannot be saved', async () => {
+    const append = vi.fn(async () => {
+      throw new Error('OVERQUOTA')
+    })
+    const sendMail = vi.fn(async () => ({}))
+    const { engine, mailbox } = harness({
+      client: sentClient(append),
+      smtp: { sendMail, verify: async () => undefined },
+    })
+    const draft = mailbox.addDraft({ accountId: 'a1', subject: 's', body: 'b', toAddress: 'p@t.test' })
+    const result = await engine.handle('send-draft', { id: draft.id }) as { sent: boolean; sentCopyError?: string }
+    expect(result.sent).toBe(true)
+    expect(result.sentCopyError).toContain('空间不足')
+    expect(mailbox.draft(draft.id)?.status).toBe('SENT')
+    expect(sendMail).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('MailEngine AI reply settings', () => {
+  it('passes the instruction and skill contents into generation', async () => {
+    const draft = vi.fn(async () => ({ subject: 'Re: 标题', body: '草稿正文' }))
+    const skill = vi.fn(async (name: string) => name === '销售话术' ? '先确认收到，再报价。' : '')
+    const deps: MailEngineDeps = {
+      store: store(),
+      secrets: { get: async () => 'pw', set: async () => undefined, remove: async () => undefined },
+      channels: {
+        imap: async () => imapRows([message(1, '标题', 'peer@other.test')]),
+        pop3: async () => linesOf([]),
+        smtp: async () => ({ sendMail: async () => ({}), verify: async () => undefined }),
+        secret: async () => 'pw',
+      },
+      generation: { summarize: async () => '摘要', draft },
+      parse: async () => parsed(),
+      personas: async () => [],
+      knowledge: async () => '',
+      skill,
+    }
+    deps.store.saveAccount({ id: 'a1', email: 'me@corp.test', imapHost: 'imap.corp.test', smtpHost: 'smtp.corp.test' })
+    const engine = new MailEngine(deps)
+    deps.store.saveAutomation({
+      id: 'a1', actions: ['DRAFT'], instruction: '用商务语气', skills: ['销售话术', '不存在的技能'],
+    })
+    await engine.sync('a1')
+    expect(skill).toHaveBeenCalledWith('销售话术')
+    expect(draft).toHaveBeenCalledWith(
+      expect.objectContaining({ subject: '标题' }), null, '',
+      { instruction: '用商务语气', skills: [{ name: '销售话术', content: '先确认收到，再报价。' }] },
+    )
+  })
+
+  it('auto-sends the AI reply when the reply mode is send', async () => {
+    const sendMail = vi.fn(async () => ({}))
+    const { engine, mailbox } = harness({ smtp: { sendMail, verify: async () => undefined } })
+    mailbox.saveAutomation({ id: 'a1', actions: ['DRAFT'], replyMode: 'send' })
+    await engine.sync('a1')
+    expect(sendMail).toHaveBeenCalledTimes(1)
+    expect(mailbox.state.drafts[0]?.status).toBe('SENT')
+  })
+
+  it('keeps the reply as a draft in the default mode', async () => {
+    const sendMail = vi.fn(async () => ({}))
+    const { engine, mailbox } = harness({ smtp: { sendMail, verify: async () => undefined } })
+    mailbox.saveAutomation({ id: 'a1', actions: ['DRAFT'] })
+    await engine.sync('a1')
+    expect(sendMail).not.toHaveBeenCalled()
+    expect(mailbox.state.drafts[0]?.status).toBe('DRAFT')
+  })
+
+  it('creates a recurring sync task through the host scheduler', async () => {
+    const created: Array<Record<string, unknown>> = []
+    const { engine } = harness({
+      schedule: {
+        create: async (request) => { created.push(request as unknown as Record<string, unknown>); return { id: 'sched-1' } },
+        edit: async () => ({}),
+      },
+    })
+    expect(await engine.handle('schedule-sync', { id: 'a1', intervalMinutes: 30 }))
+      .toEqual({ created: true, id: 'sched-1' })
+    expect(created[0]).toMatchObject({
+      title: expect.stringContaining('AI 邮箱自动收信'),
+      timing: { kind: 'cron', cron: { expression: '*/30 * * * *' } },
+    })
+    expect(String(created[0]?.prompt)).toContain('a1')
+  })
+
+  it('refuses a sync task when the host has no scheduler', async () => {
+    const { engine } = harness()
+    await expect(engine.handle('schedule-sync', { id: 'a1' })).rejects.toThrow('自动化任务')
+  })
+
+  it('lists skills through the panel action', async () => {
+    const { engine } = harness({
+      listSkills: async () => [{ name: '销售话术', description: '报价与跟进' }],
+    })
+    expect(await engine.handle('skills', {})).toEqual([{ name: '销售话术', description: '报价与跟进' }])
+  })
+})
+
+describe('panel search with the server', () => {
+  it('merges server hits into the local search and keeps local rows on failure', async () => {
+    const client = Object.assign(imapRows([{
+      uid: 5, flags: new Set<string>(),
+      envelope: { subject: '合同 服务器', from: [{ address: 'srv@other.test' }], date: new Date('2026-12-05T09:00:00.000Z') },
+    }]), { search: vi.fn(async () => [[5]]) })
+    const { engine, mailbox } = harness({ client })
+    mailbox.mergeIndex('a1', [{
+      key: 'mid:<local@x.test>', subject: '合同 本地', fromAddress: 'peer@other.test', fromName: '对方',
+      receivedAt: '2026-12-05T08:00:00.000Z', unread: false, hasAttachments: false, folder: 'INBOX',
+    }])
+    const rows = await engine.handle('search', { query: '合同', accountId: 'a1' }) as Array<{ subject: string }>
+    expect(rows.map(row => row.subject)).toEqual(['合同 本地', '合同 服务器'])
+
+    const broken = Object.assign(imapRows([]), { search: vi.fn(async () => { throw new Error('Command failed') }) })
+    const second = harness({ client: broken })
+    second.mailbox.mergeIndex('a1', [{
+      key: 'mid:<keep@x.test>', subject: '合同 保留', fromAddress: 'peer@other.test', fromName: '对方',
+      receivedAt: '2026-12-05T08:00:00.000Z', unread: false, hasAttachments: false, folder: 'INBOX',
+    }])
+    const fallback = await second.engine.handle('search', { query: '合同', accountId: 'a1' }) as Array<{ subject: string }>
+    expect(fallback.map(row => row.subject)).toEqual(['合同 保留'])
+  })
+})
+describe('MailEngine reply memories and thread status', () => {
+  it('learns memories from an edited AI draft and skips unchanged text', async () => {
+    const learn = vi.fn(async () => [{ content: '报价用人民币含税', kind: 'fact' as const }])
+    const { engine, mailbox } = harness({
+      generation: { summarize: async () => 's', draft: async () => ({ subject: 'Re: x', body: 'b' }), learn },
+    })
+    expect(await engine.handle('learn-from-edit', {
+      id: 'a1', sender: 'peer@other.test', incoming: '请报价', draft: '好的', sent: '好的，人民币含税 1000 元',
+    })).toEqual({ learned: 1 })
+    expect(mailbox.state.memories[0]).toMatchObject({ content: '报价用人民币含税', scope: 'peer@other.test' })
+    expect(await engine.handle('learn-from-edit', {
+      id: 'a1', sender: 'peer@other.test', incoming: 'x', draft: '同样', sent: '同样',
+    })).toEqual({ learned: 0 })
+    expect(learn).toHaveBeenCalledTimes(1)
+  })
+
+  it('lists and removes memories from the panel actions', async () => {
+    const { engine, mailbox } = harness()
+    const memory = mailbox.addMemory({ accountId: 'a1', content: '签名用英文名', kind: 'fact', scope: '' })
+    const rows = await engine.handle('memories', { id: 'a1' }) as Array<{ id: string }>
+    expect(rows.map(row => row.id)).toEqual([memory.id])
+    expect(await engine.handle('remove-memory', { id: memory.id })).toEqual({ removed: true })
+  })
+
+  it('injects sender memories into the draft prompt', async () => {
+    const draft = vi.fn(async () => ({ subject: 'Re: 标题', body: '草稿正文' }))
+    const { engine, mailbox } = harness({
+      generation: { summarize: async () => 's', draft },
+    })
+    mailbox.addMemory({ accountId: 'a1', content: '对方是财务，称呼王老师', kind: 'fact', scope: 'peer@other.test' })
+    await engine.sync('a1')
+    expect(draft).toHaveBeenCalledWith(expect.anything(), null, '', expect.objectContaining({
+      instruction: expect.stringContaining('对方是财务，称呼王老师'),
+    }))
+  })
+
+  it('reports a thread as awaiting once we replied after it', async () => {
+    const { engine, mailbox } = harness()
+    mailbox.mergeIndex('a1', [{
+      key: 'mid:<t1@x.test>', subject: '合同', fromAddress: 'peer@other.test', fromName: '对方',
+      receivedAt: '2026-12-05T08:00:00.000Z', unread: false, hasAttachments: false, folder: 'INBOX',
+    }])
+    mailbox.addDraft({ accountId: 'a1', subject: 'Re: 合同', body: 'b', toAddress: 'peer@other.test', sendAt: null })
+    const sent = mailbox.state.drafts[0]
+    if (sent !== undefined) mailbox.markDraftSent(sent.id, '<sent@x.test>')
+    const threads = await engine.handle('threads', {}) as Array<{ status: string }>
+    expect(threads[0]?.status).toBe('awaiting')
   })
 })

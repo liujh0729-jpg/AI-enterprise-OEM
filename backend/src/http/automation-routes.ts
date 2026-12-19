@@ -541,10 +541,6 @@ export function registerAutomationRoutes(
       c.botHostController.fingerprints(i.user, i.param['hostId']),
     BotHost_modelGrant: async (i) =>
       c.botHostController.modelGrant(i.user, i.param['hostId']),
-    BotHost_saveModelGrant: async (i) =>
-      c.botHostController.saveModelGrant(i.user, i.param['hostId'], i.json),
-    BotHost_removeModelGrant: async (i) =>
-      c.botHostController.removeModelGrant(i.user, i.param['hostId']),
     BotHost_conversation: async (i) =>
       c.botHostController.conversation(i.user, i.param['hostId']),
     BotHost_send: async (i) =>

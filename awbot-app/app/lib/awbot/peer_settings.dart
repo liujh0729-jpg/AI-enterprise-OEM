@@ -11,14 +11,6 @@ import '../link/peer_link.dart';
 /// 电脑同步下来的模型在模型列表里的名字。
 const String peerSyncedModelName = 'AIPDD 电脑同步';
 
-/// 日志里的密钥形式：一个字符一个 `*`，只留末四位。
-String maskSecret(String value) {
-  final key = value.trim();
-  if (key.isEmpty) return '空';
-  if (key.length <= 4) return '*' * key.length;
-  return '${'*' * (key.length - 4)}${key.substring(key.length - 4)}';
-}
-
 /// 套用一份电脑设置：只同步 AIPDD Key；模型由手机本机决定，不接收电脑的模型配置。
 ///
 /// 返回是否落下：写入失败（例如引擎还没启动）时返回 false，调用方可以在下一轮同步重试。
@@ -32,7 +24,7 @@ Future<bool> applyPeerLinkSettings(
   if (key.isEmpty || key == currentApiKey()) return true;
   try {
     await setApiKey(key);
-    debugPrint('$peerLinkLogPrefix 已接收电脑的 AIPDD Key（掩码 ${maskSecret(key)}）');
+    debugPrint('$peerLinkLogPrefix 已接收并应用电脑的 AIPDD Key');
     return true;
   } on Object catch (error) {
     debugPrint('$peerLinkLogPrefix AIPDD Key 应用失败：$error');

@@ -7,7 +7,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
-import { basename, dirname, extname, join } from 'node:path'
+import { basename, dirname, extname, join, sep } from 'node:path'
 import { STAGE_SCHEMA_VERSION } from '../contract/stage.ts'
 import type { StageDocument, StageId, StageShot } from '../contract/stage.ts'
 import { emptyStageDocument, normalizeStageDocument } from '../stage/domain/normalize.ts'
@@ -307,9 +307,18 @@ export class StageService extends AppService {
     const buffer = Buffer.from(input.base64, 'base64')
     if (buffer.byteLength === 0) throw new Error('导出内容为空')
     if (buffer.byteLength > 2 * 1024 * 1024 * 1024) throw new Error('导出文件超过 2GB')
-    const relative = `${STAGE_RENDER_DIR}/${stageId}-${input.shotId || document.activeShotId}-${Date.now().toString(36)}.${extension}`
-    const absolute = join(projectDir(this.workspaceDir, projectId), relative)
-    await mkdir(join(projectDir(this.workspaceDir, projectId), STAGE_RENDER_DIR), { recursive: true })
+    // shotId 只接受该导演台里真实存在的镜头 id：它拼进文件名，不能是任意字符串。
+    const shotId = text(input.shotId) || document.activeShotId
+    if (!document.shots.some(shot => shot.id === shotId)) throw new Error(`镜头 ${shotId} 不属于导演台 ${stageId}`)
+    // zip（PNG 序列）不是白模素材可登记的媒体：在写文件前拒绝，避免留下孤儿文件。
+    if (extension !== 'mp4' && extension !== 'webm') {
+      throw new Error(`导出类型 ${input.mime} 不能登记为白模素材：请改用 MP4/WebM，或只在浏览器下载`)
+    }
+    const relative = `${STAGE_RENDER_DIR}/${stageId}-${shotId}-${Date.now().toString(36)}.${extension}`
+    const root = projectDir(this.workspaceDir, projectId)
+    const absolute = join(root, relative)
+    if (!absolute.startsWith(root + sep)) throw new Error('导出路径越界')
+    await mkdir(join(root, STAGE_RENDER_DIR), { recursive: true })
     await writeFile(absolute, buffer)
 
     const meta = [
@@ -318,7 +327,7 @@ export class StageService extends AppService {
       input.fps ? `${input.fps}fps` : '',
       input.codec ? `编码 ${input.codec}` : '',
     ].filter(Boolean).join(' · ')
-    const registered = await whiteModelRegisterLocal(this.workspaceDir, projectId, { file: relative, name: `${document.title}-${input.shotId || document.activeShotId}`, note: meta })
+    const registered = await whiteModelRegisterLocal(this.workspaceDir, projectId, { file: relative, name: `${document.title}-${shotId}`, note: meta })
     const { sourcePath: _omitted, ...asset } = registered.asset
     return { file: relative, url: `/drama-media/${projectId}/${relative}`, asset }
   }

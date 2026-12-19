@@ -1,4 +1,5 @@
 import type { ToolExecutor } from '../fields.js'
+import { modelFieldHint } from '../fields.js'
 import type { ToolRun, ToolFile } from '../run.js'
 import { count, text } from './shared.js'
 
@@ -154,7 +155,7 @@ export const motionBlockbusterExecutor: ToolExecutor = {
     },
     { key: 'duration', type: 'number', defaultValue: 6, min: 2, max: 30, label: { zh: '时长（秒）', en: 'Duration (seconds)' } },
     { key: 'fps', type: 'number', defaultValue: 12, min: 4, max: 24, label: { zh: '帧率', en: 'Frame rate' } },
-    { key: 'model_text', type: 'model', modelKind: 'text', label: { zh: '文本模型', en: 'Text model' } },
+    { key: 'model_text', type: 'model', modelKind: 'text', required: false, label: { zh: '文本模型', en: 'Text model' }, hint: modelFieldHint({ zh: '只在没有提供 HTML 时用于生成页面', en: 'Only used to build pages when no HTML is supplied' }) },
   ],
   run: runMotionBlockbuster,
 }

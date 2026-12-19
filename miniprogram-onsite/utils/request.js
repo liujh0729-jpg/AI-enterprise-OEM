@@ -1,5 +1,5 @@
-const session = require("./session");
-const core = require("./core");
+var session = require("./session");
+var core = require("./core");
 
 /**
  * C 端请求统一走这里（骨架在 utils/core.js）。
@@ -11,15 +11,18 @@ const core = require("./core");
 module.exports = core.createRequest({
   rawWhenNoCode: true,
   getSessionKey: session.storageKey,
-  getApiBase: () => session.getApiBase(),
-  getToken: (options) =>
-    options.agent ? session.getAgentToken() : options.staff ? session.getStaffToken() : session.getToken(),
-  clearSession: (options) => {
+  getApiBase: function () {
+    return session.getApiBase();
+  },
+  getToken: function (options) {
+    return options.agent ? session.getAgentToken() : options.staff ? session.getStaffToken() : session.getToken();
+  },
+  clearSession: function (options) {
     if (options.agent) session.clearAgentToken();
     else if (options.staff) session.clearStaffToken();
     else session.clearToken();
   },
   missingBaseMessage: "未配置服务器地址",
   unauthorizedMessage: "登录已过期，请重新进入小程序",
-  domainMessage: "服务器地址未在该小程序后台配置为合法域名",
+  domainMessage: "服务器地址未在该小程序后台配置为合法域名"
 });

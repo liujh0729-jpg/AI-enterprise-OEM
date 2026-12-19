@@ -9,7 +9,7 @@
 
 import { spawn } from 'node:child_process'
 import { open } from 'node:fs/promises'
-import { extname, join } from 'node:path'
+import { extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { projectDir } from '../store.js'
 import type { ProjectState } from '../types.js'
 
@@ -272,7 +272,10 @@ export async function recordProjectPixelSizes(
       cursor += 1
       const target = targets[index]
       if (target === undefined) return
-      const size = await mediaPixelSize(join(root, target.file)).catch(() => null)
+      const file = join(root, target.file)
+      const within = relative(resolve(root), resolve(file))
+      if (within === '' || within.startsWith('..') || isAbsolute(within)) continue
+      const size = await mediaPixelSize(file).catch(() => null)
       if (size === null) continue
       target.set(size)
       updated += 1

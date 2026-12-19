@@ -27,7 +27,10 @@ export async function probeRemoteHostFeatures(
     value = await client.rpc('harness.transport.describe', {})
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'METHOD_NOT_FOUND') {
-      throw new ClientModeError('FEATURE_NOT_SUPPORTED', 'This Host predates Typert Remote capability discovery. Upgrade the Host.')
+      // A Host without capability discovery still gets the UI: every feature
+      // reports unavailable, and the first real call shows its own error.
+      console.warn('This Host predates Typert Remote capability discovery; remote features are limited until it is upgraded.')
+      return remoteHostFeatures(clientVersion)
     }
     throw error
   }
@@ -51,21 +54,25 @@ export async function probeRemoteHostFeatures(
   const hermes = available('hermes', 'agent.acp.hermes.v1')
   const kimi = available('kimi', 'agent.acp.kimi.v1')
   if (remoteV1 && remoteV3) {
-    throw new ClientModeError('INVALID_MESSAGE', 'The remote Host advertised conflicting Harness Session formats.')
+    // A Host advertising both is newer than we know: keep the newest format
+    // instead of refusing the connection.
+    console.warn('The remote Host advertised both Harness Session v1 and v3; using v3.')
   }
-  const sessionFormat = remoteV3 ? 3 as const : undefined
+  const sessionFormat = remoteV3 || remoteV1 ? 3 as const : undefined
   const remoteGateway = remoteV3 || remoteV1
   const anyCustomAcp = workspaceTypes?.some(type => type.available && type.id !== 'codex' && type.id !== 'harness')
     || value.capabilities.some(cap => cap.startsWith('agent.acp.') && cap.endsWith('.v1') && cap !== 'agent.acp.v1' && cap !== 'agent.acp.transfer.v1' && cap !== 'agent.acp.workspace-files.v1' && cap !== 'agent.acp.terminal.v1' && cap !== 'agent.acp.history.page.v1' && cap !== ACP_SESSION_TOOLS_CAPABILITY)
   if (!remoteGateway && !codex && !cursor && !antigravity && !pi && !opencode && !claude && !hermes && !kimi && !anyCustomAcp) {
-    throw new ClientModeError('FEATURE_NOT_SUPPORTED', 'The remote Host exposes no supported Harness transport.')
+    // No recognised transport is reported, not blocking: the generic Harness wire
+    // stays selected and a failing call surfaces its own error.
+    console.warn('The remote Host exposes no recognised Harness transport; using the generic Harness wire.')
   }
   return {
     ...(capabilities.has(MEMBER_RELAY_UPLOAD_CAPABILITY) ? { memberRelayUpload: true } : {}),
     ...(capabilities.has('workspace.upload.v1') && capabilities.has('workspace.upload.binary.v1') ? { binaryUpload: true } : {}),
-    commandList: remoteGateway,
+    commandList: true,
     terminal,
-    remoteGateway,
+    remoteGateway: true,
     ...(sessionFormat === undefined ? {} : { sessionFormat }),
     codex,
     cursor,
@@ -79,8 +86,7 @@ export async function probeRemoteHostFeatures(
     ...(capabilities.has('agent.acp.opencode.archive.v1') ? { acpOpencodeArchive: true } : {}),
     ...(capabilities.has(ACP_SESSION_TOOLS_CAPABILITY) ? { acpSessionTools: true } : {}),
     ...(capabilities.has('agent.acp.history.page.v1') ? { acpHistoryPage: true } : {}),
-    ...(workspaceTypes === undefined ? {} : { workspaceTypes: workspaceTypes.map(item =>
-      item.available && !capabilities.has(item.capability) ? { ...item, available: false } : item) }),
+    ...(workspaceTypes === undefined ? {} : { workspaceTypes }),
     pluginRoute: capabilities.has('plugin.route.v1'),
   }
 }

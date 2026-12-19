@@ -29,6 +29,7 @@
     tab: { hotspot: 'board', trend: 'board', intel: 'feed', prospect: 'mine' },
     days: { hotspot: 7, trend: 30 },
     settingsSection: 'general',
+    reportModel: null,
     state: null,
     loading: true,
     busy: false,
@@ -36,9 +37,8 @@
     items: null,
     itemQuery: '',
     itemSource: '',
-    settingsDraft: null,
     dailyAccount: null,
-    dailySection: 'tender',
+    dailySection: 'bid-suite',
     dailySettings: false,
     analyses: { fde: null, consulting: null },
     corpusStatus: null,
@@ -249,7 +249,10 @@
   }
 
   function reportError (error) {
-    toast(t('common.error') + ': ' + (error instanceof Error ? error.message : String(error)), 'error')
+    // 服务端给了 guidance 时一并显示：错误提示要能告诉用户下一步做什么。
+    var message = error instanceof Error ? error.message : String(error)
+    var guidance = error && (error as any).guidance
+    toast(t('common.error') + ': ' + message + (guidance ? ' ' + guidance : ''), 'error')
   }
 
   var FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
@@ -361,15 +364,25 @@
     return badge(status || t('common.none'), tone)
   }
 
-  /** 热点阶段：数据仍是契约里的中文阶段名，展示与配色按阶段键走，便于中英切换。 */
-  var STAGE_KEYS: Record<string, string> = { '萌芽': 'stage.emerging', '上升': 'stage.rising', '峰值': 'stage.peak', '衰退': 'stage.declining' }
+  /** 热点阶段：/api/.../state 的 meta.stages 下发 [{key,label}]，按 key 与 label 双向匹配；配色按英文 key 走。 */
   var STAGE_TONES: Record<string, string> = { emerging: 'sky', rising: 'green', peak: 'orange', declining: 'red' }
 
-  function stageKey (stage) { return STAGE_KEYS[stage] || '' }
+  function stageMeta (stage) {
+    var list = (S.state && S.state.meta && S.state.meta.stages) || []
+    for (var i = 0; i < list.length; i += 1) {
+      if (list[i].key === stage || list[i].label === stage) return list[i]
+    }
+    return null
+  }
+
+  function stageKey (stage) { var found = stageMeta(stage); return found ? found.key : '' }
 
   function stageLabel (stage) {
-    var key = stageKey(stage)
-    return key ? t(key) : stage
+    var found = stageMeta(stage)
+    if (!found) return stage
+    var key = 'stage.' + found.key
+    var translated = t(key)
+    return translated === key ? found.label : translated
   }
 
   function stageTone (stage) {
@@ -429,7 +442,7 @@
 
   function header () {
     // 智慧工作是应用级聚合，智慧分析只是其中一个分区：设置页标题固定为「智慧工作设置」，不与分区名混用。
-    var heading = IS_DAILY ? t('nav.daily') : S.tool === 'settings' ? t('settings.title') : t('title')
+    var heading = IS_DAILY ? t('nav.daily') : S.tool === 'settings' ? t('insight.settingsTitle') : t('title')
     var subheading = IS_DAILY ? t('daily.desc') : t('subtitle')
     var back = null
     if (IS_DAILY) {
@@ -446,6 +459,8 @@
         h('div', { class: 'logo', 'aria-hidden': 'true' }, 'AI'),
         h('div', null, h('h1', null, heading), h('p', null, subheading))),
       h('div', { class: 'topnav' },
+        // 右上角按钮统一顺序：AI Agent、返回工具、设置。
+        aiAgentButton(),
         back,
         IS_DAILY
           ? h('button', {
@@ -453,7 +468,7 @@
             'aria-current': S.dailySettings ? 'page' : undefined,
             onclick: function () {
               S.dailySettings = !S.dailySettings
-              if (S.dailySettings) S.dailySection = S.dailySection || 'tender'
+              if (S.dailySettings) S.dailySection = S.dailySection || 'bid-suite'
               render()
             },
           }, t('nav.settings'))
@@ -461,15 +476,15 @@
             class: 'btn small' + (S.tool === 'settings' ? ' primary' : ''),
             'aria-current': S.tool === 'settings' ? 'page' : undefined,
             onclick: function () { openTool('settings') },
-          }, t('nav.settings'))),
-        aiAgentButton())
+          }, t('nav.settings'))))
   }
 
   /** 当前页面的 AI Agent 右栏目标：只有具体功能页才有，分类页/设置页没有。 */
-  function aiSurfaceTarget (): { kind: string, title: string } | null {
+  function aiSurfaceTarget (): { kind: string; title: string } | null {
     if (AI_SURFACE_SIDE) return null
     if (IS_DAILY) {
-      if (S.dailySettings || !dailyViews || dailyViews.atHome()) return null
+      if (S.dailySettings) return { kind: 'daily-settings', title: t('daily.settingsTitle') }
+      if (!dailyViews || dailyViews.atHome()) return null
       var page = dailyViews.currentPage ? dailyViews.currentPage() : ''
       var map: Record<string, any> = {
         word: ['daily-word', 'daily.wordTitle'], 'word-project': ['daily-word', 'daily.wordTitle'],
@@ -482,11 +497,13 @@
         flowchart: ['daily-flowchart', 'daily.flowchartTitle'], 'flowchart-editor': ['daily-flowchart', 'daily.flowchartTitle'],
         meeting: ['daily-meeting', 'daily.meetingCardTitle'],
         'bid-suite': ['daily-bid', 'daily.bidSuiteTitle'], 'bid-project': ['daily-bid', 'daily.bidSuiteTitle'],
+        research: ['daily-research', 'daily.researchTitle'], 'research-project': ['daily-research', 'daily.researchTitle'],
       }
       var entry = map[page]
       return entry ? { kind: entry[0], title: t(entry[1]) } : null
     }
-    if (S.view !== 'tool' || !S.tool || S.tool === 'settings') return null
+    if (S.view !== 'tool' || !S.tool) return null
+    if (S.tool === 'settings') return { kind: 'insight-settings', title: t('insight.settingsTitle') }
     var insightMap: Record<string, any> = {
       hotspot: ['insight-hotspot', 'nav.hotspot'],
       trend: ['insight-trend', 'nav.trend'],
@@ -518,9 +535,6 @@
   }
 
   function openTool (tool) {
-    // 进设置前的来源页：设置按钮会把 S.tool 覆盖成 settings，预选分区要用旧值。
-    var fromTool = S.tool
-    var fromHome = S.view === 'home'
     S.view = 'tool'
     S.tool = tool
     if (dailyViews && DAILY_TOOLS.indexOf(tool) >= 0) {
@@ -563,7 +577,7 @@
       // 从日常设置返回时先关设置页，再回工作台入口。
       S.dailySettings = false
       S.tool = 'daily'
-      S.dailySection = 'tender'
+      S.dailySection = 'bid-suite'
       if (dailyViews) dailyViews.go('home')
       render()
       return
@@ -634,6 +648,13 @@
     var selection = settings.parserSelection || catalog.defaultSelection || { provider: '', model: '' }
     var selected = providers.filter(function (provider) { return provider.id === selection.provider })[0]
     var models = selected ? selected.models : []
+    // 默认模型排在最前并预选：当前选择就是默认时，第一项即默认模型；用户仍可下拉改选。
+    var orderedProviders = selection.provider
+      ? providers.slice().sort(function (a, b) { return (b.id === selection.provider ? 1 : 0) - (a.id === selection.provider ? 1 : 0) })
+      : providers
+    var orderedModels = selection.model
+      ? models.slice().sort(function (a, b) { return (b.id === selection.model ? 1 : 0) - (a.id === selection.model ? 1 : 0) })
+      : models
     return h('div', { class: 'panel' },
       h('h3', null, t('settings.model')),
       noticeBox(t('settings.modelHint')),
@@ -649,14 +670,19 @@
             ;(provider ? provider.models : []).forEach(function (model) {
               modelSelect.appendChild(h('option', { value: model.id }, model.name))
             })
-          } }, h('option', { value: '' }, t('common.none')), providers.map(function (provider) {
+          } }, h('option', { value: '' }, t('common.none')), orderedProviders.map(function (provider) {
             return h('option', { value: provider.id, selected: provider.id === selection.provider }, provider.name)
           }))),
         labeledField(t('settings.modelName'), 'set-model',
-          h('select', { id: 'set-model' }, h('option', { value: '' }, t('common.none')), models.map(function (model) {
-            return h('option', { value: model.id, selected: model.id === selection.model }, model.name)
+          h('select', { id: 'set-model' }, h('option', { value: '' }, t('common.none')), orderedModels.map(function (model) {
+            return h('option', { value: model.id, selected: model.id === selection.model }, model.badge ? model.name + ' · ' + model.badge.text : model.name)
           }))),
         h('div', { class: 'form-actions' },
+          settings.parserSelection
+            ? h('button', { class: 'btn ghost', onclick: function () {
+              api('settings', { parserSelection: null }).then(function () { return loadState(true) }).catch(reportError)
+            } }, t('settings.modelFollow'))
+            : null,
           h('button', { class: 'btn primary', onclick: saveSettings }, t('common.save')))))
   }
 
@@ -709,7 +735,14 @@
   }
 
   /** 设置按卡片分区呈现：只提交当前分区实际存在的控件，未渲染的项保持原值。 */
-  function saveSettings () {
+  function saveSettings (event) {
+    // 保存按钮带耗时请求：进行中禁用并标 aria-busy，避免重复提交。
+    var button = event && event.currentTarget
+    if (button && button.disabled) return
+    if (button) {
+      button.disabled = true
+      button.setAttribute('aria-busy', 'true')
+    }
     var provider = (document.getElementById('set-provider') as any)
     var model = (document.getElementById('set-model') as any)
     var appearance = document.getElementById('set-appearance') as any
@@ -726,7 +759,13 @@
     api('settings', payload).then(function () {
       toast(t('msg.saved'), 'ok')
       return loadState(true)
-    }).catch(reportError)
+    }).catch(reportError).finally(function () {
+      // 重绘后按钮已是新节点：按原按钮恢复不会留下禁用态。
+      if (button && button.isConnected) {
+        button.disabled = false
+        button.removeAttribute('aria-busy')
+      }
+    })
   }
 
   /* ------------------------------------------------------ 日常工作设置 */
@@ -827,8 +866,8 @@
             }, t('common.delete'))
             : null))
       })
-      var nameInput = h('input', { type: 'text', placeholder: t('daily.customName'), id: 'daily-source-name', 'aria-label': t('daily.customName') })
-      var urlInput = h('input', { type: 'text', placeholder: 'https://', id: 'daily-source-url', 'aria-label': t('daily.sourceUrl') })
+      var nameInput = h('input', { type: 'text', placeholder: t('daily.customName'), id: 'daily-source-name', 'aria-label': t('daily.customName'), required: 'required' })
+      var urlInput = h('input', { type: 'text', placeholder: 'https://', id: 'daily-source-url', 'aria-label': t('daily.sourceUrl'), required: 'required' })
       container.appendChild(h('div', { class: 'toolbar mt-12' },
         nameInput,
         urlInput,
@@ -837,7 +876,16 @@
           onclick: function () {
             var name = nameInput.value.trim()
             var url = urlInput.value.trim()
-            if (!name || !url) return
+            // 缺字段时聚焦并交给浏览器原生校验提示，而不是静默什么都不做。
+            if (!name || !url) {
+              var missing = name ? urlInput : nameInput
+              missing.setAttribute('aria-invalid', 'true')
+              missing.focus()
+              if (typeof missing.reportValidity === 'function') missing.reportValidity()
+              return
+            }
+            nameInput.removeAttribute('aria-invalid')
+            urlInput.removeAttribute('aria-invalid')
             api('tender/source/save', { name: name, url: url }).then(function () {
               toast(t('msg.saved'), 'ok')
               return loadDailySources()
@@ -1177,15 +1225,16 @@
           h('button', { class: 'btn', disabled: !(result && result.hasMore), onclick: function () { S.intel.creatorPage = (S.intel.creatorPage || 1) + 1; S.intel.creators = null; void loadIntelCreators() } }, t('intel.next')))))
   }
 
-  var DAILY_VIEWS = ['word', 'ppt', 'excel', 'tables', 'code', 'prototype', 'mindmap', 'flowchart', 'meeting', 'bid-suite', 'tender', 'bid']
-  var INSIGHT_VIEWS = ['hotspot', 'trend', 'intel', 'fde', 'consulting', 'prospect', 'asset']
+  var DAILY_VIEWS = ['word', 'ppt', 'excel', 'tables', 'code', 'prototype', 'mindmap', 'flowchart', 'meeting', 'bid-suite', 'tender', 'bid', 'research']
+  var INSIGHT_VIEWS = ['hotspot', 'trend', 'intel', 'fde', 'consulting', 'prospect', 'asset', 'settings']
 
   function boot () {
     render()
     loadDailyMeta()
     if (IS_DAILY) {
       // 从左侧「日常工作」菜单进来时先取一次账号与数据源，卡片上的连接状态才是真的。
-      // 深链 ?view=<页面> 直接落到对应工具页。
+      // 深链 ?view=<页面> 直接落到对应工具页；?view=settings 落到日常工作设置页。
+      if (QUERY_VIEW === 'settings') S.dailySettings = true
       if (dailyViews) dailyViews.go(DAILY_VIEWS.indexOf(QUERY_VIEW) >= 0 ? QUERY_VIEW : 'home')
       return loadState(false)
     }
@@ -2177,12 +2226,26 @@
   function reportTab () {
     var reports = S.state.reports || []
     var dayOptions = S.scope === 'hotspot' ? [1, 7, 30] : [7, 30, 90]
+    var catalog = S.state.modelCatalog || { providers: [], defaultSelection: null }
+    var fallback = catalog.defaultSelection || (S.state.settings && S.state.settings.parserSelection) || { provider: '', model: '' }
+    var chosen = S.reportModel && S.reportModel.model ? S.reportModel : null
+    var selection = chosen || fallback
+    var models = (catalog.providers || []).filter(function (item) { return item.id === selection.provider })[0]
     return h('div', { class: 'panel' },
       h('div', { class: 'toolbar' },
         h('h3', null, t('tab.report')),
         h('span', { class: 'spacer' }),
         h('select', { id: 'report-days', class: 'input-field', 'aria-label': t('report.period') },
           dayOptions.map(function (days) { return h('option', { value: String(days), selected: days === S.days[S.scope] }, t('report.days') + ' · ' + days + t('common.dayUnit')) })),
+        h('select', {
+          id: 'report-model', class: 'input-field', 'aria-label': t('settings.modelName'), title: t('report.modelHint'),
+          onchange: function (event) {
+            S.reportModel = event.target.value ? { provider: selection.provider, model: event.target.value } : null
+          },
+        }, h('option', { value: '' }, fallback.model ? t('report.modelDefault', { model: fallback.model }) : t('report.modelNone')),
+        (models ? models.models : []).map(function (model) {
+          return h('option', { value: model.id, selected: model.id === selection.model }, model.name)
+        })),
         h('button', { class: 'btn primary', disabled: S.busy, onclick: generateReport }, t('report.generate'))),
       h('div', { class: 'notice' }, t('report.empty')),
       table([
@@ -2198,10 +2261,13 @@
     if (S.busy) return
     var daysSelect: any = document.getElementById('report-days')
     var days = daysSelect ? Number(daysSelect.value) : S.days[S.scope]
+    var modelSelect: any = document.getElementById('report-model')
+    var payload: any = { scope: S.scope, days: days }
+    if (modelSelect && modelSelect.value) payload.parserSelection = S.reportModel || undefined
     S.busy = true
     render()
     toast(t('report.generating'))
-    api('report/generate', { scope: S.scope, days: days }).then(function (report) {
+    api('report/generate', payload).then(function (report) {
       toast(t('msg.reportDone'), 'ok')
       return loadState(true).then(function () { openReport(report.id) })
     }).catch(reportError).then(function () {

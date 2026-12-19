@@ -66,6 +66,7 @@ export const apply = ctx => globalThis.__webStartupApply(ctx)
     '    publicUrl: !!js ctx.webStartup.publicUrl',
     '    trustedHosts: !!js ctx.webStartup.trustedHosts',
     '    tls: !!js ctx.webStartup.tls',
+    '    allowPlaintextLan: !!js ctx.webStartup.allowPlaintextLan',
     '- id: provider',
     `  name: ${pathToFileURL(join(dir, 'provider.mjs')).href}`,
     '',
@@ -110,6 +111,7 @@ describe('web command-line provider', () => {
       port: 8080,
       trustedHosts: ['lab.internal', 'lab-2.internal', '10.0.0.9'],
       tls: { certFile: 'fullchain.pem', keyFile: 'private-key.pem' },
+      allowPlaintextLan: false,
     })
     expect(observed.readerConfig).toEqual(values)
     expect(observed.exits).toEqual([])
@@ -127,12 +129,13 @@ describe('web command-line provider', () => {
 
   it('leaves deployment values to each consumer when flags omit them', async () => {
     const { values, observed } = await bootProvider([])
-    expect(values).toEqual({ openBrowser: true, trustedHosts: [] })
+    expect(values).toEqual({ openBrowser: true, trustedHosts: [], allowPlaintextLan: false })
     expect(observed.readerConfig).toEqual({
       host: '127.0.0.1',
       openBrowser: true,
       port: 3080,
       trustedHosts: [],
+      allowPlaintextLan: false,
     })
   })
 
@@ -164,6 +167,7 @@ describe('web command-line provider', () => {
       openBrowser: true,
       publicUrl: 'https://web.example/ui',
       trustedHosts: ['lab.internal'],
+      allowPlaintextLan: false,
     })
     expect(observed.readerConfig).toEqual({
       host: '127.0.0.1',
@@ -171,7 +175,15 @@ describe('web command-line provider', () => {
       port: 3080,
       publicUrl: 'https://web.example/ui',
       trustedHosts: ['lab.internal'],
+      allowPlaintextLan: false,
     })
+    expect(observed.exits).toEqual([])
+  })
+
+  it('publishes --allow-plaintext-lan as the listener plaintext opt-in', async () => {
+    const { values, observed } = await bootProvider(['--host', '10.0.0.7', '--allow-plaintext-lan'])
+    expect(values).toEqual({ host: '10.0.0.7', openBrowser: true, trustedHosts: [], allowPlaintextLan: true })
+    expect(observed.readerConfig).toMatchObject({ host: '10.0.0.7', allowPlaintextLan: true })
     expect(observed.exits).toEqual([])
   })
 

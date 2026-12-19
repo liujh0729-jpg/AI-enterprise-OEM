@@ -114,6 +114,9 @@ Page({
     }
     if (order.status === "PENDING_PAYMENT" || order.status === "PAID" || order.status === "SHIPPED") {
       this.pollTimer = setInterval(() => {
+        // 上一次轮询未返回时跳过，慢网络下避免请求叠加。
+        if (this.polling) return;
+        this.polling = true;
         api
           .order(this.data.id)
           .then((fresh) => {
@@ -124,7 +127,17 @@ Page({
               this.stopTimers();
             }
           })
-          .catch(() => {});
+          .catch((error) => {
+            // 401：令牌已被清掉（静默重登也失败），继续轮询只会每 10 秒重复失败。
+            if (error && error.code === 401) {
+              this.stopTimers();
+              this.setData({ error: "登录已过期，请退出后重新进入" });
+            }
+            // 其余网络错误不打断，下一个周期重试。
+          })
+          .then(() => {
+            this.polling = false;
+          });
       }, 10000);
     }
   },

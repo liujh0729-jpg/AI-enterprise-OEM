@@ -351,7 +351,7 @@ class _DirectSectionState extends ConsumerState<_DirectSection> {
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
                     child: Text(
-                      '本机机器码 ${state.machineCode}',
+                      l10n.awbotMachineCode(state.machineCode),
                       style: TextStyle(color: colors.textTertiary),
                     ),
                   ),

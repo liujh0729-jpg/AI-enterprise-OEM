@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ProjectId } from '../src/contract/ids.ts'
 import type { StageDocument } from '../src/contract/stage.ts'
 import {
+  DEFAULT_TIMELINE,
   emptyStageDocument,
   normalizeStageDocument,
   normalizeTimeline,
@@ -16,13 +17,22 @@ describe('stage document normalization', () => {
     const doc = emptyStageDocument(projectId, 'stage_abc', '2026-12-14T00:00:00.000Z')
     expect(doc.shots).toHaveLength(1)
     expect(doc.activeShotId).toBe(doc.shots[0]!.id)
-    expect(doc.schemaVersion).toBe(1)
+    expect(doc.schemaVersion).toBe(2)
+    // v2 增量字段在空文档上也有确定默认。
+    expect(doc.scene).toEqual({ collections: [], objects: [] })
+    expect(doc.animation).toEqual({ actions: {}, nlaTracks: [], drivers: [], markers: [] })
+    expect(doc.renderSettings).toBeDefined()
   })
 
   it('clamps timeline values to their ranges', () => {
+    // v2 路径：帧率自由数值、时长放宽；非法值仍回退默认。
     expect(normalizeTimeline({ fps: 29, durationSeconds: 999, loopPlayback: true }))
-      .toEqual({ fps: 24, durationSeconds: 60, loopPlayback: true })
+      .toEqual({ fps: 29, durationSeconds: 999, loopPlayback: true })
     expect(normalizeTimeline({ fps: 30, durationSeconds: 0 })).toMatchObject({ fps: 30, durationSeconds: 1 })
+    expect(normalizeTimeline({ fps: 'abc', durationSeconds: -5 })).toMatchObject({ fps: DEFAULT_TIMELINE.fps, durationSeconds: 1 })
+    // v1 语义保持不变：只接受预设帧率、时长上限 60 秒。
+    expect(normalizeTimeline({ fps: 29, durationSeconds: 999 }, { legacyTimeline: true }))
+      .toEqual({ fps: 24, durationSeconds: 60, loopPlayback: false })
   })
 
   it('rejects structurally unusable documents', () => {

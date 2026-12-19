@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { SCHEMA_VERSION } from '../src/contract/project.ts'
-import { loadSettings, saveSettings, settingsFile } from '../src/settings.ts'
+import { loadSettings, loadSettingsReport, saveSettings, settingsFile } from '../src/settings.ts'
 import {
   LEGACY_NODE_CONFIGS_BACKUP,
   LEGACY_NODE_CONFIGS_FILE,
@@ -280,12 +280,6 @@ const DOCUMENTS: readonly DocumentCase[] = [
     write: value => writeJson(join(projectDir(workspace, 'doc'), NODE_CONFIGS_FILE), value),
     read: () => loadConfigs(workspace, 'doc'),
   },
-  {
-    case: 'settings.json',
-    current: SETTINGS_SCHEMA_VERSION,
-    write: value => writeJson(settingsFile(), value),
-    read: () => loadSettings(),
-  },
 ]
 
 describe('版本校验拒绝而非静默降级', () => {
@@ -298,6 +292,23 @@ describe('版本校验拒绝而非静默降级', () => {
     for (const value of ['x', 0, -1, 1.5]) {
       await document.write({ schemaVersion: value })
       await expect(document.read(), String(value)).rejects.toThrow(/schemaVersion 非法/)
+    }
+  })
+
+  // 设置文件例外：版本差异只作提示，设置页必须始终能打开。
+  it('settings.json：高于当前版本时照常读取并提示', async () => {
+    await writeJson(settingsFile(), { schemaVersion: SETTINGS_SCHEMA_VERSION + 1, aspectRatio: '16:9' })
+    const report = await loadSettingsReport()
+    expect(report.settings.aspectRatio).toBe('16:9')
+    expect(report.warnings.some(line => line.includes('比当前插件支持的'))).toBe(true)
+  })
+
+  it('settings.json：版本非法时照常读取并提示', async () => {
+    for (const value of ['x', 0, -1, 1.5]) {
+      await writeJson(settingsFile(), { schemaVersion: value, aspectRatio: '4:3' })
+      const report = await loadSettingsReport()
+      expect(report.settings.aspectRatio, String(value)).toBe('4:3')
+      expect(report.warnings.some(line => line.includes('schemaVersion 非法'))).toBe(true)
     }
   })
 })

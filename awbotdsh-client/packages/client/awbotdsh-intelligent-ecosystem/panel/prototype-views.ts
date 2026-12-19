@@ -28,6 +28,12 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
     grid: 8,
     inspectorTab: 'style',
     inspectorOpen: false,
+    libraries: null,
+    libraryError: '',
+    newOpen: false,
+    newSystem: '',
+    newTemplate: '',
+    newMode: 'prototype',
     designOpen: false,
     designMessages: [],
     designInput: '',
@@ -242,10 +248,93 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
     render()
   }
 
-  function createDoc (): void {
+  /* ------------------------------------------------ 设计库与新建 */
+
+  /** 设计库只取一次；mode 决定模板列表过滤。 */
+  function loadLibraries (force?: boolean): void {
+    if (S.libraries && !force) return
+    S.libraryError = ''
+    apiGet('prototype/libraries').then(function (result: any) {
+      S.libraries = result || { systems: [], templates: [], craft: [] }
+      render()
+    }).catch(function (error) {
+      S.libraryError = errorText(error)
+      render()
+    })
+  }
+
+  /** 新建对话框：选设计系统与模板；不选模板则新建空白画布。 */
+  function newDocDialog (): HTMLElement {
+    var h = k().h
+    var libs = S.libraries || { systems: [], templates: [] }
+    var systems = libs.systems || []
+    var templates = (libs.templates || []).filter(function (item: any) { return item.mode === S.newMode })
+    var modes = [
+      { id: 'prototype', label: t('daily.protoNewModePrototype') },
+      { id: 'deck', label: t('daily.protoNewModeDeck') },
+    ]
+    return h('section', { class: 'proto-new' },
+      h('div', { class: 'proto-new-head' },
+        h('strong', null, t('daily.protoNewTitle')),
+        h('button', { class: 'btn small ghost', 'aria-label': t('common.close'), onclick: function () { S.newOpen = false; render() } }, '×')),
+      S.libraryError ? h('div', { class: 'notice error' }, S.libraryError) : null,
+      h('div', { class: 'proto-new-grid' },
+        h('label', { class: 'proto-field' }, h('span', null, t('daily.protoDesignSystem')),
+          h('select', { onchange: function (event: any) { S.newSystem = event.target.value } },
+            h('option', { value: '' }, t('daily.protoNone')),
+            systems.map(function (item: any) {
+              return h('option', { value: item.id, selected: S.newSystem === item.id ? 'selected' : null }, item.name + (item.category ? ' · ' + item.category : ''))
+            }))),
+        h('label', { class: 'proto-field' }, h('span', null, t('daily.protoTemplateMode')),
+          h('select', { onchange: function (event: any) { S.newMode = event.target.value; S.newTemplate = ''; render() } },
+            modes.map(function (item) {
+              return h('option', { value: item.id, selected: S.newMode === item.id ? 'selected' : null }, item.label)
+            })))),
+      h('div', { class: 'proto-field' }, h('span', null, t('daily.protoTemplate')),
+        h('select', { onchange: function (event: any) { S.newTemplate = event.target.value } },
+          h('option', { value: '' }, t('daily.protoBlankCanvas')),
+          templates.map(function (item: any) {
+            return h('option', { value: item.id, selected: S.newTemplate === item.id ? 'selected' : null }, item.name)
+          }))),
+      S.newTemplate ? templateHint(templates.filter(function (item: any) { return item.id === S.newTemplate })[0]) : null,
+      h('div', { class: 'actions' },
+        h('button', { class: 'btn primary', disabled: S.busy, onclick: createFromDialog }, t('daily.protoCreate'))))
+  }
+
+  function templateHint (item: any): HTMLElement | null {
+    if (!item) return null
+    return k().h('p', { class: 'muted' }, item.description || item.name)
+  }
+
+  function createFromDialog (): void {
+    S.newOpen = false
+    if (S.newTemplate) {
+      S.busy = true
+      render()
+      api('prototype/create-from-template', {
+        templateId: S.newTemplate,
+        ...(S.newSystem ? { systemId: S.newSystem } : {}),
+      }).then(function (doc) {
+        return open(doc.id)
+      }).catch(function (error) {
+        S.error = errorText(error)
+        S.busy = false
+        render()
+      })
+      return
+    }
+    createDoc(S.newSystem)
+  }
+
+  function createDoc (systemId?: string): void {
     S.busy = true
     render()
     api('prototype/create', { title: t('daily.protoUntitled') }).then(function (doc) {
+      if (systemId) {
+        return api('prototype/update', { id: doc.id, systemId: systemId, expectedRevision: doc.revision }).then(function () { return doc })
+      }
+      return doc
+    }).then(function (doc) {
       return open(doc.id)
     }).catch(function (error) {
       S.error = errorText(error)
@@ -541,10 +630,11 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
         h('h2', null, t('daily.protoList')),
         h('p', null, t('daily.protoDesc')),
         h('div', { class: 'actions' },
-          h('button', { class: 'btn primary', disabled: S.busy, onclick: createDoc }, t('daily.protoNew')),
+          h('button', { class: 'btn primary', disabled: S.busy, onclick: function () { S.newOpen = true; loadLibraries(); render() } }, t('daily.protoNew')),
           h('button', { class: 'btn', disabled: S.busy || S.importing || !(S.docs && S.docs.length), onclick: openDesign }, t('daily.protoAiDesign')),
           h('button', { class: 'btn', disabled: S.busy || S.importing, onclick: pickPackage }, S.importing ? t('daily.protoImporting') : t('daily.protoImportPackage')),
           h('input', { id: 'proto-package-input', class: 'file-input-hidden', type: 'file', accept: '.zip', 'aria-label': t('daily.protoImportPackage'), onchange: packageInput }))),
+      S.newOpen ? newDocDialog() : null,
       S.importing ? h('div', { class: 'notice' }, t('common.labelValue', { label: t('daily.protoImporting'), value: S.importName })) : null,
       S.error ? noticeBox(S.error, {
         kind: 'error',
@@ -556,7 +646,7 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
           h('h3', null, t('daily.protoEmptyTitle')),
           h('p', null, t('daily.protoEmpty')),
           h('div', { class: 'actions' },
-            h('button', { class: 'btn primary', disabled: S.busy, onclick: createDoc }, t('daily.protoNew'))))
+            h('button', { class: 'btn primary', disabled: S.busy, onclick: function () { S.newOpen = true; loadLibraries(); render() } }, t('daily.protoNew'))))
         : null,
       S.loading ? h('p', { class: 'muted' }, t('daily.protoLoading')) : null,
       rows.length ? h('div', { class: 'proto-grid' }, rows.map(docCard)) : null)
@@ -968,8 +1058,60 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
             },
           }, actionTypes.map(function (type) { return h('option', { value: type }, type) }))),
           h('div', { id: 'proto-ix-fields' }, field(t('daily.protoTargetPage'), h('select', { id: 'proto-ix-page' }, pageOptions('')))),
-          h('div', { class: 'proto-actions-row' },
-            h('button', { class: 'btn small primary', onclick: function () { addInteraction(node) } }, t('daily.protoAdd'))))))
+        h('div', { class: 'proto-actions-row' },
+          h('button', { class: 'btn small primary', onclick: function () { addInteraction(node) } }, t('daily.protoAdd'))))),
+      imageGeneratorSection())
+  }
+  /** 按提示词生成图片：可选提示词模板，生成后作为资源插入当前页面。 */
+  function imageGeneratorSection (): HTMLElement {
+    var h = k().h
+    var prompts = (S.libraries && S.libraries.prompts) || []
+    return h('div', { class: 'proto-ix-add' },
+      h('h4', null, t('daily.protoGenImage')),
+      field(t('daily.protoPromptTemplate'), h('select', {
+        id: 'proto-gen-template',
+        onchange: function (event: any) {
+          var picked = prompts.filter(function (item: any) { return item.id === event.target.value })[0]
+          var input = document.getElementById('proto-gen-prompt') as HTMLTextAreaElement | null
+          if (!picked || !input) return
+          var target = input
+          apiGet('prototype/prompt-template', { id: picked.id }).then(function (detail: any) {
+            if (detail && detail.prompt) target.value = detail.prompt
+          }).catch(function () { /* 读取失败时保留用户已填内容 */ })
+        },
+      },
+        h('option', { value: '' }, t('daily.protoNone')),
+        prompts.map(function (item: any) {
+          return h('option', { value: item.id }, item.title + ' · ' + item.surface)
+        }))),
+      field(t('daily.protoPrompt'), h('textarea', {
+        id: 'proto-gen-prompt',
+        class: 'proto-textarea',
+        placeholder: t('daily.protoGenPlaceholder'),
+      })),
+      h('div', { class: 'proto-actions-row' },
+        h('button', { class: 'btn small primary', disabled: S.busy, onclick: generateImage }, t('daily.protoGenerate'))))
+  }
+
+  function generateImage (): void {
+    if (!S.doc) return
+    var input = document.getElementById('proto-gen-prompt') as HTMLTextAreaElement | null
+    var prompt = input ? String(input.value || '').trim() : ''
+    if (!prompt) return
+    S.busy = true
+    api('prototype/generate-image', { id: S.doc.id, prompt: prompt, pageId: S.pageId }).then(function (result: any) {
+      if (result && result.nodeId) S.selectedId = result.nodeId
+      return apiGet('prototype/get', { id: S.doc.id })
+    }).then(function (doc: any) {
+      applyDoc(doc)
+      reloadFrame()
+      toast(t('daily.protoImageAdded'), 'ok')
+    }).catch(function (error) {
+      S.error = errorText(error)
+    }).finally(function () {
+      S.busy = false
+      render()
+    })
   }
 
   function readValue (id: string): string {
@@ -1046,6 +1188,8 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
         }, item.label)
       }),
       h('span', { class: 'proto-palette-spacer' }),
+      bindingSelect(t('daily.protoDesignSystem'), (S.doc.design && S.doc.design.systemId) || '', (S.libraries && S.libraries.systems) || [], function (value) { bindDesign({ systemId: value }) }),
+      bindingSelect(t('daily.protoTemplate'), (S.doc.design && S.doc.design.templateId) || '', ((S.libraries && S.libraries.templates) || []).filter(function (item: any) { return item.mode === 'prototype' }), function (value) { bindDesign({ templateId: value }) }),
       h('div', { class: 'proto-inspector-trigger' },
         ['style', 'layers', 'ix'].map(function (tabName) {
           return h('button', {
@@ -1059,6 +1203,35 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
             },
           }, t('daily.protoInspector.' + tabName))
         })))
+  }
+
+  /** 组件栏里的「设计系统 / 模板」绑定下拉：只改文档绑定，不重建画布。 */
+  function bindingSelect (label: string, current: string, rows: any[], onchange: (value: string) => void): HTMLElement {
+    var h = k().h
+    return h('label', { class: 'proto-binding' }, h('span', { class: 'muted' }, label),
+      h('select', { onchange: function (event: any) { onchange(event.target.value) } },
+        h('option', { value: '' }, t('daily.protoNone')),
+        rows.map(function (item: any) {
+          return h('option', { value: item.id, selected: current === item.id ? 'selected' : null }, item.name)
+        })))
+  }
+
+  /** 绑定设计系统或模板：写回文档后重载画布，让 token 与原生页面生效。 */
+  function bindDesign (patch: { systemId?: string; templateId?: string }): void {
+    if (!S.doc) return
+    var body: any = { id: S.doc.id, expectedRevision: S.doc.revision }
+    if ('systemId' in patch) body.systemId = patch.systemId
+    if ('templateId' in patch) body.templateId = patch.templateId
+    S.busy = true
+    api('prototype/update', body).then(function (doc: any) {
+      applyDoc(doc)
+      reloadFrame()
+    }).catch(function (error: any) {
+      S.error = errorText(error)
+    }).finally(function () {
+      S.busy = false
+      render()
+    })
   }
 
   /** 新组件放到当前页面可视区域中央，留出半个元素尺寸的偏移。 */

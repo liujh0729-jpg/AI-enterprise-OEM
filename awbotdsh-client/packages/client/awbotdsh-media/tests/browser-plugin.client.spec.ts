@@ -73,7 +73,7 @@ afterEach(() => {
 
 describe('awbotdsh-media browser half', () => {
   it('declares locale, slots and the workspace service as required', () => {
-    expect(inject).toEqual(['slots', 'locale', 'uiWorkspace'])
+    expect(inject).toEqual(['slots', 'locale', 'uiWorkspace', 'aiSurface'])
   })
 
   it('localizes panel labels through the active locale', async () => {

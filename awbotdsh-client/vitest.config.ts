@@ -213,7 +213,12 @@ const clientSourceAliases = {
   '@deepseek-ai/dsh-client-ui-slots/client': fileURLToPath(new URL('./packages/client/ui-slots/src/client/index.ts', import.meta.url)),
   '@deepseek-ai/dsh-client-ui-primitives/client': fileURLToPath(new URL('./packages/client/ui-primitives/src/client/index.ts', import.meta.url)),
 }
-const testingAliases = { ...claudeCodeTestingAliases, ...generatedRemoteAliases, ...clientSourceAliases }
+// app-boot keeps module-level state (the root Include registry); a spec importing
+// source while a plugin resolves the package to built lib/ would see two copies.
+const bootSourceAliases = {
+  '@deepseek-ai/dsh-app-boot': fileURLToPath(new URL('./packages/boot/app-boot/src/index.ts', import.meta.url)),
+}
+const testingAliases = { ...claudeCodeTestingAliases, ...generatedRemoteAliases, ...clientSourceAliases, ...bootSourceAliases }
 
 export default defineConfig({
   plugins: [pathsPlugin(), standardDecoratorPlugin()],

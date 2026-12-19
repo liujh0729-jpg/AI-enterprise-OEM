@@ -1,3 +1,4 @@
+import QRCode from 'qrcode'
 import type { ClientReact } from './types.js'
 import type { Translate } from '../client-locale.js'
 import type { HostPairingView } from '../pairing-contract.js'
@@ -11,6 +12,7 @@ export function createHostPairingPanel(React: ClientReact) {
     const { t } = props
     const [view, setView] = React.useState<HostPairingView | undefined>(undefined)
     const [now, setNow] = React.useState(Date.now())
+    const [image, setImage] = React.useState<string | undefined>(undefined)
     const [code, setCode] = React.useState('')
     const [busy, setBusy] = React.useState(false)
     const [locked, setLocked] = React.useState(false)
@@ -86,7 +88,7 @@ export function createHostPairingPanel(React: ClientReact) {
     }, [props.serverUrl, props.disabled])
     const active = view !== undefined && ['created', 'claimed', 'approved'].includes(view.state)
     React.useEffect(() => {
-      if (props.disabled || !props.serverUrl) return
+      if (!active || props.disabled || !props.serverUrl) return
       let cancelled = false
       let timer: ReturnType<typeof setTimeout> | undefined
       const schedulePoll = (): void => {
@@ -153,6 +155,12 @@ export function createHostPairingPanel(React: ClientReact) {
       const timer = setInterval(() => setNow(Date.now()), 1000)
       return () => clearInterval(timer)
     }, [active, view?.expiresAt])
+    React.useEffect(() => {
+      let current = true; setImage(undefined)
+      if (view?.qrPayload) void QRCode.toDataURL(view.qrPayload, { width: 184, margin: 1, errorCorrectionLevel: 'L' })
+        .then(value => { if (current) setImage(value) }).catch(() => { if (current) setError(t('pairingError')) })
+      return () => { current = false }
+    }, [view?.qrPayload])
     const remaining = view === undefined ? 0 : Math.max(0, Math.ceil((new Date(view.expiresAt).getTime() - now) / 1000))
     const remainingText = `${Math.floor(remaining / 60).toString().padStart(2, '0')}:${(remaining % 60).toString().padStart(2, '0')}`
     const retry = locked || view?.canRetry || view?.state === 'approved'
@@ -170,6 +178,7 @@ export function createHostPairingPanel(React: ClientReact) {
         countdown,
         React.createElement('button', { type: 'button', className: 'dshRemoteDiscard', disabled: busy || props.disabled,
           onClick: () => void run('cancel') }, t(busy ? 'pairingBusy' : 'pairingCancel'))),
+      image === undefined ? null : React.createElement('img', { src: image, width: 200, height: 200, alt: t('pairingQr'), className: 'dshRemotePairingQr' }),
       view?.mobile === undefined ? null : React.createElement('p', { className: 'dshRemotePairingIdentity' }, React.createElement('strong', null, view.mobile.name), React.createElement('br'), React.createElement('code', null, view.mobile.fingerprint)),
       view?.state !== 'claimed' || retry ? null : React.createElement('form', { className: 'dshRemotePairingCodeForm', onSubmit: (event: { preventDefault(): void; nativeEvent?: Event }) => {
         event.preventDefault()

@@ -81276,9 +81276,102 @@ function isSurfaceAppendEvent(entry) {
   const { type, surfaceOp } = entry.event;
   return surfaceOp === "append" && (type === "user/message" || type === "assistant/message" || type === "tool/result");
 }
+function prepareJsonValue(value, key) {
+  let current = value;
+  if (typeof current === "object" && current !== null || typeof current === "function" || typeof current === "bigint") {
+    const toJSON2 = Reflect.get(Object(current), "toJSON");
+    if (typeof toJSON2 === "function") {
+      current = toJSON2.call(current, key);
+    }
+  }
+  if (typeof current === "object" && current !== null) {
+    if (current instanceof Number) return Number.prototype.valueOf.call(current);
+    if (current instanceof String) return String.prototype.valueOf.call(current);
+    if (current instanceof Boolean) return Boolean.prototype.valueOf.call(current);
+  }
+  return current;
+}
 function utf8JsonByteLength(value) {
-  const serialized = JSON.stringify(value);
-  return serialized === void 0 ? 0 : utf8Encoder.encode(serialized).byteLength;
+  const stack = [];
+  const open8 = /* @__PURE__ */ new Set();
+  let bytes = 0;
+  const addAscii = (text) => {
+    bytes += text.length;
+  };
+  const addString = (text) => {
+    bytes += utf8Encoder.encode(JSON.stringify(text)).byteLength;
+  };
+  const emitPrepared = (prepared) => {
+    if (prepared === null) {
+      addAscii("null");
+      return;
+    }
+    if (typeof prepared === "string") {
+      addString(prepared);
+      return;
+    }
+    if (typeof prepared === "number") {
+      addAscii(JSON.stringify(prepared) ?? "null");
+      return;
+    }
+    if (typeof prepared === "boolean") {
+      addAscii(prepared ? "true" : "false");
+      return;
+    }
+    if (typeof prepared === "bigint") throw new TypeError("Do not know how to serialize a BigInt");
+    if (typeof prepared !== "object") return;
+    if (open8.has(prepared)) throw new TypeError("Converting circular structure to JSON");
+    open8.add(prepared);
+    if (Array.isArray(prepared)) {
+      addAscii("[");
+      stack.push({ kind: "array", value: prepared, index: 0, first: true });
+      return;
+    }
+    addAscii("{");
+    const record13 = prepared;
+    stack.push({ kind: "object", value: record13, keys: Object.keys(record13), index: 0, first: true });
+  };
+  const root2 = prepareJsonValue(value, "");
+  if (root2 === void 0 || typeof root2 === "function" || typeof root2 === "symbol") return 0;
+  emitPrepared(root2);
+  while (stack.length > 0) {
+    const frame = stack[stack.length - 1];
+    if (frame.kind === "array") {
+      if (frame.index >= frame.value.length) {
+        stack.pop();
+        open8.delete(frame.value);
+        addAscii("]");
+        continue;
+      }
+      const index = frame.index;
+      frame.index += 1;
+      if (!frame.first) addAscii(",");
+      frame.first = false;
+      const prepared2 = prepareJsonValue(frame.value[index], String(index));
+      if (prepared2 === void 0 || typeof prepared2 === "function" || typeof prepared2 === "symbol") {
+        addAscii("null");
+        continue;
+      }
+      emitPrepared(prepared2);
+      continue;
+    }
+    if (frame.index >= frame.keys.length) {
+      stack.pop();
+      open8.delete(frame.value);
+      addAscii("}");
+      continue;
+    }
+    const key = frame.keys[frame.index];
+    frame.index += 1;
+    const prepared = prepareJsonValue(frame.value[key], key);
+    if (prepared === void 0 || typeof prepared === "function" || typeof prepared === "symbol") continue;
+    if (!frame.first) addAscii(",");
+    frame.first = false;
+    addString(key);
+    addAscii(":");
+    emitPrepared(prepared);
+  }
+  return bytes;
 }
 function normalizeVirtualHistoryTurnWindow(value) {
   if (value === void 0 || value === null) return void 0;

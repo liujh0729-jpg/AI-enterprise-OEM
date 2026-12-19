@@ -115,6 +115,22 @@ describe('bootClient', () => {
     )
   })
 
+  it('routes the optional-entry report to the caller warning sink instead of the console', async () => {
+    const { modules } = modulesOf(graphOf(['seeded']), { seeded: { apply: () => {} } })
+    const manifest = parseBootManifest(graphOf(['ghost']))
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    const error = vi.spyOn(ctx.logger, 'error').mockImplementation(() => {})
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    onTestFinished(() => { error.mockRestore(); warn.mockRestore() })
+    const seen: string[] = []
+
+    await bootClient({ ctx, modules, manifest, onWarning: (message) => { seen.push(message) } })
+
+    expect(seen).toEqual(['web boot: warning: 1 entry did not activate\nghost: import failed (see console for the import error)'])
+    expect(warn).not.toHaveBeenCalled()
+  })
+
   it('resolves past an optional row whose module exports no plugin and warns once', async () => {
     const { modules } = modulesOf(graphOf(['invalid']), { invalid: { default: 'invalid' } })
     const ctx = new Context()

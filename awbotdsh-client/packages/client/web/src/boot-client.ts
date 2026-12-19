@@ -44,6 +44,13 @@ export interface ClientBootOptions {
   readonly manifest: BootManifest
   /** Per-entry state reporting (the boot page); omitted when no one renders progress. */
   readonly onEntryState?: (name: string, state: EntryStateLabel) => void
+  /**
+   * Warning sink for inactive entries that are not required. Receives the same
+   * report the default sink writes to the console; omitted means `console.warn`
+   * only. A caller that also shows the report in the UI passes a sink that does
+   * both, so the console copy is never lost.
+   */
+  readonly onWarning?: (message: string) => void
 }
 
 /**
@@ -76,7 +83,7 @@ export async function bootClient(options: ClientBootOptions): Promise<void> {
   }
 
   await loader.await()
-  await assertEntriesActive(ctx, options.modules)
+  await assertEntriesActive(ctx, options.modules, options.onWarning)
 }
 
 /**

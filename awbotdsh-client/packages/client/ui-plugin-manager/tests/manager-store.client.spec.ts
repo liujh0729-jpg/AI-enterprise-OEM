@@ -2244,19 +2244,21 @@ describe('version checks and updates', () => {
     status: 'listed' as const, installed: '0.16.0', registry: MIRROR, omitted: 0,
     attempts: [{ registry: null, problem: 'network' as const, reason: 'ETIMEDOUT' }, { registry: MIRROR }],
     versions: [
-      { version: '1.0.0', tags: ['latest'], prerelease: false, bundle: true, incompatible: INCOMPATIBLE },
-      { version: '0.18.0-beta.1', tags: [], prerelease: true, bundle: true },
-      { version: '0.17.1', tags: [], prerelease: false, bundle: true, deprecated: 'broken' },
-      { version: '0.17.0', tags: [], prerelease: false, bundle: true },
+      { version: '1.0.0', tags: ['latest'], prerelease: false, newer: true, bundle: true, incompatible: INCOMPATIBLE },
+      { version: '0.18.0-beta.1', tags: [], prerelease: true, newer: true, bundle: true },
+      { version: '0.17.1', tags: [], prerelease: false, newer: true, bundle: true, deprecated: 'broken' },
+      { version: '0.17.0', tags: [], prerelease: false, newer: true, bundle: true },
     ],
   }
   const UPDATED = { from: '0.16.0', to: '0.17.0', step: 'install' as const, result: { ...APPLIED, version: '0.17.0' } }
 
-  it('offers the newest version that declares a bundle, accepts this DSH, and is neither deprecated nor a prerelease', () => {
-    expect(updateCandidate(LISTED)?.version).toBe('0.17.0')
-    expect(updateCandidate({ ...LISTED, versions: LISTED.versions.slice(0, 3) })).toBeUndefined()
+  it('offers the newest version that declares a bundle and is neither deprecated nor a prerelease, warning about a DSH mismatch', () => {
+    expect(updateCandidate(LISTED)?.version).toBe('1.0.0')
+    expect(updateCandidate({ ...LISTED, versions: LISTED.versions.slice(1) })?.version).toBe('0.17.0')
+    expect(updateCandidate({ ...LISTED, versions: LISTED.versions.slice(1, 3) })).toBeUndefined()
     expect(updateCandidate({ status: 'refused', problem: 'network', reason: 'down', attempts: [] })).toBeUndefined()
-    expect(installable({ version: '2.0.0', tags: [], prerelease: false, bundle: false })).toBe(false)
+    expect(installable({ version: '2.0.0', tags: [], prerelease: false, newer: true, bundle: false })).toBe(false)
+    expect(installable({ version: '2.0.0', tags: [], prerelease: false, newer: true, bundle: true, incompatible: INCOMPATIBLE })).toBe(true)
   })
 
   it('checks a package once on ensure, again on request, and keeps a transport failure as an unknown refusal', async () => {

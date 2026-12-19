@@ -2,7 +2,22 @@ import { writeFile } from 'node:fs/promises'
 import { modelFieldHint } from '../fields.js'
 import type { ToolExecutor } from '../fields.js'
 import type { ToolRun } from '../run.js'
+import { checkCaptions, type CaptionCue, type CaptionIssue } from '../../studio/captions/qc.js'
+import { resegmentCaptions } from '../../studio/captions/resegment.ts'
+import { captionTemplate, listCaptionTemplates, resolveTemplateLayout } from '../../pipeline/caption-templates.ts'
+import { wrapCaption } from '../../pipeline/caption-layout.ts'
+import { CRT_PRESETS, crtFilter, type CrtPreset } from '../../pipeline/crt-effect.ts'
+import { quoteFilterPath } from '../../media/filter-escape.js'
 import { flag, oneOf, text, uploads } from './shared.js'
+
+/** 可选的 CRT 后期预设 id。 */
+const CRT_IDS = ['vhs', 'crt', 'subtle'] as const
+
+/** 读取 CRT 预设：未知或留空时返回 undefined。 */
+function crtPresetOf(value: unknown): CrtPreset | undefined {
+  const id = text(value)
+  return (CRT_IDS as readonly string[]).includes(id) ? CRT_PRESETS[id as (typeof CRT_IDS)[number]] : undefined
+}
 
 const POSITIONS: Readonly<Record<'bottom' | 'middle' | 'top', number>> = {
   bottom: 0.86,
@@ -102,12 +117,66 @@ function srtToAssEvents(srt: string, highlight: boolean): string {
   return events.join('\n')
 }
 
+/** SRT → cue 列表（时间与文本）；坏块跳过。 */
+function cuesFromSrt(srt: string): CaptionCue[] {
+  const cues: CaptionCue[] = []
+  for (const [index, block] of srt.trim().split(/\n{2,}/).entries()) {
+    const lines = block.split('\n')
+    const timeLine = lines.find(line => line.includes('-->'))
+    if (!timeLine) continue
+    const [from, to] = timeLine.split('-->')
+    const parse = (value: string | undefined): number | null => {
+      const match = /(\d{2}):(\d{2}):(\d{2}),(\d{3})/u.exec((value ?? '').trim())
+      if (!match) return null
+      return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]) + Number(match[4]) / 1000
+    }
+    const start = parse(from)
+    const end = parse(to)
+    const body = lines.filter(line => line !== timeLine && !/^\d+$/.test(line)).join('\n').trim()
+    if (start === null || end === null || end <= start || !body) continue
+    cues.push({ id: `cue-${index + 1}`, startSec: start, endSec: end, text: body })
+  }
+  return cues
+}
+
+/** cue 列表 → SRT。 */
+function cuesToSrt(cues: readonly CaptionCue[]): string {
+  return cues.map((cue, index) => `${index + 1}\n${srtTime(cue.startSec)} --> ${srtTime(cue.endSec)}\n${cue.text}\n`).join('\n')
+}
+
+/** 逐条按显示宽度折行：全角 1、拉丁 0.55，标点优先断行并避头尾。 */
+function wrapCues(cues: readonly CaptionCue[], maxWidth: number): CaptionCue[] {
+  return cues.map((cue) => {
+    const lines = wrapCaption(cue.text, { maxWidth })
+    return lines.length === 0 ? cue : { ...cue, text: lines.join('\n') }
+  })
+}
+
+/**
+ * 识别后处理：可选按阅读速度重分段，按行宽折行，并做 QC。
+ * @returns 处理后的 SRT 与未解决的问题。
+ */
+function polishCaptions(srt: string, resegment: boolean, maxCharsPerLine: number): { srt: string; issues: CaptionIssue[] } {
+  const cues = cuesFromSrt(srt)
+  if (cues.length === 0) return { srt, issues: [] }
+  const resegmented = resegment ? resegmentCaptions(cues, { maxCharsPerLine }) : cues
+  const next = wrapCues(resegmented, maxCharsPerLine)
+  return { srt: cuesToSrt(next), issues: checkCaptions(next, { maxCharsPerLine }) }
+}
+
 async function runDynamicCaptions(input: Record<string, unknown>, run: ToolRun): Promise<Record<string, unknown>> {
   const videos = uploads(input.videos)
   if (videos.length === 0) throw new Error('请至少上传一个视频')
   const position = oneOf(input.position, ['bottom', 'middle', 'top'] as const, 'bottom')
   const color = oneOf(input.color, ['white', 'yellow', 'black'] as const, 'white')
   const highlight = flag(input.highlight)
+  const resegment = flag(input.resegment, true)
+  // 模板可选：选了就按模板的行宽与字号覆盖默认值；留空完全沿用原行为。
+  const templateId = text(input.template)
+  const template = templateId ? captionTemplate(templateId) : null
+  const maxChars = template
+    ? resolveTemplateLayout(template, { width: 1080, height: 1920 }).maxWidth
+    : Math.max(8, Math.round(Number(input.maxCharsPerLine) || 42))
   const language = text(input.language)
   const fontSize = Number(input.fontSize)
   const model = text(input.model)
@@ -124,9 +193,16 @@ async function runDynamicCaptions(input: Record<string, unknown>, run: ToolRun):
       prompt: STYLE_PROMPT,
       format: 'json',
     })
-    const srt = toSrt(asr, info.durationSec)
-    if (!srt.trim()) throw new Error(`没有识别到可用的字幕文本：${video.name}`)
-    const size = Number.isFinite(fontSize) && fontSize > 0 ? Math.round(fontSize) : Math.max(28, Math.round((info.height || 1920) / 32))
+    const raw = toSrt(asr, info.durationSec)
+    if (!raw.trim()) throw new Error(`没有识别到可用的字幕文本：${video.name}`)
+    // 重分段 + QC：读得太快或版面超限的字幕在烧录前修正，剩余问题如实返回。
+    const polished = polishCaptions(raw, resegment, maxChars)
+    const srt = polished.srt
+    const size = Number.isFinite(fontSize) && fontSize > 0
+      ? Math.round(fontSize)
+      : template
+        ? resolveTemplateLayout(template, { width: info.width || 1080, height: info.height || 1920 }).fontPx
+        : Math.max(28, Math.round((info.height || 1920) / 32))
     const ass = assHeader(info.width, info.height, size, COLORS[color], POSITIONS[position])
       + '\n' + srtToAssEvents(srt, highlight)
     const assFile = await run.asset(`captions-${Date.now().toString(36)}-${index}.ass`)
@@ -134,16 +210,20 @@ async function runDynamicCaptions(input: Record<string, unknown>, run: ToolRun):
     const srtFile = await run.asset(`captions-${Date.now().toString(36)}-${index}.srt`)
     await writeFile(srtFile.path, srt, 'utf8')
     const target = await run.asset(`captioned-${Date.now().toString(36)}-${index}.mp4`)
+    // 可选复古后期：字幕烧录之后再叠加，滤镜顺序是先字幕后 CRT。
+    const crt = crtPresetOf(input.crt)
+    const crtChain = crt === undefined ? '' : crtFilter(crt, { width: info.width || 1080, height: info.height || 1920 })
+    const filters = [`ass=filename=${quoteFilterPath(assFile.path)}`, ...(crtChain ? [crtChain] : [])].join(',')
     await run.ffmpeg([
       '-y', '-i', run.absolute(video.relative),
-      '-vf', `ass=${assFile.path.replace(/\\/g, '/').replace(/:/g, '\\:')}`,
+      '-vf', filters,
       '-c:a', 'copy', '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-pix_fmt', 'yuv420p',
       target.path,
     ], `烧录字幕 ${index + 1}/${videos.length}`)
-    outputs.push({ video: target, srt: srtFile, ass: assFile })
+    outputs.push({ video: target, srt: srtFile, ass: assFile, issues: polished.issues.slice(0, 50) })
   }
   run.progress(videos.length, videos.length, '完成')
-  return { position, color, highlight, captions: outputs, count: outputs.length }
+  return { position, color, highlight, resegment, captions: outputs, count: outputs.length }
 }
 
 /** Native dynamic captions: ASR → SRT → styled ASS → burned-in video, with sidecar SRT/ASS. */
@@ -187,7 +267,43 @@ export const dynamicCaptionsExecutor: ToolExecutor = {
       label: { zh: '逐词高亮', en: 'Word highlight' },
       hint: { zh: '按字级卡拉 OK 效果高亮当前词。', en: 'Karaoke-style per-character highlight.' },
     },
+    {
+      key: 'resegment',
+      type: 'switch',
+      defaultValue: true,
+      label: { zh: '按阅读速度重分段', en: 'Resegment by reading speed' },
+      hint: { zh: '读取速度超限时自动借用静音并拆分字幕。', en: 'Borrow silence and split cues that read too fast.' },
+    },
+    {
+      key: 'template',
+      type: 'select',
+      defaultValue: '',
+      label: { zh: '字幕模板（可选）', en: 'Caption template (optional)' },
+      hint: { zh: '选中后按模板的字号与行宽排版；留空用下方手动参数。', en: 'Applies the template font and line width; empty uses the manual settings below.' },
+      options: [{ value: '', label: { zh: '不使用模板', en: 'No template' } }, ...listCaptionTemplates().map(item => ({ value: item.id, label: { zh: item.name.zh, en: item.name.en } }))],
+    },
+    {
+      key: 'maxCharsPerLine',
+      type: 'number',
+      min: 8,
+      max: 80,
+      defaultValue: 42,
+      label: { zh: '每行最大字数', en: 'Max characters per line' },
+    },
     { key: 'fontSize', type: 'number', min: 16, max: 160, label: { zh: '字号（留空自适应）', en: 'Font size (auto when empty)' } },
+    {
+      key: 'crt',
+      type: 'select',
+      defaultValue: '',
+      label: { zh: '复古后期（可选）', en: 'Retro post (optional)' },
+      hint: { zh: '在字幕烧录后叠加扫描线/噪点/暗角等 CRT 效果。', en: 'Adds scanlines, noise and vignette after the captions are burned.' },
+      options: [
+        { value: '', label: { zh: '不加效果', en: 'None' } },
+        { value: 'subtle', label: { zh: '轻微做旧', en: 'Subtle' } },
+        { value: 'crt', label: { zh: '显示器 CRT', en: 'CRT' } },
+        { value: 'vhs', label: { zh: '录像带 VHS', en: 'VHS' } },
+      ],
+    },
     { key: 'language', type: 'text', label: { zh: '识别语言（可选）', en: 'Language (optional)' }, placeholder: { zh: '如 zh、en；留空自动', en: 'e.g. zh, en; empty to auto-detect' } },
     { key: 'model', type: 'model', modelKind: 'asr', required: false, label: { zh: '识别模型', en: 'ASR model' }, hint: modelFieldHint() },
   ],

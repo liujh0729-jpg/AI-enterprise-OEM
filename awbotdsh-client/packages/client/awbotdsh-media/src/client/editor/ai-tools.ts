@@ -29,6 +29,27 @@ export type AiRestoreStrength = 'standard' | 'detail' | 'face'
 /** Which overlay layer `image-smart-erase` cleans. */
 export type AiEraseScope = 'subtitle' | 'overlay' | 'all'
 
+/** What `image-layer-split` separates: one subject, text, or named objects. */
+export type AiSplitMode = 'subject' | 'text' | 'objects'
+
+/** What `image-cutout` keeps: the subject, a person, a product, or text. */
+export type AiCutoutMode = 'subject' | 'person' | 'product' | 'text'
+
+/** Target frame for `image-expand`; `original` keeps the canvas as is. */
+export type AiExpandAspect = 'original' | '1:1' | '4:3' | '3:2' | '16:9' | '9:16' | '3:4' | '2:3'
+
+/** Backdrop for `image-product-shot`. */
+export type AiProductScene = 'studio' | 'lifestyle' | 'flat' | 'gradient'
+
+/** Document specs `image-id-photo` crops to. */
+export type AiIdPhotoSpec = '1inch' | '2inch' | 'small2' | 'big1' | 'passport' | 'visa' | 'custom'
+
+/** Background color `image-id-photo` paints behind the portrait. */
+export type AiIdPhotoBackdrop = 'white' | 'blue' | 'red' | 'gray' | 'keep'
+
+/** Finished look `image-sketch-to-image` renders. */
+export type AiSketchFinish = 'realistic' | 'illustration' | '3d' | 'ui' | 'floorplan'
+
 /** Tool-specific fields the panel keeps between runs. */
 export interface AiToolSettings {
   /** Output size for generate/edit; empty means the model default. */
@@ -38,6 +59,15 @@ export interface AiToolSettings {
   /** Output size for restore; empty means the model default. */
   readonly scale: string
   readonly scope: AiEraseScope
+  readonly splitMode: AiSplitMode
+  /** Comma-separated objects for `splitMode: 'objects'`; empty splits the subject only. */
+  readonly splitElements: string
+  readonly cutoutMode: AiCutoutMode
+  readonly expandAspect: AiExpandAspect
+  readonly productScene: AiProductScene
+  readonly idPhotoSpec: AiIdPhotoSpec
+  readonly idPhotoBackdrop: AiIdPhotoBackdrop
+  readonly sketchFinish: AiSketchFinish
 }
 
 /** Settings the panel starts from; every value is also a host default. */
@@ -47,6 +77,14 @@ export const AI_TOOL_DEFAULT_SETTINGS: AiToolSettings = {
   strength: 'standard',
   scale: '',
   scope: 'all',
+  splitMode: 'subject',
+  splitElements: '',
+  cutoutMode: 'subject',
+  expandAspect: '16:9',
+  productScene: 'studio',
+  idPhotoSpec: '1inch',
+  idPhotoBackdrop: 'white',
+  sketchFinish: 'realistic',
 }
 
 /** One labelled option; the label is an editor dictionary key. */
@@ -86,6 +124,55 @@ export const AI_ERASE_SCOPES: ReadonlyArray<AiToolOption<AiEraseScope>> = [
   { value: 'subtitle', labelKey: 'Subtitles' },
   { value: 'overlay', labelKey: 'Badges' },
   { value: 'all', labelKey: 'All' },
+]
+
+export const AI_SPLIT_MODES: ReadonlyArray<AiToolOption<AiSplitMode>> = [
+  { value: 'subject', labelKey: 'Subject' },
+  { value: 'text', labelKey: 'Text' },
+  { value: 'objects', labelKey: 'Objects' },
+]
+
+export const AI_CUTOUT_MODES: ReadonlyArray<AiToolOption<AiCutoutMode>> = [
+  { value: 'subject', labelKey: 'Subject' },
+  { value: 'person', labelKey: 'Portrait' },
+  { value: 'product', labelKey: 'Objects' },
+  { value: 'text', labelKey: 'Text' },
+]
+
+/** Aspect choices; numeric ratios are rendered as-is, only `original` is translated. */
+export const AI_EXPAND_ASPECT_VALUES: readonly AiExpandAspect[] = ['original', '1:1', '4:3', '3:2', '16:9', '9:16', '3:4', '2:3']
+
+export const AI_PRODUCT_SCENES: ReadonlyArray<AiToolOption<AiProductScene>> = [
+  { value: 'studio', labelKey: 'Studio' },
+  { value: 'lifestyle', labelKey: 'Lifestyle' },
+  { value: 'flat', labelKey: 'Flat lay' },
+  { value: 'gradient', labelKey: 'Gradient' },
+]
+
+export const AI_ID_PHOTO_SPECS: ReadonlyArray<AiToolOption<AiIdPhotoSpec>> = [
+  { value: '1inch', labelKey: 'One inch' },
+  { value: '2inch', labelKey: 'Two inch' },
+  { value: 'small2', labelKey: 'Small two inch' },
+  { value: 'big1', labelKey: 'Large one inch' },
+  { value: 'passport', labelKey: 'Passport' },
+  { value: 'visa', labelKey: 'Visa' },
+  { value: 'custom', labelKey: 'Custom' },
+]
+
+export const AI_ID_PHOTO_BACKDROPS: ReadonlyArray<AiToolOption<AiIdPhotoBackdrop>> = [
+  { value: 'white', labelKey: 'White' },
+  { value: 'blue', labelKey: 'Blue' },
+  { value: 'red', labelKey: 'Red' },
+  { value: 'gray', labelKey: 'Gray' },
+  { value: 'keep', labelKey: 'Keep background' },
+]
+
+export const AI_SKETCH_FINISHES: ReadonlyArray<AiToolOption<AiSketchFinish>> = [
+  { value: 'realistic', labelKey: 'Realistic' },
+  { value: 'illustration', labelKey: 'Illustration' },
+  { value: '3d', labelKey: '3D render' },
+  { value: 'ui', labelKey: 'UI mockup' },
+  { value: 'floorplan', labelKey: 'Floor plan' },
 ]
 
 /** One capability as the panel lists it. */
@@ -152,6 +239,114 @@ export const AI_IMAGE_TOOLS: readonly AiImageToolDef[] = [
     needsCanvas: true,
     requiresPrompt: false,
     selectionMask: true,
+    selectionBox: false,
+  },
+  {
+    id: 'image-layer-split',
+    titleKey: 'Layer split',
+    descKey: 'Split the canvas into separate transparent layers by subject, text or objects.',
+    needsCanvas: true,
+    requiresPrompt: false,
+    selectionMask: false,
+    selectionBox: false,
+  },
+  {
+    id: 'image-cutout',
+    titleKey: 'Cutout',
+    descKey: 'Cut the subject out of the canvas onto a transparent layer.',
+    needsCanvas: true,
+    requiresPrompt: false,
+    selectionMask: false,
+    selectionBox: false,
+  },
+  {
+    id: 'image-expand',
+    titleKey: 'Expand',
+    descKey: 'Extend the canvas to another aspect ratio, filling the new area naturally.',
+    needsCanvas: true,
+    requiresPrompt: false,
+    selectionMask: false,
+    selectionBox: false,
+  },
+  {
+    id: 'image-face-swap',
+    titleKey: 'Face swap',
+    descKey: 'Swap the face in the canvas with a face from a reference layer.',
+    needsCanvas: true,
+    requiresPrompt: false,
+    selectionMask: false,
+    selectionBox: false,
+  },
+  {
+    id: 'image-outfit',
+    titleKey: 'Outfit',
+    descKey: 'Replace the clothing in the canvas with a reference garment or a description.',
+    needsCanvas: true,
+    requiresPrompt: false,
+    selectionMask: false,
+    selectionBox: false,
+  },
+  {
+    id: 'image-inpaint',
+    titleKey: 'Inpaint',
+    descKey: 'Redraw only the selected area from a description; the rest stays untouched.',
+    needsCanvas: true,
+    requiresPrompt: true,
+    selectionMask: true,
+    selectionBox: false,
+  },
+  {
+    id: 'image-style',
+    titleKey: 'Style',
+    descKey: 'Restyle the canvas as anime, oil, watercolor and more; extra layers are style references.',
+    needsCanvas: true,
+    requiresPrompt: false,
+    selectionMask: false,
+    selectionBox: false,
+  },
+  {
+    id: 'image-bg-replace',
+    titleKey: 'Background',
+    descKey: 'Replace the background with a reference layer or a described scene.',
+    needsCanvas: true,
+    requiresPrompt: false,
+    selectionMask: false,
+    selectionBox: false,
+  },
+  {
+    id: 'image-colorize',
+    titleKey: 'Colorize',
+    descKey: 'Colorize or restore an old photo, or do both, keeping the original composition.',
+    needsCanvas: true,
+    requiresPrompt: false,
+    selectionMask: false,
+    selectionBox: false,
+  },
+  {
+    id: 'image-product-shot',
+    titleKey: 'Product shot',
+    descKey: 'Place the canvas product in a studio, lifestyle, flat-lay or gradient scene.',
+    needsCanvas: true,
+    requiresPrompt: false,
+    selectionMask: false,
+    selectionBox: false,
+  },
+  {
+    id: 'image-id-photo',
+    titleKey: 'ID photo',
+    descKey: 'Crop the canvas to an ID photo size and swap the background color.',
+    needsCanvas: true,
+    requiresPrompt: false,
+    selectionMask: false,
+    selectionBox: false,
+  },
+  {
+    id: 'image-sketch-to-image',
+    titleKey: 'Sketch to image',
+    descKey: 'Turn the canvas sketch into a finished realistic, illustration, 3D, UI or floor plan image.',
+    needsCanvas: true,
+    requiresPrompt: true,
+    selectionMask: false,
     selectionBox: false,
   },
 ]
@@ -240,6 +435,46 @@ export function buildAiToolInput(
   if (tool === 'image-restore') {
     input.strength = settings.strength
     if (settings.scale) input.scale = settings.scale
+    if (text) input.prompt = text
+    return input
+  }
+  if (tool === 'image-layer-split') {
+    input.mode = settings.splitMode
+    const elements = settings.splitElements.trim()
+    if (elements) input.elements = elements
+    return input
+  }
+  if (tool === 'image-cutout') {
+    input.mode = settings.cutoutMode
+    if (text) input.prompt = text
+    return input
+  }
+  if (tool === 'image-expand') {
+    input.aspect = settings.expandAspect
+    if (text) input.prompt = text
+    return input
+  }
+  if (tool === 'image-face-swap' || tool === 'image-outfit') {
+    if (text) input.prompt = text
+    return input
+  }
+  if (tool === 'image-inpaint' || tool === 'image-style' || tool === 'image-bg-replace' || tool === 'image-colorize') {
+    if (text) input.prompt = text
+    return input
+  }
+  if (tool === 'image-product-shot') {
+    input.scene = settings.productScene
+    if (text) input.prompt = text
+    return input
+  }
+  if (tool === 'image-id-photo') {
+    input.spec = settings.idPhotoSpec
+    input.bg = settings.idPhotoBackdrop
+    if (text) input.prompt = text
+    return input
+  }
+  if (tool === 'image-sketch-to-image') {
+    input.finish = settings.sketchFinish
     if (text) input.prompt = text
     return input
   }

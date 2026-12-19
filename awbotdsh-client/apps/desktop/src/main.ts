@@ -289,6 +289,28 @@ function platformLoginUrl(authorizeUrl: string): string {
   return url.href
 }
 
+/**
+ * Resolve a link that may leave the application through the system browser.
+ * Only http(s) without embedded credentials qualify; file: and custom schemes
+ * would hand local paths or arbitrary protocol handlers to the OS.
+ * @param value - Requested link URL.
+ * @returns The parsed URL, or undefined when it must not be opened.
+ */
+function externalLink(value: string): URL | undefined {
+  if (!URL.canParse(value)) return undefined
+  const url = new URL(value)
+  return ['http:', 'https:'].includes(url.protocol) && url.username === '' && url.password === ''
+    ? url : undefined
+}
+
+/** Hand an eligible link to the system browser; an OS launch failure leaves the application window available for retry. */
+function openExternalLink(value: string): void {
+  const link = externalLink(value)
+  if (link !== undefined) void shell.openExternal(link.href).catch(() => {
+    // An OS browser-launch failure leaves the application window available for retry.
+  })
+}
+
 function createWindow(preload: string, show = false, primary = false): BrowserWindow {
   const window = new BrowserWindow({
     width: 1280,
@@ -320,11 +342,11 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
       sandbox: true,
       webSecurity: true,
       webviewTag: primary,
-      devTools: true,
+      devTools: !app.isPackaged,
     },
   })
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (['http:', 'https:'].includes(new URL(url).protocol)) void shell.openExternal(url)
+    openExternalLink(url)
     return { action: 'deny' }
   })
   if (process.platform === 'darwin' || process.platform === 'win32') {
@@ -394,15 +416,23 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
       }))).popup({ window })
     }
   })
-  window.webContents.on('will-navigate', (event, url) => {
+  // Application documents stay in the window; anything else is blocked and, when it is a
+  // plain web link, handed to the system browser instead.
+  const allowNavigation = (url: string): boolean => {
+    if (!URL.canParse(url)) return false
     const destination = new URL(url)
-    const current = new URL(window.webContents.getURL())
-    if (destination.protocol !== `${SCHEME}:`
-      && !(destination.protocol === 'http:' && destination.origin === current.origin)) {
-      event.preventDefault()
-      if (['http:', 'https:'].includes(destination.protocol)) void shell.openExternal(url)
-    }
-  })
+    if (destination.username !== '' || destination.password !== '') return false
+    if (destination.protocol === `${SCHEME}:`) return true
+    const current = window.webContents.getURL()
+    return destination.protocol === 'http:' && URL.canParse(current) && destination.origin === new URL(current).origin
+  }
+  const guardNavigation = (event: Electron.Event, url: string): void => {
+    if (allowNavigation(url)) return
+    event.preventDefault()
+    openExternalLink(url)
+  }
+  window.webContents.on('will-navigate', guardNavigation)
+  window.webContents.on('will-redirect', guardNavigation)
   return window
 }
 
@@ -881,7 +911,8 @@ async function main(): Promise<void> {
   app.on('will-quit', () => { shortcuts.dispose() })
 
   ipcMain.handle(DESKTOP_IPC.boot, async (event) => {
-    assertDesktopSender(event, ['app'])
+    // Boot payload (injections, stream origin) is product-owner data; a same-origin subframe must not read it.
+    assertProductSender(event)
     await startup
     if (backend.host === undefined || hostUrl === undefined) throw new Error('Desktop Host is unavailable')
     return { injections, streamBaseUrl: new URL(hostUrl).origin }

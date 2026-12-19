@@ -57,6 +57,16 @@ export type MarketSource =
     /** Relative POSIX package directory; absent means the repository root. */
     readonly path?: string
   }
+  | {
+    /** A source type this format version does not define; it installs like an ordinary registry package. */
+    readonly type: 'other'
+    /** The source type the document declared, verbatim. */
+    readonly declared: string
+    /** The declared registry URL when the document named a valid one. */
+    readonly registry?: string
+    /** What the reader could not use, for display beside the version. */
+    readonly warning: string
+  }
 
 /** Runtime requirements of one version. */
 export interface MarketEngines {

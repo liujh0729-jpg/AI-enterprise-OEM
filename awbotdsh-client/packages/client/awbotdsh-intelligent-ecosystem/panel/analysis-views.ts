@@ -77,14 +77,19 @@
           h('button', { class: 'btn primary', disabled: kit.busy?.()?.(), onclick: onSubmit }, t('analysis.run'))))
     }
 
-    // 模型选择：默认跟随设置里的模型；用户可在这里临时换一个。
+    // 模型选择：默认预选设置里的模型（无则宿主默认），用户可在这里换成本次使用的模型。
     function modelPicker (draft) {
       var catalog = ((kit.state?.() || {}).modelCatalog) || { providers: [], defaultSelection: null }
       var providers = catalog.providers || []
-      var selection = draft.parserSelection || catalog.defaultSelection || { provider: '', model: '' }
+      var fallback = catalog.defaultSelection || { provider: '', model: '' }
+      var chosen = draft.parserSelection && draft.parserSelection.model ? draft.parserSelection : null
+      var selection = chosen || fallback
       var models = (providers.filter(function (item) { return item.id === selection.provider })[0] || { models: [] }).models
       return h('div', { class: 'panel' },
         h('h3', null, t('analysis.model')),
+        h('p', { class: 'muted' }, chosen
+          ? t('analysis.modelCustom', { model: selection.model })
+          : (fallback.model ? t('analysis.modelDefault', { model: fallback.model }) : t('analysis.modelFallback'))),
         providers.length ? null : h('div', { class: 'notice warn' }, t('analysis.noModel')),
         h('div', { class: 'row' },
           h('div', { class: 'field' },
@@ -101,7 +106,10 @@
               draft.parserSelection = { provider: selection.provider, model: event.target.value }
             } }, h('option', { value: '' }, t('common.none')), models.map(function (item) {
               return h('option', { value: item.id, selected: item.id === selection.model }, item.name)
-            })))))
+            }))),
+          chosen
+            ? h('button', { class: 'btn ghost', onclick: function () { draft.parserSelection = null; render() } }, t('analysis.modelReset'))
+            : null))
     }
 
     // 专业字段收在折叠区里：不展开也不影响用提示词完成分析。
@@ -133,7 +141,8 @@
         { title: t('analysis.industry'), key: 'industryLabel' },
         { title: t('analysis.status'), render: function (row) { return statusBadge(row.status) } },
         { title: t('analysis.score'), render: function (row) { return kind === 'fde' ? row.readinessScore : row.overallScore } },
-        { title: t('analysis.summary'), render: function (row) { return kind === 'fde' ? row.oneLineDiagnosis : row.oneLineSummary } },
+        // 失败记录没有摘要：直接把服务端保留的错误信息显示出来，否则历史里只剩一个「失败」。
+        { title: t('analysis.summary'), render: function (row) { return row.status === 'failed' ? (row.error || t('common.error')) : (kind === 'fde' ? row.oneLineDiagnosis : row.oneLineSummary) } },
         { title: t('analysis.createdAt'), render: function (row) { return formatTime(row.createdAt) } },
         {
           title: t('common.actions'),
@@ -144,7 +153,11 @@
                 class: 'btn small',
                 onclick: function () {
                   if (!window.confirm(t('analysis.removeConfirm'))) return
-                  api(kind + '/remove', { id: row.id }).then(function () { toast(t('msg.deleted'), 'ok'); kit.reload?.() }).catch(reportError)
+                  // reload 只更新状态不重绘：删完要自己再绘一次，否则被删的行还留在表里。
+                  api(kind + '/remove', { id: row.id }).then(function () {
+                    toast(t('msg.deleted'), 'ok')
+                    return Promise.resolve(kit.reload?.())
+                  }).then(function () { render() }).catch(reportError)
                 },
               }, t('analysis.remove')))
           },
@@ -231,10 +244,19 @@
       if (kit.busy?.()?.()) return
       kit.busy?.()?.(true)
       toast(t('analysis.running'), '')
+      // 提交中立即重绘，按钮进入禁用态；重复点击由上面的 busy 判断挡住（幂等）。
+      render()
       api(kind + '/analyze', payload).then(function (row) {
         toast(t('msg.saved'), 'ok')
         return kit.reload?.().then(function () { openDetail(kind, row.id) })
-      }).catch(reportError).finally(function () { kit.busy?.()?.(false) })
+      }).catch(function (error) {
+        // 失败记录已在服务端落库（带 error）：刷新历史并留在页面上，用户能看到失败原因。
+        reportError(error)
+        return Promise.resolve(kit.reload?.()).then(function () { render() })
+      }).finally(function () {
+        kit.busy?.()?.(false)
+        render()
+      })
     }
 
     function fdePage () {

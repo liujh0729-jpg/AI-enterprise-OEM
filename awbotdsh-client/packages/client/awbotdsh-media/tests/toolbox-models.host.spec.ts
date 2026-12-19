@@ -87,6 +87,8 @@ const CATALOG: Readonly<Record<string, readonly HostModel[]>> = {
     { id: 'suno-v3', name: 'Suno V3' },
     { id: 'whisper-large-v3', name: 'Whisper Large V3' },
     { id: 'gpt-4o', name: 'GPT-4o' },
+    // 名字无法归类的自建模型：宿主目录里的模型默认是聊天模型，应留在文本列表。
+    { id: 'my-private-model', name: 'My Private Model' },
   ],
 }
 
@@ -114,6 +116,13 @@ describe('toolbox model catalog from the host settings', () => {
     expect(hasModel(catalog.image, 'seedance-1.0')).toBe(false)
     expect(hasModel(catalog.audio, 'suno-v3')).toBe(false)
     expect(hasModel(catalog.vision, 'seedream-4.0')).toBe(false)
+
+    // 文本列表只收文本/视觉模型：媒体模型绝不能出现在「文案模型」的选择里。
+    for (const mediaId of ['seedream-4.0', 'seedance-1.0', 'tts-1', 'suno-v3', 'whisper-large-v3']) {
+      expect(hasModel(catalog.text, mediaId), mediaId).toBe(false)
+    }
+    // 名字无法归类的模型仍按聊天模型保留，不能从所有列表里消失。
+    expect(hasModel(catalog.text, 'my-private-model')).toBe(true)
 
     expect(catalog.defaultText).toEqual({ provider: 'host', model: 'deepseek-v4' })
     expect(fetchSpy).not.toHaveBeenCalled()

@@ -100,6 +100,10 @@ export interface ImapClientLike {
   expunge?(uids?: number[]): Promise<unknown>
   /** 文件夹状态（未读/总数）；服务端或客户端不支持时为 undefined。 */
   status?(path: string, query: { unseen?: boolean; messages?: boolean }): Promise<{ unseen?: number; messages?: number } | false>
+  /** 文件夹增删改：服务端或客户端不支持时由调用方给出中文原因。 */
+  mailboxCreate?(path: string): Promise<unknown>
+  mailboxRename?(path: string, newPath: string): Promise<unknown>
+  mailboxDelete?(path: string): Promise<unknown>
 }
 
 /** POP3 会话的逐行通道，由 TLS socket 适配。 */
@@ -226,25 +230,86 @@ export function attachmentPartsOf(node: BodyPartLike | null | undefined): Attach
   return out.slice(0, 30)
 }
 
-/** 最简纯文本 MIME：存服务器草稿箱用，正文 Base64。 */
+/** 邮件头值：折叠换行，避免把用户输入拼成额外邮件头。 */
+function headerValue(value: string): string {
+  return value.replace(/[\r\n]+/g, ' ').trim()
+}
+
+/** 最简 MIME：存服务器草稿箱/已发送用，正文 Base64；可选 HTML 与回信线索头。 */
 export function buildDraftRaw(
-  from: { name: string; address: string }, draft: { to: string; cc?: string; subject: string; body: string },
+  from: { name: string; address: string },
+  draft: {
+    to: string; cc?: string; subject: string; body: string
+    html?: boolean; inReplyTo?: string; references?: string
+  },
 ): string {
   const encodeText = (value: string): string =>
     (/^[\x20-\x7E]*$/.test(value) ? value : `=?UTF-8?B?${Buffer.from(value, 'utf8').toString('base64')}?=`)
   const fromLine = from.name.trim() === '' ? from.address : `${encodeText(from.name)} <${from.address}>`
+  const inReplyTo = headerValue(draft.inReplyTo ?? '')
+  const references = headerValue(draft.references ?? '')
+  // 收件人来自用户输入：折叠换行，避免拼出额外的邮件头（Bcc、Content-Type 等）。
+  const toLine = headerValue(draft.to)
+  const ccLine = headerValue(draft.cc ?? '')
   const headers = [
     `From: ${fromLine}`,
-    `To: ${draft.to}`,
-    ...(draft.cc && draft.cc.trim() !== '' ? [`Cc: ${draft.cc}`] : []),
+    `To: ${toLine}`,
+    ...(ccLine !== '' ? [`Cc: ${ccLine}`] : []),
     `Subject: ${encodeText(draft.subject)}`,
     `Date: ${new Date().toUTCString()}`,
+    ...(inReplyTo === '' ? [] : [`In-Reply-To: ${inReplyTo}`]),
+    ...(references === '' ? [] : [`References: ${references}`]),
     'MIME-Version: 1.0',
-    'Content-Type: text/plain; charset=utf-8',
+    draft.html === true ? 'Content-Type: text/html; charset=utf-8' : 'Content-Type: text/plain; charset=utf-8',
     'Content-Transfer-Encoding: base64',
   ]
   const body = Buffer.from(draft.body, 'utf8').toString('base64').replace(/(.{76})/g, '$1\r\n')
   return `${headers.join('\r\n')}\r\n\r\n${body}\r\n`
+}
+
+/** 服务器搜索结果的一行：只要邮件头，不下载正文。 */
+export interface ServerSearchRow {
+  uid: number
+  key: string
+  subject: string
+  fromAddress: string
+  fromName: string
+  receivedAt: string
+  unread: boolean
+  starred: boolean
+}
+
+/**
+ * 在收件箱做服务端 IMAP 搜索：主题、发件人与正文一起匹配，只取邮件头。
+ * @param client - IMAP 客户端。
+ * @param query - 用户输入的关键词。
+ * @param limit - 最多返回多少封。
+ * @returns 命中的邮件头，按服务器返回顺序。
+ */
+export async function searchImap(client: ImapClientLike, query: string, limit = 50): Promise<ServerSearchRow[]> {
+  const needle = query.trim()
+  if (needle === '') return []
+  await client.mailboxOpen('INBOX', { readOnly: true })
+  const found = await client.search({ or: [{ subject: needle }, { from: needle }, { body: needle }] }, { uid: true })
+  const rows: ServerSearchRow[] = []
+  for (const uid of flattenUids(found, Math.max(1, limit))) {
+    for await (const item of client.fetch(String(uid), { uid: true, envelope: true, flags: true, source: false })) {
+      const flags = item.flags instanceof Set ? [...item.flags] : item.flags ?? []
+      const from = firstSender(item.envelope?.from)
+      rows.push({
+        uid,
+        // 只有信封时拿不到 Message-ID，用 UID 作为跨会话的唯一键。
+        key: `uid:INBOX:${uid}`,
+        subject: clip(item.envelope?.subject, MAIL_LIMITS.subjectChars),
+        fromAddress: from.address,
+        fromName: from.name,
+        receivedAt: stamp(item.envelope?.date),
+        unread: !flags.includes('\\Seen'),
+        starred: flags.includes('\\Flagged'),
+      })
+    }
+  }
+  return rows
 }
 
 /** 把 IMAP search 返回的区间展平，按从新到旧取前 limit 个后再还原升序。 */
@@ -338,53 +403,57 @@ async function expectOk(lines: PopLines, line: string, failure: string): Promise
 export async function receivePop3(
   lines: PopLines, parse: MessageParser, account: MailAccount, options: Pop3Options,
 ): Promise<ReceivedMail[]> {
-  const greeting = await lines.read()
-  if (greeting === null || !greeting.startsWith('+OK')) throw new Error('POP3 服务未就绪')
-  await expectOk(lines, `USER ${account.email}`, '登录被拒绝')
-  await expectOk(lines, `PASS ${options.secret}`, '口令错误')
-  await expectOk(lines, 'UIDL', '无法列出邮件')
-  const listing = await readBlock(lines)
-  const entries = listing.split('\r\n').flatMap((line) => {
-    const [index, uid] = line.trim().split(/\s+/u)
-    return index === undefined || uid === undefined ? [] : [{ index, uid }]
-  })
-  const mails: ReceivedMail[] = []
-  const drop: string[] = []
-  for (const entry of entries.slice(-Math.max(1, options.limit))) {
-    const key = `uidl:${entry.uid}`
-    if (options.seen.has(key)) {
-      if (options.autoRead) drop.push(entry.index)
-      continue
-    }
-    await expectOk(lines, `TOP ${entry.index} 0`, '无法读取邮件')
-    const parsed = await parse(new TextEncoder().encode(await readBlock(lines)))
-    const from = firstSender(parsed.from?.value)
-    if (from.address === '') continue
-    const subject = clip(parsed.subject, MAIL_LIMITS.subjectChars)
-    mails.push({
-      key,
-      uid: entry.uid,
-      subject,
-      fromAddress: from.address,
-      fromName: from.name,
-      text: plainBody(parsed),
-      html: htmlBody(parsed),
-      receivedAt: stamp(parsed.date),
-      unread: true,
-      // POP3 没有星标与已读标记，也解析不出 MIME 结构。
-      starred: false,
-      hasAttachments: false,
-      autoMail: autoMailFromHeaders(parsed),
+  try {
+    const greeting = await lines.read()
+    if (greeting === null || !greeting.startsWith('+OK')) throw new Error('POP3 服务未就绪')
+    await expectOk(lines, `USER ${account.email}`, '登录被拒绝')
+    await expectOk(lines, `PASS ${options.secret}`, '口令错误')
+    await expectOk(lines, 'UIDL', '无法列出邮件')
+    const listing = await readBlock(lines)
+    const entries = listing.split('\r\n').flatMap((line) => {
+      const [index, uid] = line.trim().split(/\s+/u)
+      return index === undefined || uid === undefined ? [] : [{ index, uid }]
     })
-    const seenWanted = options.markSeen === undefined
-      ? options.autoRead
-      : options.markSeen({ fromAddress: from.address, subject, hasAttachments: false })
-    if (seenWanted) drop.push(entry.index)
+    const mails: ReceivedMail[] = []
+    const drop: string[] = []
+    for (const entry of entries.slice(-Math.max(1, options.limit))) {
+      const key = `uidl:${entry.uid}`
+      if (options.seen.has(key)) {
+        if (options.autoRead) drop.push(entry.index)
+        continue
+      }
+      await expectOk(lines, `TOP ${entry.index} 0`, '无法读取邮件')
+      const parsed = await parse(new TextEncoder().encode(await readBlock(lines)))
+      const from = firstSender(parsed.from?.value)
+      if (from.address === '') continue
+      const subject = clip(parsed.subject, MAIL_LIMITS.subjectChars)
+      mails.push({
+        key,
+        uid: entry.uid,
+        subject,
+        fromAddress: from.address,
+        fromName: from.name,
+        text: plainBody(parsed),
+        html: htmlBody(parsed),
+        receivedAt: stamp(parsed.date),
+        unread: true,
+        // POP3 没有星标与已读标记，也解析不出 MIME 结构。
+        starred: false,
+        hasAttachments: false,
+        autoMail: autoMailFromHeaders(parsed),
+      })
+      const seenWanted = options.markSeen === undefined
+        ? options.autoRead
+        : options.markSeen({ fromAddress: from.address, subject, hasAttachments: false })
+      if (seenWanted) drop.push(entry.index)
+    }
+    for (const index of drop) await expectOk(lines, `DELE ${index}`, '无法标记已读')
+    await expectOk(lines, 'QUIT', '退出失败')
+    return mails
+  } finally {
+    // 任何一步失败（口令错、断线、解析异常）都要关掉会话，否则 socket 一直挂着。
+    lines.end()
   }
-  for (const index of drop) await expectOk(lines, `DELE ${index}`, '无法标记已读')
-  await expectOk(lines, 'QUIT', '退出失败')
-  lines.end()
-  return mails
 }
 
 /** 用 SMTP 发出一封草稿；调用方必须已经拿到用户的明确确认。 */
@@ -394,6 +463,10 @@ export async function sendViaSmtp(
     toAddress: string; cc?: string; bcc?: string; subject: string; body: string
     html?: boolean; readReceipt?: boolean; importance?: 'high' | 'normal' | 'low'
     attachments?: Array<{ path: string; name: string; type?: string }>
+    /** 回信线索：原邮件的 Message-ID，写进 In-Reply-To。 */
+    inReplyTo?: string
+    /** 回信线索：整条会话的 Message-ID 链，写进 References。 */
+    references?: string
   }, secret: string,
 ): Promise<unknown> {
   if (account.smtpHost === null) throw new Error('该账号没有配置发信服务器')
@@ -401,6 +474,8 @@ export async function sendViaSmtp(
   if (secret === '') throw new Error('缺少发信口令')
   const importance = draft.importance ?? 'normal'
   const priority = importance === 'high' ? '1' : importance === 'low' ? '5' : '3'
+  const inReplyTo = headerValue(draft.inReplyTo ?? '')
+  const references = headerValue(draft.references ?? '')
   return await transport.sendMail({
     host: account.smtpHost,
     port: account.smtpPort ?? (account.encryption === 'SSL' ? MAIL_PORTS.smtpSsl : MAIL_PORTS.smtpTls),
@@ -423,6 +498,9 @@ export async function sendViaSmtp(
       Importance: importance === 'high' ? 'High' : importance === 'low' ? 'Low' : 'Normal',
       // MDN 阅读收条：请求对方客户端在打开邮件时确认。
       ...(draft.readReceipt === true ? { 'Disposition-Notification-To': account.email } : {}),
+      // 回信线索：让收件人客户端把回信并进原会话。
+      ...(inReplyTo === '' ? {} : { 'In-Reply-To': inReplyTo }),
+      ...(references === '' ? {} : { References: references }),
     },
   })
 }
@@ -507,6 +585,37 @@ export async function listFolders(client: ImapClientLike): Promise<MailFolder[]>
   return folders
 }
 
+/**
+ * 新建一个文件夹。
+ * @param client - IMAP 客户端。
+ * @param path - 新文件夹路径（层级用服务器分隔符）。
+ */
+export async function createFolder(client: ImapClientLike, path: string): Promise<void> {
+  if (client.mailboxCreate === undefined) throw new Error('当前邮箱不支持新建文件夹')
+  await client.mailboxCreate(path)
+}
+
+/**
+ * 重命名一个文件夹。
+ * @param client - IMAP 客户端。
+ * @param path - 原路径。
+ * @param newPath - 新路径。
+ */
+export async function renameFolder(client: ImapClientLike, path: string, newPath: string): Promise<void> {
+  if (client.mailboxRename === undefined) throw new Error('当前邮箱不支持重命名文件夹')
+  await client.mailboxRename(path, newPath)
+}
+
+/**
+ * 删除一个文件夹（由调用方负责拒绝收件箱等特殊文件夹）。
+ * @param client - IMAP 客户端。
+ * @param path - 要删除的文件夹路径。
+ */
+export async function deleteFolder(client: ImapClientLike, path: string): Promise<void> {
+  if (client.mailboxDelete === undefined) throw new Error('当前邮箱不支持删除文件夹')
+  await client.mailboxDelete(path)
+}
+
 /** 把一封邮件移到目标文件夹；服务端不支持 MOVE 时按复制并标删降级。 */
 export async function moveByKey(client: ImapClientLike, key: string, from: string, to: string): Promise<void> {
   if (client.messageMove === undefined) throw new Error('当前邮箱不支持移动邮件')
@@ -553,6 +662,78 @@ export async function deleteByKey(
   await client.messageFlags(uids, '+', ['\\Deleted'])
   await client.expunge?.(uids)
   return 'expunged'
+}
+
+/**
+ * 把邮件的 IMAP 关键字设为给定集合：先加目标关键字，再移除已有的 `$Label` 关键字。
+ * 服务器不支持关键字（KEYWORDS）时由 messageFlags 抛错，调用方降级为本地标签。
+ * @param client - IMAP 客户端。
+ * @param key - 去重键。
+ * @param folder - 邮件所在文件夹。
+ * @param keywords - 目标关键字（如 `$Label1`、`$Junk`）。
+ */
+export async function setKeywords(client: ImapClientLike, key: string, folder: string, keywords: string[]): Promise<void> {
+  await client.mailboxOpen(folder)
+  const uids = await resolveUids(client, key, folder)
+  if (uids.length === 0) throw new Error('邮件不存在或已被删除')
+  const wanted = [...new Set(keywords.filter(word => word.trim() !== ''))]
+  if (wanted.length > 0) await client.messageFlags(uids, '+', wanted)
+  await client.messageFlags(uids, '-', ['$Junk'])
+}
+
+/**
+ * 把邮件移入垃圾箱；没有 MOVE 能力时打 `$Junk` + `\Deleted` 并清除。
+ * @param client - IMAP 客户端。
+ * @param key - 去重键。
+ * @param folder - 邮件所在文件夹。
+ * @param junkPath - 垃圾箱路径；空串表示没有垃圾箱。
+ */
+export async function moveToJunk(
+  client: ImapClientLike, key: string, folder: string, junkPath: string,
+): Promise<'moved' | 'expunged'> {
+  await client.mailboxOpen(folder)
+  const uids = await resolveUids(client, key, folder)
+  if (uids.length === 0) throw new Error('邮件不存在或已被删除')
+  if (junkPath !== '' && junkPath !== folder && client.messageMove !== undefined) {
+    await client.messageMove(String(uids[0]), junkPath)
+    return 'moved'
+  }
+  await client.messageFlags(uids, '+', ['$Junk', '\\Deleted'])
+  await client.expunge?.(uids)
+  return 'expunged'
+}
+
+/**
+ * 把邮件标为非垃圾：移除 `$Junk` 关键字（服务器据此学习）。
+ * @param client - IMAP 客户端。
+ * @param key - 去重键。
+ * @param folder - 邮件所在文件夹。
+ */
+export async function notJunk(client: ImapClientLike, key: string, folder: string): Promise<void> {
+  await client.mailboxOpen(folder)
+  const uids = await resolveUids(client, key, folder)
+  if (uids.length === 0) throw new Error('邮件不存在或已被删除')
+  await client.messageFlags(uids, '-', ['$Junk'])
+}
+
+/**
+ * 导出原始邮件（.eml）字节：完整 RFC 822 原文，可直接另存或转发。
+ * @param client - IMAP 客户端。
+ * @param key - 去重键。
+ * @param folder - 邮件所在文件夹。
+ * @returns 原文字节与安全的文件名。
+ */
+export async function exportRawMessage(
+  client: ImapClientLike, key: string, folder: string,
+): Promise<{ bytes: Uint8Array; name: string }> {
+  await client.mailboxOpen(folder, { readOnly: true })
+  const uids = await resolveUids(client, key, folder)
+  if (uids.length === 0) throw new Error('邮件不存在或已被删除')
+  for await (const item of client.fetch(String(uids[0]), { uid: true, envelope: true, flags: false, source: true })) {
+    const subject = clip(item.envelope?.subject, 80).replace(/[\\/:*?"<>|\s]+/g, '_') || `mail-${uids[0]}`
+    return { bytes: item.source ?? new Uint8Array(), name: `${subject}.eml` }
+  }
+  throw new Error('邮件内容为空或无法解析')
 }
 
 /** 列出任意文件夹最近的消息（只读，不标记已读）。 */
@@ -666,6 +847,12 @@ export function findSentFolder(folders: MailFolder[]): MailFolder | undefined {
 export async function appendDraft(client: ImapClientLike, folder: string, raw: string): Promise<void> {
   if (client.append === undefined) throw new Error('当前邮箱不支持服务器草稿箱')
   await client.append(folder, raw, ['\\Draft', '\\Seen'])
+}
+
+/** 往服务器已发送文件夹追加一封已发出的报文副本（已读）。 */
+export async function appendSent(client: ImapClientLike, folder: string, raw: string): Promise<void> {
+  if (client.append === undefined) throw new Error('当前邮箱不支持服务器已发送文件夹')
+  await client.append(folder, raw, ['\\Seen'])
 }
 
 /** 用去重键找 UID：`uid:` 直接取，`mid:` 走 MESSAGE-ID 检索。 */

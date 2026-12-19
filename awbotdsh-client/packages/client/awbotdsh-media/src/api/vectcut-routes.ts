@@ -30,6 +30,15 @@ export function registerVectcutRoutes(api: ApiContext): void {
     const file = service.vectcutDraftCover(url.searchParams.get('id') || '')
     await api.serveStoredFile(req, res, file, 'private, max-age=300')
   })
+  api.get('vectcut/template/cover', async (req, res, url) => {
+    const cover = await service.vectcutTemplateCover(url.searchParams.get('id') || '')
+    if (!cover) {
+      send(res, 404, { error: '模板封面不存在' })
+      return
+    }
+    // 封面可能是视频或图片：按扩展名给内容类型，整文件响应不要求 Range。
+    await api.serveStoredFile(req, res, cover.file, 'private, max-age=300')
+  })
 
   api.postJson('vectcut/automation/plan', async (_req, res, _url, body) => { send(res, 200, await service.planVectcutAutomation(body)) })
   api.postJson('vectcut/automation/replan', async (_req, res, _url, body) => { send(res, 200, await service.replanVectcutSegment(body)) })

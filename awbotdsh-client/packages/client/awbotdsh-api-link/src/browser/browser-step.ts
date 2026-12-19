@@ -4,7 +4,7 @@ export type Step =
   | { op: 'fill'; selectors: readonly string[]; value: string }
   | { op: 'click' | 'focus'; selectors: readonly string[] }
   | { op: 'press'; key?: string; selectors?: string[]; options?: Record<string, unknown> }
-  | { op: 'read'; selectors: readonly string[]; mode?: 'last' | 'all' | 'count' | 'text' | 'attribute' | 'longest'; attribute?: string; keepLines?: boolean }
+  | { op: 'read'; selectors: readonly string[]; mode?: 'last' | 'all' | 'count' | 'text' | 'attribute' | 'markdown'; attribute?: string; maxChars?: number; main?: boolean }
   | { op: 'wait'; selectors: readonly string[]; gone?: boolean; visible?: boolean; timeoutMs?: number }
   | { op: 'count'; selectors: readonly string[] }
   | { op: 'snapshot'; selectors: readonly string[]; maxElements?: number }
@@ -12,6 +12,7 @@ export type Step =
   | { op: 'check'; selectors: readonly string[]; checked: boolean }
   | { op: 'submit'; selectors: readonly string[] }
   | { op: 'scroll'; direction?: 'up' | 'down' }
+  | { op: 'fingerprint'; selectors: readonly string[]; candidates: number }
 
 export interface SnapshotElement {
   index: number
@@ -27,6 +28,16 @@ export interface SnapshotElement {
   value?: string
 }
 
+/** 页面元素的有界指纹：属性名到截断后的值。 */
+export interface StepFingerprint {
+  tag: string
+  attributes: Record<string, string>
+  text: string
+  path: string[]
+  parentTag: string
+}
+
+/** 一次页面步骤的执行结果，由 CDP 按值返回。 */
 export interface StepResult {
   ok?: boolean
   matched?: boolean
@@ -38,9 +49,14 @@ export interface StepResult {
   tag?: string
   elapsedMs?: number
   elements?: SnapshotElement[]
+  fingerprint?: StepFingerprint
+  candidates?: Array<{ selector: string; fingerprint: StepFingerprint }>
   page?: { url: string; title: string; text: string }
 }
 
+// 注入页面的脚本里大量 `catch (_) {}`：被操作的页面是任意第三方 DOM，元素可能
+// 在选择后卸载、属性只读或方法被页面覆盖，每一步都只能尽力而为、失败即跳过，
+// 不能让单个元素的异常中断整轮读取或操作。
 export const STEP_RUNNER = String.raw`async function (step) {
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const clip = (value, max) => String(value == null ? '' : value).slice(0, max);
@@ -74,8 +90,7 @@ export const STEP_RUNNER = String.raw`async function (step) {
     } finally {
       restore();
     }
-    // 输入框这类要保留原样，正文才按行剔掉「使用工具 ××」这类状态行。
-    if (step && step.op === 'read' && step.keepLines) return normalize(raw);
+    // 正文按行剔掉「使用工具 ××」这类状态行。
     return normalize(raw).split('\n').filter((line) => !TOOL_LINE.test(line) && !STATUS_LINE.test(line)).join('\n').trim();
   };
   const matchOne = (selectors) => {
@@ -142,11 +157,151 @@ export const STEP_RUNNER = String.raw`async function (step) {
       return parts.join(' > ');
     } catch (_) { return ''; }
   };
+  // 正文抽取：优先 main/article，否则按「文字量减去链接文字量」挑最像正文的容器，
+  // 避免把导航、页脚、侧栏当正文交给模型。
+  const textLength = (el) => { try { return (el.innerText || el.textContent || '').length; } catch (_) { return 0; } };
+  const mainRoot = () => {
+    const candidates = [];
+    try { candidates.push(...Array.from(document.querySelectorAll('main,article,[role="main"]'))); } catch (_) {}
+    if (candidates.length) return candidates.reduce((best, el) => (textLength(el) > textLength(best) ? el : best));
+    const body = document.body || document.documentElement;
+    if (!body) return null;
+    let best = body;
+    let bestScore = 0;
+    let pool = [];
+    try { pool = Array.from(body.querySelectorAll('div,section,td,article')).slice(0, 400); } catch (_) {}
+    for (const el of [body, ...pool]) {
+      const text = textLength(el);
+      if (!text) continue;
+      let linkText = 0;
+      try { for (const a of Array.from(el.querySelectorAll('a'))) linkText += textLength(a); } catch (_) {}
+      const score = text - linkText * 2;
+      if (score > bestScore) { bestScore = score; best = el; }
+    }
+    return best;
+  };
+  const MD_SKIP = /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|IFRAME|SVG|CANVAS|HEAD|NAV|ASIDE|FOOTER|HEADER|DIALOG|MENU)$/;
+  const FENCE = String.fromCharCode(96, 96, 96);
+  const TICK = String.fromCharCode(96);
+  const mdWanted = (el) => {
+    if (!el || el.nodeType !== 1) return false;
+    if (MD_SKIP.test(String(el.tagName || '').toUpperCase())) return false;
+    if (el.getAttribute && (el.getAttribute('aria-hidden') === 'true' || el.getAttribute('role') === 'navigation')) return false;
+    if (el.hidden === true) return false;
+    return true;
+  };
+  const mdInlineNode = (el) => {
+    const tag = String(el.tagName || '').toUpperCase();
+    const inner = mdInline(el);
+    const trimmed = inner.trim();
+    if (tag === 'A') {
+      const href = el.getAttribute ? el.getAttribute('href') : '';
+      return href && trimmed ? '[' + trimmed + '](' + href + ')' : inner;
+    }
+    if (tag === 'IMG') {
+      const src = el.getAttribute ? el.getAttribute('src') : '';
+      const alt = (el.getAttribute && el.getAttribute('alt')) || '';
+      return src ? '![' + alt + '](' + src + ')' : '';
+    }
+    if (tag === 'CODE' || tag === 'KBD' || tag === 'SAMP') return trimmed ? TICK + trimmed + TICK : inner;
+    if (tag === 'STRONG' || tag === 'B') return trimmed ? '**' + trimmed + '**' : inner;
+    if (tag === 'EM' || tag === 'I') return trimmed ? '*' + trimmed + '*' : inner;
+    if (tag === 'BR') return '\n';
+    return inner;
+  };
+  const mdInline = (node) => {
+    let out = '';
+    for (const child of Array.from(node.childNodes || [])) {
+      if (child.nodeType === 3) { out += String(child.nodeValue || '').replace(/\s+/g, ' '); continue; }
+      if (child.nodeType !== 1 || !mdWanted(child)) continue;
+      out += mdInlineNode(child);
+    }
+    return out;
+  };
+  let mdVisits = 20000;
+  const mdList = (list, ordered) => {
+    const items = [];
+    let index = 1;
+    for (const li of Array.from(list.children || [])) {
+      if (String(li.tagName || '').toUpperCase() !== 'LI' || mdVisits <= 0) continue;
+      mdVisits -= 1;
+      const inner = mdBlock(li).trim() || mdInline(li).trim();
+      if (!inner) continue;
+      const marker = ordered ? String(index++) + '.' : '-';
+      items.push(inner.split('\n').map((line, i) => (i === 0 ? marker + ' ' + line : '  ' + line)).join('\n'));
+    }
+    return items;
+  };
+  const mdTable = (table) => {
+    const rows = [];
+    let header = true;
+    for (const tr of Array.from(table.querySelectorAll('tr')).slice(0, 200)) {
+      const cells = Array.from(tr.children || [])
+        .map((cell) => mdInline(cell).replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim());
+      if (!cells.length) continue;
+      rows.push('| ' + cells.join(' | ') + ' |');
+      if (header) { rows.push('|' + cells.map(() => ' --- |').join('')); header = false; }
+    }
+    return rows;
+  };
+  const mdBlock = (node) => {
+    const lines = [];
+    // 行内内容先攒进缓冲区，遇到块级元素或结束时再落成一行，这样 <p>a <a>b</a> c</p>
+    // 里的链接标记不会被逐个子节点丢掉。
+    let inline = '';
+    const flush = () => {
+      const text = inline.replace(/[ \t]+/g, ' ').trim();
+      if (text) lines.push(text);
+      inline = '';
+    };
+    const BLOCK = /^(H[1-6]|PRE|HR|BR|UL|OL|BLOCKQUOTE|TABLE|DIV|P|SECTION|ARTICLE|MAIN|LI|DD|DT|FIGURE|FIGCAPTION|ADDRESS|FIELDSET|DETAILS|SUMMARY|TD|TH|CAPTION)$/;
+    for (const child of Array.from(node.childNodes || [])) {
+      if (mdVisits <= 0) break;
+      if (child.nodeType === 3) {
+        inline += String(child.nodeValue || '').replace(/\s+/g, ' ');
+        continue;
+      }
+      if (child.nodeType !== 1 || !mdWanted(child)) continue;
+      mdVisits -= 1;
+      const tag = String(child.tagName || '').toUpperCase();
+      if (!BLOCK.test(tag)) {
+        inline += ' ' + mdInlineNode(child) + ' ';
+        continue;
+      }
+      flush();
+      if (/^H[1-6]$/.test(tag)) {
+        const heading = mdInline(child).trim();
+        if (heading) lines.push('', '#'.repeat(Number(tag[1])) + ' ' + heading, '');
+        continue;
+      }
+      if (tag === 'PRE') {
+        const code = String(child.innerText != null ? child.innerText : child.textContent || '').replace(/\n+$/, '');
+        if (code.trim()) lines.push('', FENCE, code, FENCE, '');
+        continue;
+      }
+      if (tag === 'HR') { lines.push('', '---', ''); continue; }
+      if (tag === 'BR') { lines.push(''); continue; }
+      if (tag === 'UL' || tag === 'OL') { const items = mdList(child, tag === 'OL'); if (items.length) lines.push('', ...items, ''); continue; }
+      if (tag === 'BLOCKQUOTE') {
+        const quote = mdBlock(child).trim();
+        if (quote) lines.push('', ...quote.split('\n').map((line) => '> ' + line), '');
+        continue;
+      }
+      if (tag === 'TABLE') { const rows = mdTable(child); if (rows.length) lines.push('', ...rows, ''); continue; }
+      const inner = mdBlock(child).trim();
+      if (inner) lines.push(inner);
+    }
+    flush();
+    return lines.join('\n');
+  };
   const snapshot = (root) => {
     const nodes = [];
     try {
       nodes.push(...Array.from(root.querySelectorAll('a[href],button,input,textarea,select,[role="button"],[role="link"],[contenteditable="true"],[tabindex]')).slice(0, 2000));
-    } catch (_) {}
+    } catch (error) {
+      // 选择器在第三方页面抛错（极旧 DOM 实现）时按「没有可交互元素」处理，快照仍返回页面文本。
+      nodes.length = 0;
+    }
     const limit = Math.min(200, Math.max(1, Number(step.maxElements) || 100));
     const elements = [];
     for (const el of nodes) {
@@ -173,8 +328,49 @@ export const STEP_RUNNER = String.raw`async function (step) {
     }
     return { ok: true, matched: true, page: { url: clip(location.href, 2000), title: clip(document.title, 300), text: clip(textOf(root), 20000) }, elements };
   };
+  // 自适应定位的页面侧：把命中的元素和同层级候选压成有界指纹，相似度打分在 Host 侧完成。
+  const FP_ATTRS = ['id', 'class', 'name', 'type', 'role', 'placeholder', 'aria-label', 'data-testid', 'href'];
+  const fpPath = (el) => {
+    const parts = [];
+    for (let node = el; node && node.nodeType === 1 && parts.length < 6; node = node.parentElement) parts.unshift(String(node.tagName || '').toLowerCase());
+    return parts;
+  };
+  const fingerprintOf = (el) => {
+    const attributes = {};
+    for (const key of FP_ATTRS) {
+      const value = el.getAttribute ? el.getAttribute(key) : null;
+      if (value) attributes[key] = clip(String(value).replace(/\s+/g, ' ').trim(), 200);
+    }
+    return {
+      tag: String(el.tagName || '').toLowerCase(),
+      attributes,
+      text: clip(textOf(el), 200),
+      path: fpPath(el),
+      parentTag: el.parentElement ? String(el.parentElement.tagName || '').toLowerCase() : '',
+    };
+  };
+  const fingerprint = (root) => {
+    if (!root) return { ok: false, matched: false, error: '页面没有匹配元素' };
+    const original = fingerprintOf(root);
+    const depth = original.path.length;
+    const pool = [];
+    try { pool.push(...Array.from(root.ownerDocument.querySelectorAll(original.tag)).slice(0, 3000)); } catch (_) {}
+    const limit = Math.min(200, Math.max(1, Number(step.candidates) || 60));
+    const candidates = [];
+    const seenSelectors = new Set();
+    for (const el of pool) {
+      if (candidates.length >= limit) break;
+      if (el === root || !visible(el) || fpPath(el).length !== depth) continue;
+      const selector = selectorOf(el);
+      if (!selector || seenSelectors.has(selector)) continue;
+      seenSelectors.add(selector);
+      candidates.push({ selector, fingerprint: fingerprintOf(el) });
+    }
+    return { ok: true, matched: true, fingerprint: original, candidates };
+  };
   const op = String(step && step.op);
   if (op === 'snapshot') return snapshot(matchOne(step.selectors)?.el || document.body);
+  if (op === 'fingerprint') return fingerprint(matchOne(step.selectors)?.el || null);
   if (op === 'scroll') {
     const up = String(step.direction || '').toLowerCase() === 'up';
     window.scrollBy({ top: (up ? -1 : 1) * Math.round(window.innerHeight * 0.9), behavior: 'instant' });
@@ -182,6 +378,19 @@ export const STEP_RUNNER = String.raw`async function (step) {
   }
   if (op === 'count') return { ok: true, count: matchAll(step.selectors).length };
   if (op === 'read') {
+    const mode = String(step.mode || 'last');
+    if (mode === 'markdown') {
+      const root = step.main ? mainRoot() : (matchOne(step.selectors)?.el || document.body);
+      if (!root) return { ok: false, matched: false, error: '页面没有可读的正文' };
+      const charLimit = Math.max(1, Number(step.maxChars) || 20000);
+      const markdown = mdBlock(root).replace(/\n{3,}/g, '\n\n').trim();
+      if (markdown.length <= charLimit) return { ok: true, matched: true, value: markdown, truncated: false };
+      // 截断落在空白前的最后一个完整位置，避免把半个词或半句话交给模型。
+      const window = markdown.slice(0, charLimit);
+      const cut = Math.max(window.lastIndexOf('\n'), window.lastIndexOf(' '));
+      const end = cut > charLimit * 0.5 ? cut : charLimit;
+      return { ok: true, matched: true, value: markdown.slice(0, end).trimEnd(), truncated: true };
+    }
     const nodes = matchAll(step.selectors); const values = [];
     for (const el of nodes) {
       if (values.length >= 100) break;
@@ -189,7 +398,6 @@ export const STEP_RUNNER = String.raw`async function (step) {
       if (text) values.push(text);
     }
     const truncated = nodes.length > 100;
-    const mode = String(step.mode || 'last');
     if (mode === 'count') return { ok: true, count: nodes.length, values, truncated };
     if (mode === 'all') return { ok: true, values, count: nodes.length, truncated };
     if (mode === 'attribute') {
@@ -197,10 +405,6 @@ export const STEP_RUNNER = String.raw`async function (step) {
       let value = '';
       if (first) { value = first[attr] == null ? String(first.getAttribute ? first.getAttribute(attr) || '' : '') : String(first[attr]); }
       return { ok: true, value: value.slice(0, 20000), count: nodes.length };
-    }
-    if (mode === 'longest') {
-      const longest = values.reduce((best, item) => (item.length > (best || '').length ? item : best), '');
-      return { ok: true, value: longest, values, count: nodes.length, truncated };
     }
     return { ok: true, value: values.length ? values[values.length - 1] : '', values, count: nodes.length, truncated };
   }

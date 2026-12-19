@@ -239,16 +239,17 @@ function selectionOf(value: unknown): TextSelection | null {
 /** 设置只做结构性校验；模型是否存在由宿主网关在调用时判定。 */
 export function normalizeSettings(raw: unknown, base: InsightSettings = defaultSettings()): InsightSettings {
   const input = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
-  const max = Number(input.maxItemsPerRun)
+  // null 表示“未提交该字段”（面板未渲染的控件），不能当成 0 被钳到下限 1。
+  const max = input.maxItemsPerRun === undefined || input.maxItemsPerRun === null ? Number.NaN : Number(input.maxItemsPerRun)
   return {
     appearance: input.appearance === 'light' || input.appearance === 'dark' || input.appearance === 'follow' ? input.appearance : (base.appearance ?? 'follow'),
     parserSelection: input.parserSelection === undefined ? base.parserSelection : selectionOf(input.parserSelection),
-    collectionEnabled: input.collectionEnabled === undefined ? base.collectionEnabled : input.collectionEnabled === true,
-    autoCollectEnabled: input.autoCollectEnabled === undefined ? base.autoCollectEnabled : input.autoCollectEnabled === true,
+    collectionEnabled: input.collectionEnabled === undefined || input.collectionEnabled === null ? base.collectionEnabled : input.collectionEnabled === true,
+    autoCollectEnabled: input.autoCollectEnabled === undefined || input.autoCollectEnabled === null ? base.autoCollectEnabled : input.autoCollectEnabled === true,
     maxItemsPerRun: Number.isFinite(max)
       ? Math.min(COLLECTION_LIMITS.maxItemsPerRunLimit, Math.max(1, Math.floor(max)))
       : base.maxItemsPerRun,
-    mediaApiEnabled: input.mediaApiEnabled === undefined ? base.mediaApiEnabled : input.mediaApiEnabled === true,
+    mediaApiEnabled: input.mediaApiEnabled === undefined || input.mediaApiEnabled === null ? base.mediaApiEnabled : input.mediaApiEnabled === true,
   }
 }
 

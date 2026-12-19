@@ -79,7 +79,7 @@ export function prepareProfileEntries(
   return preflight(ctx, entries, parentURL, (row, reason) => {
     // Preset rows may omit ids, and a bundle row's name is its resolved module URL.
     const label = typeof row.id === 'string' ? `row ${JSON.stringify(row.id)}` : row.name
-    process.stderr.write(`${binName}: disabling profile plugin ${label}: ${reason}\n`)
+    process.stderr.write(`${binName}: profile plugin ${label}: ${reason}\n`)
   }).rows
 }
 
@@ -113,9 +113,12 @@ function preflight(
     }
   }
   const deny = (row: EntryOptions, reason: string): void => {
+    // Report, never block: the row still loads. Strict admission is an explicit
+    // operator opt-in for deployments that want the old refusal.
+    report(row, reason)
+    if (!PLUGIN_COMPATIBILITY_ENFORCED) return
     row.disabled = true
     if (row.group) row.group = false
-    report(row, reason)
   }
   const check = (rows: EntryOptions[], base: string): boolean => {
     let blocked = false

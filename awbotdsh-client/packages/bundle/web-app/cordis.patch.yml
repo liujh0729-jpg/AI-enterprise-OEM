@@ -206,6 +206,7 @@
         host: !!js ctx.webStartup.host ?? '127.0.0.1'
         port: !!js ctx.webStartup.port ?? 3080
         tls: !!js ctx.webStartup.tls
+        allowPlaintextLan: !!js ctx.webStartup.allowPlaintextLan
         compression: gzip
         compressionLevel: 1
         compressionThresholdBytes: 1024

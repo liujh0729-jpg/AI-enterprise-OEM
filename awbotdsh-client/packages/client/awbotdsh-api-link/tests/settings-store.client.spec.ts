@@ -40,6 +40,27 @@ describe('browser settings controller', () => {
     })
   })
 
+  it('normalizes malformed Host fields instead of trusting them', async () => {
+    const controller = new BrowserSettingsController(async () => ({
+      profiles: [{ id: 'p1', name: 'main' }], open: [], extensions: [], kernels: 'broken',
+      currentKernel: 7, maxOpen: 'many', rpa: { tasks: 'none' },
+    }))
+    await controller.load()
+    const snapshot = controller.store.getSnapshot()
+    expect(snapshot.status).toBe('ready')
+    expect(snapshot.data).toMatchObject({
+      profiles: [{ id: 'p1', name: 'main', seed: 0, platform: '', canvasNoise: 'off', audioNoise: 'off' }],
+      kernels: [], currentKernel: '7', kernelRoot: '', dataDir: '', rpa: { tasks: [] },
+    })
+    expect(snapshot.data?.maxOpen).toBeUndefined()
+  })
+
+  it('rejects a Host state that is not even shaped like one', async () => {
+    const controller = new BrowserSettingsController(async () => ({ profiles: [] }))
+    await controller.load()
+    expect(controller.store.getSnapshot()).toMatchObject({ status: 'error', data: null })
+  })
+
   it('serializes actions, reloads state, and reports localized success text', async () => {
     const calls: string[] = []
     const pending = deferred<{ ok: boolean }>()

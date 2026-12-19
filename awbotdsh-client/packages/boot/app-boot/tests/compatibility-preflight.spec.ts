@@ -289,7 +289,7 @@ describe('manifest resolution', () => {
     expect(f.warnings.join('\n')).toContain('cannot be validated')
   })
 
-  it('labels a denied row by its id, or by its module when a preset row omits the id', () => {
+  it('labels a reported row by its id, or by its module when a preset row omits the id', () => {
     const f = fixture()
     f.plugin('denied-plugin', { peer: '^9.0.0' })
     const base = pathToFileURL(f.dir).href + '/'
@@ -297,8 +297,8 @@ describe('manifest resolution', () => {
     // A preset declaration may omit the id that the Loader type requires.
     prepareProfileEntries(context(f), [{ name: 'denied-plugin' } as EntryOptions], base)
     expect(f.warnings).toEqual([
-      expect.stringMatching(/^dsh: disabling profile plugin row "row": Plugin denied-plugin@1\.0\.0 /),
-      expect.stringMatching(/^dsh: disabling profile plugin denied-plugin: Plugin denied-plugin@1\.0\.0 /),
+      expect.stringMatching(/^dsh: profile plugin row "row": Plugin denied-plugin@1\.0\.0 /),
+      expect.stringMatching(/^dsh: profile plugin denied-plugin: Plugin denied-plugin@1\.0\.0 /),
     ])
   })
 
@@ -487,7 +487,7 @@ export function apply() {
         f.plugin(hoisted(f, 'third-plugin'), 'third-plugin', 'third')
         f.select(['@deepseek-ai/dsh-base'], { 'third-plugin': '*' })
       },
-      { ran: [], disabled: [baseRow] },
+      { ran: [], disabled: [] },
       { ran: ['storage-domain=installed'], disabled: [] },
     ],
     [
@@ -496,7 +496,7 @@ export function apply() {
         f.plugin(hoisted(f, 'storage-domain'), 'storage-domain', 'pinned', { peer: '^9.0.0' })
         f.select(['@deepseek-ai/dsh-base'], { 'storage-domain': '1.0.0' })
       },
-      { ran: [], disabled: [baseRow] },
+      { ran: [], disabled: [] },
       { ran: ['storage-domain=installed'], disabled: [] },
     ],
     [
@@ -523,7 +523,7 @@ export function apply() {
         f.bundle(hoisted(f, 'third-bundle'), 'third-bundle', ['storage-domain'], { 'storage-domain': '1.0.0' })
         f.select(['@deepseek-ai/dsh-base', 'third-bundle'], { 'third-bundle': '*' })
       },
-      { ran: [], disabled: [baseRow, 'third-bundle:storage-domain'] },
+      { ran: [], disabled: [] },
       { ran: ['storage-domain=installed', 'storage-domain=installed'], disabled: [] },
     ],
     [
@@ -533,8 +533,8 @@ export function apply() {
         f.bundle(hoisted(f, 'third-bundle'), 'third-bundle', ['storage-domain'], { 'storage-domain': '1.0.0' })
         f.select(['third-bundle', '@deepseek-ai/dsh-base'], { 'third-bundle': '*' })
       },
-      { ran: [], disabled: ['third-bundle:storage-domain', baseRow] },
-      { ran: [], disabled: ['third-bundle:storage-domain', baseRow] },
+      { ran: [], disabled: [] },
+      { ran: [], disabled: [] },
     ],
     [
       'a row of the same package in the profile patch file',
@@ -583,8 +583,8 @@ export function apply() {
         f.plugin(hoisted(f, 'other-plugin'), 'other-plugin', 'other')
         f.select(['@deepseek-ai/dsh-base', 'third-bundle'], { 'third-bundle': '*', 'other-plugin': '*' })
       },
-      { ran: ['storage-domain=installed'], disabled: ['third-bundle:tool'] },
-      { ran: ['storage-domain=installed'], disabled: ['third-bundle:tool'] },
+      { ran: ['storage-domain=installed'], disabled: [] },
+      { ran: ['storage-domain=installed'], disabled: [] },
     ],
     [
       'a third-party bundle that declares the package it inserts as a peer, pinned by another plugin',
@@ -594,8 +594,8 @@ export function apply() {
         f.plugin(hoisted(f, 'other-plugin'), 'other-plugin', 'other')
         f.select(['@deepseek-ai/dsh-base', 'third-bundle'], { 'third-bundle': '*', 'other-plugin': '*' })
       },
-      { ran: ['storage-domain=installed'], disabled: ['third-bundle:tool'] },
-      { ran: ['storage-domain=installed'], disabled: ['third-bundle:tool'] },
+      { ran: ['storage-domain=installed'], disabled: [] },
+      { ran: ['storage-domain=installed'], disabled: [] },
     ],
     [
       'a row in the profile patch file for a package no bundle inserts, pinned by a third-party plugin',
@@ -641,7 +641,7 @@ export function apply() {
           { insert: [{ id: 'grouped', name: 'cordis:group', config: [{ id: 'inner-row', name: 'storage-domain' }] }] },
         ]))
       },
-      { ran: [], disabled: ['inner-row'] },
+      { ran: [], disabled: [] },
       { ran: ['storage-domain=installed'], disabled: [] },
     ],
   ])('starts the rows of a profile with %s', async (_title, arrange, before, after) => {

@@ -433,7 +433,10 @@ class AccessVisitedController extends Notifier<Set<AccessItem>> {
       final names = prefs.getStringList(prefsKey) ?? const [];
       if (!ref.mounted) return;
       state = {...state, for (final n in names) ?AccessItem.values.asNameMap()[n]};
-    } catch (_) {}
+    } catch (_) {
+      // Best effort: a failed read is dropped silently; the set stays empty,
+      // which only re-offers switches the person already visited.
+    }
   }
 
   Future<void> mark(AccessItem item) async {
@@ -442,7 +445,11 @@ class AccessVisitedController extends Notifier<Set<AccessItem>> {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setStringList(prefsKey, [for (final i in state) i.name]);
-    } catch (_) {}
+    } catch (_) {
+      // The failure is dropped silently: the item still counts as visited for
+      // this run, but mark() returns early next time, so nothing retries the
+      // write and the mark is lost on restart.
+    }
   }
 }
 

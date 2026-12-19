@@ -8,6 +8,7 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { PrototypeExportOptions, PrototypeFormat, PrototypeOp, TextChange } from './types.ts'
 import type { PrototypeService } from './service.ts'
 import type { PrototypeDesigner } from './designer.ts'
+import { getCraftRule, getDesignSkill, getDesignSystem, getDesignTemplate, getPromptTemplate, listCraftRules, listDesignSkills, listDesignSystems, listDesignTemplates, listPromptTemplates } from './library.ts'
 
 function json(value: unknown): string {
   return JSON.stringify(value).replace(/[<>&]/gu, character => ({ '<': '\\u003c', '>': '\\u003e', '&': '\\u0026' })[character] ?? character)
@@ -105,15 +106,24 @@ export function prototypeTools(service: PrototypeService, prototypeDesigner: Pro
     }),
     defineTool({
       name: 'daily_prototype_create',
-      description: '创建空白原型。中文：标题必填；默认桌面画布 1440×900。英文：Create a blank prototype document.',
+      description: '创建原型。中文：title 必填；传 templateId 时按模板新建（example.html 成为第一页），可再传 systemId 绑定设计系统；否则创建空白画布，默认 1440×900。英文：Create a prototype, optionally from a template and design system, or a blank canvas.',
       parameters: {
         title: { type: 'string' as const, required: true, description: '文档标题。' },
+        templateId: { type: 'string' as const, description: '模板 id，来自 daily_prototype_library。' },
+        systemId: { type: 'string' as const, description: '设计系统 id，来自 daily_prototype_library。' },
         width: { type: 'number' as const, description: '画布宽度，默认 1440。' },
         height: { type: 'number' as const, description: '画布高度，默认 900。' },
       },
       output,
       deferLoading: true,
       execute: async (args: Record<string, unknown>) => {
+        if (textOf(args.templateId)) {
+          return jsonValue(await service.createFromTemplate({
+            templateId: textOf(args.templateId),
+            ...(textOf(args.systemId) ? { systemId: textOf(args.systemId) } : {}),
+            title: textOf(args.title),
+          }))
+        }
         const width = numOf(args.width)
         const height = numOf(args.height)
         return jsonValue(await service.create({
@@ -153,7 +163,7 @@ export function prototypeTools(service: PrototypeService, prototypeDesigner: Pro
     }),
     defineTool({
       name: 'daily_prototype_design',
-      description: '用 AI 设计原型。中文：给一句需求（可选 pageId 与选中元素），模型会直接在文档里增改元素与交互，并返回一句说明；操作带 revision 保护。英文：Design a prototype from a prompt; the model applies node and interaction edits directly and returns a short reply.',
+      description: '用 AI 设计原型。中文：给一句需求（可选 pageId 与选中元素），模型会直接在文档里增改元素与交互，并返回一句说明；操作带 revision 保护；会自动注入随包内置的 UI/UX Pro Max 设计规范（风格、色板、字体、布局与可访问性检查），生成更美观的原型。英文：Design a prototype from a prompt; the model applies node and interaction edits directly, returns a short reply, and automatically injects the bundled UI/UX Pro Max design guidance (style, palette, typography, layout and accessibility checks) for a more polished result.',
       parameters: {
         id: { type: 'string' as const, required: true, description: '文档 id。' },
         prompt: { type: 'string' as const, required: true, description: '设计需求，例如「加一个登录表单，含标题、两个输入框和提交按钮」。' },
@@ -254,6 +264,84 @@ export function prototypeTools(service: PrototypeService, prototypeDesigner: Pro
         const path = await service.saveExport(id, exported.filename, exported.body)
         const bytes = typeof exported.body === 'string' ? Buffer.byteLength(exported.body) : exported.body.byteLength
         return jsonValue({ filename: exported.filename, mime: exported.type, bytes, path })
+      },
+    }),
+    defineTool({
+      name: 'daily_prototype_generate_image',
+      description: '按提示词生成图片并放入原型。中文：用媒体接口生成一张图片，写入文档资源并在当前页面放置图片元素；提示词可来自 daily_prototype_library 的提示词模板（替换其中的占位参数）。英文：Generate one image from a prompt and add it to the prototype page.',
+      parameters: {
+        id: { type: 'string' as const, required: true, description: '文档 id。' },
+        prompt: { type: 'string' as const, required: true, description: '图片提示词。' },
+        pageId: { type: 'string' as const, description: '目标页面，默认第一页。' },
+        x: { type: 'number' as const, description: '左上角 X，默认 80。' },
+        y: { type: 'number' as const, description: '左上角 Y，默认 80。' },
+        w: { type: 'number' as const, description: '宽度，默认 320。' },
+        h: { type: 'number' as const, description: '高度，默认 200。' },
+        size: { type: 'string' as const, description: '图片尺寸，如 1024x1024，取决于渠道。' },
+        model: { type: 'string' as const, description: '可选模型名，取决于渠道。' },
+      },
+      output,
+      deferLoading: true,
+      execute: (args: Record<string, unknown>) => service.generateImage(textOf(args.id), {
+        prompt: textOf(args.prompt),
+        ...(textOf(args.pageId) ? { pageId: textOf(args.pageId) } : {}),
+        ...(numOf(args.x) === undefined ? {} : { x: numOf(args.x) as number }),
+        ...(numOf(args.y) === undefined ? {} : { y: numOf(args.y) as number }),
+        ...(numOf(args.w) === undefined ? {} : { w: numOf(args.w) as number }),
+        ...(numOf(args.h) === undefined ? {} : { h: numOf(args.h) as number }),
+        ...(textOf(args.size) ? { size: textOf(args.size) } : {}),
+        ...(textOf(args.model) ? { model: textOf(args.model) } : {}),
+      }).then(jsonValue),
+    }),
+    defineTool({
+      name: 'daily_prototype_library',
+      description: '浏览原型设计库。中文：kind=list 列出设计系统/模板/craft/技能/提示词模板；kind=system 读设计系统（DESIGN.md、tokens.css）；kind=template 读模板（SKILL.md、example.html）；kind=craft 读设计规则；kind=skill 读功能技能；kind=prompt 读图片/视频提示词模板。英文：Browse bundled design systems, templates, craft rules, skills and prompt templates.',
+      parameters: {
+        kind: { type: 'string' as const, enum: ['list', 'system', 'template', 'craft', 'skill', 'prompt'], description: '默认 list。' },
+        id: { type: 'string' as const, description: 'system/template/craft/skill/prompt 的 id。' },
+        mode: { type: 'string' as const, description: 'list 时按模板模式过滤，如 prototype、deck。' },
+        surface: { type: 'string' as const, enum: ['image', 'video'], description: 'list 时只列该提示词类别。' },
+        limit: { type: 'number' as const, description: '正文最多返回的字符数，默认 8000。' },
+      },
+      output,
+      deferLoading: true,
+      execute: (args: Record<string, unknown>) => {
+        const kind = textOf(args.kind) || 'list'
+        const id = textOf(args.id)
+        const limit = Math.max(500, Math.min(60_000, numOf(args.limit) ?? 8_000))
+        if (kind === 'system') {
+          const system = getDesignSystem(id)
+          if (!system) throw new Error(`设计系统不存在：${id}`)
+          return Promise.resolve(jsonValue({ ...system, design: system.design.slice(0, limit), tokens: system.tokens.slice(0, limit) }))
+        }
+        if (kind === 'template') {
+          const template = getDesignTemplate(id)
+          if (!template) throw new Error(`模板不存在：${id}`)
+          const example = template.example.slice(0, limit)
+          return Promise.resolve(jsonValue({ ...template, skill: template.skill.slice(0, limit), example }))
+        }
+        if (kind === 'craft') {
+          const rule = getCraftRule(id)
+          if (!rule) throw new Error(`设计规则不存在：${id}`)
+          return Promise.resolve(jsonValue({ ...rule, content: rule.content.slice(0, limit) }))
+        }
+        if (kind === 'skill') {
+          const skill = getDesignSkill(id)
+          if (!skill) throw new Error(`技能不存在：${id}`)
+          return Promise.resolve(jsonValue({ ...skill, content: skill.content.slice(0, limit) }))
+        }
+        if (kind === 'prompt') {
+          const template = getPromptTemplate(id)
+          if (!template) throw new Error(`提示词模板不存在：${id}`)
+          return Promise.resolve(jsonValue({ ...template, prompt: template.prompt.slice(0, limit) }))
+        }
+        return Promise.resolve(jsonValue({
+          systems: listDesignSystems(),
+          templates: listDesignTemplates(textOf(args.mode) || undefined),
+          craft: listCraftRules(),
+          skills: listDesignSkills(),
+          prompts: listPromptTemplates(textOf(args.surface) || undefined),
+        }))
       },
     }),
   ]

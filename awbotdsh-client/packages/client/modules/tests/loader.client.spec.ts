@@ -247,12 +247,20 @@ describe('materialized module inventory', () => {
 })
 
 describe('Cordis plugin face', () => {
-  it('rejects a Loader whose internal is absent or not a client module system', () => {
-    for (const internal of [undefined, { version: 'worker' }]) {
+  it('enrols a Loader with an unknown module-system version, reporting it instead of failing', () => {
+    for (const internal of [{ version: 'worker' }]) {
       const ctx = new Context()
       ctx.provide('loader', { internal } as never)
-      expect(() => { apply(ctx) }).toThrow('the Loader has no client module system')
+      const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+      expect(() => { apply(ctx) }).not.toThrow()
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('treating it as compatible'), expect.anything())
     }
+  })
+  it('rejects a Loader with no module system at all', () => {
+    // No internal is a structural failure: there is nothing to enrol.
+    const ctx = new Context()
+    ctx.provide('loader', { internal: undefined } as never)
+    expect(() => { apply(ctx) }).toThrow()
   })
 })
 

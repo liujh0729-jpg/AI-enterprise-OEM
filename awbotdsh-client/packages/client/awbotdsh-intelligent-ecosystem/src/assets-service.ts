@@ -353,6 +353,16 @@ async function requestPiece(url: string, expected: string, length: number): Prom
   return body
 }
 
+/**
+ * 拼出一片的请求地址。记录来自 DHT，`piecePath` 不以 `/` 开头时可用
+ * `@host` 之类的写法改掉 URL 的主机，因此拼完必须核对 origin 仍是发布者端点。
+ */
+function pieceUrlOf(endpoint: string, piecePath: string, index: number): string {
+  const url = new URL(`${endpoint}${piecePath.replace(/\{index\}/g, String(index))}`)
+  if (url.origin !== new URL(endpoint).origin) throw new Error(`分片地址 ${piecePath.slice(0, 80)} 越出了发布者主机`)
+  return url.href
+}
+
 /** 带重试地取一片；连续失败 {@link PIECE_RETRIES} 次后抛可行动错误。 */
 async function fetchVerifiedPiece(url: string, expected: string, length: number, index: number): Promise<Buffer> {
   let reason = ''
@@ -551,7 +561,13 @@ export class AssetsService {
     const handle = await open(await (this.drive.files as DriveFilesLike).pathFor(seeded.fileId), 'r')
     try {
       const buffer = Buffer.alloc(length)
-      await handle.read(buffer, 0, length, start)
+      // 一次 read 可能只返回部分字节；读满清单长度才敢按清单摘要对外声明。
+      let offset = 0
+      while (offset < length) {
+        const { bytesRead } = await handle.read(buffer, offset, length - offset, start + offset)
+        if (bytesRead === 0) throw new Error(`分片 ${index} 读取不完整：清单期望 ${length} 字节，实际只有 ${offset} 字节`)
+        offset += bytesRead
+      }
       const sha256 = manifest.pieces[index]
       if (!sha256) throw new Error('分片清单缺少该分片摘要')
       return { body: buffer, sha256 }
@@ -589,7 +605,7 @@ export class AssetsService {
       for (let index = 0; index < source.manifest.pieces.length; index += 1) {
         const expected = source.manifest.pieces[index]
         if (!expected) throw new Error(`分片清单缺少第 ${index} 片摘要`)
-        const url = `${source.endpoint}${source.piecePath.replace(/\{index\}/g, String(index))}`
+        const url = pieceUrlOf(source.endpoint, source.piecePath, index)
         const body = await fetchVerifiedPiece(url, expected, pieceLength(source.manifest, index), index)
         digest.update(body)
         await handle.write(body)

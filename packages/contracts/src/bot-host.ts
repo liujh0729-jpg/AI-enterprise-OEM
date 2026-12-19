@@ -240,22 +240,19 @@ export const BOT_SCHEDULE_LAST_STATUS_LABELS: Record<string, string> = {
   skipped: "跳过",
 };
 
-/** 平台模型授权：一条主机同一时刻最多一个渠道 + 一个模型。 */
+/** 主机当前模型（只读）：镜像当前账号「模型设置 → 文本」默认槽位。 */
 export const botHostModelGrantSchema = z.object({
   hostId: z.number(),
   channelId: z.number(),
   channelName: z.string(),
   model: z.string(),
-  enabled: z.boolean(),
   /** 渠道仍可用（没被删/停用）；false 时心跳不会下发密钥。 */
   available: z.boolean(),
   /**
-   * 这条模型设置的来源：
-   * default＝跟随平台「模型设置 → 文本」默认槽位；platform＝平台管理员为本机授权；
-   * client＝客户端改模型后同步上来的覆盖项。
+   * 始终是从当前账号「模型设置 → 文本」默认槽位继承的模型（没配时继承平台默认）。
+   * 只有一个取值，用 literal 表达；主机不再有独立授权来源。
    */
-  source: z.enum(["default", "platform", "client"]),
-  updatedAt: z.string(),
+  source: z.literal("default"),
 });
 export type BotHostModelGrant = z.infer<typeof botHostModelGrantSchema>;
 
@@ -304,14 +301,14 @@ export const botHostViewSchema = z.object({
   workspace: botWorkspaceSummarySchema,
   /** 指纹窗口候选数量（RPA「AWBotDSH 浏览器」设备的执行位）；明细走单主机接口。 */
   fingerprint: botFingerprintSummarySchema,
-  /** 平台模型授权摘要（未授权为 null）：只给平台界面看，不下发客户端。 */
+  /** 账号当前模型摘要（无可用模型时为 null）：只给平台界面看，不下发客户端。 */
   modelGrant: z
     .object({
       channelId: z.number(),
       channelName: z.string(),
       model: z.string(),
       available: z.boolean(),
-      source: z.enum(["default", "platform", "client"]),
+      source: botHostModelGrantSchema.shape.source,
     })
     .nullable(),
   createdAt: z.string(),
@@ -523,7 +520,7 @@ export const botHostEndpoints = {
     body: z.undefined(),
     response: envelope(botFingerprintDetailSchema),
   },
-  /** 平台模型授权：查 / 存 / 撤销（心跳据此下发真实密钥）。 */
+  /** 当前账号下发的模型（只读；心跳据此下发真实密钥）。 */
   BotHost_modelGrant: {
     method: "get" as const,
     path: "/enterprise/bot-hosts/:hostId/model-grant",
@@ -531,22 +528,6 @@ export const botHostEndpoints = {
     query: emptyQuery,
     body: z.undefined(),
     response: envelope(z.object({ grant: botHostModelGrantSchema.nullable() })),
-  },
-  BotHost_saveModelGrant: {
-    method: "put" as const,
-    path: "/enterprise/bot-hosts/:hostId/model-grant",
-    params: hostParams,
-    query: emptyQuery,
-    body: z.object({ channelId: z.number().int(), model: z.string().trim().min(1).max(128) }),
-    response: envelope(z.object({ grant: botHostModelGrantSchema.nullable() })),
-  },
-  BotHost_removeModelGrant: {
-    method: "delete" as const,
-    path: "/enterprise/bot-hosts/:hostId/model-grant",
-    params: hostParams,
-    query: emptyQuery,
-    body: z.undefined(),
-    response: envelope(z.object({ removed: z.boolean() })),
   },
   BotHost_conversation: {
     method: "get" as const,

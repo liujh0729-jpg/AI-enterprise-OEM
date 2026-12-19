@@ -47,6 +47,18 @@ export type AiImageToolKind =
   | 'image-watermark'
   | 'image-restore'
   | 'image-smart-erase'
+  | 'image-layer-split'
+  | 'image-cutout'
+  | 'image-expand'
+  | 'image-face-swap'
+  | 'image-outfit'
+  | 'image-inpaint'
+  | 'image-style'
+  | 'image-bg-replace'
+  | 'image-colorize'
+  | 'image-product-shot'
+  | 'image-id-photo'
+  | 'image-sketch-to-image'
 
 /** 编辑器观察到的任务快照：只关心状态、进度、结果与错误。 */
 export interface AiTask {

@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -68,5 +68,15 @@ describe('marketing store', () => {
       throw new Error('rollback')
     })).rejects.toThrow('rollback')
     expect(instance.snapshot().projects).toEqual([])
+  })
+
+  it('refuses to overwrite an unreadable store file', async () => {
+    // 目录占位：readFile 报 EISDIR（非 ENOENT / 非 JSON），不得按空库覆盖。
+    const directory = await mkdtemp(join(tmpdir(), 'marketing-store-'))
+    directories.push(directory)
+    const file = join(directory, 'store.json')
+    await mkdir(file, { recursive: true })
+    const instance = new MarketingStore(file)
+    await expect(instance.init()).rejects.toMatchObject({ code: 'EISDIR' })
   })
 })

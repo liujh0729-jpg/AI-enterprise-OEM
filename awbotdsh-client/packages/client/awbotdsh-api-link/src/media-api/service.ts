@@ -123,6 +123,22 @@ function parseJson(text: string): Record<string, unknown> {
   }
 }
 
+/**
+ * 状态页的通道地址解析：单个通道解析失败只降级该通道，不牵连整份状态。
+ * 调用路径仍直接使用严格解析（`awcoinMediaBase()`），这里只负责展示。
+ * @param resolve - 该通道的严格地址解析。
+ * @returns 可展示的地址与失败原因（成功且非空时原因为空串）。
+ */
+function addressOf(resolve: () => string): { baseUrl: string; reason: string } {
+  let baseUrl = ''
+  try {
+    baseUrl = resolve()
+  } catch {
+    return { baseUrl: '', reason: '地址配置无效' }
+  }
+  return { baseUrl, reason: baseUrl ? '' : '地址未配置' }
+}
+
 /** 接口能力服务。 */
 export class MediaApiService {
   /** API 广场与平台余额探针。 */
@@ -333,17 +349,19 @@ export class MediaApiService {
     ])
     const settings = this.settings()
     const link = await readLinkProfile()
-    const awcoinBase = awcoinMediaBase()
+    // 状态页只做展示：单个通道的地址解析失败只降级该通道，实际调用仍走严格解析。
+    const pointsAddress = addressOf(() => plaza.baseUrl)
+    const awcoinAddress = addressOf(() => awcoinMediaBase())
     // 只配一项时，另一项灰显（available=false）并给原因；总开关关闭时两项都灰显。
     const channels: ChannelReport[] = [
       {
         channel: 'points',
         label: POINTS_LABEL,
-        available: settings.enabled && readiness.points.ready,
+        available: settings.enabled && readiness.points.ready && pointsAddress.baseUrl !== '',
         reason: !settings.enabled
           ? '接口能力总开关已关闭：到「设置 → 接口能力」打开'
-          : readiness.points.reason,
-        baseUrl: plaza.baseUrl,
+          : readiness.points.reason || pointsAddress.reason,
+        baseUrl: pointsAddress.baseUrl,
         keyConfigured: plaza.keyConfigured,
         masked: plaza.masked,
         credentialRef: API_PLAZA_KEY_REF,
@@ -353,11 +371,11 @@ export class MediaApiService {
       {
         channel: 'awcoin',
         label: AIPDD_LABEL,
-        available: settings.enabled && readiness.awcoin.ready,
+        available: settings.enabled && readiness.awcoin.ready && awcoinAddress.baseUrl !== '',
         reason: !settings.enabled
           ? '接口能力总开关已关闭：到「设置 → 接口能力」打开'
-          : readiness.awcoin.reason,
-        baseUrl: awcoinBase,
+          : readiness.awcoin.reason || awcoinAddress.reason,
+        baseUrl: awcoinAddress.baseUrl,
         keyConfigured: aipdd.bound,
         masked: aipdd.masked,
         credentialRef: AIPDD_KEY_REF,

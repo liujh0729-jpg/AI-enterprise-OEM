@@ -286,12 +286,68 @@ describe('world routes: action dispatch', () => {
     expect(setVisibility).toHaveBeenCalledWith('PUBLIC')
   })
 
-  it('redirects the visitor entry to the open runtime site', async () => {
-    const { session } = mockSession({ status: vi.fn(() => ({ open: true, baseUrl: 'http://[2001:db8::1]:17630/' })) })
+  it('redirects the visitor entry to the open runtime site on a private http address', async () => {
+    const { session } = mockSession({ status: vi.fn(() => ({ open: true, baseUrl: 'http://[::1]:17630/' })) })
     const response = reply()
     await visitorOf(harness(session))(request('GET'), response.res, peer('owner'))
     expect(response.status()).toBe(302)
-    expect(response.headers().location).toBe('http://[2001:db8::1]:17630/')
+    expect(response.headers().location).toBe('http://[::1]:17630/')
+  })
+
+  it('redirects to an https address', async () => {
+    const { session } = mockSession({ status: vi.fn(() => ({ open: true, baseUrl: 'https://world.example.com/' })) })
+    const response = reply()
+    await visitorOf(harness(session))(request('GET'), response.res, peer('owner'))
+    expect(response.status()).toBe(302)
+    expect(response.headers().location).toBe('https://world.example.com/')
+  })
+
+  it.each([
+    'http://[2001:db8::1]:17630/',
+    'http://world.example.com/',
+    'javascript:alert(1)',
+    '//evil.example.com/',
+    'https://user:pass@world.example.com/',
+    'not a url',
+  ])('refuses to redirect to an untrusted address %s', async (baseUrl) => {
+    const { session } = mockSession({ status: vi.fn(() => ({ open: true, baseUrl })) })
+    const response = reply()
+    await visitorOf(harness(session))(request('GET'), response.res, peer('owner'))
+    expect(response.status()).toBe(400)
+    expect(response.headers().location).toBeUndefined()
+    expect(response.text()).not.toContain('evil.example.com')
+  })
+
+  it.each([
+    'http://127.0.0.1:17630/',
+    'http://localhost:17630/',
+    'http://192.168.1.5:17630/',
+    'http://10.1.2.3/',
+    'http://172.20.0.1/',
+    'http://[fe80::1]/',
+    'http://[fd12::1]/',
+    'http://[::ffff:192.168.0.2]/',
+  ])('trusts the private http address %s', async (baseUrl) => {
+    const { session } = mockSession({ status: vi.fn(() => ({ open: true, baseUrl })) })
+    const response = reply()
+    await visitorOf(harness(session))(request('GET'), response.res, peer('owner'))
+    expect(response.status()).toBe(302)
+    expect(response.headers().location).toBe(new URL(baseUrl).href)
+  })
+
+  it('never puts CRLF into the redirect location', async () => {
+    const { session } = mockSession({ status: vi.fn(() => ({ open: true, baseUrl: 'http://127.0.0.1:17630/\r\nSet-Cookie: x=1' })) })
+    const response = reply()
+    await visitorOf(harness(session))(request('GET'), response.res, peer('owner'))
+    expect(response.headers().location ?? '').not.toMatch(/[\r\n]/)
+  })
+
+  it('keeps the placeholder page when the world is open without an address', async () => {
+    const { session } = mockSession({ status: vi.fn(() => ({ open: true, baseUrl: null })) })
+    const response = reply()
+    await visitorOf(harness(session))(request('GET'), response.res, peer('owner'))
+    expect(response.status()).toBe(200)
+    expect(response.text()).toContain('小世界')
   })
 })
 

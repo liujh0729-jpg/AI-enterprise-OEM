@@ -24,6 +24,7 @@ interface PanelRuntime {
   refresh: () => void
   api: (path: string, body?: unknown) => Promise<unknown>
   handleComfyOpenStatus(message: unknown): void
+  handleComfyReadiness(ready: boolean): void
 }
 
 interface PanelWindow {
@@ -182,16 +183,30 @@ describe('首页入口', () => {
     expect(mediaActs).toEqual(['open-image-editor', 'open-tools', 'open-canvas', 'open-vectcut-ai', 'open-pro3d', 'open-comfyui', 'open-compute-settings'])
   })
 
-  it('ComfyUI 卡片：打开直接请求宿主打开并展示进行中状态，设置发往共享算力', () => {
+  it('ComfyUI 卡片：未安装设置时「启动」置灰，就绪后可用并展示进行中状态，设置发往共享算力', () => {
     const { dp, posted } = boot()
+    const postedItems = posted as Array<{ data: { type?: string }; origin: string }>
+    // 面板装载后立即询问宿主 ComfyUI 是否已安装/设置好。
+    expect(postedItems).toContainEqual({ data: { type: 'awbotdsh-media:comfyui-probe' }, origin: window.location.origin })
     renderHome(dp)
+
+    const initial = document.querySelector('#app [data-act="open-comfyui"]') as HTMLButtonElement
+    expect(initial.textContent).toBe('启动')
+    expect(initial.disabled).toBe(true)
+    initial.click()
+    // 置灰时点击不发打开消息。
+    expect(postedItems.filter(post => post.data.type === 'awbotdsh-media:open-comfyui')).toHaveLength(0)
 
     const settings = document.querySelector('#app [data-act="open-compute-settings"]') as HTMLButtonElement
     expect(settings.textContent).toBe('设置')
     settings.click()
     expect(posted.at(-1)).toEqual({ data: { type: 'awbotdsh-media:open-compute-settings' }, origin: window.location.origin })
 
-    ;(document.querySelector('#app [data-act="open-comfyui"]') as HTMLButtonElement).click()
+    dp.handleComfyReadiness(true)
+    const ready = document.querySelector('#app [data-act="open-comfyui"]') as HTMLButtonElement
+    expect(ready.disabled).toBe(false)
+    expect(ready.textContent).toBe('启动')
+    ready.click()
     expect(posted.at(-1)).toEqual({ data: { type: 'awbotdsh-media:open-comfyui' }, origin: window.location.origin })
     const opening = document.querySelector('#app [data-act="open-comfyui"]') as HTMLButtonElement
     expect(opening.disabled).toBe(true)
@@ -205,18 +220,19 @@ describe('首页入口', () => {
     dp.handleComfyOpenStatus({ type: 'awbotdsh-media:comfyui-status', status: 'done' })
     const done = document.querySelector('#app [data-act="open-comfyui"]') as HTMLButtonElement
     expect(done.disabled).toBe(false)
-    expect(done.textContent).toBe('打开')
+    expect(done.textContent).toBe('启动')
   })
 
   it('ComfyUI 打开失败给出可操作提示并复位按钮', () => {
     const { dp } = boot()
     renderHome(dp)
+    dp.handleComfyReadiness(true)
     ;(document.querySelector('#app [data-act="open-comfyui"]') as HTMLButtonElement).click()
     dp.handleComfyOpenStatus({ type: 'awbotdsh-media:comfyui-status', status: 'error', code: 'need-setup' })
     expect(document.body.textContent).toContain('尚未配置 ComfyUI 启动路径')
     const button = document.querySelector('#app [data-act="open-comfyui"]') as HTMLButtonElement
     expect(button.disabled).toBe(false)
-    expect(button.textContent).toBe('打开')
+    expect(button.textContent).toBe('启动')
   })
 
   it('不再有「自媒体运营」三张卡（已并入智慧生态 AI Word 编辑器）', () => {

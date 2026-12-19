@@ -2,66 +2,66 @@
 # section, a hash of its English and Chinese blocks outside code blocks and generated regions.
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/awbotdsh-intelligent-ecosystem/README.md
-/intelligent-ecosystem-awbotdsh-plugin:
-  en: 5f8701a5d26edf71
-  zh: 12b7d6f8b2d7fde4
-/intelligent-ecosystem-awbotdsh-plugin/summary:
-  en: 7ed825da831692e7
-  zh: 56318ede136e38b2
-/intelligent-ecosystem-awbotdsh-plugin/structure-0-2-1:
+/insight-analysis-awbotdsh-plugin:
+  en: 7b409b984f5272bf
+  zh: 22c64171317c0e78
+/insight-analysis-awbotdsh-plugin/summary:
+  en: 0fc4161ed64695a4
+  zh: c8996494dd784833
+/insight-analysis-awbotdsh-plugin/structure-0-2-1:
   en: 65af4758ef4246f9
   zh: 3d92b9d7b535f189
-/intelligent-ecosystem-awbotdsh-plugin/public-contract-api:
+/insight-analysis-awbotdsh-plugin/public-contract-api:
   en: cba7740fcc198d7e
   zh: 1e9c3770a099835f
-/intelligent-ecosystem-awbotdsh-plugin/features:
-  en: 5b576071109bf2e2
-  zh: 3312efd542a59d7b
-/intelligent-ecosystem-awbotdsh-plugin/install:
-  en: dd607c7c277f7e50
-  zh: 654dd8a2a65aba6f
-/intelligent-ecosystem-awbotdsh-plugin/usage:
-  en: c2c9cde832189e4a
-  zh: 4a5ebc0c04f44be7
-/intelligent-ecosystem-awbotdsh-plugin/security-and-boundaries:
+/insight-analysis-awbotdsh-plugin/features:
+  en: ace5ff8c9350068e
+  zh: 136f4c30600aaa89
+/insight-analysis-awbotdsh-plugin/install:
+  en: daf7104d415b6fa4
+  zh: 0783c24319b12c0d
+/insight-analysis-awbotdsh-plugin/usage:
+  en: 74e5211591a4884b
+  zh: 6fc72022881a4f1b
+/insight-analysis-awbotdsh-plugin/security-and-boundaries:
   en: 97d908fe58710572
   zh: f15d3b0dd3425d1f
-/intelligent-ecosystem-awbotdsh-plugin/data:
+/insight-analysis-awbotdsh-plugin/data:
   en: f3b02a89e9f2d9cc
   zh: 0e7ad680b8761e62
-/intelligent-ecosystem-awbotdsh-plugin/development:
+/insight-analysis-awbotdsh-plugin/development:
   en: 0c32685b886191e2
   zh: d9eb283958807a18
-/intelligent-ecosystem-awbotdsh-plugin/license:
+/insight-analysis-awbotdsh-plugin/license:
   en: aad9b93c8b488fac
   zh: 638cdf869e61d139
-/intelligent-ecosystem-awbotdsh-plugin/model-experience:
+/insight-analysis-awbotdsh-plugin/model-experience:
   en: 215e7ba838619b7b
   zh: 215e7ba838619b7b
-/intelligent-ecosystem-awbotdsh-plugin/model-experience/tools-and-skill-registration:
+/insight-analysis-awbotdsh-plugin/model-experience/tools-and-skill-registration:
   en: 04fd6834795d5f46
   zh: a4f541c5946aaef6
-/intelligent-ecosystem-awbotdsh-plugin/model-experience/tools-and-skill-registration/what-the-model-sees:
+/insight-analysis-awbotdsh-plugin/model-experience/tools-and-skill-registration/what-the-model-sees:
   en: 21617aa02bf08c7a
   zh: edf03034dea0d0d3
-/intelligent-ecosystem-awbotdsh-plugin/model-experience/tools-and-skill-registration/token-effect:
+/insight-analysis-awbotdsh-plugin/model-experience/tools-and-skill-registration/token-effect:
   en: f9a5423b295f821c
   zh: 59c57c5d2ea4fbcd
-/intelligent-ecosystem-awbotdsh-plugin/model-experience/tools-and-skill-registration/kv-cache-effect:
+/insight-analysis-awbotdsh-plugin/model-experience/tools-and-skill-registration/kv-cache-effect:
   en: a0dac0b64a227b1c
   zh: 165373ea19f9a2a2
-/intelligent-ecosystem-awbotdsh-plugin/model-experience/knowledge-recall-and-persona-prompt-sections:
+/insight-analysis-awbotdsh-plugin/model-experience/knowledge-recall-and-persona-prompt-sections:
   en: dc5e5cca176fe4d9
   zh: 364bd9417f75d7ec
-/intelligent-ecosystem-awbotdsh-plugin/model-experience/knowledge-recall-and-persona-prompt-sections/what-the-model-sees:
+/insight-analysis-awbotdsh-plugin/model-experience/knowledge-recall-and-persona-prompt-sections/what-the-model-sees:
   en: 462fc439002e297a
   zh: c34866ee5782fe2a
-/intelligent-ecosystem-awbotdsh-plugin/model-experience/knowledge-recall-and-persona-prompt-sections/token-effect:
+/insight-analysis-awbotdsh-plugin/model-experience/knowledge-recall-and-persona-prompt-sections/token-effect:
   en: 8c312e8ee9cfca2f
   zh: a26350d7226672e0
-/intelligent-ecosystem-awbotdsh-plugin/model-experience/knowledge-recall-and-persona-prompt-sections/kv-cache-effect:
+/insight-analysis-awbotdsh-plugin/model-experience/knowledge-recall-and-persona-prompt-sections/kv-cache-effect:
   en: 3079577093b2f82b
   zh: 2f6063ab593f503f
-/intelligent-ecosystem-awbotdsh-plugin/known-limitations-and-deferred-work:
+/insight-analysis-awbotdsh-plugin/known-limitations-and-deferred-work:
   en: 9aabad6d261d3592
   zh: adb239fffa9ef6d2

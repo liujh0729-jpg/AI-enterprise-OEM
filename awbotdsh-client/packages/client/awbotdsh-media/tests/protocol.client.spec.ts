@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { comfyOpenStatusMessage, localeMessage, PANEL_MESSAGES, parsePanelMessage, themeMessage } from '../src/client/protocol.ts'
+import { comfyOpenStatusMessage, comfyReadinessMessage, localeMessage, PANEL_MESSAGES, parsePanelMessage, themeMessage } from '../src/client/protocol.ts'
 
 describe('面板 postMessage 协议', () => {
   it('消息名与 panel/*.js 的发送方一致', () => {
@@ -7,18 +7,21 @@ describe('面板 postMessage 协议', () => {
       ready: 'awbotdsh-media:ready',
       openTools: 'awbotdsh-media:open-tools',
       openComfyUI: 'awbotdsh-media:open-comfyui',
+      comfyProbe: 'awbotdsh-media:comfyui-probe',
       openComputeSettings: 'awbotdsh-media:open-compute-settings',
       openImageEditor: 'awbotdsh-media:open-image-editor',
       openStage: 'awbotdsh-media:open-stage',
       locale: 'awbotdsh-media:locale',
       theme: 'awbotdsh:theme',
       comfyOpenStatus: 'awbotdsh-media:comfyui-status',
+      comfyReadiness: 'awbotdsh-media:comfyui-readiness',
     })
   })
 
   it('识别 ready 与无参数打开消息', () => {
     expect(parsePanelMessage({ type: 'awbotdsh-media:ready' })).toEqual({ type: 'awbotdsh-media:ready' })
     expect(parsePanelMessage({ type: 'awbotdsh-media:open-comfyui' })).toEqual({ type: 'awbotdsh-media:open-comfyui' })
+    expect(parsePanelMessage({ type: 'awbotdsh-media:comfyui-probe' })).toEqual({ type: 'awbotdsh-media:comfyui-probe' })
     expect(parsePanelMessage({ type: 'awbotdsh-media:open-compute-settings' })).toEqual({ type: 'awbotdsh-media:open-compute-settings' })
     expect(parsePanelMessage({ type: 'awbotdsh-media:open-image-editor' })).toEqual({ type: 'awbotdsh-media:open-image-editor' })
   })
@@ -64,6 +67,8 @@ describe('面板 postMessage 协议', () => {
     expect(localeMessage('en')).toEqual({ type: 'awbotdsh-media:locale', locale: 'en' })
     expect(themeMessage('dark')).toEqual({ type: 'awbotdsh:theme', appearance: 'dark', source: 'client' })
     expect(comfyOpenStatusMessage('starting')).toEqual({ type: 'awbotdsh-media:comfyui-status', status: 'starting' })
+    expect(comfyReadinessMessage(true)).toEqual({ type: 'awbotdsh-media:comfyui-readiness', ready: true })
+    expect(comfyReadinessMessage(false)).toEqual({ type: 'awbotdsh-media:comfyui-readiness', ready: false })
     expect(comfyOpenStatusMessage('error', 'need-setup', '未配置')).toEqual({
       type: 'awbotdsh-media:comfyui-status', status: 'error', code: 'need-setup', message: '未配置',
     })

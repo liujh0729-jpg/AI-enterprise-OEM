@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { storeFile } from './settings.ts'
 import type { CounterKey, MarketingDatabase } from './types.ts'
-import { writeJsonFile } from '../shared/json-store.ts'
+import { isMissingOrInvalidJson, writeJsonFile } from '../shared/json-store.ts'
 
 function emptyDatabase(): MarketingDatabase {
   return {
@@ -14,6 +14,12 @@ function emptyDatabase(): MarketingDatabase {
       topics: 0,
       runs: 0,
       items: 0,
+      geoEnterpriseKbs: 0,
+      geoProductKbs: 0,
+      geoQuestionLibraries: 0,
+      geoDeliveryTasks: 0,
+      geoTaskRuns: 0,
+      geoTaskDiagnoses: 0,
       skills: 0,
       skillRuns: 0,
       artifacts: 0,
@@ -69,6 +75,12 @@ function emptyDatabase(): MarketingDatabase {
     observations: [],
     topics: [],
     runs: [],
+    geoEnterpriseKbs: [],
+    geoProductKbs: [],
+    geoQuestionLibraries: [],
+    geoDeliveryTasks: [],
+    geoTaskRuns: [],
+    geoTaskDiagnoses: [],
     skills: [],
     skillRuns: [],
     artifacts: [],
@@ -137,6 +149,12 @@ function normalizeDatabase(raw: unknown): MarketingDatabase {
     observations: Array.isArray(input.observations) ? input.observations : [],
     topics: Array.isArray(input.topics) ? input.topics : [],
     runs: Array.isArray(input.runs) ? input.runs : [],
+    geoEnterpriseKbs: Array.isArray(input.geoEnterpriseKbs) ? input.geoEnterpriseKbs : [],
+    geoProductKbs: Array.isArray(input.geoProductKbs) ? input.geoProductKbs : [],
+    geoQuestionLibraries: Array.isArray(input.geoQuestionLibraries) ? input.geoQuestionLibraries : [],
+    geoDeliveryTasks: Array.isArray(input.geoDeliveryTasks) ? input.geoDeliveryTasks : [],
+    geoTaskRuns: Array.isArray(input.geoTaskRuns) ? input.geoTaskRuns : [],
+    geoTaskDiagnoses: Array.isArray(input.geoTaskDiagnoses) ? input.geoTaskDiagnoses : [],
     skills: Array.isArray(input.skills) ? input.skills : [],
     skillRuns: Array.isArray(input.skillRuns) ? input.skillRuns : [],
     artifacts: Array.isArray(input.artifacts) ? input.artifacts : [],
@@ -203,7 +221,9 @@ export class MarketingStore {
   async init(): Promise<void> {
     try {
       this.data = normalizeDatabase(JSON.parse(await readFile(this.file, 'utf8')))
-    } catch {
+    } catch (error) {
+      // 只有文件不存在或内容不是 JSON 才按空库初始化；权限、占用等读失败必须上抛，不能覆盖已有数据。
+      if (!isMissingOrInvalidJson(error)) throw error
       this.data = emptyDatabase()
       await this.persist(this.data)
     }

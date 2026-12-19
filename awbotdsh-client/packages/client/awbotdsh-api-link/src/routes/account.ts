@@ -11,7 +11,6 @@ export function accountRoutes(deps: RouteDeps): RouteTable {
   const { store } = deps
   return {
     status: () => store.status(),
-    login: ({ body }) => store.login(body.baseUrl, body.username, body.password),
     claim: ({ body }) => store.claim(body.baseUrl, body.code),
     switch: ({ body }) => store.switchServer(body.baseUrl),
     unbind: () => store.unbind(),

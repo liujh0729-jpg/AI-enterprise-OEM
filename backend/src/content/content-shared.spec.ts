@@ -1,4 +1,30 @@
-import { classifyModel } from './content-shared';
+import { assertBaseUrl, classifyModel } from './content-shared';
+
+describe('assertBaseUrl', () => {
+  it('accepts an https public address', () => {
+    expect(assertBaseUrl('https://api.example.com/v1/', 'custom')).toBe(
+      'https://api.example.com/v1',
+    );
+  });
+
+  it('rejects plain http to a non-loopback host', () => {
+    expect(() => assertBaseUrl('http://api.example.com/v1', 'custom')).toThrow(
+      /https/,
+    );
+  });
+
+  it('rejects embedded credentials', () => {
+    expect(() =>
+      assertBaseUrl('https://user:pass@api.example.com/v1', 'custom'),
+    ).toThrow(/账号密码/);
+  });
+
+  it('rejects private-network targets', () => {
+    expect(() => assertBaseUrl('https://169.254.169.254/v1', 'custom')).toThrow(
+      /内网/,
+    );
+  });
+});
 
 describe('classifyModel', () => {
   it('uses upstream aipdd.kind when present', () => {

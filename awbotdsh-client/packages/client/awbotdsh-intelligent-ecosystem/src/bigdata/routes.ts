@@ -28,12 +28,16 @@ async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> 
   let parsed: unknown
   try {
     parsed = JSON.parse(raw || '{}')
-  } catch (error) {
-    // 非 JSON 请求体一律按空对象处理，由各动作自行报缺字段
-    void error
-    return {}
+  } catch {
+    throw Object.assign(new Error('请求 JSON 无效'), { code: 'BAD_REQUEST' })
   }
   return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {}
+}
+
+/** 查询参数里的 limit：非数字或非有限值回落默认，避免 NaN 进 SQL。 */
+function limitOf(url: URL, fallback: number): number {
+  const parsed = Number(url.searchParams.get('limit'))
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback
 }
 
 function ownerOnly(peer: Peer): boolean {
@@ -70,8 +74,8 @@ export function registerBigdataRoutes(ctx: Context, service: BigDataService): vo
           if (action === 'datasets') {  send(res, 200, service.datasets()); return }
           if (action === 'shards') {  send(res, 200, service.shardStatus()); return }
           if (action === 'network') {  send(res, 200, service.networkStats()); return }
-          if (action === 'inbox') {  send(res, 200, service.inbox(Number(url.searchParams.get('limit') ?? 50))); return }
-          if (action === 'imports') {  send(res, 200, { rows: service.imports(Number(url.searchParams.get('limit') ?? 20)) }); return }
+          if (action === 'inbox') {  send(res, 200, service.inbox(limitOf(url, 50))); return }
+          if (action === 'imports') {  send(res, 200, { rows: service.imports(limitOf(url, 20)) }); return }
           if (action === 'settings') {  send(res, 200, service.settings()); return }
           if (action === 'sync') {  send(res, 200, service.syncNow()); return }
           if (action === 'sync/last') {  send(res, 200, { report: service.status().last_sync }); return }
@@ -80,7 +84,7 @@ export function registerBigdataRoutes(ctx: Context, service: BigDataService): vo
               traces: await service.traces({
                 ...(url.searchParams.get('code') ? { code: url.searchParams.get('code') ?? '' } : {}),
                 ...(url.searchParams.get('requester') ? { requester: url.searchParams.get('requester') ?? '' } : {}),
-                limit: Number(url.searchParams.get('limit') ?? 20),
+                limit: limitOf(url, 20),
               }),
             }); return
           }
@@ -102,6 +106,10 @@ export function registerBigdataRoutes(ctx: Context, service: BigDataService): vo
         if (action === 'sync') {  send(res, 200, await service.syncNow()); return }
         send(res, 404, { error: '接口不存在' })
       } catch (error) {
+        if ((error as { code?: unknown } | null)?.code === 'BAD_REQUEST') {
+          send(res, 400, { error: error instanceof Error ? error.message : '请求 JSON 无效' })
+          return
+        }
         send(res, isP2PError(error) ? 400 : 500, errorBody(error))
       }
     },

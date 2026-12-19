@@ -32,13 +32,14 @@ export function directoryPage(directory: ToolDirectory, _sessions: { id: string;
 
 }
 
-export function directoryDraft(entry: DirectoryEntry, saved: Tool[]) {
+export function directoryDraft(entry: DirectoryEntry, saved: Tool[]): Tool {
   const existing = saved.find(tool => tool.id === entry.toolId)
   if (existing) return existing
   return {
-    name: entry.name, category: entry.category, categoryMode: 'auto', type: '宿主工具',
+    id: entry.toolId ?? '', name: entry.name, category: entry.category, categoryMode: 'auto', type: '宿主工具',
     hostToolName: entry.hostToolName, notes: entry.description, linkedIds: [],
-  } as Tool
+    path: entry.path, version: entry.version, status: entry.status, detector: entry.detector,
+  }
 }
 
 export function directoryFormFields(tool?: Tool | null, _directory?: ToolDirectory) {

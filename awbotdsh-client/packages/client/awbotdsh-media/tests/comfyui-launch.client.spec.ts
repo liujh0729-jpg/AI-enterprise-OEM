@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { COMFYUI_PATHS, COMFYUI_TOKEN_HEADER } from '../src/client/comfyui/api.ts'
-import { launchAndOpenComfyUI } from '../src/client/comfyui/client.js'
+import { launchAndOpenComfyUI, probeComfyUI } from '../src/client/comfyui/client.js'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -69,6 +69,7 @@ describe('launchAndOpenComfyUI', () => {
         }))
       }
       const body = JSON.parse(String(init.body)) as { op: string }
+      if (body.op === 'localState') return jsonResponse({ comfyui: null })
       posts.push({ body, token: new Headers(init.headers).get(COMFYUI_TOKEN_HEADER) })
       if (body.op === 'launcherStart') return jsonResponse({ phase: 'starting', connected: false })
       return jsonResponse({ phase: 'ready', connected: false })
@@ -120,5 +121,87 @@ describe('launchAndOpenComfyUI', () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('Failed to fetch') }))
     const error = await failureOf(launchAndOpenComfyUI({ openUrl: vi.fn() }))
     expect(error.code).toBe('connect-failed')
+  })
+
+  it('共享算力托管的 ComfyUI 已安装但未运行时，先托管启动并等待就绪', async () => {
+    let settingsCalls = 0
+    const posts: Array<{ body: { op: string }; token: string | null }> = []
+    const fetchMock = vi.fn(async (_path: string, init: RequestInit) => {
+      if ((init.method ?? 'GET') === 'GET') {
+        settingsCalls += 1
+        const connected = settingsCalls >= 2
+        return jsonResponse(settings({
+          launcher: { connected, supported: true, phase: connected ? 'ready' : 'idle', selected: null, targets: [] },
+        }))
+      }
+      const body = JSON.parse(String(init.body)) as { op: string }
+      posts.push({ body, token: new Headers(init.headers).get(COMFYUI_TOKEN_HEADER) })
+      if (body.op === 'localState') return jsonResponse({ comfyui: { installed: true, online: false } })
+      if (body.op === 'managedStart') return jsonResponse({ runtime: 'comfyui', running: true })
+      throw new Error('unexpected op ' + body.op)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const phases: string[] = []
+    const openUrl = vi.fn()
+    await launchAndOpenComfyUI({ onPhase: phase => phases.push(phase), openUrl, pollingMs: 1, timeoutMs: 500 })
+    expect(phases).toEqual(['opening', 'starting'])
+    expect(posts.map(post => post.body.op)).toEqual(['localState', 'managedStart'])
+    expect(posts.every(post => post.token === 'tk')).toBe(true)
+    expect(settingsCalls).toBe(2)
+    expect(openUrl).toHaveBeenCalledWith('http://127.0.0.1:8188')
+  })
+
+  it('共享算力已探测到 ComfyUI 在线时直接打开', async () => {
+    const fetchMock = vi.fn(async (_path: string, init: RequestInit) => {
+      if ((init.method ?? 'GET') === 'GET') {
+        return jsonResponse(settings({ launcher: { connected: false, supported: true, phase: 'idle', selected: null, targets: [] } }))
+      }
+      const body = JSON.parse(String(init.body)) as { op: string }
+      if (body.op === 'localState') return jsonResponse({ comfyui: { installed: true, online: true } })
+      throw new Error('unexpected op ' + body.op)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const phases: string[] = []
+    const openUrl = vi.fn()
+    await launchAndOpenComfyUI({ onPhase: phase => phases.push(phase), openUrl })
+    expect(phases).toEqual(['opening'])
+    expect(openUrl).toHaveBeenCalledWith('http://127.0.0.1:8188')
+  })
+})
+
+describe('probeComfyUI', () => {
+  it('运行中或已配置本机启动路径视为就绪', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(settings())))
+    await expect(probeComfyUI()).resolves.toBe(true)
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(settings({
+      launcher: { connected: false, supported: true, selected: { path: 'C:\\AI\\ComfyUI', kind: 'comfyui' }, targets: [] },
+    }))))
+    await expect(probeComfyUI()).resolves.toBe(true)
+  })
+
+  it('共享算力托管的 ComfyUI 环境已装好也视为就绪', async () => {
+    const fetchMock = vi.fn(async (_path: string, init: RequestInit) => {
+      if ((init.method ?? 'GET') === 'GET') {
+        return jsonResponse(settings({ launcher: { connected: false, supported: true, selected: null, targets: [] } }))
+      }
+      const body = JSON.parse(String(init.body)) as { op: string }
+      if (body.op === 'localState') return jsonResponse({ comfyui: { installed: true, online: false } })
+      throw new Error('unexpected op ' + body.op)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(probeComfyUI()).resolves.toBe(true)
+  })
+
+  it('未安装、未配置或服务不可达时视为未就绪', async () => {
+    const fetchMock = vi.fn(async (_path: string, init: RequestInit) => {
+      if ((init.method ?? 'GET') === 'GET') {
+        return jsonResponse(settings({ launcher: { connected: false, supported: true, selected: null, targets: [] } }))
+      }
+      return jsonResponse({ comfyui: { installed: false, online: false } })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(probeComfyUI()).resolves.toBe(false)
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('Failed to fetch') }))
+    await expect(probeComfyUI()).resolves.toBe(false)
   })
 })

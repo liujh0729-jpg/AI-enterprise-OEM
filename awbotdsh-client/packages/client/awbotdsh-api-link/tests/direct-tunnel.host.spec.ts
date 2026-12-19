@@ -59,10 +59,13 @@ class FakeSocket implements TunnelSocket {
   onclose: (() => void) | null = null
   readonly sent: string[] = []
   closed = false
+  /** 模拟 WebSocket 处于 CONNECTING/CLOSED：send 同步抛错。 */
+  broken = false
 
   constructor(readonly url: string) {}
 
   send(data: string): void {
+    if (this.broken) throw new Error('InvalidStateError: WebSocket is not open')
     this.sent.push(data)
   }
 
@@ -429,6 +432,24 @@ describe('隧道流', () => {
     const socket = await openStream(host, 'peer-a', 's1')
     socket.close()
     expect(host.sent.at(-1)?.frame).toMatchObject({ t: 'err', id: 's1', code: 'mux_closed' })
+  })
+
+  it('mux 套接字不可写时 send 的同步异常收口成 err，不外泄成未处理拒绝', async () => {
+    const host = harness()
+    await authenticate(host, 'peer-a')
+    const socket = await openStream(host, 'peer-a', 's1')
+    socket.broken = true
+
+    host.tunnel.accept('peer-a', frame({ t: 'op', id: 's1', data: b64('1') }))
+    expect(host.sent.at(-1)?.frame).toMatchObject({ t: 'err', id: 's1', code: 'mux_unavailable' })
+
+    // 流已按错误收掉：再开一条新流也会因为套接字不可写而回 err，而不是回 opened。
+    host.tunnel.accept('peer-a', frame({ t: 'open', id: 's2', path: 'session/stream' }))
+    await flush()
+    expect(host.sent.at(-1)?.frame).toMatchObject({ t: 'err', id: 's2', code: 'mux_unavailable' })
+
+    // end/cancel 不再抛给调用方。
+    expect(() => { host.tunnel.accept('peer-a', frame({ t: 'end', id: 's1' })) }).not.toThrow()
   })
 })
 

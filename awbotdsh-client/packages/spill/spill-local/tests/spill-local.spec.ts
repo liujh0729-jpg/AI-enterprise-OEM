@@ -127,6 +127,28 @@ describe('saveTextFile', () => {
     const b = await saveTextFile({ root, sessionId: 'sess-1', suggestedName: 'r.txt', content: 'b' })
     expect(a.path).not.toBe(b.path)
   })
+
+  it('rejects a session directory replaced by a symlink instead of writing through it', async () => {
+    const dir = sessionDir(root, 'sess-link')
+    const outside = mkdtempSync(join(tmpdir(), 'dsh-spill-outside-'))
+    try {
+      mkdirSync(dirname(dir), { recursive: true })
+      symlinkSync(outside, dir, 'dir')
+      await expect(saveTextFile({ root, sessionId: 'sess-link', suggestedName: 'r.txt', content: 'x' }))
+        .rejects.toThrow(/not a directory/)
+    } finally {
+      rmSync(outside, { recursive: true, force: true })
+    }
+  })
+
+  it('re-asserts 0700 on a pre-existing world-readable session directory', async () => {
+    if (process.platform === 'win32') return
+    const dir = sessionDir(root, 'sess-mode')
+    mkdirSync(dir, { recursive: true })
+    chmodSync(dir, 0o755)
+    await saveTextFile({ root, sessionId: 'sess-mode', suggestedName: 'r.txt', content: 'x' })
+    expect(statSync(dir).mode & 0o777).toBe(0o700)
+  })
 })
 
 describe('privateRoot', () => {

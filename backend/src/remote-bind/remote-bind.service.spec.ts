@@ -175,11 +175,14 @@ describe('RemoteBindService.createHostClaimTicket', () => {
         siteUrl: 'https://aaa.com',
       },
     );
+    const settledAt = Date.now();
 
     expect(ticket.bindCode).toMatch(/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
-    const ttl = new Date(ticket.expiresAt).getTime() - issuedAt;
-    expect(ttl).toBeGreaterThan(0);
-    expect(ttl).toBeLessThanOrEqual(300_000);
+    // 5 分钟有效期从签发时刻起算，签发落在 [issuedAt, settledAt] 区间内，
+    // 所以到期时间必须落在对应的 [issuedAt+5min, settledAt+5min] 区间。
+    const expiresAtMs = new Date(ticket.expiresAt).getTime();
+    expect(expiresAtMs).toBeGreaterThanOrEqual(issuedAt + 300_000);
+    expect(expiresAtMs).toBeLessThanOrEqual(settledAt + 300_000);
     expect(minted.rows[0]).toMatchObject({
       userId: '42',
       kind: 'DESKTOP',
@@ -326,5 +329,45 @@ describe('RemoteBindService.confirm', () => {
       code: 'BIND_ROLE_DENIED',
     });
     expect(prisma.remoteBindCode.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('does not leave the code consumed when issuing the bot host fails', async () => {
+    prisma.remoteBindCode.updateMany.mockResolvedValue({ count: 1 });
+    botHost.issueBindingHost.mockRejectedValueOnce(new Error('remote down'));
+    await expect(service.confirm(input())).rejects.toThrow('remote down');
+    const calls = prisma.remoteBindCode.updateMany.mock.calls;
+    expect(calls).toHaveLength(2);
+    const [consume, release] = calls.map(
+      ([arg]: [{ where: Record<string, unknown>; data: Record<string, unknown> }]) => arg,
+    );
+    expect(consume.where).toEqual({ id: 'code1', consumedAt: null });
+    // 释放只针对本次占用：按同一个 consumedAt 时间戳条件回滚，不会放掉别的请求刚消费的码。
+    expect(release.where).toEqual({
+      id: 'code1',
+      consumedAt: consume.data.consumedAt,
+    });
+    expect(release.data).toMatchObject({ consumedAt: null });
+    expect(release.data.consumedBy).toBeDefined();
+  });
+});
+
+describe('RemoteBindService concurrency', () => {
+  it('两个并发请求只有一次成功，另一次拿到 BIND_CODE_USED', async () => {
+    const minted = bindStore();
+    const ticket = await minted.service.createHostClaimTicket(
+      { userId: '42' } as CurrentUser,
+      { siteUrl: 'https://aaa.com' },
+    );
+    const results = await Promise.allSettled([
+      minted.service.resolve(input({ code: ticket.bindCode })),
+      minted.service.resolve(input({ code: ticket.bindCode })),
+    ]);
+    expect(results.filter((item) => item.status === 'fulfilled')).toHaveLength(1);
+    const rejected = results.find((item) => item.status === 'rejected');
+    expect(rejected).toMatchObject({
+      status: 'rejected',
+      reason: { code: 'BIND_CODE_USED' },
+    });
+    expect(minted.botHost.issueBindingHost).toHaveBeenCalledTimes(1);
   });
 });

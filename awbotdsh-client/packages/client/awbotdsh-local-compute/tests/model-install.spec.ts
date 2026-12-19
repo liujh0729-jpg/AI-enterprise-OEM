@@ -53,9 +53,9 @@ describe('能力模型安装与检查', () => {
     await downloadCapabilityModel(model, (progress) => {
       events.push({ phase: progress.phase, percent: progress.percent, status: progress.status })
     })
-    expect(events.some((event) => event.phase === 'downloading')).toBe(true)
+    expect(events.some(event => event.phase === 'downloading')).toBe(true)
     expect(events.at(-1)).toMatchObject({ phase: 'done', percent: 100 })
-    expect(events.some((event) => event.status.includes('正在下载'))).toBe(true)
+    expect(events.some(event => event.status.includes('正在下载'))).toBe(true)
 
     const after = await checkCapabilityModel(model)
     expect(after).toMatchObject({ status: 'satisfied', missing: false })
@@ -114,7 +114,7 @@ const config = () => ({
 
 describe('服务层能力检测与下载入口', () => {
   it('运行时离线时 checkCapability 返回明确失败原因', async () => {
-    globalThis.fetch = (async () => new Response('', { status: 500 })) as unknown as typeof fetch
+    globalThis.fetch = async () => new Response('', { status: 500 })
     const service = new LocalCompute(fakeContext() as never, config() as never)
     try {
       const result = await service.checkCapability('local_comfy_image')
@@ -125,12 +125,12 @@ describe('服务层能力检测与下载入口', () => {
     }
   })
 
-  it('startModelDownload 拒绝没有下载源的模型；ComfyUI 初始状态为空闲', async () => {
+  it('startModelDownload 拒绝没有下载源的模型；ComfyUI 更新初始状态为空闲', async () => {
     const service = new LocalCompute(fakeContext() as never, config() as never)
     try {
       expect(() => service.startModelDownload('wan22_i2v_a14b_4step')).toThrow('暂未配置下载源')
       expect(service.modelDownloadStatus()).toEqual({})
-      expect(service.comfyuiInstallStatus().phase).toBe('idle')
+      expect(service.comfyuiUpdateStatus().phase).toBe('idle')
     } finally {
       await service.dispose()
     }

@@ -15,6 +15,11 @@ const mocked = vi.hoisted(() => ({
   inject: undefined as readonly string[] | undefined,
   Config: undefined as unknown,
   apply: () => undefined,
+  mounts: [] as ((entryId: string) => { readonly prefix: readonly string[] } | undefined)[],
+  setSettingsBindingMount: (resolve: (entryId: string) => { readonly prefix: readonly string[] } | undefined) => {
+    mocked.mounts.push(resolve)
+    return () => { mocked.mounts.pop() }
+  },
 }))
 
 vi.mock('@aipdd/aipdd-ds-harness-remote', () => mocked)
@@ -22,10 +27,25 @@ vi.mock('@aipdd/aipdd-ds-harness-remote', () => mocked)
 const { mountRemote } = await import('../src/integrations/remote.ts')
 
 type Mounted = { name?: string; inject?: readonly string[]; Config?: unknown; apply?: unknown }
+type MountCall = { definition: Mounted; config: unknown }
 
-function harness(): { ctx: { plugin(definition: Mounted): void }; mounted: Mounted[] } {
+type Harness = {
+  ctx: { plugin(definition: Mounted, config?: unknown): void; effect(execute: () => () => void): void }
+  mounted: Mounted[]
+  calls: MountCall[]
+}
+
+function harness(): Harness {
   const mounted: Mounted[] = []
-  return { ctx: { plugin: (definition: Mounted) => { mounted.push(definition) } }, mounted }
+  const calls: MountCall[] = []
+  return {
+    ctx: {
+      plugin: (definition: Mounted, config?: unknown) => { mounted.push(definition); calls.push({ definition, config }) },
+      effect: (execute: () => () => void) => { execute() },
+    },
+    mounted,
+    calls,
+  }
 }
 
 describe('Remote 组合点', () => {
@@ -50,5 +70,48 @@ describe('Remote 组合点', () => {
       mocked.inject = undefined
       mocked.Config = undefined
     }
+  })
+
+  it('把条目配置原样传给子 fiber', async () => {
+    const { ctx, calls } = harness()
+    await mountRemote(ctx as never, { acp: { enabled: true }, reconnect: { maxDelayMs: 30000 } })
+    assert.deepEqual(calls[0]?.config, { acp: { enabled: true }, reconnect: { maxDelayMs: 30000 } })
+  })
+
+  it('未配置 serverUrl 时用平台地址补上', async () => {
+    const saved = process.env.AIPDD_REMOTE_SERVER_URL
+    process.env.AIPDD_REMOTE_SERVER_URL = 'https://ae.zzxxit.cn'
+    try {
+      const { ctx, calls } = harness()
+      await mountRemote(ctx as never, { acp: { enabled: true } })
+      assert.deepEqual(calls[0]?.config, { acp: { enabled: true }, serverUrl: 'https://ae.zzxxit.cn' })
+    } finally {
+      if (saved === undefined) delete process.env.AIPDD_REMOTE_SERVER_URL
+      else process.env.AIPDD_REMOTE_SERVER_URL = saved
+    }
+  })
+
+  it('已显式配置 serverUrl 时不覆盖；空串按未配置交给平台地址', async () => {
+    const saved = process.env.AIPDD_REMOTE_SERVER_URL
+    process.env.AIPDD_REMOTE_SERVER_URL = 'https://env.example.cn'
+    try {
+      const configured = harness()
+      await mountRemote(configured.ctx as never, { serverUrl: 'https://explicit.example.cn' })
+      assert.equal((configured.calls[0]?.config as { serverUrl?: string }).serverUrl, 'https://explicit.example.cn')
+      const empty = harness()
+      await mountRemote(empty.ctx as never, { serverUrl: '' })
+      assert.equal((empty.calls[0]?.config as { serverUrl?: string }).serverUrl, 'https://env.example.cn')
+    } finally {
+      if (saved === undefined) delete process.env.AIPDD_REMOTE_SERVER_URL
+      else process.env.AIPDD_REMOTE_SERVER_URL = saved
+    }
+  })
+
+  it('把 Remote 的设置写入路径声明为父条目下的 remote 子节', async () => {
+    mocked.mounts.length = 0
+    await mountRemote(harness().ctx as never)
+    assert.equal(mocked.mounts.length, 1)
+    assert.deepEqual(mocked.mounts[0]?.('awbotdsh-api-link'), { prefix: ['remote'] })
+    mocked.mounts.length = 0
   })
 })

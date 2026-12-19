@@ -1,5 +1,6 @@
-const api = require("./api");
-const session = require("./session");
+var api = require("./api");
+var session = require("./session");
+var richHtml = require("./rich-html");
 
 /**
  * 装修快照的归一化与取数。
@@ -12,7 +13,7 @@ const session = require("./session");
  * 尺寸口径与编辑器预览一致：props 里的像素值就是 750rpx 设计稿的 rpx。
  */
 
-const WIDGET_DEFAULTS = {
+var WIDGET_DEFAULTS = {
   searchBar: { placeholder: "搜索商品", disabled: true, radius: 28 },
   imageAds: {
     mode: "swiper",
@@ -20,7 +21,7 @@ const WIDGET_DEFAULTS = {
     interval: 4,
     gutter: 16,
     radius: 12,
-    items: [],
+    items: []
   },
   imageCube: { layout: "FOUR", gutter: 8, radius: 8, items: [] },
   nav: { columns: 4, items: [] },
@@ -38,24 +39,24 @@ const WIDGET_DEFAULTS = {
     showTitle: true,
     showSubtitle: false,
     showPrice: true,
-    showSales: true,
+    showSales: true
   },
   categoryLine: { limit: 10 },
   coupon: { couponIds: [], style: "TWO" },
   storeHead: { showLogo: true, showSlogan: true, showFollow: true },
   shopList: { limit: 6, columns: 2, style: "CARD", showIntro: true },
   assist: { mode: "PHONE", label: "联系客服" },
-  spacer: { height: 12, color: "transparent" },
+  spacer: { height: 12, color: "transparent" }
 };
 
-const LINK_TYPES = ["NONE", "PAGE", "PRODUCT", "CATEGORY", "COUPON", "WEBVIEW"];
+var LINK_TYPES = ["NONE", "PAGE", "PRODUCT", "CATEGORY", "COUPON", "WEBVIEW"];
 
 function str(value, fallback) {
   return typeof value === "string" ? value : fallback === undefined ? "" : fallback;
 }
 
 function num(value, fallback) {
-  const raw = Number(value);
+  var raw = Number(value);
   return Number.isFinite(raw) ? raw : fallback === undefined ? 0 : fallback;
 }
 
@@ -65,6 +66,21 @@ function numIn(value, min, max, fallback) {
 
 function bool(value, fallback) {
   return typeof value === "boolean" ? value : fallback === undefined ? false : fallback;
+}
+
+/** 浅拷贝合并：老基础库不保证有 ES6 的对象合并，这里用小循环代替。 */
+function merge() {
+  var target = {};
+  for (var i = 0; i < arguments.length; i++) {
+    var source = arguments[i];
+    if (!source) continue;
+    for (var name in source) {
+      if (Object.prototype.hasOwnProperty.call(source, name)) {
+        target[name] = source[name];
+      }
+    }
+  }
+  return target;
 }
 
 /** 对象数组（图片项/导航项/券）：脏项退化成空对象而不是崩掉渲染。 */
@@ -89,29 +105,29 @@ function numbers(value) {
 }
 
 function linkOf(raw) {
-  const item = raw && typeof raw === "object" ? raw : {};
-  const type = str(item.type, "NONE");
+  var item = raw && typeof raw === "object" ? raw : {};
+  var type = str(item.type, "NONE");
   return {
     type: LINK_TYPES.indexOf(type) >= 0 ? type : "NONE",
     name: str(item.name),
     path: str(item.path),
-    targetId: num(item.targetId, 0),
+    targetId: num(item.targetId, 0)
   };
 }
 
 /** 单个组件实例 → 渲染用的 { key, type, props, data }。 */
 function normalizeOne(component, index) {
-  const item = component && typeof component === "object" ? component : {};
-  const type = str(item.type);
-  const defaults = WIDGET_DEFAULTS[type];
-  const rawProps = item.props && typeof item.props === "object" ? item.props : {};
-  const props = Object.assign({}, defaults || {}, rawProps);
+  var item = component && typeof component === "object" ? component : {};
+  var type = str(item.type);
+  var defaults = WIDGET_DEFAULTS[type];
+  var rawProps = item.props && typeof item.props === "object" ? item.props : {};
+  var props = merge(defaults || {}, rawProps);
 
   if (type === "imageAds" || type === "imageCube") {
     props.items = list(props.items).map(function (entry) {
       return {
         image: str(entry.image),
-        link: linkOf(entry.link),
+        link: linkOf(entry.link)
       };
     });
   }
@@ -121,7 +137,7 @@ function normalizeOne(component, index) {
       return {
         image: str(entry.image),
         text: str(entry.text),
-        link: linkOf(entry.link),
+        link: linkOf(entry.link)
       };
     });
   }
@@ -137,12 +153,14 @@ function normalizeOne(component, index) {
   }
   if (type === "categoryLine") props.limit = numIn(props.limit, 1, 30, 10);
   if (type === "spacer") props.height = numIn(props.height, 0, 200, 12);
+  // 富文本楼层交给 rich-text 渲染，先过端上白名单再入库到 blocks。
+  if (type === "richText") props.html = richHtml.sanitize(props.html);
 
   return {
     key: type + "-" + index,
     type: type,
     props: props,
-    data: {},
+    data: {}
   };
 }
 
@@ -151,19 +169,19 @@ function normalizeComponents(components) {
 }
 
 function normalizeStyles(raw) {
-  const styles = raw && typeof raw === "object" ? raw : {};
+  var styles = raw && typeof raw === "object" ? raw : {};
   return {
     backgroundColor: str(styles.backgroundColor, ""),
     backgroundImage: str(styles.backgroundImage),
     paddingTop: Math.min(200, Math.max(0, num(styles.paddingTop, 0))),
-    themeColor: str(styles.themeColor),
+    themeColor: str(styles.themeColor)
   };
 }
 
 /** styles → 页面内联样式；装修首页不铺底色，避免盖住模板默认灰底。 */
 function pageStyle(raw) {
-  const styles = normalizeStyles(raw);
-  const parts = [];
+  var styles = normalizeStyles(raw);
+  var parts = [];
   if (styles.backgroundColor) parts.push("background-color:" + styles.backgroundColor);
   if (styles.paddingTop) parts.push("padding-top:" + styles.paddingTop * 2 + "rpx");
   if (styles.backgroundImage) {
@@ -175,7 +193,7 @@ function pageStyle(raw) {
 }
 
 function themeOf(diy, ctx) {
-  const styles = normalizeStyles(diy && diy.styles);
+  var styles = normalizeStyles(diy && diy.styles);
   return styles.themeColor || ctx.themeColor;
 }
 
@@ -184,13 +202,13 @@ function themeOf(diy, ctx) {
  * 装修 props 里只存 id，名称/价格/券一律现查，上下文只带主体信息。
  */
 function buildCtx(bootstrap, options) {
-  const data = bootstrap && typeof bootstrap === "object" ? bootstrap : {};
-  const market = data.market || {};
-  const shop = options && options.shop ? options.shop : null;
-  const categories = (Array.isArray(data.categories) ? data.categories : []).filter(
+  var data = bootstrap && typeof bootstrap === "object" ? bootstrap : {};
+  var market = data.market || {};
+  var shop = options && options.shop ? options.shop : null;
+  var categories = (Array.isArray(data.categories) ? data.categories : []).filter(
     function (item) {
       return !item.parentId;
-    },
+    }
   );
   return {
     themeColor:
@@ -198,7 +216,7 @@ function buildCtx(bootstrap, options) {
     market: {
       name: str(market.name),
       logo: str(market.logo),
-      description: str(market.description),
+      description: str(market.description)
     },
     shop: shop
       ? {
@@ -206,7 +224,7 @@ function buildCtx(bootstrap, options) {
           name: str(shop.name),
           logo: str(shop.logo),
           intro: str(shop.intro),
-          followed: bool(shop.followed),
+          followed: bool(shop.followed)
         }
       : null,
     shopId: shop ? num(shop.id) : 0,
@@ -214,8 +232,8 @@ function buildCtx(bootstrap, options) {
     categories: categories,
     desk: {
       siteKey: str(market.deskSiteKey),
-      embedUrl: str(market.deskEmbedUrl),
-    },
+      embedUrl: str(market.deskEmbedUrl)
+    }
   };
 }
 
@@ -243,16 +261,16 @@ function gridWidth(columns) {
 
 /** 商品楼层取数：券/分类等 id 过滤在端上做，接口只按店铺/分类/关键词查。 */
 function loadGoods(block, ctx) {
-  const props = block.props;
-  const params = {
+  var props = block.props;
+  var params = {
     page: 1,
-    pageSize: Math.max(props.limit, props.productIds.length || 0, 10),
+    pageSize: Math.max(props.limit, props.productIds.length || 0, 10)
   };
   if (props.categoryId) params.categoryId = props.categoryId;
-  const shopId = props.shopId || ctx.shopId;
+  var shopId = props.shopId || ctx.shopId;
   if (shopId) params.shopId = shopId;
   return api.products(params).then(function (result) {
-    let items = (result && result.list) || [];
+    var items = (result && result.list) || [];
     if (props.productIds.length) {
       items = items.filter(function (item) {
         return props.productIds.indexOf(item.id) >= 0;
@@ -266,7 +284,7 @@ function loadGoods(block, ctx) {
         coverImage: item.coverImage,
         priceText: (Number(item.price) || 0).toFixed(2),
         sales: item.sales,
-        shopName: item.shopName,
+        shopName: item.shopName
       };
     });
     block.data = { items: items, cardStyle: gridWidth(props.columns) };
@@ -276,8 +294,8 @@ function loadGoods(block, ctx) {
 
 function loadCoupons(block, ctx) {
   return api.coupons(ctx.shopId).then(function (rows) {
-    let items = Array.isArray(rows) ? rows : [];
-    const ids = block.props.couponIds;
+    var items = Array.isArray(rows) ? rows : [];
+    var ids = block.props.couponIds;
     if (ids.length) {
       items = items.filter(function (item) {
         return ids.indexOf(item.id) >= 0;
@@ -285,13 +303,13 @@ function loadCoupons(block, ctx) {
     }
     block.data = {
       items: items.slice(0, 6).map(function (item) {
-        return Object.assign({}, item, {
+        return merge(item, {
           couponText: couponText(item),
           thresholdText: couponThreshold(item),
-          hintText: couponHint(item),
+          hintText: couponHint(item)
         });
       }),
-      cardStyle: block.props.style === "ONE" ? "width:100%;" : "width:calc(50% - 8rpx);",
+      cardStyle: block.props.style === "ONE" ? "width:100%;" : "width:calc(50% - 8rpx);"
     };
     return block;
   });
@@ -305,7 +323,7 @@ function loadBlock(block, ctx) {
     return Promise.resolve(block);
   }
   if (block.type === "shopList") {
-    const items = ctx.shops
+    var items = ctx.shops
       .filter(function (shop) {
         return num(shop.id) !== ctx.shopId;
       })
@@ -320,9 +338,9 @@ function loadBlock(block, ctx) {
         name: ctx.market.name,
         logo: ctx.market.logo,
         intro: ctx.market.description,
-        followed: true,
+        followed: true
       },
-      canFollow: !!ctx.shop,
+      canFollow: !!ctx.shop
     };
     return Promise.resolve(block);
   }
@@ -331,7 +349,7 @@ function loadBlock(block, ctx) {
     return Promise.resolve(block);
   }
   if (block.type === "imageCube") {
-    const width =
+    var width =
       block.props.layout === "TWO"
         ? "50%"
         : block.props.layout === "THREE"
@@ -355,8 +373,8 @@ function loadPage(diy, ctx) {
   if (!diy || !Array.isArray(diy.components) || diy.components.length === 0) {
     return Promise.resolve(null);
   }
-  const blocks = normalizeComponents(diy.components);
-  const jobs = blocks.map(function (block) {
+  var blocks = normalizeComponents(diy.components);
+  var jobs = blocks.map(function (block) {
     return loadBlock(block, ctx).catch(function () {
       block.data = null;
       return block;
@@ -366,7 +384,7 @@ function loadPage(diy, ctx) {
     return {
       blocks: loaded,
       style: pageStyle(diy.styles),
-      themeColor: themeOf(diy, ctx),
+      themeColor: themeOf(diy, ctx)
     };
   });
 }
@@ -381,5 +399,5 @@ module.exports = {
   normalizeComponents: normalizeComponents,
   buildCtx: buildCtx,
   pageStyle: pageStyle,
-  loadPage: loadPage,
+  loadPage: loadPage
 };

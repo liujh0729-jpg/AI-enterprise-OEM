@@ -28,6 +28,50 @@ type Section = 'chats' | 'channels' | 'contacts' | 'bots' | 'world' | 'supply' |
 
 type NavItem = { key: Section; labelKey: WorldMessageKey; glyph: ReactNode }
 
+/** 主机名是否是回环 / 私网地址：开发服务与内网部署才会用明文 http。 */
+export function privateHost(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase()
+  if (!host) return false
+  if (host === 'localhost' || host.endsWith('.localhost')) return true
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+    const [a = 0, b = 0] = host.split('.').map(Number)
+    return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254)
+  }
+  if (host.includes(':')) {
+    // IPv4 映射地址：URL 规范化成 ::ffff:7f00:1 这类十六进制写法，按内嵌 IPv4 判定，避免绕过回环检查。
+    const words = ipv6Words(host)
+    if (words.length === 8 && words.slice(0, 5).every(word => word === 0) && words[5] === 0xffff) {
+      const high = words[6] ?? 0
+      const low = words[7] ?? 0
+      return privateHost([high >> 8, high & 255, low >> 8, low & 255].join('.'))
+    }
+    return host === '::1' || /^f[cd]/.test(host) || /^fe[89ab]/.test(host)
+  }
+  return false
+}
+
+/** IPv6 字面量展开成 8 个 16 位字；格式不对时返回空数组。 */
+function ipv6Words(host: string): number[] {
+  const halves = host.split('::')
+  if (halves.length > 2) return []
+  const parse = (part: string | undefined): number[] => part ? part.split(':').map(word => Number.parseInt(word, 16)) : []
+  const left = parse(halves[0])
+  const right = halves.length === 2 ? parse(halves[1]) : []
+  const missing = 8 - left.length - right.length
+  if (halves.length === 2 ? missing < 1 : missing !== 0) return []
+  const words = [...left, ...Array<number>(Math.max(0, missing)).fill(0), ...right]
+  return words.every(word => Number.isInteger(word) && word >= 0 && word <= 0xffff) ? words : []
+}
+
+/** 访客页地址策略：https 一律放行；http 只在回环 / 私网主机上放行。 */
+export function browsableWorldUrl(url: URL): boolean {
+  if (url.username || url.password) return false
+  if (url.protocol === 'https:') return true
+  if (url.protocol !== 'http:') return false
+  return privateHost(url.hostname)
+}
+
+
 /** 壳的属性：locale 面，外加由宿主页面放在头部的「AI 处理」按钮（可选，右栏里不重复）。 */
 export interface WorldShellProps extends PropsLocale<typeof NS> {
   readonly aiToggle?: ReactNode
@@ -138,13 +182,14 @@ export function WorldShell(props: WorldShellProps) {
   const onCloseWorld = useCallback(() => { void closeWorld() }, [closeWorld])
   const onRefreshStatus = useCallback(() => { void loadStatus() }, [loadStatus])
 
-  // 访客页只走 http: 的基础地址；协议不对时按普通错误提示，不打开新窗口。
+  // 访客页地址只放行 https；本机回环 / 局域网私网地址（开发与内网部署）才允许 http。
+  // 其余协议或主机一律按普通错误提示，不打开新窗口。
   const browseWorld = useCallback(() => {
     if (!status?.open || !status.baseUrl) return
     setStatusError('')
     try {
       const url = new URL(status.baseUrl)
-      if (url.protocol !== 'http:') throw new Error(`${t('browseWorld')}: ${url.protocol}`)
+      if (!browsableWorldUrl(url)) throw new Error(`${t('browseWorld')}: ${url.protocol}//${url.host}`)
       window.open(url.href, '_blank', 'noopener,noreferrer')
     } catch (cause) {
       setStatusError(cause instanceof Error ? cause.message : String(cause))

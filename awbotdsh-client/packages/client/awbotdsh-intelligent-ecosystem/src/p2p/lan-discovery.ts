@@ -1,6 +1,7 @@
 import { createSocket, type Socket } from 'node:dgram'
 import { networkInterfaces } from 'node:os'
 import { canonicalJson, verifyEd25519 } from './crypto.ts'
+import { endpointAllowed } from './endpoint.ts'
 import { isPeerId, peerIdOf, type NodeIdentity } from './identity.ts'
 
 /** 宣告包：节点在局域网广播自己的地址与公钥，接收方验签后加入路由表。 */
@@ -60,6 +61,8 @@ export function parseAnnouncement(raw: Buffer | string, ttlMs: number, now = Dat
   const senderId = typeof row.senderId === 'string' ? row.senderId : ''
   if (!isPeerId(peerId) || senderId !== peerId || !signature) return null
   if (!/^https?:\/\//i.test(endpoint)) return null
+  // 地址白名单：宣告即入路由表，必须与其它入站地址同口径（拒绝链路本地/组播等）
+  if (!endpointAllowed(endpoint)) return null
   if (!Number.isFinite(at) || Math.abs(now - at) > ttlMs) return null
   const rawKey = Buffer.from(publicKey, 'base64')
   if (rawKey.length !== 32 || peerIdOf(rawKey) !== peerId) return null
@@ -145,6 +148,9 @@ export class LanDiscovery {
     if (message.length > MAX_PACKET) return
     const announcement = parseAnnouncement(message, this.options.ttlMs)
     if (!announcement) return
+    // 去重表只保留仍在时效窗内的条目，否则每个新地址都会永久占位
+    const floor = announcement.at - this.options.ttlMs
+    for (const [endpoint, at] of this.seen) if (at < floor) this.seen.delete(endpoint)
     const at = this.seen.get(announcement.endpoint) ?? 0
     if (at >= announcement.at) return
     this.seen.set(announcement.endpoint, announcement.at)
@@ -178,6 +184,7 @@ export class LanDiscovery {
   stop(): void {
     if (this.announceTimer) clearInterval(this.announceTimer)
     this.announceTimer = null
+    this.seen.clear()
     this.socket?.close()
     this.socket = null
     this.socket6?.close()

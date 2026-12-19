@@ -37,10 +37,18 @@ describe('readUpdateSources', () => {
     { dsh: {} },
     { dsh: { update: null } },
     { dsh: { update: { sources: 'nope' } } },
-    { dsh: { update: { sources: [null, 1, 'x', { kind: 'other' }, { kind: 'github', repo: 'no-slash' },
+    { dsh: { update: { sources: [null, 1, 'x', { kind: 'github', repo: 'no-slash' },
       { kind: 'npm', registry: 'not a url' }, { kind: 'index' }, { kind: 'index', url: 'ftp://acme.test/i.json' }] } } },
   ])('drops everything unusable from %j', (manifest) => {
     expect(readUpdateSources(manifest)).toEqual([])
+  })
+
+  it('keeps a source kind it does not know, with a warning, so its declaration stays visible', () => {
+    const sources = readUpdateSources({ dsh: { update: { sources: [{ kind: 'oci', url: 'https://acme.test/o' }, { kind: 'npm' }] } } })
+    expect(sources).toEqual([
+      { kind: 'unknown', declared: 'oci', warning: expect.stringContaining('"oci"') as string },
+      { kind: 'npm' },
+    ])
   })
 })
 

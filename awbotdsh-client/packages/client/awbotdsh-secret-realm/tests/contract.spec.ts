@@ -71,19 +71,32 @@ describe('生态契约依赖', () => {
     }
   })
 
-  it('契约版本过低时拒绝启动', () => {
+  it('契约版本过低时降级运行：仍返回服务，只给提示', () => {
     const services = healthy()
     services.awbotdshEcosystemInfo = { version: 0, capabilities: [], panelIds: {} }
     const resolution = resolveEcosystem(contextOf(services))
-    expect(resolution.ok).toBe(false)
-    if (!resolution.ok) expect(resolution.problem.code).toBe('ECOSYSTEM_INCOMPATIBLE')
+    expect(resolution.ok).toBe(true)
+    if (resolution.ok) {
+      expect(resolution.services.info.version).toBe(0)
+      expect(resolution.warnings.map(warning => warning.code)).toContain('ECOSYSTEM_INCOMPATIBLE')
+      expect(resolution.warnings.some(warning => warning.message.includes('版本较低'))).toBe(true)
+    }
   })
 
-  it('缺少必需能力时拒绝启动', () => {
+  it('缺少能力时降级运行：保留服务并提示缺哪项', () => {
     const services = healthy()
     services.awbotdshEcosystemInfo = { version: MIN_ECOSYSTEM_API_VERSION, capabilities: ['p2p.records', 'tickets'], panelIds: {} }
     const resolution = resolveEcosystem(contextOf(services))
-    expect(resolution.ok).toBe(false)
-    if (!resolution.ok) expect(resolution.problem.missing).toContain('world.social')
+    expect(resolution.ok).toBe(true)
+    if (resolution.ok) {
+      const missing = resolution.warnings.flatMap(warning => warning.missing)
+      expect(missing).toContain('world.social')
+    }
+  })
+
+  it('服务齐备且版本达标时没有提示', () => {
+    const resolution = resolveEcosystem(contextOf(healthy()))
+    expect(resolution.ok).toBe(true)
+    if (resolution.ok) expect(resolution.warnings).toEqual([])
   })
 })

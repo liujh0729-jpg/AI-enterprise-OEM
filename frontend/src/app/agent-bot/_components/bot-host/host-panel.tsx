@@ -7,7 +7,6 @@ import {
   Button,
   Image,
   Modal,
-  Select,
   Space,
   Switch,
   Table,
@@ -16,12 +15,12 @@ import {
   Typography,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePasswordConfirm } from "@/components/confirm-with-password";
 import { EmptyState, Panel } from "@/components/ui/panel";
 import { useI18n } from "@/lib/i18n/i18n";
 import type { BotClientKind, BotHostView } from "@enterprise/contracts";
-import { contentApi } from "@/api/content";
 import { remoteBindApi } from "@/api/remote-bind";
 import {
   HOST_STATUS_LABEL,
@@ -52,6 +51,7 @@ export function HostPanel({
 }) {
   const isMobile = kind === "AWBOT";
   const { message } = App.useApp();
+  const router = useRouter();
   const { t } = useI18n();
   const { request, modal } = usePasswordConfirm();
   const [origin, setOrigin] = useState("");
@@ -75,14 +75,6 @@ export function HostPanel({
     siteUrl: string;
   } | null>(null);
   const qrStartIds = useRef<number[]>([]);
-  /** 平台模型授权弹窗：一台主机同一时刻一个渠道 + 一个模型。 */
-  const [grantHost, setGrantHost] = useState<BotHostView | null>(null);
-  const [channels, setChannels] = useState<{ id: number; name: string }[]>([]);
-  const [models, setModels] = useState<string[]>([]);
-  const [grantChannel, setGrantChannel] = useState<number>(-1);
-  const [grantModel, setGrantModel] = useState("");
-  const [grantBusy, setGrantBusy] = useState(false);
-
   useEffect(() => {
     setOrigin(window.location.origin);
   }, []);
@@ -94,75 +86,6 @@ export function HostPanel({
       message.success("平台地址已复制");
     } catch {
       message.warning("复制失败，请手动选择域名复制");
-    }
-  };
-
-  const loadGrant = useCallback(async (row: BotHostView) => {
-    setGrantHost(row);
-    setGrantChannel(row.modelGrant?.channelId ?? -1);
-    setGrantModel(row.modelGrant?.model ?? "");
-    const settings = await contentApi.settings();
-    setChannels(
-      (settings?.channels || [])
-        .filter((channel) => channel.enabled)
-        .map((channel) => ({ id: channel.id, name: channel.name })),
-    );
-  }, []);
-
-  // 换渠道就重拉该渠道的模型清单；选中值不在新清单里就清空，避免存下张冠李戴的组合。
-  useEffect(() => {
-    if (!grantHost) return;
-    let alive = true;
-    void contentApi
-      .models({ query: { channelId: grantChannel } })
-      .then((result) => {
-        if (!alive) return;
-        const list = (result?.models || []).map((item) => item.id);
-        setModels(list);
-        setGrantModel((current) => (list.includes(current) ? current : ""));
-      })
-      .catch(() => {
-        if (alive) setModels([]);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [grantHost, grantChannel]);
-
-  const saveGrant = async () => {
-    if (!grantHost) return;
-    if (!grantModel) {
-      message.warning("先选模型");
-      return;
-    }
-    setGrantBusy(true);
-    try {
-      await botHostApi.saveModelGrant(grantHost.id, {
-        channelId: grantChannel,
-        model: grantModel,
-      });
-      message.success("已授权：客户端下次心跳会改用平台渠道");
-      setGrantHost(null);
-      await reload();
-    } catch (error) {
-      message.error((error as Error).message);
-    } finally {
-      setGrantBusy(false);
-    }
-  };
-
-  const revokeGrant = async () => {
-    if (!grantHost) return;
-    setGrantBusy(true);
-    try {
-      await botHostApi.removeModelGrant(grantHost.id);
-      message.success("已撤销授权，客户端会清掉平台渠道并切回本地渠道");
-      setGrantHost(null);
-      await reload();
-    } catch (error) {
-      message.error((error as Error).message);
-    } finally {
-      setGrantBusy(false);
     }
   };
 
@@ -429,38 +352,32 @@ export function HostPanel({
           },
         ]),
     {
-      title: "平台模型",
+      title: t("当前账号模型"),
       key: "modelGrant",
       width: 210,
       render: (_, row) => {
         const grant = row.modelGrant;
-        const sourceLabel =
-          grant?.source === "default"
-            ? "跟随平台默认"
-            : grant?.source === "client"
-              ? "客户端同步"
-              : "平台授权";
         return (
           <Space orientation="vertical" size={0}>
             <span className="text-12">
               {grant
                 ? `${grant.channelName} · ${grant.model}`
-                : "未配置（跟随平台默认模型）"}
+                : t("未配置（继承平台默认）")}
             </span>
             <span className="text-12 muted">
               {grant
                 ? grant.available
-                  ? sourceLabel
-                  : `${sourceLabel} · 渠道已不可用`
-                : "平台「模型设置 → 文本」配好后自动生效"}
+                  ? t("跟随账号「模型设置 → 文本」")
+                  : t("账号模型渠道已不可用")
+                : t("账号「模型设置 → 文本」配好后自动生效")}
             </span>
             <Button
               size="small"
               type="link"
               style={{ padding: 0, height: "auto" }}
-              onClick={() => void loadGrant(row)}
+              onClick={() => router.push("/model-settings")}
             >
-              {grant && grant.source !== "default" ? "调整" : "授权平台模型"}
+              {t("去模型设置")}
             </Button>
           </Space>
         );
@@ -720,57 +637,6 @@ export function HostPanel({
         </Space>
       </Modal>
 
-      <Modal
-        open={Boolean(grantHost)}
-        title={`平台模型授权 · ${grantHost?.name || ""}`}
-        width={560}
-        onCancel={() => setGrantHost(null)}
-        onOk={() => void saveGrant()}
-        okText={grantBusy ? "保存中" : "授权"}
-        cancelText="取消"
-        confirmLoading={grantBusy}
-        destroyOnHidden
-      >
-        <Alert
-          type="info"
-          showIcon
-          style={{ marginBottom: 12 }}
-          title="授权后平台会在心跳里把这个渠道的真实密钥交给这台主机的客户端，客户端据此调模型；撤销后客户端清掉平台渠道。客户端改了自己的模型设置时，会在「模型设置」里落一条「AWBotDSH · 主机名」渠道并同步到这里。"
-        />
-        <div className="data-table-form">
-          <label className="data-table-form-item">
-            <span className="data-table-form-label">模型渠道</span>
-            <Select
-              value={grantChannel}
-              options={[
-                { value: -1, label: "本站内置渠道（按积分计费）" },
-                { value: 0, label: "AIPDD 渠道（本人绑定或平台 Key）" },
-                ...channels.map((channel) => ({
-                  value: channel.id,
-                  label: channel.name,
-                })),
-              ]}
-              onChange={(value) => setGrantChannel(value)}
-            />
-          </label>
-          <label className="data-table-form-item">
-            <span className="data-table-form-label">模型</span>
-            <Select
-              showSearch
-              value={grantModel || undefined}
-              placeholder={models.length ? "选择模型" : "该渠道没有返回模型清单"}
-              options={models.map((model) => ({ value: model, label: model }))}
-              onChange={(value) => setGrantModel(value)}
-              notFoundContent={models.length ? null : "先选渠道"}
-            />
-          </label>
-        </div>
-        {grantHost?.modelGrant && grantHost.modelGrant.source !== "default" ? (
-          <Button danger onClick={() => void revokeGrant()} loading={grantBusy}>
-            撤销授权
-          </Button>
-        ) : null}
-      </Modal>
       {modal}
     </Panel>
   );

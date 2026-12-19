@@ -7,7 +7,7 @@
  * OSS 的 AccessKeySecret 只进本机凭据库，设置里只存 AccessKeyId 与引用。
  * P2P 网络（搜索与下载别人的资产）由用户显式开通后才可用。
  */
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { basename, join, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { credentialRef, resolveCredentialRef } from '@deepseek-ai/dsh-credentials'
@@ -38,8 +38,6 @@ export interface OssFields {
 export interface DigitalAssetsConfig {
   /** 本地数字资产的根文件夹；空串表示未选择。 */
   localRoot: string
-  /** 已废弃的旧多文件夹列表；装配时取第一项迁入 localRoot 后清空。 */
-  localRoots?: string[]
   /** 开通 P2P 数字资产网络：开通后才能搜索并下载别人共享的资产。 */
   p2pEnabled: boolean
   cloudSource: CloudSource
@@ -146,6 +144,48 @@ function isOssSource(source: CloudSource): source is Exclude<CloudSource, 'platf
   return source !== 'platform'
 }
 
+/** Characters a file name may not carry on the supported platforms. */
+const ILLEGAL_NAME_CHARS = /[<>:"|?*\u0000-\u001f\u007f]/g
+
+/** Windows device names (`CON`, `NUL.txt`, `COM1`, ...) that cannot be created as files. */
+const RESERVED_NAME = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i
+
+/**
+ * Make one name portable across Win32, macOS and Linux: replace characters a
+ * file system rejects, drop the trailing dots/spaces Win32 silently strips, and
+ * escape a reserved device name. Returns an empty string when nothing usable
+ * is left, so the caller can fall back to the asset hash.
+ */
+function portableNameOf(name: string): string {
+  const cleaned = name.replace(ILLEGAL_NAME_CHARS, '_').replace(/[. ]+$/, '')
+  if (cleaned === '') return ''
+  return RESERVED_NAME.test(cleaned) ? `_${cleaned}` : cleaned
+}
+
+/**
+ * Turn a peer-advertised name into one path under `p2p-downloads`.
+ * Segments are checked like the asset route's `rel`: a name carrying a drive, a
+ * leading separator, an empty/`.`/`..` segment or a NUL is rejected, because
+ * `join()` would otherwise resolve outside the download directory.
+ * @param raw - the display name from the verified DHT record.
+ * @param fileSha256 - the asset hash, used when the name is empty or unusable.
+ * @returns the relative download path.
+ * @throws when the name would escape the download directory.
+ */
+function downloadNameOf(raw: string, fileSha256: string): string {
+  const fallback = fileSha256.slice(0, 12)
+  const text = raw.trim().replace(/\\/g, '/')
+  if (text === '') return fallback
+  if (text.startsWith('/') || /^[a-zA-Z]:/.test(text)) throw new Error('资产名称包含越界路径，已拒绝下载')
+  const segments: string[] = []
+  for (const segment of text.split('/')) {
+    if (segment === '' || segment === '.' || segment === '..' || segment.includes('\u0000')) throw new Error('资产名称包含越界路径，已拒绝下载')
+    if (/^[a-zA-Z]:/.test(segment)) throw new Error('资产名称包含越界路径，已拒绝下载')
+    segments.push(segment)
+  }
+  return portableNameOf(segments.join('_').slice(0, 200)) || fallback
+}
+
 function fieldsOf(value: unknown): OssFields {
   const row = recordOf(value)
   return {
@@ -191,11 +231,9 @@ export class AssetsService {
     this.cache = config.read()
   }
 
-  /** 启动：装入本地根目录并订阅磁盘变更；旧版多文件夹配置取第一项迁入单一根。 */
+  /** 启动：装入本地根目录并订阅磁盘变更。 */
   init(): void {
-    const next = this.config.read()
-    this.cache = { ...next, localRoot: next.localRoot || next.localRoots?.[0] || '' }
-    void (this.cache.localRoots?.length ? this.write(['localRoots'], []) : Promise.resolve())
+    this.cache = this.config.read()
     this.local.setRoot(this.cache.localRoot)
     this.local.onChange(() => {
       for (const listener of this.refreshListeners) listener()
@@ -257,7 +295,6 @@ export class AssetsService {
     const value = strOf(raw).trim()
     const root = value ? normalizeRoot(value) : ''
     await this.write(['localRoot'], root)
-    if (this.cache.localRoots?.length) await this.write(['localRoots'], [])
     this.local.setRoot(root)
     const published = root ? await this.publishRootFiles().catch(() => 0) : 0
     return { localRoot: this.local.getRoot(), published }
@@ -482,8 +519,11 @@ export class AssetsService {
     const seeders = await ops.find(fileSha256, version)
     const seeder = seeders.find(item => /^https?:\/\//i.test(item.endpoint))
     if (!seeder) throw new Error('网络中已找不到这份资产：可能已过期或对方已停止共享')
-    const name = strOf(seeder.name).trim().replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 200) || fileSha256.slice(0, 12)
-    const destination = join(root, 'p2p-downloads', name)
+    const name = downloadNameOf(strOf(seeder.name), fileSha256)
+    // 0700 keeps the downloaded peer content private to the owner (same rule as the state writers).
+    const directory = join(root, 'p2p-downloads')
+    await mkdir(directory, { recursive: true, mode: 0o700 })
+    const destination = join(directory, name)
     const result = await ops.download({ fileSha256, version: version ?? 1 }, destination)
     if (!result.ok) throw new Error(`下载失败：${result.error || '分片校验未通过'}`)
     return { ok: true, path: destination, bytes: result.bytes, name: result.name || name }

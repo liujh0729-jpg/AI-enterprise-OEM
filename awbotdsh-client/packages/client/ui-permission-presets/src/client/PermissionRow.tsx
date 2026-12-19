@@ -36,7 +36,9 @@ export type PermissionRowProps =
 /**
  * Render the new-session Permission default selector.
  * @param props - composed slot props.
- * @returns the row, or null when the host does not expose permission settings.
+ * @returns the row; when the host does not expose permission settings the row
+ *   stays visible with a disabled selector and the reason, so the missing
+ *   feature is discoverable instead of silently disappearing.
  */
 export function PermissionRow({ load, select, usePermission, t }: PermissionRowProps) {
   const state = usePermission(snapshot => snapshot)
@@ -76,13 +78,15 @@ export function PermissionRow({ load, select, usePermission, t }: PermissionRowP
     void select(FULL_ACCESS_PRESET)
   }, [select])
 
-  if (state.status === 'unavailable') return null
+  const unavailable = state.status === 'unavailable'
   const selected = state.options.find(option => option.id === state.currentValue)
   const busy = state.status === 'loading' || state.status === 'saving' || confirmingFullAccess
   const optionLabel = (option: PermissionSettingsState['options'][number]): string =>
     displayPermissionPreset(option.id, option.label, t)
   const label = selected !== undefined ? optionLabel(selected) : (busy ? t('loading') : t('unavailable'))
-  const description: string = state.error ?? t('description')
+  const description: string = unavailable
+    ? t('unavailable.description')
+    : state.error ?? t('description')
 
   return (
     <>

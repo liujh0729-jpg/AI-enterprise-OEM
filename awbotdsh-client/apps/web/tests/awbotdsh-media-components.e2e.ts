@@ -210,33 +210,36 @@ describe.skipIf(!available)('web e2e: 创作插件逐组件验收', () => {
     }
   }, 90_000)
 
-  it('ComfyUI 卡片：点击打开自动启动并在浏览器中加载页面，右侧提供设置入口', async () => {
+  it('ComfyUI 卡片：按钮为启动/设置，点击启动自动拉起并在浏览器中加载页面', async () => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: ZH_BROWSER_LOCALE })
     const tripwire = watchConsole(page)
-    let settingsGets = 0
+    let started = false
     try {
       await page.route('**/dsh-comfyui/api', async (route) => {
         const request = route.request()
         if (request.method() === 'POST') {
           const body = (request.postDataJSON() ?? {}) as { op?: string }
+          if (body.op === 'localState') {
+            await route.fulfill({ json: { comfyui: null } })
+            return
+          }
           if (body.op === 'launcherStart') {
             await new Promise(resolve => setTimeout(resolve, 800))
+            started = true
             await route.fulfill({ json: { phase: 'starting', connected: false } })
             return
           }
           await route.fulfill({ json: { phase: 'starting', connected: false } })
           return
         }
-        settingsGets += 1
-        const connected = settingsGets > 1
         await route.fulfill({
           json: {
             url: 'http://127.0.0.1:8188',
             token: 'tk',
             protocol: 'MCP',
             launcher: {
-              phase: connected ? 'ready' : 'starting',
-              connected,
+              phase: started ? 'ready' : 'starting',
+              connected: started,
               supported: true,
               selected: { path: 'C:\\AI\\ComfyUI', kind: 'comfyui' },
               targets: [],
@@ -258,17 +261,64 @@ describe.skipIf(!available)('web e2e: 创作插件逐组件验收', () => {
       const frame = page.frameLocator('iframe[title="创作工作台"]')
       await frame.locator('.feature-card').first().waitFor({ timeout: 30_000 })
       const card = frame.locator('.feature-card:has([data-act="open-comfyui"])')
-      // 卡片右侧的设置按钮直接进入共享算力（这里只验收入口存在）。
+      // 已配置好：按钮为「启动」和「设置」，启动可用。
       expect(await card.locator('[data-act="open-compute-settings"]').textContent()).toBe('设置')
+      const start = card.locator('[data-act="open-comfyui"]')
+      expect(await start.textContent()).toBe('启动')
+      await expect.poll(() => start.isEnabled(), { timeout: 10_000 }).toBe(true)
 
       const popupPromise = context.waitForEvent('page', { timeout: 30_000 })
-      await card.getByRole('button', { name: '打开', exact: true }).click()
+      await start.click()
       // 本机未运行：按钮显示启动中，就绪后在浏览器中加载 ComfyUI。
       await frame.getByRole('button', { name: '正在启动 ComfyUI…', exact: true }).waitFor({ timeout: 10_000 })
       const popup = await popupPromise
       await popup.waitForLoadState('domcontentloaded')
       expect(popup.url()).toBe('http://127.0.0.1:8188/')
       await popup.getByRole('heading', { name: 'ComfyUI fixture' }).waitFor({ timeout: 15_000 })
+      expect(tripwire.pageErrors).toEqual([])
+    } finally {
+      await page.close()
+    }
+  }, 120_000)
+
+  it('ComfyUI 未安装或未设置时启动按钮置灰不可用，设置仍可点', async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: ZH_BROWSER_LOCALE })
+    const tripwire = watchConsole(page)
+    try {
+      await page.route('**/dsh-comfyui/api', async (route) => {
+        const request = route.request()
+        if (request.method() === 'POST') {
+          const body = (request.postDataJSON() ?? {}) as { op?: string }
+          if (body.op === 'localState') {
+            await route.fulfill({ json: { comfyui: { installed: false, online: false } } })
+            return
+          }
+        }
+        await route.fulfill({
+          json: {
+            url: 'http://127.0.0.1:8188',
+            token: 'tk',
+            protocol: 'MCP',
+            launcher: { phase: 'idle', connected: false, supported: true, selected: null, targets: [] },
+            installer: { phase: 'idle' },
+            mcp: { enabled: true },
+          },
+        })
+      })
+      await skipWelcome(page)
+      await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+      await page.locator('[class*="frame"]').first().waitFor({ timeout: 30_000 })
+      await openSidebarPanel(page, '创作')
+      const frame = page.frameLocator('iframe[title="创作工作台"]')
+      await frame.locator('.feature-card').first().waitFor({ timeout: 30_000 })
+      const card = frame.locator('.feature-card:has([data-act="open-comfyui"])')
+      const start = card.locator('[data-act="open-comfyui"]')
+      expect(await start.textContent()).toBe('启动')
+      await expect.poll(() => start.isDisabled(), { timeout: 10_000 }).toBe(true)
+      expect(await start.getAttribute('title')).toContain('尚未安装或设置')
+      const settings = card.locator('[data-act="open-compute-settings"]')
+      expect(await settings.textContent()).toBe('设置')
+      expect(await settings.isEnabled()).toBe(true)
       expect(tripwire.pageErrors).toEqual([])
     } finally {
       await page.close()

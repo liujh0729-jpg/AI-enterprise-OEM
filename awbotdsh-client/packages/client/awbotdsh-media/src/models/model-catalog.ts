@@ -57,6 +57,10 @@ export interface ModelCatalogEntry {
   /** 宿主声明的输入模态；空数组表示宿主未声明，不代表模型不支持。 */
   inputModalities: readonly string[]
   badge?: ToolModelBadge
+  /** 宿主解析出的上下文容量；未声明时缺省。 */
+  contextWindow?: number
+  /** 单次请求输出上限；未声明时缺省。 */
+  maxTokens?: number
   capabilities: readonly CatalogCapability[]
   /** 每个能力的判定依据。 */
   capabilityBasis: readonly CapabilityBasis[]
@@ -236,6 +240,8 @@ export async function buildModelCatalog(ctx: Context, settings?: DramaSettings):
       ...(record.description ? { description: record.description } : {}),
       inputModalities: record.inputModalities,
       ...(record.badge === undefined ? {} : { badge: record.badge }),
+      ...(record.contextWindow === undefined ? {} : { contextWindow: record.contextWindow }),
+      ...(record.maxTokens === undefined ? {} : { maxTokens: record.maxTokens }),
       capabilities,
       capabilityBasis: basis,
       source: 'host',
@@ -328,6 +334,11 @@ export function mediaLegacyFields(payload: CapabilityCatalogPayload, selected: u
       ...(option.badge === undefined ? {} : { badge: option.badge }),
       ...(option.basis === undefined ? {} : { basis: option.basis }),
     }))
+  }
+  // 文本模型也在 groups.text 里：面板的模型下拉都走同一套取列表逻辑，缺了它文本选择永远为空。
+  // 选项细节（提供商、渠道、徽标、依据、模态、上下文）整条保留，缺值才省字段。
+  if (payload.textModels.length > 0) {
+    groups.text = payload.textModels.map(option => ({ ...option }))
   }
   const empty = Object.keys(groups).length === 0
   return {

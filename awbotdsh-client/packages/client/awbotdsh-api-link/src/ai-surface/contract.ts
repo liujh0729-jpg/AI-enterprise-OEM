@@ -52,15 +52,45 @@ export interface AiSurfaceActionOutcome {
   readonly element?: AiSurfaceElement
 }
 
-/** 一条 observe/act 请求。 */
+/**
+ * 元素拾取（Design Mode）的结果：用户在页面上点选的元素被描述成
+ * 可以直接塞进对话的上下文（DOM、计算样式、位置、可操作信息）。
+ */
+export interface AiSurfaceInspection {
+  /** 元素标签名（小写）。 */
+  readonly tag: string
+  /** 稳定选择器：优先 id / data-ai-surface-ref，否则生成唯一 CSS 路径。 */
+  readonly selector: string
+  /** 元素自身的 outerHTML（有界）。 */
+  readonly html: string
+  /** 计算后的关键样式（有界的一组属性）。 */
+  readonly styles: Readonly<Record<string, string>>
+  /** 元素在页面中的矩形（整数像素）。 */
+  readonly rect: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+  /** 可读标签（aria-label / 关联 label / 文本）。 */
+  readonly label: string
+  /** 角色。 */
+  readonly role: string
+  /** 可否直接写值。 */
+  readonly writable: boolean
+  /** 是否禁用。 */
+  readonly disabled: boolean
+}
+
+/** 一条 observe/act/inspect 请求。 */
 export type AiSurfaceRequest =
   | { readonly op: 'observe'; readonly kind: string }
   | { readonly op: 'act'; readonly kind: string; readonly action: AiSurfaceAction }
+  | { readonly op: 'inspect'; readonly kind: string }
 
 /** 页面返回的结果。 */
 export interface AiSurfaceResult {
   readonly observation?: AiSurfaceObservation
   readonly outcome?: AiSurfaceActionOutcome
+  /** inspect 的结果（用户已点选元素时）。 */
+  readonly inspection?: AiSurfaceInspection
+  /** inspect 被取消或尚无选择时的说明。 */
+  readonly note?: string
   readonly error?: string
 }
 

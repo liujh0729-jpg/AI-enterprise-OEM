@@ -6,7 +6,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { createElement as h } from 'react'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apply, inject } from '../src/client/index.ts'
 
@@ -77,7 +77,7 @@ function stubUnboundFetch(): { calls: string[]; fetchMock: ReturnType<typeof vi.
   const fetchMock = vi.fn(async (input: unknown) => {
     const action = String(input).split('/').pop() ?? ''
     calls.push(action)
-    return jsonOf(action === 'login' || action === 'claim' ? BOUND : UNBOUND)
+    return jsonOf(action === 'claim' ? BOUND : UNBOUND)
   })
   vi.stubGlobal('fetch', fetchMock)
   return { calls, fetchMock }
@@ -120,12 +120,12 @@ describe('设备绑定卡片的退出登录', () => {
     expect(screen.queryByRole('button', { name: '退出登录' })).toBeNull()
   })
 
-  it('退出后用另一账号登录：界面身份换成新账号，旧账号不再出现', async () => {
+  it('退出后用绑定码换账号：界面身份换成新账号，旧账号不再出现', async () => {
     let phase: 'bound' | 'unbound' | 'rebound' = 'bound'
     vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
       const action = String(input).split('/').pop() ?? ''
       if (action === 'logout') phase = 'unbound'
-      if (action === 'login') phase = 'rebound'
+      if (action === 'claim') phase = 'rebound'
       return jsonOf(phase === 'bound' ? BOUND : phase === 'unbound' ? UNBOUND : REBOUND)
     }))
     vi.stubGlobal('confirm', vi.fn(() => true))
@@ -133,9 +133,8 @@ describe('设备绑定卡片的退出登录', () => {
     fireEvent.click(await screen.findByRole('button', { name: '退出登录' }))
     await waitFor(() => { expect(screen.getByText('尚未绑定')).toBeTruthy() })
     fireEvent.change(screen.getByPlaceholderText('https://your-platform.example.com'), { target: { value: 'https://platform.test' } })
-    fireEvent.change(screen.getByPlaceholderText('平台账号或邮箱'), { target: { value: 'lisi' } })
-    fireEvent.change(screen.getByPlaceholderText('平台密码'), { target: { value: 'pw' } })
-    fireEvent.click(screen.getByRole('button', { name: '登录' }))
+    fireEvent.change(screen.getByPlaceholderText(/XXXX-XXXX/), { target: { value: 'AB12-CD34' } })
+    fireEvent.click(screen.getByRole('button', { name: '绑定' }))
     await waitFor(() => { expect(screen.getByText('当前：李四 @ https://platform.test · 手机任务已就绪')).toBeTruthy() })
     expect(document.body.textContent).not.toContain('张三')
   })
@@ -284,8 +283,9 @@ describe('手机与主机卡片（独立于设备绑定）', () => {
       return jsonOf({ list: [] })
     }))
     render(h(await panel()))
-    expect(await screen.findByText('手机 peer1234… 请求把本机绑定到 https://platform.test')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '绑定' }))
+    const request = await screen.findByText('手机 peer1234… 请求把本机绑定到 https://platform.test')
+    const claimRow = request.closest('div')?.parentElement ?? document.body
+    fireEvent.click(within(claimRow).getByRole('button', { name: '绑定' }))
     await waitFor(() => { expect(calls).toContain('direct-claim-accept') })
     expect(dispatched).toContain('awbotdsh-link-changed')
     await waitFor(() => { expect(screen.queryByText(/请求把本机绑定到/)).toBeNull() })
@@ -310,52 +310,51 @@ describe('手机与主机卡片（独立于设备绑定）', () => {
   })
 })
 
-describe('设备绑定必填项校验', () => {
-  it('三个必填项都标了星号', async () => {
+describe('设备绑定只支持绑定码', () => {
+  it('只渲染平台地址与绑定码两项必填，没有账号密码入口', async () => {
     stubUnboundFetch()
     render(h(await panel()))
     await waitFor(() => { expect(screen.getByText('尚未绑定')).toBeTruthy() })
-    expect(screen.getAllByText('*')).toHaveLength(3)
+    expect(screen.getAllByText('*')).toHaveLength(2)
+    expect(screen.queryByPlaceholderText('平台账号或邮箱')).toBeNull()
+    expect(screen.queryByPlaceholderText('平台密码')).toBeNull()
+    expect(screen.queryByRole('button', { name: '账号密码登录' })).toBeNull()
   })
 
-  it('空表单点登录逐项报错，不发请求', async () => {
+  it('空表单点绑定逐项报错，不发请求', async () => {
     const { calls } = stubUnboundFetch()
     render(h(await panel()))
-    fireEvent.click(await screen.findByRole('button', { name: '登录' }))
+    fireEvent.click(await screen.findByRole('button', { name: '绑定' }))
     expect(screen.getByText('请填写平台地址')).toBeTruthy()
-    expect(screen.getByText('请填写平台账号')).toBeTruthy()
-    expect(screen.getByText('请填写平台密码')).toBeTruthy()
+    expect(screen.getByText('请填写平台生成的绑定码（形如 XXXX-XXXX）')).toBeTruthy()
     expect(screen.getByText(/还有必填项没填完/)).toBeTruthy()
-    expect(calls).not.toContain('login')
+    expect(calls).not.toContain('claim')
   })
 
-  it('补全三项后才调用登录接口', async () => {
+  it('补全地址和绑定码后才调用绑定接口', async () => {
     const { calls, fetchMock } = stubUnboundFetch()
     render(h(await panel()))
-    fireEvent.click(await screen.findByRole('button', { name: '登录' }))
+    fireEvent.click(await screen.findByRole('button', { name: '绑定' }))
     fireEvent.change(screen.getByPlaceholderText('https://your-platform.example.com'), { target: { value: 'https://platform.test' } })
     expect(screen.queryByText('请填写平台地址')).toBeNull()
-    expect(screen.getByText('请填写平台账号')).toBeTruthy()
-    fireEvent.change(screen.getByPlaceholderText('平台账号或邮箱'), { target: { value: 'zhang' } })
-    fireEvent.change(screen.getByPlaceholderText('平台密码'), { target: { value: 'secret' } })
-    fireEvent.click(screen.getByRole('button', { name: '登录' }))
-    await waitFor(() => { expect(calls).toContain('login') })
-    expect(fetchMock).toHaveBeenCalledWith('/api/platform/link/login', expect.objectContaining({ method: 'POST' }))
+    fireEvent.change(screen.getByPlaceholderText(/XXXX-XXXX/), { target: { value: 'AB12-CD34' } })
+    fireEvent.click(screen.getByRole('button', { name: '绑定' }))
+    await waitFor(() => { expect(calls).toContain('claim') })
+    expect(fetchMock).toHaveBeenCalledWith('/api/platform/link/claim', expect.objectContaining({ method: 'POST' }))
   })
 
-  it('平台地址缺协议时报地址而不是账号', async () => {
+  it('平台地址缺协议时报地址而不是绑定码', async () => {
     const { calls } = stubUnboundFetch()
     render(h(await panel()))
     fireEvent.change(screen.getByPlaceholderText('https://your-platform.example.com'), { target: { value: 'platform.test' } })
-    fireEvent.click(await screen.findByRole('button', { name: '登录' }))
+    fireEvent.click(await screen.findByRole('button', { name: '绑定' }))
     expect(screen.getByText('平台地址要以 http:// 或 https:// 开头')).toBeTruthy()
-    expect(calls).not.toContain('login')
+    expect(calls).not.toContain('claim')
   })
 
-  it('绑定码页签按格式校验并报在绑定码项', async () => {
+  it('绑定码按格式校验并报在绑定码项', async () => {
     const { calls } = stubUnboundFetch()
     render(h(await panel()))
-    fireEvent.click(await screen.findByRole('button', { name: '绑定码登录' }))
     fireEvent.change(screen.getByPlaceholderText('https://your-platform.example.com'), { target: { value: 'https://platform.test' } })
     fireEvent.change(screen.getByPlaceholderText(/XXXX-XXXX/), { target: { value: 'AB' } })
     fireEvent.click(screen.getByRole('button', { name: '绑定' }))
@@ -372,9 +371,7 @@ describe('已绑定隐藏表单与平台充值入口', () => {
     stubBoundFetch()
     render(h(await panel()))
     await waitFor(() => { expect(screen.getByText(/当前：张三/)).toBeTruthy() })
-    expect(screen.queryByRole('button', { name: '账号密码登录' })).toBeNull()
-    expect(screen.queryByRole('button', { name: '绑定码登录' })).toBeNull()
-    expect(screen.queryByRole('button', { name: '登录' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '绑定' })).toBeNull()
     expect(screen.queryByPlaceholderText('https://your-platform.example.com')).toBeNull()
     const recharge = screen.getByRole('link', { name: '充值' })
     expect(recharge.getAttribute('href')).toBe('https://platform.test')
@@ -392,7 +389,7 @@ describe('已绑定隐藏表单与平台充值入口', () => {
     render(h(await panel()))
     fireEvent.click(await screen.findByRole('button', { name: '解绑' }))
     await waitFor(() => { expect(screen.getByPlaceholderText('https://your-platform.example.com')).toBeTruthy() })
-    expect(screen.getByRole('button', { name: '账号密码登录' })).toBeTruthy()
+    expect(screen.getByPlaceholderText(/XXXX-XXXX/)).toBeTruthy()
     expect(screen.queryByRole('link', { name: '充值' })).toBeNull()
   })
 })

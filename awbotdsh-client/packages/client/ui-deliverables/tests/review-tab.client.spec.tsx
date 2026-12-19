@@ -22,7 +22,7 @@ import {
 } from '../src/client/ReviewTab.tsx'
 import { hunkRows, MAX_RENDERED_LINES, renderedHunks, splitRows } from '../src/client/FileDiff.tsx'
 import { changesReviewDefinition } from '../src/client/review-definition.ts'
-import { createReviewStore } from '../src/client/review-store.ts'
+import { annotationsOf, createReviewStore } from '../src/client/review-store.ts'
 import { en, zh } from '../src/client/locales.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
@@ -87,15 +87,33 @@ describe('review store', () => {
   it('seeds a tab on its first navigation, applies later ones, toggles views, and forgets', () => {
     const store = createReviewStore().create()
     store.actions.navigated(TAB, 1, 2)
-    expect(store.getSnapshot().byTab[TAB]).toEqual({ index: 2, split: true, wrap: false, navigated: 1 })
+    expect(store.getSnapshot().byTab[TAB]).toEqual({ index: 2, split: true, wrap: false, navigated: 1, annotations: {}, resolved: {} })
     store.actions.toggledSplit(TAB)
     store.actions.toggledWrap(TAB)
     store.actions.selected(TAB, 0)
     store.actions.navigated(TAB, 2, 1)
-    expect(store.getSnapshot().byTab[TAB]).toEqual({ index: 1, split: false, wrap: true, navigated: 2 })
+    expect(store.getSnapshot().byTab[TAB]).toEqual({ index: 1, split: false, wrap: true, navigated: 2, annotations: {}, resolved: {} })
     store.actions.forget(TAB)
     expect(store.getSnapshot().byTab[TAB]).toBeUndefined()
     expect(() => { store.actions.selected(TAB, 0) }).toThrow('no review state')
+  })
+
+  it('pins, replaces, resolves and removes line annotations per file', () => {
+    const store = createReviewStore().create()
+    store.actions.navigated(TAB, 1, 0)
+    store.actions.annotated(TAB, 0, { side: 'new', line: 12, text: 'rename this' })
+    store.actions.annotated(TAB, 0, { side: 'old', line: 3, text: 'drop this' })
+    expect(annotationsOf(store.getSnapshot().byTab[TAB]!, 0).map(note => note.text)).toEqual(['drop this', 'rename this'])
+    // 同一行再次批注是替换而不是追加。
+    store.actions.annotated(TAB, 0, { side: 'new', line: 12, text: 'rename it properly' })
+    expect(annotationsOf(store.getSnapshot().byTab[TAB]!, 0)).toHaveLength(2)
+    store.actions.batchSent(TAB, 0)
+    expect(Object.keys(store.getSnapshot().byTab[TAB]!.resolved)).toHaveLength(2)
+    // 已发送后再次编辑会重新展开该条。
+    store.actions.annotated(TAB, 0, { side: 'new', line: 12, text: 'still wrong' })
+    expect(store.getSnapshot().byTab[TAB]!.resolved['0:new:12']).toBeUndefined()
+    store.actions.unannotated(TAB, 0, 'old', 3)
+    expect(annotationsOf(store.getSnapshot().byTab[TAB]!, 0).map(note => note.text)).toEqual(['still wrong'])
   })
 })
 

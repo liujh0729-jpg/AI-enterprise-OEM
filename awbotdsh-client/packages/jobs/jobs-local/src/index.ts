@@ -316,7 +316,16 @@ export class LocalJobRegistry extends JobRegistry {
       )
     }
     void producerDone.then(async ({ outcome, producerReported }) => {
-      if (job.pump !== undefined) await job.pump.done
+      if (job.pump !== undefined) {
+        try {
+          await job.pump.done
+        } catch (error: unknown) {
+          // A source read violating the producer contract must not keep the job
+          // from settling: without settlement its waiters, owner cleanup, and
+          // service teardown would hang on `job.settled`.
+          this.selfCtx.logger.warn(`jobs: output pump for ${job.id} failed; settling with the retained output: ${String(error)}`)
+        }
+      }
       this.settle(job, outcome, job.settleCause ?? 'producer', producerReported)
     })
     return id

@@ -28,6 +28,8 @@ import {
   prepareDesktopFingerprintKernel,
   readDesktopFingerprintKernelInput,
 } from './desktop-fingerprint-kernel.mjs'
+import { prepareDouyinCli } from './desktop-douyin-cli.mjs'
+import { prepareLarkCli } from './desktop-lark-cli.mjs'
 
 const APP_ROOT = resolve(import.meta.dirname, '..')
 const REPOSITORY_ROOT = resolve(APP_ROOT, '..', '..')
@@ -455,6 +457,10 @@ export async function packageTarget(
   const buildPaths = desktopTargetBuildPaths(target.name, environment)
   if (!invocation.prepareOnly) {
     await prepareDesktopFingerprintKernel(environment, target.platform, target.arch, buildPaths.kernels)
+    // 抖音官方 CLI（可选增强）：有内置文件就随包分发，缺失只告警不阻断打包。
+    prepareDouyinCli({ platform: target.platform, arch: target.arch }, buildPaths.douyinCli)
+    // 飞书官方 CLI（可选增强）：有内置文件就随包分发，缺失只告警不阻断打包。
+    prepareLarkCli({ platform: target.platform, arch: target.arch }, buildPaths.larkCli)
   }
   const releaseRecordPath = join(buildPaths.artifacts, desktopBuildRecordFilename(target.name))
   const fingerprintEvidencePath = join(buildPaths.root, 'fingerprint-kernel-evidence.json')

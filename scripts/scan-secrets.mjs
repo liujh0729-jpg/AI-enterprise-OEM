@@ -40,6 +40,7 @@ const ALLOW_FILES = new Map([
   ['awbot-app/app/lib/ui/remote/ssh_host_form.dart', 'SSH 私钥输入框的 UI 占位符（BEGIN PRIVATE KEY 文案）'],
   ['mobot-app/app/lib/ui/remote/ssh_host_form.dart', '旧目录 mobot-app 的同类 UI 占位符'],
   ['bot-host-client/tools/_skill-security-unit.js', '旧目录 bot-host-client 的安全规则单测假 AKIA 示例'],
+  ['awbotdsh-client/vendor/im/adapter-lark/src/modes/card.ts', '飞书卡片图标 token 常量（down-small-ccm_outlined），不是凭据'],
 ]);
 
 const PLACEHOLDER =

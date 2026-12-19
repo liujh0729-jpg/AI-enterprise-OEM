@@ -339,8 +339,8 @@ export type VersionCheck =
   | { readonly phase: 'done'; readonly list: PluginVersionList; readonly checkedAt: number }
 
 /**
- * The version an update offers first: the newest one that declares a bundle, accepts the running DSH version, and is
- * neither deprecated nor a prerelease.
+ * The version an update offers first: the newest one that declares a bundle and is neither deprecated nor a
+ * prerelease. A version the running DSH may reject is still offered; its row states the requirement.
  * @param list - the Host's version list.
  * @returns the version, or undefined when none qualifies or the list was refused.
  */
@@ -352,10 +352,10 @@ export function updateCandidate(list: PluginVersionList): PluginVersion | undefi
 /**
  * Whether the Host can install a listed version in place of the installed one.
  * @param version - one listed version.
- * @returns true when it declares a bundle and accepts the running DSH version.
+ * @returns true when it declares a bundle; a DSH version mismatch is a warning, not a refusal.
  */
 export function installable(version: PluginVersion): boolean {
-  return version.bundle && version.incompatible === undefined
+  return version.bundle
 }
 
 /**

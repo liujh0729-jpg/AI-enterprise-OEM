@@ -3,11 +3,27 @@
  * Archify 的源码原样放在 ./vendor/archify，本文件只消费 compileWorkflow 的返回值。
  */
 import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { FlowError } from '../types.ts'
 import type { FlowDoc, FlowEdge, FlowNode, FlowPort, FlowShape } from '../types.ts'
+import { archifyVendorRoot, loadArchifyModule } from './archify-vendor.ts'
+
 // 上游 .mjs 无类型声明；checkJs 关闭，只按运行时契约调用。
-import { compileWorkflow } from './vendor/archify/renderers/workflow/workflow-compiler.mjs'
-import { renderDiagramHtml } from './vendor/archify/renderers/shared/cli.mjs'
+// 从部署后的 vendor 目录动态加载，避免打包内联后 import.meta.url 失效。
+interface WorkflowCompiler { compileWorkflow: (options: { workflow: ArchifyWorkflow; qualityProfile: string }) => unknown }
+interface SharedCli { renderDiagramHtml: unknown }
+
+let compiledModules: Promise<{ compileWorkflow: WorkflowCompiler['compileWorkflow'] }> | undefined
+function compiler (): Promise<{ compileWorkflow: WorkflowCompiler['compileWorkflow'] }> {
+  compiledModules ??= loadArchifyModule<WorkflowCompiler>('renderers/workflow/workflow-compiler.mjs')
+  return compiledModules
+}
+
+let cliModule: Promise<SharedCli> | undefined
+function sharedCli (): Promise<SharedCli> {
+  cliModule ??= loadArchifyModule<SharedCli>('renderers/shared/cli.mjs')
+  return cliModule
+}
 
 /** Archify 的语义类别，决定节点/图例配色。 */
 type ArchifyKind = 'frontend' | 'backend' | 'database' | 'cloud' | 'security' | 'messagebus' | 'external'
@@ -300,12 +316,13 @@ function archifyMainPath(edges: ArchifyEdge[], nodes: ArchifyNode[]): string[] {
 }
 
 /** 调用 Archify 编译器；失败不抛出，把诊断留给调用方决定。 */
-export function compile(doc: FlowDoc, options: { title?: string } = {}): CompiledLayout {
+export async function compile(doc: FlowDoc, options: { title?: string } = {}): Promise<CompiledLayout> {
   const workflow = toArchifyWorkflow(doc, options)
   if (!workflow.nodes.length) {
     return { ok: true, nodes: [], edges: [], labels: [], diagnostics: [] }
   }
   try {
+    const { compileWorkflow } = await compiler()
     const compiled = compileWorkflow({ workflow, qualityProfile: workflow.meta.quality_profile }) as {
       ok: boolean
       svg?: string
@@ -424,8 +441,8 @@ const LAYOUT_ERRORS: Record<string, string> = {
 }
 
 /** 作者的路由预设是硬约束；不可行时降级为自动走线并明确告知，而不是整篇失败。 */
-function compileWithRelaxedRoutes(doc: FlowDoc, options: { title?: string }): CompiledLayout {
-  const compiled = compile(doc, options)
+async function compileWithRelaxedRoutes(doc: FlowDoc, options: { title?: string }): Promise<CompiledLayout> {
+  const compiled = await compile(doc, options)
   const conflict = !compiled.ok
     && (compiled.diagnostics ?? []).some(item => item.code === 'workflow/route-preset-conflict' || item.code === 'workflow/explicit-pin-conflict')
   if (!conflict) return compiled
@@ -433,7 +450,7 @@ function compileWithRelaxedRoutes(doc: FlowDoc, options: { title?: string }): Co
     ...structuredClone(doc),
     edges: doc.edges.map(({ route: _route, ...edge }) => edge),
   }
-  const retried = compile(relaxed, options)
+  const retried = await compile(relaxed, options)
   if (!retried.ok) return compiled
   return {
     ...retried,
@@ -445,8 +462,8 @@ function compileWithRelaxedRoutes(doc: FlowDoc, options: { title?: string }): Co
 }
 
 /** 对外的自动布局入口：成功返回新文档，失败抛带诊断摘要的 FlowError。 */
-export function autoLayout(doc: FlowDoc, options: { title?: string } = {}): LayoutOutcome {
-  const compiled = compileWithRelaxedRoutes(doc, options)
+export async function autoLayout(doc: FlowDoc, options: { title?: string } = {}): Promise<LayoutOutcome> {
+  const compiled = await compileWithRelaxedRoutes(doc, options)
   if (!compiled.ok) {
     const first = (compiled.diagnostics ?? []).find(item => item.severity !== 'warning' && item.code)
     const code = first?.code ?? 'layout/failed'
@@ -458,11 +475,10 @@ export function autoLayout(doc: FlowDoc, options: { title?: string } = {}): Layo
   return { doc: next, receipt: compiled, warnings }
 }
 
-const TEMPLATE_PATH = new URL('./vendor/archify/assets/template.html', import.meta.url)
 let cachedTemplate: string | null = null
 
 function viewerTemplate(): string {
-  cachedTemplate ??= readFileSync(TEMPLATE_PATH, 'utf8')
+  cachedTemplate ??= readFileSync(join(archifyVendorRoot(), 'assets', 'template.html'), 'utf8')
   return cachedTemplate
 }
 
@@ -470,14 +486,15 @@ function viewerTemplate(): string {
  * 导出交互式 HTML 查看器：Archify 的自包含模板 + 编译好的 SVG。
  * 支持聚焦、搜索、语义护照、深色/浅色主题与导出，单文件离线可用。
  */
-export function renderViewerHtml(doc: FlowDoc, options: { title?: string } = {}): string {
-  const compiled = compileWithRelaxedRoutes(doc, options)
+export async function renderViewerHtml(doc: FlowDoc, options: { title?: string } = {}): Promise<string> {
+  const compiled = await compileWithRelaxedRoutes(doc, options)
   if (!compiled.ok || !compiled.svg) {
     const first = (compiled.diagnostics ?? []).find(item => item.code)
     throw new FlowError(first?.code ?? 'layout/failed', `无法生成查看器：${first?.message ?? '布局失败'}`, 'viewer')
   }
   const workflow = toArchifyWorkflow(doc, options)
   // 上游 .mjs 的参数类型由 TS 从默认值推断（diagram 推断为 null），这里断言为运行时契约。
+  const { renderDiagramHtml } = await sharedCli()
   const render = renderDiagramHtml as unknown as (options: {
     template: string
     diagramType: string

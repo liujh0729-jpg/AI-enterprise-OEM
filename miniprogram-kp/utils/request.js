@@ -3,17 +3,22 @@
  *
  * 后端知识付费公共接口固定挂在 `/api/public/knowledge-pay` 下，且所有接口都靠
  * `?site=` 做租户寻址（后端统一从 query 读，避免 body 字段遗漏），所以在包装层一次带上。
+ *
+ * 本文件与 core.js 同链路，必须停在 ES5：老基础库对整份文件做语法解析，
+ * 一处 ES6 语法就让整个请求出口不可用。
  */
-const config = require("../config");
-const session = require("./session");
-const core = require("./core");
+var config = require("../config");
+var session = require("./session");
+var core = require("./core");
 
-const API_PREFIX = "/api/public/knowledge-pay";
+var API_PREFIX = "/api/public/knowledge-pay";
 
-const send = core.createRequest({
+var send = core.createRequest({
   rawWhenNoCode: true,
   getSessionKey: session.storageKey,
-  getApiBase: () => String(config.apiBase || "").trim().replace(/\/+$/, ""),
+  getApiBase: function () {
+    return String(config.apiBase || "").trim().replace(/\/+$/, "");
+  },
   apiPrefix: API_PREFIX,
   // 令牌失效只清身份，member 快照留着给页面显示上次数据。
   clearKeys: ["token"],
@@ -23,6 +28,10 @@ const send = core.createRequest({
 });
 
 module.exports = function request(options) {
-  const opts = options || {};
-  return send(Object.assign({}, opts, { query: Object.assign({ site: config.site }, opts.query || {}) }));
+  var opts = options || {};
+  return send(
+    core.assign({}, opts, {
+      query: core.assign({ site: config.site }, opts.query || {}),
+    })
+  );
 };

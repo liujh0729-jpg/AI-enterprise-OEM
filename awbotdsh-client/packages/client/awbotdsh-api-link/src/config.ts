@@ -32,14 +32,18 @@ export interface Config {
   platformComputeOnly: Volatile<boolean>
   /** 设置 → 模型的分类默认：分类键 → { provider, model }（text|vision|…|enhance）。 */
   modelDefaults: Volatile<Record<string, { provider: string; model: string }>>
+  /**
+   * Remote 子 fiber 的条目配置（serverUrl、acp、reconnect 等）。
+   * 字段由 Remote 自己的 schema 校验，这里原样透传。
+   */
+  remote: Volatile<Record<string, unknown>>
 }
 
 /**
  * 五项 volatile 即时生效。
  *
- * MCP 的 path / consent 原本是静态配置：合并后必须变成可写项，否则
- * ① 升级时无法把用户旧值搬进新命名空间（settings 只允许写 volatile），
- * ② 用户要改端点只能去编辑 profile 档案。
+ * MCP 的 path / consent 是用户可见配置，必须是可写项，
+ * 否则用户要改端点只能去编辑 profile 档案。
  *
  * consent 的取值与 `@deepseek-ai/dsh-mcp-server` 的 Config 保持一致
  * （`allow` / `elicit` 二选一，默认 elicit）：本包只是把挂载参数转发过去，
@@ -54,8 +58,6 @@ export const Config = z.object({
   digitalAssets: z.object({
     /** 本地数字资产根文件夹（绝对路径；空表示未选择）。 */
     localRoot: z.string().default(''),
-    /** 已废弃：旧版多文件夹列表。保留解析是为了旧档案能加载，首次保存根目录时清空。 */
-    localRoots: z.array(z.string()).default([]),
     /** 开通 P2P 数字资产网络：开通后才能搜索并下载别人共享的资产。 */
     p2pEnabled: z.boolean().default(false),
     /** 云端资产来源：平台数字资产或一家 OSS，同一时间只有一个生效。 */
@@ -84,4 +86,6 @@ export const Config = z.object({
     provider: z.string().default(''),
     model: z.string().default(''),
   })).default({}).volatile(),
+  /** Remote 子 fiber 的条目配置；结构不在这里约束，由 Remote 挂载时按自己的 schema 校验。 */
+  remote: z.dict(z.any()).default({}).volatile(),
 })

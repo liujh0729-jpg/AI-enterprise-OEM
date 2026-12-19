@@ -3920,6 +3920,12 @@ abstract class L10n {
   /// **'直连已建立，可与电脑互发消息'**
   String get awbotDirectPaired;
 
+  /// No description provided for @awbotMachineCode.
+  ///
+  /// In zh, this message translates to:
+  /// **'本机机器码 {code}'**
+  String awbotMachineCode(String code);
+
   /// No description provided for @awbotDirectReplyFailed.
   ///
   /// In zh, this message translates to:
@@ -13423,6 +13429,12 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'官方'**
   String get engineProvidersOfficial;
+
+  /// No description provided for @engineProvidersDeepSeekModel.
+  ///
+  /// In zh, this message translates to:
+  /// **'DeepSeek 模型'**
+  String get engineProvidersDeepSeekModel;
 
   /// No description provided for @engineProvidersAipdd.
   ///
@@ -29492,6 +29504,12 @@ abstract class L10n {
   /// **'已配对，点按切换'**
   String get remoteAwbotPaired;
 
+  /// No description provided for @remoteDirectPlaintextHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'局域网直连使用明文传输（HTTP），令牌可能被同一网络内的设备嗅探；仅建议在可信网络使用。'**
+  String get remoteDirectPlaintextHint;
+
   /// No description provided for @remoteDirectTunnelFailed.
   ///
   /// In zh, this message translates to:
@@ -30691,6 +30709,84 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'精简 简洁 历史 工具 传输 流量 远程 compact slim lite'**
   String get searchKwRemoteCompactHistory;
+
+  /// No description provided for @remoteUnbindTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'解绑服务器？'**
+  String get remoteUnbindTitle;
+
+  /// No description provided for @remoteUnbindBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'解绑后这台手机将无法再连接 {origin}。'**
+  String remoteUnbindBody(String origin);
+
+  /// No description provided for @remoteUnbind.
+  ///
+  /// In zh, this message translates to:
+  /// **'解绑'**
+  String get remoteUnbind;
+
+  /// No description provided for @remoteRemove.
+  ///
+  /// In zh, this message translates to:
+  /// **'移除'**
+  String get remoteRemove;
+
+  /// No description provided for @remoteSwitch.
+  ///
+  /// In zh, this message translates to:
+  /// **'切换'**
+  String get remoteSwitch;
+
+  /// No description provided for @remoteCurrentServer.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前服务器'**
+  String get remoteCurrentServer;
+
+  /// No description provided for @remoteBoundServers.
+  ///
+  /// In zh, this message translates to:
+  /// **'已绑定服务器'**
+  String get remoteBoundServers;
+
+  /// No description provided for @remoteBindCodeLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'绑定码'**
+  String get remoteBindCodeLabel;
+
+  /// No description provided for @remoteBindCodeHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'XXXX-XXXX（平台「我的设备」生成）'**
+  String get remoteBindCodeHint;
+
+  /// No description provided for @remoteBindWithCode.
+  ///
+  /// In zh, this message translates to:
+  /// **'用绑定码绑定'**
+  String get remoteBindWithCode;
+
+  /// No description provided for @remoteClaimInvalid.
+  ///
+  /// In zh, this message translates to:
+  /// **'请输入服务器地址和 XXXX-XXXX 绑定码'**
+  String get remoteClaimInvalid;
+
+  /// No description provided for @remoteUnbindFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'解绑失败'**
+  String get remoteUnbindFailed;
+
+  /// No description provided for @remoteOrAccountLogin.
+  ///
+  /// In zh, this message translates to:
+  /// **'或使用账号登录（备用）'**
+  String get remoteOrAccountLogin;
 
   /// No description provided for @remotePairEntry.
   ///
@@ -37831,6 +37927,90 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'里面有'**
   String get tavernReportCounts;
+
+  /// No description provided for @tavernCountWorldInfoBooks.
+  ///
+  /// In zh, this message translates to:
+  /// **'世界书'**
+  String get tavernCountWorldInfoBooks;
+
+  /// No description provided for @tavernCountEntriesStored.
+  ///
+  /// In zh, this message translates to:
+  /// **'世界书条目'**
+  String get tavernCountEntriesStored;
+
+  /// No description provided for @tavernCountEntriesEnabled.
+  ///
+  /// In zh, this message translates to:
+  /// **'启用的条目'**
+  String get tavernCountEntriesEnabled;
+
+  /// No description provided for @tavernCountEntriesDisabled.
+  ///
+  /// In zh, this message translates to:
+  /// **'关闭的条目'**
+  String get tavernCountEntriesDisabled;
+
+  /// No description provided for @tavernCountRegexScripts.
+  ///
+  /// In zh, this message translates to:
+  /// **'正则脚本'**
+  String get tavernCountRegexScripts;
+
+  /// No description provided for @tavernCountRegexIncompatible.
+  ///
+  /// In zh, this message translates to:
+  /// **'不兼容的正则'**
+  String get tavernCountRegexIncompatible;
+
+  /// No description provided for @tavernCountScripts.
+  ///
+  /// In zh, this message translates to:
+  /// **'脚本'**
+  String get tavernCountScripts;
+
+  /// No description provided for @tavernCountHelperScripts.
+  ///
+  /// In zh, this message translates to:
+  /// **'酒馆助手脚本'**
+  String get tavernCountHelperScripts;
+
+  /// No description provided for @tavernCountHtmlFragments.
+  ///
+  /// In zh, this message translates to:
+  /// **'HTML 片段'**
+  String get tavernCountHtmlFragments;
+
+  /// No description provided for @tavernCountAssets.
+  ///
+  /// In zh, this message translates to:
+  /// **'资源'**
+  String get tavernCountAssets;
+
+  /// No description provided for @tavernCountEmbeddedFiles.
+  ///
+  /// In zh, this message translates to:
+  /// **'内嵌文件'**
+  String get tavernCountEmbeddedFiles;
+
+  /// No description provided for @tavernCountPrompts.
+  ///
+  /// In zh, this message translates to:
+  /// **'提示词'**
+  String get tavernCountPrompts;
+
+  /// No description provided for @tavernCountMacroOccurrences.
+  ///
+  /// In zh, this message translates to:
+  /// **'宏'**
+  String get tavernCountMacroOccurrences;
+
+  /// No description provided for @tavernCountDecoratorLines.
+  ///
+  /// In zh, this message translates to:
+  /// **'装饰器'**
+  String get tavernCountDecoratorLines;
 
   /// No description provided for @tavernReportFindings.
   ///

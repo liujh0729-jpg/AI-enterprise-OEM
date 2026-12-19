@@ -62,7 +62,7 @@ Uploading modes require an exporter URL. Processor settings control the independ
 | Field | Default | Meaning |
 |---|---|---|
 | `mode` | `FEEDBACK_ONLY` | Sharing policy: `FEEDBACK_ONLY` or `DISABLED` |
-| `exporter.url` | required in uploading modes | Full OTLP logs endpoint; must parse as `http(s)` |
+| `exporter.url` | required in uploading modes | Full OTLP logs endpoint; must be `https:`, or `http:` only on a loopback host (`localhost`, `127.0.0.1`, `::1`) because the export carries Session logs and may carry authorization headers |
 | `exporter`, `processor` | — | SDK transport plus byte/count batching; headers/TLS identity are not inherited from the environment. Agent factories own their returned agent settings, including keepAlive |
 | `shutdownTimeoutMillis` | `3,000` | Outer deadline for all queued HTTP requests; remaining queued sends stop at expiry |
 | `maxRequestBytes` | `4,000,000` | Maximum complete OTLP JSON request bytes before gzip; may only be lowered |

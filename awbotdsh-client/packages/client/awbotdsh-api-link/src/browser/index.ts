@@ -19,11 +19,13 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-tools'
 import { BrowserAutomationService, type BrowserServiceDeps } from './browser-service.ts'
+import type { TaskBoard } from '../tasks/board.ts'
 import { browserTools } from './browser-tools.ts'
 import { record, records, strOf } from './narrow.ts'
 import { CuaToolDesktopBackend, RpaService, type RpaImageStore } from './rpa/service.ts'
 import { AdaptiveDesktopBackend, CuaProgramDesktopBackend, type CuaProgramInvoker } from './rpa/desktop-program.ts'
 import { RpaError, RPA_ERROR_CODES } from './rpa/contracts.ts'
+import type { ThrottleOptions } from './throttle.ts'
 import type { CuaToolInvoker, RpaExecutionContext } from './rpa/desktop.ts'
 import {
   vendorRequire,
@@ -97,7 +99,7 @@ function serviceProfile(profile: VendorProfile): ReturnType<BrowserServiceDeps['
   }
 }
 
-function browserServiceDeps(kernelReady: () => boolean): BrowserServiceDeps {
+function browserServiceDeps(kernelReady: () => boolean, throttle?: ThrottleOptions): BrowserServiceDeps {
   return {
     dataDir: dataDir(),
     profiles: {
@@ -201,6 +203,7 @@ function browserServiceDeps(kernelReady: () => boolean): BrowserServiceDeps {
       setEnabled: (id: string, enabled: boolean) => extensions.setEnabled(id, enabled),
       runtimeId: (id: string) => extensions.runtimeId(id),
     },
+    ...(throttle === undefined ? {} : { throttle }),
     kernelReady,
   }
 }
@@ -241,6 +244,17 @@ function settingsFile(): string {
 
 async function settings(): Promise<Record<string, unknown>> {
   return readJson(settingsFile(), { maxOpen: 20, kernelDir: '', rpaAutoRun: true })
+}
+
+/** 导航限速设置：settings.json 可覆盖，缺省时用 500ms 起步、60s 上限、单并发。 */
+function throttleOptions(cfg: Record<string, unknown>): ThrottleOptions {
+  const positive = (value: unknown, fallback: number): number =>
+    typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback
+  return {
+    startDelayMs: positive(cfg.throttleStartDelayMs, 500),
+    maxDelayMs: positive(cfg.throttleMaxDelayMs, 60_000),
+    targetConcurrency: positive(cfg.throttleConcurrency, 1),
+  }
 }
 
 async function linkState(): Promise<{ baseUrl: string; token: string } | null> {
@@ -629,9 +643,14 @@ export async function applyBrowser(ctx: Context): Promise<void> {
     extensionsDir: resolveBundledExtensions(import.meta.url),
   })
   const rpaRuntime: RpaState = { last: null, busy: false, tasks: [] }
-  const service = new BrowserAutomationService(browserServiceDeps(() => {
-    try { return Boolean(kernels.locate()) } catch { return false }
-  }))
+  // 长操作（自动化工作流等）登记进「我的任务 → 系统任务」；任务板不在场时照常执行、不登记。
+  const board = hostService(ctx, 'taskBoard') as TaskBoard | undefined
+  const service = new BrowserAutomationService({
+    ...browserServiceDeps(() => {
+      try { return Boolean(kernels.locate()) } catch { return false }
+    }, throttleOptions(cfg)),
+    ...(board === undefined ? {} : { executions: { track: (spec, run) => board.trackExecution(spec, run) } }),
+  })
 
   const imageStore = hostService(ctx, 'attachments') as RpaImageStore | undefined
   const rpaService = new RpaService({

@@ -73,11 +73,11 @@ export interface PluginAssociation {
 /**
  * Live read/write face of the plugin's profile-owned entry Config.
  *
- * DSH 0.1.7-rc.1 (DSH-0.1.7-RC1-04) removed the settings-namespace registry
- * and its scope type: the entry's editable fields are a single
- * `.volatile()` Cordis Config, read through `.get()`, and writes go to
- * `ctx.settings.replace(entryId, section)` (persisted in the active profile's
- * `cordis.patch.yml` under the entry id).
+ * The entry's editable fields are a single `.volatile()` Cordis Config, read
+ * through `.get()`, and writes go to `settings.replace(entryId, section)`
+ * (persisted in the active profile's `cordis.patch.yml` under the entry id).
+ * An embedded mount (Remote is a child fiber of another plugin) narrows the
+ * write path further, never touching the parent entry's own fields.
  */
 export interface PluginSettingsBinding {
   /** The current config, read from the entry's live volatile reference. */
@@ -1062,6 +1062,32 @@ function commandAvailable(command: string): boolean {
 function isStorageUnavailableFailure(error: unknown): boolean {
   return error instanceof IdentityInvalidError
     && (error.code === 'STORAGE_CONFLICT' || error.code === 'IDENTITY_LOCKED')
+}
+
+/**
+ * Volatile fields of one editable section, flattened to path ops.
+ *
+ * A wholesale `replace` rewrites the whole entry section; when this Config is
+ * a sub-section of a parent entry (Remote mounted under another plugin), the
+ * parent's non-volatile fields would be rejected or overwritten. Writing each
+ * field by path touches only what this Config owns.
+ * @param section - the editable fields about to be persisted.
+ * @returns ordered set ops, one per leaf.
+ */
+export function sectionPathOps(section: Config): { op: 'set'; path: string[]; value: unknown }[] {
+  const ops: { op: 'set'; path: string[]; value: unknown }[] = []
+  const walk = (value: unknown, path: string[]): void => {
+    if (value !== undefined && (typeof value !== 'object' || value === null || Array.isArray(value))) {
+      ops.push({ op: 'set', path, value })
+      return
+    }
+    if (value === undefined) return
+    const entries = Object.entries(value as Record<string, unknown>)
+    if (entries.length === 0) { ops.push({ op: 'set', path, value }); return }
+    for (const [key, child] of entries) walk(child, [...path, key])
+  }
+  for (const [key, value] of Object.entries(section)) walk(value, [key])
+  return ops
 }
 
 function editableConfig(config: ResolvedConfig): Config {

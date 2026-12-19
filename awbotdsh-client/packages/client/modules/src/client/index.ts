@@ -58,17 +58,41 @@ export const inject = ['loader']
 
 /**
  * Enroll the kernel-built module system as `ctx.modules` and its synced configuration lookup as `ctx.config`.
+ *
+ * A module system whose `version` discriminant is unknown is enrolled anyway, with a
+ * warning: a newer or renamed loader keeps the UI loading instead of failing the whole
+ * tree. Only a Loader with no module system at all is a structural failure. When the
+ * module system exposes no `entries.resolveConfigByPackage`, `ctx.config` still exists
+ * and resolves every lookup to `undefined`, so consumers degrade instead of crashing.
  * @param ctx - client root context.
  */
 export function apply(ctx: Context): void {
   const loader: Loader = ctx.loader
   const modules = loader.internal as unknown as ClientModuleLoader | undefined
-  if (modules?.version !== 'client') {
+  if (modules === undefined) {
     throw new Error('client-modules: the Loader has no client module system')
   }
+  // Read the discriminant as unknown: the declared type is a literal, but the value
+  // comes from whatever Loader this page actually runs.
+  const version: unknown = Reflect.get(modules, 'version')
+  if (version !== 'client') {
+    ctx.logger.warn(
+      'client-modules: the Loader reports client module system version %s; treating it as compatible',
+      String(version),
+    )
+  }
   ctx.reflect.provide('modules', modules)
+  const entries: ClientModuleLoader['entries'] | undefined = Reflect.get(modules, 'entries')
+  if (entries === undefined || typeof entries.resolveConfigByPackage !== 'function') {
+    ctx.logger.warn(
+      'client-modules: the Loader client module system exposes no entries.resolveConfigByPackage; plugin configuration lookups resolve to undefined',
+    )
+    const config: SyncedConfigService = { resolveConfigByPackage: () => undefined }
+    ctx.reflect.provide('config', config)
+    return
+  }
   const config: SyncedConfigService = {
-    resolveConfigByPackage: <C>(packageName: string) => modules.entries.resolveConfigByPackage(packageName) as SyncedConfig<C> | undefined,
+    resolveConfigByPackage: <C>(packageName: string) => entries.resolveConfigByPackage(packageName) as SyncedConfig<C> | undefined,
   }
   ctx.reflect.provide('config', config)
 }

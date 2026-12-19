@@ -900,10 +900,10 @@ describe('PluginManagerPage', () => {
     expect(screen.getByText('A sidebar.')).toBeTruthy()
     expect(screen.getAllByText(en.statusProblem)).toHaveLength(1)
     expect(screen.getAllByText(en.statusNotRunning)).toHaveLength(1)
-    // The switch acts on the bundle; a bundle the Host cannot read stays off, a protected one stays as it is.
+    // The switch acts on the bundle; a bundle the Host cannot read keeps its switch, a protected one stays as it is.
     fireEvent.click(screen.getByRole('switch', { name: en.enableToggle.replace('{name}', 'dsh-better-sidebar') }))
     expect(actions.setEnabled).toHaveBeenCalledWith('dsh-better-sidebar', false)
-    expect(screen.getByRole('switch', { name: en.enableToggle.replace('{name}', 'dsh-broken') })).toHaveProperty('disabled', true)
+    expect(screen.getByRole('switch', { name: en.enableToggle.replace('{name}', 'dsh-broken') })).toHaveProperty('disabled', false)
     const locked = screen.getByRole('switch', { name: en.enableToggle.replace('{name}', 'dsh-protected') })
     expect(locked).toHaveProperty('disabled', true)
     expect(locked.getAttribute('title')).toBe(en.reasonManagementRequired)
@@ -1932,7 +1932,9 @@ describe('PluginManagerPage', () => {
     // The Host skipped this selected bundle's layer without reading its patch: it is not running, and its rows are unknown.
     expect(within(detail).getByText(en.statusNotRunning)).toBeTruthy()
     expect(within(detail).queryByText(en.statusProblem)).toBeNull()
-    expect(detail.querySelector('[data-plugin-rows]')).toBeNull()
+    // The components section stays and says the list was not read, instead of claiming the bundle has none.
+    expect(within(detail.querySelector('[data-plugin-rows]') as HTMLElement).getByText(en.partsUnread)).toBeTruthy()
+    expect(within(detail).queryByText(en.partsEmpty)).toBeNull()
     set({ packages: [pkg({ error: { code: 'operation-error' } })] })
     expect(within(detail).getByText(`${en.reasonLabel}: ${en.reasonOperationError}`)).toBeTruthy()
     // An incompatibility reads from its structured packages in the dictionary's words, one sentence per package.
@@ -3100,7 +3102,8 @@ describe('on-demand Official bundles', () => {
     fireEvent.click(toggle)
     expect(actions.setEnabled).toHaveBeenCalledWith(name, false)
     set({ packages: [{ ...entry, error: { code: 'operation-error', diagnostic: 'Source package is not built' } }] })
-    expect(screen.getByRole('switch', { name: en.enableToggle.replace('{name}', title) }).hasAttribute('disabled')).toBe(true)
+    // A read failure keeps the switch available; only a platform the Host cannot run on locks it.
+    expect(screen.getByRole('switch', { name: en.enableToggle.replace('{name}', title) }).hasAttribute('disabled')).toBe(false)
   })
 
   it('does not present an absent catalog package as built in or as an empty loaded component list', () => {
@@ -3110,7 +3113,11 @@ describe('on-demand Official bundles', () => {
     const detail = document.querySelector('[data-plugin-detail]') as HTMLElement
     expect(within(detail).queryByText(en.sourceBuiltIn)).toBeNull()
     expect(within(detail).queryByRole('button', { name: en.uninstallLabel.replace('{name}', title) })).toBeNull()
-    expect(detail.querySelector('[data-plugin-rows]')).toBeNull()
+    // The components section stays, saying why it has nothing to list.
+    const rows = detail.querySelector('[data-plugin-rows]') as HTMLElement
+    expect(rows).not.toBeNull()
+    expect(within(rows).getByText(en.partsNotInstalled)).toBeTruthy()
+    expect(within(rows).queryByText(en.partsEmpty)).toBeNull()
   })
 })
 
@@ -3160,7 +3167,7 @@ describe('registry versions and updates', () => {
     list: { status: 'listed', installed: '0.16.0', registry: attempts.at(-1)?.registry ?? null, attempts, versions, omitted: 0 },
   })
   const v = (version: string, more: Partial<PluginVersion> = {}): PluginVersion => ({
-    version, tags: [], prerelease: false, bundle: true, ...more,
+    version, tags: [], prerelease: false, newer: false, bundle: true, ...more,
   })
   const incompatible = (version: string) => ({ name: 'dsh-better-sidebar', version, runtimeVersion: runtime, requirements: { '@deepseek-ai/dsh': '>=0.9.0' } })
   const detail = (): HTMLElement => document.querySelector('[data-plugin-detail]') as HTMLElement
@@ -3169,7 +3176,7 @@ describe('registry versions and updates', () => {
     act(() => { navigation.actions.setView({ kind: 'package', name: 'dsh-better-sidebar' }) })
   }
 
-  it('checks once on opening, offers the newest installable version, and lists newer versions when unfolded', () => {
+  it('checks once on opening, offers the newest bundle version, and lists newer versions when unfolded', () => {
     const versions = [
       v('2.1.0-beta.1', { prerelease: true, tags: ['next'] }),
       v('2.0.0', { tags: ['latest'], incompatible: incompatible('2.0.0'), publishedAt: '2026-10-10T00:00:00.000Z' }),
@@ -3183,20 +3190,24 @@ describe('registry versions and updates', () => {
     open(navigation)
     expect(actions.ensureVersions).toHaveBeenCalledWith('dsh-better-sidebar')
     expect(actions.ensureVersions).toHaveBeenCalledOnce()
-    expect(within(section()).getByText('Update to 1.4.0 available')).toBeTruthy()
-    expect(within(section()).getByText('Published 2026-09-28')).toBeTruthy()
-    fireEvent.click(within(detail()).getAllByRole('button', { name: 'Update to 1.4.0' })[0]!)
-    expect(actions.openUpdate).toHaveBeenCalledWith('dsh-better-sidebar', '1.4.0')
-    const summary = within(section()).getByRole('button', { name: /Update to 1\.4\.0 available/ })
+    // The newest version declaring a bundle is offered even when this DSH may reject it; its row states the requirement.
+    expect(within(section()).getByText('Update to 2.0.0 available')).toBeTruthy()
+    expect(within(section()).getByText('Published 2026-10-10')).toBeTruthy()
+    fireEvent.click(within(detail()).getAllByRole('button', { name: 'Update to 2.0.0' })[0]!)
+    expect(actions.openUpdate).toHaveBeenCalledWith('dsh-better-sidebar', '2.0.0')
+    const summary = within(section()).getByRole('button', { name: /Update to 2\.0\.0 available/ })
     expect(summary.getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(summary)
     expect(summary.getAttribute('aria-expanded')).toBe('true')
     const rows = [...section().querySelectorAll('[data-plugin-version]')].map(row => row.getAttribute('data-plugin-version'))
     expect(rows).toEqual(['2.0.0', '1.4.0', '1.3.2', '1.3.1', '0.16.0'])
     const row = (version: string) => section().querySelector(`[data-plugin-version="${version}"]`) as HTMLElement
+    // An incompatible version warns in place but keeps its update action.
     expect(within(row('2.0.0')).getByText('Needs @deepseek-ai/dsh >=0.9.0')).toBeTruthy()
-    expect(within(row('2.0.0')).queryByRole('button')).toBeNull()
+    expect(within(row('2.0.0')).getByRole('button', { name: 'Update to 2.0.0' })).toBeTruthy()
+    expect(row('2.0.0').hasAttribute('data-blocked')).toBe(false)
     expect(within(row('1.3.1')).getByText(en.versionsNotBundle)).toBeTruthy()
+    expect(within(row('1.3.1')).queryByRole('button')).toBeNull()
     expect(within(row('1.3.2')).getByText('use 1.4.0')).toBeTruthy()
     expect(within(row('0.16.0')).getByText(en.versionsInstalledTag)).toBeTruthy()
     fireEvent.click(within(row('1.3.2')).getByRole('button', { name: 'Update to 1.3.2' }))
@@ -3215,14 +3226,18 @@ describe('registry versions and updates', () => {
   it.each([
     ['checking', { phase: 'checking' }, en.versionsChecking],
     ['up to date', listed([]), en.versionsLatest],
-    ['blocked', listed([v('2.0.0', { incompatible: incompatible('2.0.0') })]), en.versionsBlocked],
+    // A version this DSH may reject is still offered, with the requirement under it.
+    ['blocked', listed([v('2.0.0', { incompatible: incompatible('2.0.0') })]), en.versionsAvailable.replace('{version}', '2.0.0')],
     ['not installable', listed([v('1.0.0', { deprecated: 'old' })]), en.versionsNoneInstallable],
   ] as const)('summarizes a %s check', (_name, check, title) => {
     const { navigation } = renderTab({ packages: [updatable()], versions: { 'dsh-better-sidebar': check } })
     open(navigation)
     expect(within(section()).getByText(title)).toBeTruthy()
-    expect(within(detail()).queryByRole('button', { name: /^Update to / })).toBeNull()
-    if (title === en.versionsBlocked) expect(within(section()).getByText(`2.0.0 needs @deepseek-ai/dsh >=0.9.0; this DSH is ${runtime}`)).toBeTruthy()
+    if (title === en.versionsNoneInstallable) expect(within(detail()).queryByRole('button', { name: /^Update to / })).toBeNull()
+    // An incompatible version stays offered; its row carries the requirement.
+    if (title === en.versionsAvailable.replace('{version}', '2.0.0')) {
+      expect(within(detail()).getAllByRole('button', { name: 'Update to 2.0.0' }).length).toBeGreaterThan(0)
+    }
   })
 
   it('reports a refused check with the registries asked and a retry', () => {

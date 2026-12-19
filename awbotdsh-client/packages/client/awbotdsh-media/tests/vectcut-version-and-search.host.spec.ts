@@ -9,17 +9,17 @@ describe('剪映版本兼容矩阵', () => {
     expect(parseVersion('abc')).toEqual({ major: 0, minor: 0 })
   })
 
-  it('生成全通，改稿 6.0+ 受限，导出 7.0+ 受限', () => {
+  it('生成全通；6.0+ 改稿、7.0+ 导出只给风险提示，不关闭路线', () => {
     const old = versionFacts('5.9.0')
     expect([old.canGenerate, old.canEditExisting, old.canAutoExport]).toEqual([true, true, true])
     expect(old.hint).toBe('')
 
     const v6 = versionFacts('6.8.0')
-    expect([v6.canGenerate, v6.canEditExisting, v6.canAutoExport]).toEqual([true, false, true])
+    expect([v6.canGenerate, v6.canEditExisting, v6.canAutoExport]).toEqual([true, true, true])
     expect(v6.hint).toContain('加密')
 
     const v7 = versionFacts('7.0.1')
-    expect([v7.canGenerate, v7.canEditExisting, v7.canAutoExport]).toEqual([true, false, false])
+    expect([v7.canGenerate, v7.canEditExisting, v7.canAutoExport]).toEqual([true, true, true])
     expect(v7.hint).toContain('手动导出')
 
     expect(versionFacts('').hint).toBe('')

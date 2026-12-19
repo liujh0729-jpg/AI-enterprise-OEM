@@ -1,6 +1,6 @@
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
-import { isAssetImportKind, normalizeImportRows, ruleMapping } from './import-parser.ts'
+import { isAssetImportKind, normalizeImportRows, ruleMapping, safeMapping } from './import-parser.ts'
 import { priceSeriesMetrics, technicalIndicators, concentration } from './math.ts'
 
 function json(value: unknown): string {
@@ -77,7 +77,9 @@ export function assetTools(): ToolDefinition[] {
         const columns = Array.isArray(args.columns) ? args.columns.map(String) : []
         const rows = Array.isArray(args.rows) ? args.rows.map(recordOf) : []
         const providedMapping = recordOf(args.mapping)
-        const mapping = Object.keys(providedMapping).length ? providedMapping as Record<string, string> : ruleMapping(kind, columns)
+        // 模型给的映射先按该 kind 的标准字段过滤：直接强转会把未知字段名带进归一化，导致整行被判缺少必填项。
+        const explicit = Object.keys(providedMapping).length ? safeMapping(kind, providedMapping) : {}
+        const mapping = Object.keys(explicit).length ? explicit : ruleMapping(kind, columns)
         return Promise.resolve(jsonValue(normalizeImportRows(kind, columns, rows, mapping)))
       },
     }),

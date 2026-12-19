@@ -129,6 +129,8 @@ interface ParsedSkill extends SkillText {
 interface LocalLocator {
   path: string
   directory: string
+  /** Skill root the file was discovered under; reads must stay inside it. */
+  root: string
   /** Non-local tool environment that holds the file; undefined for the host. */
   environment?: string
 }
@@ -211,6 +213,7 @@ export class FileSystemSkillProvider implements SkillProvider {
     } catch (error) {
       if (this.disposal !== undefined) throw error
       complete = false
+      this.ctx.logger.warn(`skill-filesystem: watcher setup failed: ${errorMessage(error)}. Skills remain discoverable; watch-based invalidation is unavailable until the next lookup.`)
     }
     const candidates: SkillCandidate[] = []
     for (const root of roots) {
@@ -238,7 +241,7 @@ export class FileSystemSkillProvider implements SkillProvider {
   async get(candidate: SkillCandidate, options: SkillLookupOptions): Promise<SkillDefinition | undefined> {
     const locator = candidate.locator as LocalLocator
     const files = this.files(candidate.source === 'bundled', locator.environment)
-    const parsed = await parseSkillFile(locator.path, this.ctx, files, options.signal)
+    const parsed = await parseSkillFile(locator.path, locator.root, this.ctx, files, options.signal)
     if (parsed === undefined) return undefined
     return {
       name: parsed.name,
@@ -745,6 +748,17 @@ function containedSegments(root: string, path: string): string[] | undefined {
   return child.split(sep)
 }
 
+/**
+ * Whether a resolved path stays inside a skill root. Reads check this after following
+ * links, so a link that points outside the root cannot supply file text as a skill.
+ * @param root - skill root the file was discovered under.
+ * @param path - canonical path the file system resolved the candidate to.
+ * @returns true when `path` is the root or one of its descendants.
+ */
+function isContained(root: string, path: string): boolean {
+  return containedSegments(root, path) !== undefined
+}
+
 /** The local file tool behind an observation; a call bound to a non-local environment observed that environment's files. */
 function mutationToolName(actor: object | undefined): 'edit' | 'write' | undefined {
   if (actor === undefined || !('name' in actor)) return undefined
@@ -794,12 +808,12 @@ async function discoverRoot(
     if (root.skipSystem && entry.name === '.system') continue
     let locator: LocalLocator | undefined
     if (entry.type === 'directory') {
-      locator = { path: join(entry.path, 'SKILL.md'), directory: entry.path, ...place }
+      locator = { path: join(entry.path, 'SKILL.md'), directory: entry.path, root: root.path, ...place }
     } else if (entry.type === 'file' && entry.name.endsWith('.md')) {
-      locator = { path: entry.path, directory: root.path, ...place }
+      locator = { path: entry.path, directory: root.path, root: root.path, ...place }
     }
     if (locator === undefined) continue
-    const parsed = await parseSkillFile(locator.path, ctx, files)
+    const parsed = await parseSkillFile(locator.path, root.path, ctx, files)
     if (parsed === undefined) continue
     skills.push({
       name: parsed.name,
@@ -862,9 +876,9 @@ async function listSkillRootEntriesFromNode(root: SkillRoot, ctx: Context): Prom
 }
 
 async function parseSkillFile(
-  path: string, ctx: Context, files: SkillFileSystem | undefined, signal?: AbortSignal,
+  path: string, root: string, ctx: Context, files: SkillFileSystem | undefined, signal?: AbortSignal,
 ): Promise<ParsedSkill | undefined> {
-  const raw = await readSkillText(ctx, path, files, signal)
+  const raw = await readSkillText(ctx, path, root, files, signal)
   signal?.throwIfAborted()
   if (raw === undefined) {
     return undefined
@@ -913,14 +927,17 @@ function optionalFileSystem(ctx: Context): FileSystem | undefined {
 }
 
 async function readSkillText(
-  ctx: Context, path: string, files: SkillFileSystem | undefined, signal?: AbortSignal,
+  ctx: Context, path: string, root: string, files: SkillFileSystem | undefined, signal?: AbortSignal,
 ): Promise<SkillText | undefined> {
   signal?.throwIfAborted()
   if (files !== undefined) {
-    return await readSkillTextFromFileSystem(ctx, files, path, signal)
+    return await readSkillTextFromFileSystem(ctx, files, path, root, signal)
   }
   try {
-    const resolvedPath = await realpath(path)
+    // The root itself may be a link, so both sides are canonicalized before comparing:
+    // a file linked out of the root reads as absent, while a linked root still works.
+    const [resolvedRoot, resolvedPath] = await Promise.all([realpath(root), realpath(path)])
+    if (!isContained(resolvedRoot, resolvedPath)) return undefined
     return { path: resolvedPath, content: await readFile(resolvedPath, { encoding: 'utf8', signal }) }
   } catch (error) {
     signal?.throwIfAborted()
@@ -930,7 +947,7 @@ async function readSkillText(
 }
 
 async function readSkillTextFromFileSystem(
-  ctx: Context, fs: SkillFileSystem, path: string, signal?: AbortSignal,
+  ctx: Context, fs: SkillFileSystem, path: string, root: string, signal?: AbortSignal,
 ): Promise<SkillText | undefined> {
   // A missing or temporarily inaccessible skill file is not fatal to discovery.
   signal?.throwIfAborted()
@@ -942,6 +959,16 @@ async function readSkillTextFromFileSystem(
     throw error
   }
   signal?.throwIfAborted()
+  // `resolve` follows links, and its process path is the canonical target, so containment
+  // is checked on that path before the file's text can reach the model. The root may itself
+  // be a link, so it is canonicalized too (matching the Node branch above).
+  let canonicalRoot = root
+  try {
+    canonicalRoot = fs.processPath(await fs.resolve(root))
+  } catch {
+    // An unresolvable root cannot contain the target; keep the raw root as the best bound.
+  }
+  if (!isContained(canonicalRoot, fs.processPath(target))) return undefined
   let info
   try {
     info = await fs.stat(target, signal)

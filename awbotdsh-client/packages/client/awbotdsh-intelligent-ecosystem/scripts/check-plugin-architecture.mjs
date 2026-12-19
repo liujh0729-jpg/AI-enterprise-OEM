@@ -5,8 +5,8 @@
  * 规则：
  * 1. `src/api.ts` 只能有 `import type` / `export type ... from`，不得有运行时 import、require、
  *    动态 import 或 `export * from`：编译后 `lib/types/api.js` 不携带任何运行时依赖，独立插件才能直接加载它。
- * 2. `knowledge/narrow.ts` 与 `knowledge/device-binding.ts` 只给 knowledge 域内部用，其他目录
- *    （含根级装配文件）不得 import；等价能力在 `src/shared/` 已有公共实现。
+ * 2. `knowledge/narrow.ts` 只给 knowledge 域内部用，其他目录不得 import；等价能力在
+ *    `src/shared/` 已有公共实现。
  * 3. 域与域之间只能 import 对方显式声明的公共面 `src/<域>/public.ts`，不得深层 import 内部文件。
  *    公共面只做再导出，不写编排逻辑；域内部实现仍可自由拆分。
  * 4. 旧数据根路径字面量（`awbotdsh-marketing`、`awbotdsh-intelligent-work`、`awbotdsh-insight`）
@@ -49,7 +49,7 @@ const FILE_DOMAINS = [
 ]
 
 /** knowledge 域内部的受限模块：外部目录不得 import。 */
-const KNOWLEDGE_INTERNALS = new Set(['knowledge/narrow', 'knowledge/device-binding'])
+const KNOWLEDGE_INTERNALS = new Set(['knowledge/narrow'])
 
 /** 旧数据根字面量。 */
 const LEGACY_DATA_ROOTS = ['awbotdsh-marketing', 'awbotdsh-intelligent-work', 'awbotdsh-insight']

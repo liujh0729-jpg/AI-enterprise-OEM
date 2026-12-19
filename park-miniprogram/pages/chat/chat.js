@@ -1,5 +1,9 @@
 const app = getApp();
+const api = require("../../utils/api");
 const session = require("../../utils/session");
+
+// 建会话的最小间隔：失败重试或反复进入时，5 秒内不再重复请求。
+const OPEN_THROTTLE_MS = 5000;
 
 Page({
   data: {
@@ -31,58 +35,73 @@ Page({
   },
 
   onUnload() {
-    if (this.timer) clearInterval(this.timer);
+    this.stopPolling();
+  },
+
+  stopPolling() {
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
   },
 
   open(siteKey) {
+    // 客户端节流：距上次建会话尝试不足 OPEN_THROTTLE_MS 时直接返回，避免失败重试或反复进入时连打接口。
+    const now = Date.now();
+    if (this.lastOpenAt && now - this.lastOpenAt < OPEN_THROTTLE_MS) return;
+    this.lastOpenAt = now;
+    // 重试或重复触发时先停掉旧定时器并防重入，避免叠加多个轮询。
+    this.stopPolling();
+    if (this.opening) return;
+    this.opening = true;
     const customer = session.getCustomer();
-    wx.request({
-      url: `${session.getApiBase()}/api/public/service-desk/open/session`,
-      method: "POST",
-      data: {
+    api
+      .deskOpenSession({
         siteKey,
         nickname: customer.nickname || "",
         contact: customer.phone || "",
         sourceUrl: "miniprogram://park",
-      },
-      success: (res) => {
-        const data = res.data || {};
-        if (!data.token || !data.conversationId) {
+      })
+      .then((data) => {
+        const payload = data || {};
+        if (!payload.token || !payload.conversationId) {
           this.setData({
             loading: false,
-            error: (data && data.message) || "客服会话创建失败",
+            error: payload.message || "客服会话创建失败",
           });
           return;
         }
-        const messages = Array.isArray(data.messages) ? data.messages : [];
+        const messages = Array.isArray(payload.messages) ? payload.messages : [];
         const lastId = messages.length ? messages[messages.length - 1].id : 0;
         this.setData({
           loading: false,
-          token: data.token,
-          conversationId: data.conversationId,
+          token: payload.token,
+          conversationId: payload.conversationId,
           messages,
           lastId,
           scrollInto: messages.length ? `msg-${lastId}` : "",
         });
+        this.stopPolling();
         this.timer = setInterval(() => this.poll(), 3000);
-      },
-      fail: (error) => {
+      })
+      .catch((error) => {
         this.setData({
           loading: false,
-          error: (error && error.errMsg) || "客服会话创建失败",
+          error: (error && error.message) || "客服会话创建失败",
         });
-      },
-    });
+      })
+      .then(() => {
+        this.opening = false;
+      });
   },
 
   poll() {
-    if (!this.data.token || !this.data.conversationId) return;
-    wx.request({
-      url: `${session.getApiBase()}/api/public/service-desk/open/messages/${this.data.conversationId}`,
-      data: { token: this.data.token, afterId: this.data.lastId },
-      success: (res) => {
-        const data = res.data || {};
-        const next = Array.isArray(data.messages) ? data.messages : [];
+    if (!this.data.token || !this.data.conversationId || this.polling) return;
+    this.polling = true;
+    api
+      .deskMessages(this.data.conversationId, this.data.token, this.data.lastId)
+      .then((data) => {
+        const next = Array.isArray((data || {}).messages) ? data.messages : [];
         if (!next.length) return;
         const messages = this.data.messages.concat(next);
         const lastId = next[next.length - 1].id;
@@ -91,8 +110,18 @@ Page({
           lastId,
           scrollInto: `msg-${lastId}`,
         });
-      },
-    });
+      })
+      .catch((error) => {
+        // 401 说明访客令牌已失效、且 core 已清会话：停止轮询并提示重新进入，而不是每 3 秒静默重试。
+        if (error && error.code === 401) {
+          this.stopPolling();
+          this.setData({ error: "客服会话已过期，请退出后重新进入" });
+        }
+        // 其余网络错误不打断会话，下一个周期重试。
+      })
+      .then(() => {
+        this.polling = false;
+      });
   },
 
   onInput(event) {
@@ -103,16 +132,14 @@ Page({
     const content = String(this.data.input || "").trim();
     if (!content || this.data.sending) return;
     this.setData({ sending: true });
-    wx.request({
-      url: `${session.getApiBase()}/api/public/service-desk/open/messages/${this.data.conversationId}`,
-      method: "POST",
-      data: { token: this.data.token, content, contentType: "text" },
-      success: (res) => {
-        const message = res.data || {};
-        const messages = message.id
-          ? this.data.messages.concat([message])
+    api
+      .deskSend(this.data.conversationId, this.data.token, content)
+      .then((message) => {
+        const payload = message || {};
+        const messages = payload.id
+          ? this.data.messages.concat([payload])
           : this.data.messages;
-        const lastId = message.id || this.data.lastId;
+        const lastId = payload.id || this.data.lastId;
         this.setData({
           sending: false,
           input: "",
@@ -120,14 +147,13 @@ Page({
           lastId,
           scrollInto: `msg-${lastId}`,
         });
-      },
-      fail: (error) => {
+      })
+      .catch((error) => {
         this.setData({ sending: false });
         wx.showToast({
-          title: (error && error.errMsg) || "发送失败",
+          title: (error && error.message) || "发送失败",
           icon: "none",
         });
-      },
-    });
+      });
   },
 });

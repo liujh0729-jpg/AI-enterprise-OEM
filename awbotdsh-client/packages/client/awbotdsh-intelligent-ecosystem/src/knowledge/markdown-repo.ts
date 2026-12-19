@@ -29,6 +29,8 @@ export class MarkdownRepo {
   constructor(public root: string) {}
   local(...parts: string[]) {
     const resolved = path.resolve(this.root, ...parts)
+    // 先拒绝盘符与绝对路径片段：path.resolve 会把它们当作新根，绕过下面的前缀检查。
+    if (parts.some((part) => /^[a-zA-Z]:/.test(part)) || path.isAbsolute(parts[0] ?? '')) throw new Error('路径超出知识目录')
     if (resolved !== this.root && !resolved.startsWith(this.root + path.sep)) throw new Error('路径超出知识目录')
     return resolved
   }

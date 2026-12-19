@@ -35,6 +35,11 @@ describe('portfolio optimizer', () => {
     expect(points.length).toBeGreaterThan(0)
     expect(points.every(point => point.notes[0] === '有效前沿采样点')).toBe(true)
   })
+
+  it('returns one frontier point when only one is requested', () => {
+    // 只有一个取样点时内插分母为 0，位置算成 NaN，frontier[NaN] 取不到点，结果会变空数组。
+    expect(frontierPoints(returns, covariance, undefined, 1)).toHaveLength(1)
+  })
 })
 
 describe('concentration indices', () => {

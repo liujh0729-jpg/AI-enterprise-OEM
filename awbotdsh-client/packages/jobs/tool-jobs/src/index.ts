@@ -16,7 +16,7 @@ import { boundContextSummary, createUserMessage, type ContentBlock } from '@deep
 import type { ContextFormed, MessageId } from '@deepseek-ai/dsh-llm'
 import { TextRetainer } from '@deepseek-ai/dsh-output-retention'
 import { defineTool, ToolArgsError } from '@deepseek-ai/dsh-tools'
-import type { GenericCallView, ToolDefinition, ToolExecution } from '@deepseek-ai/dsh-tools'
+import type { GenericCallView, ToolDefinition, ToolExecution, ToolExecutionResult, ToolExecutionSuccess } from '@deepseek-ai/dsh-tools'
 import type { JobId } from '@deepseek-ai/dsh-jobs'
 import type { JobEvent, JobView, JobRead } from '@deepseek-ai/dsh-jobs'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -229,6 +229,50 @@ interface PendingNotice {
   readonly held?: string
 }
 
+/** One successful call's canonical value, as the executor's result type names it. */
+type ToolValue = ToolExecutionSuccess['value']
+
+/** A canonical JSON object value. */
+type JsonRecord = { [key: string]: ToolValue }
+
+/**
+ * Narrow one successful `job_output` value to the canonical fields its output schema declares.
+ * The executor hands finalizeContent a JSON value, so this is the discriminant-style parse at
+ * that boundary: anything not matching the schema's required `text` and `job` is rejected here
+ * rather than asserted. Optional snapshot fields are read only when present.
+ * @param result - the normalized outcome before materialization.
+ * @returns the parsed value, or undefined for a failure or a value the schema does not describe.
+ */
+function jobOutputValue(result: Readonly<ToolExecutionResult>): { text: string; job: PublicJobSnapshot } | undefined {
+  if (result.isError) return undefined
+  const value = result.value
+  if (!isJsonRecord(value)) return undefined
+  const { text, job } = value
+  if (typeof text !== 'string' || !isJsonRecord(job)) return undefined
+  const { id, kind, label, status, detail, startedAt, finishedAt } = job
+  if (typeof id !== 'string' || typeof kind !== 'string' || typeof label !== 'string') return undefined
+  if (status !== 'running' && status !== 'stopping' && status !== 'completed' && status !== 'killed' && status !== 'failed') return undefined
+  if (detail !== undefined && typeof detail !== 'string') return undefined
+  if (typeof startedAt !== 'number' || (finishedAt !== undefined && typeof finishedAt !== 'number')) return undefined
+  return {
+    text,
+    job: {
+      id,
+      kind,
+      label,
+      status,
+      ...detail !== undefined ? { detail } : {},
+      startedAt,
+      ...finishedAt !== undefined ? { finishedAt } : {},
+    },
+  }
+}
+
+/** Whether a canonical value, possibly absent, is an object record rather than an array or a primitive. */
+function isJsonRecord(value: ToolValue | undefined): value is JsonRecord {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
 /** The consuming read as the model sees it: the delta, then the result once, then the status line. */
 function readBody(read: JobRead): { text: string; job: PublicJobSnapshot } {
   const delta = renderModelDelta(read.chunks, read.lossy, read.job.output.spillPaths ?? [])
@@ -293,18 +337,20 @@ export function apply(ctx: Context, config: Config): void {
     const maxBytes = outputLimits.get(exec) ?? visibleOutputLimit(ctx, exec)
     outputLimits.delete(exec)
     if (maxBytes === undefined) return undefined
-    if (exec.name === 'job_output' && !result.isError) {
+    if (exec.name === 'job_output') {
       // This definition owns and schema-validates the canonical value. Preserve
       // its output/status split only while policy left the default rendering intact.
-      const value = result.value as unknown as { text: string; job: PublicJobSnapshot }
-      const body = value.text.length > 0 ? value.text : '(no new output)'
-      const content = body.endsWith('\n') ? body.slice(0, -1) : body
-      const suffix = `\n${statusLine(value.job)}`
-      if (rawSingleText(result.content) === `${content}${suffix}`) {
-        return [{
-          type: 'text',
-          text: fitWithSuffix(content, suffix, maxBytes, '\n[output truncated]'),
-        }]
+      const value = jobOutputValue(result)
+      if (value !== undefined) {
+        const body = value.text.length > 0 ? value.text : '(no new output)'
+        const content = body.endsWith('\n') ? body.slice(0, -1) : body
+        const suffix = `\n${statusLine(value.job)}`
+        if (rawSingleText(result.content) === `${content}${suffix}`) {
+          return [{
+            type: 'text',
+            text: fitWithSuffix(content, suffix, maxBytes, '\n[output truncated]'),
+          }]
+        }
       }
     }
     return boundSingleText(result.content, maxBytes)

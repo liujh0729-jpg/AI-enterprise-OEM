@@ -32,9 +32,39 @@ const LINK_ROUTE_PATHS = ['/api/platform/link', '/api/link'] as const
  * the message center and everything that pushes work to a phone.
  */
 function isOwnerOnlyAction(action: string): boolean {
-  return action.startsWith('env/') || action.startsWith('key-') || action === 'awcoin-balance' || action === 'feedback-send'
-    || action === 'messages' || action.startsWith('messages/') || action.startsWith('assets/') || action.startsWith('direct-')
-    || action === 'tasks' || action.startsWith('tasks/') || action === 'phone-delete'
+  // Read-only status stays open to any authenticated peer; everything that
+  // mutates identity, credentials or pushes work to a phone is owner-only.
+  if (action === 'status') return false
+  return true
+}
+
+/**
+ * Directory names the local asset scan skips; the anonymous asset route serves
+ * only what the panel itself treats as an asset.
+ */
+const NON_ASSET_SEGMENTS = new Set(['.git', 'node_modules'])
+
+/**
+ * Validate the `rel` a peer sends to the anonymous asset route. The local root
+ * boundary is enforced by the asset service; this narrows the accepted text to
+ * the relative paths the asset scan produces: `/`-separated plain segments,
+ * with no `.`/`..`/NUL, no drive or leading separator, no hidden entry and no
+ * skipped directory. It is a shape check only: the route stays anonymous
+ * because P2P peers pull pieces from each other by this path, so any file under
+ * the local asset root is reachable by anyone who can reach the port.
+ * @param raw - the `rel` query parameter.
+ * @returns the normalized relative path.
+ * @throws when the text cannot be a scanned asset path.
+ */
+function assetRelOf(raw: string | null): string {
+  const rel = (raw ?? '').trim().replace(/\\/g, '/')
+  if (rel === '' || rel.startsWith('/') || /^[a-zA-Z]:/.test(rel)) throw new Error('无效的资产路径')
+  const segments = rel.split('/')
+  for (const segment of segments) {
+    if (segment === '' || segment === '.' || segment === '..' || segment.includes('\u0000')) throw new Error('无效的资产路径')
+    if (segment.startsWith('.') || NON_ASSET_SEGMENTS.has(segment)) throw new Error('该路径不属于可共享的资产')
+  }
+  return segments.join('/')
 }
 
 /** One table per domain; a repeated action name is a split bug, so fail loudly instead of overwriting. */
@@ -100,7 +130,7 @@ export function registerLinkRoutes(ctx: Context, deps: RouteDeps): void {
           if (!service) throw new Error('数字资产配置未就绪')
           if (req.method !== 'GET' && req.method !== 'HEAD') { sendJson(res, 405, { error: '不支持的方法' }); return }
           const url = new URL(req.url || '/', 'http://local')
-          const open = await service.openFileStream({ rel: url.searchParams.get('rel') ?? '' })
+          const open = await service.openFileStream({ rel: assetRelOf(url.searchParams.get('rel')) })
           res.writeHead(200, {
             'content-type': 'application/octet-stream',
             'content-length': String(open.size),
@@ -108,7 +138,13 @@ export function registerLinkRoutes(ctx: Context, deps: RouteDeps): void {
             'x-content-type-options': 'nosniff',
           })
           if (req.method === 'HEAD') { res.end(); return }
-          open.stream.pipe(res)
+          // A read error (file removed mid-stream, permission change) must not
+          // surface as an uncaught exception on the host process, and an aborted
+          // client must not leave the file descriptor open.
+          const stream = open.stream
+          stream.on('error', () => { res.destroy() })
+          res.on('close', () => { if ('destroy' in stream && typeof stream.destroy === 'function') stream.destroy() })
+          stream.pipe(res)
         } catch (error: unknown) {
           sendJson(res, 403, { error: strOf(error instanceof Error ? error.message : error) || '无法读取' })
         }
@@ -119,7 +155,9 @@ export function registerLinkRoutes(ctx: Context, deps: RouteDeps): void {
       kind: 'prefix',
       path: PLUGIN_PACKAGE_PIECE_PREFIX,
       auth: 'anonymous',
-      handler: (req: IncomingMessage, res: ServerResponse) => deps.pluginPackages.serve(req, res),
+      handler: (req: IncomingMessage, res: ServerResponse) => {
+        void deps.pluginPackages.serve(req, res).catch(() => { res.destroy() })
+      },
     }))
 
     child.effect(() => child.webServer.register({

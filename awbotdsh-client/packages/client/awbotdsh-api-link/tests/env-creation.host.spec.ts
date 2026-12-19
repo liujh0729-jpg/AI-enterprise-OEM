@@ -124,6 +124,37 @@ describe('environment monitor creation extensions', () => {
     expect(comfy).toMatchObject({ status: 'ok', path: 'http://127.0.0.1:9199' })
     expect(probed).toContain('http://127.0.0.1:9199/system_stats')
   })
+
+  it('环境监测包含 ComfyUI 源码、Python 与 PyTorch 必要环境', async () => {
+    const source = join(dir, 'awbotdsh-local-compute', 'runtimes', 'comfyui', 'source')
+    await mkdir(source, { recursive: true })
+    await writeFile(join(source, 'main.py'), 'print(1)')
+    await writeFile(join(source, 'comfyui_version.py'), '__version__ = "0.50.0"\n')
+    const run: CommandRunner = async (command, args) => {
+      if (command === 'python' && args[0] === '--version') return ok('Python 3.12.5\n')
+      if (command === 'python' && args[0] === '-c' && String(args[1]).includes('import torch')) return ok('2.6.0\n')
+      return missing()
+    }
+    const report = await scanEnvironment({
+      dshHome: dir,
+      home: dir,
+      platform: 'win32',
+      env: {},
+      run,
+      probe: async () => false,
+      hasCredential: async () => false,
+      release: async () => null,
+      ipv6: async () => null as never,
+    })
+    const byId = new Map(report.items.map(item => [item.id, item]))
+    expect(byId.get('comfyui-source')).toMatchObject({ group: 'render', status: 'ok', version: '0.50.0', path: source })
+    expect(byId.get('comfyui-python')).toMatchObject({ group: 'render', status: 'ok', version: '3.12.5' })
+    expect(byId.get('comfyui-torch')).toMatchObject({ group: 'render', status: 'ok', version: '2.6.0' })
+    const gaps = report.capabilities.find(capability => capability.id === 'comfyui-workflow')?.gaps.map(gap => gap.check) ?? []
+    expect(gaps).not.toContain('comfyui-source')
+    expect(gaps).not.toContain('comfyui-python')
+    expect(gaps).not.toContain('comfyui-torch')
+  })
 })
 
 describe('desktop app candidates', () => {

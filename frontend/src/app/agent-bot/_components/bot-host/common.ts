@@ -10,7 +10,6 @@ import {
   type BotMessageView,
   type BotScheduleRunView,
   type BotScheduleView,
-  type BotHostModelGrant,
   type BotWorkspaceDetail,
   type BotClientKind,
   type BotHostTransport,
@@ -83,9 +82,6 @@ const api = {
   rotateToken: endpoint(endpoints.BotHost_rotateToken),
   channels: endpoint(endpoints.BotHost_channels),
   workspaces: endpoint(endpoints.BotHost_workspaces),
-  modelGrant: endpoint(endpoints.BotHost_modelGrant),
-  saveModelGrant: endpoint(endpoints.BotHost_saveModelGrant),
-  removeModelGrant: endpoint(endpoints.BotHost_removeModelGrant),
   conversation: endpoint(endpoints.BotHost_conversation),
   send: endpoint(endpoints.BotHost_send),
   cancel: endpoint(endpoints.BotHost_cancel),
@@ -152,19 +148,6 @@ export const botHostApi = {
     load<BotWorkspaceDetail>(
       api.workspaces({ params: { hostId: String(hostId) } }),
     ),
-  modelGrant: (hostId: number) =>
-    load<{ grant: BotHostModelGrant | null }>(
-      api.modelGrant({ params: { hostId: String(hostId) } }),
-    ),
-  saveModelGrant: (hostId: number, body: { channelId: number; model: string }) =>
-    mutate<{ grant: BotHostModelGrant | null }>(
-      api.saveModelGrant({ params: { hostId: String(hostId) }, body }),
-    ),
-  removeModelGrant: (hostId: number) =>
-    mutate<{ removed: boolean }>(
-      api.removeModelGrant({ params: { hostId: String(hostId) } }),
-    ),
-
   conversation: (hostId: number) =>
     load<HostConversation>(
       api.conversation({ params: { hostId: String(hostId) } }),

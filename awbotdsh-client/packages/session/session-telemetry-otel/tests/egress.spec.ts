@@ -19,6 +19,7 @@ const captures: string[] = []
 const servers: Server[] = []
 let proxyUrl: string
 let collectorUrl: string
+let proxyProbeUrl: string
 let home: string
 let previousHome: string | undefined
 
@@ -52,7 +53,12 @@ beforeAll(async () => {
       response.writeHead(200, { 'content-type': 'application/json' }).end('{}')
     })
   }))
-  collectorUrl = loopbackUrl.replace('127.0.0.1', 'otel-direct.invalid')
+  // A loopback-eligible name that is not the literal IP, so the exporter's own
+  // lookup (not the proxy) resolves the collector connection.
+  collectorUrl = loopbackUrl.replace('127.0.0.1', 'localhost')
+  // The exporter endpoint must stay loopback or https, so the positive control
+  // for an installed proxy uses a separate non-loopback name.
+  proxyProbeUrl = `http://otel-via-proxy.invalid:${new URL(loopbackUrl).port}`
 })
 
 afterAll(async () => {
@@ -87,7 +93,7 @@ describe('session-telemetry-otel egress', () => {
       ctx.plugin(OTel)
       try {
         // The positive control proves a fetch-based exporter would reach the proxy.
-        const response = await fetch(collectorUrl)
+        const response = await fetch(proxyProbeUrl)
         await response.text()
         expect(response.status).toBe(502)
         expect(seen.length).toBeGreaterThan(0)

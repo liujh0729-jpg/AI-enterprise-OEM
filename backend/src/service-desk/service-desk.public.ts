@@ -26,6 +26,15 @@ const clientIp = (c: Context<ApiEnv>) =>
   c.req.header('x-real-ip') ||
   '0.0.0.0';
 
+/**
+ * 公开通道的数字参数（afterId / id）：只接受有限非负整数。
+ * 非法值（NaN/Infinity/负数/小数）回落 0，避免进入下游 Prisma 过滤报 500。
+ */
+const nonNegativeInt = (raw: unknown) => {
+  const value = Math.trunc(Number(raw));
+  return Number.isFinite(value) ? Math.max(0, value) : 0;
+};
+
 const json = (data: unknown, status = 200) =>
   new Response(
     JSON.stringify({ code: status === 200 ? 0 : status, message: 'ok', data }),
@@ -92,12 +101,40 @@ export function registerServiceDeskPublic(
   });
 
   app.get('/api/public/service-desk/open/messages/:id', async (c) => {
-    const token = String(c.req.query('token') || '');
-    const afterId = Number(c.req.query('afterId') || 0);
+    // 头优先于查询串：小程序端用 x-desk-token，避免访客令牌进入访问日志。
+    const headerToken = c.req.header('x-desk-token');
+    const queryToken = c.req.query('token');
+    const token = String(headerToken || queryToken || '');
+    if (!headerToken && queryToken) {
+      // 兼容旧调用方，但 query 令牌会被访问日志记下：只提示，不记录令牌值。
+      console.warn(
+        JSON.stringify({
+          event: 'desk_query_token_deprecated',
+          message: 'query 传令牌已弃用，请改用 x-desk-token',
+          path: c.req.path,
+          ip: clientIp(c),
+        }),
+      );
+    }
+    // 三维限流：IP + 站点 + 令牌前缀，读接口阈值比发送放宽
+    if (
+      limited(`sd:msg-get:ip:${clientIp(c)}`, 120) ||
+      limited(
+        `sd:msg-get:site:${String(c.req.query('key') || '')}:${clientIp(c)}`,
+        240,
+      ) ||
+      limited(`sd:msg-get:token:${token.slice(0, 16)}`, 120)
+    ) {
+      throw new BusinessException(
+        ErrorCode.SERVICE_UNAVAILABLE,
+        '请求过于频繁',
+      );
+    }
+    // 非法值（NaN/Infinity/负数）会让下游 Prisma 过滤报 500：统一规整。
     const data = await desk.openMessages(
       token,
-      Number(c.req.param('id')),
-      afterId,
+      nonNegativeInt(c.req.param('id')),
+      nonNegativeInt(c.req.query('afterId')),
     );
     return json(data);
   });
@@ -121,7 +158,7 @@ export function registerServiceDeskPublic(
         '发送过于频繁',
       );
     }
-    const data = await desk.openSend(token, Number(c.req.param('id')), body, {
+    const data = await desk.openSend(token, nonNegativeInt(c.req.param('id')), body, {
       origin: c.req.header('origin') || '',
       userAgent: c.req.header('user-agent') || '',
       ip: clientIp(c),
@@ -134,7 +171,7 @@ export function registerServiceDeskPublic(
       .json<Record<string, unknown>>()
       .catch(() => ({}));
     const token = typeof body.token === 'string' ? body.token : '';
-    const data = await desk.openRate(token, Number(c.req.param('id')), body);
+    const data = await desk.openRate(token, nonNegativeInt(c.req.param('id')), body);
     return json(data);
   });
 
@@ -339,7 +376,7 @@ paint();
   const MAX_STREAMS_PER_IP = 8;
   app.get('/api/public/service-desk/open/stream/:id', async (c) => {
     const token = String(c.req.query('token') || '');
-    const conversationId = Number(c.req.param('id'));
+    const conversationId = nonNegativeInt(c.req.param('id'));
     const ip = clientIp(c);
     if (limited(`sd:stream:${ip}`, 30)) {
       throw new BusinessException(

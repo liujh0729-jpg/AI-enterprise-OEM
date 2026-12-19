@@ -8,20 +8,43 @@ import { LocalCredentialProvider } from '../src/index.ts'
 
 const fsHarness = vi.hoisted(() => ({
   nextReadError: undefined as NodeJS.ErrnoException | undefined,
+  nextHandleStats: undefined as { mode?: number; uid?: number } | undefined,
 }))
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
   return {
     ...actual,
-    readFile: (async (path: unknown, ...rest: never[]) => {
+    // The document is read through one handle (open, check its stats, read it),
+    // so the injected failures land on the handle: `nextReadError` fails the
+    // content read after the permission check the real open already let
+    // through, and `nextHandleStats` reports a mode or owner the path no
+    // longer shows, which is exactly the swap a path-then-read sequence
+    // cannot notice.
+    open: (async (path: unknown, ...rest: never[]) => {
+      const handle = await (actual.open as (path: unknown, ...args: never[]) => Promise<{
+        stat: () => Promise<import('node:fs').Stats>
+        close: () => Promise<void>
+        readFile: (...args: never[]) => Promise<unknown>
+      }>)(path, ...rest)
       const error = fsHarness.nextReadError
-      if (error !== undefined) {
-        fsHarness.nextReadError = undefined
-        throw error
+      const override = fsHarness.nextHandleStats
+      if (error === undefined && override === undefined) return handle
+      fsHarness.nextReadError = undefined
+      fsHarness.nextHandleStats = undefined
+      // Every other handle operation is the real one, so the provider's
+      // `finally` still closes the descriptor.
+      return {
+        stat: async () => {
+          const stats = await handle.stat()
+          if (override?.mode !== undefined) stats.mode = (stats.mode & ~0o777) | override.mode
+          if (override?.uid !== undefined) stats.uid = override.uid
+          return stats
+        },
+        close: handle.close.bind(handle),
+        readFile: error === undefined ? handle.readFile.bind(handle) : () => Promise.reject(error),
       }
-      return (actual.readFile as (path: unknown, ...args: never[]) => Promise<unknown>)(path, ...rest)
-    }) as typeof actual.readFile,
+    }) as typeof actual.open,
   }
 })
 
@@ -67,6 +90,7 @@ const cleanups: Array<() => Promise<void>> = []
 
 afterEach(async () => {
   fsHarness.nextReadError = undefined
+  fsHarness.nextHandleStats = undefined
   while (cleanups.length > 0) await cleanups.pop()!()
   ;(await fakeInstances()).length = 0
 })
@@ -139,6 +163,52 @@ describe('watcher pipeline', () => {
       expect(fsHarness.nextReadError).toBeUndefined()
     })
     expect(await ctx.credentials.resolve(KEY)).toEqual({ value: 'good', source: 'file' })
+  })
+
+  it.skipIf(process.platform === 'win32')('checks the opened handle, not the path, so a loosened mode between check and read is refused', async () => {
+    const dir = await tempDir()
+    const path = join(dir, '.credentials.yaml')
+    await writeCredentials(path, 'version: 1\nrefs:\n  DSH_CRED_PIPE: good\n')
+    const ctx = await boot({ path, debounceMs: 5 })
+    // The path still stats 0600, but the file behind the handle is
+    // group/other-readable: a path-then-read sequence would pass its check and
+    // then serve the swapped document. The handle's own stats are what the
+    // read must judge, and they refuse it.
+    await writeCredentials(path, 'version: 1\nrefs:\n  DSH_CRED_PIPE: swapped\n')
+    fsHarness.nextHandleStats = { mode: 0o644 }
+
+    const [instance] = await fakeInstances()
+    instance!.watcher.emit('all', 'change', path)
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(await ctx.credentials.resolve(KEY)).toEqual({ value: 'good', source: 'file' })
+  })
+
+  it.skipIf(process.platform === 'win32' || process.geteuid?.() === 0)('refuses a document owned by another user', async () => {
+    const dir = await tempDir()
+    const path = join(dir, '.credentials.yaml')
+    await writeCredentials(path, 'version: 1\nrefs:\n  DSH_CRED_PIPE: good\n')
+    const ctx = await boot({ path, debounceMs: 5 })
+    // A file another account owns with a 0600 mode still hides nothing from
+    // that owner, so ownership is part of "owner only". Root is exempt: it
+    // reads anything regardless of ownership, so the check keeps to the mode.
+    fsHarness.nextHandleStats = { uid: process.geteuid!() + 1 }
+
+    const [instance] = await fakeInstances()
+    instance!.watcher.emit('all', 'change', path)
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(await ctx.credentials.resolve(KEY)).toEqual({ value: 'good', source: 'file' })
+  })
+
+  it.skipIf(process.platform === 'win32')('refuses a boot when the opened document is readable beyond its owner', async () => {
+    const dir = await tempDir()
+    const path = join(dir, '.credentials.yaml')
+    await writeCredentials(path, 'version: 1\nrefs:\n  DSH_CRED_PIPE: good\n')
+    fsHarness.nextHandleStats = { mode: 0o644 }
+    const ctx = new Context()
+    // The path itself is 0600; only the handle's stats report the wide mode,
+    // so this rejection is the proof the check runs on the handle.
+    await expect(ctx.plugin(LocalCredentialProvider, { path, watch: false }))
+      .rejects.toThrow(/readable beyond its owner \(mode 644\)/)
   })
 
   it('contains a watcher error emitted after close removed its listeners', async () => {

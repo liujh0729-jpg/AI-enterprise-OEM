@@ -4,12 +4,13 @@
  * 全部读写走本插件自己的 Host 路由 `/api/intelligent-work/mail`（POST，`{ mailAction, ...input }`）；
  * 口令由 Host 写入宿主凭据服务，面板只提交一次、不读回。正文只在打开邮件时实时读取。
  */
-import { useCallback, useEffect, useState, type ChangeEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { Button, Checkbox, Input } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { NS as InsightNS } from './locales.ts'
 import { MAIL_PROVIDER_PRESETS, type MailProviderPreset } from './mail-providers.ts'
 import css from './mail.module.css'
+
 
 const API = '/api/intelligent-work/mail'
 const ALL = '__all__'
@@ -32,6 +33,7 @@ interface MailAccount {
   encryption: string
   lastErrorCode: string | null
   lastErrorText?: string | null
+  lastSyncAt?: string | null
   signature?: string
   unreadCount?: number
   autoSend?: boolean
@@ -73,7 +75,24 @@ interface MailTask {
   done: boolean
   createdAt: string
 }
-interface MailAutomation { id: string; autoRead: boolean; unreadOnly: boolean; actions: string[]; intervalMinutes: number }
+interface MailMemory {
+  id: string
+  accountId: string
+  content: string
+  kind: 'fact' | 'procedure'
+  scope: string
+  createdAt: string
+}
+interface MailAutomation {
+  id: string
+  autoRead: boolean
+  unreadOnly: boolean
+  actions: string[]
+  intervalMinutes: number
+  replyMode: 'draft' | 'send'
+  skills: string[]
+  instruction: string
+}
 interface MailPage { list: MailRecord[]; total: number; page: number; pageSize: number; hasMore: boolean }
 interface MailBinding { id: string; twinId: string; twin?: { name: string } | null }
 interface MailIndexItem {
@@ -101,6 +120,8 @@ interface MailThread {
   count: number
   unread: boolean
   lastAt: string
+  /** 待回复 / 等待回复 / 仅知会。 */
+  status?: 'toReply' | 'awaiting' | 'fyi'
   items: MailIndexItem[]
 }
 interface MailMessageDetail extends MailIndexItem {
@@ -110,6 +131,7 @@ interface MailMessageDetail extends MailIndexItem {
   uid?: string
   readReceiptRequested?: boolean
 }
+interface MailFolder { path: string; name: string; unseen?: number }
 interface MailAttachment { part: string; name: string; size: number; type: string }
 interface MailRule {
   id: string
@@ -122,7 +144,32 @@ interface MailRule {
   enabled: boolean
 }
 interface MailTemplate { id: string; accountId: string; name: string; subject: string; body: string }
-interface MailContact { address: string; name: string; accountId: string; count: number; lastSeenAt: string }
+interface MailContact { address: string; name: string; accountId: string; count: number; lastSeenAt: string; group?: string }
+/** 异常收件人：退信/投诉或手动加入。 */
+interface MailBlockedRecipient { address: string; reason: 'bad' | 'manual'; count: number; note: string; updatedAt: string }
+/** AI 生成的规则草案：由 ai-rule 返回，确认后经 save-rule 落库。 */
+interface AiRuleDraft {
+  name: string
+  matchSender: string
+  matchSubject: string
+  matchHasAttachment: boolean
+  action: 'skip' | 'summary' | 'draft' | 'auto_read' | 'move' | 'label' | 'delete' | 'forward'
+  target: string
+}
+/** AI 提议的收件箱拆分视图。 */
+interface AiSplitView {
+  name: string
+  matchAll: boolean
+  conditions: Array<{ kind: string; value: string }>
+}
+/** 一次 AI 邮箱动作的展示结果：摘要类动作只有文本，建议类动作带结构化条目。 */
+interface AiMailResult {
+  kind: 'rules' | 'views' | 'archive' | 'text'
+  text?: string
+  rules?: AiRuleDraft[]
+  views?: AiSplitView[]
+  archive?: Array<{ key: string; subject: string; reason: string }>
+}
 
 const EMPTY_PAGE: MailPage = { list: [], total: 0, page: 1, pageSize: 10, hasMore: false }
 const EMPTY_FORM = {
@@ -134,13 +181,68 @@ const EMPTY_COMPOSE = {
   templateId: '', useSignature: true, serverDraft: false,
   html: false, stationery: '', readReceipt: false, importance: 'normal',
 }
+/** 保存的搜索：本地持久化，换会话仍可用。 */
+interface SavedSearch { name: string; query: string; filter: 'all' | 'unread' | 'starred' | 'attachments'; sort: 'time' | 'sender' | 'priority' }
+const SAVED_SEARCH_KEY = 'awbotdsh.mail.savedSearches'
+
+/** 读保存的搜索；存储不可用时返回空列表。 */
+function readSavedSearches(): SavedSearch[] {
+  try {
+    const raw = window.localStorage.getItem(SAVED_SEARCH_KEY)
+    const rows: unknown = raw === null ? [] : JSON.parse(raw)
+    if (!Array.isArray(rows)) return []
+    return rows.flatMap((row) => {
+      if (row === null || typeof row !== 'object') return []
+      const item = row as Record<string, unknown>
+      if (typeof item.name !== 'string' || typeof item.query !== 'string' || item.query === '') return []
+      const saved: SavedSearch = {
+        name: item.name.slice(0, 60),
+        query: item.query.slice(0, 120),
+        filter: item.filter === 'unread' || item.filter === 'starred' || item.filter === 'attachments' ? item.filter : 'all',
+        sort: item.sort === 'sender' || item.sort === 'priority' ? item.sort : 'time',
+      }
+      return [saved]
+    }).slice(0, 10)
+  } catch {
+    return []
+  }
+}
+
+/** 写保存的搜索；存储不可用时静默失败。 */
+function writeSavedSearches(rows: SavedSearch[]): void {
+  try {
+    window.localStorage.setItem(SAVED_SEARCH_KEY, JSON.stringify(rows.slice(0, 10)))
+  } catch {
+    // 隐私模式或存储已满：保存搜索只是便利功能。
+  }
+}
+
+/** 收信间隔候选（分钟）：引擎允许 5–1440。 */
+const SYNC_INTERVALS = [5, 10, 15, 30, 60, 120, 240, 720, 1440] as const
+
+/** 间隔显示：不足一小时按分钟，整小时按小时，一天单独说明。 */
+function intervalLabel(minutes: number, t: Translate): string {
+  if (minutes === 1440) return t('mailIntervalDay')
+  if (minutes >= 60) return `${minutes / 60} ${t('mailIntervalHour')}`
+  return `${minutes} ${t('mailIntervalMinute')}`
+}
+
 /** 信纸：只包一层居中的正文容器，颜色全部取宿主 token。 */
 const STATIONERY = [
   { id: 'paper', name: '素纸' },
   { id: 'lined', name: '横线' },
   { id: 'business', name: '商务' },
 ] as const
-const EMPTY_RULE = { id: '', name: '', matchSender: '', matchSubject: '', matchHasAttachment: false, action: 'draft', enabled: true }
+const EMPTY_RULE = { id: '', name: '', matchSender: '', matchSubject: '', matchHasAttachment: false, action: 'draft', target: '', enabled: true }
+
+/** 规则动作参数的标签与占位提示。 */
+function ruleTargetLabel(action: string, t: Translate): string {
+  return action === 'move' ? t('mailRuleMoveTo') : action === 'label' ? t('mailRuleLabel') : t('mailRuleForwardTo')
+}
+
+function ruleTargetPlaceholder(action: string): string {
+  return action === 'move' ? 'Archive' : action === 'label' ? '客户' : 'someone@example.com'
+}
 const EMPTY_TEMPLATE = { id: '', name: '', subject: '', body: '' }
 
 async function mail<T>(action: string, input: Record<string, unknown> = {}): Promise<T> {
@@ -164,7 +266,7 @@ async function mailList<T>(action: string, input: Record<string, unknown> = {}):
  * 邮件 HTML 消毒：去掉脚本、事件属性、iframe/object 等可执行内容，
  * 外链图片与链接保留但统一在新窗口打开。邮件正文永远是不可信输入。
  */
-function sanitizeMailHtml(html: string): string {
+function sanitizeMailHtml(html: string, allowRemoteImages = false): string {
   if (typeof DOMParser === 'undefined') return ''
   const doc = new DOMParser().parseFromString(html, 'text/html')
   doc.querySelectorAll('script, iframe, object, embed, link, meta, base, form, input, button').forEach((node) => { node.remove() })
@@ -191,21 +293,29 @@ function sanitizeMailHtml(html: string): string {
       if (name === 'style' && /expression|javascript:|url\(\s*['"]?\s*javascript/i.test(value)) {
         element.removeAttribute(attribute.name)
       }
+      // 外链图片默认不加载：否则对方能用图片地址确认你已读过。
+      // CSS 背景图（style 里的 url(...)）同样会发起请求，所以一并剥掉。
+      if (!allowRemoteImages && name === 'style') {
+        const style = element.getAttribute('style') ?? ''
+        const stripped = style.replace(/url\(\s*(['"]?)\s*https?:[^)]*\)/gi, '')
+        if (stripped !== style) element.setAttribute('style', stripped)
+      }
     }
     if (element.tagName === 'A') {
       element.setAttribute('target', '_blank')
       element.setAttribute('rel', 'noreferrer noopener')
     }
+    if (element.tagName === 'IMG' && !allowRemoteImages) {
+      const src = element.getAttribute('src') ?? ''
+      if (/^https?:/i.test(src.trim())) element.removeAttribute('src')
+    }
   }
   return doc.body.innerHTML
 }
 
-/** 纯文本转义成可放进 HTML 的段落；换行保留。 */
-function textToHtml(text: string): string {
-  const escape = (value: string): string => value
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-  return text.split(/\n{2,}/).map(block =>
-    `<p>${escape(block).replace(/\n/g, '<br>')}</p>`).join('\n')
+/** HTML 正文里是否有被拦下的外链图片（img src 或 CSS url()）。 */
+function hasRemoteImages(html: string): boolean {
+  return /<img[^>]+src\s*=\s*["']?https?:/i.test(html) || /url\(\s*['"]?\s*https?:/i.test(html)
 }
 
 /** 信纸只决定正文的外框与底色；颜色用中性值，收件人客户端都能显示。 */
@@ -225,13 +335,90 @@ function stationeryWrap(html: string, stationery: string): string {
  */
 function MailHtmlPreview(props: { html: string; t: Translate }): React.ReactNode {
   const { html, t } = props
-  const clean = sanitizeMailHtml(html)
+  // 每封邮件单独决定是否放行图片；切换邮件时重置。
+  const [allowImages, setAllowImages] = useState(false)
+  useEffect(() => { setAllowImages(false) }, [html])
+  const blocked = !allowImages && hasRemoteImages(html)
+  const clean = sanitizeMailHtml(html, allowImages)
   const srcDoc = `<!doctype html><html><head><meta charset="utf-8"><base target="_blank">
 <style>body{margin:0;font:14px/1.65 -apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;color:#1f2328;overflow-wrap:anywhere;background:transparent}
 img{max-width:100%;height:auto}table{max-width:100%}a{color:#2563eb}
 blockquote{margin:8px 0;padding-left:10px;border-left:2px solid #d0d7de;color:#57606a}</style></head><body>${clean}</body></html>`
-  return <iframe title={t('mailRichBody')} sandbox="allow-popups allow-popups-to-escape-sandbox"
-    srcDoc={srcDoc} className={css.mailFrame} />
+  return <div className={css.mailPreview}>
+    {blocked && <div className={`${css.row} ${css.imageNotice}`}>
+      <span>{t('mailImagesBlocked')}</span>
+      <Button size="sm" onClick={() => { setAllowImages(true) }}>{t('mailShowImages')}</Button>
+    </div>}
+    <iframe title={t('mailRichBody')} sandbox="allow-popups"
+      srcDoc={srcDoc} className={css.mailFrame} />
+  </div>
+}
+
+/**
+ * 富文本正文编辑器：contentEditable + 工具栏（加粗/斜体/下划线/删除线/列表/引用/链接）。
+ * 只依赖 Chromium 内核提供的 execCommand；输出 HTML，纯文本由 textContent 派生。
+ */
+function RichEditor(props: {
+  value: string
+  onChange: (html: string, text: string) => void
+  t: Translate
+  minHeight?: number
+}): React.ReactNode {
+  const { value, onChange, t, minHeight = 160 } = props
+  const editor = useRef<HTMLDivElement | null>(null)
+  const [focused, setFocused] = useState(false)
+  // 只在外部的值变化时写回 DOM；打字时不重写，避免光标跳动。
+  // 初值可能来自引用原信或服务器模板，写入主文档前必须消毒（预览 iframe 之外没有沙箱）。
+  useEffect(() => {
+    const node = editor.current
+    if (node === null || focused) return
+    const safe = sanitizeMailHtml(value, true)
+    if (node.innerHTML !== safe) node.innerHTML = safe
+  }, [value, focused])
+  const emit = (): void => {
+    const node = editor.current
+    if (node !== null) onChange(node.innerHTML, node.innerText)
+  }
+  const command = (name: string, arg?: string): void => {
+    editor.current?.focus()
+    document.execCommand(name, false, arg)
+    emit()
+  }
+  const tools: Array<{ id: string; label: string; run: () => void }> = [
+    { id: 'bold', label: t('mailFmtBold'), run: () => { command('bold') } },
+    { id: 'italic', label: t('mailFmtItalic'), run: () => { command('italic') } },
+    { id: 'underline', label: t('mailFmtUnderline'), run: () => { command('underline') } },
+    { id: 'strike', label: t('mailFmtStrike'), run: () => { command('strikeThrough') } },
+    { id: 'ul', label: t('mailFmtBullet'), run: () => { command('insertUnorderedList') } },
+    { id: 'ol', label: t('mailFmtNumber'), run: () => { command('insertOrderedList') } },
+    { id: 'quote', label: t('mailFmtQuote'), run: () => { command('formatBlock', 'blockquote') } },
+    { id: 'link', label: t('mailFmtLink'), run: () => {
+      const url = window.prompt(t('mailFmtLinkPrompt'), 'https://')
+      if (url !== null && url.trim() !== '') command('createLink', url.trim())
+    } },
+    { id: 'clear', label: t('mailFmtClear'), run: () => { command('removeFormat') } },
+  ]
+  return <div className={css.richEditor}>
+    <div className={css.richToolbar} role="toolbar" aria-label={t('mailFmtToolbar')}>
+      {tools.map(tool => <button key={tool.id} type="button" className={css.richTool} title={tool.label}
+        aria-label={tool.label} onClick={tool.run}>
+        {tool.label}
+      </button>)}
+    </div>
+    <div ref={editor} className={css.richSurface} contentEditable suppressContentEditableWarning
+      role="textbox" aria-multiline="true" aria-label={t('body')}
+      style={{ minHeight }}
+      onInput={emit}
+      onFocus={() => { setFocused(true) }}
+      onBlur={() => { setFocused(false); emit() }}
+      onPaste={(event: React.ClipboardEvent<HTMLDivElement>) => {
+        // 粘贴只取纯文本，避免把外部网页样式带进邮件。
+        event.preventDefault()
+        const text = event.clipboardData.getData('text/plain')
+        document.execCommand('insertText', false, text)
+        emit()
+      }} />
+  </div>
 }
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
@@ -276,26 +463,23 @@ function MessageRow(props: {
     : when.toLocaleDateString() === new Date().toLocaleDateString()
       ? when.toLocaleTimeString().slice(0, 5)
       : when.toLocaleDateString()
-  return <div role="button" tabIndex={0} className={css.mailRow} aria-pressed={active}
+  // 外层只是行容器：打开是其中一个按钮，勾选框与行内操作各自独立，
+  // 不再把可交互控件嵌在 role=button 里。
+  return <div className={css.mailRow} data-active={active || undefined}
     data-unread={item.unread || undefined}
-    data-picked={picked || undefined}
-    onClick={open}
-    onKeyDown={(event) => {
-      if (event.target !== event.currentTarget) return
-      if (event.key === 'Enter') { event.preventDefault(); open() }
-      if (event.key === ' ') { event.preventDefault(); read(event as unknown as React.MouseEvent) }
-      if (event.key === 'Delete') { event.preventDefault(); remove(event as unknown as React.MouseEvent) }
-    }}>
+    data-picked={picked || undefined}>
     <input type="checkbox" className={css.pickBox} checked={picked}
       aria-label={`${t('mailPick')} ${item.subject || t('mailNoSubject')}`}
-      onClick={(event) => { event.stopPropagation() }}
       onChange={(event: ChangeEvent<HTMLInputElement>) => { onPick(item, event.target.checked) }} />
-    <span className={css.unreadDot} aria-hidden="true" />
-    <span className={css.mailSender} title={item.fromAddress}>{item.fromName || item.fromAddress}</span>
-    <span className={css.mailMain}>
-      <span className={css.mailSubject}>{item.subject || t('mailNoSubject')}</span>
-      {item.accountName && <span className={css.mailAccount}>{item.accountName}</span>}
-    </span>
+    <button type="button" className={css.mailOpen} onClick={open}
+      aria-current={active ? 'true' : undefined}>
+      <span className={css.unreadDot} aria-hidden="true" />
+      <span className={css.mailSender} title={item.fromAddress}>{item.fromName || item.fromAddress}</span>
+      <span className={css.mailMain}>
+        <span className={css.mailSubject}>{item.subject || t('mailNoSubject')}</span>
+        {item.accountName && <span className={css.mailAccount}>{item.accountName}</span>}
+      </span>
+    </button>
     <span className={css.mailMarks}>
       {item.hasAttachments && <span className={css.attachMark} title={t('mailHasAttachment')} aria-hidden="true" />}
       {item.starred === true && <span className={css.starOn} title={t('mailStar')} aria-hidden="true" />}
@@ -441,13 +625,36 @@ function ContactRow(props: {
   contact: MailContact
   busy: boolean
   t: Translate
+  /** 已有分组名；下拉里可选，也可新建。 */
+  groups: string[]
+  onGroup: (contact: MailContact, group: string) => void
   onRemove: (contact: MailContact) => void
 }): React.ReactNode {
-  const { contact, busy, t, onRemove } = props
+  const { contact, busy, t, groups, onGroup, onRemove } = props
   const remove = useCallback((): void => { onRemove(contact) }, [contact, onRemove])
   return <div className={css.listRow}>
-    <span>{`${contact.name || contact.address} <${contact.address}> · ${contact.count}`}</span>
-    <Button size="sm" disabled={busy} onClick={remove}>{t('delete')}</Button>
+    <span className={css.contactMain}>
+      <span>{`${contact.name || contact.address} <${contact.address}> · ${contact.count}`}</span>
+      {contact.group ? <span className={css.labelChip}>{contact.group}</span> : null}
+    </span>
+    <span className={css.row}>
+      <select className={css.selectCompact} aria-label={t('mailContactGroup')} value={contact.group ?? ''}
+        disabled={busy}
+        onChange={(event: ChangeEvent<HTMLSelectElement>) => {
+          let group = event.target.value
+          if (group === '__new__') {
+            const name = window.prompt(t('mailNewContactGroup'))
+            if (name === null || name.trim() === '') return
+            group = name.trim()
+          }
+          onGroup(contact, group)
+        }}>
+        <option value="">{t('mailNoGroup')}</option>
+        {groups.map(group => <option key={group} value={group}>{group}</option>)}
+        <option value="__new__">{t('mailNewContactGroupOption')}</option>
+      </select>
+      <Button size="sm" disabled={busy} onClick={remove}>{t('delete')}</Button>
+    </span>
   </div>
 }
 
@@ -467,6 +674,9 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
   const [drafts, setDrafts] = useState<MailDraft[]>([])
   const [bindings, setBindings] = useState<MailBinding[]>([])
   const [automation, setAutomation] = useState<MailAutomation | null>(null)
+  /** 提示词的本地编辑值；失焦时才保存，避免每敲一个字发一次请求。 */
+  const [automationInstruction, setAutomationInstruction] = useState('')
+  const [skillCatalog, setSkillCatalog] = useState<Array<{ name: string; description: string }>>([])
   const [rules, setRules] = useState<MailRule[]>([])
   const [templates, setTemplates] = useState<MailTemplate[]>([])
   const [contacts, setContacts] = useState<MailContact[]>([])
@@ -481,8 +691,11 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
   const [activeKey, setActiveKey] = useState('')
   /** 批量操作选中的邮件键。 */
   const [pickedKeys, setPickedKeys] = useState<string[]>([])
+  /** 已折叠的会话键；默认全部展开。 */
+  const [collapsed, setCollapsed] = useState<string[]>([])
+  const [savedSearches, setSavedSearches] = useState<SavedSearch[]>(() => readSavedSearches())
   const [attachments, setAttachments] = useState<MailAttachment[]>([])
-  const [folderRows, setFolderRows] = useState<string[]>([])
+  const [folderRows, setFolderRows] = useState<MailFolder[]>([])
   const [folderPick, setFolderPick] = useState('')
   const [folderMessages, setFolderMessages] = useState<MailIndexItem[]>([])
   const [showCreate, setShowCreate] = useState(false)
@@ -506,6 +719,20 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
   const [rawView, setRawView] = useState<{ headers: Record<string, string>; text: string } | null>(null)
   const [tasks, setTasks] = useState<MailTask[]>([])
   const [sentDrafts, setSentDrafts] = useState<MailDraft[]>([])
+  const [memories, setMemories] = useState<MailMemory[]>([])
+  /** 异常收件人、联系人分组与 AI 生成 HTML 的输入/结果。 */
+  const [blockedList, setBlockedList] = useState<MailBlockedRecipient[]>([])
+  const [blockAddress, setBlockAddress] = useState('')
+  const [contactGroups, setContactGroups] = useState<string[]>([])
+  const [aiHtmlTopic, setAiHtmlTopic] = useState('')
+  const [aiHtmlIntent, setAiHtmlIntent] = useState('')
+  const [aiHtmlResult, setAiHtmlResult] = useState<{ html: string; subject: string } | null>(null)
+  /** AI 辅助：规则描述输入与六种动作的最近结果（规则/视图/清理给条目，摘要/风格/简报给文本）。 */
+  const [aiDescription, setAiDescription] = useState('')
+  const [aiBriefingSubject, setAiBriefingSubject] = useState('')
+  const [aiResult, setAiResult] = useState<AiMailResult | null>(null)
+  /** 正在套用的拆分视图名；为空表示按普通筛选。 */
+  const [activeSplitView, setActiveSplitView] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -540,7 +767,7 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
         return
       }
       if (id) {
-        const [recordPage, draftRows, bindingRows, automationRow, ruleRows, labelRows, taskRows, sentRows] = await Promise.all([
+        const [recordPage, draftRows, bindingRows, automationRow, ruleRows, labelRows, taskRows, sentRows, memoryRows] = await Promise.all([
           mail<MailPage>('records', { accountId: id, page: '1', pageSize: '10' }),
           mailList<MailDraft>('drafts', { accountId: id }),
           mailList<MailBinding>('bindings', { id }),
@@ -550,10 +777,17 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
           mailList<string>('labels'),
           mailList<MailTask>('tasks', { id }),
           mailList<MailDraft>('sent', { id }),
+          mailList<MailMemory>('memories', { id }),
         ])
         setRecords(recordPage); setDrafts(draftRows); setBindings(bindingRows); setRules(ruleRows)
-        setLabels(labelRows); setTasks(taskRows); setSentDrafts(sentRows)
-        setAutomation(Array.isArray(automationRow) ? (automationRow[0] ?? null) : automationRow)
+        setLabels(labelRows); setTasks(taskRows); setSentDrafts(sentRows); setMemories(memoryRows)
+        // 异常收件人与联系人分组是全局的，与所选账号无关。
+        setBlockedList(await mailList<MailBlockedRecipient>('blocked-recipients'))
+        setContactGroups(await mailList<string>('contact-groups'))
+        const nextAutomation = Array.isArray(automationRow) ? (automationRow[0] ?? null) : automationRow
+        setAutomation(nextAutomation)
+        setAutomationInstruction(nextAutomation?.instruction ?? '')
+        setSkillCatalog(await mailList<{ name: string; description: string }>('skills'))
         const current = rows.find(item => item.id === id)
         setMeta({
           signature: current?.signature ?? '',
@@ -660,6 +894,8 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
 
   const openMessage = async (item: { accountId: string; key: string; folder: string }) => {
     setBusy(true); setError(''); setAttachments([]); setActiveKey(item.key)
+    // 先清空旧邮件：否则加载新邮件期间阅读区仍显示上一封，容易误读。
+    setMessage(null)
     try {
       const detail = await mail<MailMessageDetail>('message', { id: item.accountId, key: item.key, folder: item.folder })
       setMessage(detail)
@@ -668,8 +904,8 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
         id: item.accountId, key: item.key, folder: item.folder,
       }).then(setAttachments).catch(() => undefined)
       // 归档/移动入口需要文件夹清单；失败不影响正文展示。
-      const folders = await mailList<{ path: string }>('folders', { id: item.accountId }).catch(() => [])
-      setFolderRows(folders.map(folder => folder.path))
+      const folders = await mailList<MailFolder>('folders', { id: item.accountId }).catch(() => [])
+      setFolderRows(folders)
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
     finally { setBusy(false) }
   }
@@ -786,11 +1022,161 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
     finally { setBusy(false) }
   }, [])
 
+  /** 异常收件人：增删后刷新列表。 */
+  const addBlocked = useCallback(async (): Promise<void> => {
+    const address = blockAddress.trim()
+    if (address === '') return
+    setBusy(true); setError('')
+    try {
+      await mail('block-recipient', { address })
+      setBlockedList(await mailList<MailBlockedRecipient>('blocked-recipients'))
+      setBlockAddress('')
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
+    finally { setBusy(false) }
+  }, [blockAddress])
+
+  const removeBlocked = useCallback(async (address: string): Promise<void> => {
+    setBusy(true); setError('')
+    try {
+      await mail('unblock-recipient', { address })
+      setBlockedList(current => current.filter(row => row.address !== address))
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
+    finally { setBusy(false) }
+  }, [])
+
+  /** 联系人分组：改一个联系人的分组并刷新分组表。 */
+  const changeContactGroup = useCallback(async (contact: MailContact, group: string): Promise<void> => {
+    setBusy(true); setError('')
+    try {
+      await mail('set-contact-group', { address: contact.address, group })
+      setContacts(await mailList<MailContact>('contacts'))
+      setContactGroups(await mailList<string>('contact-groups'))
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
+    finally { setBusy(false) }
+  }, [])
+
+  /** 主题 + 目的 → HTML 邮件预览；确认后填入写信。 */
+  const generateHtmlMail = useCallback(async (): Promise<void> => {
+    if (!account || aiHtmlTopic.trim() === '') return
+    setBusy(true); setError('')
+    try {
+      setAiHtmlResult(await mail<{ html: string; subject: string }>('ai-html', {
+        id: account.id, topic: aiHtmlTopic, intent: aiHtmlIntent,
+      }))
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
+    finally { setBusy(false) }
+  }, [account, aiHtmlIntent, aiHtmlTopic])
+
+  /** 把生成的 HTML 填进写信，并按 HTML 发送。 */
+  const useHtmlMail = useCallback((): void => {
+    if (!aiHtmlResult || !account) return
+    setCompose({
+      ...EMPTY_COMPOSE, accountId: account.id, subject: aiHtmlResult.subject,
+      body: aiHtmlResult.html, html: true,
+    })
+    setAiHtmlResult(null)
+  }, [account, aiHtmlResult])
+
+  const forgetMemory = useCallback(async (memory: MailMemory): Promise<void> => {
+    setBusy(true); setError('')
+    try {
+      await mail('remove-memory', { id: memory.id })
+      setMemories(current => current.filter(row => row.id !== memory.id))
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
+    finally { setBusy(false) }
+  }, [])
+
   const removeTask = useCallback(async (task: MailTask): Promise<void> => {
     setBusy(true); setError('')
     try {
       await mail('remove-task', { id: task.id })
       setTasks(current => current.filter(row => row.id !== task.id))
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
+    finally { setBusy(false) }
+  }, [])
+
+  /**
+   * 六种 AI 辅助动作共用一个执行器：都要求已选账号，结果统一进 aiResult 供下方预览。
+   * 规则/拆分/清理只生成建议，不动邮件；摘要/风格/简报直接展示文本。
+   */
+  const runAi = useCallback(async (action: 'ai-rule' | 'ai-split' | 'ai-clean' | 'ai-digest' | 'ai-style' | 'ai-briefing',
+    payload: Record<string, unknown> = {}): Promise<void> => {
+    if (selected === ALL) { setError(t('mailPickAccountFirst')); return }
+    setBusy(true); setError(''); setNotice(''); setAiResult(null)
+    try {
+      const id = selected
+      if (action === 'ai-rule') {
+        const result = await mail<{ rules: AiRuleDraft[] }>(action, { id, description: aiDescription, ...payload })
+        setAiResult({ kind: 'rules', rules: result.rules })
+      } else if (action === 'ai-split') {
+        const result = await mail<{ views: AiSplitView[] }>(action, { id })
+        setAiResult({ kind: 'views', views: result.views })
+      } else if (action === 'ai-clean') {
+        const result = await mail<{ archive: Array<{ key: string; subject: string; reason: string }> }>(action, { id })
+        setAiResult({ kind: 'archive', archive: result.archive })
+      } else if (action === 'ai-digest') {
+        const result = await mail<{ digest: string }>(action, { id })
+        setAiResult({ kind: 'text', text: result.digest })
+      } else if (action === 'ai-style') {
+        const result = await mail<{ style: string }>(action, { id })
+        setAiResult({ kind: 'text', text: result.style })
+      } else {
+        const result = await mail<{ briefing: string }>(action, { id, subject: aiBriefingSubject, ...payload })
+        setAiResult({ kind: 'text', text: result.briefing })
+      }
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
+    finally { setBusy(false) }
+  }, [selected, aiDescription, aiBriefingSubject, t])
+
+  /** 采纳一条 AI 规则草案：按当前账号落库，并从草案列表移除。 */
+  const adoptRule = useCallback(async (rule: AiRuleDraft): Promise<void> => {
+    setBusy(true); setError('')
+    try {
+      await mail('save-rule', {
+        accountId: selected, name: rule.name, matchSender: rule.matchSender, matchSubject: rule.matchSubject,
+        matchHasAttachment: rule.matchHasAttachment, action: rule.action, target: rule.target, enabled: true,
+      })
+      setAiResult(current => current?.kind === 'rules'
+        ? { ...current, rules: (current.rules ?? []).filter(row => row !== rule) }
+        : current)
+      setNotice(t('mailSuccess'))
+      setRules(await mailList<MailRule>('rules', { id: selected }))
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
+    finally { setBusy(false) }
+  }, [selected, t])
+
+  /** 垃圾/非垃圾：成功后从列表移除或刷新。 */
+  const markJunk = useCallback(async (item: MailMessageDetail, junk: boolean): Promise<void> => {
+    setBusy(true); setError(''); setNotice('')
+    try {
+      await mail(junk ? 'junk' : 'not-junk', { id: item.accountId, key: item.key, folder: item.folder })
+      if (junk) {
+        setThreads(current => current
+          .map(thread => ({ ...thread, items: thread.items.filter(entry => entry.key !== item.key) }))
+          .filter(thread => thread.items.length > 0))
+        setMessage(null); setAttachments([]); setActiveKey('')
+      }
+      setNotice(t('mailSuccess'))
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
+    finally { setBusy(false) }
+  }, [t])
+
+  /** 导出原文 .eml：Host 返回 base64，面板转 Blob 下载。 */
+  const exportMessage = useCallback(async (item: MailMessageDetail): Promise<void> => {
+    setBusy(true); setError('')
+    try {
+      const file = await mail<{ name: string; base64: string }>('export-message', {
+        id: item.accountId, key: item.key, folder: item.folder,
+      })
+      const binary = atob(file.base64)
+      const bytes = new Uint8Array(binary.length)
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'message/rfc822' }))
+      const link = document.createElement('a')
+      link.href = url
+      link.download = file.name
+      link.click()
+      URL.revokeObjectURL(url)
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
     finally { setBusy(false) }
   }, [])
@@ -839,6 +1225,55 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
     await load()
   }, [folderMessages, load, pickedKeys, t, threads])
 
+  /**
+   * 导出本地面板的可读数据为 JSON 下载：账号（去掉口令字段）、线程邮件头、草稿、
+   * 规则、模板、标签、待办、已发送与保存的搜索。口令从不进入导出。
+   */
+  const exportMailboxData = useCallback((): void => {
+    if (!window.confirm(t('mailExportConfirm'))) return
+    const safeAccounts = accounts.map(({ id, name, email, protocol, enabled, status, imapHost, smtpHost }) =>
+      ({ id, name, email, protocol, enabled, status, imapHost, smtpHost }))
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      accounts: safeAccounts,
+      threads: threads.map(thread => ({ subject: thread.subject, from: thread.fromAddress, count: thread.count, lastAt: thread.lastAt })),
+      drafts, rules, templates, labels, tasks, sent: sentDrafts, savedSearches,
+    }
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `awbotdsh-mail-${new Date().toISOString().slice(0, 10)}.json`
+    link.click()
+    URL.revokeObjectURL(url)
+  }, [accounts, drafts, labels, rules, savedSearches, sentDrafts, t, tasks, templates, threads])
+
+  /** 保存当前搜索条件；同名覆盖。 */
+  const saveSearch = useCallback((): void => {
+    if (query.trim() === '') return
+    const name = window.prompt(t('mailSavedSearchName'), query.trim())
+    if (name === null || name.trim() === '') return
+    setSavedSearches((current) => {
+      const next = [...current.filter(row => row.name !== name.trim()), { name: name.trim().slice(0, 60), query: query.trim(), filter: filterBy, sort: sortBy }]
+      writeSavedSearches(next)
+      return next
+    })
+  }, [filterBy, query, sortBy, t])
+
+  /** 套用一条保存的搜索。 */
+  const applySavedSearch = useCallback((name: string): void => {
+    const row = savedSearches.find(item => item.name === name)
+    if (row === undefined) return
+    setQuery(row.query); setFilterBy(row.filter); setSortBy(row.sort)
+    void search(0, false)
+  }, [savedSearches, search])
+
+  const toggleThread = useCallback((threadKey: string): void => {
+    setCollapsed(current => current.includes(threadKey)
+      ? current.filter(key => key !== threadKey)
+      : [...current, threadKey])
+  }, [])
+
   const pickMessage = useCallback((item: MailIndexItem, picked: boolean): void => {
     setPickedKeys(current => picked ? [...new Set([...current, item.key])] : current.filter(key => key !== item.key))
   }, [])
@@ -868,11 +1303,41 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
   const loadFolders = useCallback(async (item: MailAccount): Promise<void> => {
     setBusy(true); setError('')
     try {
-      const rows = await mailList<{ path: string; name: string }>('folders', { id: item.id })
-      setFolderRows(rows.map(folder => folder.path))
+      setFolderRows(await mailList<MailFolder>('folders', { id: item.id }))
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
     finally { setBusy(false) }
   }, [])
+
+  /** 文件夹增删改：名称用窗口 prompt 输入，成功后用引擎返回的列表刷新左栏。 */
+  const mutateFolder = useCallback(async (
+    item: MailAccount | undefined, op: 'create' | 'rename' | 'delete', folder?: MailFolder,
+  ): Promise<void> => {
+    if (item === undefined) return
+    let path = ''
+    let newPath: string | undefined
+    if (op === 'create') {
+      path = window.prompt(t('mailFolderName'))?.trim() ?? ''
+      if (path === '') return
+    } else if (folder === undefined) return
+    else if (op === 'rename') {
+      path = folder.path
+      newPath = window.prompt(t('mailFolderName'), folder.path)?.trim()
+      if (newPath === undefined || newPath === '' || newPath === path) return
+    } else {
+      path = folder.path
+      if (!window.confirm(t('mailFolderDeleteConfirm'))) return
+    }
+    setBusy(true); setError(''); setNotice('')
+    try {
+      const rows = await mailList<MailFolder>(`${op}-folder`, {
+        id: item.id, path, ...(newPath === undefined ? {} : { newPath }),
+      })
+      setFolderRows(rows)
+      if (op !== 'create') setFolderPick(current => (current === path ? '' : current))
+      setNotice(op === 'create' ? t('mailFolderCreated') : t('mailSuccess'))
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
+    finally { setBusy(false) }
+  }, [t])
 
   const openFolder = useCallback(async (item: MailAccount, folder: string): Promise<void> => {
     setBusy(true); setError(''); setFolderPick(folder)
@@ -901,6 +1366,10 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
       summary: t('mailRuleAction_summary'),
       draft: t('mailRuleAction_draft'),
       auto_read: t('mailRuleAction_auto_read'),
+      move: t('mailRuleAction_move'),
+      label: t('mailRuleAction_label'),
+      delete: t('mailRuleAction_delete'),
+      forward: t('mailRuleAction_forward'),
     }
     return labels[action] ?? action
   }
@@ -1004,10 +1473,12 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
     const scheduled = String(compose.scheduleAt ?? '').trim()
     setBusy(true); setError(''); setNotice('')
     try {
-      // 富文本或信纸需要 HTML 正文；否则保持纯文本，避免改动用户输入。
+      // 编辑器输出 HTML：有格式标签或是信纸时按 HTML 发送，否则退化为纯文本。
       const stationery = String(compose.stationery ?? '')
-      const wantsHtml = compose.html === true || stationery !== ''
-      const body = wantsHtml ? stationeryWrap(textToHtml(String(compose.body)), stationery) : compose.body
+      const rawBody = String(compose.body ?? '')
+      const hasMarkup = /<(?!\/?(?:p|div|br)\b)[a-z][^>]*>/i.test(rawBody)
+      const wantsHtml = compose.html === true || stationery !== '' || hasMarkup
+      const body = wantsHtml ? stationeryWrap(rawBody, stationery) : rawBody.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '')
       // 延时 1 分钟：当作一分钟后发送的定时草稿，期间可在草稿箱取消。
       const delayed = sendNow && compose.delayMinute === true
       const result = await mail<MailDraft & { serverDraftError?: string }>('compose', {
@@ -1051,6 +1522,13 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
   const toggleCreate = useCallback((): void => {
     setShowCreate((current) => { if (current) { setEditingId(''); setForm(EMPTY_FORM) } return !current })
   }, [])
+  /** 切换视图时收起账号表单：它是独立状态，否则返回邮件后仍留在页面上。 */
+  const toggleView = useCallback((): void => {
+    setShowCreate(false)
+    setEditingId('')
+    setForm(EMPTY_FORM)
+    setView(current => current === 'settings' ? 'mail' : 'settings')
+  }, [])
   const composeInSelected = useCallback((): void => { openCompose(selected) }, [openCompose, selected])
 
   const onQueryInput = useCallback((event: ChangeEvent<HTMLInputElement>): void => { setQuery(event.target.value) }, [])
@@ -1083,13 +1561,20 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
   const setComposeServerDraft = useCallback((next: boolean): void => {
     setCompose(current => current ? { ...current, serverDraft: next } : current)
   }, [])
-  const cancelCompose = useCallback((): void => { setCompose(null) }, [])
+  /** 关闭写信前确认：有输入且没在发送时，避免误点丢掉内容。 */
+  const cancelCompose = useCallback((): void => {
+    if (compose !== null && String(compose.to).trim() !== '' && !window.confirm(t('mailDiscardConfirm'))) return
+    setCompose(null)
+  }, [compose, t])
   const sendComposeNow = useCallback((): void => { void submitCompose(true) }, [submitCompose])
   const saveComposeDraft = useCallback((): void => { void submitCompose(false) }, [submitCompose])
 
   const selectAccount = useCallback((id: string): void => {
+    // 切换账号会丢掉打开中的写信内容，先确认。
+    if (compose !== null && String(compose.to).trim() !== '' && !window.confirm(t('mailDiscardConfirm'))) return
+    setCompose(null)
     setSelected(id); setMessage(null); setFolderMessages([]); setFolderPick('')
-  }, [])
+  }, [compose, t])
   const editAccount = useCallback((item: MailAccount): void => { startEdit(item) }, [startEdit])
   const editDraftRow = useCallback((draft: MailDraft): void => { setDraftEdit(draft); setDraftTemplate('') }, [])
   const sendDraftRow = useCallback((draft: MailDraft): void => { void run(() => mail('send-draft', { id: draft.id })) }, [run])
@@ -1108,10 +1593,35 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
   }, [run])
 
   const testCurrentAccount = useCallback((): void => { if (account) void testAccount(account) }, [account, testAccount])
+  /** 启用/停用一个账号：停用后自动收信与 IDLE 都不再处理它。 */
+  const setAccountEnabled = useCallback(async (item: MailAccount, enabled: boolean): Promise<void> => {
+    setBusy(true); setError(''); setNotice('')
+    try {
+      await mail('toggle-account', { id: item.id, enabled })
+      setNotice(enabled ? t('mailAccountEnabledNotice') : t('mailAccountDisabledNotice'))
+      await load()
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
+    finally { setBusy(false) }
+  }, [load, t])
   const syncCurrentAccount = useCallback((): void => {
     if (!account) return
     void run(() => mail('sync', { id: account.id }))
   }, [account, run])
+  /** 同步全部启用账号：汇总每账号结果，失败原因直接提示，不静默失败。 */
+  const syncAllAccounts = useCallback((): void => {
+    setBusy(true); setError(''); setNotice('')
+    void mail<Array<{ name: string; report: { received: number; drafted: number; failed: number }; error: string | null }>>('sync-all')
+      .then(async (rows) => {
+        const received = rows.reduce((sum, row) => sum + row.report.received, 0)
+        const drafted = rows.reduce((sum, row) => sum + row.report.drafted, 0)
+        const failures = rows.filter(row => row.error !== null || row.report.failed > 0)
+        await load()
+        if (failures.length === 0) setNotice(`${t('mailSyncDone')}：${received} ${t('mailReceivedCount')}，${drafted} ${t('mailDraftedCount')}`)
+        else setError(failures.map(row => `${row.name}：${row.error ?? `${row.report.failed} ${t('mailFailedCount')}`}`).join('；'))
+      })
+      .catch((cause: unknown) => { setError(cause instanceof Error ? cause.message : String(cause)) })
+      .finally(() => { setBusy(false) })
+  }, [load, t])
   const toggleAutomation = useCallback((): void => {
     if (!account) return
     void run(async () => {
@@ -1179,6 +1689,10 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
   const onRuleSubjectInput = useCallback((event: ChangeEvent<HTMLInputElement>): void => {
     const value = event.target.value
     setRuleDraft(current => current ? { ...current, matchSubject: value } : current)
+  }, [])
+  const onRuleTargetInput = useCallback((event: ChangeEvent<HTMLInputElement>): void => {
+    const value = event.target.value
+    setRuleDraft(current => current ? { ...current, target: value } : current)
   }, [])
   const setRuleAttachment = useCallback((next: boolean): void => {
     setRuleDraft(current => current ? { ...current, matchHasAttachment: next } : current)
@@ -1252,9 +1766,12 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
       <Button size="sm" disabled={busy} onClick={() => { void markMessage(message, 'read', !message.unread) }}>
         {message.unread ? t('mailMarkRead') : t('mailMarkUnread')}
       </Button>
-      {folderRows.slice(0, 4).map(folder => <ArchiveButton key={folder} folder={folder} busy={busy} t={t}
+      {folderRows.slice(0, 4).map(row => <ArchiveButton key={row.path} folder={row.path} busy={busy} t={t}
         onArchive={archiveInto} />)}
       <Button size="sm" disabled={busy} onClick={() => { void showRaw(message) }}>{t('mailShowRaw')}</Button>
+      <Button size="sm" disabled={busy} onClick={() => { void exportMessage(message) }}>{t('mailExportEml')}</Button>
+      <Button size="sm" disabled={busy} onClick={() => { void markJunk(message, true) }}>{t('mailMarkJunk')}</Button>
+      <Button size="sm" disabled={busy} onClick={() => { void markJunk(message, false) }}>{t('mailNotJunk')}</Button>
       {message.readReceiptRequested && <Button size="sm" disabled={busy}
         onClick={() => { void sendReceipt(message) }}>{t('mailSendReceipt')}</Button>}
       <Button size="sm" disabled={busy} onClick={() => { void removeMessage(message) }}>{t('mailDeleteMessage')}</Button>
@@ -1301,10 +1818,34 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
     </div>}
   </div> : null
 
-  /** 筛选先作用于每封邮件，再丢掉空会话；排序按会话首封。 */
+  /**
+   * 一份拆分视图是否命中邮件：kind 与引擎 matchesSplit 对齐，
+   * from 按地址包含匹配，olderThan 按收信天数。
+   */
+  const splitMatches = (view: AiSplitView, item: MailIndexItem): boolean => {
+    const checks = view.conditions.map((condition) => {
+      if (condition.kind === 'unread') return item.unread
+      if (condition.kind === 'starred') return item.starred === true
+      if (condition.kind === 'hasAttachment') return item.hasAttachments
+      if (condition.kind === 'from') {
+        return item.fromAddress.toLowerCase().includes(condition.value.toLowerCase().replace(/^@/, ''))
+      }
+      if (condition.kind === 'olderThan') {
+        const days = Number(condition.value) || 0
+        return Date.parse(item.receivedAt) <= Date.now() - days * 86400000
+      }
+      return true
+    })
+    return view.matchAll ? checks.every(Boolean) : checks.some(Boolean)
+  }
+
+  /** 筛选先作用于每封邮件，再丢掉空会话；排序按会话首封。视图筛选按 AI 建议的拆分条件。 */
   const visibleThreads = (() => {
-    const keep = (item: MailIndexItem): boolean => filterBy === 'all'
-      || (filterBy === 'unread' ? item.unread : filterBy === 'starred' ? item.starred === true : item.hasAttachments)
+    const view = activeSplitView === null ? null : (aiResult?.views ?? []).find(row => row.name === activeSplitView)
+    const keep = (item: MailIndexItem): boolean => (view !== null && view !== undefined
+      ? splitMatches(view, item)
+      : filterBy === 'all'
+        || (filterBy === 'unread' ? item.unread : filterBy === 'starred' ? item.starred === true : item.hasAttachments))
     const rows = threads
       .map(thread => ({ ...thread, items: thread.items.filter(keep) }))
       .filter(thread => thread.items.length > 0)
@@ -1316,18 +1857,37 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
     })
   })()
 
+  /** 当前列表里可见的邮件键：全选和批量操作都基于它。 */
+  const visibleKeys = folderPick !== ''
+    ? folderMessages.map(item => item.key)
+    : [...new Set(visibleThreads.flatMap(thread => thread.items.map(item => item.key)))]
+  const visibleCount = visibleKeys.length
+
   const threadList = visibleThreads.map(thread =>
     <article key={thread.threadKey} className={css.threadGroup}>
       <div className={`${css.row} ${css.rowBetween}`}>
-        <strong className={css.threadSubject}>{thread.subject || t('mailNoSubject')}</strong>
+        <button type="button" className={css.threadToggle} aria-expanded={!collapsed.includes(thread.threadKey)}
+          onClick={() => { toggleThread(thread.threadKey) }}>
+          <span className={css.threadChevron} aria-hidden="true" />
+          <strong className={css.threadSubject}>{thread.subject || t('mailNoSubject')}</strong>
+          {thread.status === 'toReply' && <span className={css.statusToReply}>{t('mailThreadToReply')}</span>}
+          {thread.status === 'awaiting' && <span className={css.statusAwaiting}>{t('mailThreadAwaiting')}</span>}
+        </button>
         <span className={css.muted}>{`${thread.count} 封 · ${new Date(thread.lastAt).toLocaleString()}`}</span>
       </div>
-      {thread.items.map(item => <MessageRow key={`${item.accountId}:${item.key}`} item={item}
+      {!collapsed.includes(thread.threadKey) && thread.items.map(item => <MessageRow key={`${item.accountId}:${item.key}`} item={item}
         active={activeKey === item.key} picked={pickedKeys.includes(item.key)} busy={busy} t={t}
         onOpen={openMessage} onMark={markMessage} onDelete={removeMessage} onPick={pickMessage} />)}
     </article>)
 
-  const composeCard = compose ? <div className={css.card}>
+  const composeCard = compose ? <div className={css.card}
+    onKeyDown={(event: React.KeyboardEvent<HTMLDivElement>) => {
+      // Ctrl/Cmd+Enter 立即发送，与常见邮件客户端一致。
+      if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && String(compose.to).trim() !== '') {
+        event.preventDefault()
+        void submitCompose(true)
+      }
+    }}>
     <h3 className={css.sectionTitle}>{t('mailCompose')}</h3>
     <div className={css.grid2}>
       <Field label={t('mailAccount')}>
@@ -1392,9 +1952,9 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
       <Input value={String(compose.subject)} onChange={onComposeSubject} />
     </Field>
     <Field label={t('body')}>
-      <textarea value={String(compose.body)} className={css.textarea}
-        onChange={(event: ChangeEvent<HTMLTextAreaElement>) => {
-          setCompose(current => current ? { ...current, body: event.target.value } : current)
+      <RichEditor value={String(compose.body ?? '')} t={t}
+        onChange={(html) => {
+          setCompose(current => current ? { ...current, body: html } : current)
         }} />
     </Field>
     <div className={css.section}>
@@ -1443,8 +2003,13 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
       <div className={css.actions}>
         <Button size="sm" disabled={busy} onClick={() => { editAccount(account) }}>{t('edit')}</Button>
         <Button size="sm" disabled={busy} onClick={() => { void removeAccount(account) }}>{t('delete')}</Button>
+        <Button size="sm" variant={account.enabled ? 'outline' : 'primary'} disabled={busy}
+          onClick={() => { void setAccountEnabled(account, !account.enabled) }}>
+          {account.enabled ? t('mailAccountEnabled') : t('mailAccountDisabled')}
+        </Button>
         <Button size="sm" disabled={busy} onClick={testCurrentAccount}>{t('testMail')}</Button>
         <Button size="sm" disabled={busy} onClick={syncCurrentAccount}>{t('syncMail')}</Button>
+        <Button size="sm" variant="outline" onClick={exportMailboxData}>{t('mailExportData')}</Button>
       </div>
     </div>
     {(account.lastErrorText || account.lastErrorCode) && <p className={css.error}>{account.lastErrorText || account.lastErrorCode}</p>}
@@ -1460,6 +2025,62 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
         <Checkbox checked={automation.actions.includes('SUMMARY')} label={t('mailSummary')} onChange={setAutomationSummary} />
         <Checkbox checked={automation.actions.includes('DRAFT')} label={t('mailDraft')} onChange={setAutomationDraft} />
       </div>}
+      {automation && <div className={css.grid2}>
+        <Field label={t('mailSyncInterval')}>
+          <select className={css.select} value={String(automation.intervalMinutes)}
+            onChange={(event: ChangeEvent<HTMLSelectElement>) => {
+              void run(() => mail('save-automation', { ...automation, id: account.id, intervalMinutes: Number(event.target.value) }))
+            }}>
+            {SYNC_INTERVALS.map(minutes => <option key={minutes} value={minutes}>{intervalLabel(minutes, t)}</option>)}
+          </select>
+        </Field>
+        <Field label={t('mailReplyMode')}>
+          <select className={css.select} value={automation.replyMode}
+            onChange={(event: ChangeEvent<HTMLSelectElement>) => {
+              void run(() => mail('save-automation', { ...automation, id: account.id, replyMode: event.target.value }))
+            }}>
+            <option value="draft">{t('mailReplyModeDraft')}</option>
+            <option value="send">{t('mailReplyModeSend')}</option>
+          </select>
+        </Field>
+      </div>}
+      {automation && <div className={css.row}>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => {
+          void run(async () => {
+            const result = await mail<{ created: boolean; id: string }>('schedule-sync', {
+              id: account.id, intervalMinutes: automation.intervalMinutes,
+            })
+            setNotice(`${t('mailScheduleCreated')} ${result.id}`)
+          })
+        }}>{t('mailCreateSyncTask')}</Button>
+        <span className={css.muted}>{t('mailCreateSyncTaskHint')}</span>
+      </div>}
+      {automation && <div className={css.field} role="group" aria-label={t('mailSkillPacks')}>
+        <span className={css.fieldLabel}>{t('mailSkillPacks')}</span>
+        <div className={css.checkRow}>
+          {skillCatalog.length === 0
+            ? <span className={css.muted}>{t('mailNoSkillPacks')}</span>
+            : skillCatalog.map(skill => <Checkbox key={skill.name} label={skill.name}
+              title={skill.description}
+              checked={automation.skills.includes(skill.name)}
+              onChange={(next) => {
+                const skills = next
+                  ? [...automation.skills, skill.name]
+                  : automation.skills.filter(name => name !== skill.name)
+                void run(() => mail('save-automation', { ...automation, id: account.id, skills }))
+              }} />)}
+        </div>
+      </div>}
+      {automation && <Field label={t('mailReplyPrompt')}>
+        <textarea className={css.textarea} style={{ minHeight: 80 }}
+          value={automationInstruction}
+          placeholder={t('mailReplyPromptPlaceholder')}
+          onChange={(event: ChangeEvent<HTMLTextAreaElement>) => { setAutomationInstruction(event.target.value) }}
+          onBlur={() => {
+            if (automationInstruction === automation.instruction) return
+            void run(() => mail('save-automation', { ...automation, id: account.id, instruction: automationInstruction }))
+          }} />
+      </Field>}
     </section>
 
     <section className={css.section}>
@@ -1502,8 +2123,27 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
       <p className={css.muted}>{t('mailContactsHint')}</p>
       {contacts.length
         ? contacts.map(contact => <ContactRow key={contact.address} contact={contact} busy={busy} t={t}
-          onRemove={removeContactRow} />)
+          groups={contactGroups} onGroup={changeContactGroup} onRemove={removeContactRow} />)
         : <Empty>{t('mailNoContacts')}</Empty>}
+    </section>
+
+    <section className={css.section}>
+      <h3 className={css.sectionTitle}>{`${t('mailBlockedRecipients')} · ${blockedList.length}`}</h3>
+      <p className={css.muted}>{t('mailBlockedHint')}</p>
+      <div className={css.row}>
+        <Input className={css.searchInput as string} placeholder="bad@example.com" aria-label={t('mailBlockedRecipients')}
+          value={blockAddress} onChange={(event: ChangeEvent<HTMLInputElement>) => { setBlockAddress(event.target.value) }} />
+        <Button size="sm" disabled={busy || blockAddress.trim() === ''} onClick={() => { void addBlocked() }}>{t('save')}</Button>
+      </div>
+      {blockedList.length
+        ? blockedList.map(entry => <div key={entry.address} className={css.listRow}>
+          <span>{`${entry.address}${entry.count > 1 ? ` ×${entry.count}` : ''}`}</span>
+          <span className={css.row}>
+            <span className={css.muted}>{entry.reason === 'manual' ? t('mailBlockedManual') : t('mailBlockedBounce')}</span>
+            <Button size="sm" disabled={busy} onClick={() => { void removeBlocked(entry.address) }}>{t('delete')}</Button>
+          </span>
+        </div>)
+        : <Empty>{t('mailNoBlocked')}</Empty>}
     </section>
 
     <section className={css.section}>
@@ -1517,6 +2157,65 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
           onChange={onTwinInput} />
         <Button size="sm" disabled={busy || !twinDraft.trim()} onClick={saveBinding}>{t('save')}</Button>
       </div>
+    </section>
+
+    <section className={css.section}>
+      <h3 className={css.sectionTitle}>{t('mailAiAssist')}</h3>
+      <p className={css.muted}>{t('mailAiAssistHint')}</p>
+      <div className={css.row}>
+        <Input className={css.searchInput as string} aria-label={t('mailAiRulePrompt')} placeholder={t('mailAiRulePrompt')}
+          value={aiDescription} onChange={(event: ChangeEvent<HTMLInputElement>) => { setAiDescription(event.target.value) }} />
+        <Button size="sm" disabled={busy || aiDescription.trim() === ''} onClick={() => { void runAi('ai-rule') }}>{t('mailAiRule')}</Button>
+      </div>
+      <div className={css.row}>
+        <Button size="sm" disabled={busy} onClick={() => { void runAi('ai-split') }}>{t('mailAiSplit')}</Button>
+        <Button size="sm" disabled={busy} onClick={() => { void runAi('ai-clean') }}>{t('mailAiClean')}</Button>
+        <Button size="sm" disabled={busy} onClick={() => { void runAi('ai-digest') }}>{t('mailAiDigest')}</Button>
+        <Button size="sm" disabled={busy} onClick={() => { void runAi('ai-style') }}>{t('mailAiStyle')}</Button>
+      </div>
+      <div className={css.row}>
+        <Input className={css.searchInput as string} aria-label={t('mailAiBriefingSubject')} placeholder={t('mailAiBriefingSubject')}
+          value={aiBriefingSubject} onChange={(event: ChangeEvent<HTMLInputElement>) => { setAiBriefingSubject(event.target.value) }} />
+        <Button size="sm" disabled={busy || aiBriefingSubject.trim() === ''} onClick={() => { void runAi('ai-briefing') }}>{t('mailAiBriefing')}</Button>
+      </div>
+      {aiResult !== null && <article className={css.tile}>
+        {aiResult.kind === 'rules' && (aiResult.rules ?? []).length === 0 && <p className={css.muted}>{t('mailAiNoResult')}</p>}
+        {aiResult.kind === 'rules' && (aiResult.rules ?? []).map((rule, index) => <div key={`${rule.name}-${index}`} className={css.listRow}>
+          <span>{`${rule.name} · ${rule.action}${rule.target ? ` → ${rule.target}` : ''}`}</span>
+          <Button size="sm" disabled={busy} onClick={() => { void adoptRule(rule) }}>{t('mailAiAdopt')}</Button>
+        </div>)}
+        {aiResult.kind === 'views' && (aiResult.views ?? []).length === 0 && <p className={css.muted}>{t('mailAiNoResult')}</p>}
+        {aiResult.kind === 'views' && (aiResult.views ?? []).map((view, index) => <div key={`${view.name}-${index}`} className={css.listRow}>
+          <span>{`${view.name}：${view.conditions.map(condition => condition.value === '' ? condition.kind : `${condition.kind}=${condition.value}`).join(view.matchAll ? ' 且 ' : ' 或 ')}`}</span>
+          <Button size="sm" {...(activeSplitView === view.name ? { variant: 'primary' as const } : {})}
+            onClick={() => { setActiveSplitView(current => current === view.name ? null : view.name) }}>
+            {activeSplitView === view.name ? t('cancel') : t('mailAiApplyView')}
+          </Button>
+        </div>)}
+        {aiResult.kind === 'archive' && (aiResult.archive ?? []).length === 0 && <p className={css.muted}>{t('mailAiNoResult')}</p>}
+        {aiResult.kind === 'archive' && (aiResult.archive ?? []).map(row => <p key={row.key} className={css.bodyText}>
+          {`${row.subject} · ${row.reason}`}
+        </p>)}
+        {aiResult.kind === 'text' && <pre className={css.bodyText} style={{ whiteSpace: 'pre-wrap' }}>{aiResult.text}</pre>}
+      </article>}
+
+      <h4 className={css.sectionTitle}>{t('mailAiHtml')}</h4>
+      <div className={css.grid2}>
+        <Field label={t('subject')}>
+          <Input value={aiHtmlTopic} onChange={(event: ChangeEvent<HTMLInputElement>) => { setAiHtmlTopic(event.target.value) }} />
+        </Field>
+        <Field label={t('mailAiHtmlIntent')}>
+          <Input value={aiHtmlIntent} onChange={(event: ChangeEvent<HTMLInputElement>) => { setAiHtmlIntent(event.target.value) }} />
+        </Field>
+      </div>
+      <div className={css.row}>
+        <Button size="sm" disabled={busy || aiHtmlTopic.trim() === ''} onClick={() => { void generateHtmlMail() }}>{t('mailAiHtmlGenerate')}</Button>
+        {aiHtmlResult !== null && <>
+          <Button size="sm" variant="primary" onClick={useHtmlMail}>{t('mailAiHtmlUse')}</Button>
+          <Button size="sm" onClick={() => { setAiHtmlResult(null) }}>{t('cancel')}</Button>
+        </>}
+      </div>
+      {aiHtmlResult !== null && <MailHtmlPreview html={aiHtmlResult.html} t={t} />}
     </section>
 
     <section className={css.section}>
@@ -1550,6 +2249,20 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
     </section>
 
     <section className={css.section}>
+      <h3 className={css.sectionTitle}>{`${t('mailMemories')} · ${memories.length}`}</h3>
+      <p className={css.muted}>{t('mailMemoriesHint')}</p>
+      {memories.length
+        ? memories.map(memory => <div key={memory.id} className={css.listRow}>
+          <span>{memory.content}</span>
+          <span className={css.row}>
+            {memory.scope !== '' && <span className={css.muted}>{memory.scope}</span>}
+            <Button size="sm" disabled={busy} onClick={() => { void forgetMemory(memory) }}>{t('delete')}</Button>
+          </span>
+        </div>)
+        : <Empty>{t('mailNoMemories')}</Empty>}
+    </section>
+
+    <section className={css.section}>
       <h3 className={css.sectionTitle}>{`${t('mailTasks')} · ${tasks.length}`}</h3>
       {tasks.length
         ? tasks.map(task => <div key={task.id} className={css.listRow}>
@@ -1567,7 +2280,7 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
   const folderPane = <aside className={css.folderPane} aria-label={t('mailAccounts')}>
     <div className={css.folderGroup}>
       <button type="button" aria-pressed={selected === ALL}
-        onClick={() => { setSelected(ALL); setMessage(null); setFolderPick('') }}
+        onClick={() => { selectAccount(ALL) }}
         className={css.folderItem}>
         <span className={css.folderName}>{t('mailUnifiedInbox')}</span>
         {totalUnread > 0 && <span className={css.badge}>{totalUnread}</span>}
@@ -1576,16 +2289,32 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
     <div className={css.folderGroup}>
       {accounts.map(item => <button key={item.id} type="button" aria-pressed={item.id === selected}
         onClick={() => { selectAccount(item.id); setMessage(null); setFolderPick('') }}
-        className={css.folderItem} title={item.email}>
+        className={css.folderItem} title={`${item.email}${item.lastSyncAt ? ` · ${t('mailLastSync')} ${new Date(item.lastSyncAt).toLocaleString()}` : ''}${item.lastErrorText ? ` · ${item.lastErrorText}` : ''}`}>
         <span className={css.folderName}>{item.name}</span>
-        {(item.unreadCount ?? 0) > 0 && <span className={css.badge}>{item.unreadCount}</span>}
+        {item.status === 'error'
+          ? <span className={css.errorDot} aria-label={item.lastErrorText || t('mailSyncFailed')} />
+          : (item.unreadCount ?? 0) > 0 && <span className={css.badge}>{item.unreadCount}</span>}
       </button>)}
     </div>
     {account && <div className={css.folderGroup}>
       <span className={css.folderGroupTitle}>{t('mailFolders')}</span>
-      {folderRows.map(folder => <button key={folder} type="button" aria-pressed={folderPick === folder}
-        onClick={() => { openAccountFolder(folder) }} className={css.folderItem}>
-        <span className={css.folderName}>{folder}</span>
+      <div className={css.folderActions}>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => { void mutateFolder(account, 'create') }}>
+          {t('mailNewFolder')}
+        </Button>
+        <Button size="sm" variant="ghost" disabled={busy || folderPick === ''}
+          onClick={() => { void mutateFolder(account, 'rename', folderRows.find(row => row.path === folderPick)) }}>
+          {t('mailRenameFolder')}
+        </Button>
+        <Button size="sm" variant="ghost" disabled={busy || folderPick === ''}
+          onClick={() => { void mutateFolder(account, 'delete', folderRows.find(row => row.path === folderPick)) }}>
+          {t('mailDeleteFolder')}
+        </Button>
+      </div>
+      {folderRows.map(row => <button key={row.path} type="button" aria-pressed={folderPick === row.path}
+        onClick={() => { openAccountFolder(row.path) }} className={css.folderItem}>
+        <span className={css.folderName}>{row.name}</span>
+        {(row.unseen ?? 0) > 0 && <span className={css.badge}>{row.unseen}</span>}
       </button>)}
       <Button size="sm" variant="ghost" disabled={busy} onClick={loadCurrentFolders}>{t('mailLoadFolders')}</Button>
     </div>}
@@ -1596,9 +2325,23 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
       <Input className={css.searchInput as string} placeholder={t('mailSearchPlaceholder')} value={query}
         onChange={onQueryInput} />
       <Button size="sm" disabled={busy} onClick={searchFirst}>{t('mailSearch')}</Button>
+      <Button size="sm" disabled={busy || query.trim() === ''} onClick={saveSearch}>{t('mailSaveSearch')}</Button>
+      {savedSearches.length > 0 && <select className={`${css.select} ${css.selectCompact}`} aria-label={t('mailSavedSearches')}
+        value="" onChange={(event: ChangeEvent<HTMLSelectElement>) => { applySavedSearch(event.target.value) }}>
+        <option value="">{t('mailSavedSearches')}</option>
+        {savedSearches.map(row => <option key={row.name} value={row.name}>{row.name}</option>)}
+      </select>}
       <Button size="sm" variant="primary" disabled={busy} onClick={composeInSelected}>{t('mailCompose')}</Button>
     </div>
     <div className={css.listToolbar}>
+      <label className={css.inlineLabel}>
+        <input type="checkbox" className={css.pickBox}
+          checked={visibleCount > 0 && pickedKeys.length >= visibleCount}
+          onChange={(event: ChangeEvent<HTMLInputElement>) => {
+            setPickedKeys(event.target.checked ? visibleKeys : [])
+          }} />
+        {t('mailSelectAll')}
+      </label>
       <select className={`${css.select} ${css.selectCompact}`} aria-label={t('mailSort')} value={sortBy}
         onChange={(event: ChangeEvent<HTMLSelectElement>) => { setSortBy(event.target.value as typeof sortBy) }}>
         <option value="time">{t('mailSortTime')}</option>
@@ -1620,7 +2363,21 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
       <Button size="sm" disabled={busy} onClick={() => { void runBatch('delete', true) }}>{t('mailDeleteMessage')}</Button>
       <Button size="sm" onClick={() => { setPickedKeys([]) }}>{t('cancel')}</Button>
     </div>}
-    <div className={css.listScroll}>
+    <div className={css.listScroll} tabIndex={0} role="listbox" aria-label={t('mailMessages')}
+      onKeyDown={(event: React.KeyboardEvent<HTMLDivElement>) => {
+        if (event.target !== event.currentTarget) return
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+        event.preventDefault()
+        if (visibleKeys.length === 0) return
+        const current = visibleKeys.indexOf(activeKey)
+        const step = event.key === 'ArrowDown' ? 1 : -1
+        const next = Math.min(Math.max(current === -1 ? 0 : current + step, 0), visibleKeys.length - 1)
+        const key = visibleKeys[next]
+        const item = (folderPick !== ''
+          ? folderMessages
+          : threads.flatMap(thread => thread.items)).find(row => row.key === key)
+        if (item !== undefined) void openMessage(item)
+      }}>
       {loading
         ? <div className={css.muted}>{t('loading')}</div>
         : folderPick !== ''
@@ -1637,7 +2394,9 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
   </div>
 
   const readPane = <div className={css.readPane}>
-    {composeCard ?? messageCard ?? <p className={css.muted}>{t('mailReadHint')}</p>}
+    {composeCard ?? messageCard ?? (busy && activeKey !== ''
+      ? <p className={css.muted} role="status">{t('loading')}</p>
+      : <p className={css.muted}>{t('mailReadHint')}</p>)}
   </div>
 
   let content: React.ReactNode
@@ -1653,9 +2412,9 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
       </div>
       <div className={css.actions}>
         <Button size="sm" disabled={busy || loading} onClick={refreshAll}>{t('refresh')}</Button>
+        <Button size="sm" disabled={busy || loading || accounts.length === 0} onClick={syncAllAccounts}>{t('syncMail')}</Button>
         <Button size="sm" variant="primary" disabled={accounts.length === 0} onClick={composeInSelected}>{t('mailCompose')}</Button>
-        <Button size="sm" variant={view === 'settings' ? 'primary' : 'outline'}
-          onClick={() => { setView(current => current === 'settings' ? 'mail' : 'settings') }}>
+        <Button size="sm" variant={view === 'settings' ? 'primary' : 'outline'} onClick={toggleView}>
           {view === 'settings' ? t('mailBackToMail') : t('mailAccountSettings')}
         </Button>
         <Button size="sm" onClick={toggleCreate}>{showCreate ? t('cancel') : t('addMailAccount')}</Button>
@@ -1731,6 +2490,10 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
       </div>
       <Checkbox checked={ruleDraft.matchHasAttachment === true} label={t('mailRuleAttachment')}
         onChange={setRuleAttachment} />
+      {['move', 'label', 'forward'].includes(String(ruleDraft.action)) && <Field label={ruleTargetLabel(String(ruleDraft.action), t)}>
+        <Input value={String(ruleDraft.target ?? '')} placeholder={ruleTargetPlaceholder(String(ruleDraft.action))}
+          onChange={onRuleTargetInput} />
+      </Field>}
       <div className={css.row}>
         <Button disabled={busy} onClick={saveRuleDraft}>{t('save')}</Button>
         <Button onClick={cancelRuleDraft}>{t('cancel')}</Button>

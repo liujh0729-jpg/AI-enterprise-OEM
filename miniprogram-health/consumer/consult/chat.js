@@ -51,6 +51,8 @@ Page({
         notice: session.message || "",
       });
       await this.pull(true);
+      // 只保留一个定时器：并发 onShow / 重试时先清旧的，避免叠加轮询。
+      this.stop();
       this.timer = setInterval(() => {
         if (!this.data.sending) this.pull(false);
       }, POLL_MS);
@@ -70,9 +72,14 @@ Page({
   },
 
   pull(reset) {
+    // 上一次请求未返回时跳过，慢网络下避免请求叠加。
+    if (this.pulling) return Promise.resolve();
+    this.pulling = true;
     return request({
       path: "/api/public/service-desk/open/messages/" + this.conversationId,
-      query: { token: this.token, afterId: reset ? 0 : this.lastId },
+      // 问诊令牌放请求头（x-desk-token），不进查询串与访问日志；后端 GET 路由头优先。
+      query: { afterId: reset ? 0 : this.lastId },
+      deskToken: this.token,
     })
       .then((data) => {
         const rows = ((data && data.messages) || []).map((row) => ({
@@ -97,12 +104,24 @@ Page({
         });
       })
       .catch((error) => {
+        // 401：core 已清会话，令牌不会再恢复，继续轮询只会每 3 秒重复失败。
+        if (error && error.code === 401) {
+          this.stop();
+          this.setData({
+            consulting: false,
+            error: "问诊会话已过期，请退出后重新进入",
+          });
+          return;
+        }
         if (reset) {
           this.setData({
             error: error.message || "会话消息加载失败，请稍后重试",
           });
           this.stop();
         }
+      })
+      .then(() => {
+        this.pulling = false;
       });
   },
 

@@ -30,6 +30,9 @@ export const ANONYMOUS_USER_ID_FILE_NAME = '.anonymous-user-id'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
+/** The id file is readable only by its owner: group and other bits stay clear. */
+const ID_FILE_MODE = 0o600
+
 /** Ambient hooks for locating and generating the id; every field has a default. */
 export interface AnonymousUserIdOptions {
   /** Environment consulted for `DSH_HOME`; defaults to `process.env`. */
@@ -76,7 +79,7 @@ export function getOrCreateAnonymousUserId(options: AnonymousUserIdOptions = {})
     const created = generate() as AnonymousUserId
     try {
       mkdirSync(dirname(file), { recursive: true })
-      writeFileSync(file, `${created}\n`, { encoding: 'utf8', flag: 'wx' })
+      writeFileSync(file, `${created}\n`, { encoding: 'utf8', flag: 'wx', mode: ID_FILE_MODE })
       id = created
     } catch {
       // A wx refusal (EEXIST) covers both a concurrent winner and a
@@ -86,7 +89,7 @@ export function getOrCreateAnonymousUserId(options: AnonymousUserIdOptions = {})
       id = readPersistedId(file)
       if (id === undefined) {
         try {
-          writeFileSync(file, `${created}\n`, 'utf8')
+          writeFileSync(file, `${created}\n`, { encoding: 'utf8', mode: ID_FILE_MODE })
         } catch (_homeUnwritable) {
           // An unwritable home only loses persistence: the fresh id stays in
           // memory, so this run still reports a consistent id.

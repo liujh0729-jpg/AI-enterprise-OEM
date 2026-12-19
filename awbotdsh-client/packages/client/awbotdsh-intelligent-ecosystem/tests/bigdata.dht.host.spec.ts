@@ -21,7 +21,8 @@ function reply(): { res: never; status: () => number; json: () => Record<string,
   return { res: res as never, status: () => status, json: () => (text ? JSON.parse(text) as Record<string, unknown> : {}) }
 }
 
-const FROM = { peerId: 'b'.repeat(40), endpoint: 'http://peer.example.com', publicKey: 'k' }
+const PEER = makeIdentity()
+const FROM = { peerId: PEER.peerId, endpoint: 'http://peer.example.com', publicKey: PEER.publicKeyBase64 }
 
 describe('kademlia routing', () => {
   it('computes xor distance and bucket index', () => {
@@ -48,6 +49,15 @@ describe('kademlia routing', () => {
     expect(table.prune(10, 1000)).toBe(1)
     expect(table.closest('bad-id')).toEqual([])
   })
+
+  it('returns bucket entries oldest first so callers ping the least recently seen node', () => {
+    const table = new RoutingTable('0'.repeat(40), () => 1000)
+    // 同一桶（首位不同）内按加入时间先后：新的先加入也不能挤到队首
+    table.touch({ id: '8' + '0'.repeat(39), endpoint: 'http://new', publicKey: 'k', lastSeen: 900 })
+    table.touch({ id: 'f' + '0'.repeat(39), endpoint: 'http://old', publicKey: 'k', lastSeen: 100 })
+    const index = bucketIndex('0'.repeat(40), 'f' + '0'.repeat(39))
+    expect(table.bucket(index).map(node => node.endpoint)).toEqual(['http://old', 'http://new'])
+  })
 })
 
 describe('signed records', () => {
@@ -62,6 +72,11 @@ describe('signed records', () => {
     expect(node.records.put(first)).toBe(false)
     expect(node.records.get(first.recordKey)?.version).toBe(2)
     expect(node.records.put({ ...second, version: 0 })).toBe(false)
+    // 网络来的更旧版本同样不能把本地较新的一份顶掉；同版本仍可覆盖
+    expect(node.records.put(first, true)).toBe(false)
+    expect(node.records.get(first.recordKey)?.version).toBe(2)
+    expect(node.records.put({ ...second, payload: { a: 3 } }, true)).toBe(true)
+    expect(node.records.get(first.recordKey)?.payload).toEqual({ a: 3 })
     expect(node.records.prune(Date.now() + 120_000)).toBe(1)
   })
 })
@@ -91,6 +106,22 @@ describe('dht server', () => {
     expect(unknown.status()).toBe(404)
     const skip = await handle(node, 'GET', '/p2p/health')
     expect(skip.handled).toBe(false)
+  })
+
+  it('rejects a from whose peerId is not derived from its publicKey', async () => {
+    const node = makeDht()
+    const victim = makeIdentity()
+    // 用自己的公钥冒充他人的 peerId
+    const impersonated = { ...FROM, peerId: victim.peerId }
+    const rejected = await handle(node, 'POST', '/p2p/dht/ping', { from: impersonated })
+    expect(rejected.status()).toBe(400)
+    expect(rejected.json()).toEqual({ error: '缺少合法的 from（peerId/publicKey）' })
+    // 被拒的请求不得进入路由表
+    expect(node.routing.closest(victim.peerId, 20).some(entry => entry.id === victim.peerId)).toBe(false)
+    const bogusKey = await handle(node, 'POST', '/p2p/dht/ping', { from: { ...FROM, publicKey: 'not-a-key' } })
+    expect(bogusKey.status()).toBe(400)
+    const honest = await handle(node, 'POST', '/p2p/dht/ping', { from: FROM })
+    expect(honest.json()).toEqual({ ok: true })
   })
 
   it('stores only records whose publisher matches the sender', async () => {
