@@ -92,6 +92,8 @@ export interface MailEngineDeps {
   }
   /** 附件保存目录；缺省时拒绝下载，避免把附件写到未知位置。 */
   attachmentsDir?: string
+  /** 邮件数据目录：本地保存的原文在它的 local 子目录下；缺省时该账号不保存原文。 */
+  dataDir?: string
 }
 
 /** 一端连接检查的结果。 */
@@ -415,6 +417,7 @@ export class MailEngine {
     const patch: Parameters<MailStore['patchAccount']>[1] = {}
     if (typeof input.signature === 'string') patch.signature = input.signature.slice(0, MAIL_LIMITS.signatureChars)
     if (typeof input.autoSend === 'boolean') patch.autoSend = input.autoSend
+    if (typeof input.keepLocal === 'boolean') patch.keepLocal = input.keepLocal
     if (input.autoSendDailyLimit !== undefined) {
       const limit = Math.round(Number(input.autoSendDailyLimit))
       patch.autoSendDailyLimit = Number.isFinite(limit)
@@ -555,6 +558,8 @@ export class MailEngine {
       })))
       store.touchContacts(id, mails.map(mail => ({ address: mail.fromAddress, name: mail.fromName })), new Date().toISOString())
     }
+    // 本地保存：原文写盘，服务器副本移入已删除文件夹。失败的邮件保持服务器原样并记下原因。
+    if (mails.length > 0 && account.keepLocal) await this.keepMailsLocal(account, mails, client)
     const persona = await this.persona(id)
     // 技能包正文在每轮开始读一次；缺失或读取失败只跳过该技能。
     const style: GenerationStyle = {}
@@ -654,6 +659,54 @@ export class MailEngine {
     store.recordOutcome(id, failed === 0 ? null : { code: 'GENERATE_FAILED', message: `${failed} 封邮件处理失败` })
     this.lastRun.set(id, Date.now())
     return { received: mails.length, drafted, failed }
+  }
+
+  /**
+   * 本地保存模式：把每封收到的邮件原文写成 .eml，再把服务器副本移入已删除文件夹。
+   *
+   * 顺序固定为「先落盘、后删云端」：删除失败时服务器仍保留原邮件，下一轮会重试；
+   * 写盘失败时不动服务器。单封失败只记一条失败记录，不影响其他邮件与本轮收信。
+   * @param account - 邮件所属账号。
+   * @param mails - 本轮收到的邮件（含原文）。
+   * @param client - 已连接的 IMAP 客户端；POP3 账号没有文件夹，只在落盘后关闭。
+   */
+  private async keepMailsLocal(account: MailAccount, mails: ReceivedMail[], client: ImapClientLike | undefined): Promise<void> {
+    const store = this.deps.store
+    const dir = this.deps.dataDir
+    const localDir = dir === undefined ? '' : join(dir, 'mailbox', 'local')
+    const trashOf = async (): Promise<string> => {
+      if (client === undefined) return ''
+      const folders = await listFolders(client).catch(() => [] as MailFolder[])
+      const trash = folders.find(row => /^\\?trash$/i.test((row.specialUse ?? '').replace(/^\\/, '')))
+        ?? folders.find(row => /trash|deleted|垃圾|已删除/i.test(`${row.name} ${row.path}`))
+      return trash?.path ?? ''
+    }
+    const trash = mails.length > 0 ? await trashOf() : ''
+    for (const mail of mails) {
+      try {
+        if (localDir === '' || mail.raw === undefined) throw new Error('缺少邮件数据目录或原文，无法保存到本地')
+        mkdirSync(localDir, { recursive: true })
+        const file = `${account.id}-${mail.key.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80)}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.eml`
+        writeFileSync(join(localDir, file), mail.raw)
+        store.addLocalMail({
+          accountId: account.id, key: mail.key, subject: mail.subject, fromAddress: mail.fromAddress,
+          fromName: mail.fromName, receivedAt: mail.receivedAt, folder: 'INBOX', file,
+        })
+        if (client !== undefined) await deleteByKey(client, mail.key, 'INBOX', trash)
+        store.addRecord({
+          accountId: account.id, key: mail.key, subject: mail.subject, fromAddress: mail.fromAddress,
+          action: 'KEEP_LOCAL', receivedAt: mail.receivedAt, status: 'done',
+          summary: client === undefined ? '已保存到本地' : trash !== '' ? '已保存到本地，服务器副本移入已删除' : '已保存到本地，服务器副本已删除',
+          errorCode: null,
+        })
+      } catch (error) {
+        store.addRecord({
+          accountId: account.id, key: mail.key, subject: mail.subject, fromAddress: mail.fromAddress,
+          action: 'KEEP_LOCAL', receivedAt: mail.receivedAt, status: 'failed',
+          summary: null, errorCode: reason(error).slice(0, 64),
+        })
+      }
+    }
   }
 
   /** 自动回复：开关、每日上限、自动邮件与同一发件人 24 小时冷却共同决定是否寄出。 */

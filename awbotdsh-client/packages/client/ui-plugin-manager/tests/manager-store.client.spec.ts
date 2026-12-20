@@ -2530,7 +2530,8 @@ it('reads declared update sources on load, overlaps no read, and keeps entries w
   await controller.load()
   expect(state().updates.entries).toEqual([SOURCE_ENTRY])
   expect(state().updates.phase).toBe('done')
-  expect(listPluginUpdates).toHaveBeenCalledWith(false)
+  // Load already asks past the Host cache, so a just-published plugin is visible.
+  expect(listPluginUpdates).toHaveBeenCalledWith(true)
   const held = deferred<UpdatesAnswer>()
   listPluginUpdates.mockReturnValueOnce(held.promise)
   face.checkUpdates()

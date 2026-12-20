@@ -12,6 +12,7 @@ import { useCallback, useEffect, useState } from "react";
 import { communityApi } from "@/api/community";
 import { EmptyState, Notice, Panel, PillTabs } from "@/components/ui/panel";
 import { RawImg } from "@/components/ui/raw-img";
+import { DEFAULT_COVER_SRC } from "@/lib/brand";
 import type {
   CommunityCategory,
   CommunityCategoryRow,
@@ -37,30 +38,27 @@ const SORTS: { key: SortKey; label: string }[] = [
   { key: "new", label: "最新" },
 ];
 
-/** 卡片封面：没有图时留一块同比例的浅底，保证整屏卡片高度一致（瀑布会打乱扫视节奏）。 */
+/** 卡片封面：没有图时用黑底白字 AIPDD 的默认封面，保证整屏卡片高度一致（瀑布会打乱扫视节奏）。 */
 function Cover({ row }: { row: CommunityWorkflowCard }) {
+  const cover = row.covers.find((item) => typeof item === "string" && item.trim() !== "");
   return (
     <div
       style={{
         height: 150,
         borderRadius: 10,
         overflow: "hidden",
-        background: "#f5f5f5",
+        background: "#000",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
       }}
     >
-      {row.covers.length ? (
-        <RawImg
-          src={row.covers[0]}
-          alt={row.title}
-          loading="lazy"
-          style={{ width: "100%", height: "100%", objectFit: "cover" }}
-        />
-      ) : (
-        <span className="text-12 muted">{row.mediaType === "video" ? "视频工作流" : "暂无封面"}</span>
-      )}
+      <RawImg
+        src={cover || DEFAULT_COVER_SRC}
+        alt={cover ? row.title : "AIPDD"}
+        loading="lazy"
+        style={{ width: "100%", height: "100%", objectFit: cover ? "cover" : "contain" }}
+      />
     </div>
   );
 }

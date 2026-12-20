@@ -10,7 +10,7 @@ const account: MailAccount = {
   id: 'a1', name: '工作邮箱', email: 'me@corp.test', protocol: 'IMAP', encryption: 'SSL',
   imapHost: 'imap.corp.test', imapPort: 993, smtpHost: null, smtpPort: null, enabled: true, status: 'active',
   hasIncomingSecret: false, hasOutgoingSecret: false, lastErrorCode: null, lastErrorText: null,
-  signature: '', lastSyncAt: null, unreadCount: 0, autoSend: false, autoSendDailyLimit: 0,
+  signature: '', lastSyncAt: null, unreadCount: 0, autoSend: false, autoSendDailyLimit: 0, keepLocal: false,
   autoSentDay: '', autoSentCount: 0, createdAt: '2026-12-01T00:00:00.000Z',
 }
 

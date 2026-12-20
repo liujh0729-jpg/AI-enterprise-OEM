@@ -108,6 +108,7 @@ export async function createMailWiring(options: {
     store,
     secrets,
     channels,
+    dataDir: options.dataDir,
     generation: createGeneration(options.llm),
     parse: messageParser(libs.parse),
     personas: async () => (options.knowledge === undefined ? [] : options.knowledge.personas()),

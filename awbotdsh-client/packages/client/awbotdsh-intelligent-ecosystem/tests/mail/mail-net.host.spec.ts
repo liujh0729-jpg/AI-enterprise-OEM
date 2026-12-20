@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   buildDraftRaw,
   firstSender, flattenUids, MAIL_PORTS, plainBody, probeIncoming, probeOutgoing, receiveImap, receivePop3,
-  searchImap, sendViaSmtp, createFolder, deleteFolder, listFolders, renameFolder,
+  searchImap, sendViaSmtp, createFolder, deleteFolder, listFolders, renameFolder, listFolderMessages,
   type ImapClientLike, type ImapFetchLike, type ParsedMessage, type PopLines, type SmtpTransportLike,
 } from '../../src/mail/mail-net.ts'
 import { fetchStream } from './fetch-stream.ts'
@@ -29,6 +29,7 @@ const account = (patch: Partial<MailAccount> = {}): MailAccount => ({
   unreadCount: 0,
   autoSend: false,
   autoSendDailyLimit: 0,
+  keepLocal: false,
   autoSentDay: '',
   autoSentCount: 0,
   createdAt: '2026-12-01T00:00:00.000Z',
@@ -290,6 +291,21 @@ describe('sendViaSmtp', () => {
 })
 
 describe('folder listing and mutations', () => {
+  it('puts standard folders first and keeps the server order within a rank', async () => {
+    const { client } = imapClient([])
+    client.list = async () => [
+      { path: 'Projects', name: 'Projects' },
+      { path: 'Other', name: 'Other' },
+      { path: 'Deleted Messages', name: 'Deleted Messages' },
+      { path: 'Drafts', name: 'Drafts', specialUse: '\\Drafts' },
+      { path: 'Sent Messages', name: 'Sent Messages' },
+      { path: 'INBOX', name: 'INBOX' },
+    ]
+    expect((await listFolders(client)).map(row => row.path)).toEqual([
+      'INBOX', 'Drafts', 'Sent Messages', 'Deleted Messages', 'Projects', 'Other',
+    ])
+  })
+
   it('lists folders with their status unread count, skipping rows without a path', async () => {
     const { client } = imapClient([])
     client.list = async () => [{ path: 'INBOX', name: 'INBOX' }, { name: '无路径' }, { path: 'Archive', name: 'Archive' }]
@@ -456,5 +472,53 @@ describe('server-side search', () => {
       logout: vi.fn(async () => undefined),
     }
     expect(await searchImap(client, '   ')).toEqual([])
+  })
+})
+
+describe('listFolderMessages', () => {
+  it('consumes the whole fetch stream and keeps one row per uid', async () => {
+    let consumed = 0
+    const client: ImapClientLike = {
+      connect: vi.fn(async () => undefined),
+      mailboxOpen: vi.fn(async () => ({})),
+      search: vi.fn(async () => [[7]]),
+      // imapflow 的 fetch 是流式的：提前在 for await 里 return 会让后面的消息被丢弃。
+      fetch: async function* (sequence: string) {
+        if (sequence !== '7') return
+        for (const row of [
+          { uid: 7, flags: new Set<string>(), envelope: { subject: '第一段', from: [{ address: 'a@b.test', name: 'A' }] } },
+          { uid: 7, flags: new Set(['\\Seen']), envelope: { subject: '第二段', from: [{ address: 'a@b.test', name: 'A' }] } },
+        ] as ImapFetchLike[]) { consumed += 1; yield row }
+      },
+      messageFlags: vi.fn(async () => undefined),
+      logout: vi.fn(async () => undefined),
+    }
+    const rows = await listFolderMessages(client, async () => message({ from: { value: [{ address: 'a@b.test', name: 'A' }] } }), 'INBOX', 20)
+    expect(consumed).toBe(2)
+    expect(rows).toEqual([{
+      key: 'mid:<m1@corp.test>', uid: '7', subject: '标题', fromAddress: 'a@b.test', fromName: 'A',
+      text: '正文', html: '', receivedAt: '2026-12-05T08:00:00.000Z', unread: false, starred: false,
+      hasAttachments: false, autoMail: false,
+    }])
+  })
+
+  it('keeps the folder readable when one message fails to parse', async () => {
+    const client: ImapClientLike = {
+      connect: vi.fn(async () => undefined),
+      mailboxOpen: vi.fn(async () => ({})),
+      search: vi.fn(async () => [[1, 2]]),
+      fetch: sequence => fetchStream([
+        { uid: Number(sequence), source: new TextEncoder().encode(`raw-${sequence}`), envelope: { subject: `邮件${sequence}` } },
+      ].filter(row => String(row.uid) === sequence) as ImapFetchLike[]),
+      messageFlags: vi.fn(async () => undefined),
+      logout: vi.fn(async () => undefined),
+    }
+    const parse = async (raw: Uint8Array): Promise<ParsedMessage> => {
+      if (new TextDecoder().decode(raw) === 'raw-1') throw new Error('坏邮件')
+      return { ...message(), messageId: '', subject: '' }
+    }
+    const rows = await listFolderMessages(client, parse, 'INBOX', 20)
+    expect(rows.map(row => row.key)).toEqual(['uid:INBOX:1', 'uid:INBOX:2'])
+    expect(rows.map(row => row.subject)).toEqual(['邮件1', '邮件2'])
   })
 })

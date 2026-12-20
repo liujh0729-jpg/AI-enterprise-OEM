@@ -31,6 +31,8 @@ export interface ReceivedMail {
   readReceiptRequested?: boolean
   /** 自动邮件（no-reply、邮件列表、批量通知）：自动回复必须跳过。 */
   autoMail: boolean
+  /** 原始报文（.eml）；需要本地保存的调用方用它落盘，其余场景不必读。 */
+  raw?: Uint8Array
 }
 
 /** 解析后的一封邮件：头字段、纯文本与 HTML 正文。 */
@@ -352,6 +354,7 @@ export async function receiveImap(
     let starred = false
     let hasAttachments = false
     let lastParsed: ParsedMessage = {}
+    let source: Uint8Array | undefined
     for await (const item of client.fetch(String(uid), { uid: true, envelope: true, flags: true, source: true, bodyStructure: true })) {
       const flags = item.flags instanceof Set ? [...item.flags] : item.flags ?? []
       unread = !flags.includes('\\Seen')
@@ -360,6 +363,7 @@ export async function receiveImap(
       from = firstSender(item.envelope?.from)
       received = stamp(item.envelope?.date)
       hasAttachments = hasAttachmentParts(item.bodyStructure)
+      if (item.source !== undefined && item.source !== null) source = item.source
       const parsed = await parse(item.source ?? new Uint8Array())
       lastParsed = parsed
       messageId = clip(parsed.messageId, 300)
@@ -371,6 +375,7 @@ export async function receiveImap(
     mails.push({
       key, uid: String(uid), subject, fromAddress: from.address, fromName: from.name, text, html: htmlBody(lastParsed),
       receivedAt: received, unread, starred, hasAttachments, autoMail: autoMailFromHeaders(lastParsed),
+      ...(source === undefined ? {} : { raw: source }),
     })
     const seenWanted = options.markSeen === undefined
       ? options.autoRead
@@ -561,6 +566,18 @@ export interface MailFolder {
   unseen?: number
 }
 
+/** 标准文件夹的排列次序：收件箱、草稿、已发送、已删除、垃圾邮件、归档在最前，其余保持服务器顺序。 */
+const FOLDER_ORDER = [/draft/i, /sent|outbox/i, /trash|deleted|\bbin\b/i, /junk|spam/i, /archive/i]
+
+/** 文件夹排序权重：命中越靠前的标准语义权重越小，认不出的排在标准文件夹之后。 */
+function folderRank(folder: MailFolder): number {
+  // 收件箱排在所有标准文件夹之前；其子文件夹（INBOX.xxx）按普通文件夹处理。
+  if (folder.path.toLowerCase() === 'inbox') return -1
+  const probe = `${folder.specialUse ?? ''} ${folder.name} ${folder.path}`
+  const index = FOLDER_ORDER.findIndex(pattern => pattern.test(probe))
+  return index === -1 ? FOLDER_ORDER.length : index
+}
+
 /** 列出服务端文件夹；客户端不支持时抛中文原因。 */
 export async function listFolders(client: ImapClientLike): Promise<MailFolder[]> {
   if (client.list === undefined) throw new Error('当前邮箱不支持文件夹列表')
@@ -582,7 +599,11 @@ export async function listFolders(client: ImapClientLike): Promise<MailFolder[]>
       }
     }))
   }
+  // 稳定排序：同权重保持服务器给出的顺序。
   return folders
+    .map((folder, index) => ({ folder, index }))
+    .sort((left, right) => folderRank(left.folder) - folderRank(right.folder) || left.index - right.index)
+    .map(entry => entry.folder)
 }
 
 /**
@@ -744,28 +765,35 @@ export async function listFolderMessages(
   const found = await client.search({ all: true }, { uid: true })
   const mails: ReceivedMail[] = []
   for (const uid of flattenUids(found, limit)) {
+    // 取最新一封：fetch 是流式的，必须把整条流消费完，
+    // 在 for await 里提前返回会让 imapflow 丢弃剩余消息。
+    let latest: ImapFetchLike | null = null
     for await (const item of client.fetch(String(uid), {
       uid: true, envelope: true, flags: true, source: true, bodyStructure: true,
     })) {
-      const flags = item.flags instanceof Set ? [...item.flags] : item.flags ?? []
-      const from = firstSender(item.envelope?.from)
-      const parsed = await parse(item.source ?? new Uint8Array())
-      const messageId = clip(parsed.messageId, 300)
-      mails.push({
-        key: messageId === '' ? `uid:${folder}:${uid}` : `mid:${messageId}`,
-        uid: String(uid),
-        subject: clip(parsed.subject, MAIL_LIMITS.subjectChars) || clip(item.envelope?.subject, MAIL_LIMITS.subjectChars),
-        fromAddress: from.address,
-        fromName: from.name,
-        text: clip(parsed.text, 300),
-        html: htmlBody(parsed),
-        receivedAt: stamp(parsed.date ?? item.envelope?.date),
-        unread: !flags.includes('\\Seen'),
-        starred: flags.includes('\\Flagged'),
-        hasAttachments: hasAttachmentParts(item.bodyStructure),
-        autoMail: autoMailFromHeaders(parsed),
-      })
+      latest = item
     }
+    if (latest === null) continue
+    const flags = latest.flags instanceof Set ? [...latest.flags] : latest.flags ?? []
+    const from = firstSender(latest.envelope?.from)
+    // 单封解析失败只跳过这一封，不让一个坏邮件拖垮整个文件夹。
+    let parsed: ParsedMessage = {}
+    try { parsed = await parse(latest.source ?? new Uint8Array()) } catch { parsed = {} }
+    const messageId = clip(parsed.messageId, 300)
+    mails.push({
+      key: messageId === '' ? `uid:${folder}:${uid}` : `mid:${messageId}`,
+      uid: String(uid),
+      subject: clip(parsed.subject, MAIL_LIMITS.subjectChars) || clip(latest.envelope?.subject, MAIL_LIMITS.subjectChars),
+      fromAddress: from.address,
+      fromName: from.name,
+      text: clip(parsed.text, 300),
+      html: htmlBody(parsed),
+      receivedAt: stamp(parsed.date ?? latest.envelope?.date),
+      unread: !flags.includes('\\Seen'),
+      starred: flags.includes('\\Flagged'),
+      hasAttachments: hasAttachmentParts(latest.bodyStructure),
+      autoMail: autoMailFromHeaders(parsed),
+    })
   }
   return mails
 }

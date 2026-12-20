@@ -5,7 +5,7 @@
  * 口令由 Host 写入宿主凭据服务，面板只提交一次、不读回。正文只在打开邮件时实时读取。
  */
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
-import { Button, Checkbox, Input } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, Checkbox, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { NS as InsightNS } from './locales.ts'
 import { MAIL_PROVIDER_PRESETS, type MailProviderPreset } from './mail-providers.ts'
@@ -38,6 +38,8 @@ interface MailAccount {
   unreadCount?: number
   autoSend?: boolean
   autoSendDailyLimit?: number
+  /** 收信后保存原文到本地，并把服务器副本移入已删除文件夹。 */
+  keepLocal?: boolean
   processed24h?: number
 }
 interface MailRecord {
@@ -215,6 +217,21 @@ function writeSavedSearches(rows: SavedSearch[]): void {
   } catch {
     // 隐私模式或存储已满：保存搜索只是便利功能。
   }
+}
+
+/**
+ * 文件夹显示名：服务器常返回英文路径（INBOX、Sent Messages…），按语义映射成中文；
+ * 认不出时保留原名。操作始终用真实 path，不用显示名。
+ */
+function folderLabel(folder: { path: string; name: string; specialUse?: string }, t: Translate): string {
+  const probe = `${folder.specialUse ?? ''} ${folder.name} ${folder.path}`.toLowerCase()
+  if (/^inbox\b/.test(folder.path.toLowerCase()) || /\binbox\b/.test(probe)) return t('mailFolderInbox')
+  if (/draft|草稿/.test(probe)) return t('mailFolderDrafts')
+  if (/sent|已发送|发件箱|outbox/.test(probe)) return t('mailFolderSent')
+  if (/trash|deleted|已删除|bin\b|垃圾箱/.test(probe)) return t('mailFolderTrash')
+  if (/junk|spam|垃圾邮件/.test(probe)) return t('mailFolderJunk')
+  if (/archive|存档|归档/.test(probe)) return t('mailFolderArchive')
+  return folder.name || folder.path
 }
 
 /** 收信间隔候选（分钟）：引擎允许 5–1440。 */
@@ -698,6 +715,9 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
   const [folderRows, setFolderRows] = useState<MailFolder[]>([])
   const [folderPick, setFolderPick] = useState('')
   const [folderMessages, setFolderMessages] = useState<MailIndexItem[]>([])
+  /** 打开中的文件夹是否仍在读取；失败原因单独记，避免中栏只显示「没有邮件」。 */
+  const [folderLoading, setFolderLoading] = useState(false)
+  const [folderError, setFolderError] = useState('')
   const [showCreate, setShowCreate] = useState(false)
   /** 主视图：Foxmail 式邮件三栏，或账号/自动化设置页。 */
   const [view, setView] = useState<'mail' | 'settings'>('mail')
@@ -712,7 +732,7 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
   const [attachPicked, setAttachPicked] = useState<Array<{ path: string; name: string; size: number; type: string }>>([])
   const [ruleDraft, setRuleDraft] = useState<Record<string, string | boolean> | null>(null)
   const [templateDraft, setTemplateDraft] = useState<Record<string, string> | null>(null)
-  const [meta, setMeta] = useState({ signature: '', autoSend: false, autoSendDailyLimit: '10' })
+  const [meta, setMeta] = useState({ signature: '', autoSend: false, autoSendDailyLimit: '10', keepLocal: false })
   const [twinDraft, setTwinDraft] = useState('')
   const [labels, setLabels] = useState<string[]>([])
   /** 原文对话框：邮件头 + 纯文本。 */
@@ -793,6 +813,7 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
           signature: current?.signature ?? '',
           autoSend: current?.autoSend === true,
           autoSendDailyLimit: String(current?.autoSendDailyLimit ?? 10),
+          keepLocal: current?.keepLocal === true,
         })
       } else {
         setRecords(EMPTY_PAGE); setDrafts([]); setBindings([]); setAutomation(null); setRules([])
@@ -1300,13 +1321,23 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
     finally { setBusy(false) }
   }, [message, t])
 
-  const loadFolders = useCallback(async (item: MailAccount): Promise<void> => {
+  const loadFolders = useCallback(async (id: string): Promise<void> => {
     setBusy(true); setError('')
     try {
-      setFolderRows(await mailList<MailFolder>('folders', { id: item.id }))
+      setFolderRows(await mailList<MailFolder>('folders', { id }))
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
     finally { setBusy(false) }
   }, [])
+
+  // 选中账号即加载文件夹：左栏默认显示收件箱、已发送、草稿箱等，不必先点「加载文件夹」。
+  // 只依赖账号 id 与协议：accounts 每次刷新都是新对象，依赖对象会反复清空已选文件夹。
+  const accountId = account?.id ?? ''
+  const accountProtocol = account?.protocol ?? ''
+  useEffect(() => {
+    setFolderRows([])
+    setFolderPick(''); setFolderMessages([]); setFolderError(''); setFolderLoading(false)
+    if (accountId !== '' && accountProtocol !== 'POP3') void loadFolders(accountId)
+  }, [accountId, accountProtocol, loadFolders])
 
   /** 文件夹增删改：名称用窗口 prompt 输入，成功后用引擎返回的列表刷新左栏。 */
   const mutateFolder = useCallback(async (
@@ -1339,8 +1370,8 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
     finally { setBusy(false) }
   }, [t])
 
-  const openFolder = useCallback(async (item: MailAccount, folder: string): Promise<void> => {
-    setBusy(true); setError(''); setFolderPick(folder)
+  const openFolder = useCallback(async (item: MailAccount, folder: string): Promise<void> => {    setBusy(true); setError(''); setFolderPick(folder)
+    setFolderLoading(true); setFolderError(''); setFolderMessages([])
     try {
       const rows = await mailList<Record<string, unknown>>('folder-messages', { id: item.id, folder, limit: 20 })
       const textOf = (value: unknown): string => (typeof value === 'string' ? value : '')
@@ -1356,8 +1387,10 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
         unread: row.unread === true,
         hasAttachments: row.hasAttachments === true,
       })))
-    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
-    finally { setBusy(false) }
+    } catch (cause) {
+      const reason = cause instanceof Error ? cause.message : String(cause)
+      setError(reason); setFolderError(reason)
+    } finally { setFolderLoading(false); setBusy(false) }
   }, [])
 
   const ruleActionLabel = (action: string): string => {
@@ -1574,6 +1607,7 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
     if (compose !== null && String(compose.to).trim() !== '' && !window.confirm(t('mailDiscardConfirm'))) return
     setCompose(null)
     setSelected(id); setMessage(null); setFolderMessages([]); setFolderPick('')
+    setFolderError(''); setFolderLoading(false)
   }, [compose, t])
   const editAccount = useCallback((item: MailAccount): void => { startEdit(item) }, [startEdit])
   const editDraftRow = useCallback((draft: MailDraft): void => { setDraftEdit(draft); setDraftTemplate('') }, [])
@@ -1650,10 +1684,16 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
     const value = event.target.value
     setMeta(current => ({ ...current, autoSendDailyLimit: value }))
   }, [])
+  /** 本地保存会删除云端副本：勾选时先确认，取消勾选不需要。 */
+  const setKeepLocal = useCallback((next: boolean): void => {
+    if (next && !window.confirm(t('mailKeepLocalConfirm'))) return
+    setMeta(current => ({ ...current, keepLocal: next }))
+  }, [t])
   const saveAccountMeta = useCallback((): void => {
     if (!account) return
     void run(() => mail('save-account-meta', {
       id: account.id, signature: meta.signature, autoSend: meta.autoSend, autoSendDailyLimit: meta.autoSendDailyLimit,
+      keepLocal: meta.keepLocal,
     }))
   }, [account, meta, run])
   const clearIndex = useCallback((): void => {
@@ -1663,11 +1703,15 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
       await mail('clear-index', { accountId: account.id })
     })
   }, [account, run, t])
-  const loadCurrentFolders = useCallback((): void => { if (account) void loadFolders(account) }, [account, loadFolders])
+  const loadCurrentFolders = useCallback((): void => { if (accountId !== '') void loadFolders(accountId) }, [accountId, loadFolders])
   const openAccountFolder = useCallback((folder: string): void => {
     if (!account) return
     void openFolder(account, folder)
   }, [account, openFolder])
+  const retryFolder = useCallback((): void => { openAccountFolder(folderPick) }, [folderPick, openAccountFolder])
+  /** 结果弹出层：错误与提示共用一套开合回调。 */
+  const dismissError = useCallback((): void => { setError('') }, [])
+  const dismissNotice = useCallback((): void => { setNotice('') }, [])
   const addRule = useCallback((): void => { setRuleDraft({ ...EMPTY_RULE }) }, [])
   const addTemplate = useCallback((): void => { setTemplateDraft({ ...EMPTY_TEMPLATE }) }, [])
   const onTwinInput = useCallback((event: ChangeEvent<HTMLInputElement>): void => { setTwinDraft(event.target.value) }, [])
@@ -2099,6 +2143,10 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
         <Button size="sm" disabled={busy} onClick={clearIndex}>{t('mailClearIndex')}</Button>
       </div>
       <p className={css.muted}>{t('mailAutoSendHint')}</p>
+      <div className={css.row}>
+        <Checkbox checked={meta.keepLocal} label={t('mailKeepLocal')} onChange={setKeepLocal} />
+      </div>
+      <p className={css.muted}>{t('mailKeepLocalHint')}</p>
     </section>
 
     <section className={css.section}>
@@ -2313,10 +2361,10 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
       </div>
       {folderRows.map(row => <button key={row.path} type="button" aria-pressed={folderPick === row.path}
         onClick={() => { openAccountFolder(row.path) }} className={css.folderItem}>
-        <span className={css.folderName}>{row.name}</span>
+        <span className={css.folderName}>{folderLabel(row, t)}</span>
         {(row.unseen ?? 0) > 0 && <span className={css.badge}>{row.unseen}</span>}
       </button>)}
-      <Button size="sm" variant="ghost" disabled={busy} onClick={loadCurrentFolders}>{t('mailLoadFolders')}</Button>
+      {folderRows.length === 0 && <Button size="sm" variant="ghost" disabled={busy} onClick={loadCurrentFolders}>{t('mailLoadFolders')}</Button>}
     </div>}
   </aside>
 
@@ -2381,13 +2429,20 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
       {loading
         ? <div className={css.muted}>{t('loading')}</div>
         : folderPick !== ''
-          ? folderMessages.length
-            ? <div className={css.threadGroup}>
-              {folderMessages.map(item => <MessageRow key={`${item.accountId}:${item.key}`} item={item}
-                active={activeKey === item.key} picked={pickedKeys.includes(item.key)} busy={busy} t={t}
-                onOpen={openMessage} onMark={markMessage} onDelete={removeMessage} onPick={pickMessage} />)}
-            </div>
-            : <Empty>{t('mailFolderEmpty')}</Empty>
+          ? folderLoading
+            ? <div className={css.muted}>{t('loading')}</div>
+            : folderError !== ''
+              ? <div className={css.folderFailure}>
+                <p className={css.error}>{`${t('mailFolderLoadFailed')}：${folderError}`}</p>
+                <Button size="sm" disabled={busy} onClick={retryFolder}>{t('mailFolderRetry')}</Button>
+              </div>
+              : folderMessages.length
+                ? <div className={css.threadGroup}>
+                  {folderMessages.map(item => <MessageRow key={`${item.accountId}:${item.key}`} item={item}
+                    active={activeKey === item.key} picked={pickedKeys.includes(item.key)} busy={busy} t={t}
+                    onOpen={openMessage} onMark={markMessage} onDelete={removeMessage} onPick={pickMessage} />)}
+                </div>
+                : <Empty>{t('mailFolderEmpty')}</Empty>
           : threadList.length ? threadList : <Empty>{t('mailNoMessages')}</Empty>}
     </div>
     {folderPick === '' && threads.length > 0 && <Button size="sm" disabled={busy} onClick={searchMore}>{t('mailLoadMore')}</Button>}
@@ -2420,8 +2475,16 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
         <Button size="sm" onClick={toggleCreate}>{showCreate ? t('cancel') : t('addMailAccount')}</Button>
       </div>
     </div>
-    {error && <p role="alert" className={css.error}>{error}</p>}
-    {notice && <p role="status" className={css.notice}>{notice}</p>}
+    {error && <Modal open title={t('mailDialogTitle')} tone="warning" closeLabel={t('mailDialogClose')}
+      onClose={dismissError}
+      footer={<Button variant="primary" onClick={dismissError}>{t('mailDialogClose')}</Button>}>
+      <p className={css.bodyText}>{error}</p>
+    </Modal>}
+    {notice && <Modal open title={t('mailDialogTitle')} closeLabel={t('mailDialogClose')}
+      onClose={dismissNotice}
+      footer={<Button variant="primary" onClick={dismissNotice}>{t('mailDialogClose')}</Button>}>
+      <p className={css.bodyText}>{notice}</p>
+    </Modal>}
 
     {showCreate && <form className={css.card} onSubmit={(event) => {
       event.preventDefault()

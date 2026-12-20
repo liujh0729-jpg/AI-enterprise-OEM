@@ -23,6 +23,7 @@ const base = { name: '工作邮箱', email: 'Me@Corp.test', imapHost: 'imap.corp
 const EMPTY_STATE = {
   version: 1, accounts: [], automations: [], bindings: [], records: [], drafts: [],
   index: [], rules: [], templates: [], contacts: [], autoReplied: [], labels: [], tasks: [], memories: [],
+  blocked: [], contactGroups: [], localMails: [],
 }
 
 describe('normalizeAccount', () => {

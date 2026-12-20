@@ -1302,7 +1302,9 @@ export class PluginManagerController {
           packages: sortPackages(bundles.value.map(bundle => packageView(bundle, plugins.value))),
         })
         this.dropStaleVersions()
-        void this.checkUpdates()
+        // Always ask past the Host's short cache: a plugin published minutes ago must show up
+        // on the next open or click, not after the cache expires.
+        void this.checkUpdates(true)
       } while (this.shouldRerun())
     } finally {
       this.inFlight = undefined

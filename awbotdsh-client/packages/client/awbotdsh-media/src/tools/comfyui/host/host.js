@@ -12,6 +12,9 @@ import { nativeToolSchema } from './tool-definitions.js';
 
 import { ComfyLauncher, pickWindowsPath } from './launcher.js';
 import { ComfyInstaller } from './installer.js';
+import { WorkflowMarketService } from '../../../market/market-service.js';
+import { clearCloudKey, cloudKeyStatus, saveCloudKey } from '../../../market/cloud-key.js';
+import { probeCloudKey } from '../../../market/adapters/cloud-source.js';
 
 export const name = 'dsh-comfyui-web';
 export const inject = ['tools', 'webServer'];
@@ -28,6 +31,8 @@ export async function applyHost(ctx, assets) {
   // 本地算力插件统一托管 ComfyUI 地址；未安装时退回自己的配置。
   const localCompute = ctx.get?.('awbotdshLocalCompute');
   const runtime = await new ComfyRuntime(join(home, 'comfyui', 'config.json'), { assets, url: localCompute?.comfyuiUrl?.() }).start();
+  // 工作流市场：本机来源直接读 ComfyUI userdata，云端来源用用户自己的 Comfy Cloud Key。
+  const market = new WorkflowMarketService(ctx, runtime);
   const launcher = await new ComfyLauncher(runtime, { picker: (kind, signal) => {
     const capability = ctx.get?.('directoryPicker')?.capability?.();
     return kind === 'folder' && capability?.kind === 'native' ? capability.pick(signal) : pickWindowsPath(kind, signal);
@@ -168,6 +173,26 @@ export async function applyHost(ctx, assets) {
           json(res, 200, result);
         }
         else if (body.op === 'command') { json(res, 200, await runtime.command(body.sessionId, body.action, body.args, undefined, body.clientId)); }
+        else if (body.op === 'marketList') {
+          json(res, 200, await market.list({
+            source: body.source === 'cloud' ? 'cloud' : 'local',
+            keyword: typeof body.keyword === 'string' ? body.keyword : '',
+            category: typeof body.category === 'string' ? body.category : '',
+            sort: ['recommend', 'hot', 'new'].includes(body.sort) ? body.sort : 'recommend',
+            page: Number(body.page) > 0 ? Math.trunc(Number(body.page)) : 1,
+            pageSize: Number(body.pageSize) > 0 ? Math.min(100, Math.trunc(Number(body.pageSize))) : 20,
+          }));
+        }
+        else if (body.op === 'marketCategories') { json(res, 200, await market.categories(body.source === 'cloud' ? 'cloud' : 'local')); }
+        else if (body.op === 'marketDetail') { json(res, 200, await market.detail(body.source === 'cloud' ? 'cloud' : 'local', String(body.id || ''))); }
+        else if (body.op === 'marketDownload') { json(res, 200, await market.download(body.source === 'cloud' ? 'cloud' : 'local', String(body.id || ''), body.overwrite === true)); }
+        else if (body.op === 'cloudKeyStatus') { json(res, 200, await cloudKeyStatus(ctx)); }
+        else if (body.op === 'cloudKeySave') {
+          const saved = await saveCloudKey(ctx, body.apiKey);
+          const probe = await probeCloudKey({ apiKey: String(body.apiKey || '') });
+          json(res, 200, { ...saved, verified: probe.ok, error: probe.error });
+        }
+        else if (body.op === 'cloudKeyClear') { json(res, 200, await clearCloudKey(ctx)); }
         else throw new Error('Unknown operation');
       } catch(e) { json(res, 400, { error: e.message }); }
     }

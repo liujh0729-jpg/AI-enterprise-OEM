@@ -2,6 +2,8 @@ import React from 'react';
 import { ImageLightbox } from '@deepseek-ai/dsh-client-ui-primitives';
 // ComfyUI 控制面唯一出口：路径、一次性 ticket、SSE 与媒体读取都在 ./api.js 收口。
 import { comfyApi, isComfyMediaUrl, openComfyTaskStream, readComfyMedia, requestComfyTicket } from './api.js';
+// 工作流市场（「创作」入口）：与状态页同页签切换。
+import { MarketView } from './market-view.js';
 const h = React.createElement;
 const { useState, useEffect, useRef, useSyncExternalStore } = React;
   const ID = 'dsh-comfyui-web';
@@ -216,6 +218,8 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
   "安装失败：{message}": "Install failed: {message}",
   "本地算力设置": "Shared compute settings",
   "在本地算力中设置 ComfyUI": "Set up ComfyUI under Shared compute",
+  "创作": "Create",
+  "浏览并下载工作流市场的内容": "Browse and download workflows from the market",
   "在 AWBotDSH 自带浏览器中打开 ComfyUI，可改节点、预览并让 AI 操作": "Open ComfyUI in AWBotDSH's bundled browser to edit nodes, preview results and let AI operate the workflow",
   "ComfyUI 在 AWBotDSH 自带浏览器中打开，本页只做状态、记录与设置。": "ComfyUI opens in AWBotDSH's bundled browser; this page keeps status, records and settings only."
 };
@@ -295,6 +299,7 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
     .dsh-comfy button:hover,.dsh-comfy-entry:hover,.dsh-comfy-open-settings:hover { background:#80808018; }
     .dsh-comfy button:focus-visible,.dsh-comfy-entry:focus-visible,.dsh-comfy-open-settings:focus-visible { outline:2px solid #48b08a; outline-offset:2px; }
     .dsh-comfy button:disabled { opacity:.55; cursor:default; }
+    .dsh-comfy-create[aria-pressed=true] { background:#80808020; border-color:#80808070; font-weight:600; }
     .dsh-comfy-entry { font-size:12px; display:flex; align-items:center; gap:6px; }
     .dsh-comfy-hint { flex:1 1 0; display:flex; align-items:center; justify-content:center; min-height:0; text-align:center; font-size:13px; line-height:1.8; opacity:.7; padding:24px; }
     .dsh-comfy-note { font-size:12px; background:#d28b3514; border:1px solid #d28b3540; border-radius:8px; padding:8px 12px; overflow-wrap:anywhere; }
@@ -817,6 +822,8 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
     const [drawer, setDrawer] = useState(null);
+    // 工作流市场与 ComfyUI 状态页同一个右侧页签内切换（「创作」按钮在最左边）。
+    const [view, setView] = useState('comfy');
     const imagePrivacy = useImagePrivacy();
     const mcpEnabled = connection?.mcp?.enabled !== false;
     const launcherConnected = connection?.launcher?.connected === true;
@@ -841,6 +848,10 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
     return h('section', { className: 'dsh-comfy', 'aria-label': t('ComfyUI 工作台') },
       h('style', null, CSS),
       h('div', { className: 'dsh-comfy-bar' },
+        // 「创作」在最左边：打开工作流市场（Comfy Cloud 创意社区），与状态页同页签切换。
+        h('button', { type: 'button', className: 'dsh-comfy-create', 'aria-pressed': view === 'market',
+          onClick: () => setView(current => current === 'market' ? 'comfy' : 'market'),
+          title: t('浏览并下载工作流市场的内容') }, t('创作')),
         h('span', { className: 'dsh-comfy-state', role: 'status' },
           h('i', { className: 'dsh-comfy-dot' + (!mcpEnabled ? ' off' : ready ? ' ready' : '') }), statusLabel),
         // 共享算力的 ComfyUI 由共享算力插件托管：设置与安装都在那边。
@@ -848,9 +859,9 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
         h('button', { type: 'button', onClick: () => { void launch() }, disabled: busy || !connection, title: t('在 AWBotDSH 自带浏览器中打开 ComfyUI，可改节点、预览并让 AI 操作') }, busy ? t('正在处理…') : t('启动')),
         h('button', { type: 'button', onClick: () => { setDrawer(null); setError(''); comfyApi(null, null).then(data => { setConnection(data); setUrl(data.url) }).catch(e => setError(e.message)); } }, t('刷新'))),
       error ? h('div', { className: 'dsh-comfy-note' }, h('p', { role: 'alert' }, userMessage(error)), diagnostics(error)) : null,
-      h('div', { className: 'dsh-comfy-hint' },
+      view === 'market' ? null : h('div', { className: 'dsh-comfy-hint' },
         h('span', null, launcherConnected ? t('ComfyUI 已就绪') : t('ComfyUI 未运行'), ' · ', t('ComfyUI 在 AWBotDSH 自带浏览器中打开，本页只做状态、记录与设置。'))),
-      h('div', { className: 'dsh-comfy-dock' },
+      view === 'market' ? null : h('div', { className: 'dsh-comfy-dock' },
         h('section', { id: 'comfy-history-' + clientId.current, className: 'dsh-comfy-drawer', hidden: drawer !== 'history', 'aria-label': t('改动历史') },
           drawer === 'history' && connection && sessionId && tab.visible ? h(EditHistory, { key: sessionId + ':' + connection.url, connection, sessionId, clientId: clientId.current, ready }) : null),
         h('section', { id: 'comfy-gallery-' + clientId.current, className: 'dsh-comfy-drawer', hidden: drawer !== 'gallery', 'aria-label': t('图片库') },
@@ -859,7 +870,8 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
         h('div', { className: 'dsh-comfy-dock-bar', role: 'group', 'aria-label': t('画布记录') },
           ...[['history', '改动历史'], ['gallery', '图片库']].map(([id, label]) => actionButton(label, { key: id,
             disabled: !connection || !sessionId, 'aria-expanded': drawer === id, 'aria-controls': 'comfy-' + id + '-' + clientId.current,
-            onClick: () => setDrawer(current => current === id ? null : id) })))));
+            onClick: () => setDrawer(current => current === id ? null : id) })))),
+      view === 'market' ? h(MarketView, { onBack: () => setView('comfy') }) : null);
   }
   function comfyOpenError(code, message) {
     const error = new Error(message || code);

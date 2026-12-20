@@ -15,7 +15,8 @@
     },
     "./package.json": "./package.json",
     "./cordis.patch.yml": "./cordis.patch.yml",
-    "./locale/*.json": "./locale/*.json"
+    "./locale/*.json": "./locale/*.json",
+    "./assets/*": "./lib/assets/*"
   },
   "dsh": {
     "id": "awbotdsh-media",
@@ -99,6 +100,7 @@
     "cordis.patch.yml",
     "icon.svg",
     "lib",
+    "lib/assets",
     "locale/*.json",
     "panel",
     "skill-assets",

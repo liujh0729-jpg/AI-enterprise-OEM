@@ -146,20 +146,26 @@ export function ServiceMarketAdminTab() {
                 </option>
               ))}
             </select>
-            <InputNumber
-              addonBefore="佣金 bps"
-              min={0}
-              max={10000}
-              value={categoryForm.commissionRateBps}
-              onChange={(value) => setCategoryForm({ ...categoryForm, commissionRateBps: Number(value || 0) })}
-            />
-            <InputNumber
-              addonBefore="保证金"
-              min={0}
-              addonAfter="积分"
-              value={categoryForm.depositPoints}
-              onChange={(value) => setCategoryForm({ ...categoryForm, depositPoints: Number(value || 0) })}
-            />
+            <Space.Compact>
+              <span style={{ padding: "0 8px", display: "inline-flex", alignItems: "center", border: "1px solid #d9d9d9", borderRight: 0, borderRadius: "6px 0 0 6px", background: "rgba(0,0,0,0.02)" }}>佣金 bps</span>
+              <InputNumber
+                min={0}
+                max={10000}
+                style={{ width: 120, borderRadius: "0 6px 6px 0" }}
+                value={categoryForm.commissionRateBps}
+                onChange={(value) => setCategoryForm({ ...categoryForm, commissionRateBps: Number(value || 0) })}
+              />
+            </Space.Compact>
+            <Space.Compact>
+              <span style={{ padding: "0 8px", display: "inline-flex", alignItems: "center", border: "1px solid #d9d9d9", borderRight: 0, borderRadius: "6px 0 0 6px", background: "rgba(0,0,0,0.02)" }}>保证金</span>
+              <InputNumber
+                min={0}
+                style={{ width: 120, borderRadius: 0 }}
+                value={categoryForm.depositPoints}
+                onChange={(value) => setCategoryForm({ ...categoryForm, depositPoints: Number(value || 0) })}
+              />
+              <span style={{ padding: "0 8px", display: "inline-flex", alignItems: "center", border: "1px solid #d9d9d9", borderLeft: 0, borderRadius: "0 6px 6px 0", background: "rgba(0,0,0,0.02)" }}>积分</span>
+            </Space.Compact>
             <Button type="primary" onClick={saveCategory}>保存</Button>
           </Space>
           <Table

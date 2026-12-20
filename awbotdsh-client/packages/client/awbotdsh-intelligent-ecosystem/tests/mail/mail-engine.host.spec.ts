@@ -39,6 +39,7 @@ const accountFixture = (patch: Partial<MailAccount> = {}): MailAccount => ({
   unreadCount: 0,
   autoSend: false,
   autoSendDailyLimit: 0,
+  keepLocal: false,
   autoSentDay: '',
   autoSentCount: 0,
   createdAt: '2026-12-01T00:00:00.000Z',

@@ -54,6 +54,7 @@ function harness(options: {
   smtp?: SmtpTransportLike
   parse?: MailEngineDeps['parse']
   attachmentsDir?: string
+  dataDir?: string
   schedule?: MailEngineDeps['schedule']
   skill?: MailEngineDeps['skill']
   listSkills?: MailEngineDeps['listSkills']
@@ -92,6 +93,7 @@ function harness(options: {
     knowledge: async () => '',
   }
   if (options.attachmentsDir !== undefined) deps.attachmentsDir = options.attachmentsDir
+  if (options.dataDir !== undefined) deps.dataDir = options.dataDir
   if (options.schedule !== undefined) deps.schedule = options.schedule
   if (options.skill !== undefined) deps.skill = options.skill
   if (options.listSkills !== undefined) deps.listSkills = options.listSkills
@@ -188,6 +190,40 @@ describe('MailEngine light index and compose', () => {
       .toEqual([{ path: 'INBOX', name: 'INBOX' }, { path: 'Archive', name: 'Archive' }])
     expect(await engine.handle('delete-folder', { id: 'a1', path: 'Archive' }))
       .toEqual([{ path: 'INBOX', name: 'INBOX' }])
+  })
+
+  it('saves received mail locally and moves the server copy to Deleted when the account asks for it', async () => {
+    const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'mail-local-')))
+    roots.push(dir)
+    const move = vi.fn(async () => undefined)
+    const client = Object.assign(imapRows([message(1, '合同', 'peer@other.test')]), {
+      list: async () => [
+        { path: 'INBOX', name: 'INBOX' },
+        { path: 'Deleted Messages', name: 'Deleted Messages', specialUse: '\\Trash' },
+      ],
+      messageMove: move,
+    })
+    const { engine, mailbox } = harness({ client, dataDir: dir })
+    mailbox.saveAccount({
+      id: 'a1', name: '工作邮箱', email: 'me@corp.test',
+      imapHost: 'imap.corp.test', smtpHost: 'smtp.corp.test', keepLocal: true,
+    })
+    await engine.sync('a1')
+    // 原文落在数据目录的 mailbox/local 下，服务器副本移入已删除文件夹。
+    const saved = mailbox.localMails('a1')
+    expect(saved).toHaveLength(1)
+    expect(readFileSync(join(dir, 'mailbox', 'local', saved[0]?.file ?? ''), 'utf8')).toBe('m1')
+    expect(move).toHaveBeenCalledWith('1', 'Deleted Messages')
+    expect(mailbox.state.records.filter(record => record.action === 'KEEP_LOCAL' && record.status === 'failed')).toEqual([])
+  })
+
+  it('leaves the server copy alone when local saving is off', async () => {
+    const move = vi.fn(async () => undefined)
+    const client = Object.assign(imapRows([message(1, '合同', 'peer@other.test')]), { messageMove: move })
+    const { engine, mailbox } = harness({ client })
+    await engine.sync('a1')
+    expect(mailbox.localMails('a1')).toEqual([])
+    expect(move).not.toHaveBeenCalled()
   })
 
   it('refuses to delete or rename INBOX and requires a folder name', async () => {

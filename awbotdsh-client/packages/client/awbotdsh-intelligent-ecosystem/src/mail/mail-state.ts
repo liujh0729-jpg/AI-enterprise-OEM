@@ -42,6 +42,8 @@ export interface MailAccount {
   autoSend: boolean
   /** 自动回复每日上限；0 视为上限关闭。 */
   autoSendDailyLimit: number
+  /** 收信后把邮件原文保存到本地，并把服务器上的副本移入已删除文件夹（默认关闭）。 */
+  keepLocal: boolean
   /** 当日已自动发送计数与日期（YYYY-MM-DD）。 */
   autoSentDay: string
   autoSentCount: number
@@ -231,6 +233,20 @@ export interface MailTask {
   createdAt: string
 }
 
+/** 本地保存的一封邮件原文：只存元数据，原文 .eml 在磁盘上。 */
+export interface MailLocalEntry {
+  accountId: string
+  key: string
+  subject: string
+  fromAddress: string
+  fromName: string
+  receivedAt: string
+  folder: string
+  /** 相对本地邮件目录的文件名。 */
+  file: string
+  savedAt: string
+}
+
 /** 落盘的完整状态。旧文件缺的集合按空处理，版本号保持 1 以便向前兼容。 */
 export interface MailState {
   version: 1
@@ -254,6 +270,8 @@ export interface MailState {
   blocked: MailBlockedRecipient[]
   /** 用户自定义的联系人分组名。 */
   contactGroups: string[]
+  /** 已保存到本地的完整邮件原文（.eml），文件名相对邮件数据目录的 local 子目录。 */
+  localMails: MailLocalEntry[]
 }
 
 /** 账号数量、记录保留量与文本长度上限，防止本地状态无限增长。 */
@@ -280,6 +298,8 @@ export const MAIL_LIMITS = {
   memories: 300,
   blocked: 2000,
   contactGroups: 100,
+  /** 本地保存的邮件原文条数：原文另存磁盘，这里只管元数据。 */
+  localMails: 5000,
 } as const
 
 const PROTOCOLS = ['IMAP', 'POP3'] as const
@@ -315,6 +335,7 @@ export interface MailAccountInput {
   readonly signature?: unknown
   readonly autoSend?: unknown
   readonly autoSendDailyLimit?: unknown
+  readonly keepLocal?: unknown
 }
 
 /** 校验并归一化一条账号记录；无效输入抛错，让面板显示可操作的原因。 */
@@ -350,6 +371,7 @@ export function normalizeAccount(input: MailAccountInput, existing?: MailAccount
     unreadCount: existing?.unreadCount ?? 0,
     autoSend: typeof input.autoSend === 'boolean' ? input.autoSend : existing?.autoSend ?? false,
     autoSendDailyLimit: dailyLimit(input.autoSendDailyLimit, existing?.autoSendDailyLimit ?? 10),
+    keepLocal: typeof input.keepLocal === 'boolean' ? input.keepLocal : existing?.keepLocal ?? false,
     autoSentDay: existing?.autoSentDay ?? '',
     autoSentCount: existing?.autoSentCount ?? 0,
     createdAt: existing?.createdAt ?? new Date().toISOString(),
@@ -421,9 +443,29 @@ function accountRow(value: unknown): MailAccount | undefined {
     unreadCount: Math.max(0, Math.floor(Number(row.unreadCount) || 0)),
     autoSend: row.autoSend === true,
     autoSendDailyLimit: dailyLimit(row.autoSendDailyLimit, 10),
+    keepLocal: row.keepLocal === true,
     autoSentDay: text(row.autoSentDay, 10),
     autoSentCount: Math.max(0, Math.floor(Number(row.autoSentCount) || 0)),
     createdAt: text(row.createdAt, 40) || new Date().toISOString(),
+  }
+}
+
+/** 本地保存邮件的一行：原文文件与元数据都缺一不可。 */
+function localMailRow(value: unknown): MailLocalEntry | undefined {
+  if (value === null || typeof value !== 'object') return undefined
+  const row = value as Record<string, unknown>
+  const accountId = text(row.accountId, 64)
+  const key = text(row.key, 300)
+  const file = text(row.file, 200)
+  if (!accountId || !key || !file) return undefined
+  return {
+    accountId, key, file,
+    subject: text(row.subject, MAIL_LIMITS.subjectChars),
+    fromAddress: text(row.fromAddress, 320),
+    fromName: text(row.fromName, 200),
+    receivedAt: text(row.receivedAt, 40),
+    folder: text(row.folder, 120) || 'INBOX',
+    savedAt: text(row.savedAt, 40) || new Date().toISOString(),
   }
 }
 
@@ -708,9 +750,13 @@ export function parseMailState(raw: unknown): MailState {
   }).slice(-MAIL_LIMITS.blocked)
   const contactGroups = [...new Set(rows(state.contactGroups).flatMap(group =>
     typeof group === 'string' && group.trim() !== '' ? [text(group, 40)] : []))].slice(0, MAIL_LIMITS.contactGroups)
+  const localMails = rows(state.localMails).flatMap((row) => {
+    const entry = localMailRow(row)
+    return entry === undefined || !known.has(entry.accountId) ? [] : [entry]
+  }).slice(-MAIL_LIMITS.localMails)
   return {
     version: 1, accounts, automations, bindings, records, drafts,
-    index, rules, templates, contacts, autoReplied, labels, tasks, memories, blocked, contactGroups,
+    index, rules, templates, contacts, autoReplied, labels, tasks, memories, blocked, contactGroups, localMails,
   }
 }
 
@@ -809,6 +855,7 @@ export class MailStore {
       autoReplied: this.mailState.autoReplied.filter(reply => reply.accountId !== id),
       tasks: this.mailState.tasks.filter(task => task.accountId !== id),
       memories: this.mailState.memories.filter(memory => memory.accountId !== id),
+      localMails: this.mailState.localMails.filter(entry => entry.accountId !== id),
     })
   }
 
@@ -958,7 +1005,7 @@ export class MailStore {
 
   /** 局部更新账号元数据（启用开关、签名、未读数、自动回复计数等），不动连接参数。 */
   patchAccount(id: string, patch: Partial<Pick<MailAccount,
-    'enabled' | 'signature' | 'lastSyncAt' | 'unreadCount' | 'autoSend' | 'autoSendDailyLimit'
+    'enabled' | 'signature' | 'lastSyncAt' | 'unreadCount' | 'autoSend' | 'autoSendDailyLimit' | 'keepLocal'
     | 'autoSentDay' | 'autoSentCount' | 'status' | 'lastErrorCode' | 'lastErrorText'>>): void {
     const accounts = this.mailState.accounts.map(account => account.id === id ? { ...account, ...patch } : account)
     this.set({ ...this.mailState, accounts })
@@ -1165,6 +1212,23 @@ export class MailStore {
     if (templates.length === this.mailState.templates.length) return false
     this.set({ ...this.mailState, templates })
     return true
+  }
+
+  /** 记下一封已保存到本地的邮件；同一封（账号 + 去重键）只保留最新一条。 */
+  addLocalMail(input: Omit<MailLocalEntry, 'savedAt'>): MailLocalEntry {
+    const entry: MailLocalEntry = { ...input, savedAt: new Date().toISOString() }
+    const rows = [...this.mailState.localMails
+      .filter(row => !(row.accountId === entry.accountId && row.key === entry.key)), entry]
+      .slice(-MAIL_LIMITS.localMails)
+    this.set({ ...this.mailState, localMails: rows })
+    return entry
+  }
+
+  /** 本地保存的邮件，按收信时间倒序；可按账号过滤。 */
+  localMails(accountId: string | null = null): MailLocalEntry[] {
+    return this.mailState.localMails
+      .filter(row => accountId === null || row.accountId === accountId)
+      .sort((left, right) => Date.parse(right.receivedAt) - Date.parse(left.receivedAt))
   }
 
   contacts(): MailContact[] {
