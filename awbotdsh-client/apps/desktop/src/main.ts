@@ -34,6 +34,7 @@ import { installDesktopFileDrag } from './file-drag.ts'
 import { installDesktopDirectoryPicker } from './directory-picker.ts'
 import { installDesktopPluginPackagePicker } from './plugin-package-picker.ts'
 import { installMicrophonePermissions } from './microphone-permissions.ts'
+import { terminateOwnedCuaHelper } from './cua-cleanup.ts'
 import { DesktopBackendController } from './backend-controller.ts'
 import { DESKTOP_IPC, SCHEME, assertDesktopSender, type DesktopUpdateState } from './ipc.ts'
 import { readDeviceInfo } from './device-info.ts'
@@ -1617,6 +1618,8 @@ async function main(): Promise<void> {
       }),
       platformView.dispose(),
       disposeFileDrag(),
+      // CUA 的共享服务可能被 Explorer 接管而不随 Host 退出：按本次安装目录兜底清理。
+      terminateOwnedCuaHelper({ installDir: app.isPackaged ? process.resourcesPath : app.getAppPath() }),
     ].map(cleanup => cleanup.catch((error: unknown) => { console.error(error) })))
       .then(() => { app.quit() })
   }

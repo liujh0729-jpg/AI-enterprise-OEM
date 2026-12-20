@@ -134,6 +134,12 @@ export interface Shortcuts {
    */
   closeWindow(): Promise<void>
   /**
+   * Invoke a registered product command as if selected from the native menu.
+   * @param id - registered command id.
+   * @param context - live input owner and modal state.
+   */
+  invoke(id: ShortcutCommandId, context: ShortcutContext): void
+  /**
    * Register a command; duplicate ids and overlapping default bindings throw.
    * @param command - feature-owned labels, defaults, and target resolver.
    * @returns disposer removing the binding and catalog entry.

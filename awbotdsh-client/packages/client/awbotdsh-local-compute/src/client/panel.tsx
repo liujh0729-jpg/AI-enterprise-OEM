@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { LocalComputeKey } from './locales.js'
 import { AcceptancePanel } from './acceptance-panel.js'
+import { AipddCliPanel, type AipddCliView } from './aipdd-cli-panel.js'
 import { CapabilityDetailDrawer, type DetailModel, type DetailRow } from './capability-detail.js'
 import { CapabilityFilterBar, CapabilityTable } from './capability-table.js'
 import { CustomNodesCard, DiagnosticsCard } from './diagnostics-cards.js'
@@ -25,7 +26,6 @@ interface RuntimeRow {
   installed?: boolean
   version?: string
 }
-
 /** 能力模型依赖的一行（只声明面板读取的字段）。 */
 interface SnapshotCapabilityModel {
   id: string; name: string; type: string; format: string
@@ -283,15 +283,17 @@ function badge(online: boolean, onText: string, offText: string, offTone: Tone =
  * @param props - locale 面；`aiToggle` 是由基座注入面构造的「AI 处理」按钮（设置卡里不传）。
  * @returns 卡片内容。
  */
-export function LocalComputeCard({ t, aiToggle }: { t: TranslateLocal; aiToggle?: ReactElement }): ReactElement {
+export function LocalComputeCard({ t, aiToggle, onOpenApiSettings }: {
+  t: TranslateLocal
+  aiToggle?: ReactElement
+  /** 打开「应用与基础设置 → API 与平台连接」；未提供时退回旧路由。 */
+  onOpenApiSettings?: () => void
+}): ReactElement {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
   const [busy, setBusy] = useState('')
   const [message, setMessage] = useState('')
-  /** 托管运行时的可执行文件路径：用户输入，按运行时分别保存。 */
-  const [executables, setExecutables] = useState<Record<string, string>>({})
   /** 已安装模型与待安装模型名。 */
   const [models, setModels] = useState<Array<{ name: string; sizeBytes?: number }>>([])
-  const [modelName, setModelName] = useState('')
   /** 本机诊断：端口、存储与日志，按需刷新。 */
   const [diagnostics, setDiagnostics] = useState<Diagnostics | null>(null)
   /** 自定义节点安装表单。 */
@@ -316,6 +318,16 @@ export function LocalComputeCard({ t, aiToggle }: { t: TranslateLocal; aiToggle?
   const [comfySettingsBusy, setComfySettingsBusy] = useState('')
   const [comfySettingsNote, setComfySettingsNote] = useState('')
   const [comfySettingsFailed, setComfySettingsFailed] = useState(false)
+  /** 共享算力 CLI：状态、选中能力、动作忙碌标记与收益/日志文本。 */
+  const [cliStatus, setCliStatus] = useState<AipddCliView | null>(null)
+  const [cliBusy, setCliBusy] = useState('')
+  const [cliSelected, setCliSelected] = useState('funasr')
+  /** 接单总闸：打开即启动所选能力接单，关闭即停止。 */
+  const [cliAccepting, setCliAccepting] = useState(false)
+  const [cliEarningsText, setCliEarningsText] = useState('')
+  const [cliLogsText, setCliLogsText] = useState('')
+  /** 唯一一处 AIPDD API Key 输入（外层合并卡片）。 */
+  const [aipddKeyDraft, setAipddKeyDraft] = useState('')
   /** 能力表「检测」中的行与最近一次检测结果。 */
   const [checkingKey, setCheckingKey] = useState('')
   const [checkResult, setCheckResult] = useState<{ key: string; label: string; ok: boolean; detail: string } | null>(null)
@@ -416,6 +428,74 @@ export function LocalComputeCard({ t, aiToggle }: { t: TranslateLocal; aiToggle?
     }
   }, [comfySettingsBusy, comfyDraft, control, loadComfySettings, refreshComfyUpdateCheck, t])
 
+  /** 读取 CLI 状态；失败时把原因写进面板而不是静默。 */
+  const loadCliStatus = useCallback(async (force = false): Promise<void> => {
+    try {
+      const raw = await control('aipddCliStatus', force ? { force: true } : {})
+      const capabilities = Array.isArray(raw.capabilities)
+        ? (raw.capabilities as Array<Record<string, unknown>>).map(item => ({
+            capability: typeof item.capability === 'string' ? item.capability : '',
+            taskType: typeof item.taskType === 'string' ? item.taskType : '',
+            executor: typeof item.executor === 'string' ? item.executor : '',
+            localReady: item.localReady === true,
+            localCode: typeof item.localCode === 'string' ? item.localCode : '',
+            localMessage: typeof item.localMessage === 'string' ? item.localMessage : '',
+            trialId: typeof item.trialId === 'string' ? item.trialId : null,
+          })).filter(item => item.capability)
+        : []
+      setCliStatus({
+        available: raw.available === true,
+        reason: typeof raw.reason === 'string' ? raw.reason : '',
+        version: typeof raw.version === 'string' ? raw.version : '',
+        platform: typeof raw.platform === 'string' ? raw.platform : '',
+        loggedIn: raw.loggedIn === true,
+        running: raw.running === true,
+        processStatus: typeof raw.processStatus === 'string' ? raw.processStatus : '',
+        error: typeof raw.error === 'string' ? raw.error : '',
+        capabilities,
+        dataDir: typeof raw.dataDir === 'string' ? raw.dataDir : '',
+      })
+      if (capabilities.length > 0) {
+        setCliSelected(previous => capabilities.some(item => item.capability === previous) ? previous : capabilities[0]?.capability ?? previous)
+      }
+    } catch (error) {
+      setCliStatus(previous => previous ?? {
+        available: false, reason: error instanceof Error ? error.message : String(error), version: '', platform: '',
+        loggedIn: false, running: false, processStatus: '', error: '', capabilities: [], dataDir: '',
+      })
+    }
+  }, [control])
+
+  /** 执行一个 CLI 动作并刷新状态；失败会抛出，调用方决定是否吞掉。 */
+  const runCli = useCallback(async (action: string, payload: Record<string, unknown> = {}): Promise<void> => {
+    if (cliBusy !== '') return
+    setCliBusy(action)
+    setMessage('')
+    try {
+      const result = await control(action, payload)
+      if (action === 'aipddCliEarnings') {
+        const earnings = result.earnings && typeof result.earnings === 'object' ? result.earnings : null
+        setCliEarningsText(earnings ? JSON.stringify(earnings, null, 2) : t('lc.cli.noEarnings'))
+      }
+      if (action === 'aipddCliLogs') {
+        const logs = result.logs && typeof result.logs === 'object' ? result.logs : null
+        setCliLogsText(logs ? JSON.stringify(logs, null, 2) : t('lc.cli.noLogs'))
+      }
+      await loadCliStatus(true)
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error))
+      await loadCliStatus(true)
+      throw error
+    } finally {
+      setCliBusy('')
+    }
+  }, [cliBusy, control, loadCliStatus, t])
+
+  /** 触发 CLI 动作并吞掉错误：错误已写进卡片内的提示。 */
+  const fireCli = useCallback((action: string, payload: Record<string, unknown> = {}): void => {
+    void runCli(action, payload).catch(() => undefined)
+  }, [runCli])
+
   /** 有下载时读取进度，完成后刷新模型列表。 */
   const loadProgress = useCallback(async (): Promise<void> => {
     try {
@@ -458,6 +538,31 @@ export function LocalComputeCard({ t, aiToggle }: { t: TranslateLocal; aiToggle?
             .catch(() => undefined)
         }, 0)
       }
+      // 接单进程运行期间持续同步 CLI 状态（阶段、能力、错误），界面不只刷新一次。
+      const cli = await control('aipddCliStatus')
+      const capabilities = Array.isArray(cli.capabilities)
+        ? (cli.capabilities as Array<Record<string, unknown>>).map(item => ({
+            capability: typeof item.capability === 'string' ? item.capability : '',
+            taskType: typeof item.taskType === 'string' ? item.taskType : '',
+            executor: typeof item.executor === 'string' ? item.executor : '',
+            localReady: item.localReady === true,
+            localCode: typeof item.localCode === 'string' ? item.localCode : '',
+            localMessage: typeof item.localMessage === 'string' ? item.localMessage : '',
+            trialId: typeof item.trialId === 'string' ? item.trialId : null,
+          })).filter(item => item.capability)
+        : []
+      setCliStatus({
+        available: cli.available === true,
+        reason: typeof cli.reason === 'string' ? cli.reason : '',
+        version: typeof cli.version === 'string' ? cli.version : '',
+        platform: typeof cli.platform === 'string' ? cli.platform : '',
+        loggedIn: cli.loggedIn === true,
+        running: cli.running === true,
+        processStatus: typeof cli.processStatus === 'string' ? cli.processStatus : '',
+        error: typeof cli.error === 'string' ? cli.error : '',
+        capabilities,
+        dataDir: typeof cli.dataDir === 'string' ? cli.dataDir : '',
+      })
     } catch (error) {
       // 进度与任务只是展示：读失败不打扰用户，但保留在控制台便于排查。
       void error
@@ -560,6 +665,8 @@ export function LocalComputeCard({ t, aiToggle }: { t: TranslateLocal; aiToggle?
     }
   })() : null
 
+  /** 主面板分区页签：基础、算力配置、模型能力、接单日志。 */
+  const [mainTab, setMainTab] = useState<'basics' | 'runtimes' | 'capabilities' | 'accepting'>('basics')
   /** 最近一次成功刷新的时间：让用户知道数据是否新鲜。 */
   const [refreshedAt, setRefreshedAt] = useState<string>('')
 
@@ -577,6 +684,7 @@ export function LocalComputeCard({ t, aiToggle }: { t: TranslateLocal; aiToggle?
     void loadModels()
     void loadDiagnostics()
     void loadComfySettings(true)
+    void loadCliStatus(false)
     void refreshComfyUpdateCheck(false)
     void control('comfyuiDir')
       .then((result) => { setComfyuiDir(typeof result.dir === 'string' ? result.dir : '') })
@@ -586,7 +694,7 @@ export function LocalComputeCard({ t, aiToggle }: { t: TranslateLocal; aiToggle?
     // 进度与任务更新更快，单独用短间隔轮询。
     const progressTimer = setInterval(() => { void loadProgress() }, 1_000)
     return () => { clearInterval(timer); clearInterval(progressTimer) }
-  }, [load, loadModels, loadDiagnostics, loadProgress, loadComfySettings, refreshComfyUpdateCheck])
+  }, [load, loadModels, loadDiagnostics, loadProgress, loadComfySettings, loadCliStatus, refreshComfyUpdateCheck])
 
   const run = async (action: string, payload: Record<string, unknown> = {}): Promise<void> => {
     if (busy) return
@@ -854,29 +962,11 @@ export function LocalComputeCard({ t, aiToggle }: { t: TranslateLocal; aiToggle?
         ) : (
           <>
             <div style={row}>
-              <input
-                style={inputStyle}
-                value={executables[rowItem.runtime] ?? ''}
-                placeholder={t('lc.runtime.executable')}
-                onChange={(event) => {
-                  const value = event.target.value
-                  setExecutables(prev => ({ ...prev, [rowItem.runtime]: value }))
-                }}
-              />
               {rowItem.managed ? (
                 <button type="button" style={button} disabled={busy !== ''} onClick={() => { void run('stopRuntime', { runtime: rowItem.runtime }) }}>
                   {busy === 'stopRuntime' ? t('lc.runtime.stopping') : t('lc.runtime.stop')}
                 </button>
-              ) : (
-                <button
-                  type="button" style={button} disabled={busy !== '' || !(executables[rowItem.runtime] ?? '').trim()}
-                  onClick={() => { void run('startRuntime', { runtime: rowItem.runtime, executable: (executables[rowItem.runtime] ?? '').trim() }) }}
-                >{busy === 'startRuntime' ? t('lc.runtime.starting') : t('lc.runtime.start')}</button>
-              )}
-            </div>
-            {!rowItem.probe.online ? <div style={muted}>{t('lc.runtime.installHint')}</div> : null}
-            {!rowItem.probe.online && INSTALLABLE[rowItem.runtime] ? (
-              <div style={row}>
+              ) : rowItem.probe.online ? null : !rowItem.installed && INSTALLABLE[rowItem.runtime] ? (
                 <button
                   type="button" style={button} disabled={busy !== ''}
                   onClick={() => {
@@ -884,7 +974,15 @@ export function LocalComputeCard({ t, aiToggle }: { t: TranslateLocal; aiToggle?
                     void run('installComponent', { id: INSTALLABLE[rowItem.runtime] })
                   }}
                 >{busy === 'installComponent' ? t('lc.runtime.installing') : t('lc.runtime.install')}</button>
-              </div>
+              ) : (
+                <button
+                  type="button" style={button} disabled={busy !== ''}
+                  onClick={() => { void run('startRuntime', { runtime: rowItem.runtime, executable: '' }) }}
+                >{busy === 'startRuntime' ? t('lc.runtime.starting') : t('lc.runtime.start')}</button>
+              )}
+            </div>
+            {!rowItem.probe.online ? (
+              <div style={muted}>{rowItem.installed ? t('lc.runtime.installedStartHint') : t('lc.runtime.installHint')}</div>
             ) : null}
           </>
         )}
@@ -915,6 +1013,36 @@ export function LocalComputeCard({ t, aiToggle }: { t: TranslateLocal; aiToggle?
             </div>
           </div>
 
+          {/* 分区页签：按用户任务组织，而不是把所有卡片堆在一条长页面上。 */}
+          <div role="tablist" aria-label={t('lc.tabs.label')} style={{ display: 'flex', gap: 6, flexWrap: 'wrap', borderBottom: '1px solid var(--dsw-alias-border-l1,#eef1f5)', paddingBottom: 8 }}>
+            {([
+              ['basics', 'lc.tabs.basics'],
+              ['runtimes', 'lc.tabs.runtimes'],
+              ['capabilities', 'lc.tabs.capabilities'],
+              ['accepting', 'lc.tabs.accepting'],
+            ] as const).map(([value, key]) => {
+              const active = mainTab === value
+              return (
+                <button
+                  key={value}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-main-tab={value}
+                  style={{
+                    ...button,
+                    borderColor: active ? 'var(--dsw-alias-state-info-primary,#2563eb)' : undefined,
+                    background: active ? 'var(--dsw-alias-state-info-bg,#eff6ff)' : button.background,
+                    fontWeight: active ? 600 : 500,
+                  }}
+                  onClick={() => { setMainTab(value) }}
+                >{t(key)}</button>
+              )
+            })}
+          </div>
+
+          {mainTab === 'basics' ? (
+            <>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8 }}>
             {[
               { label: t('lc.summary.runtimes'), value: `${summary.online}/${summary.total}` },
@@ -928,17 +1056,62 @@ export function LocalComputeCard({ t, aiToggle }: { t: TranslateLocal; aiToggle?
             ))}
           </div>
 
-          <div style={card}>
+          <div style={card} data-role="aipdd-key-accepting">
             <div style={row}>
-              <strong style={title}>{t('lc.key.title')}</strong>
+              <strong style={title}>{t('lc.key.title')} · {t('lc.cli.title')}</strong>
               {badge(Boolean(snapshot?.key.configured), t('lc.key.configured'), t('lc.key.missing'))}
             </div>
             {snapshot?.key.masked ? <div style={muted}>{t('lc.key.current')}：{snapshot.key.masked}</div> : null}
             <div style={muted}>{t('lc.key.share')}</div>
+            {/* Key 只在这一处填写：登录成功后写入统一凭据，CLI 与设置-模型共用。 */}
             <div style={row}>
-              <button type="button" style={button} onClick={() => { window.location.hash = '#/settings/awbotdsh-api-link' }}>{t('lc.key.goSettings')}</button>
+              <input
+                aria-label={t('lc.cli.keyLabel')}
+                style={{ ...inputStyle, flex: 1 }}
+                type="password"
+                autoComplete="off"
+                value={aipddKeyDraft}
+                placeholder={t('lc.cli.keyPlaceholder')}
+                onChange={(event) => { setAipddKeyDraft(event.target.value) }}
+              />
+              <button
+                type="button"
+                style={button}
+                disabled={busy !== '' || cliBusy !== ''}
+                onClick={() => { fireCli('aipddCliLogin', aipddKeyDraft.trim() ? { key: aipddKeyDraft.trim() } : {}) }}
+              >{cliBusy === 'aipddCliLogin' ? t('lc.cli.loggingIn') : cliStatus?.loggedIn ? t('lc.cli.relogin') : t('lc.cli.login')}</button>
+            </div>
+            <div style={row}>
+              <button type="button" style={button} onClick={() => {
+                if (onOpenApiSettings) onOpenApiSettings()
+                else window.location.hash = '#/settings/awbotdsh-api-link'
+              }}>{t('lc.key.goSettings')}</button>
               <button type="button" style={button} onClick={() => { void load(true) }} disabled={busy !== ''}>{t('lc.refresh')}</button>
             </div>
+
+            {/* 共享算力接单：执行、试单、状态、日志与收益都由随包 AIPDD CLI 负责，这里只做统一入口。 */}
+            <AipddCliPanel
+              status={cliStatus}
+              busy={cliBusy}
+              selected={cliSelected}
+              accepting={cliAccepting}
+              onAccepting={(next) => {
+                // 先提交后端，成功后再切换开关；失败时保持关闭并就地显示错误。
+                if (next && cliSelected) void runCli('aipddCliStart', { capability: cliSelected }).then(() => { setCliAccepting(true) }).catch(() => undefined)
+                if (!next) void runCli('aipddCliStop').then(() => { setCliAccepting(false) }).catch(() => undefined)
+              }}
+              onSelect={setCliSelected}
+              onTest={(capability) => { setCliSelected(capability); fireCli('aipddCliTest', { capability }) }}
+              onStart={(capability) => { setCliSelected(capability); fireCli('aipddCliStart', { capability }) }}
+              onStop={() => { setCliAccepting(false); fireCli('aipddCliStop') }}
+              onEarnings={() => { fireCli('aipddCliEarnings') }}
+              onLogs={() => { fireCli('aipddCliLogs') }}
+              onRefresh={() => { void loadCliStatus(true) }}
+              earningsText={cliEarningsText}
+              logsText={cliLogsText}
+              errorText={message}
+              t={t as (key: string) => string}
+            />
           </div>
 
           <div style={card}>
@@ -979,6 +1152,27 @@ export function LocalComputeCard({ t, aiToggle }: { t: TranslateLocal; aiToggle?
             <div style={muted}>{t('lc.device.hint')}</div>
           </div>
 
+          {/* 调用方式：让用户和 Agent 一眼看到本机算力怎么被使用。 */}
+          <div style={card} data-role="invocation">
+            <strong style={title}>{t('lc.invoke.title')}</strong>
+            <div style={muted}>{t('lc.invoke.hint')}</div>
+            {(['ollama', 'comfyui'] as const).map((runtime) => {
+              const item = snapshot?.runtimes.find(row => row.runtime === runtime)
+              return (
+                <div key={runtime} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', minWidth: 0 }}>
+                  <span style={{ ...muted, minWidth: 96 }}>{runtime === 'ollama' ? t('lc.invoke.ollama') : t('lc.invoke.comfyui')}</span>
+                  <code style={{ fontSize: 12, wordBreak: 'break-all', fontFamily: 'monospace' }}>{item?.probe.url ?? '—'}</code>
+                  {item ? badge(item.probe.online, t('lc.invoke.online'), t('lc.invoke.offline')) : null}
+                </div>
+              )
+            })}
+            <div style={muted}>{t('lc.invoke.comfyHint')}</div>
+          </div>
+            </>
+          ) : null}
+
+          {mainTab === 'runtimes' ? (
+            <>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 12 }}>
             {snapshot
               ? snapshot.runtimes.map(runtimeCard)
@@ -1111,7 +1305,11 @@ export function LocalComputeCard({ t, aiToggle }: { t: TranslateLocal; aiToggle?
               <div style={comfySettingsFailed ? errorText : muted} data-role="comfyui-settings-note">{comfySettingsNote}</div>
             ) : null}
           </div>
+            </>
+          ) : null}
 
+          {mainTab === 'capabilities' ? (
+            <>
           {/* 接单总开关说明：明确告知用户开启共享算力接单后可以用本地算力赚取佣金。 */}
           <div
             style={{
@@ -1141,46 +1339,11 @@ export function LocalComputeCard({ t, aiToggle }: { t: TranslateLocal; aiToggle?
             refreshBusy={busy === 'refresh'}
           />
           <div style={muted}>{t('lc.accept.points')}</div>
+            </>
+          ) : null}
 
-          <div style={card}>
-            <strong style={title}>{t('lc.models.title')}</strong>
-            {!snapshot?.runtimes.find(item => item.runtime === 'ollama')?.probe.online
-              ? <div style={muted}>{t('lc.models.offline')}</div>
-              : models.length === 0
-                ? <div style={muted}>{t('lc.models.empty')}</div>
-                : models.map(model => (
-                  <div style={row} key={model.name}>
-                    <span style={{ flex: 1 }}>{model.name}</span>
-                    {model.sizeBytes ? <span style={muted}>{t('lc.models.size')}：{formatSize(model.sizeBytes)}</span> : null}
-                    <button
-                      type="button" style={button} disabled={busy !== ''}
-                      onClick={() => {
-                        if (!window.confirm(t('lc.models.removeConfirm', { model: model.name }))) return
-                        void run('removeModel', { model: model.name }).then(loadModels)
-                      }}
-                    >{t('lc.models.remove')}</button>
-                  </div>
-                ))}
-            <div style={row}>
-              <input
-                style={inputStyle} value={modelName} placeholder={t('lc.models.placeholder')}
-                onChange={(event) => { setModelName(event.target.value) }}
-              />
-              <button
-                type="button" style={button} disabled={busy !== '' || !modelName.trim()}
-                onClick={() => {
-                  void run('pullModel', { model: modelName.trim() }).then(() => { setModelName(''); return loadModels() })
-                }}
-              >{busy === 'pullModel' ? t('lc.models.pulling') : t('lc.models.pull')}</button>
-            </div>
-            {pull ? (
-              <div style={muted}>
-                {pull.model} · {pull.status}
-                {pull.total > 0 ? ` · ${t('lc.models.progress', { pct: Math.floor((pull.completed / pull.total) * 100) })}` : ''}
-              </div>
-            ) : null}
-          </div>
-
+          {mainTab === 'accepting' ? (
+            <>
           <div style={card}>
             <strong style={title}>{t('lc.tasks.title')}</strong>
             {tasks.length === 0 ? <div style={muted}>{t('lc.tasks.empty')}</div> : null}
@@ -1192,7 +1355,11 @@ export function LocalComputeCard({ t, aiToggle }: { t: TranslateLocal; aiToggle?
               </div>
             ))}
           </div>
+            </>
+          ) : null}
 
+          {mainTab === 'capabilities' ? (
+            <>
           <CapabilityFilterBar
             tabs={ADAPTER_TABS.map(tab => ({ value: tab, label: t(tabKey(tab)) }))}
             activeTab={activeAdapter}
@@ -1276,7 +1443,11 @@ export function LocalComputeCard({ t, aiToggle }: { t: TranslateLocal; aiToggle?
               onCancel={() => { setLlmInstall('') }}
             />
           </div>
+            </>
+          ) : null}
 
+          {mainTab === 'accepting' ? (
+            <>
           <div style={card}>
             <DiagnosticsCard
               ports={diagnostics?.ports ?? []}
@@ -1309,7 +1480,11 @@ export function LocalComputeCard({ t, aiToggle }: { t: TranslateLocal; aiToggle?
               >{t('lc.diag.openDir')}</button>
             </div>
           </div>
+            </>
+          ) : null}
 
+          {mainTab === 'runtimes' ? (
+            <>
           <div style={card}>
             <CustomNodesCard
               comfyuiDir={comfyuiDir}
@@ -1323,6 +1498,8 @@ export function LocalComputeCard({ t, aiToggle }: { t: TranslateLocal; aiToggle?
               t={t as (key: string) => string}
             />
           </div>
+            </>
+          ) : null}
 
           {message ? <div style={errorText}>{t('lc.error')}：{message}</div> : null}
         </div>

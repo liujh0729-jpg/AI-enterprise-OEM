@@ -841,7 +841,14 @@
     return h('button', {
       class: 'btn small', 'data-ai-surface-toggle': kind, title: title,
       onclick: function () {
+        // 双通道：① 通知宿主打开右侧 AI 处理栏（若宿主提供）；
+        // ② 面板内直接打开 AI 助手页，保证任何环境下点击都有可见反应。
         try { window.parent.postMessage({ type: 'awbotdsh-ai-surface:open', kind: kind, title: title }, window.location.origin) } catch (error) { /* 独立打开面板时没有宿主。 */ }
+        if (S.feature === 'creator-hub') {
+          S.hub = S.hub || { nav: 'overview', platform: 'all', balcony: false }
+          S.hub.nav = 'ai'
+          render()
+        }
       },
     }, '✦ AI Agent')
   }
@@ -3686,35 +3693,37 @@
       render()
     }
     var chips = [{ key: 'all', label: t('hub.allPlatforms') }].concat(hub.PLATFORMS.map(function (item) { return { key: item.key, label: item.label } }))
-    return h('div', { class: 'hub-shell', style: 'display:flex;gap:16px;align-items:flex-start' },
-      // 左侧导航
-      h('aside', { class: 'hub-nav', style: 'min-width:200px;flex:0 0 auto' },
-        visibleGroups.map(function (entry) {
-          return h('div', { style: 'margin-bottom:12px' },
-            entry.group.label ? h('div', { class: 'muted', style: 'padding:4px 8px;font-size:12px' }, entry.group.label) : null,
-            entry.items.map(function (item) {
-              return h('button', {
-                class: 'btn' + (S.hub.nav === item.key ? ' primary' : ''),
-                style: 'display:flex;width:100%;justify-content:space-between;margin:2px 0;text-align:left',
-                onclick: function () { S.hub.nav = item.key; render() }
-              }, h('span', null, (item.icon ? item.icon + ' ' : '') + item.label), item.badge ? h('span', { class: 'muted' }, item.badge) : null)
-            })
-          )
-        })
-      ),
-      // 右侧主区
-      h('div', { style: 'flex:1;min-width:0' },
-        h('div', { class: 'toolbar', style: 'flex-wrap:wrap;gap:6px' },
-          chips.map(function (chip) {
-            return h('button', {
-              class: 'pill' + (S.hub.platform === chip.key ? ' active' : ''),
-              style: S.hub.platform === chip.key && platform ? 'outline:2px solid ' + platform.color : '',
-              onclick: function () { switchPlatform(chip.key) }
-            }, chip.label + (chip.key === 'all' ? ' · ' + hub.PLATFORMS.length : ''))
+    return h('main', { class: 'page hub-page' },
+      h('div', { class: 'hub-shell', style: 'display:flex;gap:20px;align-items:flex-start' },
+        // 左侧导航
+        h('aside', { class: 'hub-nav', style: 'min-width:210px;max-width:210px;flex:0 0 210px;position:sticky;top:16px' },
+          visibleGroups.map(function (entry) {
+            return h('div', { style: 'margin-bottom:14px' },
+              entry.group.label ? h('div', { class: 'muted', style: 'padding:4px 8px;font-size:12px;letter-spacing:.02em' }, entry.group.label) : null,
+              entry.items.map(function (item) {
+                return h('button', {
+                  class: 'btn' + (S.hub.nav === item.key ? ' primary' : ''),
+                  style: 'display:flex;width:100%;justify-content:space-between;align-items:center;margin:2px 0;text-align:left',
+                  onclick: function () { S.hub.nav = item.key; render() }
+                }, h('span', null, (item.icon ? item.icon + ' ' : '') + item.label), item.badge ? h('span', { class: 'muted' }, item.badge) : null)
+              })
+            )
           })
         ),
-        h('div', { class: 'hub-breadcrumb muted', style: 'margin:10px 0 4px' }, t('hub.allMatrix') + (platform ? ' · ' + platform.label : '')),
-        h('div', { class: 'hub-view' }, hub.render(S.hub.nav, { S: S, platform: S.hub.platform }))
+        // 右侧主区
+        h('div', { style: 'flex:1;min-width:0' },
+          h('div', { class: 'toolbar', style: 'flex-wrap:wrap;gap:6px;margin:0 0 4px' },
+            chips.map(function (chip) {
+              return h('button', {
+                class: 'pill' + (S.hub.platform === chip.key ? ' active' : ''),
+                style: S.hub.platform === chip.key && platform ? 'outline:2px solid ' + platform.color : '',
+                onclick: function () { switchPlatform(chip.key) }
+              }, chip.label + (chip.key === 'all' ? ' · ' + hub.PLATFORMS.length : ''))
+            })
+          ),
+          h('div', { class: 'hub-breadcrumb muted', style: 'margin:8px 0 12px;font-size:12px' }, t('hub.allMatrix') + (platform ? ' · ' + platform.label : '')),
+          h('div', { class: 'hub-view' }, hub.render(S.hub.nav, { S: S, platform: S.hub.platform }))
+        )
       )
     )
   }

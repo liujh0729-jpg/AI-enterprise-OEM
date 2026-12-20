@@ -54,10 +54,11 @@ describe('MCP 网关组合点', () => {
     assert.equal(manifest.name, '@aipdd/dsh-awbotdsh-api-link')
     assert.equal(manifest.dsh?.id, 'awbotdsh-api-link')
     assert.equal(manifest.dsh?.bundle?.patch, './cordis.patch.yml')
-    // 更新源走滚动 plugins 索引（与其它 AWBotDSH 包同一通道），不再按包名挑 GitHub 资产。
-    const source = manifest.dsh?.update?.sources?.[0]
-    assert.equal(source?.kind, 'index')
-    assert.match(source?.url ?? '', /\/releases\/download\/plugins\/plugins-index\.json$/u)
+    // 更新源先问 npm，再回落到滚动 plugins 索引（与其它 AWBotDSH 包同一通道），不按包名挑 GitHub 资产。
+    const sources = manifest.dsh?.update?.sources ?? []
+    assert.equal(sources[0]?.kind, 'npm')
+    assert.equal(sources[1]?.kind, 'index')
+    assert.match(sources[1]?.url ?? '', /\/releases\/download\/plugins\/plugins-index\.json$/u)
   })
 
   it('cordis 行仍带 path 与 consent，且不再有独立的 awbotdsh-mcp 入口', () => {

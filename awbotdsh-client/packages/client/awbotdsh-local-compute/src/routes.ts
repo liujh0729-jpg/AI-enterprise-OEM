@@ -242,6 +242,39 @@ export function registerLocalComputeRoutes(ctx: Context, service: LocalComputeSe
           send(res, 200, { dir: service.comfyuiDir() })
           return
         }
+        if (action === 'aipddCliStatus') {
+          send(res, 200, await service.aipddCliStatus(body.force === true))
+          return
+        }
+        if (action === 'aipddCliLogin') {
+          send(res, 200, await service.aipddCliLogin(typeof body.key === 'string' && body.key.trim() ? { key: body.key.trim() } : undefined))
+          return
+        }
+        if (action === 'aipddCliTest') {
+          const capability = typeof body.capability === 'string' ? body.capability.trim() : ''
+          if (!capability) { send(res, 400, { error: '能力代码必填' }); return }
+          send(res, 200, await service.aipddCliTest(capability))
+          return
+        }
+        if (action === 'aipddCliStart') {
+          const capability = typeof body.capability === 'string' ? body.capability.trim() : ''
+          if (!capability) { send(res, 400, { error: '能力代码必填' }); return }
+          send(res, 200, await service.aipddCliStart(capability))
+          return
+        }
+        if (action === 'aipddCliStop') {
+          send(res, 200, await service.aipddCliStop())
+          return
+        }
+        if (action === 'aipddCliEarnings') {
+          send(res, 200, { earnings: await service.aipddCliEarnings() })
+          return
+        }
+        if (action === 'aipddCliLogs') {
+          const orderId = typeof body.orderId === 'string' && body.orderId.trim() ? body.orderId.trim() : undefined
+          send(res, 200, { logs: await service.aipddCliLogs(orderId) })
+          return
+        }
         if (action === 'installNode') {
           const repoUrl = typeof body.repoUrl === 'string' ? body.repoUrl : ''
           const nodeName = typeof body.name === 'string' ? body.name : ''

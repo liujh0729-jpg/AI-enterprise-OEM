@@ -33,13 +33,14 @@ async function seedLink(profile: { baseUrl: string; userToken: string; token?: s
 }
 
 interface Route { match: (url: string, method: string) => boolean; status?: number; body: unknown }
+interface Call { url: string; method: string; headers: Record<string, string> }
 
-function stubRoutes(routes: Route[]): Array<{ url: string; method: string }> {
-  const calls: Array<{ url: string; method: string }> = []
-  vi.stubGlobal('fetch', vi.fn(async (input: string, init?: { method?: string }) => {
+function stubRoutes(routes: Route[]): Call[] {
+  const calls: Call[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: string, init?: { method?: string; headers?: Record<string, string> }) => {
     const url = input
     const method = (init?.method || 'GET').toUpperCase()
-    calls.push({ url, method })
+    calls.push({ url, method, headers: { ...init?.headers } })
     const route = routes.find(candidate => candidate.match(url, method))
     const status = route?.status ?? (route ? 200 : 404)
     return new Response(JSON.stringify(route?.body ?? {}), { status })
@@ -180,5 +181,24 @@ describe('全局消息小铃铛聚合', () => {
     ])
     const result = await markAllMessagesRead(contextWith(KEY))
     expect(result).toEqual({ platform: false, aipdd: true })
+  })
+
+  it('已读写请求带合法幂等键：同一消息重试同键，全部已读每次新键', async () => {
+    await seedLink({ baseUrl: 'https://platform.test', userToken: 'user-token' })
+    const calls = stubRoutes([
+      { match: url => url.endsWith('/read'), body: { code: 0, message: '', data: null } },
+      { match: url => url.endsWith('/read-all'), body: { code: 0, message: '', data: { updated: 0 } } },
+    ])
+    const ctx = contextWith(KEY)
+    await markMessageRead(ctx, 'aipdd:90')
+    await markMessageRead(ctx, 'aipdd:90')
+    await markAllMessagesRead(ctx)
+    await markAllMessagesRead(ctx)
+    const keys = calls.map(call => call.headers['Idempotency-Key'] ?? '')
+    for (const key of keys) expect(key).toMatch(/^[A-Za-z0-9_-]{16,100}$/)
+    expect(keys[0]).toBe(keys[1])
+    // 两次全部已读：平台、AIPDD 各一次，两次之间键必须不同。
+    expect(keys[2]).not.toBe(keys[4])
+    expect(keys[3]).not.toBe(keys[5])
   })
 })

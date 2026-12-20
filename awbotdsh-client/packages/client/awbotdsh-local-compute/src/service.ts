@@ -7,7 +7,11 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-settings'
-import { statSync } from 'node:fs'
+import type { SubprocessHandle } from '@deepseek-ai/dsh-subprocess'
+import { credentialRef } from '@deepseek-ai/dsh-credentials'
+import { createHash } from 'node:crypto'
+import { mkdirSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Config } from './config.js'
 import { assertLoopbackUrl, probeComfyUI, probeFunasr, probeLightx2v, probeOllama, probeVectcut, type ProbeResult } from './environment/probe.js'
@@ -20,10 +24,11 @@ import { createVectcutExecutor } from './executor/vectcut.js'
 import { createUnsupportedExecutor } from './executor/fallback.js'
 import type { ComputeTask, TaskExecutor } from './executor/types.js'
 import { RuntimeManager, type ManagedState } from './runtime/manage.js'
+import { OllamaRuntime } from './runtime/ollama-runtime.js'
 import { dataRoot } from './runtime/diagnose.js'
 import { listOllamaModels, pullOllamaModel, removeOllamaModel, type OllamaModel } from './runtime/models.js'
 import { installCustomNode, removeCustomNode } from './runtime/custom-nodes.js'
-import { maskKey, readAipddKey } from './session/key.js'
+import { maskKey, readAipddKey, AIPDD_KEY_REF } from './session/key.js'
 import { baseInfo, ensureDeviceIdentity } from './session/identity.js'
 import { Heartbeat, DEFAULT_HEARTBEAT_MS } from './session/heartbeat.js'
 import { parseCredential } from './session/evidence.js'
@@ -46,6 +51,16 @@ import {
   detectExternalComfyUI,
   validateExternalComfyDir,
 } from './runtime/comfyui-external.js'
+import {
+  aipddCapabilities,
+  currentAipddCliPlatform,
+  parseAipddCliJson,
+  resolveAipddCli,
+  type AipddCliCapability,
+  type AipddCliJson,
+  type AipddCliPlatform,
+  type AipddCliResolution,
+} from './runtime/aipdd-cli.js'
 
 /** ComfyUI 来源：内置随包源码或使用用户已有 ComfyUI。 */
 export type ComfyUIMode = 'bundled' | 'external'
@@ -65,6 +80,32 @@ export interface ComfyUISettingsView {
     readonly launchable: boolean
   } | null
   readonly error: string
+}
+
+/** AIPDD 共享算力 CLI 的对外状态。 */
+export interface AipddCliStatus {
+  /** 随包 CLI 是否可用。 */
+  readonly available: boolean
+  /** 不可用原因（可用时为空串）。 */
+  readonly reason: string
+  /** CLI 版本（清单）。 */
+  readonly version: string
+  /** 当前平台；不支持时为空串。 */
+  readonly platform: AipddCliPlatform | ''
+  /** 是否已登录 AIPDD 账号。 */
+  readonly loggedIn: boolean
+  /** 接单进程是否在运行。 */
+  readonly running: boolean
+  /** 接单进程最近一行状态。 */
+  readonly processStatus: string
+  /** 最近一次失败原因。 */
+  readonly error: string
+  /** 能力目录（已登录时来自 list，否则来自 doctor）。 */
+  readonly capabilities: AipddCliCapability[]
+  /** 收益等原始 CLI JSON（只读展示，不本地计价）。 */
+  readonly earnings: AipddCliJson | null
+  /** 数据目录（AIPDD_DATA_DIR / AIPDD_HOME 或 CLI 默认）。 */
+  readonly dataDir: string
 }
 
 /** 本机运行时是否就绪时给面板的一句话说明。 */
@@ -190,6 +231,20 @@ export interface LocalComputeService {
   comfyuiSettings(dirOverride?: string): Promise<ComfyUISettingsView>
   /** 保存 ComfyUI 来源、服务地址与已有安装目录。 */
   saveComfyUISettings(input: { mode: ComfyUIMode; url: string; dir: string }): Promise<ComfyUISettingsView>
+  /** AIPDD 共享算力 CLI 的当前状态（版本、登录、接单、能力、收益）。 */
+  aipddCliStatus(force?: boolean): Promise<AipddCliStatus>
+  /** 用已配置或新填写的 AIPDD API Key 登录 CLI；新 Key 会写入统一凭据。 */
+  aipddCliLogin(input?: { key?: string }): Promise<AipddCliStatus>
+  /** 对一项能力提交免费试单。 */
+  aipddCliTest(capability: string): Promise<AipddCliJson>
+  /** 开始接单（后台运行，退出后由插件释放）。 */
+  aipddCliStart(capability: string): Promise<AipddCliStatus>
+  /** 停止接单并等待当前任务结束。 */
+  aipddCliStop(): Promise<AipddCliStatus>
+  /** 查询收益（原始 CLI JSON，不本地计价）。 */
+  aipddCliEarnings(): Promise<AipddCliJson | null>
+  /** 读取 CLI 日志（可按订单 id 过滤）。 */
+  aipddCliLogs(orderId?: string): Promise<AipddCliJson | null>
 }
 
 /** 单次能力检测结果。 */
@@ -246,6 +301,9 @@ const CAPABILITY_TEST_PROMPT = '回复一个字：好'
 
 export class LocalCompute implements LocalComputeService {
   private readonly runtimes: RuntimeManager
+  /** Ollama 的安装/启动状态与可执行文件定位。 */
+  private readonly ollamaRuntime: OllamaRuntime
+  private ollamaInstalled = false
   private cached: { at: number; probe: Probes } | null = null
   private phase: PhaseState = stateOf('closed')
   private deviceId = ''
@@ -268,9 +326,22 @@ export class LocalCompute implements LocalComputeService {
   private readonly modelDownloads = new Map<string, ModelDownloadProgress>()
   /** ComfyUI 源码默认安装与更新管理器。 */
   private readonly comfySources = new ComfySourceManager()
+  /** AIPDD 共享算力 CLI：解析结果缓存、接单进程与最近状态。 */
+  private cliResolved: AipddCliResolution | null = null
+  private cliProcess: SubprocessHandle | null = null
+  private cliStatusCache: { at: number; status: AipddCliStatus } | null = null
+  private cliProcessStatus = ''
+  private cliError = ''
+  private cliEarnings: AipddCliJson | null = null
+  /** 自动登录单飞与失败冷却：避免并发/轮询反复拉起 CLI。 */
+  private cliLoginPending: Promise<boolean> | null = null
+  private cliLoginAttempt: { keyHash: string; at: number; ok: boolean } | null = null
 
   constructor(private readonly ctx: Context, private readonly config: Config) {
     this.runtimes = new RuntimeManager(ctx)
+    this.ollamaRuntime = new OllamaRuntime({
+      subprocess: ctx.get('subprocess') as never,
+    })
     this.loop = new AcceptanceLoop({
       deviceId: () => this.deviceId,
       platform: () => this.platform,
@@ -318,6 +389,8 @@ export class LocalCompute implements LocalComputeService {
     const info = baseInfo()
     const comfyui = await this.comfySources.sourceStatus()
     const comfyuiSettings = await this.comfyuiSettings()
+    const ollama = await this.ollamaRuntime.status().catch(() => null)
+    this.ollamaInstalled = ollama !== null && ollama.state !== 'not_installed'
     const external = comfyuiSettings.mode === 'external'
     const externalInstalled = Boolean(comfyuiSettings.detected?.dir && comfyuiSettings.detected.launchable)
     const externalVersion = comfyuiSettings.detected?.version ?? ''
@@ -352,7 +425,7 @@ export class LocalCompute implements LocalComputeService {
             installed: external ? externalInstalled : comfyui.installed,
             version: external ? externalVersion : comfyui.version,
           }
-          : {}),
+          : { installed: this.ollamaInstalled }),
       })),
       sidecar: this.sidecarStatus(),
       session: this.phase,
@@ -542,7 +615,14 @@ export class LocalCompute implements LocalComputeService {
     return { ok: false, detail: '没有任何本机运行时在线', at }
   }
 
-  startRuntime(runtime: 'ollama' | 'comfyui', request: { executable: string; args?: readonly string[] }): Promise<ManagedState> {
+  async startRuntime(runtime: 'ollama' | 'comfyui', request: { executable: string; args?: readonly string[] }): Promise<ManagedState> {
+    if (runtime === 'ollama' && !request.executable.trim()) {
+      // 用户不填路径：由插件定位已安装的 Ollama（托管安装优先，其次 PATH）。
+      const status = await this.ollamaRuntime.status()
+      const executable = status.executable ?? ''
+      if (!executable) throw new Error('未找到 Ollama，请先点击「安装」')
+      return this.runtimes.start({ runtime, executable, ...(request.args ? { args: request.args } : {}) })
+    }
     return this.runtimes.start({ runtime, ...request })
   }
 
@@ -784,6 +864,327 @@ export class LocalCompute implements LocalComputeService {
     }
     this.cached = null
     return started
+  }
+
+  /**
+   * 定位随包 AIPDD CLI（缓存结果）。
+   * @returns 可执行文件或不可用原因。
+   */
+  private aipddCli(): AipddCliResolution {
+    if (this.cliResolved === null) this.cliResolved = resolveAipddCli()
+    return this.cliResolved
+  }
+
+  /** CLI 的环境：数据目录沿用 AIPDD_HOME / AIPDD_DATA_DIR，不由插件另造。 */
+  private cliEnv(): NodeJS.ProcessEnv {
+    return { ...process.env, NO_COLOR: '1' }
+  }
+
+  /** CLI 的数据目录：优先 AIPDD_DATA_DIR，其次 AIPDD_HOME，默认用户目录下的 .aipdd。 */
+  private cliDataDir(): string {
+    const explicit = (process.env.AIPDD_DATA_DIR || '').trim()
+    if (explicit) return explicit
+    const home = (process.env.AIPDD_HOME || '').trim()
+    if (home) return home
+    return join(homedir(), '.aipdd')
+  }
+
+  /**
+   * 运行一次 CLI 并收集输出。
+   * @param args - 参数列表（不含可执行文件）。
+   * @param options - stdin 文本、环境、超时与是否分离运行。
+   */
+  private async runAipddCli(
+    args: readonly string[],
+    options: { input?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv; signal?: AbortSignal } = {},
+  ): Promise<{ code: number; stdout: string; stderr: string }> {
+    const resolved = this.aipddCli()
+    if (!resolved.ok) throw new Error(resolved.reason)
+    const subprocess = this.ctx.get('subprocess')
+    if (!subprocess || typeof subprocess.spawn !== 'function') throw new Error('宿主未提供 subprocess 服务，无法运行 AIPDD CLI')
+    // CLI 以数据目录作为工作目录：首次使用时先创建，避免 spawn 因目录不存在失败。
+    mkdirSync(this.cliDataDir(), { recursive: true })
+    const handle = subprocess.spawn({
+      argv: [resolved.executable, ...args],
+      cwd: this.cliDataDir(),
+      stdio: {
+        stdin: options.input === undefined ? 'ignore' : 'pipe',
+        stdout: { maxBytes: 4 * 1024 * 1024 },
+        stderr: { maxBytes: 1024 * 1024 },
+      },
+      graceMs: 5_000,
+      ...(options.env ? { env: options.env } : { env: this.cliEnv() }),
+      ...(options.signal ? { signal: options.signal } : {}),
+    })
+    if (options.input !== undefined && handle.stdin) {
+      handle.stdin.end(options.input)
+    }
+    const timeoutMs = options.timeoutMs ?? 120_000
+    const timer = setTimeout(() => { handle.terminate() }, timeoutMs)
+    try {
+      const outcome = await handle.done
+      const stdout = handle.collected?.stdout?.readFrom(0).text ?? ''
+      const stderr = handle.collected?.stderr?.readFrom(0).text ?? ''
+      return { code: outcome.exitCode ?? -1, stdout, stderr }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  /** 运行 CLI 的 JSON 命令；非零退出时带上 CLI 的 message。 */
+  private async runAipddCliJson(args: readonly string[], options: { input?: string; timeoutMs?: number; signal?: AbortSignal } = {}): Promise<AipddCliJson> {
+    const result = await this.runAipddCli([...args, '--json'], options)
+    const json = parseAipddCliJson(result.stdout) ?? parseAipddCliJson(result.stderr)
+    if (json === null) {
+      const detail = (result.stderr || result.stdout).trim().slice(-500)
+      throw new Error(`AIPDD CLI 输出无法解析${detail ? `：${detail}` : ''}`)
+    }
+    if (json.ok === false) throw new Error(json.message || json.code || 'AIPDD CLI 执行失败')
+    return json
+  }
+
+  /** 读取 CLI 状态并缓存短时间，避免面板轮询反复拉起进程。 */
+  async aipddCliStatus(force = false): Promise<AipddCliStatus> {
+    if (!force && this.cliStatusCache && Date.now() - this.cliStatusCache.at < 5_000) return this.cliStatusCache.status
+    const resolved = this.aipddCli()
+    const platform = currentAipddCliPlatform()
+    if (!resolved.ok) {
+      const status: AipddCliStatus = {
+        available: false, reason: resolved.reason, version: '', platform: platform ?? '',
+        loggedIn: false, running: this.cliProcess !== null, processStatus: this.cliProcessStatus,
+        error: this.cliError, capabilities: [], earnings: this.cliEarnings, dataDir: this.cliDataDir(),
+      }
+      this.cliStatusCache = { at: Date.now(), status }
+      return status
+    }
+    let loggedIn = false
+    let capabilities: AipddCliCapability[] = []
+    let error = this.cliError
+    let processPhase = ''
+    const readList = async (): Promise<AipddCliJson | null> => {
+      const list = await this.runAipddCli(['list', '--json'], { timeoutMs: 30_000 })
+      const json = parseAipddCliJson(list.stdout)
+      if (json === null && list.code !== 0) error = (list.stderr || list.stdout).trim().slice(-300) || error
+      return json
+    }
+    try {
+      let json = await readList()
+      // 已配置 Key 但 CLI 未登录时自动登录，再读一次；用户无需手动点登录。
+      if (json?.logged_in !== true && await this.ensureCliLogin()) json = await readList()
+      loggedIn = json?.logged_in === true
+      capabilities = aipddCapabilities(json)
+    } catch (cause) {
+      error = cause instanceof Error ? cause.message : String(cause)
+    }
+    // 读取 CLI 自己的接单状态；它比插件内存里的进程句柄更可靠（例如客户端重启后）。
+    try {
+      const current = await this.runAipddCli(['status', '--json'], { timeoutMs: 30_000 })
+      const json = parseAipddCliJson(current.stdout)
+      const statusValue = json?.status && typeof json.status === 'object' ? json.status as Record<string, unknown> : null
+      processPhase = typeof statusValue?.phase === 'string' ? statusValue.phase : ''
+      if (processPhase) this.cliProcessStatus = processPhase
+    } catch {
+      // status 只是展示，失败不影响登录与能力信息。
+    }
+    if (!loggedIn) {
+      try {
+        const doctor = await this.runAipddCli(['doctor', '--json'], { timeoutMs: 30_000 })
+        const json = parseAipddCliJson(doctor.stdout)
+        capabilities = aipddCapabilities(json)
+        if (json?.logged_in === true) loggedIn = true
+      } catch (cause) {
+        error = cause instanceof Error ? cause.message : String(cause)
+      }
+    }
+    const status: AipddCliStatus = {
+      available: true,
+      reason: '',
+      version: resolved.version,
+      platform: resolved.platform,
+      loggedIn,
+      running: this.cliProcess !== null || (processPhase !== '' && !/已停止|stopped/i.test(processPhase)),
+      processStatus: this.cliProcessStatus,
+      error,
+      capabilities,
+      earnings: this.cliEarnings,
+      dataDir: this.cliDataDir(),
+    }
+    this.cliStatusCache = { at: Date.now(), status }
+    return status
+  }
+
+  /** 用已配置的 AIPDD API Key 登录 CLI；Key 只经标准输入传递。 */
+  async aipddCliLogin(input?: { key?: string }): Promise<AipddCliStatus> {
+    const provided = input?.key?.trim() ?? ''
+    let key = provided
+    if (key) {
+      if (/\s/u.test(key)) throw new Error('AIPDD API Key 不能包含空白字符')
+      // 与「API 与平台连接」共用同一个凭据：写入后设置-模型等所有使用方立即读到新值。
+      const credentials = this.ctx.get('credentials')
+      if (!credentials || typeof credentials.set !== 'function') throw new Error('凭据服务不可用，无法保存 AIPDD API Key')
+      await credentials.set(credentialRef(AIPDD_KEY_REF), key)
+      this.cliLoginAttempt = null
+    } else {
+      key = await readAipddKey(this.ctx)
+    }
+    if (!key) throw new Error('请填写 AIPDD API Key')
+    const ok = await this.loginWithKey(key)
+    if (!ok) throw new Error(`AIPDD CLI 登录失败：${this.cliError || '未知错误'}`)
+    return this.aipddCliStatus(true)
+  }
+
+  /** 用给定 Key 登录一次 CLI（不递归读取状态）。 */
+  private async loginWithKey(key: string): Promise<boolean> {
+    this.cliStatusCache = null
+    const result = await this.runAipddCli(['login', '--json'], { input: `${key}\n`, timeoutMs: 60_000 })
+    const json = parseAipddCliJson(result.stdout) ?? parseAipddCliJson(result.stderr)
+    // CLI 的 login 即使失败也可能以退出码 0 结束：以 JSON 的 ok/code 为准。
+    if (result.code !== 0 || json?.ok === false || json === null) {
+      this.cliError = json?.message || json?.code
+        || (result.stderr || result.stdout).trim().slice(-400)
+        || `退出码 ${result.code}`
+      return false
+    }
+    this.cliError = ''
+    return true
+  }
+
+  /**
+   * 确保 CLI 已登录：Key 已配置且未登录时自动登录一次。
+   * 单飞避免并发重复执行；同一 Key 失败后冷却一分钟，Key 变化会立即重试。
+   */
+  private async ensureCliLogin(): Promise<boolean> {
+    if (this.cliLoginPending !== null) return this.cliLoginPending
+    const key = await readAipddKey(this.ctx)
+    if (!key) return false
+    const keyHash = createHash('sha256').update(key).digest('hex')
+    const attempt = this.cliLoginAttempt
+    if (attempt !== null && attempt.keyHash === keyHash && !attempt.ok && Date.now() - attempt.at < 60_000) return false
+    this.cliLoginPending = this.loginWithKey(key)
+      .then((ok) => {
+        this.cliLoginAttempt = { keyHash, at: Date.now(), ok }
+        if (!ok) this.ctx.logger.warn(`共享算力 CLI：自动登录失败（${this.cliError || '未知错误'}）`)
+        return ok
+      })
+      .catch((cause: unknown) => {
+        this.cliLoginAttempt = { keyHash, at: Date.now(), ok: false }
+        this.cliError = cause instanceof Error ? cause.message : String(cause)
+        return false
+      })
+      .finally(() => { this.cliLoginPending = null })
+    return this.cliLoginPending
+  }
+
+  /** 对一项能力提交免费试单。 */
+  async aipddCliTest(capability: string): Promise<AipddCliJson> {
+    const name = capability.trim()
+    if (!name) throw new Error('请指定要试单的能力')
+    await this.ensureCliLogin()
+    const result = await this.runAipddCliJson(['test', name], { timeoutMs: 20 * 60_000 })
+    this.cliStatusCache = null
+    return result
+  }
+
+  /** 开始接单：后台运行 CLI，输出写入插件日志；同一能力重复启动返回当前状态。 */
+  async aipddCliStart(capability: string): Promise<AipddCliStatus> {
+    const name = capability.trim()
+    if (!name) throw new Error('请指定要接单的能力')
+    if (this.cliProcess !== null) return this.aipddCliStatus(true)
+    const resolved = this.aipddCli()
+    if (!resolved.ok) throw new Error(resolved.reason)
+    // 开始接单前同样自动登录；失败时由 CLI 自己给出可操作原因。
+    await this.ensureCliLogin()
+    const subprocess = this.ctx.get('subprocess')
+    if (!subprocess || typeof subprocess.spawn !== 'function') throw new Error('宿主未提供 subprocess 服务，无法启动接单')
+    mkdirSync(this.cliDataDir(), { recursive: true })
+    this.cliError = ''
+    this.cliProcessStatus = `正在启动 ${name} 接单…`
+    const handle = subprocess.spawn({
+      argv: [resolved.executable, 'start', name],
+      cwd: this.cliDataDir(),
+      stdio: { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' },
+      graceMs: 10_000,
+      env: this.cliEnv(),
+    })
+    this.cliProcess = handle
+    const consume = (stream: NodeJS.ReadableStream | null | undefined): void => {
+      stream?.setEncoding?.('utf8')
+      stream?.on('data', (chunk: unknown) => {
+        const line = String(chunk).trim()
+        if (!line) return
+        this.cliProcessStatus = line.slice(-500)
+        this.ctx.logger.info(`共享算力 CLI：${this.cliProcessStatus}`)
+      })
+    }
+    consume(handle.stdout)
+    consume(handle.stderr)
+    const exited = handle.done.then((outcome) => {
+      if (this.cliProcess === handle) this.cliProcess = null
+      this.cliProcessStatus = outcome.exitCode === 0 ? '接单进程已退出' : `接单进程已退出（退出码 ${outcome.exitCode ?? 'signal'}）`
+      this.cliStatusCache = null
+      return outcome
+    }).catch((cause: unknown) => {
+      if (this.cliProcess === handle) this.cliProcess = null
+      this.cliError = cause instanceof Error ? cause.message : String(cause)
+      this.cliStatusCache = null
+      throw cause
+    })
+    // 接单进程应在启动后继续运行；立即退出说明登录、权限或 Hub 不可达，必须让界面看到原因。
+    const early = await Promise.race([
+      exited.then(outcome => ({ exited: true as const, outcome })),
+      new Promise<{ exited: false }>((resolve) => setTimeout(() => { resolve({ exited: false }) }, 1_500)),
+    ])
+    if (early.exited && early.outcome.exitCode !== 0) {
+      throw new Error(this.cliProcessStatus || `接单进程启动失败（退出码 ${early.outcome.exitCode ?? 'signal'}）`)
+    }
+    this.cliStatusCache = null
+    return this.aipddCliStatus(true)
+  }
+
+  /** 停止接单并等待 CLI 结束。 */
+  async aipddCliStop(): Promise<AipddCliStatus> {
+    const handle = this.cliProcess
+    this.cliProcess = null
+    if (handle) {
+      handle.terminate()
+      await handle.waitForExit(AbortSignal.timeout(30_000)).catch(() => false)
+    }
+    // 即使进程已丢失，也执行一次 stop 让 CLI 清理后台状态。
+    const resolved = this.aipddCli()
+    if (resolved.ok) {
+      await this.runAipddCli(['stop'], { timeoutMs: 60_000 }).catch(() => undefined)
+    }
+    this.cliProcessStatus = '接单已停止'
+    this.cliStatusCache = null
+    return this.aipddCliStatus(true)
+  }
+
+  /** 查询收益：原始 JSON 交给平台页面解释，不在本地换算积分。 */
+  async aipddCliEarnings(): Promise<AipddCliJson | null> {
+    const result = await this.runAipddCli(['earnings', '--json'], { timeoutMs: 30_000 })
+    const json = parseAipddCliJson(result.stdout)
+    if (json === null) {
+      const message = (result.stderr || result.stdout).trim().slice(-300)
+      this.cliError = message || this.cliError
+      return null
+    }
+    if (json.ok === false) {
+      // 未登录等原因交给界面提示，不伪装成空数据。
+      this.cliError = json.message || json.code || '收益查询失败'
+      return json
+    }
+    this.cliError = ''
+    this.cliEarnings = json
+    return json
+  }
+
+  /** 读取 CLI 日志（可按订单 id 过滤）。 */
+  async aipddCliLogs(orderId?: string): Promise<AipddCliJson | null> {
+    const args = ['logs', ...(orderId?.trim() ? [orderId.trim()] : []), '--json']
+    const result = await this.runAipddCli(args, { timeoutMs: 30_000 })
+    const json = parseAipddCliJson(result.stdout)
+    if (json?.ok === false) this.cliError = json.message || json.code || '日志读取失败'
+    return json
   }
 
   async installComponent(id: string, signal?: AbortSignal): Promise<{ installed: string; overall: string; remaining: string[] }> {

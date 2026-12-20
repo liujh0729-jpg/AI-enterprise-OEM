@@ -1,4 +1,5 @@
 import type { NotificationRow } from '@enterprise/contracts';
+import { createHash, randomBytes } from 'node:crypto';
 import { AipddKeyService } from '../account/aipdd-key.service';
 import { BusinessException } from '../common/business.exception';
 import { ErrorCode } from '../common/error-code';
@@ -12,6 +13,10 @@ const CACHE_TTL_MS = 15_000;
 const PAGE_SIZE = 50;
 
 type UpstreamRow = Record<string, unknown>;
+
+/** 单条已读的确定性幂等键：同一通知重试不会重复写入。 */
+const readKey = (keyId: number, id: string): string =>
+  `msg_${createHash('sha256').update(`read:${keyId}:${id}`).digest('hex').slice(0, 32)}`;
 
 /** 只接受标量文本；对象/数组一律回落空串，避免 `[object Object]` 进标题或链接。 */
 const text = (value: unknown): string => {
@@ -55,16 +60,19 @@ export class AiSocialNotificationsService {
   private async call<T>(
     path: string,
     plain: string,
-    init: { method?: string } = {},
+    init: { method?: string; idempotencyKey?: string } = {},
   ): Promise<T> {
+    const headers: Record<string, string> = {
+      authorization: `Bearer ${plain}`,
+      accept: 'application/json',
+    };
+    // 上游要求写请求带幂等键（^[A-Za-z0-9_-]{16,100}$）。
+    if (init.idempotencyKey) headers['Idempotency-Key'] = init.idempotencyKey;
     let response;
     try {
       response = await httpRequest<Envelope<T>>(`${this.base()}${path}`, {
         method: init.method || 'GET',
-        headers: {
-          authorization: `Bearer ${plain}`,
-          accept: 'application/json',
-        },
+        headers,
         timeoutMs: 4000,
         operation: 'ai-social:notifications',
       });
@@ -228,7 +236,7 @@ export class AiSocialNotificationsService {
     await this.call(
       `/api/v1/notifications/${encodeURIComponent(id)}/read`,
       binding.plain,
-      { method: 'POST' },
+      { method: 'POST', idempotencyKey: readKey(binding.keyId, id) },
     );
     this.cache.delete(userId);
     return { id: raw, read: true };
@@ -245,7 +253,7 @@ export class AiSocialNotificationsService {
           const result = await this.call<{ updated?: number }>(
             '/api/v1/notifications/read-all',
             key.plain,
-            { method: 'POST' },
+            { method: 'POST', idempotencyKey: `msg_${randomBytes(16).toString('hex')}` },
           );
           updated += Number(result?.updated || 0);
           break;

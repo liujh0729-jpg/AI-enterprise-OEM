@@ -12,6 +12,7 @@
  */
 import { credentialRef, resolveCredentialRef } from '@deepseek-ai/dsh-credentials'
 import type { Context } from '@deepseek-ai/cordis'
+import { createHash, randomUUID } from 'node:crypto'
 import { dshHome } from '../core/fs.ts'
 import { maskSecret, readLinkProfile, type LinkProfile } from '../media-api/plaza.ts'
 import type {
@@ -218,6 +219,15 @@ async function post(url: string, headers: Record<string, string>): Promise<void>
 }
 
 /**
+ * 写请求的幂等键：上游要求 `^[A-Za-z0-9_-]{16,100}$`。
+ * 同一动作派生同一把键（`read_<id>` 等），重试不会重复写入；`read-all` 每次是新的批量动作，用随机键。
+ */
+function idempotencyKey(action: string): string {
+  const digest = createHash('sha256').update(action).digest('hex').slice(0, 32)
+  return `msg_${digest}`
+}
+
+/**
  * 按消息 id 的前缀路由回原来源标记已读。
  * @param ctx - Host context（AIPDD 来源需要凭据）。
  * @param id - 铃铛里的统一消息 id（platform: / aiworkin: / aipdd: 前缀）。
@@ -228,10 +238,11 @@ export async function markMessageRead(ctx: Context, id: string): Promise<void> {
   const source = split > 0 ? raw.slice(0, split) : ''
   const rest = split > 0 ? raw.slice(split + 1) : ''
   if (!source || !rest) throw new Error('消息编号无效')
+  const readHeaders = (action: string): Record<string, string> => ({ 'Idempotency-Key': idempotencyKey(action) })
   if (source === 'platform' || source === 'aiworkin') {
     const link = await readLinkProfile()
     if (!link.loggedIn) throw new Error('请先完成设备绑定')
-    const headers = { authorization: `Bearer ${link.userToken}` }
+    const headers = { authorization: `Bearer ${link.userToken}`, ...readHeaders(`read:${source}:${rest}`) }
     if (source === 'platform') await post(`${link.baseUrl}/enterprise/notifications/${encodeURIComponent(rest)}/read`, headers)
     else await post(`${link.baseUrl}/enterprise/notifications/sns/${encodeURIComponent(rest)}/read`, headers)
     return
@@ -239,7 +250,7 @@ export async function markMessageRead(ctx: Context, id: string): Promise<void> {
   if (source === 'aipdd') {
     const key = await aipddKey(ctx)
     if (!key) throw new Error('尚未绑定 AIPDD API Key')
-    await post(`${notifyBase()}/api/v1/notifications/${encodeURIComponent(rest)}/read`, { authorization: `Bearer ${key}` })
+    await post(`${notifyBase()}/api/v1/notifications/${encodeURIComponent(rest)}/read`, { authorization: `Bearer ${key}`, ...readHeaders(`read:aipdd:${rest}`) })
     return
   }
   throw new Error('消息编号无效')
@@ -252,10 +263,12 @@ export async function markMessageRead(ctx: Context, id: string): Promise<void> {
  */
 export async function markAllMessagesRead(ctx: Context): Promise<{ platform: boolean; aipdd: boolean }> {
   const result = { platform: false, aipdd: false }
+  // 全部已读是可重复执行的批量动作：每次点击是新动作，用一次性键，不能与上次的键相同。
+  const fresh = (): Record<string, string> => ({ 'Idempotency-Key': `msg_${randomUUID().replace(/-/g, '')}` })
   const link = await readLinkProfile()
   if (link.loggedIn) {
     try {
-      await post(`${link.baseUrl}/enterprise/notifications/read-all`, { authorization: `Bearer ${link.userToken}` })
+      await post(`${link.baseUrl}/enterprise/notifications/read-all`, { authorization: `Bearer ${link.userToken}`, ...fresh() })
       result.platform = true
     } catch {
       result.platform = false
@@ -264,7 +277,7 @@ export async function markAllMessagesRead(ctx: Context): Promise<{ platform: boo
   const key = await aipddKey(ctx)
   if (key) {
     try {
-      await post(`${notifyBase()}/api/v1/notifications/read-all`, { authorization: `Bearer ${key}` })
+      await post(`${notifyBase()}/api/v1/notifications/read-all`, { authorization: `Bearer ${key}`, ...fresh() })
       result.aipdd = true
     } catch {
       result.aipdd = false

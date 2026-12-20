@@ -19,6 +19,7 @@ AWBotDSH local-compute plugin: joins shared compute with your AIPDD API key, hos
 - **Evidence signer sidecar**: a bundled closed component tracked by environment monitoring; acceptance is blocked while it is missing or stopped. It reads raw logs, computes metrics and signs evidence in its own process, while the plugin forwards only paths and platform credentials.
 - **Creation integration**: exposes the ComfyUI runtime URL as `ctx.awbotdshLocalCompute`, so the Creation plugin's ComfyUI workbench uses the same local service.
 - **Acceptance state machine**: reports `accepting=true` only after the key, session and capability health are all ready; on failure it falls back to not accepting and keeps the reason.
+- **Bundled AIPDD shared-compute CLI**: the official `@aipdd/cli` binary ships with the plugin (compiled artifact only, resolved from `cli/<platform>-<arch>`), so users never install it separately. The Local compute panel is the single entry for sign-in (the API key goes to the CLI over stdin), capability listing, free trial, start/stop accepting, status, logs and earnings. Executing, probing and accounting stay in the CLI; this plugin only integrates and displays its JSON results and never computes points locally.
 
 ## Points
 
@@ -26,14 +27,12 @@ AWcoin is the shared-compute point currency and **the platform computes the amou
 
 ## Settings
 
-"App settings → Local compute" in the settings area:
+"App settings → Local compute" in the settings area, organized as four tabs that follow one setup chain (see status → configure runtimes → get model capabilities → accept orders and read logs):
 
-- AIPDD API key state (masked) and its shortcut;
-- Each local runtime's online state, URL and models (download progress / removal);
-- ComfyUI source configuration: Built-in vs Use existing ComfyUI, service URL, install directory, auto detection and save;
-- The evidence signer sidecar's installation and running state;
-- The shared-compute toggle and state;
-- The available capabilities, port usage, storage, system log and custom nodes.
+- **Overview**: key state (masked), evidence signer, device identity, and how local compute is called (Ollama and ComfyUI addresses with online state);
+- **Compute setup**: each local runtime's online state and URL, models, ComfyUI source configuration (Built-in vs Use existing ComfyUI, service URL, install directory, auto detection and save), and custom nodes;
+- **Model capabilities**: the acceptance panel, the shared-compute toggle, the capability table (ComfyUI / VectCutAPI / FunASR / LightX2V / LLM inference) and local models;
+- **Accepting log**: the bundled AIPDD CLI panel (sign-in, capabilities, trial, start/stop, earnings, logs), recent tasks and machine diagnostics.
 
 ## Configuration
 

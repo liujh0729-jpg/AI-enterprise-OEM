@@ -80,6 +80,8 @@ export function localComputeTools(service: LocalComputeService): ToolDefinition[
             'component_install', 'node_install', 'node_remove', 'sidecar_status', 'sidecar_start', 'sidecar_stop',
             'capability_check', 'model_download', 'comfyui_update_check', 'comfyui_install', 'comfyui_update',
             'comfyui_start', 'comfyui_progress', 'comfyui_settings', 'comfyui_settings_save',
+            'aipdd_cli_status', 'aipdd_cli_login', 'aipdd_cli_test', 'aipdd_cli_start', 'aipdd_cli_stop',
+            'aipdd_cli_earnings', 'aipdd_cli_logs',
           ],
           description: '要执行的操作。',
         },
@@ -90,7 +92,9 @@ export function localComputeTools(service: LocalComputeService): ToolDefinition[
         id: { type: 'string' as const, description: 'component_install 的组件 id。' },
         repoUrl: { type: 'string' as const, description: 'node_install 的仓库地址。' },
         name: { type: 'string' as const, description: 'node_install / node_remove 的节点名。' },
-        capability: { type: 'string' as const, description: 'capability_check 的能力键。' },
+        capability: { type: 'string' as const, description: 'capability_check 的能力键；aipdd_cli_test / aipdd_cli_start 的能力代码。' },
+        orderId: { type: 'string' as const, description: 'aipdd_cli_logs 的订单 id（可选）。' },
+        apiKey: { type: 'string' as const, description: 'aipdd_cli_login 的 AIPDD API Key（可选；填写后会写入统一凭据）。' },
         modelId: { type: 'string' as const, description: 'model_download 的模型 id。' },
         force: { type: 'boolean' as const, description: 'comfyui_update_check：强制重新检查。' },
         mode: { type: 'string' as const, enum: ['bundled', 'external'], description: 'comfyui_settings_save 的来源模式。' },
@@ -151,6 +155,13 @@ export function localComputeTools(service: LocalComputeService): ToolDefinition[
             url: typeof args.url === 'string' ? args.url : '',
             dir: typeof args.dir === 'string' ? args.dir : '',
           }))
+          case 'aipdd_cli_status': return bounded(await service.aipddCliStatus(args.force === true))
+          case 'aipdd_cli_login': return bounded(await service.aipddCliLogin(typeof args.apiKey === 'string' && args.apiKey.trim() ? { key: args.apiKey.trim() } : undefined))
+          case 'aipdd_cli_test': return bounded(await service.aipddCliTest(need('capability')))
+          case 'aipdd_cli_start': return bounded(await service.aipddCliStart(need('capability')))
+          case 'aipdd_cli_stop': return bounded(await service.aipddCliStop())
+          case 'aipdd_cli_earnings': return bounded({ earnings: await service.aipddCliEarnings() })
+          case 'aipdd_cli_logs': return bounded({ logs: await service.aipddCliLogs(typeof args.orderId === 'string' ? args.orderId : undefined) })
           default: throw new Error(`未知 action：${action}`)
         }
       },

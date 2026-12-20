@@ -77,7 +77,7 @@ describe('消息小铃铛', () => {
     expect(screen.getByText(zh['bell.empty'])).toBeTruthy()
   })
 
-  it('点击未读消息先回写已读再打开链接', async () => {
+  it('点击未读消息先回写已读，并在弹层内展示详情而不直接打开链接', async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ read: true }), { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
     const open = vi.fn()
@@ -88,7 +88,25 @@ describe('消息小铃铛', () => {
     fireEvent.click(screen.getByText('新私信'))
     await waitFor(() => { expect(refresh).toHaveBeenCalled() })
     expect(fetchMock).toHaveBeenCalledWith('/api/platform/link/messages/read', expect.objectContaining({ method: 'POST' }))
+    expect(open).not.toHaveBeenCalled()
+    const detail = screen.getByRole('article', { name: zh['bell.detail.title'] })
+    expect(detail.textContent).toContain('新私信')
+    expect(detail.textContent).toContain('你好')
+    fireEvent.click(screen.getByRole('button', { name: zh['bell.detail.open'] }))
     expect(open).toHaveBeenCalledWith('https://aiworkin.test/cn/chat', '_blank', 'noopener,noreferrer')
+  })
+
+  it('已读消息点开不再回写；返回后回到列表', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ read: true }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    mountBell(SNAPSHOT)
+    fireEvent.click(screen.getByRole('button', { name: zh['bell.open'] }))
+    fireEvent.click(screen.getByText('算力到账'))
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(screen.getByRole('article', { name: zh['bell.detail.title'] }).textContent).toContain(zh['bell.detail.noBody'])
+    fireEvent.click(screen.getByRole('button', { name: zh['bell.detail.back'] }))
+    expect(screen.queryByRole('article', { name: zh['bell.detail.title'] })).toBeNull()
+    expect(screen.getByText('新私信')).toBeTruthy()
   })
 
   it('来源不可用时在底部说明原因', () => {

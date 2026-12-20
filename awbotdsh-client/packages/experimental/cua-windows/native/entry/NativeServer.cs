@@ -29,10 +29,15 @@ internal static class NativeServer
         NamedPipeServerStream? listener = null;
         var membership = new object();
         var connections = 0;
+        // A client that closed its connection normally asked for the service to end. The request is
+        // honoured after that connection is gone and before the next one is served, so a shutdown never
+        // cuts an operation another Host still runs.
+        var shutdownRequested = 0;
         try
         {
             while (!lifetime.IsCancellationRequested)
             {
+                if (Volatile.Read(ref shutdownRequested) == 1) break;
                 try
                 {
                     listener ??= NewPipe(pipeName);
@@ -49,6 +54,12 @@ internal static class NativeServer
                     continue;
                 }
                 var connected = listener;
+                if (Volatile.Read(ref shutdownRequested) == 1)
+                {
+                    // The request arrived while the connection waited: end it and stop.
+                    try { connected.Dispose(); } catch (Exception cleanupError) { Report("NATIVE_CONNECTION", cleanupError); }
+                    break;
+                }
                 lock (membership)
                 {
                     lifetime.Token.ThrowIfCancellationRequested();
@@ -56,7 +67,8 @@ internal static class NativeServer
                     lifetime.CancelAfter(Timeout.Infinite);
                 }
                 listener = null;
-                var task = Serve(connected, executor, instance, runtime, connectTimeoutMs, lifetime.Token);
+                var task = Serve(connected, executor, instance, runtime, connectTimeoutMs, lifetime.Token,
+                    () => Interlocked.Exchange(ref shutdownRequested, 1));
                 clients.TryAdd(task, 0);
                 _ = task.ContinueWith(completed =>
                 {
@@ -88,7 +100,8 @@ internal static class NativeServer
     private static NamedPipeServerStream NewPipe(string name) => FrameworkIpc.CreateServer(name);
 
     private static async Task Serve(NamedPipeServerStream pipe, DesktopExecutor executor,
-        string instance, string runtime, int connectTimeoutMs, CancellationToken serverLifetime)
+        string instance, string runtime, int connectTimeoutMs, CancellationToken serverLifetime,
+        Action requestShutdown)
     {
         using (pipe)
         using (var lifetime = CancellationTokenSource.CreateLinkedTokenSource(serverLifetime))
@@ -132,7 +145,10 @@ internal static class NativeServer
                     if (value.ValueKind == JsonValueKind.Object && value.TryGetProperty("type", out _))
                     {
                         var control = NativeControlFrame.Parse(value, latestRequest.Id, active?.IsCompleted != false);
-                        if (control == NativeControl.Close) { closeRequested = true; break; }
+                        // A Host that is exiting marks its close as shutdown: after this connection is
+                        // finished, the shared service ends instead of waiting out its idle timeout.
+                        if (control == NativeControl.Shutdown) requestShutdown();
+                        if (control is NativeControl.Close or NativeControl.Shutdown) { closeRequested = true; break; }
                         // The client discards the matching reply even when it has already been written.
                         discardCancelledRead = latestRequest.IsRead;
                         if (control == NativeControl.Cancel) cancellation!.Cancel();

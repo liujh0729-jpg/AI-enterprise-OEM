@@ -131,12 +131,14 @@ describe('自定义节点卡', () => {
   it('未配置目录时提示且安装禁用', () => {
     render(<CustomNodesCard {...baseProps} comfyuiDir="" form={{ repoUrl: 'https://example.com/n.git', name: 'n' }} />)
     expect(screen.getByText(zh.nodeDirMissing)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: zh.nodeAdd }))
     expect((screen.getByRole('button', { name: zh.nodeInstall }) as HTMLButtonElement).disabled).toBe(true)
   })
 
   it('填写仓库地址与名称后提交 trim 后的取值', () => {
     const onInstall = vi.fn()
     render(<CustomNodesCard {...baseProps} onInstall={onInstall} />)
+    fireEvent.click(screen.getByRole('button', { name: zh.nodeAdd }))
     fireEvent.change(screen.getByRole('textbox', { name: zh.nodeRepo }), { target: { value: '  https://github.com/x/y.git ' } })
     fireEvent.change(screen.getByRole('textbox', { name: zh.nodeName }), { target: { value: ' y-node ' } })
     fireEvent.click(screen.getByRole('button', { name: zh.nodeInstall }))
@@ -146,6 +148,7 @@ describe('自定义节点卡', () => {
   it('移除按节点名回调，busy 时两个按钮都禁用', () => {
     const onRemove = vi.fn()
     const { rerender } = render(<CustomNodesCard {...baseProps} form={{ repoUrl: '', name: 'y-node' }} onRemove={onRemove} />)
+    fireEvent.click(screen.getByRole('button', { name: zh.nodeAdd }))
     fireEvent.click(screen.getByRole('button', { name: zh.nodeRemove }))
     expect(onRemove).toHaveBeenCalledWith('y-node')
     rerender(<CustomNodesCard {...baseProps} busy form={{ repoUrl: '', name: 'y-node' }} onRemove={onRemove} />)

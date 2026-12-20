@@ -3,7 +3,7 @@
  * grouped into 基础设置 (shared infrastructure) and 应用设置 (product apps).
  * Cards are owned by their feature plugins through the two settings.app slots.
  */
-import { createElement as h, useState, type ReactNode } from 'react'
+import { createElement as h, useEffect, useState, type ReactNode } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import { IconChevronRightOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -96,6 +96,16 @@ function descriptionKey(id: string): LinkKey {
 export function AppSettings({ t, renderSlot, useAppCards, close }: AppSettingsProps): ReactNode {
   const cards = useAppCards(value => value)
   const [selected, setSelected] = useState<string | undefined>(undefined)
+  // 其他插件可以请求打开某一卡片（例如本地算力 → API 与平台连接）：
+  // 事件携带卡片 id，设置页打开到本分区时自动选中。
+  useEffect(() => {
+    const onSelect = (event: Event): void => {
+      const id = (event as CustomEvent<unknown>).detail
+      if (typeof id === 'string' && id) setSelected(id)
+    }
+    window.addEventListener('dsh:settings-select-app-card', onSelect)
+    return () => { window.removeEventListener('dsh:settings-select-app-card', onSelect) }
+  }, [])
   const general = cards.general
   const application = cards.application
   const activeInGeneral = selected !== undefined && general.some(row => row.id === selected)

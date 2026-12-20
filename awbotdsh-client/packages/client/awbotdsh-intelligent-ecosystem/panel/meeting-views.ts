@@ -484,6 +484,15 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
       pendingSignal: new Map(),
       /** 协商类错误（ICE/SDP）是否已提示过：只提示一次，避免刷屏。 */
       iceErrorShown: false,
+      /** AI 会议助手：录音、转写与纪要。 */
+      recorder: null,
+      recording: false,
+      recordChunks: [],
+      transcript: '',
+      minutesList: [],
+      minutes: null,
+      assistantBusy: '',
+      assistantError: '',
     }
 
     function guestPost (action: string, body: Record<string, unknown>): Promise<any> {
@@ -1097,6 +1106,198 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
       return (minutes < 10 ? '0' : '') + minutes + ':' + (seconds < 10 ? '0' : '') + seconds
     }
 
+    /* ------------------------------------------------ AI 会议助手 */
+
+    /** 本机录音（参会者各自的麦克风与扬声器混音在浏览器端难以统一采集，这里录自己的声音）。 */
+    function toggleRecording (): void {
+      if (call.recording) { stopRecording(); return }
+      var MediaRecorderCtor = (window as any).MediaRecorder
+      if (!MediaRecorderCtor || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        call.assistantError = t('meeting.assistantUnsupported')
+        render()
+        return
+      }
+      navigator.mediaDevices.getUserMedia({ audio: true, video: false }).then(function (stream: MediaStream) {
+        call.recordChunks = []
+        var recorder = new MediaRecorderCtor(stream)
+        recorder.ondataavailable = function (event: any) {
+          if (event.data && event.data.size > 0) call.recordChunks.push(event.data)
+        }
+        recorder.onstop = function () {
+          stream.getTracks().forEach(function (track: MediaStreamTrack) { try { track.stop() } catch (error) { void error } })
+          call.recording = false
+          call.recorder = null
+          transcribeRecording()
+        }
+        recorder.start()
+        call.recorder = recorder
+        call.recording = true
+        call.assistantError = ''
+        render()
+      }).catch(function () {
+        call.assistantError = t('meeting.micDenied')
+        render()
+      })
+    }
+
+    function stopRecording (): void {
+      if (call.recorder && call.recorder.state !== 'inactive') call.recorder.stop()
+    }
+
+    /** 录音转写：复用宿主接口能力插件的语音识别（/audio/transcriptions），不另建通道。 */
+    function transcribeRecording (): void {
+      var blob = new Blob(call.recordChunks, { type: (call.recordChunks[0] && call.recordChunks[0].type) || 'audio/webm' })
+      call.recordChunks = []
+      if (!blob.size) { call.assistantError = t('meeting.recordEmpty'); render(); return }
+      call.assistantBusy = 'transcribe'
+      call.assistantError = ''
+      render()
+      var reader = new FileReader()
+      reader.onload = function () {
+        var dataUrl = String(reader.result || '')
+        var audio = dataUrl.slice(dataUrl.indexOf(',') + 1)
+        kit.api('media/transcribe', { audio: audio, filename: 'meeting-recording.webm' }).then(function (result: any) {
+          call.assistantBusy = ''
+          var text = result && typeof result.text === 'string' ? result.text : ''
+          if (!text) { call.assistantError = t('meeting.transcribeEmpty'); render(); return }
+          // 多次录音累积成一份转写，便于整场会议生成纪要。
+          call.transcript = (call.transcript ? call.transcript + '\n\n' : '') + text
+          render()
+        }).catch(function (error) {
+          call.assistantBusy = ''
+          call.assistantError = errorText(error)
+          render()
+        })
+      }
+      reader.onerror = function () {
+        call.assistantBusy = ''
+        call.assistantError = t('meeting.recordEmpty')
+        render()
+      }
+      reader.readAsDataURL(blob)
+    }
+
+    function readAssistant (response: any): Promise<any> {
+      var type = response.headers && response.headers.get ? response.headers.get('content-type') || '' : ''
+      return (type.indexOf('json') >= 0 ? response.json() : response.text().then(function (text: string) { return { text: text } }))
+        .catch(function () { return null })
+        .then(function (data: any) {
+          if (!response.ok) {
+            var error: any = new Error((data && (data.error || data.error_message)) || ('HTTP ' + response.status))
+            error.code = data && data.code
+            error.status = response.status
+            throw error
+          }
+          return data
+        })
+    }
+
+    function loadMinutes (): void {
+      kit.apiGet('minutes').then(function (list: any) {
+        call.minutesList = list || []
+        render()
+      }).catch(function (error) { call.assistantError = errorText(error); render() })
+    }
+
+    function generateMinutes (): void {
+      if (!call.transcript.trim()) { call.assistantError = t('meeting.transcriptRequired'); render(); return }
+      call.assistantBusy = 'minutes'
+      call.assistantError = ''
+      render()
+      kit.api('minutes/generate', {
+        transcript: call.transcript,
+        title: call.meeting ? call.meeting.title : '',
+        type: call.meeting ? call.meeting.type : '',
+        meetingId: call.meeting ? call.meeting.id : '',
+      }).then(function (minutes: any) {
+        call.assistantBusy = ''
+        call.minutes = minutes
+        loadMinutes()
+        render()
+      }).catch(function (error) {
+        call.assistantBusy = ''
+        call.assistantError = errorText(error)
+        render()
+      })
+    }
+
+    /** Word 导出：POST 取回字节，再用浏览器下载保存为 .docx（与 kit.api 同源）。 */
+    function exportMinutes (id: string): void {
+      fetch('/api/intelligent-work/minutes/export', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: id }),
+      }).then(function (response: any) {
+        if (!response.ok) return readAssistant(response).then(function () { return null })
+        var match = (response.headers.get('content-disposition') || '').match(/filename\*=UTF-8''([^;]+)/i)
+        var filename = match ? decodeURIComponent(match[1]) : '会议纪要.docx'
+        return response.blob().then(function (blob: Blob) {
+          var url = URL.createObjectURL(blob)
+          var link = document.createElement('a')
+          link.href = url
+          link.download = filename
+          document.body.appendChild(link)
+          link.click()
+          link.remove()
+          window.setTimeout(function () { URL.revokeObjectURL(url) }, 1000)
+          toast(t('meeting.exported'), 'ok')
+        })
+      }).catch(function (error) { toast(errorText(error), 'error') })
+    }
+
+    function openMinutes (id: string): void {
+      kit.apiGet('minutes/get', { id: id }).then(function (minutes: any) {
+        call.minutes = minutes
+        render()
+      }).catch(function (error) { call.assistantError = errorText(error); render() })
+    }
+
+    function removeMinutes (id: string): void {
+      kit.api('minutes/remove', { id: id }).then(function () {
+        if (call.minutes && call.minutes.id === id) call.minutes = null
+        loadMinutes()
+      }).catch(function (error) { call.assistantError = errorText(error); render() })
+    }
+
+    function assistantSection () {
+      var busy = call.assistantBusy
+      return h('div', { class: 'panel meeting-assistant' },
+        h('h4', null, t('meeting.assistantTitle')),
+        h('p', { class: 'muted' }, t('meeting.assistantHint')),
+        h('div', { class: 'actions' },
+          h('button', { class: 'btn' + (call.recording ? ' danger' : ''), disabled: busy !== '', onclick: safe(toggleRecording) },
+            call.recording ? t('meeting.stopRecord') : t('meeting.startRecord')),
+          h('button', { class: 'btn primary', disabled: busy !== '' || !call.transcript.trim(), onclick: safe(generateMinutes) },
+            busy === 'minutes' ? t('meeting.generating') : t('meeting.generateMinutes')),
+          h('button', { class: 'btn', disabled: busy !== '', onclick: safe(loadMinutes) }, t('meeting.minutesList'))),
+        busy === 'transcribe' ? h('p', { class: 'muted' }, t('meeting.transcribing')) : null,
+        call.assistantError ? h('div', { class: 'notice error' }, call.assistantError) : null,
+        h('label', { class: 'field' }, h('span', null, t('meeting.transcriptLabel')),
+          h('textarea', {
+            rows: 4,
+            value: call.transcript,
+            placeholder: t('meeting.transcriptPlaceholder'),
+            oninput: function (event: any) { call.transcript = event.target.value },
+          })),
+        call.minutes
+          ? h('div', { class: 'meeting-minutes' },
+            h('h5', null, call.minutes.title),
+            h('pre', { class: 'meeting-minutes-body' }, call.minutes.markdown),
+            h('div', { class: 'actions' },
+              h('button', { class: 'btn primary', onclick: function () { exportMinutes(call.minutes.id) } }, t('meeting.exportWord')),
+              h('button', { class: 'btn small', onclick: function () { removeMinutes(call.minutes.id) } }, t('meeting.removeMinutes'))))
+          : null,
+        call.minutesList.length
+          ? h('div', { class: 'meeting-minutes-list' }, call.minutesList.map(function (item: any) {
+            return h('div', { class: 'meeting-member' },
+              h('span', null, item.title),
+              h('code', { class: 'muted' }, String(item.createdAt).slice(-8)),
+              h('button', { class: 'btn small', onclick: function () { openMinutes(item.id) } }, t('meeting.open')),
+              h('button', { class: 'btn small', onclick: function () { exportMinutes(item.id) } }, t('meeting.exportWord')))
+          }))
+          : null)
+    }
+
     function roomView () {
       var type = call.meeting && call.meeting.type
       var others = call.participants.filter(function (participant: any) { return participant.peerId !== call.self.peerId })
@@ -1162,6 +1363,7 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
           call.isOwner ? h('button', { class: 'btn', onclick: safe(inviteInRoom) }, t('meeting.invite')) : null,
           h('button', { class: 'btn danger', onclick: safe(function () { stopCall(null) }) }, t('meeting.leave')),
           call.isOwner ? h('button', { class: 'btn danger', onclick: safe(endMeeting) }, t('meeting.end')) : null),
+        assistantSection(),
         h('h4', null, t('meeting.membersTitle')),
         h('div', { class: 'meeting-members' }, call.participants.map(function (participant: any) {
           return h('div', { class: 'meeting-member' },

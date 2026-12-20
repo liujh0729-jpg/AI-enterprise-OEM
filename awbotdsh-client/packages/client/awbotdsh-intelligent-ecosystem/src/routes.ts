@@ -22,7 +22,9 @@ import type { ProspectService } from './prospect/service.ts'
 import { mailAction, type MailWiring } from './mail/mail-wiring.ts'
 import { pluginRoot } from './settings.ts'
 import { MeetingService } from './meeting/service.ts'
-import { meetingAction, meetingErrorBody, registerMeetingGuestRoutes } from './meeting/routes.ts'
+import type { MeetingAssistant } from './meeting/assistant.ts'
+import { readMediaText } from './awb-marketing/creatorhub/media-text.ts'
+import { assistantAction, meetingAction, meetingErrorBody, registerMeetingGuestRoutes } from './meeting/routes.ts'
 import { feishuAction, feishuErrorBody, type FeishuService } from './feishu/public.ts'
 import type { FeishuProductRouteService } from './feishu/routes.ts'
 
@@ -216,6 +218,7 @@ export function registerRoutes (
   assetAssist?: AssetAssistService,
   feishu?: FeishuService,
   feishuProducts?: FeishuProductRouteService,
+  meetingAssistant?: MeetingAssistant,
 ): void {
   const guard = (res: ServerResponse, peer: Peer): boolean => {
     if (host.isOwner(peer)) return true
@@ -646,6 +649,14 @@ export function registerRoutes (
               return reply(shaped.status, shaped.body)
             }
           }
+          if (meetingAssistant && action.startsWith('minutes/')) {
+            try {
+              return reply(200, assistantAction(meetingAssistant, 'GET', action, {}))
+            } catch (error) {
+              const shaped = meetingErrorBody(error)
+              return reply(shaped.status, shaped.body)
+            }
+          }
           if (feishu && action.startsWith('feishu/')) {
             try {
               return reply(200, await feishuAction(feishu, 'GET', action.slice('feishu/'.length), {}, url.searchParams))
@@ -736,8 +747,8 @@ export function registerRoutes (
           }))
         }
         // 文档模型里可能内嵌图片（base64），PPT / Word 的写入动作要放宽到与图片上限匹配的大小。
-        const largeBody = action === 'daily/mindmap/import' || action === 'daily/prototype/replace' || action === 'daily/prototype/import-package'
-          ? 70 * 1024 * 1024
+  const largeBody = action === 'daily/mindmap/import' || action === 'daily/prototype/replace' || action === 'daily/prototype/import-package' || action === 'media/transcribe'
+    ? 70 * 1024 * 1024
           : action === 'daily/memos/attachment/add'
             // 10MB 附件 base64 约 13.4MB，留出 JSON 包装与文件名余量。
             ? 16 * 1024 * 1024
@@ -748,6 +759,26 @@ export function registerRoutes (
                 ? 32 * 1024 * 1024
                 : MAX_BODY
         const body = await readBody(req, largeBody)
+        // 会议录音转写：音频以 base64 随 JSON 送入，上限与附件一致。
+        if (action === 'media/transcribe') {
+          const audio = typeof body.audio === 'string' ? body.audio : ''
+          if (!audio) return reply(400, { error: '缺少录音内容：请先录音或上传音频' })
+          let bytes: Buffer
+          try {
+            bytes = Buffer.from(audio, 'base64')
+          } catch {
+            return reply(400, { error: '录音内容不是合法的 base64' })
+          }
+          if (!bytes.length) return reply(400, { error: '录音为空' })
+          if (bytes.length > 16 * 1024 * 1024) return reply(413, { error: '录音超过 16MB 上限：请分段转写' })
+          const filename = typeof body.filename === 'string' && body.filename.trim() ? body.filename.trim().slice(0, 120) : 'meeting-recording.webm'
+          try {
+            const text = await readMediaText(ctx, { name: filename, bytes, kind: 'audio' })
+            return reply(200, { text })
+          } catch (error) {
+            return reply(502, { error: error instanceof Error ? error.message : String(error) })
+          }
+        }
         if (daily && (action === 'daily/workspace/list' || action === 'daily/workspace/read')) {
           const sessionId = typeof body.sessionId === 'string' ? body.sessionId : ''
           const workspace = ctx.get('workspaceFiles') as WorkspaceFilesLike | undefined
@@ -866,6 +897,24 @@ export function registerRoutes (
         if (meeting && action.startsWith('meeting/')) {
           try {
             return reply(200, await meetingAction(meeting, 'POST', action.slice('meeting/'.length), body))
+          } catch (error) {
+            const shaped = meetingErrorBody(error)
+            return reply(shaped.status, shaped.body)
+          }
+        }
+        if (meetingAssistant && action.startsWith('minutes/')) {
+          try {            // Word 导出返回字节，其余动作返回 JSON。
+            if (action === 'minutes/export') {
+              const exported = meetingAssistant.exportWord(body.id)
+              res.writeHead(200, {
+                'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(exported.filename)}`,
+                'cache-control': 'no-store',
+              })
+              res.end(exported.bytes)
+              return
+            }
+            return reply(200, await assistantAction(meetingAssistant, 'POST', action, body))
           } catch (error) {
             const shaped = meetingErrorBody(error)
             return reply(shaped.status, shaped.body)

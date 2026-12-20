@@ -276,6 +276,21 @@ it('closes all active Agent connections when the Host unloads', async () => {
   await vi.waitFor(() =>{  expect(client.disposed).toBe(true) })
 })
 
+it('marks the unload close so the shared service ends, while an Agent close does not', async () => {
+  const f = await fixture()
+  const agent = f.client()
+  await agent.request('ready', {}, new AbortController().signal)
+  await agent.dispose()
+  await vi.waitFor(() => { expect(f.generations[0]!.received.some(frame => frame.type === 'close')).toBe(true) })
+  const agentClose = f.generations[0]!.received.find(frame => frame.type === 'close') as Frame & { shutdown?: unknown }
+  expect(agentClose).not.toHaveProperty('shutdown')
+  const host = f.client()
+  await host.request('ready', {}, new AbortController().signal)
+  await f.runtime.dispose()
+  const closes = f.generations[0]!.received.filter(frame => frame.type === 'close') as Array<Frame & { shutdown?: unknown }>
+  expect(closes.at(-1)?.shutdown).toBe(true)
+})
+
 it.each(['silent', 'stdout-error', 'stdout-close'] as const)('settles %s process startup and joins cleanup', async (startup) => {
   const f = await fixture({ startup })
   f.config.connectTimeoutMs = 100

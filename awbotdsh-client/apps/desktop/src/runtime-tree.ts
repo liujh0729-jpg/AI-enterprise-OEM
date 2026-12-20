@@ -57,13 +57,16 @@ export function runtimePath(root: string, path: string): string {
   return join(root, ...path.split('/'))
 }
 
+/** OS-written directory metadata; Finder/Explorer can create it at any moment, so it is never payload. */
+const METADATA_FILES = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini'])
+
 function runtimeFiles(root: string): { path: string; name: string }[] {
   const files: { path: string; name: string }[] = []
   const visit = (directory: string): void => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       const path = join(directory, entry.name)
       const name = relative(root, path).split(sep).join('/')
-      if (name === DESKTOP_RUNTIME_FILE) continue
+      if (name === DESKTOP_RUNTIME_FILE || METADATA_FILES.has(entry.name)) continue
       if (entry.isDirectory()) visit(path)
       else if (entry.isFile()) files.push({ path, name })
       else throw new Error(`desktop runtime: unsupported filesystem entry ${name}`)

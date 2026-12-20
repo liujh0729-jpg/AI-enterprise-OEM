@@ -87,12 +87,15 @@ const zhText = {
   stop: '停止',
   nodeTitle: 'ComfyUI 自定义节点',
   nodeDir: '安装目录',
-  nodeDirMissing: '尚未配置 ComfyUI 安装目录，无法安装节点。',
+  nodeDirMissing: '尚未配置 ComfyUI 安装目录，无法安装节点（请在「算力配置」中先配置 ComfyUI）。',
   nodeRepo: '仓库地址（https）',
   nodeName: '节点目录名',
   nodeInstall: '安装',
   nodeRemove: '移除',
   nodeInstalling: '安装中…',
+  nodeAdd: '安装节点',
+  nodeCollapse: '收起',
+  nodeSimpleHint: '安装第三方 ComfyUI 节点扩展，安装后重启 ComfyUI 生效。',
   nodeRemoving: '移除中…',
 } as const
 
@@ -124,12 +127,15 @@ const enText: Record<CardKey, string> = {
   stop: 'Stop',
   nodeTitle: 'ComfyUI custom nodes',
   nodeDir: 'Install directory',
-  nodeDirMissing: 'No ComfyUI install directory configured; nodes cannot be installed.',
+  nodeDirMissing: 'No ComfyUI install directory configured; configure ComfyUI under "Compute setup" first.',
   nodeRepo: 'Repository URL (https)',
   nodeName: 'Node directory name',
   nodeInstall: 'Install',
   nodeRemove: 'Remove',
   nodeInstalling: 'Installing…',
+  nodeAdd: 'Install node',
+  nodeCollapse: 'Collapse',
+  nodeSimpleHint: 'Install third-party ComfyUI node extensions; restart ComfyUI afterwards.',
   nodeRemoving: 'Removing…',
 }
 
@@ -309,6 +315,7 @@ const warningStyle: CSSProperties = {
   fontSize: 12,
   lineHeight: '18px',
 }
+void warningStyle
 
 /** 带语气的徽标，对应 AIPDD 的 `t-tag variant="light"`。 */
 function Tag({ tone = 'default', children }: { tone?: Tone; children: string }): ReactElement {
@@ -522,6 +529,7 @@ export function CustomNodesCard(props: {
   t: CardTranslate
 }): ReactElement {
   const { comfyuiDir, form, busy, onInstall, onRemove, t } = props
+  const [expanded, setExpanded] = useState(false)
   const [repoUrl, setRepoUrl] = useState(form.repoUrl)
   const [name, setName] = useState(form.name)
   const trimmedRepo = repoUrl.trim()
@@ -532,46 +540,56 @@ export function CustomNodesCard(props: {
     <section style={cardStyle} aria-label={text(t, 'nodeTitle')}>
       <div style={headRowStyle}>
         <h3 style={titleStyle}>{text(t, 'nodeTitle')}</h3>
-      </div>
-
-      <div style={factBoxStyle}>
-        <span style={factLabelStyle}>{text(t, 'nodeDir')}</span>
-        <span style={{ ...factValueStyle, ...monoStyle }} title={comfyuiDir}>{comfyuiDir || '—'}</span>
-      </div>
-      {comfyuiDir === '' ? <p style={warningStyle}>{text(t, 'nodeDirMissing')}</p> : null}
-
-      <div style={rowStyle}>
-        <input
-          style={inputStyle}
-          value={repoUrl}
-          placeholder={text(t, 'nodeRepo')}
-          aria-label={text(t, 'nodeRepo')}
-          onChange={(event) => { setRepoUrl(event.target.value) }}
-        />
-        <input
-          style={{ ...inputStyle, flex: '0 1 180px' }}
-          value={name}
-          placeholder={text(t, 'nodeName')}
-          aria-label={text(t, 'nodeName')}
-          onChange={(event) => { setName(event.target.value) }}
-        />
         <button
           type="button"
-          style={canInstall ? buttonStyle : disabledButtonStyle}
-          disabled={!canInstall}
-          onClick={() => { onInstall({ repoUrl: trimmedRepo, name: trimmedName }) }}
-        >
-          {busy ? text(t, 'nodeInstalling') : text(t, 'nodeInstall')}
-        </button>
-        <button
-          type="button"
-          style={canRemove ? { ...buttonStyle, border: '1px solid #fecdca', color: 'var(--dsw-alias-state-error-primary,#b42318)' } : disabledButtonStyle}
-          disabled={!canRemove}
-          onClick={() => { onRemove(trimmedName) }}
-        >
-          {busy ? text(t, 'nodeRemoving') : text(t, 'nodeRemove')}
-        </button>
+          style={buttonStyle}
+          aria-expanded={expanded}
+          onClick={() => { setExpanded(value => !value) }}
+        >{expanded ? text(t, 'nodeCollapse') : text(t, 'nodeAdd')}</button>
       </div>
+      <p style={{ margin: 0, fontSize: 12, color: 'var(--dsw-alias-label-tertiary,#667085)' }}>
+        {comfyuiDir ? text(t, 'nodeSimpleHint') : text(t, 'nodeDirMissing')}
+      </p>
+      {!expanded ? null : (
+        <>
+          <div style={factBoxStyle}>
+            <span style={factLabelStyle}>{text(t, 'nodeDir')}</span>
+            <span style={{ ...factValueStyle, ...monoStyle }} title={comfyuiDir}>{comfyuiDir || '—'}</span>
+          </div>
+          <div style={rowStyle}>
+            <input
+              style={inputStyle}
+              value={repoUrl}
+              placeholder={text(t, 'nodeRepo')}
+              aria-label={text(t, 'nodeRepo')}
+              onChange={(event) => { setRepoUrl(event.target.value) }}
+            />
+            <input
+              style={{ ...inputStyle, flex: '0 1 180px' }}
+              value={name}
+              placeholder={text(t, 'nodeName')}
+              aria-label={text(t, 'nodeName')}
+              onChange={(event) => { setName(event.target.value) }}
+            />
+            <button
+              type="button"
+              style={canInstall ? buttonStyle : disabledButtonStyle}
+              disabled={!canInstall}
+              onClick={() => { onInstall({ repoUrl: trimmedRepo, name: trimmedName }) }}
+            >
+              {busy ? text(t, 'nodeInstalling') : text(t, 'nodeInstall')}
+            </button>
+            <button
+              type="button"
+              style={canRemove ? { ...buttonStyle, border: '1px solid #fecdca', color: 'var(--dsw-alias-state-error-primary,#b42318)' } : disabledButtonStyle}
+              disabled={!canRemove}
+              onClick={() => { onRemove(trimmedName) }}
+            >
+              {busy ? text(t, 'nodeRemoving') : text(t, 'nodeRemove')}
+            </button>
+          </div>
+        </>
+      )}
     </section>
   )
 }

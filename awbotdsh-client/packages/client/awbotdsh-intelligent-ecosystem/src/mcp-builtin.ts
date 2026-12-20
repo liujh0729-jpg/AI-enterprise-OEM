@@ -73,6 +73,25 @@ export const MEETING_MCP_TOOL: ToolSpec = {
   },
 }
 
+/** AI 会议助手：把会议转写整理成纪要，并可导出 Word。 */
+export const MEETING_MINUTES_MCP_TOOL: ToolSpec = {
+  name: 'meeting_minutes',
+  description: 'AI meeting assistant: turn a meeting transcript into structured minutes (summary, key discussion, decisions, action items, risks) and export them as a Word document. Actions: generate (transcript required; optional title / meetingId / type), list, get (id), remove (id), export-word (id; returns the DOCX as base64). The transcript usually comes from recording the meeting and running speech-to-text first. Model use goes through the host gateway; the Word file is built by the plugin\'s own DOCX generator. 中文：AI 会议助手，把会议转写整理成结构化纪要（概要、关键讨论、决议、待办、风险）并可导出 Word。动作：generate（必填 transcript，可带 title / meetingId / type）、list、get（id）、remove（id）、export-word（id，返回 base64 的 DOCX）。转写一般来自会议录音再做语音识别。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      action: { type: 'string', enum: ['generate', 'list', 'get', 'remove', 'export-word'], description: '要执行的动作。' },
+      transcript: { type: 'string', description: 'generate：会议转写文本。' },
+      title: { type: 'string', description: 'generate：会议标题。' },
+      meetingId: { type: 'string', description: 'generate：关联的会议号。' },
+      type: { type: 'string', description: 'generate：会议类型（video/screen/voice）。' },
+      id: { type: 'string', description: 'get / remove / export-word：纪要 id。' },
+    },
+    required: ['action'],
+    additionalProperties: false,
+  },
+}
+
 /** 服务声明的工具目录：与 worker 的分发一一对应。 */
 export const BUILTIN_MCP_TOOLS: ToolSpec[] = [
   {
@@ -216,6 +235,7 @@ export const BUILTIN_MCP_TOOLS: ToolSpec[] = [
   },
   ...OFFICE_MCP_TOOLS,
   MEETING_MCP_TOOL,
+  MEETING_MINUTES_MCP_TOOL,
 ]
 
 /**
@@ -227,7 +247,7 @@ export const BUILTIN_MCP_TOOLS: ToolSpec[] = [
  */
 export async function callBuiltinMcpTool(deps: BuiltinMcpDeps, name: string, args: Record<string, unknown>): Promise<unknown> {
   if (name.startsWith('office_')) return await callOfficeMcpBridge(name, args)
-  if (name === 'meeting_admin') return await callMeetingTool(args)
+  if (name === 'meeting_admin' || name === 'meeting_minutes') return await callMeetingTool(args)
   switch (name) {
     case 'knowledge_search': {
       const query = strOf(args.query).slice(0, 4000)

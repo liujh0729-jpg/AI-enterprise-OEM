@@ -60,17 +60,21 @@ export function MessageCenterBell({ useMessages, refresh, t, floating = false }:
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
+  const [detail, setDetail] = useState<MessageCenterItem>()
   const [anchor, setAnchor] = useState<{ left: number; bottom: number }>()
   const root = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (!open) return
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') setOpen(false)
+      if (event.key !== 'Escape') return
+      // 详情页里先退出详情，再关闭弹层。
+      if (detail !== undefined) setDetail(undefined)
+      else setOpen(false)
     }
     document.addEventListener('keydown', onKey)
     return () => { document.removeEventListener('keydown', onKey) }
-  }, [open])
+  }, [open, detail])
 
   // 侧边栏底部有 overflow 裁剪：打开时按触发按钮位置换算成 fixed 锚点，让列表向上展开。
   useEffect(() => {
@@ -88,6 +92,7 @@ export function MessageCenterBell({ useMessages, refresh, t, floating = false }:
     const next = !open
     setOpen(next)
     setError('')
+    if (!next) setDetail(undefined)
     if (next) refresh()
   }
 
@@ -104,10 +109,16 @@ export function MessageCenterBell({ useMessages, refresh, t, floating = false }:
     }
   }
 
+  /** 打开详情：未读先回写已读；外部链接只在详情里由用户点按钮打开。 */
   const openItem = async (item: MessageCenterItem): Promise<void> => {
+    setDetail(item)
     if (!item.read) await run(`read:${item.id}`, 'messages/read', { id: item.id })
-    if (item.link) window.open(item.link, '_blank', 'noopener,noreferrer')
   }
+
+  /** 快照刷新后详情仍展示最新版本，消息被窗口裁掉时保留点开时的内容。 */
+  const current = detail === undefined
+    ? undefined
+    : snapshot.items.find(candidate => candidate.id === detail.id) ?? detail
 
   const unread = snapshot.unread
   const sources = snapshot.sources
@@ -143,42 +154,74 @@ export function MessageCenterBell({ useMessages, refresh, t, floating = false }:
             : undefined}
         >
           <header className={css.header}>
-            <strong className={css.title}>{t('bell.title')}</strong>
-            <button
-              type="button"
-              className={css.linkButton}
-              disabled={busy !== '' || unread === 0}
-              onClick={() => void run('all', 'messages/read-all', {})}
-            >
-              {t('bell.readAll')}
-            </button>
+            {current === undefined ? (
+              <strong className={css.title}>{t('bell.title')}</strong>
+            ) : (
+              <button type="button" className={css.backButton} onClick={() => { setDetail(undefined) }}>
+                {t('bell.detail.back')}
+              </button>
+            )}
+            {current === undefined && (
+              <button
+                type="button"
+                className={css.linkButton}
+                disabled={busy !== '' || unread === 0}
+                onClick={() => void run('all', 'messages/read-all', {})}
+              >
+                {t('bell.readAll')}
+              </button>
+            )}
           </header>
           {error && <div className={css.error} role="status">{error}</div>}
-          {!sources.platform.configured && !sources.aipdd.configured && (
-            <div className={css.empty}>{t('bell.notBound')}</div>
-          )}
-          {(sources.platform.configured || sources.aipdd.configured) && snapshot.items.length === 0 && (
-            <div className={css.empty}>{t('bell.empty')}</div>
-          )}
-          <ul className={css.list}>
-            {snapshot.items.map(item => (
-              <li key={item.id} className={`${css.item} ${item.read ? css.itemRead : ''}`}>
-                <button type="button" className={css.itemButton} onClick={() => void openItem(item)}>
-                  <span className={css.itemTop}>
-                    <span className={css.chip}>{sourceLabel(item)}</span>
-                    <span className={css.itemTitle}>{item.title}</span>
-                    <span className={css.time}>{timeOf(item.createdAt)}</span>
-                  </span>
-                  {item.body && <span className={css.itemBody}>{item.body}</span>}
+          {current !== undefined ? (
+            <article className={css.detail} aria-label={t('bell.detail.title')}>
+              <div className={css.itemTop}>
+                <span className={css.chip}>{sourceLabel(current)}</span>
+                <span className={css.time}>{timeOf(current.createdAt)}</span>
+              </div>
+              <h3 className={css.detailTitle}>{current.title}</h3>
+              {current.body
+                ? <p className={css.detailBody}>{current.body}</p>
+                : <p className={css.detailEmpty}>{t('bell.detail.noBody')}</p>}
+              {current.link && (
+                <button
+                  type="button"
+                  className={css.detailLink}
+                  onClick={() => { window.open(current.link, '_blank', 'noopener,noreferrer') }}
+                >
+                  {t('bell.detail.open')}
                 </button>
-              </li>
-            ))}
-          </ul>
-          {(sourceNote(sources.platform) || sourceNote(sources.aipdd)) && (
-            <footer className={css.footer}>
-              {sourceNote(sources.platform) && <div>平台：{sourceNote(sources.platform)}</div>}
-              {sourceNote(sources.aipdd) && <div>AIPDD：{sourceNote(sources.aipdd)}</div>}
-            </footer>
+              )}
+            </article>
+          ) : (
+            <>
+              {!sources.platform.configured && !sources.aipdd.configured && (
+                <div className={css.empty}>{t('bell.notBound')}</div>
+              )}
+              {(sources.platform.configured || sources.aipdd.configured) && snapshot.items.length === 0 && (
+                <div className={css.empty}>{t('bell.empty')}</div>
+              )}
+              <ul className={css.list}>
+                {snapshot.items.map(item => (
+                  <li key={item.id} className={`${css.item} ${item.read ? css.itemRead : ''}`}>
+                    <button type="button" className={css.itemButton} onClick={() => void openItem(item)}>
+                      <span className={css.itemTop}>
+                        <span className={css.chip}>{sourceLabel(item)}</span>
+                        <span className={css.itemTitle}>{item.title}</span>
+                        <span className={css.time}>{timeOf(item.createdAt)}</span>
+                      </span>
+                      {item.body && <span className={css.itemBody}>{item.body}</span>}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {(sourceNote(sources.platform) || sourceNote(sources.aipdd)) && (
+                <footer className={css.footer}>
+                  {sourceNote(sources.platform) && <div>平台：{sourceNote(sources.platform)}</div>}
+                  {sourceNote(sources.aipdd) && <div>AIPDD：{sourceNote(sources.aipdd)}</div>}
+                </footer>
+              )}
+            </>
           )}
         </div>
       )}

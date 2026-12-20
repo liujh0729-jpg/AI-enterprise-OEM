@@ -9,6 +9,7 @@ import { pluginRoot } from './settings.ts'
 import { createP2PService } from './p2p/service.ts'
 import type { Ipv6GateLike } from './p2p/ipv6-gate.ts'
 import { MeetingService } from './meeting/service.ts'
+import { MeetingAssistant } from './meeting/assistant.ts'
 import { meetingTools } from './meeting/tools.ts'
 import { AssetsService } from './assets-service.ts'
 import { assetNetworkDownloadTools } from './assets-tools.ts'
@@ -502,11 +503,14 @@ export async function apply(ctx: Context): Promise<void> {
   })
   ctx.effect(() => () =>{  meeting.dispose() })
   for (const definition of meetingTools(meeting)) ctx.effect(() => ctx.tools.register(definition))
+  // AI 会议助手：转写 → 纪要（宿主模型网关）→ Word（本插件 docx 生成器），内存态随插件生命周期。
+  const meetingAssistant = new MeetingAssistant({ llm: createLlmRunner(ctx, () => service.getSettings()) })
+  ctx.effect(() => () =>{  meetingAssistant.dispose() })
   // 内置 MCP worker 通过令牌保护的本地桥接访问同一个会议实例，不复制内存状态。
-  const meetingMcpEnv = registerMeetingMcpBridge(ctx, meeting)
+  const meetingMcpEnv = registerMeetingMcpBridge(ctx, meeting, meetingAssistant)
   registerBuiltinMcp(ctx, { ...officeMcpEnv, ...meetingMcpEnv })
   // 路由在会议与 P2P 装配之后注册：会议入口需要已注入 DHT 寻址依赖的实例。
-  registerRoutes(ctx, service, intel, corpus, prospect, analyses, daily, mail, meeting, assetAssist, feishu, feishuProducts)
+  registerRoutes(ctx, service, intel, corpus, prospect, analyses, daily, mail, meeting, assetAssist, feishu, feishuProducts, meetingAssistant)
 
   // 数字资产：云盘台账 + 做种记录 + 旧小世界数据迁移；公开分享面沿用旧 token。
   const assets = await AssetsService.create(ctx, {

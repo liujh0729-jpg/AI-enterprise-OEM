@@ -32,6 +32,7 @@ it('omits development artifacts while preserving executable modules, assets and 
     '@deepseek-ai/libreoffice-kit-wasm/assets/soffice.data',
     '@deepseek-ai/libreoffice-kit-darwin-arm64/bin/dsoffice',
     '.modules.yaml', '.pnpm-workspace-state-v1.json', '.bin/tool', '.pnpm/cache',
+    '.DS_Store', 'example/.DS_Store', 'example/Thumbs.db', 'example/desktop.ini',
   ]
   const retained = [
     'example/index.js', 'example/index.cjs', 'example/index.mjs', 'example/worker.js',
@@ -76,6 +77,23 @@ it('omits development artifacts while preserving executable modules, assets and 
     const sealed = writeDesktopRuntime(output, runtime.release, runtime.sharedPackages.map(entry => entry.name))
     expect(await verifyDesktopRuntime(output, runtime.release.version)).toEqual(sealed)
     expect(readFileSync(join(modules, removed[0]!), 'utf8')).toBe(`payload:${removed[0]}`)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+it('ignores Finder and Explorer metadata written after the descriptor', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'desktop-metadata-policy-'))
+  try {
+    const source = join(root, 'source')
+    const runtime = runtimeFixture(source)
+    writeFileSync(join(source, '.DS_Store'), 'finder')
+    writeDesktopRuntime(source, runtime.release, runtime.sharedPackages.map(entry => entry.name))
+    // Finder can drop metadata between writing the descriptor and verifying it.
+    writeFileSync(join(source, '.DS_Store'), 'finder again')
+    mkdirSync(join(source, 'nested'), { recursive: true })
+    writeFileSync(join(source, 'nested', 'Thumbs.db'), 'explorer')
+    await expect(verifyDesktopRuntime(source, runtime.release.version)).resolves.toBeDefined()
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

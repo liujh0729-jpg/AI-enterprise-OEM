@@ -7,7 +7,7 @@
  * 只依赖 react：视觉全部用内联样式（DSH 主题变量 + AIPDD 兜底 hex），
  * 深浅色由宿主主题变量负责。
  */
-import { useState, type CSSProperties, type ReactElement, type ReactNode } from 'react'
+import { type CSSProperties, type ReactElement, type ReactNode } from 'react'
 
 const zhText = {
   tabComfyui: 'ComfyUI',
@@ -113,11 +113,8 @@ function bindText(t: (key: string) => string): Text {
 /** 七列宽度变量：与参考实现的 --capability-table-columns 一致。 */
 const COLUMNS = 'minmax(160px,1.15fr) minmax(112px,.72fr) minmax(128px,.82fr) minmax(96px,.58fr) 86px 98px minmax(150px,.82fr)'
 const GAP = 6
-/** 行高与虚拟化预留的行数：与参考实现的 VIRTUAL_ROW_HEIGHT / VIRTUAL_OVERSCAN 一致。 */
+/** 行高：与行的固定高度保持一致。 */
 const ROW_HEIGHT = 88
-const OVERSCAN = 6
-/** 虚拟窗口至少渲染的行数：视口高度未知时的兜底。 */
-const MIN_WINDOW = 20
 
 const muted: CSSProperties = {
   color: 'var(--dsw-alias-label-tertiary,#98a2b3)', fontSize: 12, lineHeight: '16px',
@@ -191,14 +188,13 @@ const contentStyle: CSSProperties = {
 }
 
 const bodyStyle: CSSProperties = {
-  // 不设最小高度：表格放在面板滚动区里时，minHeight 会把滚动容器撑出可视区，
-  // 行被裁掉。高度由 flex 分配，内容多时在这个容器内滚动。
-  position: 'relative', flex: '1 1 auto', minHeight: 0, maxHeight: 560, overflow: 'auto',
+  // 平铺全部能力行，不设最大高度与自有滚动条：用户不需要在表内再滚动一次。
+  position: 'relative', flex: '1 1 auto', minHeight: 0, overflow: 'visible',
 }
 
-const spacerStyle: CSSProperties = { position: 'relative', width: '100%', minHeight: '100%' }
+const spacerStyle: CSSProperties = { position: 'relative', width: '100%' }
 
-const windowStyle: CSSProperties = { position: 'absolute', top: 0, right: 0, left: 0, willChange: 'transform' }
+const windowStyle: CSSProperties = { position: 'relative' }
 
 const loadingOverlayStyle: CSSProperties = {
   position: 'absolute', zIndex: 4, inset: 0, display: 'flex', alignItems: 'center',
@@ -493,7 +489,7 @@ function CapabilityRow(props: {
           fontWeight: 700, whiteSpace: 'nowrap', textOverflow: 'ellipsis',
         }}
       >{item.price || text('priceFallback')}</div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 4, minWidth: 0 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', justifyContent: 'center', gap: 4, minWidth: 0 }}>
         <button type="button" style={smallButton} onClick={() => { onDetail(item.key) }}>{text('detail')}</button>
         <button
           type="button"
@@ -517,7 +513,6 @@ export function CapabilityTable(props: CapabilityTableProps): ReactElement {
     rowAccept, onToggleAccept, loading = false, loadingText, busy = false, checkingKey,
   } = props
   const text = bindText(t)
-  const [scroll, setScroll] = useState({ top: 0, height: 0 })
 
   const llmMode = adapter === 'llm'
   const filtered = items.filter(item =>
@@ -525,11 +520,6 @@ export function CapabilityTable(props: CapabilityTableProps): ReactElement {
 
   /** LLM 页签只渲染模型行，通用表格行与虚拟窗口都不参与。 */
   const genericRows = llmMode ? [] : filtered
-
-  const start = Math.max(0, Math.floor(scroll.top / ROW_HEIGHT) - OVERSCAN)
-  const visibleCount = Math.ceil(scroll.height / ROW_HEIGHT) + OVERSCAN * 2
-  const end = Math.min(genericRows.length, start + Math.max(visibleCount, MIN_WINDOW))
-  const windowRows = genericRows.slice(start, end)
 
   const llmContent = llmMode && renderLlmRows ? renderLlmRows() : null
   const showEmpty = !loading && (llmMode ? llmEmpty === true : genericRows.length === 0)
@@ -552,20 +542,14 @@ export function CapabilityTable(props: CapabilityTableProps): ReactElement {
           : null}
         {genericRows.length > 0
           ? (
-            <div
-              style={bodyStyle}
-              onScroll={(event) => {
-                const target = event.currentTarget
-                setScroll({ top: target.scrollTop, height: target.clientHeight })
-              }}
-            >
-              <div style={{ ...spacerStyle, height: genericRows.length * ROW_HEIGHT }}>
-                <div style={{ ...windowStyle, transform: `translateY(${start * ROW_HEIGHT}px)` }}>
-                  {windowRows.map((item, index) => (
+            <div style={bodyStyle}>
+              <div style={spacerStyle}>
+                <div style={windowStyle}>
+                  {genericRows.map((item, index) => (
                     <CapabilityRow
                       key={item.key}
                       item={item}
-                      last={start + index === genericRows.length - 1}
+                      last={index === genericRows.length - 1}
                       accepted={Boolean(rowAccept[item.key])}
                       busy={busy}
                       checking={checkingKey === item.key}

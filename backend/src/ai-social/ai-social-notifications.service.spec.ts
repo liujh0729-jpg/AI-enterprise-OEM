@@ -159,6 +159,11 @@ describe('AiSocialNotificationsService 多 Key 聚合', () => {
       (mocked.mock.calls[0][1]?.headers as Record<string, unknown>)
         ?.authorization,
     ).toBe('Bearer k2');
+    expect(
+      (mocked.mock.calls[0][1]?.headers as Record<string, unknown>)?.[
+        'Idempotency-Key'
+      ],
+    ).toMatch(/^[A-Za-z0-9_-]{16,100}$/);
     await expect(service.read('u-1', '9:n-1')).rejects.toThrow(
       '通知所属的 API Key 已解绑',
     );
@@ -192,5 +197,10 @@ describe('AiSocialNotificationsService 多 Key 聚合', () => {
     );
     await expect(service.readAll('u-1')).resolves.toEqual({ updated: 3 });
     expect(mocked).toHaveBeenCalledTimes(2);
+    for (const call of mocked.mock.calls) {
+      expect(
+        (call[1]?.headers as Record<string, unknown>)?.['Idempotency-Key'],
+      ).toMatch(/^[A-Za-z0-9_-]{16,100}$/);
+    }
   });
 });

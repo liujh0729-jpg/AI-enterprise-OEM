@@ -235,11 +235,17 @@ class WindowsChannel implements NativeChannel {
     void this.done.catch(() => {})
   }
 
+  /** Whether this connection belongs to a Host that is exiting, so the shared service should end too. */
+  private shutdownRequested = false
+
+  /** Ask the shared service to end after this connection closes; set only on the Host's exit path. */
+  requestServiceShutdown(): void { this.shutdownRequested = true }
+
   close(): void {
     if (this.closing) return
     this.closing = true
     this.startup.abort(new NativeError('NATIVE_CLOSED', 'Native connection closed before readiness'))
-    if (this.socket && !this.socket.destroyed) this.socket.write('{"type":"close"}\n')
+    if (this.socket && !this.socket.destroyed) this.socket.write(this.shutdownRequested ? '{"type":"close","shutdown":true}\n' : '{"type":"close"}\n')
   }
 
   waitForClose(): Promise<void> { return this.closed.promise }
@@ -397,6 +403,10 @@ export class WindowsNativeRuntime {
   /** Close Agent pipes and join this Host's connector; other Hosts retain their service leases. */
   dispose(): Promise<void> {
     return this.disposal ??= (async () => {
+      // The Host is exiting: the last connection asks the Explorer-owned shared service to end,
+      // so it does not linger for its idle timeout after AWBotDSH quits.
+      const last = [...this.channels].at(-1)
+      last?.requestServiceShutdown()
       for (const channel of this.channels) channel.close()
       const channels = await Promise.allSettled([...this.channels].map(channel => channel.waitForClose()))
       let processError: unknown

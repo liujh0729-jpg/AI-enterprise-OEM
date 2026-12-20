@@ -27,6 +27,12 @@ import { DesktopUpdateIndicator } from './DesktopUpdateIndicator.tsx'
 
 const RECOVERY_CONFIRMATION_MS = 2_000
 
+/**
+ * 请求打开设置并定位到某个分区的事件名（detail 为 settings.section id）。
+ * 其他插件先派发该事件，再触发 `settings.open` 快捷键命令。
+ */
+export const SETTINGS_OPEN_SECTION_EVENT = 'dsh:settings-open-section'
+
 /** Minimum visible time for the connecting pill; shorter attempts read as flicker. */
 const CONNECTING_MIN_VISIBLE_MS = 800
 
@@ -128,6 +134,25 @@ export function SettingsRoot(props: SettingsRootComponentProps) {
   const { open, activeId } = useStore(state => state)
   const shortcut = useShortcuts(rows => rows.find(row => row.id === 'settings.open'))
   const { close, openSection } = actions
+  // 其他插件通过 DOM 事件请求「打开设置并定位到某个分区」：
+  // 先记录目标分区，再经快捷键命令打开设置，打开后由下面的 effect 选中。
+  const requestedSection = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    const onOpenSection = (event: Event): void => {
+      const id = (event as CustomEvent<unknown>).detail
+      if (typeof id !== 'string' || !id) return
+      requestedSection.current = id
+    }
+    window.addEventListener(SETTINGS_OPEN_SECTION_EVENT, onOpenSection)
+    return () => { window.removeEventListener(SETTINGS_OPEN_SECTION_EVENT, onOpenSection) }
+  }, [])
+  useEffect(() => {
+    if (!open) return
+    const requested = requestedSection.current
+    if (requested === undefined) return
+    requestedSection.current = undefined
+    openSection(requested)
+  }, [open, openSection])
   const [requestedOnboarding, setRequestedOnboarding] = useState<string | undefined>()
   const [completedOnboarding, setCompletedOnboarding] = useState<ReadonlySet<string>>(() => new Set())
   const [showRecovery, setShowRecovery] = useState(false)

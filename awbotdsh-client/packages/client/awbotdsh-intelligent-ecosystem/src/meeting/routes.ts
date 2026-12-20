@@ -9,6 +9,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { readJsonBody } from '@aipdd/dsh-awbotdsh-host-kit'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { MeetingError, MeetingService } from './service.ts'
+import { MinutesError, type MeetingAssistant } from './assistant.ts'
 
 /** 受邀者入口：必须匿名可达，凭邀请码与会话令牌鉴权。 */
 export const GUEST_PATH = '/api/awbotdsh-meeting'
@@ -35,7 +36,7 @@ function cors (res: ServerResponse): void {
 
 /** 结构化错误：优先 MeetingError 的 status/code，其余按 400。 */
 export function meetingErrorBody (error: unknown): { status: number; body: { error: string; code: string } } {
-  if (error instanceof MeetingError) {
+  if (error instanceof MeetingError || error instanceof MinutesError) {
     return { status: error.status, body: { error: error.message, code: error.code } }
   }
   return { status: 400, body: { error: error instanceof Error ? error.message : String(error), code: 'meeting.failed' } }
@@ -96,10 +97,32 @@ function tokenMatches (given: unknown, expected: string): boolean {
 }
 
 /**
+ * 会议 AI 助手动作：纪要列表、生成、读取、删除；Word 导出走字节响应，单独处理。
+ * 生成纪要调用宿主模型网关，可能较慢，由宿主路由的超时兜底。
+ */
+export function assistantAction(assistant: MeetingAssistant, method: 'GET' | 'POST', action: string, body: Record<string, unknown>): unknown {
+  if (method === 'GET') {
+    if (action === 'minutes') return assistant.list()
+    if (action === 'minutes/get') return assistant.get(body.id)
+    throw new MeetingError('meeting.not-started', '接口不存在', 404)
+  }
+  if (action === 'minutes/generate') {
+    return assistant.generate({
+      ...(typeof body.meetingId === 'string' ? { meetingId: body.meetingId } : {}),
+      ...(typeof body.title === 'string' ? { title: body.title } : {}),
+      ...(typeof body.type === 'string' ? { type: body.type } : {}),
+      transcript: textOf(body.transcript),
+    })
+  }
+  if (action === 'minutes/remove') return assistant.remove(body.id)
+  throw new MeetingError('meeting.not-started', '接口不存在', 404)
+}
+
+/**
  * 桥接动作分发：主持人动作复用 {@link meetingAction}；
  * 成员动作（poll / signal / share / leave）与受邀者入口同一套服务方法，凭会话令牌鉴权。
  */
-async function bridgeAction (service: MeetingService, action: string, body: Record<string, unknown>): Promise<unknown> {
+async function bridgeAction (service: MeetingService, action: string, body: Record<string, unknown>, assistant?: MeetingAssistant): Promise<unknown> {
   if (action === 'poll') return service.poll(textOf(body.token), body.after)
   if (action === 'signal') {
     const kind = textOf(body.kind)
@@ -110,6 +133,15 @@ async function bridgeAction (service: MeetingService, action: string, body: Reco
   }
   if (action === 'share') return service.claimShare(textOf(body.token), body.on === true)
   if (action === 'leave') return service.leave(textOf(body.token))
+  // AI 会议助手：纪要生成、读取、删除；Word 导出以 base64 返回到工具结果。
+  if (action.startsWith('minutes')) {
+    if (!assistant) throw new MinutesError('meeting.minutes-no-entry', 'AI 会议助手未启用', 404)
+    if (action === 'minutes/export') {
+      const exported = assistant.exportWord(body.id)
+      return { filename: exported.filename, encoding: 'base64', bytes: exported.bytes.toString('base64') }
+    }
+    return assistantAction(assistant, action === 'minutes' || action === 'minutes/get' ? 'GET' : 'POST', action, body)
+  }
   return meetingAction(service, action === 'state' || action === 'identity' ? 'GET' : 'POST', action, body)
 }
 
@@ -117,7 +149,7 @@ async function bridgeAction (service: MeetingService, action: string, body: Reco
  * 注册会议 MCP 桥接路由；返回要传给内置 MCP worker 的环境变量。
  * 会议状态在内存里，worker 若自建实例会与主进程分裂，所以统一回调这里。
  */
-export function registerMeetingMcpBridge (ctx: Context, service: MeetingService): Record<string, string> {
+export function registerMeetingMcpBridge (ctx: Context, service: MeetingService, assistant?: MeetingAssistant): Record<string, string> {
   const token = randomBytes(32).toString('hex')
   const dispose = ctx.webServer.register({
     kind: 'exact',
@@ -128,9 +160,9 @@ export function registerMeetingMcpBridge (ctx: Context, service: MeetingService)
       if (!isLoopback(req)) { send(res, 403, { error: 'loopback only' }); return }
       if (!tokenMatches(req.headers['x-awbotdsh-mcp-token'], token)) { send(res, 401, { error: 'unauthorized' }); return }
       try {
-        const body = await readJsonBody(req, 256 * 1024) as Record<string, unknown>
+        const body = await readJsonBody(req, 4 * 1024 * 1024) as Record<string, unknown>
         const action = typeof body.action === 'string' ? body.action : ''
-        send(res, 200, { ok: true, result: await bridgeAction(service, action, body) })
+        send(res, 200, { ok: true, result: await bridgeAction(service, action, body, assistant) })
       } catch (error) {
         const shaped = meetingErrorBody(error)
         send(res, 200, { ok: false, error: shaped.body.error, code: shaped.body.code })

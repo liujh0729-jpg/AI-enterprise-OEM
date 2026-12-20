@@ -15,6 +15,11 @@ const t = (key: LocalComputeKey, params?: Record<string, unknown>): string => {
   return params ? Object.entries(params).reduce((acc, [name, value]) => acc.replace(`{${name}}`, String(value)), text) : text
 }
 
+/** 切换主面板分区页签。 */
+const openMainTab = (name: '基础面板' | '算力配置' | '模型能力' | '接单日志'): void => {
+  fireEvent.click(screen.getByRole('tab', { name }))
+}
+
 /** 控制面替身：按动作返回固定快照。 */
 interface TestCapability {
   key: string; label: string; description?: string; kinds?: readonly string[]
@@ -95,23 +100,127 @@ function stubFetch(
 }
 
 describe('本地算力面板', () => {
+  it('「去 API 与平台连接」按钮调用宿主的打开设置回调，而不是写无效路由', async () => {
+    stubFetch()
+    const opened: string[] = []
+    render(<LocalComputeCard t={t as never} onOpenApiSettings={() => { opened.push('api') }} />)
+    await waitFor(() =>{  expect(screen.getByText(/sk-\*\*\*\*abcd/)).toBeTruthy() })
+    fireEvent.click(screen.getByRole('button', { name: '去「API 与平台连接」设置' }))
+    expect(opened).toEqual(['api'])
+  })
+
+  it('Key 已配置但 CLI 未登录时，基础面板显示登录入口并由服务端自动登录', async () => {
+    stubFetch({}, undefined, {
+      aipddCliStatus: {
+        available: true, reason: '', version: '0.1.2', platform: 'win32-x64', loggedIn: false, running: false,
+        processStatus: '', error: '', capabilities: [], dataDir: 'C:/Users/demo/.aipdd',
+      },
+    })
+    render(<LocalComputeCard t={t as never} />)
+    // 登录入口应在基础面板可见，而不是接单日志。
+    expect(await screen.findByRole('button', { name: '登录 AIPDD' })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: '基础面板' }).getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('AIPDD API Key 与共享算力接单合并为一张卡片，并提供接单总开关', async () => {
+    const fetchMock = stubFetch({}, undefined, {
+      aipddCliStatus: {
+        available: true, reason: '', version: '0.1.2', platform: 'win32-x64', loggedIn: true, running: false,
+        processStatus: '', error: '',
+        capabilities: [{ capability: 'funasr', taskType: 'transcription', executor: 'funasr', localReady: true, localCode: '', localMessage: '', trialId: null }],
+        dataDir: 'C:/Users/demo/.aipdd',
+      },
+      aipddCliStart: {
+        available: true, reason: '', version: '0.1.2', platform: 'win32-x64', loggedIn: true, running: true,
+        processStatus: '', error: '', capabilities: [], dataDir: 'C:/Users/demo/.aipdd',
+      },
+      aipddCliStop: {
+        available: true, reason: '', version: '0.1.2', platform: 'win32-x64', loggedIn: true, running: false,
+        processStatus: '', error: '', capabilities: [], dataDir: 'C:/Users/demo/.aipdd',
+      },
+    })
+    render(<LocalComputeCard t={t as never} />)
+    const card = await screen.findByRole('switch', { name: '开启共享算力接单' })
+    expect(card.getAttribute('aria-checked')).toBe('false')
+    // 同一张卡片里同时有 Key 状态与接单面板。
+    const container = screen.getByText(/AIPDD API Key · 共享算力接单/).closest('[data-role="aipdd-key-accepting"]') as HTMLElement
+    expect(container).toBeTruthy()
+    fireEvent.click(card)
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([, init]) => String(init?.body).includes('"action":"aipddCliStart"'))
+      expect(call).toBeTruthy()
+      expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ action: 'aipddCliStart', capability: 'funasr' })
+    })
+  })
+
+  it('基础面板的 AIPDD API Key 输入框与登录按钮：输入 Key 后点击登录会提交该 Key', async () => {
+    const fetchMock = stubFetch({}, undefined, {
+      aipddCliStatus: {
+        available: true, reason: '', version: '0.1.2', platform: 'win32-x64', loggedIn: false, running: false,
+        processStatus: '', error: '', capabilities: [], dataDir: 'C:/Users/demo/.aipdd',
+      },
+      aipddCliLogin: {
+        available: true, reason: '', version: '0.1.2', platform: 'win32-x64', loggedIn: true, running: false,
+        processStatus: '', error: '', capabilities: [], dataDir: 'C:/Users/demo/.aipdd',
+      },
+    })
+    render(<LocalComputeCard t={t as never} />)
+    const input = await screen.findByLabelText('AIPDD API Key') as HTMLInputElement
+    expect(input.type).toBe('password')
+    fireEvent.change(input, { target: { value: 'sk-new-key' } })
+    fireEvent.click(screen.getByRole('button', { name: '登录 AIPDD' }))
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([, init]) => String(init?.body).includes('"action":"aipddCliLogin"'))
+      expect(call).toBeTruthy()
+      expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ action: 'aipddCliLogin', key: 'sk-new-key' })
+    })
+  })
+
+  it('四个分区页签按配置链路切换，且同一时间只展示一个分区的内容', async () => {
+    stubFetch()
+    render(<LocalComputeCard t={t as never} />)
+    await waitFor(() =>{  expect(screen.getByText(/sk-\*\*\*\*abcd/)).toBeTruthy() })
+    const tabs = screen.getAllByRole('tab').map(tab => tab.textContent)
+    expect(tabs).toEqual(['基础面板', '算力配置', '模型能力', '接单日志'])
+    expect(screen.getByRole('tab', { name: '基础面板' }).getAttribute('aria-selected')).toBe('true')
+    // 基础面板：调用方式；算力配置只在对应页签出现。
+    expect(screen.getByText('调用方式')).toBeTruthy()
+    expect(screen.queryByText('ComfyUI 配置')).toBeNull()
+    openMainTab('算力配置')
+    expect(screen.getByText('ComfyUI 配置')).toBeTruthy()
+    expect(screen.queryByText('调用方式')).toBeNull()
+    openMainTab('模型能力')
+    expect(screen.getByText('可用能力')).toBeTruthy()
+    expect(screen.queryByText('ComfyUI 配置')).toBeNull()
+    openMainTab('接单日志')
+    expect(screen.getByText('最近任务')).toBeTruthy()
+    expect(screen.queryByText('可用能力')).toBeNull()
+  })
+
   it('渲染 Key、运行时、随包 sidecar（已安装可启动）、接单与能力表', async () => {
     stubFetch()
     render(<LocalComputeCard t={t as never} />)
     await waitFor(() =>{  expect(screen.getByText(/sk-\*\*\*\*abcd/)).toBeTruthy() })
-    expect(screen.getAllByText('Ollama').length).toBeGreaterThan(0)
+    // 基础面板：Key、sidecar、调用方式。
     expect(screen.getByText('证据签名组件')).toBeTruthy()
     // 默认随包组件显示「已安装」与公钥前缀，启动按钮可用。
     expect(screen.getAllByText('已安装').length).toBeGreaterThan(0)
     expect(screen.getByText(/devpubprefix1/)).toBeTruthy()
+    expect(screen.getByText('调用方式')).toBeTruthy()
+    expect(screen.getAllByText('http://127.0.0.1:11434').length).toBeGreaterThan(0)
+    // 菜单与页面标题使用「本地算力」。
+    expect(screen.getAllByText('本地算力').length).toBeGreaterThan(0)
+
+    openMainTab('算力配置')
+    expect(screen.getAllByText('Ollama').length).toBeGreaterThan(0)
     const startButtons = screen.getAllByRole('button', { name: '启动' })
     expect(startButtons.some(button => !button.hasAttribute('disabled'))).toBe(true)
+
+    openMainTab('模型能力')
     // 接单区已换成复刻面板：包含「开启共享算力接单」总开关与佣金提示。
     expect(screen.getAllByRole('switch', { name: '开启共享算力接单' }).length).toBe(1)
     expect(screen.getByText('开启共享算力接单，用本地算力赚取佣金')).toBeTruthy()
     expect(screen.getByText(/开启接单以后，可以利用本地算力进行计算并获得佣金/)).toBeTruthy()
-    // 菜单与页面标题使用「本地算力」。
-    expect(screen.getAllByText('本地算力').length).toBeGreaterThan(0)
     // 能力表默认展示 ComfyUI 页签，该页签下的能力可见。
     expect(screen.getByText('本地图像生成')).toBeTruthy()
     // 页签可以切到 LLM。
@@ -136,19 +245,19 @@ describe('本地算力面板', () => {
     render(<LocalComputeCard t={t as never} />)
     await waitFor(() =>{  expect(screen.getByText(/随包组件缺失：未找到随包 sidecar 清单/)).toBeTruthy() })
     expect(screen.getAllByText('未安装').length).toBeGreaterThan(0)
+    openMainTab('算力配置')
     const startButtons = screen.getAllByRole('button', { name: '启动' })
     expect(startButtons.every(button => button.hasAttribute('disabled'))).toBe(true)
+    openMainTab('模型能力')
     expect(screen.getAllByRole('switch').length).toBeGreaterThan(0)
   })
 
-  it('已装模型列出大小，删除前要求确认', async () => {
+  it('不再单独展示本地模型卡片，模型安装融合在能力详情里', async () => {
     stubFetch()
-    const confirm = vi.fn(() => false)
-    vi.stubGlobal('confirm', confirm)
     render(<LocalComputeCard t={t as never} />)
-    await waitFor(() =>{  expect(screen.getByText('qwen2.5:0.5b')).toBeTruthy() })
-    fireEvent.click(screen.getByRole('button', { name: '删除' }))
-    expect(confirm).toHaveBeenCalled()
+    openMainTab('模型能力')
+    await waitFor(() =>{  expect(screen.getByText('本地图像生成')).toBeTruthy() })
+    expect(screen.queryByText('本地模型')).toBeNull()
   })
 
   it('能力详情展示目录里的描述与模型依赖', async () => {
@@ -168,6 +277,7 @@ describe('本地算力面板', () => {
       ],
     })
     render(<LocalComputeCard t={t as never} />)
+    openMainTab('模型能力')
     await waitFor(() =>{  expect(screen.getByRole('button', { name: 'FunASR' })).toBeTruthy() })
     fireEvent.click(screen.getByRole('button', { name: 'FunASR' }))
     fireEvent.click(await screen.findByRole('button', { name: '详情' }))
@@ -185,6 +295,7 @@ describe('本地算力面板', () => {
       ],
     }, [])
     render(<LocalComputeCard t={t as never} />)
+    openMainTab('模型能力')
     await waitFor(() =>{  expect(screen.getByRole('button', { name: 'LLM 推理' })).toBeTruthy() })
     fireEvent.click(screen.getByRole('button', { name: 'LLM 推理' }))
     expect(await screen.findByText('qwen2.5:0.5b')).toBeTruthy()
@@ -214,6 +325,7 @@ describe('本地算力面板', () => {
       modelDownloadStatus: { downloads: { 'flux1-dev-fp8': downloading } },
     })
     render(<LocalComputeCard t={t as never} />)
+    openMainTab('模型能力')
     fireEvent.click(await screen.findByRole('button', { name: '详情' }))
     const downloadButton = await screen.findByRole('button', { name: '下载模型' })
     fireEvent.click(downloadButton)
@@ -245,6 +357,7 @@ describe('本地算力面板', () => {
       comfyuiUpdateStatus: downloading,
     })
     render(<LocalComputeCard t={t as never} />)
+    openMainTab('算力配置')
     const version = await screen.findByText(/版本：v0\.49\.0/)
     expect(version.textContent).toContain('GitHub 最新 v0.50.0')
     const updateButton = screen.getByRole('button', { name: '更新' })
@@ -263,6 +376,7 @@ describe('本地算力面板', () => {
   it('ComfyUI 已是最新版本时更新按钮禁用，并保留可用的启动按钮', async () => {
     stubFetch()
     const { container } = render(<LocalComputeCard t={t as never} />)
+    openMainTab('算力配置')
     const updateButton = await screen.findByRole('button', { name: '更新' }) as HTMLButtonElement
     await waitFor(() =>{  expect(screen.getByText(/版本：v0\.49\.0/).textContent).toContain('GitHub 最新 v0.49.0') })
     expect(updateButton.disabled).toBe(true)
@@ -288,6 +402,7 @@ describe('本地算力面板', () => {
       comfyuiUpdateStatus: installing,
     })
     const { container } = render(<LocalComputeCard t={t as never} />)
+    openMainTab('算力配置')
     await waitFor(() =>{  expect(screen.getByText(/版本：v0\.49\.0/).textContent).toContain('GitHub 最新 v0.49.0') })
     expect(screen.queryByRole('button', { name: '更新' })).toBeNull()
     const startButton = container.querySelector('[data-comfy-action="start"]') as HTMLButtonElement | null
@@ -316,6 +431,7 @@ describe('本地算力面板', () => {
       startComfyUI: { runtime: 'comfyui', running: true },
     })
     const { container } = render(<LocalComputeCard t={t as never} />)
+    openMainTab('算力配置')
     await waitFor(() =>{  expect(container.querySelector('[data-comfy-action="start"]')).toBeTruthy() })
     const comfyStart = container.querySelector('[data-comfy-action="start"]') as HTMLButtonElement
     expect(comfyStart.disabled).toBe(false)
@@ -337,6 +453,7 @@ describe('本地算力面板', () => {
       }),
     })
     render(<LocalComputeCard t={t as never} />)
+    openMainTab('模型能力')
     fireEvent.click(await screen.findByRole('button', { name: '检测' }))
     await waitFor(() =>{  expect(fetchMock).toHaveBeenCalledWith('/api/local-compute', expect.objectContaining({
       method: 'POST',
@@ -362,6 +479,7 @@ describe('本地算力面板', () => {
       ],
     }, undefined, { comfyuiSettings: externalSettings, comfyuiDetect: externalSettings })
     const { container } = render(<LocalComputeCard t={t as never} />)
+    openMainTab('算力配置')
     await waitFor(() =>{  expect(screen.getByText(/已有 ComfyUI · 版本：v0\.52\.1/)).toBeTruthy() })
     expect(container.querySelector('[data-comfy-action="update"]')).toBeNull()
     expect(container.querySelector('[data-comfy-action="install"]')).toBeNull()
@@ -415,6 +533,7 @@ describe('本地算力面板', () => {
       },
     })
     render(<LocalComputeCard t={t as never} />)
+    openMainTab('算力配置')
     await waitFor(() =>{  expect(screen.getByText(/检测到已有 ComfyUI：D:\/ComfyUI/)).toBeTruthy() })
     // 自动检测按钮用当前草稿目录发起请求并回填结果。
     fireEvent.click(screen.getByRole('button', { name: '使用检测结果' }))

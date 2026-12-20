@@ -28,16 +28,25 @@ function LocalComputeIcon({ size = 18 }: { size?: number }): ReactElement {
   )
 }
 
-export const inject = ['slots', 'locale', 'aiSurface']
+export const inject = ['slots', 'locale', 'aiSurface', 'shortcuts']
 
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'awbotdsh-local-compute: dictionaries')
   const t = ctx.locale.bind(NS)
+  /**
+   * 打开「应用与基础设置」并定位到指定卡片：
+   * 先请求设置 shell 选中分区，再执行已注册的 `settings.open` 命令。
+   */
+  const openSettingsSection = (sectionId: string, cardId?: string): void => {
+    if (cardId) window.dispatchEvent(new CustomEvent('dsh:settings-select-app-card', { detail: cardId }))
+    window.dispatchEvent(new CustomEvent('dsh:settings-open-section', { detail: sectionId }))
+    ctx.shortcuts.invoke('settings.open' as never, { region: 'page', modal: null, target: null })
+  }
   // 设置里作为「应用与基础设置」分组下的一张卡，而不是独立的设置分区。
   ctx.slots.inject('settings.app.application', () =>
     ctx.slots.register({
       name: 'settings.app.application', id: 'awbotdsh-local-compute', order: 8, label: () => t('nav.localCompute'), locale: NS,
-    }, () => LocalComputeCard({ t })))
+    }, () => LocalComputeCard({ t, onOpenApiSettings: () => { openSettingsSection('app-settings', 'awbotdsh-api-link') } })))
   // 「AI 处理」按钮：基座只给状态与回调，外观与位置由本页决定（放在标题旁）。
   const aiButton = (): ReactElement => {
     const face: AiSurfaceButtonInjected = ctx.aiSurface.button()

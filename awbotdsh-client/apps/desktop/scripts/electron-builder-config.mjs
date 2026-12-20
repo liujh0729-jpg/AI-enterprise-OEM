@@ -220,6 +220,7 @@ export function createElectronBuilderConfig(
       context.packager.config.asarUnpack = [
         ...context.packager.config.asarUnpack,
         '**/dsh/node_modules/@aipdd/dsh-awbotdsh-local-compute/comfyui/**',
+        '**/dsh/node_modules/@aipdd/dsh-awbotdsh-local-compute/cli/**',
       ]
       // 流程图 vendor 源码由纯 Node 的 Host 进程读取并动态导入，asar 内的路径它打不开。
       context.packager.config.asarUnpack = [

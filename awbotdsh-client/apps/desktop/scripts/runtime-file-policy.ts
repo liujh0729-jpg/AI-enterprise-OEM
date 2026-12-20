@@ -16,6 +16,9 @@ export function desktopRuntimeFileExclusion(
   if (parts.some(part => ['.bin', '.pnpm', '.modules.yaml', '.pnpm-workspace-state-v1.json'].includes(part))) {
     return 'package-manager metadata'
   }
+  // Finder and Explorer metadata is not payload: written at any time by the OS (even between
+  // descriptor writing and verification), it would make the runtime fingerprint unstable.
+  if (parts.some(part => ['.DS_Store', 'Thumbs.db', 'desktop.ini'].includes(part))) return 'OS metadata'
   const file = parts.at(-1)!
   if (/\.(?:[cm]?[jt]s|css)\.map$/u.test(file)) return 'source map'
   if (/\.d\.[cm]?ts$/u.test(file)) return 'TypeScript declaration'
