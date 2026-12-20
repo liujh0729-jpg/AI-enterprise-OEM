@@ -48,6 +48,9 @@
     "update": {
       "sources": [
         {
+          "kind": "npm"
+        },
+        {
           "kind": "index",
           "url": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/plugins-index.json"
         }
