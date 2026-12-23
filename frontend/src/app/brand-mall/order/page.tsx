@@ -34,7 +34,7 @@ import {
   type BrandPayType,
   type BrandRefund,
 } from "@enterprise/contracts";
-import { EmptyState, Panel, PillTabs } from "@/components/ui/panel";
+import { EmptyState, Notice, Panel, PillTabs } from "@/components/ui/panel";
 import { RawImg } from "@/components/ui/raw-img";
 import { fmtTime } from "@/lib/datetime";
 import { moneyCny } from "@/lib/money";
@@ -407,6 +407,20 @@ function OrderSection() {
           }))}
         />
       </Space>
+      {query.isError ? (
+        <Notice variant="warn">
+          订单加载失败：{query.error.message || "请稍后重试"}{" "}
+          <Button
+            size="small"
+            loading={query.isFetching}
+            onClick={() => {
+              void query.refetch();
+            }}
+          >
+            重试
+          </Button>
+        </Notice>
+      ) : null}
       <Table<BrandOrderRow>
         rowKey="id"
         size="small"
@@ -416,7 +430,7 @@ function OrderSection() {
         scroll={{ x: 1580 }}
         locale={{
           emptyText: query.isError ? (
-            <EmptyState text={query.error.message || "订单读取失败，请稍后重试"} />
+            <EmptyState text="订单读取失败，可在上方点「重试」重新加载" />
           ) : filtered ? (
             <EmptyState text="没有符合当前条件的订单，换个关键字、放宽日期或切回「全部」页签试试" />
           ) : (

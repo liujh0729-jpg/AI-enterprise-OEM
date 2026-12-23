@@ -30,7 +30,7 @@ export function ImageUrlField({
           height: size,
           borderRadius: 8,
           border: "1px solid var(--border)",
-          background: "#fafafa",
+          background: "var(--bg-muted)",
           display: "flex",
           alignItems: "center",
           justifyContent: "center",

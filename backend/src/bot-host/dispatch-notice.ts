@@ -22,6 +22,8 @@ export type BotTerminalNoticePayload = {
   commandCode: string;
   /** 台账跳转要按通道读不同的表。 */
   entityType: DispatchNoticeEntityKind;
+  /** 执行位通道，站内信链接据此落到对应页签的「派单记录」。 */
+  targetKind: 'DESKTOP' | 'AWBOT' | 'WORKBUDDY';
 };
 
 export type BotTerminalNoticeSink = (
@@ -66,6 +68,8 @@ export type TerminalNoticeInput = {
   detail: string;
   /** 通道差异只体现在排障指引：设备去看客户端，云端去看账号凭据。 */
   channel: 'device' | 'cloud';
+  /** 执行位通道：设备为 DESKTOP / AWBOT，云端固定 WORKBUDDY。 */
+  targetKind?: 'DESKTOP' | 'AWBOT' | 'WORKBUDDY';
 };
 
 /** 组一条终态站内信；闸门不过或不该发时返回 null。 */
@@ -94,7 +98,7 @@ export function composeTerminalNotice(
             (fromCloud
               ? '云端执行失败，未回传原因'
               : '设备端执行失败，未回传原因')
-          }；可在「Agent 群控」台账核对${fromCloud ? '账号凭据' : '设备在线'}后重新派单。`;
+          }；可在「Agent-Bot」里对应执行位的「派单记录」核对${fromCloud ? '账号凭据' : '设备在线'}后重新派单。`;
   return {
     title:
       input.status === 'DONE'
@@ -108,5 +112,13 @@ export function composeTerminalNotice(
     level: input.status === 'DONE' ? 'info' : 'error',
     commandCode: input.commandCode,
     entityType,
+    targetKind: fromCloud ? 'WORKBUDDY' : (input.targetKind || 'DESKTOP'),
   };
+}
+
+/** 站内信点击落点：对应执行位页签里的「派单记录」。 */
+export function terminalNoticeLink(kind: 'DESKTOP' | 'AWBOT' | 'WORKBUDDY') {
+  if (kind === 'WORKBUDDY') return '/agent-bot?tab=cloud&sub=dispatch';
+  const tab = kind === 'AWBOT' ? 'awbot' : 'bots';
+  return `/agent-bot?tab=${tab}&sub=dispatch`;
 }

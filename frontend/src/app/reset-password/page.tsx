@@ -4,7 +4,6 @@ import {
   ArrowLeftOutlined,
   LockOutlined,
   MailOutlined,
-  MobileOutlined,
   SafetyCertificateOutlined,
 } from "@ant-design/icons";
 import { LoginForm, ProFormText } from "@ant-design/pro-components";
@@ -12,7 +11,6 @@ import { Alert, App, Button, Form, Result } from "antd";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BrandLogo } from "@/components/brand-logo";
 import { LanguageSwitcher } from "@/components/language-switcher";
-import { PillTabs } from "@/components/ui/panel";
 import { PRODUCT_NAME } from "@/lib/brand";
 import { useI18n } from "@/lib/i18n/i18n";
 import { useSiteBrand } from "@/lib/site-brand";
@@ -24,6 +22,8 @@ type ResetValues = {
   code?: string;
   password?: string;
   confirm?: string;
+  account?: string;
+  oldPassword?: string;
   tokenPassword?: string;
   tokenConfirm?: string;
 };
@@ -41,11 +41,15 @@ const FALLBACK_CONFIG: AccountConfig = {
     SMS_CODE: false,
     WECHAT: false,
   },
+  loginMode: "PASSWORD",
   passwordRecovery: {
-    enabled: false,
+    enabled: true,
     PASSWORD: true,
     EMAIL: false,
     SMS: false,
+    MODE: "OLD_PASSWORD",
+    OLD_PASSWORD: true,
+    EMAIL_LINK: false,
   },
   wechat: { enabled: false },
   captchaRequired: false,
@@ -58,10 +62,9 @@ export default function ResetPasswordPage() {
   const { t } = useI18n();
   const [form] = Form.useForm<ResetValues>();
   const [config, setConfig] = useState<AccountConfig | null>(null);
-  const [channel, setChannel] = useState<CodeChannel>("EMAIL");
+  const [mailSent, setMailSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [sending, setSending] = useState(false);
-  const [countdown, setCountdown] = useState(0);
   const [tips, setTips] = useState("");
   const [done, setDone] = useState(false);
 
@@ -80,9 +83,6 @@ export default function ResetPasswordPage() {
       .then((value) => {
         if (!alive) return;
         setConfig(value);
-        if (!value.passwordRecovery.EMAIL && value.passwordRecovery.SMS) {
-          setChannel("SMS");
-        }
       })
       .catch(() => {
         if (alive) setConfig(FALLBACK_CONFIG);
@@ -92,12 +92,6 @@ export default function ResetPasswordPage() {
     };
   }, []);
 
-  useEffect(() => {
-    if (countdown <= 0) return;
-    const timer = window.setTimeout(() => setCountdown(countdown - 1), 1000);
-    return () => window.clearTimeout(timer);
-  }, [countdown]);
-
   const channels = useMemo(() => {
     const source = config ?? FALLBACK_CONFIG;
     return (["EMAIL", "SMS"] as CodeChannel[]).filter(
@@ -105,10 +99,13 @@ export default function ResetPasswordPage() {
     );
   }, [config]);
 
-  const emailChannel = channel === "EMAIL";
-  const targetLabel = emailChannel ? t("邮箱") : t("手机号");
+  /** 管理员选择的重置方式：EMAIL＝发送重置邮件；OLD_PASSWORD＝输入账号 + 旧密码 + 新密码。 */
+  const resetMode = useMemo<"EMAIL" | "OLD_PASSWORD">(() => {
+    const source = config ?? FALLBACK_CONFIG;
+    return source.passwordRecovery.MODE === "EMAIL" ? "EMAIL" : "OLD_PASSWORD";
+  }, [config]);
 
-  const sendCode = useCallback(async () => {
+  const sendResetMail = useCallback(async () => {
     if (sending || busy) return;
     let target: string;
     try {
@@ -120,9 +117,9 @@ export default function ResetPasswordPage() {
     setSending(true);
     setTips("");
     try {
-      await authApi.forgotPassword(channel, target);
-      message.success(t("验证码已发送"));
-      setCountdown(60);
+      await authApi.forgotPassword("EMAIL", target);
+      setMailSent(true);
+      message.success(t("重置邮件已发送，请查收邮箱"));
     } catch (error) {
       setTips(
         error instanceof Error ? error.message : t("网络异常，请稍后再试"),
@@ -130,7 +127,7 @@ export default function ResetPasswordPage() {
     } finally {
       setSending(false);
     }
-  }, [busy, channel, form, message, sending, t]);
+  }, [busy, form, message, sending, t]);
 
   const submit = async (values: ResetValues) => {
     setBusy(true);
@@ -141,9 +138,15 @@ export default function ResetPasswordPage() {
           token,
           String(values.tokenPassword || ""),
         );
+      } else if (resetMode === "OLD_PASSWORD") {
+        await authApi.resetPasswordByOldPassword({
+          account: String(values.account || ""),
+          oldPassword: String(values.oldPassword || ""),
+          password: String(values.password || ""),
+        });
       } else {
         await authApi.resetPassword({
-          channel,
+          channel: "EMAIL",
           target: String(values.target || ""),
           code: String(values.code || ""),
           password: String(values.password || ""),
@@ -162,9 +165,7 @@ export default function ResetPasswordPage() {
   const disabledByPolicy =
     !token &&
     !!config &&
-    (!config.passwordRecovery.enabled ||
-      !config.passwordRecovery.PASSWORD ||
-      channels.length === 0);
+    (!config.passwordRecovery.enabled || channels.length === 0 && resetMode !== "OLD_PASSWORD");
 
   return (
     <div className={styles.page}>
@@ -234,7 +235,7 @@ export default function ResetPasswordPage() {
                   showIcon
                   title={t("密码找回未开启")}
                   description={t(
-                    "请联系管理员开启「常规登录」与邮箱/手机验证码登录，并配置对应通道。",
+                    "请联系管理员在后台「账号与登录」里配置密码重置方式。",
                   )}
                 />
                 <Button block href="/login" icon={<ArrowLeftOutlined />}>
@@ -299,102 +300,114 @@ export default function ResetPasswordPage() {
                   {t("返回登录")}
                 </Button>
               </>
-            ) : (
+            ) : resetMode === "EMAIL" ? (
               <>
-                {channels.length > 1 ? (
-                  <PillTabs
-                    size="small"
-                    variant="soft"
-                    style={{ marginBottom: 20 }}
-                    items={channels.map((item) => ({
-                      key: item,
-                      label:
-                        item === "EMAIL" ? t("邮箱验证码") : t("手机验证码"),
-                    }))}
-                    value={channel}
-                    onChange={(value) => {
-                      setChannel(value as CodeChannel);
-                      setTips("");
-                    }}
-                  />
-                ) : null}
-                {channels.length === 0 ? (
-                  <Alert
-                    className={styles.alert}
-                    type="warning"
-                    showIcon
-                    title={t("管理员未开启可用的找回通道，请联系管理员。")}
-                  />
-                ) : null}
+                <Alert
+                  className={styles.alert}
+                  type="info"
+                  showIcon
+                  title={t("请输入账号邮箱，我们会发送一封重置密码邮件。")}
+                />
                 <ProFormText
                   name="target"
                   fieldProps={{
                     size: "large",
-                    prefix: emailChannel ? (
-                      <MailOutlined />
-                    ) : (
-                      <MobileOutlined />
-                    ),
-                    autoComplete: emailChannel ? "email" : "tel",
-                    inputMode: emailChannel ? "email" : "tel",
-                    "aria-label": targetLabel,
+                    prefix: <MailOutlined />,
+                    autoComplete: "email",
+                    inputMode: "email",
+                    "aria-label": t("注册时使用的邮箱"),
                   }}
-                  placeholder={
-                    emailChannel
-                      ? t("注册时使用的邮箱")
-                      : t("注册时使用的手机号")
-                  }
+                  placeholder={t("注册时使用的邮箱")}
+                  rules={[
+                    {
+                      required: true,
+                      whitespace: true,
+                      message: t("请输入账号邮箱"),
+                    },
+                    {
+                      type: "email" as const,
+                      transform: (value: string) => value?.trim(),
+                      message: t("请输入有效的邮箱地址"),
+                    },
+                  ]}
+                />
+                {mailSent ? (
+                  <>
+                    <Alert
+                      className={styles.alert}
+                      type="success"
+                      showIcon
+                      title={t("重置邮件已发送")}
+                      description={t("请打开邮件里的链接设置新密码，链接 30 分钟内有效且只能使用一次。")}
+                    />
+                    <Button
+                      block
+                      loading={sending}
+                      disabled={busy}
+                      className={styles.submit}
+                      onClick={() => void sendResetMail()}
+                    >
+                      {t("重新发送重置邮件")}
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    block
+                    type="primary"
+                    size="large"
+                    loading={sending}
+                    disabled={busy}
+                    className={styles.submit}
+                    onClick={() => void sendResetMail()}
+                  >
+                    {t("发送重置邮件")}
+                  </Button>
+                )}
+                <Button
+                  type="link"
+                  block
+                  href="/login"
+                  icon={<ArrowLeftOutlined />}
+                >
+                  {t("返回登录")}
+                </Button>
+              </>
+            ) : (
+              <>
+                <Alert
+                  className={styles.alert}
+                  type="info"
+                  showIcon
+                  title={t("请输入登录账号、旧密码并设置新密码。")}
+                />
+                <ProFormText
+                  name="account"
+                  fieldProps={{
+                    size: "large",
+                    prefix: <SafetyCertificateOutlined />,
+                    autoComplete: "username",
+                    "aria-label": t("用户名 / 邮箱 / 手机号"),
+                  }}
+                  placeholder={t("用户名 / 邮箱 / 手机号")}
                   rules={[
                     {
                       required: true,
                       whitespace: true,
                       message: t("请输入账号"),
                     },
-                    ...(emailChannel
-                      ? [
-                          {
-                            type: "email" as const,
-                            transform: (value: string) => value?.trim(),
-                            message: t("请输入有效的邮箱地址"),
-                          },
-                        ]
-                      : [
-                          {
-                            pattern: /^1[3-9]\d{9}$/,
-                            message: t("请输入有效的手机号"),
-                          },
-                        ]),
                   ]}
                 />
-                <div className={styles.codeRow}>
-                  <ProFormText
-                    name="code"
-                    fieldProps={{
-                      size: "large",
-                      prefix: <SafetyCertificateOutlined />,
-                      autoComplete: "one-time-code",
-                      "aria-label": t("验证码"),
-                    }}
-                    placeholder={t("验证码")}
-                    rules={[
-                      {
-                        required: true,
-                        whitespace: true,
-                        message: t("请输入验证码"),
-                      },
-                    ]}
-                  />
-                  <Button
-                    size="large"
-                    loading={sending}
-                    disabled={busy || countdown > 0 || channels.length === 0}
-                    onClick={() => void sendCode()}
-                  >
-                    {countdown > 0
-                      ? `${countdown}s${t("后重发")}`
-                      : t("获取验证码")}
-                  </Button>
-                </div>
+                <ProFormText.Password
+                  name="oldPassword"
+                  fieldProps={{
+                    size: "large",
+                    prefix: <LockOutlined />,
+                    autoComplete: "current-password",
+                    "aria-label": t("旧密码"),
+                  }}
+                  placeholder={t("旧密码")}
+                  rules={[{ required: true, message: t("请输入旧密码") }]}
+                />
                 <ProFormText.Password
                   name="password"
                   fieldProps={{

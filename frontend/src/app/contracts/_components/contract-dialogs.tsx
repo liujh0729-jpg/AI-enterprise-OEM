@@ -4,6 +4,7 @@ import { App, Modal } from "antd";
 import { useEffect, useState } from "react";
 import { useContractActions } from '@/query/contract-actions';
 import { categoryLabel } from "@/app/staff/_components/common";
+import { useI18n } from "@/lib/i18n/i18n";
 
 type PickerOption = {
   value: string;
@@ -36,13 +37,23 @@ function PickerList({
   selected: string;
   onSelect: (value: string) => void;
 }) {
+  const { t } = useI18n();
   return (
-    <div style={{ maxHeight: 300, overflowY: "auto" }}>
+    <div role="radiogroup" style={{ maxHeight: 300, overflowY: "auto" }}>
       {options.map((option) => (
         <div
           key={option.value}
+          role="radio"
+          aria-checked={option.value === selected}
+          tabIndex={0}
           style={rowStyle(option.value === selected)}
           onClick={() => onSelect(option.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              onSelect(option.value);
+            }
+          }}
         >
           <div style={{ flex: 1, minWidth: 0 }}>
             <div>
@@ -55,7 +66,7 @@ function PickerList({
             </div>
             {option.desc ? <div className="text-12 muted">{option.desc}</div> : null}
           </div>
-          <span className="text-12 muted">选择</span>
+          <span className="text-12 muted">{t("选择")}</span>
         </div>
       ))}
     </div>
@@ -88,6 +99,7 @@ export function AssignStaffModal({
   onDone: () => void;
 }) {
   const { message } = App.useApp();
+  const { t } = useI18n();
   const actions=useContractActions();
   const [picked, setPicked] = useState(current);
   const [submitting, setSubmitting] = useState(false);
@@ -99,15 +111,15 @@ export function AssignStaffModal({
   return (
     <Modal
       open={open}
-      title={`分配企业 · ${enterpriseName}`}
+      title={t("分配企业 · {enterprise}").replace("{enterprise}", enterpriseName)}
       width={520}
-      okText="确认分配"
-      cancelText="取消"
+      okText={t("确认分配")}
+      cancelText={t("取消")}
       confirmLoading={submitting}
       onCancel={onCancel}
       onOk={async () => {
         if (!picked) {
-          message.warning("请选择要分配的职员");
+          message.warning(t("请选择要分配的职员"));
           return;
         }
         setSubmitting(true);
@@ -119,7 +131,7 @@ export function AssignStaffModal({
           const name =
             staff.find((item) => item.staffUserId === picked)?.staff_name ||
             picked;
-          message.success(`已将「${enterpriseName}」分配给「${name}」`);
+          message.success(t("已将「{enterprise}」分配给「{name}」").replace("{enterprise}", enterpriseName).replace("{name}", name));
           onDone();
         } catch { /* 统一 Mutation Hook 已展示错误。 */ } finally {
           setSubmitting(false);
@@ -127,7 +139,7 @@ export function AssignStaffModal({
       }}
     >
       <div className="muted">
-        分配后，该企业的企业资料与未完结业务（财税申报、出海、物流、法律、知产、灵活用工等）将自动流转给该职员承办；可随时改派。
+        {t("分配后，该企业的企业资料与未完结业务（财税申报、出海、物流、法律、知产、灵活用工等）将自动流转给该职员承办；可随时改派。")}
       </div>
       <div style={{ marginTop: 12 }}>
         <PickerList
@@ -138,7 +150,7 @@ export function AssignStaffModal({
             desc: [
               item.profile?.phone,
               (item.profile?.categories || [])
-                .map((item) => categoryLabel(item))
+                .map((item) => t(categoryLabel(item)))
                 .join("、"),
             ]
               .filter(Boolean)
@@ -178,6 +190,7 @@ export function DesignateStaffModal({
   onDone: () => void;
 }) {
   const { message } = App.useApp();
+  const { t } = useI18n();
   const actions=useContractActions();
   const [picked, setPicked] = useState(current);
   const [submitting, setSubmitting] = useState(false);
@@ -189,28 +202,28 @@ export function DesignateStaffModal({
   return (
     <Modal
       open={open}
-      title={`指定业务人员 · ${categoryLabel}`}
+      title={t("指定业务人员 · {category}").replace("{category}", t(categoryLabel))}
       width={520}
-      okText="确认指定"
-      cancelText="取消"
+      okText={t("确认指定")}
+      cancelText={t("取消")}
       confirmLoading={submitting}
       onCancel={onCancel}
       onOk={async () => {
         if (!picked) {
-          message.warning("请选择业务人员");
+          message.warning(t("请选择业务人员"));
           return;
         }
         setSubmitting(true);
         try {
           await actions.staff.mutateAsync({params:{id:String(contractId)},body:{staff_name:picked}});
-          message.success(`已指定业务人员「${picked}」，对该签约生效`);
+          message.success(t("已指定业务人员「{name}」，对该签约生效").replace("{name}", picked));
           onDone();
         } catch { /* 统一 Mutation Hook 已展示错误。 */ } finally {
           setSubmitting(false);
         }
       }}
     >
-      <div className="muted">指定后，该业务人员成为本次签约的对接人；可随时更换。</div>
+      <div className="muted">{t("指定后，该业务人员成为本次签约的对接人；可随时更换。")}</div>
       <div style={{ marginTop: 12 }}>
         <PickerList
           options={staff.map((item) => ({

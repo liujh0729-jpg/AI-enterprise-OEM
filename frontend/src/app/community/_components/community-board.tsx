@@ -88,7 +88,7 @@ function WorkflowCard({
         cursor: "pointer",
         display: "grid",
         gap: 8,
-        background: "#fff",
+        background: "var(--card)",
       }}
     >
       <Cover row={row} />

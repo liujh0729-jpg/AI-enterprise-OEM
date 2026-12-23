@@ -43,7 +43,7 @@ export function ToolCard({
         border: "1px solid var(--line, #f0f0f0)",
         borderRadius: 12,
         padding: "16px 18px",
-        background: "#fff",
+        background: "var(--card)",
         cursor: "pointer",
         display: "grid",
         gap: 8,

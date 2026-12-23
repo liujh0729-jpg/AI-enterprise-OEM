@@ -757,7 +757,9 @@ export class ContentJobService {
           ),
         );
       case 'video': {
-        const frames = [...urls('firstFrame'), ...urls('lastFrame')];
+        const firstFrames = urls('firstFrame');
+        const lastFrames = urls('lastFrame');
+        const frames = [...firstFrames, ...lastFrames];
         const params = {
           prompt: str('prompt'),
           duration: Number(input.duration) || undefined,
@@ -772,6 +774,8 @@ export class ContentJobService {
               {
                 ...params,
                 references: readMediaReferences(frames),
+                ...(firstFrames[0] ? { firstFrame: firstFrames[0] } : {}),
+                ...(lastFrames[0] ? { lastFrame: lastFrames[0] } : {}),
               },
               models,
               control,

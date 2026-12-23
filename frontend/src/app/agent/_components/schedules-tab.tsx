@@ -7,12 +7,9 @@ import {
 import type {
   BotDispatchTargetKind,
   ContentAgentConnector,
-  ContentAgentExpert,
   ContentAgentSchedule,
   ContentAgentSchedulePreset,
   ContentAgentScheduleRun,
-  ContentAgentPersona,
-  ContentAgentSkill,
   ContentAgentReference,
   ContentLibraryItem,
 } from "@enterprise/contracts";
@@ -38,7 +35,7 @@ import { contentApi } from "@/api/content";
 import { ScheduleFields } from "@/components/schedule-fields";
 import { usePasswordConfirm } from "@/components/confirm-with-password";
 import { InstructionComposer } from "./instruction-composer";
-import { dispatchScopeSummary } from "./dispatch-common";
+import { dispatchScopeSummary, dispatchRecordsPath } from "./dispatch-common";
 import { EmptyState, Notice, Panel } from "@/components/ui/panel";
 import { fmtTime } from "@/lib/datetime";
 import {
@@ -83,12 +80,6 @@ type Editor = {
   schedule: ScheduleDraft;
   channelId: number;
   model: string;
-  /** 随任务固定引用的专家（0＝不绑定） */
-  expertId: number;
-  /** 随任务固定的数字分身（0＝自动：每轮按语义自选） */
-  personaId: number;
-  /** 引用的技能；空数组＝全部启用中的技能 */
-  skillIds: number[];
   /** 引用的资料库条目；空数组＝整库检索 */
   libraryIds: number[];
   /** 引用的 MCP 连接器；空数组＝全部启用中的连接器（0＝本站 MCP Server） */
@@ -112,9 +103,6 @@ const EMPTY_EDITOR: Editor = {
   schedule: { ...EMPTY_SCHEDULE, scheduleType: "recurring", time: "09:00" },
   channelId: 0,
   model: "",
-  expertId: 0,
-  personaId: 0,
-  skillIds: [],
   libraryIds: [],
   connectorIds: [],
   dispatchScope: [],
@@ -137,12 +125,9 @@ function draftFromPreset(preset: ContentAgentSchedulePreset): ScheduleDraft {
   };
 }
 
-/** 任务列第二行：这次执行固定引用什么（专家 / 技能 / 资料 / 连接器 / 群控范围）。 */
+/** 任务列第二行：这次执行固定引用什么（资料 / 连接器 / 群控范围）。 */
 function refText(row: ContentAgentSchedule) {
   return [
-    row.expertName ? `专家：${row.expertName}` : "未绑定专家",
-    row.personaName ? `分身：${row.personaName}` : "分身：自动",
-    row.skillIds.length ? `技能 ${row.skillIds.length} 项` : "技能：全部启用",
     row.libraryIds.length ? `资料 ${row.libraryIds.length} 项` : "资料：整库检索",
     row.connectorIds.length
       ? `连接器 ${row.connectorIds.length} 个`
@@ -181,12 +166,9 @@ export function AgentSchedulesTab({
   const [saving, setSaving] = useState(false);
   const modelsSeqRef = useRef(0);
 
-  // 弹窗里可引用的专家 / 技能 / 资料：第一次打开弹窗时取一次，取不到只影响这几项
-  const [skills, setSkills] = useState<ContentAgentSkill[]>([]);
-  const [experts, setExperts] = useState<ContentAgentExpert[]>([]);
+  // 弹窗里可引用的资料 / 连接器：第一次打开弹窗时取一次，取不到只影响这两项
   const [library, setLibrary] = useState<ContentLibraryItem[]>([]);
   const [connectors, setConnectors] = useState<ContentAgentConnector[]>([]);
-  const [personas, setPersonas] = useState<ContentAgentPersona[]>([]);
   const [auxLoading, setAuxLoading] = useState(false);
   const [auxError, setAuxError] = useState("");
   const auxLoadedRef = useRef(false);
@@ -236,32 +218,20 @@ export function AgentSchedulesTab({
     })();
   }, []);
 
-  /** 弹窗里的专家 / 技能 / 资料清单：与对话页签「+」里的是同一批数据。 */
+  /** 弹窗里的资料与连接器清单：与对话页签「+」里的是同一批数据。 */
   const loadAux = useCallback(async () => {
     setAuxLoading(true);
     try {
-      const [
-        skillRows,
-        expertRows,
-        libraryRows,
-        connectorRows,
-        personaRows,
-      ] = await Promise.all([
-        contentApi.skills(),
-        contentApi.experts(),
+      const [libraryRows, connectorRows] = await Promise.all([
         contentApi.library(),
         contentApi.connectors(),
-        contentApi.personas(),
       ]);
-      setSkills(skillRows || []);
-      setExperts(expertRows || []);
       setLibrary(libraryRows || []);
       setConnectors(connectorRows || []);
-      setPersonas(personaRows || []);
       setAuxError("");
       auxLoadedRef.current = true;
     } catch (caught) {
-      setAuxError((caught as Error).message || "专家、技能与资料清单读取失败");
+      setAuxError((caught as Error).message || "资料与连接器清单读取失败");
     } finally {
       setAuxLoading(false);
     }
@@ -329,9 +299,6 @@ export function AgentSchedulesTab({
       schedule: scheduleDraftFrom(row),
       channelId: row.channelId,
       model: row.model,
-      expertId: row.expertId,
-      personaId: row.personaId,
-      skillIds: row.skillIds,
       libraryIds: row.libraryIds,
       connectorIds: row.connectorIds,
       dispatchScope: row.dispatchScope,
@@ -420,9 +387,10 @@ export function AgentSchedulesTab({
       ...scheduleBody(editor.schedule),
       channelId: editor.channelId,
       model: editor.model.trim(),
-      expertId: editor.expertId,
-      personaId: editor.personaId,
-      skillIds: editor.skillIds,
+      // 数字分身 / 技能 / 专家已下线：编辑旧任务时同步清掉历史绑定
+      expertId: 0,
+      personaId: 0,
+      skillIds: [],
       libraryIds: editor.libraryIds,
       connectorIds: editor.connectorIds,
       mailboxIds: [],
@@ -768,18 +736,12 @@ export function AgentSchedulesTab({
           <InstructionComposer
             value={editor.instruction}
             onChange={(value) => patchEditor({ instruction: value })}
-            skillIds={editor.skillIds}
-            onSkillIds={(ids) => patchEditor({ skillIds: ids })}
-            expertId={editor.expertId}
-            onExpertId={(id) => patchEditor({ expertId: id })}
             connectorIds={editor.connectorIds}
             onConnectorIds={(ids) => patchEditor({ connectorIds: ids })}
             references={editor.references}
             onReferences={(items) => patchEditor({ references: items })}
             dispatchScope={editor.dispatchScope}
             onDispatchScope={(scope) => patchEditor({ dispatchScope: scope })}
-            skills={skills}
-            experts={experts}
             connectors={connectors}
             loading={auxLoading}
             error={auxError}
@@ -790,20 +752,6 @@ export function AgentSchedulesTab({
             allowOnce={false}
             allowMinuteInterval
           />
-          <label className="data-table-form-item">
-            <span className="data-table-form-label">数字分身</span>
-            <Select
-              value={editor.personaId}
-              options={[
-                { value: 0, label: "自动（按每轮语义自选）" },
-                ...personas.map((item) => ({
-                  value: item.id,
-                  label: item.name,
-                })),
-              ]}
-              onChange={(value) => patchEditor({ personaId: value })}
-            />
-          </label>
           <label className="data-table-form-item">
             <span className="data-table-form-label">执行渠道</span>
             <Select
@@ -887,7 +835,7 @@ export function AgentSchedulesTab({
         ) : null}
         {auxError ? (
           <div className="text-12 muted" style={{ marginTop: 6 }}>
-            {`专家、技能、资料与连接器清单读取失败：${auxError}`}
+            {`资料与连接器清单读取失败：${auxError}`}
           </div>
         ) : null}
         {editor.channelId === 0 ? (
@@ -922,7 +870,9 @@ export function AgentSchedulesTab({
               style={{ padding: 0, height: "auto" }}
               onClick={() => {
                 setRunsFor(null);
-                router.push("/agent?tab=dispatch");
+                router.push(
+                  dispatchRecordsPath(runsFor.dispatchScope[0] || "DESKTOP"),
+                );
               }}
             >
               看派单去向

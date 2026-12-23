@@ -5,6 +5,7 @@ import { Button, ConfigProvider } from "antd";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { ColumnSwitch, Panel, PageHero } from "@/components/ui/panel";
+import { useI18n } from "@/lib/i18n/i18n";
 import { CARD_SHOP_NAV } from "./_components/common";
 import { CardTab } from "./_components/card-tab";
 import { ContentTab } from "./_components/content-tab";
@@ -47,8 +48,9 @@ const TAB_DESC: Record<string, string> = {
 const TAB_KEYS = CARD_SHOP_NAV.map((item) => item.key) as readonly string[];
 
 export default function CardShopPage() {
+  const { t } = useI18n();
   return (
-    <Suspense fallback={<Panel title="卡密商城">正在读取站点信息…</Panel>}>
+    <Suspense fallback={<Panel title="卡密商城">{t("正在读取站点信息…")}</Panel>}>
       <ConfigProvider button={{ autoInsertSpace: false }}>
         <CardShopInner />
       </ConfigProvider>
@@ -58,6 +60,7 @@ export default function CardShopPage() {
 
 function CardShopInner() {
   const router = useRouter();
+  const { t } = useI18n();
   const params = useSearchParams();
   const [tab, setTabState] = useState<string>("overview");
   const wantedTab = params.get("tab") || "";
@@ -87,7 +90,7 @@ function CardShopInner() {
                 icon={<ArrowLeftOutlined aria-hidden />}
                 onClick={() => router.push("/site-builder")}
               >
-                返回工具总览
+                {t("返回工具总览")}
               </Button>
             }
           />

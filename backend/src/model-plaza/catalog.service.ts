@@ -116,6 +116,7 @@ const ENDPOINT_PARAMS: Record<string, string[]> = {
     'temperature',
   ],
   '/videos': ['model', 'prompt', 'image', 'duration', 'size', 'seed'],
+  '/3d/generations': ['model', 'prompt', 'image', 'size', 'seed'],
 };
 
 /** 按模型声明的端点合并参数清单（去重，保持端点顺序）。 */

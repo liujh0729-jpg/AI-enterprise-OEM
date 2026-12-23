@@ -159,6 +159,8 @@ export const agentDispatchEndpoints = {
     params: z.object({}),
     query: z.object({
       type: z.enum(BOT_DISPATCH_TASK_TYPES).optional(),
+      /** 只取某一类执行通道的派单记录；不传＝全部三类。 */
+      kind: z.enum(BOT_DISPATCH_TARGET_KINDS).optional(),
       /** 不传＝只看 Agent 派单；ALL＝把设备页面手动下发一起列出来。 */
       source: z.enum([...BOT_DISPATCH_SOURCES, "ALL"]).optional(),
       /** 指令状态或定时任务状态的原值；不传＝全部。 */

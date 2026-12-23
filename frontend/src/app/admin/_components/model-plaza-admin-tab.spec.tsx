@@ -29,6 +29,7 @@ const policy = {
   allowCustom: true,
   presetTypes: {},
   disabledProviders: [],
+  platformComputeOnly: false,
 };
 
 /** 找到标签同一行 Space 里的开关，避免依赖开关在页面上的顺序。 */
@@ -36,6 +37,13 @@ function switchBeside(label: string): HTMLElement {
   const space = screen.getByText(label).parentElement?.parentElement;
   if (!space) throw new Error(`找不到「${label}」所在行`);
   return within(space).getByRole('switch');
+}
+
+/** 下拉选项渲染在 body 上的弹层里，点击对应 Select 后再按文案查找。 */
+function optionTexts(): string[] {
+  return [...document.querySelectorAll('.ant-select-item-option')].map(
+    (node) => node.textContent?.trim() || '',
+  );
 }
 
 describe('ModelPlazaAdminTab 用户渠道策略', () => {
@@ -98,6 +106,72 @@ describe('ModelPlazaAdminTab 用户渠道策略', () => {
       expect(mocks.saveChannelPolicy).toHaveBeenCalledWith({
         body: { ...policy, platformComputeOnly: true },
       }),
+    );
+  });
+});
+
+describe('ModelPlazaAdminTab 3D 模型分类', () => {
+  function mockCatalog() {
+    mocks.overview.mockResolvedValue({
+      rate: 100,
+      upstreamCount: 0,
+      catalogTotal: 0,
+      catalogEnabled: 0,
+      aipdd,
+      calls7d: 0,
+      points7d: 0,
+      activeUsers7d: 0,
+    });
+    mocks.catalog.mockResolvedValue({
+      list: [],
+      total: 0,
+      page: 1,
+      providers: [],
+      rate: 100,
+      aipdd,
+      upstreams: [],
+    });
+    mocks.channelPolicy.mockResolvedValue(policy);
+  }
+
+  it('能力分类筛选下拉包含「3D 模型」选项', async () => {
+    mockCatalog();
+    render(
+      <App>
+        <ModelPlazaAdminTab />
+      </App>,
+    );
+    await waitFor(() => expect(mocks.catalog).toHaveBeenCalled());
+
+    const filter = screen.getByText('全部分类').closest('.ant-select');
+    if (!filter) throw new Error('找不到分类筛选下拉');
+    fireEvent.mouseDown(filter.querySelector('.ant-select-selector') || filter);
+
+    await waitFor(() =>
+      expect(optionTexts()).toEqual(
+        expect.arrayContaining(['文本', '图片', '视频', '音频', '向量', '3D 模型', '其他']),
+      ),
+    );
+  });
+
+  it('用户渠道的兜底模型类型下拉包含「3D 模型」', async () => {
+    mockCatalog();
+    render(
+      <App>
+        <ModelPlazaAdminTab />
+      </App>,
+    );
+    fireEvent.click(screen.getByRole('tab', { name: '用户渠道' }));
+    await waitFor(() => expect(mocks.channelPolicy).toHaveBeenCalledTimes(1));
+
+    const selects = document.querySelectorAll('.ant-select');
+    const fallback = selects[selects.length - 1];
+    fireEvent.mouseDown(fallback.querySelector('.ant-select-selector') || fallback);
+
+    await waitFor(() =>
+      expect(optionTexts()).toEqual(
+        expect.arrayContaining(['文本', '视觉理解', '图像', '视频', '语音合成', '语音识别', '音乐', '向量嵌入', '3D 模型']),
+      ),
     );
   });
 });

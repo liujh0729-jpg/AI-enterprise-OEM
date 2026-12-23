@@ -53,9 +53,9 @@ export default function PublicTermsPage() {
   };
 
   return (
-    <div style={{ minHeight: "100vh", background: "#f5f5f5", padding: "48px 16px" }}>
+    <div style={{ minHeight: "100vh", background: "var(--bg)", padding: "48px 16px" }}>
       <div style={{ maxWidth: 820, margin: "0 auto" }}>
-        <div style={{ textAlign: "center", marginBottom: 20, fontSize: 13, color: "#8c8c8c" }}>
+        <div style={{ textAlign: "center", marginBottom: 20, fontSize: 13, color: "var(--text-3)" }}>
           {PRODUCT_NAME}
         </div>
 

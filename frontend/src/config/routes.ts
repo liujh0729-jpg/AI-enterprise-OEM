@@ -344,7 +344,6 @@ export const enterpriseRoute: EnterpriseRoute = {
       icon: "chip",
       routes: [
         { path: "/tasks", name: "我的任务", icon: "tasks" },
-        { path: "/agent", name: "Agent", icon: "robot" },
         { path: "/agent-bot", name: "Agent-Bot", icon: "robot" },
         { path: "/rpa", name: "RPA自动化", icon: "play" },
         { path: "/kb", name: "知识库", icon: "book" },
@@ -891,7 +890,7 @@ export const PAGE_META: Record<
   "/agent-bot": {
     title: "Agent-Bot",
     description:
-      "四个页签把「跑活的 Agent」收在一处：AWBotDSH 主机（平台生成设备绑定码，电脑登录平台账号后成为在线主机，说人话下发指令、选工作区、排定时任务）、AWBot 手机（平台出登录码，手机扫码或手输站点与 8 位码即登录平台账号，心跳领取 Prompt，由手机本地 Agent 执行回传；手机与电脑的配对在客户端「手机与主机」里单独一次完成，通道自动选直连或中继）、WorkBuddy 企业云（一个腾讯云企业账号即一条执行通道：账号对话、定时任务、SecretId/SecretKey 密文保存）与 AI 调用账号（第三方平台口令 / API Key / Cookie 加密保存）。三类通道各自的「Agent 绑定账号」页签按设备授权：客户端凭主机令牌、任务侧凭平台 API Key 按 kind + Agent ID 取用，未绑定的一律取不到。模型密钥、技能与本机文件永不离开这台设备，平台只传「做什么」与「做到哪了」。",
+      "适用于使用 Agent 发布 Bot 的任务，让 AWBotDSH 主机等进行接单。原 Agent 与原 Agent-Bot 合并在同一页：对话、定时任务、助理、MCP 连接器、工作流，以及 AWBotDSH 主机（平台生成设备绑定码，电脑下载客户端后登录成为在线主机，下发指令、选工作区、排定时任务、派单记录）、AWBot 手机（扫码或手输站点与登录码登录平台账号，心跳领取 Prompt，本地 Agent 执行回传、派单记录）、WorkBuddy 企业云（腾讯云企业账号对话、定时任务、派单记录）与 AI 调用账号（第三方平台口令 / API Key / Cookie 加密保存）。三类执行通道各自的「Agent 绑定账号」页签按设备授权：客户端凭主机令牌、任务侧凭平台 API Key 按 kind + Agent ID 取用，未绑定的一律取不到。模型密钥与本机文件永不离开这台设备，平台只传「做什么」与「做到哪了」。",
   },
   "/app-center": {
     title: "应用中心",
@@ -962,11 +961,6 @@ export const PAGE_META: Record<
     title: "工作流",
     description:
       "可视化编排自动化流程：拖拽节点连线成 DAG（触发器 → 动作 → 分支 / 循环 / 等待 / 子流程），可手动 / 定时 / Webhook 触发，运行过程流式查看步骤与产物，也可发布为 Agent 技能或 MCP 工具供调用。",
-  },
-  "/agent": {
-    title: "Agent",
-    description:
-      "与模型对话直接产出图片/视频：生成结果自动存进本账号的数字资产（本站 OSS）；「记忆」页签里既有 Agent 长期记忆，也有你在全站做过的操作留痕。模型与 Key 在「模型服务 → 模型设置」里配置。",
   },
   "/international-site": {
     title: "国际独立站",

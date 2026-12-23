@@ -6,10 +6,12 @@ import {
   LinkOutlined,
   MobileOutlined,
   ScheduleOutlined,
+  UnorderedListOutlined,
 } from "@ant-design/icons";
 import { Skeleton } from "antd";
 import { useCallback, useEffect, useState } from "react";
 import type { BotClientKind, BotHostView, BotScheduleView } from "@enterprise/contracts";
+import { DispatchRecordsPanel } from "@/app/agent/_components/dispatch-tab";
 import { Notice, TabStrip } from "@/components/ui/panel";
 import { AgentBindingsPanel } from "./bindings-panel";
 import { ChatPanel } from "./bot-host/chat-panel";
@@ -17,10 +19,10 @@ import { botHostApi } from "./bot-host/common";
 import { HostPanel } from "./bot-host/host-panel";
 import { SchedulePanel } from "./bot-host/schedule-panel";
 
-const SUB_KEYS = ["devices", "chat", "schedules", "bindings"] as const;
+const SUB_KEYS = ["devices", "chat", "schedules", "dispatch", "bindings"] as const;
 
 /**
- * AWBotDSH 主机 / AWBot 手机共用的设备区：设备台账 / 对话 / 定时任务 / Agent 绑定账号。
+ * AWBotDSH 主机 / AWBot 手机共用的设备区：设备台账 / 对话 / 定时任务 / 派单记录 / Agent 绑定账号。
  * 两者只差 clientKind（DESKTOP / AWBOT）与文案，指令、工作区与心跳链路同一套。
  */
 export function DeviceSection({
@@ -59,6 +61,14 @@ export function DeviceSection({
   useEffect(() => {
     void reload();
   }, [reload]);
+
+  // 同页深链只改 URL（如派单记录里点设备名 → 对话）：defaultSub / defaultHostId 变化时跟着切换。
+  useEffect(() => {
+    if ((SUB_KEYS as readonly string[]).includes(defaultSub)) setSub(defaultSub);
+  }, [defaultSub]);
+  useEffect(() => {
+    if (defaultHostId) setHostId(defaultHostId);
+  }, [defaultHostId]);
 
   // 对话/定时页签总得有一台设备在看：深链没带上时回落第一台。
   useEffect(() => {
@@ -107,6 +117,14 @@ export function DeviceSection({
       count: isMobile ? ownSchedules.length : schedules.length,
     },
     {
+      key: "dispatch",
+      label: (
+        <>
+          <UnorderedListOutlined aria-hidden /> 派单记录
+        </>
+      ),
+    },
+    {
       key: "bindings",
       label: (
         <>
@@ -152,6 +170,8 @@ export function DeviceSection({
           reload={reload}
           kind={kind}
         />
+      ) : sub === "dispatch" ? (
+        <DispatchRecordsPanel kind={kind} />
       ) : (
         <AgentBindingsPanel
           kind={kind}

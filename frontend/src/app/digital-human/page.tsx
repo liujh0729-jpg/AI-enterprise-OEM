@@ -22,6 +22,7 @@ import { Button, ConfigProvider } from "antd";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ColumnSwitch, PageHero } from "@/components/ui/panel";
+import { useI18n } from "@/lib/i18n/i18n";
 import { AssetsTab } from "./_components/assets-tab";
 import { CardsTab } from "./_components/cards-tab";
 import { ChannelsTab } from "./_components/channels-tab";
@@ -88,6 +89,7 @@ const TAB_DESC: Record<string, string> = {
 
 export default function DigitalHumanPage() {
   const router = useRouter();
+  const { t } = useI18n();
   const [tab, setTab] = useState<string>("overview");
   const params = useSearchParams();
   const wantedTab = params.get("tab") || "";
@@ -105,7 +107,7 @@ export default function DigitalHumanPage() {
             icon={<ArrowLeftOutlined aria-hidden />}
             onClick={() => router.push("/site-builder")}
           >
-            返回工具总览
+            {t("返回工具总览")}
           </Button>
         }
       />
@@ -114,20 +116,20 @@ export default function DigitalHumanPage() {
         value={tab}
         onChange={setTab}
         options={[
-          { value: "overview", label: (<><DashboardOutlined aria-hidden /> 概览</>) },
-          { value: "settings", label: (<><SettingOutlined aria-hidden /> 站点设置</>) },
-          { value: "channels", label: (<><ThunderboltOutlined aria-hidden /> 模型配置</>) },
-          { value: "members", label: (<><TeamOutlined aria-hidden /> 会员与流水</>) },
-          { value: "assets", label: (<><VideoCameraOutlined aria-hidden /> 形象与声音</>) },
-          { value: "works", label: (<><AppstoreOutlined aria-hidden /> 作品与任务</>) },
-          { value: "library", label: (<><AudioOutlined aria-hidden /> 素材库</>) },
-          { value: "packages", label: (<><ShoppingOutlined aria-hidden /> 套餐</>) },
-          { value: "orders", label: (<><MoneyCollectOutlined aria-hidden /> 订单</>) },
-          { value: "cards", label: (<><GiftOutlined aria-hidden /> 卡密</>) },
-          { value: "distribution", label: (<><UserSwitchOutlined aria-hidden /> 分销</>) },
-          { value: "content", label: (<><PictureOutlined aria-hidden /> 内容位</>) },
-          { value: "feedback", label: (<><MessageOutlined aria-hidden /> 反馈</>) },
-          { value: "publish", label: (<><CloudUploadOutlined aria-hidden /> 小程序发布</>) },
+          { value: "overview", label: (<><DashboardOutlined aria-hidden /> {t("概览")}</>) },
+          { value: "settings", label: (<><SettingOutlined aria-hidden /> {t("站点设置")}</>) },
+          { value: "channels", label: (<><ThunderboltOutlined aria-hidden /> {t("模型配置")}</>) },
+          { value: "members", label: (<><TeamOutlined aria-hidden /> {t("会员与流水")}</>) },
+          { value: "assets", label: (<><VideoCameraOutlined aria-hidden /> {t("形象与声音")}</>) },
+          { value: "works", label: (<><AppstoreOutlined aria-hidden /> {t("作品与任务")}</>) },
+          { value: "library", label: (<><AudioOutlined aria-hidden /> {t("素材库")}</>) },
+          { value: "packages", label: (<><ShoppingOutlined aria-hidden /> {t("套餐")}</>) },
+          { value: "orders", label: (<><MoneyCollectOutlined aria-hidden /> {t("订单")}</>) },
+          { value: "cards", label: (<><GiftOutlined aria-hidden /> {t("卡密")}</>) },
+          { value: "distribution", label: (<><UserSwitchOutlined aria-hidden /> {t("分销")}</>) },
+          { value: "content", label: (<><PictureOutlined aria-hidden /> {t("内容位")}</>) },
+          { value: "feedback", label: (<><MessageOutlined aria-hidden /> {t("反馈")}</>) },
+          { value: "publish", label: (<><CloudUploadOutlined aria-hidden /> {t("小程序发布")}</>) },
         ]}
       />
 

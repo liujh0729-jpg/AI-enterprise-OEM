@@ -147,7 +147,7 @@ export function AddAgentModal({
                   borderRadius: 8,
                   marginBottom: 8,
                   cursor: "pointer",
-                  background: on ? "var(--primary-soft)" : "#fff",
+                  background: on ? "var(--primary-soft)" : "var(--card)",
                 }}
               >
                 <div style={{ flex: 1, minWidth: 0 }}>

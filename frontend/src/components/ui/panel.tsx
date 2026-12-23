@@ -257,7 +257,7 @@ export function StatCard({
     >
       {icon ? <div className="stat-ico">{icon}</div> : null}
       <div style={{ minWidth: 0 }}>
-        <div className="stat-label">{label}</div>
+        <div className="stat-label"><Translatable text={label} /></div>
         <div className="stat-value">{value}</div>
         {hint ? <div className="stat-hint">{hint}</div> : null}
       </div>
@@ -288,7 +288,7 @@ export function EmptyState({
   return (
     <div className="empty">
       <div className="empty-ico">{icon}</div>
-      <div>{text}</div>
+      <div><Translatable text={text} /></div>
       {action ? <div style={{ marginTop: 8 }}>{action}</div> : null}
     </div>
   );

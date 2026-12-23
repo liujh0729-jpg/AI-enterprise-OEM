@@ -21,6 +21,7 @@ export const CONTENT_MEDIA_TYPES = [
   "asr",
   "music",
   "embedding",
+  "threeD",
 ] as const;
 export type ContentMediaType = (typeof CONTENT_MEDIA_TYPES)[number];
 
@@ -33,6 +34,7 @@ export const CONTENT_MEDIA_TYPE_LABELS: Record<ContentMediaType, string> = {
   asr: "语音识别",
   music: "音乐",
   embedding: "向量嵌入",
+  threeD: "3D 模型",
 };
 
 /** 渠道类型：aipdd（Key 取「API Key 管理」），localapi 本站模型广场（免 Key），custom 通用 OpenAI 兼容，mediakit 火山增强。 */

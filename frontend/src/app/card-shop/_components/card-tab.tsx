@@ -44,7 +44,7 @@ const SPLITTER_OPTIONS: { value: CardShopImportSplitter; label: string }[] = [
 /** 卡密：按商品看库存、导入批次、导出与回收站；列表卡密默认掩码，明文只走导出。 */
 export function CardTab() {
   const { siteId, meta } = useCardShopScope();
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const [goodsRows, setGoodsRows] = useState<CardShopGoods[]>([]);
   const [goodsId, setGoodsId] = useState<number | undefined>();
   const [rows, setRows] = useState<CardShopCard[]>([]);
@@ -56,6 +56,7 @@ export function CardTab() {
   const [trash, setTrash] = useState(false);
   const [keyword, setKeyword] = useState("");
   const [selected, setSelected] = useState<number[]>([]);
+  const [statusPending, setStatusPending] = useState<"AVAILABLE" | "DISABLED" | "VOID" | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState<CardShopCardImportResult | null>(null);
@@ -195,13 +196,33 @@ export function CardTab() {
       message.warning("请先勾选卡密");
       return;
     }
+    if (statusPending) return;
+    setStatusPending(next);
     try {
       const result = await cardShopApi.cardStatus({ body: { siteId, ids: selected, status: next } });
       message.success(result?.message || "状态已更新");
       await load();
     } catch (cause) {
       message.error(cause instanceof Error ? cause.message : "操作失败");
+    } finally {
+      setStatusPending(null);
     }
+  };
+
+  const confirmVoid = () => {
+    if (!selected.length) {
+      message.warning("请先勾选卡密");
+      return;
+    }
+    const count = selected.length;
+    modal.confirm({
+      title: `作废 ${count} 张卡密`,
+      content: `确认将选中的 ${count} 张卡密作废？作废后不可恢复为可售、不可再售出，请确认后操作。`,
+      okText: "确认作废",
+      cancelText: "取消",
+      okButtonProps: { danger: true },
+      onOk: () => changeStatus("VOID"),
+    });
   };
 
   const removeCards = async (hard: boolean) => {
@@ -364,13 +385,28 @@ export function CardTab() {
               <span className="text-12 muted">已选 {selected.length}</span>
               {!trash ? (
                 <>
-                  <Button size="small" onClick={() => void changeStatus("DISABLED")}>
+                  <Button
+                    size="small"
+                    loading={statusPending === "DISABLED"}
+                    disabled={statusPending !== null && statusPending !== "DISABLED"}
+                    onClick={() => void changeStatus("DISABLED")}
+                  >
                     停用
                   </Button>
-                  <Button size="small" onClick={() => void changeStatus("AVAILABLE")}>
+                  <Button
+                    size="small"
+                    loading={statusPending === "AVAILABLE"}
+                    disabled={statusPending !== null && statusPending !== "AVAILABLE"}
+                    onClick={() => void changeStatus("AVAILABLE")}
+                  >
                     恢复可售
                   </Button>
-                  <Button size="small" onClick={() => void changeStatus("VOID")}>
+                  <Button
+                    size="small"
+                    loading={statusPending === "VOID"}
+                    disabled={statusPending !== null && statusPending !== "VOID"}
+                    onClick={confirmVoid}
+                  >
                     作废
                   </Button>
                 </>

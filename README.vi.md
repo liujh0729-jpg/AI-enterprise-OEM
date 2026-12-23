@@ -337,9 +337,9 @@ Thanh bên tổ chức theo 5 nhóm lớn; tổng quan dữ liệu nền tảng 
 - **Quản lý API Key**：hai bộ Key quản riêng——Key `ek_` của bản hệ thống dùng gọi API mở (`/api/v1`) và chợ mô hình, sinh / sao chép / đặt lại / thu hồi đều ở trang này,
   mỗi Key đặt riêng được「hạn mức điểm」(giới hạn tích lũy tiêu hao khi gọi ra ngoài, vượt là từ chối, cũng đặt được không giới hạn);
   AIPDD API Key (`sk-`) bind cùng trang, dùng cho năng lực thượng nguồn như đăng đồng bộ, đồng bộ dữ liệu nhà cung cấp dịch vụ, tài nguyên kết nối. Key lưu mật, chỉ bản thân copy được bất cứ lúc nào tại trang này, người khác không thấy.
-- **Chợ mô hình** (`/model-plaza`)：danh mục mô hình khả dụng nền tảng lên kệ thống nhất——đơn vị tính phí đồng nhất với thượng nguồn (hội thoại / vector theo Token, ảnh theo tấm, video và nhận dạng giọng nói theo giây, tổng hợp giọng nói theo lần),
+- **Chợ mô hình** (`/model-plaza`)：danh mục mô hình khả dụng nền tảng lên kệ thống nhất——đơn vị tính phí đồng nhất với thượng nguồn (hội thoại / vector theo Token, ảnh theo tấm, video và nhận dạng giọng nói theo giây, tổng hợp giọng nói và mô hình 3D theo lần),
   dùng thử trực tuyến, xem sổ lượng dùng, và dùng Key `ek_` đi gateway tương thích OpenAI; danh mục, kênh thượng nguồn và định giá do hậu trường「tính phí và sản phẩm → chợ mô hình」duy trì.
-  Hậu trường còn có tab「mô hình mặc định」: chỉ định mô hình mặc định nền tảng theo văn bản / thị giác / ảnh / video / nhận dạng giọng nói / tổng hợp giọng nói / vector, cấu hình hạn mức điểm theo lần, ngày, tháng và lưu bản ghi thay đổi;
+  Hậu trường còn có tab「mô hình mặc định」: chỉ định mô hình mặc định nền tảng theo văn bản / thị giác / ảnh / video / nhận dạng giọng nói / tổng hợp giọng nói / vector / mô hình 3D, cấu hình hạn mức điểm theo lần, ngày, tháng và lưu bản ghi thay đổi;
   người dùng đã nạp thật và vào tài khoản, năng lực chưa cấu hình riêng sẽ tự kế thừa (chỉ nhận đơn nạp đã thanh toán, tặng và điều chỉnh không tính), khi gọi trừ điểm của bản thân theo giá danh mục.
 - **API-MCP-Skill** (`/developer/api-mcp-skill`)：lối vào thống nhất của dịch vụ mô hình, ba tab xếp theo thứ tự này——
   **Skill**: danh sách gói kỹ năng quản trị viên nền tảng sinh theo miền nghiệp vụ (tên, mô tả, miền nghiệp vụ, số hành động bao phủ, mô hình sinh, thời gian cập nhật), nhấp「tải」là lấy zip;

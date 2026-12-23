@@ -40,6 +40,7 @@ const POST_PATHS = new Set([
   '/v1/audio/speech',
   '/v1/audio/transcriptions',
   '/v1/videos',
+  '/v1/3d/generations',
 ]);
 
 /** 异步任务回查：不重复计费，只按任务号找回上游。 */
@@ -391,7 +392,7 @@ export function registerModelPlazaPublic(
               }),
       };
     }
-    // /audio/speech：上游按次
+    // /audio/speech：上游按次；/3d/generations 同按次
     return { quantity: 1 };
   };
 

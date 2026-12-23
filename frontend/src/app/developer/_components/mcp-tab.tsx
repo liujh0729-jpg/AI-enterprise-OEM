@@ -163,7 +163,7 @@ export function McpTab({ onOpenApi }: { onOpenApi: () => void }) {
 
       <Panel title="Agent 里的 MCP 连接器">
         <p className="muted" style={{ fontSize: 13, marginBottom: 0 }}>
-          <Link href="/agent">Agent</Link> 的「MCP连接器」页签内置「本站 MCP Server」，
+          <Link href="/agent-bot?tab=connectors">Agent-Bot</Link> 的「MCP连接器」页签内置「本站 MCP Server」，
           就是本页这个服务端，只读、不能改也不能删。同一个页签还能用「添加MCP」接入自定义的外部 MCP 服务：
           支持 Streamable HTTP 与旧版 HTTP+SSE 两种接入方式，请求头加密保存、只回显名称；
           外部工具统一命名为 <span className="mono">mcp__c&lt;连接器 ID&gt;__&lt;工具名&gt;</span>，

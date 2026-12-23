@@ -96,6 +96,7 @@ const ENDPOINT_OPTIONS = [
   "/audio/speech",
   "/audio/transcriptions",
   "/videos",
+  "/3d/generations",
 ];
 
 const ENDPOINT_LABEL: Record<string, string> = {
@@ -106,6 +107,7 @@ const ENDPOINT_LABEL: Record<string, string> = {
   "/audio/speech": "语音合成",
   "/audio/transcriptions": "语音识别",
   "/videos": "视频",
+  "/3d/generations": "3D 生成",
 };
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -119,6 +121,7 @@ const CATEGORY_LABEL: Record<string, string> = {
   video: "视频",
   audio: "音频",
   embedding: "向量",
+  threeD: "3D 模型",
   other: "其他",
 };
 
@@ -135,6 +138,7 @@ const CATEGORY_COLOR: Record<string, string> = {
   video: "purple",
   audio: "orange",
   embedding: "cyan",
+  threeD: "magenta",
 };
 
 const MEDIA_TYPE_OPTIONS = CONTENT_MEDIA_TYPES.map((value) => ({
@@ -203,7 +207,7 @@ type CatalogDraft = {
   description: string;
   /** 与上游 aipdd.pricing.billing_unit 完全一致 */
   billingUnit: MpBillingUnit;
-  /** 能力分类：文本 / 图片 / 视频 / 音频 / 向量 / 其他 */
+  /** 能力分类：文本 / 图片 / 视频 / 音频 / 向量 / 3D / 其他 */
   category: ModelPlazaCategory;
   /** 官方原价：token 按每百万 tokens，媒体类按每张/每秒/每次 */
   inputRmbPrice: number;

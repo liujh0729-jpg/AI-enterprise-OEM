@@ -24,6 +24,7 @@ import { DOUBAO_ASR_VARIANTS } from './openspeech.client';
 import { ContentModelCatalogService } from './model-catalog.service';
 import { ContentChannelPolicyService } from './channel-policy.service';
 import { LOCALAPI_CHANNEL_ID, localApiBaseUrl } from '../model-plaza/localapi';
+import { is3DEndpoint } from '../model-plaza/model-plaza.category';
 import {
   platformModelFor,
   PLATFORM_CAPABILITIES,
@@ -92,8 +93,9 @@ function plazaModelSlot(row: {
     ? modalities.input.map((item) => text(item))
     : [];
   const has = (endpoint: string) => endpoints.includes(endpoint);
-  const kind =
-    has('/images/generations') || has('/images/edits')
+  const kind = endpoints.some(is3DEndpoint)
+    ? 'threeD'
+    : has('/images/generations') || has('/images/edits')
       ? 'image'
       : has('/videos')
         ? 'video'

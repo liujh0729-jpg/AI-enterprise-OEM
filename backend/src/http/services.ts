@@ -146,7 +146,10 @@ import { WorkbuddyCloudService } from '../workbuddy/workbuddy-cloud.service';
 import { BotHostService } from '../bot-host/bot-host.service';
 import { RemoteBindService } from '../remote-bind/remote-bind.service';
 import { RemoteBindController } from '../remote-bind/remote-bind.controller';
-import type { BotTerminalNoticePayload } from '../bot-host/dispatch-notice';
+import {
+  terminalNoticeLink,
+  type BotTerminalNoticePayload,
+} from '../bot-host/dispatch-notice';
 import { BotHostController } from '../bot-host/bot-host.controller';
 import { AgentDispatchController } from '../bot-host/agent-dispatch.controller';
 import { AgentDispatchService } from '../bot-host/agent-dispatch.service';
@@ -2386,7 +2389,7 @@ export function createServices() {
       title: input.title,
       body: input.body,
       level: input.level,
-      link: '/agent?tab=dispatch',
+      link: terminalNoticeLink(input.targetKind),
       entityType: input.entityType,
       entityId: input.commandCode,
     });

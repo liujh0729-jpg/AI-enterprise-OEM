@@ -1,6 +1,7 @@
 import { text } from '../common/api';
 import { BusinessException } from '../common/business.exception';
 import { ErrorCode } from '../common/error-code';
+import { Logger } from '../common/logger';
 import { AiworkinClient } from './aiworkin.client';
 import { localRegionDictionary } from '../shared/region-dictionary';
 /** AIWORKIN：上游返回；LOCAL：本地内置省市字典兜底。 */
@@ -41,6 +42,7 @@ type UpstreamPage = {
 };
 /** 建联资源与收藏均以当前用户身份调用平台，失败直接返回给工作台。 */
 export class ConnectionsService {
+  private readonly logger = new Logger(ConnectionsService.name);
   constructor(private readonly client: AiworkinClient) {}
   async listResources(
     token: string,
@@ -60,12 +62,29 @@ export class ConnectionsService {
     if (!token.trim() || !this.client.isEnabled()) {
       return { list: localRegionDictionary(), source: 'LOCAL' as const };
     }
-    const list = await this.request<unknown[]>(
-      token,
-      '/connections/resources/locations',
-    );
-    if (!Array.isArray(list)) throw invalidResponse();
-    return { list, source: 'AIWORKIN' as const };
+    try {
+      const list = await this.request<unknown[]>(
+        token,
+        '/connections/resources/locations',
+      );
+      if (!Array.isArray(list)) throw invalidResponse();
+      return { list, source: 'AIWORKIN' as const };
+    } catch (error) {
+      // 平台/用户 Key 被上游停用或失效时，省市下拉仍应可用：回退本地内置字典。
+      if (
+        error instanceof BusinessException &&
+        (error.errorCode === ErrorCode.FORBIDDEN ||
+          error.errorCode === ErrorCode.AIWORKIN_AUTH_FAILED)
+      ) {
+        this.logger.warn({
+          operation: 'aiworkin:GET:/connections/resources/locations',
+          code: error.errorCode.code,
+          message: error.message,
+        });
+        return { list: localRegionDictionary(), source: 'LOCAL' as const };
+      }
+      throw error;
+    }
   }
   async dictionary(token: string, code: string) {
     const list = await this.request<unknown[]>(

@@ -18,17 +18,20 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import type {
   BotDispatchSource,
+  BotDispatchTargetKind,
   BotDispatchTask,
   BotDispatchTaskDetail,
   BotDispatchTaskType,
 } from "@enterprise/contracts";
-import { BOT_DISPATCH_TARGET_KIND_SHORT_LABELS } from "@enterprise/contracts";
+import {
+  BOT_DISPATCH_TARGET_KIND_LABELS,
+  BOT_DISPATCH_TARGET_KIND_SHORT_LABELS,
+} from "@enterprise/contracts";
 import { EmptyState, Notice, Panel, TabStrip } from "@/components/ui/panel";
 import { fmtTime } from "@/lib/datetime";
 import {
   SOURCE_LABEL,
   deviceChatPath,
-  devicePairingPath,
   dispatchApi,
   dispatchRowKey,
   isOpenTask,
@@ -62,12 +65,15 @@ const SOURCE_OPTIONS: { value: SourceFilter; label: string }[] = [
 const POLL_MS = 5000;
 
 /**
- * Agent 群控页签：只看「Agent 派给主机 / 手机 / 企业云的活」这一本台账。
- * 三条通道的清单（在线、负载、电量、令牌、凭据、可用 Agent）都归「Agent-Bot」，这里不复制一份——
- * 账号下可能挂几百台设备，把设备清单搬进 Agent 页签会把这一屏挤得没法用。
+ * 派单记录面板：只看「Agent（或页面手动）派给某一类执行通道的活」这一本台账。
+ * AWBotDSH 主机 / AWBot 手机 / WorkBuddy 企业云各自的页签用同一个面板，靠 kind 只取自己的记录。
  * 台账把一次性派单与定时任务归一成同一形状，行内直接跳回那台执行位的对话框。
  */
-export function AgentDispatchTab() {
+export function DispatchRecordsPanel({
+  kind,
+}: {
+  kind: BotDispatchTargetKind;
+}) {
   const router = useRouter();
   const { message } = App.useApp();
   const [rows, setRows] = useState<DispatchTaskPage>(EMPTY_PAGE);
@@ -80,11 +86,15 @@ export function AgentDispatchTab() {
   const [detail, setDetail] = useState<BotDispatchTaskDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
 
+  const kindLabel = BOT_DISPATCH_TARGET_KIND_LABELS[kind] || kind;
+  const isCloud = kind === "WORKBUDDY";
+
   // quiet＝轮询：不掀表格的 loading，避免每 5 秒闪一次骨架。
   const reload = useCallback(
     async (quiet = false) => {
       if (!quiet) setLoading(true);
       const result = await dispatchApi.tasks({
+        kind,
         ...(type === "all" ? {} : { type }),
         source,
         page: pageNo,
@@ -94,7 +104,7 @@ export function AgentDispatchTab() {
       setError(result.message);
       setLoading(false);
     },
-    [type, source, pageNo, pageSize],
+    [kind, type, source, pageNo, pageSize],
   );
 
   useEffect(() => {
@@ -149,7 +159,7 @@ export function AgentDispatchTab() {
       ),
     },
     {
-      title: "执行位",
+      title: isCloud ? "执行账号" : "执行设备",
       dataIndex: "hostName",
       width: 220,
       render: (_, row) => (
@@ -262,37 +272,35 @@ export function AgentDispatchTab() {
     },
   ];
 
+  const emptyText =
+    source !== "AGENT"
+      ? "这个口径下还没有任务"
+      : isCloud
+        ? "还没有企云派单：到「对话」里让 Agent 把活派给 WorkBuddy 企业云，或切到「含设备 / 企云页面手动下发」看历史指令"
+        : `还没有 ${kindLabel} 的 Agent 派单：到「对话」里让 Agent 把活派给设备，或切到「含设备 / 企云页面手动下发」看历史指令`;
+
   return (
     <div style={{ display: "grid", gap: 14 }}>
-      {error ? <Notice variant="error">群控台账加载失败：{error}</Notice> : null}
+      {error ? <Notice variant="error">派单记录加载失败：{error}</Notice> : null}
 
       <Panel
         title="派单台账"
         titleExtra={
           <span className="text-12 muted">
-            Agent 在对话与定时任务里派发给主机 / 手机 / 企业云的任务都记在这里；有未跑完的指令时自动续拉结果
+            {`${kindLabel}的派单都在这里；有未跑完的指令时自动续拉结果`}
           </span>
         }
         extra={
-          <Space size={10}>
-            <Select
-              size="small"
-              value={source}
-              options={SOURCE_OPTIONS}
-              style={{ width: 200 }}
-              onChange={(value: SourceFilter) => {
-                setSource(value);
-                setPageNo(1);
-              }}
-            />
-            <Button
-              size="small"
-              type="link"
-              onClick={() => router.push(devicePairingPath("DESKTOP"))}
-            >
-              设备 / 企云清单在 Agent-Bot
-            </Button>
-          </Space>
+          <Select
+            size="small"
+            value={source}
+            options={SOURCE_OPTIONS}
+            style={{ width: 200 }}
+            onChange={(value: SourceFilter) => {
+              setSource(value);
+              setPageNo(1);
+            }}
+          />
         }
       >
         <TabStrip
@@ -327,14 +335,18 @@ export function AgentDispatchTab() {
             emptyText: (
               <EmptyState
                 icon={<ClockCircleOutlined style={{ fontSize: 36 }} aria-hidden />}
-                text={
-                  source === "AGENT"
-                    ? "还没有 Agent 派单：到「对话」里让 Agent 把活派给主机 / 手机 / 企业云，或切到「含设备 / 企云页面手动下发」看历史指令"
-                    : "这个口径下还没有任务"
-                }
+                text={emptyText}
                 action={
                   source === "AGENT" ? (
-                    <Button onClick={() => router.push("/agent?tab=chat")}>
+                    <Button
+                      onClick={() =>
+                        router.push(
+                          isCloud
+                            ? "/agent-bot?tab=chat"
+                            : `/agent-bot?tab=${kind === "AWBOT" ? "awbot" : "bots"}&sub=chat`,
+                        )
+                      }
+                    >
                       去对话里派单
                     </Button>
                   ) : null

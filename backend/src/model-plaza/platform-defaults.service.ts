@@ -4,6 +4,7 @@ import { ErrorCode } from '../common/error-code';
 import type { PrismaService } from '../prisma/prisma.service';
 import { AipddKeyService } from '../account/aipdd-key.service';
 import { billingUnitOf, effectivePrice } from './model-plaza.pricing';
+import { is3DEndpoint } from './model-plaza.category';
 import type { PointsService } from '../points/points.service';
 import type { PointsSettingsService } from '../points/points-settings.service';
 
@@ -19,6 +20,7 @@ export const PLATFORM_CAPABILITIES = [
   'asr',
   'audio',
   'embedding',
+  'threeD',
 ] as const;
 export type PlatformCapability = (typeof PLATFORM_CAPABILITIES)[number];
 
@@ -30,6 +32,7 @@ export const PLATFORM_CAPABILITY_LABELS: Record<PlatformCapability, string> = {
   asr: '语音识别',
   audio: '语音合成',
   embedding: '向量',
+  threeD: '3D',
 };
 
 export type PlatformDefaultLimits = {
@@ -69,8 +72,11 @@ function money(value: number) {
   return Number(value.toFixed(4)).toString();
 }
 
-function capacityOfMediaType(value: string): PlatformCapability | null {
+/** 内容槽位口径 → 平台默认能力；音乐 / 增强没有广场目录模型，返回 null。 */
+export function capacityOfMediaType(value: string): PlatformCapability | null {
   const mediaType = text(value).trim();
+  // 音乐 / 增强没有模型广场的目录模型，不参与平台默认继承；
+  // threeD 在 PLATFORM_CAPABILITIES 里，允许作为平台默认（模型广场管理端可配）。
   if (mediaType === 'music' || mediaType === 'enhance') return null;
   return (PLATFORM_CAPABILITIES as readonly string[]).includes(mediaType)
     ? (mediaType as PlatformCapability)
@@ -127,6 +133,7 @@ function capabilitiesOf(row: CatalogRow): PlatformCapability[] {
   if (endpoints.includes('/audio/transcriptions')) caps.add('asr');
   if (endpoints.includes('/audio/speech')) caps.add('audio');
   if (endpoints.includes('/embeddings')) caps.add('embedding');
+  if (endpoints.some(is3DEndpoint)) caps.add('threeD');
   return [...caps];
 }
 

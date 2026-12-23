@@ -11,10 +11,16 @@ const BASE = "/api/backend/enterprise/admin/account";
 
 export type RegisterMode = "USERNAME" | "EMAIL" | "PHONE";
 export type LoginMethod = "PASSWORD" | "EMAIL_CODE" | "SMS_CODE" | "WECHAT";
+export type LoginMode = "CAPTCHA" | "SMS_CODE" | "EMAIL_CODE" | "PASSWORD";
+export type PasswordResetMode = "EMAIL" | "OLD_PASSWORD";
+export type MailProtocol = "SMTP" | "POP3" | "IMAP";
 
 export interface AccountSettingsView {
   registerModes: RegisterMode[];
   loginMethods: LoginMethod[];
+  loginMode: LoginMode;
+  passwordResetMode: PasswordResetMode;
+  mailProtocol: MailProtocol;
   availability: Record<RegisterMode, boolean>;
   loginAvailability: Record<LoginMethod, boolean>;
   passwordRecovery: {
@@ -22,6 +28,9 @@ export interface AccountSettingsView {
     PASSWORD: boolean;
     EMAIL: boolean;
     SMS: boolean;
+    MODE?: PasswordResetMode;
+    OLD_PASSWORD?: boolean;
+    EMAIL_LINK?: boolean;
   };
   smtp: {
     host?: string;
@@ -53,6 +62,9 @@ export interface AccountSettingsView {
 export interface AccountSettingsDraft {
   registerModes?: RegisterMode[];
   loginMethods?: LoginMethod[];
+  loginMode?: LoginMode;
+  passwordResetMode?: PasswordResetMode;
+  mailProtocol?: MailProtocol;
   smtp?: {
     host: string;
     port?: number;

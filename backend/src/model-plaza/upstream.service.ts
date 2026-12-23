@@ -15,7 +15,7 @@ import type {
   PlazaComponent,
   PlazaTier,
 } from './model-plaza.pricing';
-import type { PlazaCategory } from './model-plaza.category';
+import { is3DEndpoint, type PlazaCategory } from './model-plaza.category';
 
 const DISCOVER_TIMEOUT_MS = 20000;
 
@@ -28,6 +28,7 @@ export const PLAZA_ENDPOINTS = [
   '/audio/speech',
   '/audio/transcriptions',
   '/videos',
+  '/3d/generations',
 ] as const;
 
 export type PlazaProtocol =
@@ -85,6 +86,7 @@ function categoryOfKind(kind: string): PlazaCategory {
   if (kind === 'video') return 'video';
   if (kind === 'audio' || kind === 'asr') return 'audio';
   if (kind === 'embedding') return 'embedding';
+  if (kind === 'threeD') return 'threeD';
   if (kind === 'llm' || kind === 'text') return 'text';
   return 'other';
 }
@@ -93,7 +95,7 @@ function categoryOfKind(kind: string): PlazaCategory {
 function defaultUnitOf(kind: string): PlazaBillingUnit {
   if (kind === 'image') return 'image';
   if (kind === 'video' || kind === 'asr') return 'second';
-  if (kind === 'audio') return 'call';
+  if (kind === 'audio' || kind === 'threeD') return 'call';
   return 'token';
 }
 
@@ -157,6 +159,8 @@ function endpointsOf(kind: string, declared: string[]): string[] {
       return ['/audio/transcriptions'];
     case 'embedding':
       return ['/embeddings'];
+    case 'threeD':
+      return ['/3d/generations'];
     default:
       return ['/chat/completions'];
   }
@@ -502,13 +506,20 @@ export class ModelUpstreamService {
       const classified = classifyModel(entry);
       if (!classified.id) continue;
       const pricing = (meta.pricing || {}) as Record<string, unknown>;
+      // 上游显式声明 3D 端点（/3d、/images/3d 等）时，分类按 3D 模型处理，
+      // 避免只靠模型名推断漏掉自定义命名的 3D 模型。
+      const declared3D = classified.endpoints.some(is3DEndpoint);
+      const endpoints = endpointsOf(
+        declared3D ? 'threeD' : classified.kind,
+        classified.endpoints,
+      );
       models.push({
         modelKey: classified.id,
         kind: classified.kind,
         vision: classified.vision,
-        endpoints: endpointsOf(classified.kind, classified.endpoints),
+        endpoints,
         displayName: text(meta.display_name).trim() || classified.id,
-        category: categoryOfKind(classified.kind),
+        category: declared3D ? 'threeD' : categoryOfKind(classified.kind),
         ...priceOf(classified.kind, pricing),
       });
     }

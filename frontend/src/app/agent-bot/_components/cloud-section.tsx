@@ -5,9 +5,11 @@ import {
   LinkOutlined,
   MessageOutlined,
   ScheduleOutlined,
+  UnorderedListOutlined,
 } from "@ant-design/icons";
 import { Skeleton } from "antd";
 import { useCallback, useEffect, useState } from "react";
+import { DispatchRecordsPanel } from "@/app/agent/_components/dispatch-tab";
 import { Notice, TabStrip } from "@/components/ui/panel";
 import { AccountPanel } from "./workbuddy/account-panel";
 import { CloudChatPanel } from "./workbuddy/cloud-chat-panel";
@@ -15,11 +17,11 @@ import { CloudSchedulePanel } from "./workbuddy/cloud-schedule-panel";
 import { workbuddyApi, type WbAccount } from "./workbuddy/common";
 import { AgentBindingsPanel } from "./bindings-panel";
 
-const SUB_KEYS = ["chat", "schedules", "accounts", "bindings"] as const;
+const SUB_KEYS = ["chat", "schedules", "dispatch", "accounts", "bindings"] as const;
 
 /**
  * WorkBuddy 企业云：一个企业账号（腾讯云 SecretId / SecretKey）等同一条执行通道。
- * 页签＝账号对话 / 定时任务 / 企业账号台账 / Agent 绑定账号（把 AI 调用凭据授权给具体账号）。
+ * 页签＝账号对话 / 定时任务 / 派单记录 / 企业账号台账 / Agent 绑定账号（把 AI 调用凭据授权给具体账号）。
  */
 export function CloudSection({ defaultSub }: { defaultSub: string }) {
   const [sub, setSub] = useState<string>(() =>
@@ -40,6 +42,11 @@ export function CloudSection({ defaultSub }: { defaultSub: string }) {
     void reload();
   }, [reload]);
 
+  // 同页深链只改 URL（如派单记录里点账号名 → 对话）：defaultSub 变化时跟着切子页签。
+  useEffect(() => {
+    if ((SUB_KEYS as readonly string[]).includes(defaultSub)) setSub(defaultSub);
+  }, [defaultSub]);
+
   const items = [
     {
       key: "chat",
@@ -54,6 +61,14 @@ export function CloudSection({ defaultSub }: { defaultSub: string }) {
       label: (
         <>
           <ScheduleOutlined aria-hidden /> 定时任务
+        </>
+      ),
+    },
+    {
+      key: "dispatch",
+      label: (
+        <>
+          <UnorderedListOutlined aria-hidden /> 派单记录
         </>
       ),
     },
@@ -95,6 +110,8 @@ export function CloudSection({ defaultSub }: { defaultSub: string }) {
         <CloudChatPanel accounts={accounts} />
       ) : sub === "schedules" ? (
         <CloudSchedulePanel accounts={accounts} />
+      ) : sub === "dispatch" ? (
+        <DispatchRecordsPanel kind="WORKBUDDY" />
       ) : sub === "accounts" ? (
         <AccountPanel accounts={accounts} reload={reload} />
       ) : (

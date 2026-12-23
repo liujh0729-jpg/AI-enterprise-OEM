@@ -25,7 +25,7 @@ const MAX_SHORTCUTS = 12;
 
 /** 首次进入的预置快捷入口：全部取自侧栏菜单，命中不到会自动跳过（不会出现当前身份看不到的页面）。 */
 const DEFAULT_PATHS = [
-  "/agent",
+  "/agent-bot",
   "/kb",
   "/data-table",
   "/crm",

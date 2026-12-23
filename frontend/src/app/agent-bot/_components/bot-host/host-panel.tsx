@@ -1,6 +1,6 @@
 "use client";
 
-import { CopyOutlined, MessageOutlined } from "@ant-design/icons";
+import { CopyOutlined, DownloadOutlined, MessageOutlined } from "@ant-design/icons";
 import {
   App,
   Alert,
@@ -478,8 +478,9 @@ export function HostPanel({
           }
           description={
             <div className="text-12">
-              这里只管「设备绑定」＝这台电脑登录你的平台账号：点右上角「生成设备绑定码」，在 AWBotDSH
-              打开「设置 → 账号与余额 → 设备绑定」，填弹窗里的平台地址和绑定码即可。绑定码 10 分钟内有效、一码一设备；
+              这里只管「设备绑定」＝这台电脑登录你的平台账号：先下载安装 AWBotDSH
+              （<Button type="link" size="small" style={{ padding: 0, height: "auto" }} onClick={() => router.push("/downloads/desktop")}>去下载</Button>），
+              再点右上角「生成设备绑定码」，在客户端打开「设置 → 账号与余额 → 设备绑定」，填弹窗里的平台地址和绑定码即可。绑定码 10 分钟内有效、一码一设备；
               绑定成功后本页状态变为「在线」。它与手机无关——手机登录平台在「AWBot 手机」页签，手机与电脑配对在客户端「账户与余额 → 手机与主机」里。
             </div>
           }
@@ -520,9 +521,17 @@ export function HostPanel({
                 生成手机登录码
               </Button>
             ) : (
-              <Button type="primary" onClick={() => openBindDialog()}>
-                生成设备绑定码
-              </Button>
+              <Space>
+                <Button type="primary" onClick={() => openBindDialog()}>
+                  生成设备绑定码
+                </Button>
+                <Button
+                  icon={<DownloadOutlined aria-hidden />}
+                  onClick={() => router.push("/downloads/desktop")}
+                >
+                  下载 AWBotDSH
+                </Button>
+              </Space>
             )
           }
         />

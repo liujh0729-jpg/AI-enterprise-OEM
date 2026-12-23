@@ -51,14 +51,14 @@ export default function PublicAssetFolderPage() {
     <div
       style={{
         minHeight: "100vh",
-        background: "#f7f8fa",
+        background: "var(--bg-muted)",
         padding: "32px 16px 56px",
       }}
     >
       <div style={{ maxWidth: 1080, margin: "0 auto", display: "grid", gap: 20 }}>
         <div
           style={{
-            background: "#fff",
+            background: "var(--card)",
             borderRadius: 14,
             padding: "20px 22px",
             boxShadow: "0 2px 10px rgba(0,0,0,0.04)",
@@ -80,7 +80,7 @@ export default function PublicAssetFolderPage() {
         </div>
 
         {loading ? (
-          <div style={{ background: "#fff", borderRadius: 14, padding: 20 }}>
+          <div style={{ background: "var(--card)", borderRadius: 14, padding: 20 }}>
             <Skeleton active paragraph={{ rows: 6 }} />
           </div>
         ) : null}
@@ -88,7 +88,7 @@ export default function PublicAssetFolderPage() {
         {!loading && error ? (
           <div
             style={{
-              background: "#fff",
+              background: "var(--card)",
               borderRadius: 14,
               padding: 40,
               textAlign: "center",
@@ -99,7 +99,7 @@ export default function PublicAssetFolderPage() {
         ) : null}
 
         {!loading && data && !data.items.length ? (
-          <div style={{ background: "#fff", borderRadius: 14, padding: 40 }}>
+          <div style={{ background: "var(--card)", borderRadius: 14, padding: 40 }}>
             <Empty description="这个文件夹还没有公开的资产" />
           </div>
         ) : null}
@@ -116,7 +116,7 @@ export default function PublicAssetFolderPage() {
               <div
                 key={item.id}
                 style={{
-                  background: "#fff",
+                  background: "var(--card)",
                   borderRadius: 12,
                   padding: 12,
                   display: "grid",
@@ -130,7 +130,7 @@ export default function PublicAssetFolderPage() {
                   style={{
                     height: 150,
                     borderRadius: 8,
-                    background: "#fafafa",
+                    background: "var(--bg-muted)",
                     display: "grid",
                     placeItems: "center",
                     overflow: "hidden",

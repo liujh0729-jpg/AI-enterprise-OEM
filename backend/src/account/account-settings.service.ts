@@ -6,6 +6,10 @@ import { AccountCrypto } from './account-crypto';
 
 export type RegisterMode = 'USERNAME' | 'EMAIL' | 'PHONE';
 export type LoginMethod = 'PASSWORD' | 'EMAIL_CODE' | 'SMS_CODE' | 'WECHAT';
+/** 平台管理员单选的主登录方式：普通密码 + 图形验证码 / 手机验证码 / 邮箱验证码 / 普通密码免验证码。 */
+export type LoginMode = 'CAPTCHA' | 'SMS_CODE' | 'EMAIL_CODE' | 'PASSWORD';
+/** 平台管理员单选的密码重置方式：发送重置邮件 / 输入旧密码改密。 */
+export type PasswordResetMode = 'EMAIL' | 'OLD_PASSWORD';
 export type SmtpSettings = {
   host: string;
   port: number;
@@ -14,6 +18,8 @@ export type SmtpSettings = {
   from: string;
   passCipher: string;
 };
+/** 平台服务邮箱的收信协议：发信固定走 SMTP，POP3 / IMAP 为平台后续收信扩展保留配置。 */
+export type MailProtocol = 'SMTP' | 'POP3' | 'IMAP';
 export type SmsSettings = {
   accessKeyId: string;
   accessKeySecretCipher: string;
@@ -41,7 +47,10 @@ export type WechatSettings = {
 export class AccountSettingsService {
   static readonly REGISTER_MODES_KEY = 'account_register_modes';
   static readonly LOGIN_METHODS_KEY = 'account_login_methods';
+  static readonly LOGIN_MODE_KEY = 'account_login_mode';
+  static readonly PASSWORD_RESET_MODE_KEY = 'account_password_reset_mode';
   static readonly SMTP_KEY = 'account_smtp';
+  static readonly MAIL_PROTOCOL_KEY = 'account_mail_protocol';
   static readonly SMS_KEY = 'account_sms';
   static readonly WECHAT_KEY = 'account_wechat';
   static readonly COOLDOWN_KEY = 'account_deactivate_cooldown_days';
@@ -108,6 +117,23 @@ export class AccountSettingsService {
     return ['PASSWORD'];
   }
 
+  /**
+   * 管理员单选的主登录方式。旧数据没有该键时从 loginMethods 推导：
+   * 邮箱验证码 → 手机验证码 → 常规密码登录；默认常规密码登录。
+   */
+  async loginMode(): Promise<LoginMode> {
+    const raw = (await this.read(AccountSettingsService.LOGIN_MODE_KEY)).trim();
+    if (['CAPTCHA', 'SMS_CODE', 'EMAIL_CODE', 'PASSWORD'].includes(raw)) {
+      return raw as LoginMode;
+    }
+    const methods = await this.loginMethods();
+    // 兼容旧的多选配置：同时勾了密码登录时仍按密码登录处理，避免升级后登录页被切换
+    if (methods.includes('PASSWORD')) return 'PASSWORD';
+    if (methods.includes('EMAIL_CODE')) return 'EMAIL_CODE';
+    if (methods.includes('SMS_CODE')) return 'SMS_CODE';
+    return 'PASSWORD';
+  }
+
   /** 各登录方式可用性：验证码类需配好对应渠道、微信需配好参数才可选。 */
   async loginAvailability() {
     const [smtp, sms, wechat] = await Promise.all([
@@ -123,24 +149,38 @@ export class AccountSettingsService {
     };
   }
 
+  /** 管理员单选的密码重置方式：未配置时默认「旧密码重置」以兼容旧站点的账号安全页习惯。 */
+  async passwordResetMode(): Promise<PasswordResetMode> {
+    const raw = (
+      await this.read(AccountSettingsService.PASSWORD_RESET_MODE_KEY)
+    ).trim();
+    if (raw === 'EMAIL' || raw === 'OLD_PASSWORD') return raw;
+    return 'OLD_PASSWORD';
+  }
+
   /**
-   * 找回密码 / 已登录验证码设密可用性：与登录方式同一份策略。
-   * 密码登录未开启时整条找回链路关闭（避免「能重置却无法用密码登录」）；
-   * 某通道需同时「勾选登录方式」且「通道凭据已配置」。
+   * 找回密码 / 已登录验证码设密可用性。
+   * 新策略由 passwordResetMode 决定：EMAIL 需要 SMTP 已配置；OLD_PASSWORD 始终提供。
+   * 同时保留旧通道字段（EMAIL/SMS）
+   * 给已登录「验证码设置密码」与旧前端使用。
    */
   async passwordRecoveryAvailability() {
-    const [methods, availability] = await Promise.all([
-      this.loginMethods(),
+    const [mode, availability, methods] = await Promise.all([
+      this.passwordResetMode(),
       this.loginAvailability(),
+      this.loginMethods(),
     ]);
-    const passwordEnabled = methods.includes('PASSWORD');
-    const EMAIL =
-      passwordEnabled &&
-      methods.includes('EMAIL_CODE') &&
-      availability.EMAIL_CODE;
-    const SMS =
-      passwordEnabled && methods.includes('SMS_CODE') && availability.SMS_CODE;
-    return { enabled: EMAIL || SMS, PASSWORD: passwordEnabled, EMAIL, SMS };
+    const EMAIL = mode === 'EMAIL' && availability.EMAIL_CODE;
+    const SMS = methods.includes('SMS_CODE') && availability.SMS_CODE;
+    return {
+      enabled: mode === 'OLD_PASSWORD' || EMAIL || SMS,
+      PASSWORD: true,
+      EMAIL,
+      SMS,
+      MODE: mode,
+      OLD_PASSWORD: mode === 'OLD_PASSWORD',
+      EMAIL_LINK: mode === 'EMAIL' && availability.EMAIL_CODE,
+    };
   }
 
   /**
@@ -148,17 +188,19 @@ export class AccountSettingsService {
    * 只回布尔与方式名，微信 AppID/Secret 永不回传。
    */
   async publicLoginView() {
-    const [methods, availability, wechat, passwordRecovery] = await Promise.all(
-      [
+    const [methods, availability, wechat, passwordRecovery, loginMode] =
+      await Promise.all([
         this.loginMethods(),
         this.loginAvailability(),
         this.wechat(),
         this.passwordRecoveryAvailability(),
-      ],
-    );
+        this.loginMode(),
+      ]);
     return {
       loginMethods: methods,
       loginAvailability: availability,
+      loginMode,
+      captchaRequired: loginMode === 'CAPTCHA',
       wechat: { enabled: !!wechat?.enabled },
       passwordRecovery,
     };
@@ -173,7 +215,21 @@ export class AccountSettingsService {
     return (await this.read(AccountSettingsService.RESET_LINK_KEY)).trim();
   }
 
-  // ---------- SMTP ----------
+  // ---------- SMTP / 平台服务邮箱 ----------
+  /** 平台服务邮箱协议：默认 SMTP（重置邮件/验证码发信都走 SMTP）。 */
+  async mailProtocol(): Promise<MailProtocol> {
+    const raw = (
+      await this.read(AccountSettingsService.MAIL_PROTOCOL_KEY)
+    ).trim();
+    return raw === 'POP3' || raw === 'IMAP' ? raw : 'SMTP';
+  }
+  async saveMailProtocol(protocol: MailProtocol) {
+    if (protocol !== 'SMTP' && protocol !== 'POP3' && protocol !== 'IMAP') {
+      throw new BusinessException(ErrorCode.BAD_REQUEST, '邮箱协议无效');
+    }
+    await this.write(AccountSettingsService.MAIL_PROTOCOL_KEY, protocol);
+  }
+
   private parseSmtp(raw: string): SmtpSettings | null {
     if (!raw) return null;
     try {
@@ -390,6 +446,59 @@ export class AccountSettingsService {
     );
   }
 
+  /** 保存管理员单选的主登录方式，并同步旧的 loginMethods 数组（保留微信开关）。 */
+  async saveLoginMode(
+    mode: LoginMode,
+    availability: Record<LoginMethod, boolean>,
+  ) {
+    if (!['CAPTCHA', 'SMS_CODE', 'EMAIL_CODE', 'PASSWORD'].includes(mode)) {
+      throw new BusinessException(ErrorCode.BAD_REQUEST, '登录方式无效');
+    }
+    if (mode === 'EMAIL_CODE' && !availability.EMAIL_CODE) {
+      throw new BusinessException(
+        ErrorCode.BAD_REQUEST,
+        '选择邮箱验证码登录前先配好 SMTP',
+      );
+    }
+    if (mode === 'SMS_CODE' && !availability.SMS_CODE) {
+      throw new BusinessException(
+        ErrorCode.BAD_REQUEST,
+        '选择手机验证码登录前先配好阿里云短信',
+      );
+    }
+    await this.write(AccountSettingsService.LOGIN_MODE_KEY, mode);
+    const legacy: LoginMethod[] =
+      mode === 'EMAIL_CODE'
+        ? ['EMAIL_CODE']
+        : mode === 'SMS_CODE'
+          ? ['SMS_CODE']
+          : ['PASSWORD'];
+    const wechatEnabled =
+      availability.WECHAT && (await this.wechat())?.enabled === true;
+    if (wechatEnabled) legacy.push('WECHAT');
+    await this.write(
+      AccountSettingsService.LOGIN_METHODS_KEY,
+      JSON.stringify(legacy),
+    );
+  }
+
+  /** 保存管理员单选的密码重置方式；邮件重置要求先配好 SMTP。 */
+  async savePasswordResetMode(
+    mode: PasswordResetMode,
+    availability: Record<LoginMethod, boolean>,
+  ) {
+    if (mode !== 'EMAIL' && mode !== 'OLD_PASSWORD') {
+      throw new BusinessException(ErrorCode.BAD_REQUEST, '密码重置方式无效');
+    }
+    if (mode === 'EMAIL' && !availability.EMAIL_CODE) {
+      throw new BusinessException(
+        ErrorCode.BAD_REQUEST,
+        '选择发送密码重置邮件前先配好 SMTP',
+      );
+    }
+    await this.write(AccountSettingsService.PASSWORD_RESET_MODE_KEY, mode);
+  }
+
   async saveAccountPolicy(body: {
     cooldownDays?: number;
     resetLinkBase?: string;
@@ -418,19 +527,35 @@ export class AccountSettingsService {
 
   /** 后台展示用：脱敏快照。 */
   async maskedView() {
-    const [modes, loginMethods, smtp, sms, wechat, cooldown, resetLink] =
-      await Promise.all([
-        this.registerModes(),
-        this.loginMethods(),
-        this.smtp(),
-        this.sms(),
-        this.wechat(),
-        this.cooldownDays(),
-        this.resetLinkBase(),
-      ]);
+    const [
+      modes,
+      loginMethods,
+      loginMode,
+      resetMode,
+      mailProtocol,
+      smtp,
+      sms,
+      wechat,
+      cooldown,
+      resetLink,
+    ] = await Promise.all([
+      this.registerModes(),
+      this.loginMethods(),
+      this.loginMode(),
+      this.passwordResetMode(),
+      this.mailProtocol(),
+      this.smtp(),
+      this.sms(),
+      this.wechat(),
+      this.cooldownDays(),
+      this.resetLinkBase(),
+    ]);
     return {
       registerModes: modes,
       loginMethods,
+      loginMode,
+      passwordResetMode: resetMode,
+      mailProtocol,
       availability: await this.channelAvailability(),
       loginAvailability: await this.loginAvailability(),
       smtp: smtp

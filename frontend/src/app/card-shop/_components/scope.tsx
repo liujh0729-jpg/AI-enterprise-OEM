@@ -14,6 +14,7 @@ import {
 import type { CardShopMeta, CardShopSite } from "@enterprise/contracts";
 import { cardShopApi } from "@/api/card-shop";
 import { Notice, Panel } from "@/components/ui/panel";
+import { useI18n } from "@/lib/i18n/i18n";
 
 /**
  * 卡密商城的作用域：一个账号一家商店，所有页签共用同一个 `siteId`。
@@ -62,6 +63,7 @@ export function CardShopScope({
   const pathname = usePathname() || "/card-shop";
   const params = useSearchParams();
   const { message } = App.useApp();
+  const { t } = useI18n();
   const [sites, setSites] = useState<CardShopSite[]>([]);
   const [meta, setMeta] = useState<CardShopMeta | null>(null);
   const [loading, setLoading] = useState(true);
@@ -79,11 +81,11 @@ export function CardShopScope({
       setSites(siteRows ?? []);
       setMeta(metaRow ?? null);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "卡密商城信息读取失败");
+      setError(cause instanceof Error ? cause.message : t("卡密商城信息读取失败"));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void load();
@@ -139,17 +141,16 @@ export function CardShopScope({
       <Panel title="先建一个卡密商店">
         <div style={{ display: "grid", gap: 12 }}>
           <Notice variant="info">
-            卡密商城用于自动发卡：导入卡密 → 上架商品 → 买家在小程序下单付款后立即拿到卡密。
-            收款进你自己的微信商户号，平台不经手资金。
+            {t("卡密商城用于自动发卡：导入卡密 → 上架商品 → 买家在小程序下单付款后立即拿到卡密。收款进你自己的微信商户号，平台不经手资金。")}
           </Notice>
           <div>
             <Button type="primary" onClick={() => setCreating(true)}>
-              新建商店
+              {t("新建商店")}
             </Button>
           </div>
         </div>
         <Modal
-          title="新建卡密商店"
+          title={t("新建卡密商店")}
           open={creating}
           onCancel={() => setCreating(false)}
           footer={null}
@@ -162,24 +163,24 @@ export function CardShopScope({
                 const created = await cardShopApi.siteCreate({
                   body: { name: String(values.name || "").trim() },
                 });
-                message.success("商店已创建");
+                message.success(t("商店已创建"));
                 setCreating(false);
                 await load();
                 if (created?.id) selectSite(created.id);
               } catch (cause) {
-                message.error(cause instanceof Error ? cause.message : "创建失败");
+                message.error(cause instanceof Error ? cause.message : t("创建失败"));
               }
             }}
           >
             <Form.Item
               name="name"
-              label="商店名称"
-              rules={[{ required: true, message: "请填写商店名称" }]}
+              label={t("商店名称")}
+              rules={[{ required: true, message: t("请填写商店名称") }]}
             >
-              <Input maxLength={120} placeholder="例如：某某卡密小店" />
+              <Input maxLength={120} placeholder={t("例如：某某卡密小店")} />
             </Form.Item>
             <Button type="primary" htmlType="submit" block>
-              创建
+              {t("创建")}
             </Button>
           </Form>
         </Modal>

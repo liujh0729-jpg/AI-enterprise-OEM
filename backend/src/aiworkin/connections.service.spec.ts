@@ -10,8 +10,10 @@ import { stub } from '../../test/doubles';
  * 无凭证或上游通道关闭时必须回落本地内置字典，而不是抛「请先绑定 AIPDD APIKey」，
  * 否则所有共用省市下拉的表单（身份认证、服务商备案、职员资料、三类资源库、物流/营销地域）都会卡住。
  */
-function buildService(enabled: boolean, upstream?: unknown) {
-  const request = jest.fn().mockResolvedValue(upstream);
+function buildService(enabled: boolean, upstream?: unknown, failure?: Error) {
+  const request = failure
+    ? jest.fn().mockRejectedValue(failure)
+    : jest.fn().mockResolvedValue(upstream);
   const client = stub<AiworkinClient>({
     isEnabled: () => enabled,
     request,
@@ -50,6 +52,37 @@ describe('ConnectionsService.locations', () => {
     const { service } = buildService(true, { unexpected: true });
     await expect(service.locations('sk-upstream-key')).rejects.toThrow(
       /数据异常/,
+    );
+  });
+
+  it.each([
+    [ErrorCode.FORBIDDEN, 'forbidden'],
+    [ErrorCode.AIWORKIN_AUTH_FAILED, 'upstream auth failed'],
+  ])(
+    'falls back to the bundled dictionary when the upstream rejects the credentials (%s)',
+    async (code, message) => {
+      const { service } = buildService(
+        true,
+        undefined,
+        new BusinessException(code, message),
+      );
+      const result = await service.locations('sk-disabled-key');
+      expect(result.source).toBe('LOCAL');
+      expect(result.list.length).toBeGreaterThan(0);
+    },
+  );
+
+  it('keeps other upstream failures visible', async () => {
+    const { service } = buildService(
+      true,
+      undefined,
+      new BusinessException(
+        ErrorCode.AIWORKIN_UNAVAILABLE,
+        'AIworkin 能力暂不可用',
+      ),
+    );
+    await expect(service.locations('sk-key')).rejects.toBeInstanceOf(
+      BusinessException,
     );
   });
 });

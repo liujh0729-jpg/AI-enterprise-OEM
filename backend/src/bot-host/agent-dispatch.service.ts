@@ -273,6 +273,22 @@ export class AgentDispatchService {
     return new Map(rows.map((row) => [row.id, row]));
   }
 
+  /** Host ids of the requested device kinds; WorkBuddy has no host rows. */
+  private async hostIdsForKinds(
+    user: CurrentUser,
+    kinds: readonly BotDispatchTargetKind[],
+  ): Promise<number[]> {
+    const deviceKinds = kinds.filter(
+      (item): item is BotClientKind => DEVICE_KINDS.includes(item),
+    );
+    if (!deviceKinds.length) return [];
+    const rows = await this.prisma.workbuddyHost.findMany({
+      where: { userId: user.userId, clientKind: { in: deviceKinds } },
+      select: { id: true },
+    });
+    return rows.map((row) => row.id);
+  }
+
   private commandTask(row: CommandRow, host?: HostRow): BotDispatchTask {
     const payload = toJsonObject(row.payload);
     const result = toJsonObject(row.result);
@@ -411,6 +427,7 @@ export class AgentDispatchService {
     user: CurrentUser,
     query: {
       type?: string;
+      kind?: string;
       source?: string;
       status?: string;
       page?: number;
@@ -433,6 +450,13 @@ export class AgentDispatchService {
         : query.source === 'UI' || query.source === 'AGENT'
           ? query.source
           : 'AGENT';
+    // 按执行通道过滤：主机 / 手机 / 企业云各自的页签只看自己的派单记录。
+    const kind = targetKindsOf(query.kind);
+    const deviceKinds = kind.filter(
+      (item): item is BotClientKind => DEVICE_KINDS.includes(item),
+    );
+    const withHost = deviceKinds.length > 0;
+    const withCloud = kind.includes('WORKBUDDY');
     const status = text(query.status).trim().slice(0, 16);
     const withCommands = query.type !== 'schedule';
     const withSchedules = query.type !== 'command';
@@ -447,6 +471,23 @@ export class AgentDispatchService {
       ...(source ? { source } : {}),
       ...(status ? { status } : {}),
     };
+    const hostIds = withHost && deviceKinds.length < DEVICE_KINDS.length
+      ? await this.hostIdsForKinds(user, deviceKinds)
+      : undefined;
+    const hostCommandWhere = withHost
+      ? {
+          ...commandWhere,
+          ...(hostIds ? { hostId: { in: hostIds } } : {}),
+        }
+      : null;
+    const hostScheduleWhere = withHost
+      ? {
+          ...scheduleWhere,
+          ...(hostIds ? { hostId: { in: hostIds } } : {}),
+        }
+      : null;
+    const cloudCommandWhere = withCloud ? commandWhere : null;
+    const cloudScheduleWhere = withCloud ? scheduleWhere : null;
     // 四类行（设备指令 / 设备定时 / 云端指令 / 云端定时）合并分页：
     // 各取前 page*pageSize 条再按创建时间倒序切窗口，避免 N+1 计数翻页错位。
     const windowSize = page * pageSize;
@@ -461,45 +502,45 @@ export class AgentDispatchService {
       cloudCommandTotal,
       cloudScheduleTotal,
     ] = await Promise.all([
-      withCommands
+      withCommands && hostCommandWhere !== null
         ? this.prisma.workbuddyHostCommand.findMany({
-            where: commandWhere,
+            where: hostCommandWhere,
             orderBy: { id: 'desc' },
             take: windowSize,
           })
         : empty<CommandRow>(),
-      withSchedules
+      withSchedules && hostScheduleWhere !== null
         ? this.prisma.workbuddyHostSchedule.findMany({
-            where: scheduleWhere,
+            where: hostScheduleWhere,
             orderBy: { id: 'desc' },
             take: windowSize,
           })
         : empty<ScheduleRow>(),
-      withCommands
+      withCommands && cloudCommandWhere !== null
         ? this.prisma.workbuddyCloudCommand.findMany({
-            where: commandWhere,
+            where: cloudCommandWhere,
             orderBy: { id: 'desc' },
             take: windowSize,
           })
         : empty<CloudCommandRow>(),
-      withSchedules
+      withSchedules && cloudScheduleWhere !== null
         ? this.prisma.workbuddyCloudSchedule.findMany({
-            where: scheduleWhere,
+            where: cloudScheduleWhere,
             orderBy: { id: 'desc' },
             take: windowSize,
           })
         : empty<CloudScheduleRow>(),
-      withCommands
-        ? this.prisma.workbuddyHostCommand.count({ where: commandWhere })
+      withCommands && hostCommandWhere !== null
+        ? this.prisma.workbuddyHostCommand.count({ where: hostCommandWhere })
         : Promise.resolve(0),
-      withSchedules
-        ? this.prisma.workbuddyHostSchedule.count({ where: scheduleWhere })
+      withSchedules && hostScheduleWhere !== null
+        ? this.prisma.workbuddyHostSchedule.count({ where: hostScheduleWhere })
         : Promise.resolve(0),
-      withCommands
-        ? this.prisma.workbuddyCloudCommand.count({ where: commandWhere })
+      withCommands && cloudCommandWhere !== null
+        ? this.prisma.workbuddyCloudCommand.count({ where: cloudCommandWhere })
         : Promise.resolve(0),
-      withSchedules
-        ? this.prisma.workbuddyCloudSchedule.count({ where: scheduleWhere })
+      withSchedules && cloudScheduleWhere !== null
+        ? this.prisma.workbuddyCloudSchedule.count({ where: cloudScheduleWhere })
         : Promise.resolve(0),
     ]);
 
@@ -746,7 +787,7 @@ export class AgentDispatchService {
       return [
         `已向「${host.name}」派发任务，指令码 ${command.commandCode}。`,
         queueNote,
-        '结果摘要会进「Agent 群控」页签的派单台账，跑完或失败会发站内通知；用户问进度时用 list_dispatch_tasks 查这条指令码。',
+        '结果摘要会进「Agent-Bot」页签里对应执行位的「派单记录」，跑完或失败会发站内通知；用户问进度时用 list_dispatch_tasks 查这条指令码。',
       ].join('\n');
     } catch (error) {
       await this.audit(user, {
@@ -863,7 +904,7 @@ export class AgentDispatchService {
         return [
           `已创建企业云定时任务「${schedule.title}」（任务号 ${BOT_CLOUD_SCHEDULE_KEY_PREFIX}${schedule.id}，Agent「${agent.name}」${next ? `，下一次 ${next}` : ''}），目标账号编号 ${targetId}。`,
           '到点由本站调度器向腾讯云下发一轮指令，账号凭据失效会直接失败并在台账留痕——这句要提醒用户。',
-          '暂停 / 恢复在「Agent 群控」页签的定时任务里。',
+          '暂停 / 恢复在「Agent-Bot → WorkBuddy 企业云 → 派单记录」里。',
         ].join('\n');
       } catch (error) {
         await this.audit(user, {
@@ -903,7 +944,7 @@ export class AgentDispatchService {
       return [
         `已创建设备定时任务「${schedule.title}」（任务号 ${BOT_SCHEDULE_KEY_PREFIX}${schedule.id}，${schedule.scheduleTypeLabel}${next ? `，下一次 ${next}` : ''}），目标设备编号 ${schedule.hostId}。`,
         '到点由这台设备的客户端直接执行指令，执行时刻设备需在线，否则会排队顺延——这句要提醒用户。',
-        '暂停/恢复在「Agent 群控」页签的设备定时任务里。',
+        '暂停/恢复在「Agent-Bot」里对应执行位（AWBotDSH 主机 / AWBot 手机）的「派单记录」里。',
       ].join('\n');
     } catch (error) {
       await this.audit(user, {

@@ -319,8 +319,7 @@ export function FlowEditor({
                 </Labeled>
                 {!functions.personas.length ? (
                   <span className="muted text-12">
-                    还没有数字分身：可先到「Agent → 数字分身」创建，预审会按默认语气输出。{" "}
-                    <Link href="/agent?tab=personas">去创建数字分身</Link>
+                    还没有数字分身，预审会按默认语气输出。
                   </span>
                 ) : null}
               </>

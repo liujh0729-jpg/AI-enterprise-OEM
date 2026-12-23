@@ -12,18 +12,31 @@ export const loginMethodSchema = z.enum([
   "SMS_CODE",
   "WECHAT",
 ]);
+export const loginModeSchema = z.enum([
+  "CAPTCHA",
+  "SMS_CODE",
+  "EMAIL_CODE",
+  "PASSWORD",
+]);
+export const passwordResetModeSchema = z.enum(["EMAIL", "OLD_PASSWORD"]);
 export const codeChannelSchema = z.enum(["EMAIL", "SMS"]);
 
 export type RegisterMode = z.infer<typeof registerModeSchema>;
 export type LoginMethod = z.infer<typeof loginMethodSchema>;
+export type LoginMode = z.infer<typeof loginModeSchema>;
+export type PasswordResetMode = z.infer<typeof passwordResetModeSchema>;
 export type CodeChannel = z.infer<typeof codeChannelSchema>;
 
 export interface PasswordRecovery {
-  /** 至少一种验证码通道可用于找回密码。 */
+  /** 至少一种重置方式可用（或已登录验证码设密可用）。 */
   enabled: boolean;
   PASSWORD: boolean;
   EMAIL: boolean;
   SMS: boolean;
+  /** 管理员单选的重置方式：EMAIL＝发送重置邮件，OLD_PASSWORD＝输入旧密码改密。 */
+  MODE?: PasswordResetMode;
+  OLD_PASSWORD?: boolean;
+  EMAIL_LINK?: boolean;
 }
 
 export interface IndustryOption {
@@ -36,6 +49,8 @@ export interface AccountConfig {
   availability: Record<RegisterMode, boolean>;
   loginMethods: LoginMethod[];
   loginAvailability: Record<LoginMethod, boolean>;
+  /** 管理员单选的主登录方式。 */
+  loginMode?: LoginMode;
   passwordRecovery: PasswordRecovery;
   wechat: { enabled: boolean };
   captchaRequired: boolean;
@@ -46,7 +61,15 @@ export interface AccountConfig {
 export interface LoginInput {
   account: string;
   password: string;
+  captchaId?: string;
+  captchaCode?: string;
   remember?: boolean;
+}
+
+export interface CaptchaView {
+  captchaId: string;
+  image: string;
+  expiresInSeconds: number;
 }
 
 export interface RegisterInput {
@@ -94,6 +117,7 @@ const accountConfig = apiEnvelope(
       PHONE: z.boolean(),
     }),
     loginMethods: z.array(loginMethodSchema),
+    loginMode: loginModeSchema.optional(),
     loginAvailability: z.object({
       PASSWORD: z.boolean(),
       EMAIL_CODE: z.boolean(),
@@ -105,6 +129,9 @@ const accountConfig = apiEnvelope(
       PASSWORD: z.boolean(),
       EMAIL: z.boolean(),
       SMS: z.boolean(),
+      MODE: passwordResetModeSchema.optional(),
+      OLD_PASSWORD: z.boolean().optional(),
+      EMAIL_LINK: z.boolean().optional(),
     }),
     wechat: z.object({ enabled: z.boolean() }),
     captchaRequired: z.boolean(),
@@ -129,9 +156,28 @@ export const authApi = {
       body: {
         account: input.account.trim(),
         password: input.password,
+        ...(input.captchaId ? { captchaId: input.captchaId } : {}),
+        ...(input.captchaCode ? { captchaCode: input.captchaCode.trim() } : {}),
         remember: input.remember === true,
       },
     });
+  },
+  /** 登录图形验证码（普通验证码登录）：返回 captchaId 与 SVG data URL。 */
+  async captcha() {
+    const value = (
+      await http(
+        "/api/auth/captcha",
+        apiEnvelope(
+          z.object({
+            captchaId: z.string(),
+            image: z.string(),
+            expiresInSeconds: z.number(),
+          }),
+        ),
+      )
+    ).data.data;
+    if (!value) throw new Error("图形验证码未返回");
+    return value;
   },
   async register(input: RegisterInput) {
     await http("/api/auth/local/register", result, {
@@ -230,6 +276,21 @@ export const authApi = {
     await http("/api/auth/local/reset-by-token", result, {
       method: "POST",
       body: { token: token.trim(), password },
+    });
+  },
+  /** 未登录：账号 + 旧密码 + 新密码重置（管理员选择旧密码重置方式时开放）。 */
+  async resetPasswordByOldPassword(input: {
+    account: string;
+    oldPassword: string;
+    password: string;
+  }) {
+    await http("/api/auth/local/reset-by-old-password", result, {
+      method: "POST",
+      body: {
+        account: input.account.trim(),
+        oldPassword: input.oldPassword,
+        password: input.password,
+      },
     });
   },
   async verifyPassword(password: string) {

@@ -201,3 +201,76 @@
   text-align: center;
   padding: 8px 0 16px;
 }
+
+@media screen and (prefers-color-scheme: dark) {
+  .hero {
+    border-color: var(--border);
+    background:
+      radial-gradient(circle at 20% 0%, rgba(59, 130, 246, 0.18), transparent 45%),
+      radial-gradient(circle at 85% 10%, rgba(16, 185, 129, 0.14), transparent 40%),
+      var(--card);
+  }
+
+  .heroTitle,
+  .sectionTitle,
+  .cardTitle {
+    color: var(--text-1);
+  }
+
+  .heroDesc,
+  .count,
+  .cardDesc,
+  .resultMeta,
+  .empty,
+  .footer {
+    color: var(--text-3);
+  }
+
+  .chips,
+  .section,
+  .card {
+    border-color: var(--border);
+    background: var(--card);
+  }
+
+  .chip {
+    border-color: var(--border-strong);
+    background: var(--bg-muted);
+    color: var(--text-2);
+  }
+
+  .chip:hover {
+    border-color: var(--primary-light);
+    color: var(--primary-strong);
+  }
+
+  .tab {
+    background: var(--bg-muted);
+    color: var(--text-2);
+  }
+
+  .tabActive {
+    background: var(--primary);
+    color: #fff;
+  }
+
+  .card:hover {
+    border-color: var(--primary-light);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  }
+
+  .logo,
+  .logoFallback {
+    border-color: var(--border);
+    background: var(--bg-muted);
+  }
+
+  .logoFallback {
+    background: var(--primary-soft);
+    color: var(--primary-strong);
+  }
+
+  .empty {
+    border-color: var(--border);
+  }
+}

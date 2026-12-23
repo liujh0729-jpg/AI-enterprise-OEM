@@ -33,6 +33,7 @@ import {
 import { taskCenterApi } from "@/api/task-center";
 import { PAGE_META } from "@/config/routes";
 import { resolveStatus } from "@/lib/status";
+import { useI18n } from "@/lib/i18n/i18n";
 import { useBusinessMutation, useBusinessQuery } from "@/query/business";
 
 function fmtDay(value: string | null) {
@@ -46,6 +47,7 @@ function fmtDay(value: string | null) {
 export default function TasksPage() {
   const router = useRouter();
   const { message } = App.useApp();
+  const { t } = useI18n();
   const meta = PAGE_META["/tasks"];
   const { request: requestPassword, modal: passwordModal } = usePasswordConfirm();
   const [paging, setPaging] = useState({ page: 1, pageSize: 20 });
@@ -99,17 +101,17 @@ export default function TasksPage() {
   const askClose = (row: MyTaskRow) => {
     noteRef.current = "";
     requestPassword({
-      title: "关闭任务",
-      okText: "确认关闭",
+      title: t("关闭任务"),
+      okText: t("确认关闭"),
       content: (
         <div>
           <div className="text-12 muted" style={{ marginBottom: 6 }}>
-            {`「${row.title}」将归入「已关闭」；由工作流派发的节点会唤醒流程继续执行。`}
+            {t("「{title}」将归入「已关闭」；由工作流派发的节点会唤醒流程继续执行。").replace("{title}", row.title)}
           </div>
           <Input.TextArea
             rows={2}
             maxLength={500}
-            placeholder="关闭说明（选填）"
+            placeholder={t("关闭说明（选填）")}
             onChange={(event) => {
               noteRef.current = event.target.value;
             }}
@@ -122,7 +124,7 @@ export default function TasksPage() {
           params: { id: String(row.id) },
           body: note ? { note } : {},
         });
-        message.success("任务已关闭");
+        message.success(t("任务已关闭"));
       },
     });
   };
@@ -138,7 +140,7 @@ export default function TasksPage() {
     const errors: Record<string, string> = {};
     for (const field of formRow.formSchema.fields) {
       if (field.required && !(formValues[field.key] || "").trim()) {
-        errors[field.key] = `请填写「${field.label}」`;
+        errors[field.key] = t("请填写「{label}」").replace("{label}", field.label);
       }
     }
     setFormErrors(errors);
@@ -150,7 +152,7 @@ export default function TasksPage() {
       },
       {
         onSuccess: () => {
-          message.success("已提交，流程继续");
+          message.success(t("已提交，流程继续"));
           setFormRow(null);
         },
       },
@@ -160,7 +162,7 @@ export default function TasksPage() {
   const reopen = (row: MyTaskRow) => {
     reopenMutation.mutate(
       { params: { id: String(row.id) } },
-      { onSuccess: () => message.success("任务已重开") },
+      { onSuccess: () => message.success(t("任务已重开")) },
     );
   };
 
@@ -175,7 +177,7 @@ export default function TasksPage() {
             loading={listQuery.isFetching}
             onClick={() => void listQuery.refetch()}
           >
-            刷新
+            {t("刷新")}
           </Button>
         }
       />
@@ -184,38 +186,37 @@ export default function TasksPage() {
         <StatCard
           label="未办"
           value={summary?.pending ?? "—"}
-          hint="待处理 + 处理中"
+          hint={t("待处理 + 处理中")}
           icon={<UnorderedListOutlined aria-hidden />}
         />
         <StatCard
           label="处理中"
           value={summary?.doing ?? "—"}
-          hint="已接手、尚未办结"
+          hint={t("已接手、尚未办结")}
           icon={<ClockCircleOutlined aria-hidden />}
         />
         <StatCard
           label="今日到期"
           value={summary?.dueToday ?? "—"}
-          hint="截止时间落在今天"
+          hint={t("截止时间落在今天")}
           icon={<ClockCircleOutlined aria-hidden />}
         />
         <StatCard
           label="已逾期"
           value={summary?.overdue ?? "—"}
-          hint="已过截止时间仍未办结"
+          hint={t("已过截止时间仍未办结")}
           icon={<ExclamationCircleOutlined aria-hidden />}
         />
         <StatCard
           label="已关闭"
           value={summary?.closed ?? "—"}
-          hint="已完成 / 已取消 / 已失效"
+          hint={t("已完成 / 已取消 / 已失效")}
           icon={<InboxOutlined aria-hidden />}
         />
       </StatGrid>
 
       <Notice variant="info">
-        本页只做聚合与关闭 / 重开，任务明细仍在对应模块办理：点「去处理」跳转到源模块。
-        已办结的任务默认不显示，切「全部」可查看。
+        {t("本页只做聚合与关闭 / 重开，任务明细仍在对应模块办理：点「去处理」跳转到源模块。已办结的任务默认不显示，切「全部」可查看。")}
       </Notice>
 
       <Panel
@@ -230,7 +231,7 @@ export default function TasksPage() {
                 setCategory(value);
               }}
               options={[
-                { value: "", label: "全部分类" },
+                { value: "", label: t("全部分类") },
                 ...(summary?.byCategory || []).map((item) => ({
                   value: item.key,
                   label: `${item.label}（${item.count}）`,
@@ -245,7 +246,7 @@ export default function TasksPage() {
                 setSource(value);
               }}
               options={[
-                { value: "", label: "全部来源" },
+                { value: "", label: t("全部来源") },
                 ...(summary?.bySource || []).map((item) => ({
                   value: item.key,
                   label: `${item.label}（${item.count}）`,
@@ -255,7 +256,7 @@ export default function TasksPage() {
             <Input.Search
               allowClear
               style={{ width: 220 }}
-              placeholder="搜索标题 / 内容"
+              placeholder={t("搜索标题 / 内容")}
               onSearch={(value) => {
                 resetPage();
                 setKeyword(value);
@@ -304,7 +305,7 @@ export default function TasksPage() {
           />
           {listQuery.error && (
             <Notice variant="error">
-              任务加载失败：{listQuery.error.message}
+              {`${t("任务加载失败")}: ${listQuery.error.message}`}
             </Notice>
           )}
           <Table<MyTaskRow>
@@ -332,7 +333,7 @@ export default function TasksPage() {
             }}
             columns={[
               {
-                title: "任务",
+                title: t("任务"),
                 dataIndex: "title",
                 render: (_: unknown, row: MyTaskRow) => (
                   <div>
@@ -366,7 +367,7 @@ export default function TasksPage() {
                 ),
               },
               {
-                title: "分类",
+                title: t("分类"),
                 dataIndex: "categoryLabel",
                 width: 90,
                 render: (value: string) => (
@@ -374,7 +375,7 @@ export default function TasksPage() {
                 ),
               },
               {
-                title: "来源",
+                title: t("来源"),
                 dataIndex: "sourceLabel",
                 width: 110,
                 render: (value: string) => (
@@ -382,7 +383,7 @@ export default function TasksPage() {
                 ),
               },
               {
-                title: "优先级",
+                title: t("优先级"),
                 dataIndex: "priorityLabel",
                 width: 90,
                 render: (value: string, row: MyTaskRow) => (
@@ -394,7 +395,7 @@ export default function TasksPage() {
                 ),
               },
               {
-                title: "业务状态",
+                title: t("业务状态"),
                 dataIndex: "sourceStatusLabel",
                 width: 110,
                 render: (value: string) =>
@@ -405,7 +406,7 @@ export default function TasksPage() {
                   ),
               },
               {
-                title: "中心状态",
+                title: t("中心状态"),
                 dataIndex: "statusLabel",
                 width: 100,
                 render: (value: string, row: MyTaskRow) => (
@@ -417,7 +418,7 @@ export default function TasksPage() {
                 ),
               },
               {
-                title: "截止",
+                title: t("截止"),
                 dataIndex: "dueAt",
                 width: 130,
                 render: (value: string | null, row: MyTaskRow) => (
@@ -428,14 +429,14 @@ export default function TasksPage() {
                         className="text-12"
                         style={{ color: "var(--danger)" }}
                       >
-                        已逾期
+                        {t("已逾期")}
                       </div>
                     ) : null}
                   </div>
                 ),
               },
               {
-                title: "操作",
+                title: t("操作"),
                 width: 180,
                 render: (_: unknown, row: MyTaskRow) => {
                   const unclosed =
@@ -448,7 +449,7 @@ export default function TasksPage() {
                           type="primary"
                           onClick={() => openForm(row)}
                         >
-                          填写
+                          {t("填写")}
                         </Button>
                       ) : null}
                       {row.link ? (
@@ -456,7 +457,7 @@ export default function TasksPage() {
                           size="small"
                           onClick={() => router.push(row.link)}
                         >
-                          去处理
+                          {t("去处理")}
                         </Button>
                       ) : null}
                       {unclosed ? (
@@ -465,11 +466,11 @@ export default function TasksPage() {
                           danger
                           onClick={() => askClose(row)}
                         >
-                          关闭
+                          {t("关闭")}
                         </Button>
                       ) : (
                         <Button size="small" onClick={() => reopen(row)}>
-                          重开
+                          {t("重开")}
                         </Button>
                       )}
                     </Space>
@@ -485,11 +486,11 @@ export default function TasksPage() {
         open={Boolean(formRow)}
         title={
           formRow?.formSchema?.title
-            ? `填写：${formRow.formSchema.title}`
-            : "填写表单"
+            ? t("填写：{title}").replace("{title}", formRow.formSchema.title)
+            : t("填写表单")
         }
-        okText="提交"
-        cancelText="取消"
+        okText={t("提交")}
+        cancelText={t("取消")}
         confirmLoading={submitFormMutation.isPending}
         onOk={submitForm}
         onCancel={() => {

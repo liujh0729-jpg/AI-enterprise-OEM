@@ -25,11 +25,13 @@ describe("navigationFor 站点级菜单显隐", () => {
     expect(leaves(menu, "工作台")).toEqual(
       expect.arrayContaining([
         "/tasks",
-        "/agent",
+        "/agent-bot",
         "/kb",
       ]),
     );
-    // 「工作流」已收进 Agent 的「工作流」页签，不再是工作台独立菜单项
+    // 原「Agent」与「Agent-Bot」已融合为「Agent-Bot」，不再保留独立 /agent 菜单
+    expect(leaves(menu, "工作台")).not.toContain("/agent");
+    // 「工作流」已收进 Agent-Bot 的「工作流」页签，不再是工作台独立菜单项
     expect(leaves(menu, "工作台")).not.toContain("/workflow");
     // 建站工具只在 /site-builder 卡片页出现，不平铺回工作台菜单
     expect(leaves(menu, "工作台")).not.toEqual(

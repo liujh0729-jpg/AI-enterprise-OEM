@@ -11,6 +11,7 @@ import {
   type RegisterMode,
 } from './account-settings.service';
 import { NotifyChannelService } from './notify-channel.service';
+import { CaptchaService } from './captcha.service';
 import { SERVICE_TYPES } from '../common/constants';
 import type { PointsService } from '../points/points.service';
 
@@ -86,6 +87,8 @@ export class AccountService {
     private readonly points?: PointsService,
     /** 注册协议/隐私政策：未注入时跳过强制同意（仅测试桩场景） */
     private readonly agreements?: AccountAgreements,
+    /** 图形验证码：仅管理员选择「普通验证码登录」时校验 */
+    private readonly captcha?: CaptchaService,
   ) {}
 
   // ---------- 查询与转换 ----------
@@ -439,7 +442,33 @@ export class AccountService {
   // ---------- 登录 ----------
 
   /** 本地登录：返回签好名的会话令牌（路由层写 Cookie）。 */
-  async login(identifier: string, password: string, ctx: LoginContext) {
+  async login(
+    identifier: string,
+    password: string,
+    ctx: LoginContext,
+    captcha?: { captchaId?: string; captchaCode?: string },
+  ) {
+    const loginMode = await this.settings.loginMode();
+    if (loginMode === 'EMAIL_CODE' || loginMode === 'SMS_CODE') {
+      throw new BusinessException(
+        ErrorCode.BAD_REQUEST,
+        loginMode === 'EMAIL_CODE'
+          ? '当前登录方式为邮箱验证码登录，请使用邮箱验证码登录'
+          : '当前登录方式为手机验证码登录，请使用手机验证码登录',
+      );
+    }
+    if (loginMode === 'CAPTCHA') {
+      if (!this.captcha) {
+        throw new BusinessException(
+          ErrorCode.SERVICE_UNAVAILABLE,
+          '图形验证码服务不可用，请联系管理员',
+        );
+      }
+      await this.captcha.assertValid(
+        captcha?.captchaId || '',
+        captcha?.captchaCode || '',
+      );
+    }
     const key = identifier.trim().toLowerCase();
     const state = this.failures.get(key);
     if (state && state.lockedUntil > Date.now()) {
@@ -882,13 +911,13 @@ export class AccountService {
     if (!recovery.enabled) {
       throw new BusinessException(
         ErrorCode.BAD_REQUEST,
-        '管理员未开启密码找回：需同时开启「常规登录」与邮箱/手机验证码登录',
+        '管理员未开启密码找回，请联系平台管理员在后台「账号与登录」里设置',
       );
     }
     if (channel === 'EMAIL' && !recovery.EMAIL) {
       throw new BusinessException(
         ErrorCode.BAD_REQUEST,
-        '邮箱找回未启用：请确认管理员已开启邮箱验证码登录并配置 SMTP',
+        '邮箱找回未启用：请确认管理员已选择「发送密码重置邮件」并配置 SMTP',
       );
     }
     if (channel === 'SMS' && !recovery.SMS) {
@@ -899,7 +928,11 @@ export class AccountService {
     }
   }
 
-  async requestPasswordReset(channel: 'EMAIL' | 'SMS', target: string) {
+  async requestPasswordReset(
+    channel: 'EMAIL' | 'SMS',
+    target: string,
+    linkBase?: string,
+  ) {
     await this.assertRecoveryChannel(channel);
     const normalized =
       channel === 'EMAIL' ? target.trim().toLowerCase() : target.trim();
@@ -910,16 +943,78 @@ export class AccountService {
     // 账号不存在与存在都返回成功，避免探测注册库
     if (!account) return { sent: true };
     if (channel === 'EMAIL') {
+      const mode = await this.settings.passwordResetMode();
       await this.channels.sendEmailCode(
         'RESET_PASSWORD',
         normalized,
         '【找回密码】重置密码',
-        (code) => `您的重置验证码是 ${code}，5 分钟内有效。`,
+        () => `您正在重置登录密码，请点击下方链接完成设置。`,
+        {
+          forceLink: mode === 'EMAIL',
+          linkBase: linkBase || undefined,
+        },
       );
     } else {
       await this.channels.sendSmsCode('RESET_PASSWORD', normalized);
     }
     return { sent: true };
+  }
+
+  /**
+   * 未登录状态用「账号 + 旧密码」改密：仅当管理员选择「输入旧密码重置」时开放。
+   * 账号可以是用户名 / 邮箱 / 手机号；旧密码错误按与登录相同的失败计数锁定，防止爆破。
+   */
+  async resetPasswordByOldPassword(
+    identifier: string,
+    oldPassword: string,
+    newPassword: string,
+  ) {
+    const mode = await this.settings.passwordResetMode();
+    if (mode !== 'OLD_PASSWORD') {
+      throw new BusinessException(
+        ErrorCode.BAD_REQUEST,
+        '管理员未开启旧密码重置方式',
+      );
+    }
+    this.assertPassword(newPassword);
+    const key = identifier.trim().toLowerCase();
+    const state = this.failures.get(key);
+    if (state && state.lockedUntil > Date.now()) {
+      throw new BusinessException(
+        ErrorCode.RATE_LIMITED,
+        '连续失败次数过多，账号已锁定 10 分钟',
+      );
+    }
+    const raw = identifier.trim();
+    const account = await this.prisma.account.findFirst({
+      where: {
+        OR: [{ username: key }, { email: key }, { phone: raw }],
+      },
+    });
+    const ok =
+      account?.passwordHash &&
+      (await bcrypt.compare(oldPassword, account.passwordHash));
+    if (!account || !ok) {
+      this.registerFailure(key);
+      throw new BusinessException(ErrorCode.UNAUTHORIZED, '账号或旧密码错误');
+    }
+    this.failures.delete(key);
+    if (account.status === 'BANNED') {
+      throw new BusinessException(
+        ErrorCode.FORBIDDEN,
+        `账号已被封禁${account.banReason ? `：${account.banReason}` : ''}`,
+      );
+    }
+    if (account.status === 'DELETED') {
+      throw new BusinessException(ErrorCode.UNAUTHORIZED, '账号已注销');
+    }
+    await this.writePassword(account.id, newPassword);
+    await this.audit(
+      String(account.id),
+      'ACCOUNT_PASSWORD_RESET',
+      'via=old-password',
+    );
+    return { reset: true };
   }
 
   async resetPassword(

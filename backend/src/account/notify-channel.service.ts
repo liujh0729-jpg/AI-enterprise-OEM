@@ -34,6 +34,7 @@ export class NotifyChannelService {
     email: string,
     subject: string,
     bodyText: (code: string) => string,
+    options: { forceLink?: boolean; linkBase?: string } = {},
   ): Promise<string | undefined> {
     const smtp = await this.settings.smtp();
     if (!smtp) {
@@ -43,8 +44,15 @@ export class NotifyChannelService {
       );
     }
     await this.assertResendAllowed('EMAIL', email);
-    const linkBase = await this.settings.resetLinkBase();
-    const useLink = scene === 'RESET_PASSWORD' && !!linkBase;
+    const linkBase = options.linkBase || (await this.settings.resetLinkBase());
+    const useLink =
+      scene === 'RESET_PASSWORD' && (!!linkBase || options.forceLink === true);
+    if (options.forceLink === true && !linkBase) {
+      throw new BusinessException(
+        ErrorCode.SERVICE_UNAVAILABLE,
+        '尚未配置站点域名或重置链接前缀，无法生成密码重置邮件链接；请联系管理员在后台配置',
+      );
+    }
     const secret = useLink
       ? randomBytes(24).toString('hex')
       : String(randomBytes(3).readUIntBE(0, 3) % 1000000).padStart(6, '0');

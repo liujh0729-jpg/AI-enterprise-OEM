@@ -99,6 +99,14 @@ function kindFromName(name: string): ContentMediaType {
   if (/(^|[-_/])(tts|speech|voice|audio)($|[-_/])|indextts|cosyvoice/.test(id))
     return 'audio';
   if (/(music|suno|udio)/.test(id)) return 'music';
+  // 3D 生成模型（Hy3D / Hunyuan3D / Tripo / Meshy 等）在视频、图片之前归类：
+  // 模型名常同时带 image / 3d 字样，单独用 "3d" 又太宽泛，只认明确的 3D 模型族。
+  if (
+    /(hy3d|hunyuan3d|tripo|meshy|trellis|rodin|sf3d|stable-fast-3d|image-to-3d|image2-3d)/.test(
+      id,
+    )
+  )
+    return 'threeD';
   if (
     /(seedance|sora|veo|video|kling|hailuo|runway|pika|wan2|hunyuan-video|minimax-h3)/.test(
       id,
@@ -125,7 +133,16 @@ export function classifyModel(entry: Record<string, unknown>) {
   const kind = readText(meta.kind).trim().toLowerCase();
   const name = readText(entry.id).trim();
   // 嵌入模型是「向量嵌入」槽位的候选：它不生成内容，但同样要指定默认模型
-  const mapped = kind === 'llm' || kind === 'decision' ? 'text' : kind;
+  // 3D 模型的上游 kind 可能是 threeD / threed / 3d，统一归一成契约里的 threeD。
+  const mapped =
+    kind === 'threed' ||
+    kind === '3d' ||
+    kind === 'text-to-3d' ||
+    kind === 'image-to-3d'
+      ? 'threeD'
+      : kind === 'llm' || kind === 'decision'
+        ? 'text'
+        : kind;
   const resolved = (CONTENT_MEDIA_TYPES as readonly string[]).includes(mapped)
     ? (mapped as ContentMediaType)
     : kindFromName(name);

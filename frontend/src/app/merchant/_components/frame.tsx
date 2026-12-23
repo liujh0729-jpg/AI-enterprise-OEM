@@ -17,11 +17,11 @@ export function MerchantFrame({
   children: ReactNode;
 }) {
   return (
-    <div style={{ minHeight: "100vh", background: "#f5f5f5" }}>
+    <div style={{ minHeight: "100vh", background: "var(--bg)" }}>
       <header
         style={{
-          background: "#fff",
-          borderBottom: "1px solid #f0f0f0",
+          background: "var(--card)",
+          borderBottom: "1px solid var(--border)",
           padding: "12px 24px",
           display: "flex",
           alignItems: "center",

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { CardShopOverview } from "@enterprise/contracts";
 import { cardShopApi } from "@/api/card-shop";
 import { EmptyState, Notice, Panel } from "@/components/ui/panel";
+import { useI18n } from "@/lib/i18n/i18n";
 import { cny, StatBlock } from "./common";
 import { useCardShopScope } from "./scope";
 
@@ -12,6 +13,7 @@ import { useCardShopScope } from "./scope";
 export function OverviewTab() {
   const { siteId, site, setTab, meta } = useCardShopScope();
   const { message } = App.useApp();
+  const { t } = useI18n();
   const [data, setData] = useState<CardShopOverview | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -21,11 +23,11 @@ export function OverviewTab() {
     try {
       setData(await cardShopApi.overview({ query: { siteId } }));
     } catch (cause) {
-      message.error(cause instanceof Error ? cause.message : "总览读取失败");
+      message.error(cause instanceof Error ? cause.message : t("总览读取失败"));
     } finally {
       setLoading(false);
     }
-  }, [siteId, message]);
+  }, [siteId, message, t]);
 
   useEffect(() => {
     void load();
@@ -49,12 +51,12 @@ export function OverviewTab() {
     <div style={{ display: "grid", gap: 16 }}>
       {meta && !meta.limits.enabled ? (
         <Notice variant="warn">
-          平台当前暂停了卡密商城板块：站点数据只读，恢复后小程序端自动可用。
+          {t("平台当前暂停了卡密商城板块：站点数据只读，恢复后小程序端自动可用。")}
         </Notice>
       ) : null}
       {site?.status === "DRAFT" ? (
         <Notice variant="info">
-          商店还没上线营业：买家在小程序里暂时无法下单。去「站点设置」确认外观与开关后把状态切到「营业中」。
+          {t("商店还没上线营业：买家在小程序里暂时无法下单。去「站点设置」确认外观与开关后把状态切到「营业中」。")}
         </Notice>
       ) : null}
 
@@ -66,10 +68,10 @@ export function OverviewTab() {
             gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
           }}
         >
-          <StatBlock title="今日流水" value={cny(data.todayAmount)} hint={`已支付 ${data.todayPaidOrders} 单`} />
+          <StatBlock title="今日流水" value={cny(data.todayAmount)} hint={t("已支付 {count} 单").replace("{count}", String(data.todayPaidOrders))} />
           <StatBlock title="待支付订单" value={data.pendingOrders} hint="超时自动关闭并释放卡密" />
-          <StatBlock title="可售卡密" value={data.availableCards} hint={`在售商品 ${data.onlineGoodsTotal}/${data.goodsTotal}`} />
-          <StatBlock title="累计流水" value={cny(data.totalAmount)} hint={`累计已付 ${data.totalPaidOrders} 单`} />
+          <StatBlock title="可售卡密" value={data.availableCards} hint={t("在售商品 {online}/{total}").replace("{online}", String(data.onlineGoodsTotal)).replace("{total}", String(data.goodsTotal))} />
+          <StatBlock title="累计流水" value={cny(data.totalAmount)} hint={t("累计已付 {count} 单").replace("{count}", String(data.totalPaidOrders))} />
           <StatBlock title="顾客" value={data.customerTotal} hint="微信登录过的买家" />
         </div>
       </Panel>
@@ -95,7 +97,7 @@ export function OverviewTab() {
                   />
                 </div>
                 <span className="text-12">
-                  {cny(point.amount)} · {point.orders} 单
+                  {cny(point.amount)} · {t("{count} 单").replace("{count}", String(point.orders))}
                 </span>
               </div>
             ))}
@@ -107,10 +109,10 @@ export function OverviewTab() {
 
       <Panel
         title="库存预警"
-        titleExtra={<span className="muted text-12">低于商品预警阈值或已售罄的在售商品</span>}
+        titleExtra={<span className="muted text-12">{t("低于商品预警阈值或已售罄的在售商品")}</span>}
         extra={
           <Button size="small" onClick={() => setTab("card")}>
-            去补卡
+            {t("去补卡")}
           </Button>
         }
       >
@@ -121,12 +123,12 @@ export function OverviewTab() {
             pagination={false}
             dataSource={data.stockWarnings}
             columns={[
-              { title: "商品", dataIndex: "name", ellipsis: true },
+              { title: t("商品"), dataIndex: "name", ellipsis: true },
               {
-                title: "可售卡密",
+                title: t("可售卡密"),
                 dataIndex: "available",
                 width: 120,
-                render: (value: number) => (value > 0 ? value : <span style={{ color: "#d4380d" }}>已售罄</span>),
+                render: (value: number) => (value > 0 ? value : <span style={{ color: "#d4380d" }}>{t("已售罄")}</span>),
               },
             ]}
           />

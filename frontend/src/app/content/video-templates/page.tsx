@@ -101,13 +101,13 @@ function TemplateCardView({
         border: "1px solid var(--line, #f0f0f0)",
         borderRadius: 14,
         overflow: "hidden",
-        background: "#fff",
+        background: "var(--card)",
         cursor: "pointer",
         display: "grid",
         gridTemplateRows: "auto 1fr",
       }}
     >
-      <div style={{ position: "relative", aspectRatio: "3 / 4", background: "#f5f5f5" }}>
+      <div style={{ position: "relative", aspectRatio: "3 / 4", background: "var(--bg-muted)" }}>
         {cover ? (
           <RawImg
             src={cover}
@@ -358,7 +358,7 @@ export default function VideoTemplatesPage() {
           <Space size={8}>
             <Button
               icon={<VideoCameraOutlined aria-hidden />}
-              onClick={() => router.push("/agent")}
+              onClick={() => router.push("/agent-bot?tab=chat")}
             >
               视频生成
             </Button>
@@ -492,7 +492,7 @@ export default function VideoTemplatesPage() {
                         border: "1px solid var(--line, #f0f0f0)",
                         borderRadius: 12,
                         overflow: "hidden",
-                        background: "#fff",
+                        background: "var(--card)",
                         display: "grid",
                         gridTemplateRows: "auto 1fr",
                       }}

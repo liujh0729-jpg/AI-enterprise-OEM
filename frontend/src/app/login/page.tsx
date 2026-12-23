@@ -27,6 +27,7 @@ import {
   Spin,
   Tag,
 } from "antd";
+import Image from "next/image";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BrandLogo } from "@/components/brand-logo";
 import { LanguageSwitcher } from "@/components/language-switcher";
@@ -41,6 +42,7 @@ import {
   type AccountConfig,
   type CodeChannel,
   type LoginMethod,
+  type LoginMode,
   type RegisterMode,
 } from "@/api/auth";
 import { gapsPublicApi, type PublicTerms } from "@/api/gaps";
@@ -63,6 +65,8 @@ type AuthValues = {
   /** 常规登录：用户名 / 邮箱 / 手机号。 */
   account?: string;
   password?: string;
+  /** 普通验证码登录（图形验证码）。 */
+  captchaCode?: string;
   /** 验证码登录：接收验证码的邮箱或手机号 + 验证码。 */
   codeTarget?: string;
   loginCode?: string;
@@ -92,6 +96,7 @@ const FALLBACK_CONFIG: AccountConfig = {
   registerModes: ["USERNAME"],
   availability: { USERNAME: true, EMAIL: false, PHONE: false },
   loginMethods: ["PASSWORD"],
+  loginMode: "PASSWORD",
   loginAvailability: {
     PASSWORD: true,
     EMAIL_CODE: false,
@@ -99,10 +104,13 @@ const FALLBACK_CONFIG: AccountConfig = {
     WECHAT: false,
   },
   passwordRecovery: {
-    enabled: false,
+    enabled: true,
     PASSWORD: true,
     EMAIL: false,
     SMS: false,
+    MODE: "OLD_PASSWORD",
+    OLD_PASSWORD: true,
+    EMAIL_LINK: false,
   },
   wechat: { enabled: false },
   captchaRequired: false,
@@ -127,6 +135,7 @@ const FIELD_NAMES: (keyof AuthValues)[] = [
   "password",
   "codeTarget",
   "loginCode",
+  "captchaCode",
   "rUsername",
   "rEmail",
   "rPhone",
@@ -242,6 +251,9 @@ export default function LoginPage() {
   const [mode, setMode] = useState<"login" | "register">("login");
   const [config, setConfig] = useState<AccountConfig | null>(null);
   const [loginMethod, setLoginMethod] = useState<LoginMethod>("PASSWORD");
+  const [captchaId, setCaptchaId] = useState("");
+  const [captchaImage, setCaptchaImage] = useState("");
+  const [captchaLoading, setCaptchaLoading] = useState(false);
   const [registerMode, setRegisterMode] = useState<RegisterMode>("USERNAME");
   const [bindMethod, setBindMethod] = useState<
     "PASSWORD" | "EMAIL_CODE" | "SMS_CODE"
@@ -301,16 +313,33 @@ export default function LoginPage() {
     return wechatQuery.reason || t("微信登录失败，请稍后重试");
   }, [wechatQuery, t]);
 
-  /** 登录方式：只渲染管理员开启且通道可用的；只剩一种时不显示切换器。 */
+  /** 管理员单选的主登录方式：CAPTCHA / PASSWORD 都走账号密码表单。 */
+  const activeLoginMode = useMemo<LoginMode>(() => {
+    const source = config ?? FALLBACK_CONFIG;
+    if (source.loginMode) return source.loginMode;
+    if (source.loginMethods.includes("EMAIL_CODE")) return "EMAIL_CODE";
+    if (source.loginMethods.includes("SMS_CODE")) return "SMS_CODE";
+    return "PASSWORD";
+  }, [config]);
+  /** 普通验证码登录：账号密码之外再填一张图形验证码。 */
+  const captchaRequired = activeLoginMode === "CAPTCHA";
+
+  /** 登录方式：只渲染管理员选定的主登录方式（外加可选的微信扫码）；只剩一种时不显示切换器。 */
   const loginOptions = useMemo<LoginMethod[]>(() => {
     const source = config ?? FALLBACK_CONFIG;
-    const list = source.loginMethods.filter(
-      (method) =>
-        source.loginAvailability[method] &&
-        (method !== "WECHAT" || source.wechat.enabled),
-    );
+    const primary: LoginMethod =
+      activeLoginMode === "EMAIL_CODE"
+        ? "EMAIL_CODE"
+        : activeLoginMode === "SMS_CODE"
+          ? "SMS_CODE"
+          : "PASSWORD";
+    const list: LoginMethod[] = [];
+    if (source.loginAvailability[primary]) list.push(primary);
+    if (source.loginAvailability.WECHAT && source.wechat.enabled) {
+      list.push("WECHAT");
+    }
     return list.length ? list : ["PASSWORD"];
-  }, [config]);
+  }, [activeLoginMode, config]);
 
   /** 注册方式：同样只列开启且通道可用的。 */
   const registerOptions = useMemo<RegisterMode[]>(() => {
@@ -500,8 +529,40 @@ export default function LoginPage() {
     navigate(next);
   };
 
+  const loadCaptcha = useCallback(async () => {
+    setCaptchaLoading(true);
+    try {
+      const value = await authApi.captcha();
+      setCaptchaId(value.captchaId);
+      setCaptchaImage(value.image);
+    } catch {
+      setCaptchaId("");
+      setCaptchaImage("");
+    } finally {
+      setCaptchaLoading(false);
+    }
+  }, []);
+
+  // 普通验证码登录：进入/刷新登录方式时加载一张新的图形验证码
+  useEffect(() => {
+    if (mode !== "login" || loginMethod !== "PASSWORD" || !captchaRequired) return;
+    void loadCaptcha();
+  }, [mode, loginMethod, captchaRequired, loadCaptcha]);
+
   /** 注册后自动登录：/api/auth/local/register 只建号不签会话，避免注册完又被踢回登录页。 */
   const autoLogin = async (identifier: string, password: string) => {
+    if (activeLoginMode === "EMAIL_CODE" || activeLoginMode === "SMS_CODE") {
+      setMode("login");
+      setTips(t("注册成功，请使用管理员设定的登录方式登录"));
+      return false;
+    }
+    if (captchaRequired) {
+      setMode("login");
+      setLoginMethod("PASSWORD");
+      form.setFieldsValue({ account: identifier });
+      setTips(t("注册成功，请使用刚设置的密码并输入图形验证码登录"));
+      return false;
+    }
     try {
       await authApi.login({ account: identifier, password });
       return true;
@@ -555,6 +616,12 @@ export default function LoginPage() {
           await authApi.login({
             account: String(values.account || ""),
             password: values.password || "",
+            ...(captchaRequired
+              ? {
+                  captchaId,
+                  captchaCode: String(values.captchaCode || ""),
+                }
+              : {}),
             remember: values.remember === true,
           });
         } else {
@@ -597,6 +664,10 @@ export default function LoginPage() {
       setTips(
         error instanceof Error ? error.message : t("网络异常，请稍后再试"),
       );
+      if (captchaRequired) {
+        form.setFieldsValue({ captchaCode: "" });
+        void loadCaptcha();
+      }
       return false;
     } finally {
       setBusy(false);
@@ -927,7 +998,11 @@ export default function LoginPage() {
                         style={{ marginBottom: 20 }}
                         items={loginOptions.map((method) => ({
                           key: method,
-                          label: t(LOGIN_METHOD_LABEL[method]),
+                          label: t(
+                            method === "PASSWORD" && captchaRequired
+                              ? "普通验证码登录"
+                              : LOGIN_METHOD_LABEL[method],
+                          ),
                         }))}
                         value={loginMethod}
                         onChange={changeLoginMethod}
@@ -963,6 +1038,69 @@ export default function LoginPage() {
                           placeholder={t("密码")}
                           rules={[{ required: true, message: t("请输入密码") }]}
                         />
+                        {captchaRequired ? (
+                          <div
+                            className={styles.codeRow}
+                            style={{ alignItems: "center" }}
+                          >
+                            <ProFormText
+                              name="captchaCode"
+                              fieldProps={{
+                                size: "large",
+                                prefix: <SafetyCertificateOutlined />,
+                                autoComplete: "off",
+                                "aria-label": t("图形验证码"),
+                                maxLength: 8,
+                              }}
+                              placeholder={t("图形验证码")}
+                              rules={[
+                                {
+                                  required: true,
+                                  whitespace: true,
+                                  message: t("请输入图形验证码"),
+                                },
+                              ]}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void loadCaptcha()}
+                              aria-label={t("刷新图形验证码")}
+                              title={t("点击刷新验证码")}
+                              style={{
+                                padding: 0,
+                                border: "none",
+                                background: "transparent",
+                                cursor: "pointer",
+                                flex: "none",
+                              }}
+                            >
+                              {captchaLoading || !captchaImage ? (
+                                <span
+                                  style={{
+                                    display: "inline-block",
+                                    width: 120,
+                                    height: 40,
+                                    lineHeight: "40px",
+                                    textAlign: "center",
+                                    color: "var(--text-3)",
+                                    fontSize: 12,
+                                  }}
+                                >
+                                  {captchaLoading ? t("加载中…") : t("点击刷新")}
+                                </span>
+                              ) : (
+                                <Image
+                                  src={captchaImage}
+                                  alt={t("图形验证码")}
+                                  width={120}
+                                  height={40}
+                                  unoptimized
+                                  style={{ display: "block", borderRadius: 8 }}
+                                />
+                              )}
+                            </button>
+                          </div>
+                        ) : null}
                         <div className={styles.rememberRow}>
                           <Form.Item
                             name="remember"
@@ -1092,6 +1230,17 @@ export default function LoginPage() {
                         >
                           <Checkbox>{t("30 天内自动登录")}</Checkbox>
                         </Form.Item>
+                        {(config ?? FALLBACK_CONFIG).passwordRecovery
+                          .enabled ? (
+                          <div style={{ textAlign: "right", marginBottom: 8 }}>
+                            <a
+                              href="/reset-password"
+                              className={styles.forgotLink}
+                            >
+                              {t("忘记密码？")}
+                            </a>
+                          </div>
+                        ) : null}
                       </>
                     )}
                   </>

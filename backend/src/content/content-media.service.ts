@@ -127,25 +127,44 @@ function urlOf(task: Record<string, unknown>) {
   return '';
 }
 
-/** 上游的校验类报错（如「MiniMax H3 分辨率无效」）单独取出来，别让界面只剩下一个 HTTP 状态码。 */
+/**
+ * 上游错误报文 → 可诊断的细节文本：保留错误码 / 类型 / 消息，并附上游原文摘录，
+ * 避免界面只剩一句「Invalid request」无从排查。
+ */
 function upstreamReason(body: string) {
+  const raw = String(body || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!raw) return '';
+  let message = '';
+  const extras: string[] = [];
   try {
-    const parsed = JSON.parse(String(body || '')) as Record<string, unknown>;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
     const error = parsed.error;
-    const message =
-      error && typeof error === 'object'
-        ? (error as Record<string, unknown>).message
-        : undefined;
-    const value =
-      typeof message === 'string'
-        ? message
-        : typeof parsed.message === 'string'
-          ? parsed.message
-          : '';
-    return String(value).replace(/\s+/g, ' ').trim().slice(0, 120);
+    if (error && typeof error === 'object') {
+      const node = error as Record<string, unknown>;
+      if (typeof node.message === 'string') message = node.message;
+      if (typeof node.type === 'string' && node.type)
+        extras.push(`type=${node.type}`);
+      if (typeof node.code === 'string' && node.code)
+        extras.push(`code=${node.code}`);
+    } else if (typeof error === 'string') {
+      message = error;
+    }
+    if (!message && typeof parsed.message === 'string')
+      message = parsed.message;
+    if (!message && typeof parsed.detail === 'string') message = parsed.detail;
+    if (!message && parsed.detail !== undefined && parsed.detail !== null)
+      message = JSON.stringify(parsed.detail);
+    if (typeof parsed.code === 'string' || typeof parsed.code === 'number')
+      extras.push(`code=${String(parsed.code)}`);
   } catch {
-    return '';
+    message = raw;
   }
+  const head = [message.trim(), extras.join(', ')].filter(Boolean).join('；');
+  const excerpt = raw.length > 600 ? `${raw.slice(0, 600)}…` : raw;
+  if (!head) return excerpt;
+  return head === excerpt ? head : `${head}（上游原文：${excerpt}）`;
 }
 
 const sleep = (ms: number, signal?: AbortSignal) =>
@@ -257,7 +276,8 @@ export class ContentMediaService {
         ok: false,
         assetId: '',
         url: input.url,
-        message: '产物已生成，但文件存储未配置，暂未登记到数字资产',
+        message:
+          '产物已生成，但未能转存到本站存储（上游链接可能不可访问，或尚未配置文件存储），当前返回的是临时链接，之后可能打不开',
       };
     }
     return { ok: true, assetId: String(asset.id), url: asset.url, message: '' };
@@ -292,9 +312,15 @@ export class ContentMediaService {
       });
       if (!response.ok) {
         const reason = upstreamReason(response.data);
+        const model =
+          typeof body.model === 'string' && body.model.trim()
+            ? `，模型 ${body.model.trim()}`
+            : '';
+        const path = url.replace(/^https?:\/\/[^/]+/i, '');
+        const fields = Object.keys(body).join('、') || '（空）';
         throw new BusinessException(
           ErrorCode.SERVICE_UNAVAILABLE,
-          `模型通道拒绝了这次生成（HTTP ${response.status}）${reason ? `：${reason}` : ''}`,
+          `模型通道拒绝了这次生成（HTTP ${response.status}${model}，接口 ${path}）${reason ? `：${reason}` : ''}。已发送字段：${fields}。请核对模型名、比例、分辨率、时长是否符合该模型声明，以及渠道 Key 是否有权限`,
         );
       }
       try {
@@ -331,6 +357,7 @@ export class ContentMediaService {
   ) {
     // 走到轮询说明上游已经受理（提交拿到了子任务号）：先落一条受理记录，取消时才有据可查
     control?.onAccepted?.(taskId);
+    let lastPollProblem = '';
     for (let index = 0; index < maxPolls; index += 1) {
       control?.signal?.throwIfAborted?.();
       await sleep(intervalMs, control?.signal);
@@ -346,7 +373,11 @@ export class ContentMediaService {
           operation,
           signal: control?.signal,
         });
-        if (!response.ok) continue;
+        if (!response.ok) {
+          const reason = upstreamReason(response.data);
+          lastPollProblem = `轮询返回 HTTP ${response.status}${reason ? `：${reason}` : ''}`;
+          continue;
+        }
         const json = JSON.parse(response.data) as unknown;
         parsed = unwrap(json);
       } catch (error) {
@@ -360,16 +391,17 @@ export class ContentMediaService {
       if (mediaUrl) return mediaUrl;
       const status = statusOf(parsed);
       if (FAILURE_STATUSES.has(status)) {
+        const detail = errorOf(parsed);
         throw new BusinessException(
           ErrorCode.SERVICE_UNAVAILABLE,
-          `生成失败${errorOf(parsed) ? `：${errorOf(parsed).slice(0, 120)}` : ''}`,
+          `生成失败${detail ? `：${detail.slice(0, 300)}` : ''}（任务 ${taskId}${status ? `，上游状态 ${status}` : ''}）`,
         );
       }
       if (DONE_STATUSES.has(status)) continue;
     }
     throw new BusinessException(
       ErrorCode.SERVICE_UNAVAILABLE,
-      '生成任务超时未完成，请稍后在任务里重试',
+      `生成任务超时未完成，请稍后在任务里重试（任务 ${taskId}${lastPollProblem ? `，${lastPollProblem}` : ''}）`,
     );
   }
 
@@ -456,8 +488,10 @@ export class ContentMediaService {
             kind: 'image',
             name: `图片-${Date.now()}.png`,
           });
+    // 转存成功时返回本站存储地址：上游临时链接（如 AIPDD 的文件域名）可能很快失效或本就不对外可访问。
+    const finalUrl = asset.ok ? asset.url : url;
     return {
-      url,
+      url: finalUrl,
       assetId: asset.assetId,
       assetNote: asset.ok ? '' : asset.message,
     };
@@ -483,9 +517,17 @@ export class ContentMediaService {
       overrides?.video,
     );
     const model = String(input.model || '').trim() || slot.model;
+    // AIPDD `/v1/videos` 的正式字段是 duration_seconds / video_resolution；
+    // 旧字段 duration / resolution 仍一并带上，兼容只认旧名的自定义兼容网关。
     const payload: Record<string, unknown> = { model, prompt: input.prompt };
-    if (input.duration) payload.duration = input.duration;
-    if (input.resolution) payload.resolution = input.resolution;
+    if (input.duration) {
+      payload.duration = input.duration;
+      payload.duration_seconds = input.duration;
+    }
+    if (input.resolution) {
+      payload.resolution = input.resolution;
+      payload.video_resolution = input.resolution;
+    }
     if (input.ratio) payload.ratio = input.ratio;
     const base = this.baseOf(slot);
     let submitUrl = `${base}/videos`;
@@ -541,8 +583,10 @@ export class ContentMediaService {
       kind: 'video',
       name: `视频-${Date.now()}.mp4`,
     });
+    // 转存成功时返回本站存储地址：上游临时链接（如 AIPDD 的文件域名）可能很快失效或本就不对外可访问。
+    const finalUrl = asset.ok ? asset.url : url;
     return {
-      url,
+      url: finalUrl,
       assetId: asset.assetId,
       assetNote: asset.ok ? '' : asset.message,
     };
@@ -566,8 +610,10 @@ export class ContentMediaService {
       kind: 'video',
       name: `超清-${Date.now()}.mp4`,
     });
+    // 转存成功时返回本站存储地址：上游临时链接（如 AIPDD 的文件域名）可能很快失效或本就不对外可访问。
+    const finalUrl = asset.ok ? asset.url : url;
     return {
-      url,
+      url: finalUrl,
       assetId: asset.assetId,
       assetNote: asset.ok ? '' : asset.message,
     };
@@ -679,6 +725,9 @@ export class ContentMediaService {
       ratio?: string;
       resolution?: string;
       references: { type: 'video' | 'image' | 'audio'; url: string }[];
+      /** 首帧 / 尾帧（图生视频 / 首尾帧）：AIPDD 走 first_frame / last_frame 专用槽。 */
+      firstFrame?: string;
+      lastFrame?: string;
     },
     overrides?: ModelOverrides,
     control?: JobControl,
@@ -695,17 +744,64 @@ export class ContentMediaService {
       prompt: input.prompt,
       references: input.references,
     };
-    if (input.duration) payload.duration = input.duration;
+    if (input.duration) {
+      payload.duration = input.duration;
+      payload.duration_seconds = input.duration;
+    }
     if (input.ratio) payload.ratio = input.ratio;
-    if (input.resolution) payload.resolution = input.resolution;
-    const submitUrl = `${base}/videos`;
-    const body = await this.post(
-      submitUrl,
-      slot,
-      payload,
-      'content:videoRef',
-      control?.signal,
+    if (input.resolution) {
+      payload.resolution = input.resolution;
+      payload.video_resolution = input.resolution;
+    }
+    // 参考素材按 AIPDD 契约分槽下发：图片 → image_urls、视频 → video_urls、音频 → audio_urls；
+    // 首帧 / 尾帧走专用槽，已放进 first_frame / last_frame 的图不重复进 image_urls。
+    const frameUrls = new Set(
+      [input.firstFrame, input.lastFrame].filter(
+        (url): url is string => typeof url === 'string' && url !== '',
+      ),
     );
+    const imageUrls = input.references
+      .filter((item) => item.type === 'image' && !frameUrls.has(item.url))
+      .map((item) => item.url);
+    const videoUrls = input.references
+      .filter((item) => item.type === 'video')
+      .map((item) => item.url);
+    const audioUrls = input.references
+      .filter((item) => item.type === 'audio')
+      .map((item) => item.url);
+    if (imageUrls.length) payload.image_urls = imageUrls;
+    if (videoUrls.length) payload.video_urls = videoUrls;
+    if (audioUrls.length) payload.audio_urls = audioUrls;
+    if (input.firstFrame) payload.first_frame = input.firstFrame;
+    if (input.lastFrame) payload.last_frame = input.lastFrame;
+    let submitUrl = `${base}/videos`;
+    let body: unknown;
+    try {
+      body = await this.post(
+        submitUrl,
+        slot,
+        payload,
+        'content:videoRef',
+        control?.signal,
+      );
+    } catch (error) {
+      // 兼容网关只实现 /video/generations 时 404 退到该路径再试一次（与 generateVideo 同口径）
+      if (
+        error instanceof BusinessException &&
+        /HTTP 404/.test(error.message)
+      ) {
+        submitUrl = `${base}/video/generations`;
+        body = await this.post(
+          submitUrl,
+          slot,
+          payload,
+          'content:videoRef',
+          control?.signal,
+        );
+      } else {
+        throw error;
+      }
+    }
     const node = unwrap(body);
     let url = urlOf(node);
     if (!url) {
@@ -731,8 +827,10 @@ export class ContentMediaService {
       kind: 'video',
       name: `视频-${Date.now()}.mp4`,
     });
+    // 转存成功时返回本站存储地址：上游临时链接（如 AIPDD 的文件域名）可能很快失效或本就不对外可访问。
+    const finalUrl = asset.ok ? asset.url : url;
     return {
-      url,
+      url: finalUrl,
       assetId: asset.assetId,
       assetNote: asset.ok ? '' : asset.message,
     };
@@ -772,6 +870,7 @@ export class ContentMediaService {
     const form = new FormData();
     form.append('model', slot.model);
     form.append('prompt', input.prompt);
+    form.append('n', '1');
     if (input.size) form.append('size', input.size);
     for (const [index, source] of sources.entries()) {
       const bytes = await downloadMediaBytes(source);
@@ -804,9 +903,10 @@ export class ContentMediaService {
       throw error;
     }
     if (!response.ok) {
+      const reason = upstreamReason(response.data);
       throw new BusinessException(
         ErrorCode.SERVICE_UNAVAILABLE,
-        `图片编辑被模型通道拒绝（HTTP ${response.status}）`,
+        `图片编辑被模型通道拒绝（HTTP ${response.status}，模型 ${slot.model}，接口 /images/edits）${reason ? `：${reason}` : ''}。请核对模型名与参考图格式`,
       );
     }
     const node = unwrap(JSON.parse(response.data) as unknown);
@@ -830,8 +930,9 @@ export class ContentMediaService {
           '图片编辑没有返回图片或任务编号',
         );
       }
+      // AIPDD 的图片任务统一在 /images/generations/{id} 回查（编辑任务同样如此）。
       url = await this.poll(
-        `${base}/images/edits/${taskId}`,
+        `${base}/images/generations/${taskId}`,
         slot,
         IMAGE_POLL_INTERVAL_MS,
         IMAGE_MAX_POLLS,
@@ -848,8 +949,10 @@ export class ContentMediaService {
             kind: 'image',
             name: `${input.namePrefix || '修图'}-${Date.now()}.png`,
           });
+    // 转存成功时返回本站存储地址：上游临时链接（如 AIPDD 的文件域名）可能很快失效或本就不对外可访问。
+    const finalUrl = asset.ok ? asset.url : url;
     return {
-      url,
+      url: finalUrl,
       assetId: asset.assetId,
       assetNote: asset.ok ? '' : asset.message,
     };
@@ -898,9 +1001,10 @@ export class ContentMediaService {
       throw error;
     }
     if (!response.ok) {
+      const reason = upstreamReason(new TextDecoder().decode(response.data));
       throw new BusinessException(
         ErrorCode.SERVICE_UNAVAILABLE,
-        `语音合成被模型通道拒绝（HTTP ${response.status}）`,
+        `语音合成被模型通道拒绝（HTTP ${response.status}，模型 ${readText(payload.model)}，接口 /audio/speech）${reason ? `：${reason}` : ''}。请核对音色、格式与模型名是否符合该模型声明`,
       );
     }
     const contentType = response.headers.get('content-type') || '';
@@ -928,8 +1032,10 @@ export class ContentMediaService {
             kind: 'audio',
             name: `配音-${Date.now()}.${format}`,
           });
+    // 转存成功时返回本站存储地址：上游临时链接（如 AIPDD 的文件域名）可能很快失效或本就不对外可访问。
+    const finalUrl = asset.ok ? asset.url : url;
     return {
-      url,
+      url: finalUrl,
       assetId: asset.assetId,
       assetNote: asset.ok ? '' : asset.message,
     };
@@ -969,6 +1075,7 @@ export class ContentMediaService {
     const name = input.mediaUrl.split('/').pop() || 'media.mp4';
     const form = new FormData();
     form.append('model', slot.model);
+    form.append('response_format', 'json');
     if (input.language && input.language !== 'auto')
       form.append('language', input.language);
     form.append('file', new Blob([buffer]), name);
@@ -992,9 +1099,10 @@ export class ContentMediaService {
       throw error;
     }
     if (!response.ok) {
+      const reason = upstreamReason(response.data);
       throw new BusinessException(
         ErrorCode.SERVICE_UNAVAILABLE,
-        `语音识别被模型通道拒绝（HTTP ${response.status}）`,
+        `语音识别被模型通道拒绝（HTTP ${response.status}，接口 /audio/transcriptions）${reason ? `：${reason}` : ''}。请核对音频格式与模型名是否符合该模型声明`,
       );
     }
     let text = '';
@@ -1033,7 +1141,10 @@ export class ContentMediaService {
       prompt: input.prompt,
     };
     if (input.lyrics) payload.lyrics = input.lyrics;
-    if (input.duration) payload.duration = input.duration;
+    if (input.duration) {
+      payload.duration = input.duration;
+      payload.duration_seconds = input.duration;
+    }
     const body = await this.post(
       `${base}/music/generations`,
       slot,
@@ -1066,8 +1177,10 @@ export class ContentMediaService {
       kind: 'audio',
       name: `音乐-${Date.now()}.mp3`,
     });
+    // 转存成功时返回本站存储地址：上游临时链接（如 AIPDD 的文件域名）可能很快失效或本就不对外可访问。
+    const finalUrl = asset.ok ? asset.url : url;
     return {
-      url,
+      url: finalUrl,
       assetId: asset.assetId,
       assetNote: asset.ok ? '' : asset.message,
     };

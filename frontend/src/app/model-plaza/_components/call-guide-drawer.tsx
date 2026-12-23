@@ -37,6 +37,7 @@ const ENDPOINT_LABEL: Record<string, string> = {
   "/audio/speech": "语音合成",
   "/audio/transcriptions": "语音识别",
   "/videos": "视频",
+  "/3d/generations": "3D 生成",
   "/media/tasks": "媒体任务",
 };
 
@@ -408,6 +409,46 @@ const resp = await globalThis.fetch("${url}", {
   method: "POST",
   headers: { Authorization: \`Bearer \${process.env.MODEL_PLAZA_API_KEY}\` },
   body: form,
+});
+console.log(await resp.json());`,
+    };
+  }
+
+  if (endpoint === "/3d/generations") {
+    const payload = {
+      model,
+      prompt: "一只低多边形风格的橘猫",
+      image: "https://example.com/input.png",
+    };
+    return {
+      curl: `curl ${url} \\
+  -H "Authorization: Bearer ${key}" \\
+  -H "Content-Type: application/json" \\
+  -d '${json(payload)}'`,
+      python: `import requests
+
+resp = requests.post(
+    "${url}",
+    headers={"Authorization": "Bearer ${key}"},
+    json=${indent(json(payload), 4)},
+)
+print(resp.json())`,
+      typescript: `const resp = await globalThis.fetch("${url}", {
+  method: "POST",
+  headers: {
+    Authorization: \`Bearer \${process.env.MODEL_PLAZA_API_KEY}\`,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify(${indent(json(payload), 2)}),
+});
+console.log(await resp.json());`,
+      javascript: `const resp = await globalThis.fetch("${url}", {
+  method: "POST",
+  headers: {
+    Authorization: \`Bearer \${process.env.MODEL_PLAZA_API_KEY}\`,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify(${indent(json(payload), 2)}),
 });
 console.log(await resp.json());`,
     };

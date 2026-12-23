@@ -74,6 +74,7 @@ const ENDPOINT_LABEL: Record<string, string> = {
   "/audio/speech": "语音合成",
   "/audio/transcriptions": "语音识别",
   "/videos": "视频",
+  "/3d/generations": "3D 生成",
 };
 const CATEGORY_LABEL: Record<string, string> = {
   text: "文本",
@@ -81,6 +82,7 @@ const CATEGORY_LABEL: Record<string, string> = {
   video: "视频",
   audio: "音频",
   embedding: "向量",
+  threeD: "3D 模型",
   other: "其他",
 };
 const CATEGORY_COLOR: Record<string, string> = {
@@ -89,6 +91,7 @@ const CATEGORY_COLOR: Record<string, string> = {
   video: "purple",
   audio: "orange",
   embedding: "cyan",
+  threeD: "magenta",
 };
 
 export default function ModelPlazaPage() {
@@ -389,7 +392,7 @@ export default function ModelPlazaPage() {
     <>
       <PageHero
         title="模型广场"
-        desc="平台统一上架的可用模型，计费单位与上游一致：对话/向量按 Token、图像按张、视频与语音识别按秒、语音合成按次；可在线试用，也可用平台 API Key 接入。"
+        desc="平台统一上架的可用模型，计费单位与上游一致：对话/向量按 Token、图像按张、视频与语音识别按秒、语音合成与 3D 模型按次；可在线试用，也可用平台 API Key 接入。"
         tabs={TAB_ITEMS}
         activeTab={tab}
         onTabChange={(key) => setTab(key as Tab)}

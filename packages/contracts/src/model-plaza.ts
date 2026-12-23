@@ -38,13 +38,14 @@ export const mpBillingUnitSchema = z.enum([
 ]);
 export type MpBillingUnit = z.infer<typeof mpBillingUnitSchema>;
 
-/** 能力分类：文本 / 图片 / 视频 / 音频 / 向量 / 其他（按模型端点归类）。 */
+/** 能力分类：文本 / 图片 / 视频 / 音频 / 向量 / 3D / 其他（按模型端点归类）。 */
 export const modelPlazaCategorySchema = z.enum([
   "text",
   "image",
   "video",
   "audio",
   "embedding",
+  "threeD",
   "other",
 ]);
 export type ModelPlazaCategory = z.infer<typeof modelPlazaCategorySchema>;
@@ -298,7 +299,7 @@ export const mpBillingImportInputSchema = z.object({
 });
 export type MpBillingImportInput = z.infer<typeof mpBillingImportInputSchema>;
 
-/** 能力分类：文本 / 图片 / 视频 / 音频 / 向量 / 其他（按模型端点归类）。 */
+/** 能力分类：文本 / 图片 / 视频 / 音频 / 向量 / 3D / 其他（按模型端点归类）。 */
 export const mpSourceSchema = z.enum(["IN_APP", "API"]);
 export type MpSource = z.infer<typeof mpSourceSchema>;
 
@@ -626,7 +627,7 @@ export type MpAdminModel = z.infer<typeof mpAdminModelSchema>;
 
 export const mpDiscoveredModelSchema = z.object({
   modelKey: z.string(),
-  /** text | vision | image | video | audio | asr | embedding | other */
+  /** text | vision | image | video | audio | music | asr | embedding | threeD */
   kind: z.string(),
   vision: z.boolean(),
   endpoints: z.array(z.string()),
@@ -789,6 +790,7 @@ export const mpPlatformCapabilities = [
   "asr",
   "audio",
   "embedding",
+  "threeD",
 ] as const;
 export type MpPlatformCapability = (typeof mpPlatformCapabilities)[number];
 
@@ -800,6 +802,7 @@ export const mpPlatformCapabilityLabels: Record<MpPlatformCapability, string> = 
   asr: "语音识别",
   audio: "语音合成",
   embedding: "向量",
+  threeD: "3D",
 };
 
 export const mpPlatformLimitsSchema = z.object({
@@ -1044,7 +1047,16 @@ export const modelPlazaAdminEndpoints = {
       keyword: z.string().trim().max(128).default(""),
       provider: z.string().trim().max(24).default(""),
       category: z
-        .enum(["ALL", "text", "image", "video", "audio", "embedding", "other"])
+        .enum([
+          "ALL",
+          "text",
+          "image",
+          "video",
+          "audio",
+          "embedding",
+          "threeD",
+          "other",
+        ])
         .default("ALL"),
       enabled: z.enum(["ALL", "ON", "OFF"]).default("ALL"),
     }),

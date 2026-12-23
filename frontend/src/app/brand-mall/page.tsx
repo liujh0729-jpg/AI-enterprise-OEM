@@ -4,6 +4,7 @@ import { Button, List, Space, Tag } from "antd";
 import { useRouter } from "next/navigation";
 import { BRAND_SHOP_STATUS_LABELS } from "@enterprise/contracts";
 import { EmptyState, Panel, TabStrip } from "@/components/ui/panel";
+import { useI18n } from "@/lib/i18n/i18n";
 import { moneyCny } from "@/lib/money";
 import {
   useBrandShopDetails,
@@ -41,6 +42,7 @@ export default function BrandOverviewPage() {
 
 function BrandOverview() {
   const router = useRouter();
+  const { t } = useI18n();
   const { shopId, shop, shops, meta, selectShop } = useBrandScope();
   const shopsQuery = useBrandShops();
   const shopIds = useMemo(() => shops.map((item) => item.id), [shops]);
@@ -56,7 +58,7 @@ function BrandOverview() {
         title="我的商城"
         extra={
           <span className="muted text-12">
-            配额 {meta?.shopCount ?? 0}/{meta?.shopQuota ?? "—"}
+            {t("配额")} {meta?.shopCount ?? 0}/{meta?.shopQuota ?? "—"}
           </span>
         }
       >
@@ -85,14 +87,14 @@ function BrandOverview() {
           title="今日看板"
           titleExtra={
             <Space size={6}>
-              <span className="muted text-12">店铺</span>
+              <span className="muted text-12">{t("店铺")}</span>
               <strong>{shop.name}</strong>
               <StatusTag meta={meta} kind="shop" value={shop.status} />
             </Space>
           }
           extra={
             <Button size="small" onClick={() => router.push(withShop("/brand-mall/setting", shopId))}>
-              店铺设置
+              {t("店铺设置")}
             </Button>
           }
         >
@@ -126,7 +128,7 @@ function BrandOverview() {
             type="link"
             onClick={() => router.push(withShop("/brand-mall/goods", shopId))}
           >
-            去商品管理
+            {t("去商品管理")}
           </Button>
         }
       >
@@ -145,7 +147,7 @@ function BrandOverview() {
                       router.push(withShop(`/brand-mall/goods?keyword=${encodeURIComponent(row.title)}`, shopId))
                     }
                   >
-                    查看商品
+                    {t("查看商品")}
                   </Button>,
                 ]}
               >
@@ -158,7 +160,7 @@ function BrandOverview() {
                   }
                   description={
                     <span className="muted text-12">
-                      销量 {row.sales} · 销售额 {moneyCny(row.amount)}
+                      {t("销量")} {row.sales} · {t("销售额")} {moneyCny(row.amount)}
                     </span>
                   }
                 />
@@ -173,7 +175,7 @@ function BrandOverview() {
                 type="primary"
                 onClick={() => router.push(withShop("/brand-mall/goods", shopId))}
               >
-                去上架商品
+                {t("去上架商品")}
               </Button>
             }
           />
@@ -192,16 +194,17 @@ function BrandOverview() {
 /** 未上线 / 被停服时把原因和「去哪儿改」说清楚，而不是只在卡片上挂个灰徽标。 */
 function OfflineNotice({ status, shopId }: { status: string; shopId: number }) {
   const router = useRouter();
+  const { t } = useI18n();
   const text =
     status === "SUSPENDED"
-      ? "店铺被平台停服，顾客端已无法下单。请联系平台核实原因后恢复。"
+      ? t("店铺被平台停服，顾客端已无法下单。请联系平台核实原因后恢复。")
       : status === "CLOSED"
-        ? "店铺已关闭，商品与订单仍保留，重新开业即可恢复顾客端。"
-        : "店铺还没正式营业：完成上方上线自检的所有项目后，在店铺设置里点「开始营业」。";
+        ? t("店铺已关闭，商品与订单仍保留，重新开业即可恢复顾客端。")
+        : t("店铺还没正式营业：完成上方上线自检的所有项目后，在店铺设置里点「开始营业」。");
   return (
     <Space orientation="vertical" size={8} style={{ width: "100%" }}>
       <span className="muted text-12">
-        当前状态：{BRAND_SHOP_STATUS_LABELS[status] ?? status}
+        {t("当前状态：")}{BRAND_SHOP_STATUS_LABELS[status] ? t(BRAND_SHOP_STATUS_LABELS[status]) : status}
       </span>
       <span>{text}</span>
       <div>
@@ -212,7 +215,7 @@ function OfflineNotice({ status, shopId }: { status: string; shopId: number }) {
             router.push(withShop(status === "CLOSED" ? "/brand-mall/setting" : "/brand-mall", shopId))
           }
         >
-          {status === "CLOSED" ? "去重新开业" : "去上线自检"}
+          {status === "CLOSED" ? t("去重新开业") : t("去上线自检")}
         </Button>
       </div>
     </Space>

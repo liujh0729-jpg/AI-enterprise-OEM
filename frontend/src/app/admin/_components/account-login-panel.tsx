@@ -16,7 +16,9 @@ import { Notice, Panel } from "@/components/ui/panel";
 import {
   accountSettingsApi,
   type AccountSettingsDraft,
-  type LoginMethod,
+  type LoginMode,
+  type MailProtocol,
+  type PasswordResetMode,
   type RegisterMode,
 } from "@/api/account-settings";
 import { gapsApi, gapsPublicApi, type TermsDocument } from "@/api/gaps";
@@ -30,16 +32,48 @@ const REGISTER_OPTIONS: { label: string; value: RegisterMode }[] = [
   { label: "手机号", value: "PHONE" },
 ];
 
-const LOGIN_OPTIONS: { label: string; value: LoginMethod }[] = [
-  { label: "常规登录（账号 + 密码）", value: "PASSWORD" },
-  { label: "邮箱验证码", value: "EMAIL_CODE" },
-  { label: "手机验证码", value: "SMS_CODE" },
-  { label: "微信扫码", value: "WECHAT" },
+const LOGIN_MODE_OPTIONS: { label: string; value: LoginMode; hint: string }[] = [
+  {
+    label: "手机验证码登录",
+    value: "SMS_CODE",
+    hint: "用户输入手机号 + 短信验证码登录",
+  },
+  {
+    label: "邮箱验证码登录",
+    value: "EMAIL_CODE",
+    hint: "用户输入邮箱 + 邮箱验证码登录",
+  },
+  {
+    label: "普通验证码登录",
+    value: "CAPTCHA",
+    hint: "用户输入账号 + 密码 + 图形验证码登录",
+  },
+  {
+    label: "无需验证码登录",
+    value: "PASSWORD",
+    hint: "用户输入账号 + 密码直接登录",
+  },
+];
+
+const PASSWORD_RESET_OPTIONS: { label: string; value: PasswordResetMode; hint: string }[] = [
+  {
+    label: "发送密码重置邮件",
+    value: "EMAIL",
+    hint: "用户在找回密码页输入邮箱，系统发送一次性重置链接（需先配置 SMTP）",
+  },
+  {
+    label: "输入旧密码重置",
+    value: "OLD_PASSWORD",
+    hint: "用户在找回密码页输入账号、旧密码和新密码直接重置",
+  },
 ];
 
 type FormValues = {
   registerModes: RegisterMode[];
-  loginMethods: LoginMethod[];
+  loginMode: LoginMode;
+  passwordResetMode: PasswordResetMode;
+  mailProtocol: MailProtocol;
+  resetLinkBase?: string;
   smtp: {
     host?: string;
     port?: number;
@@ -92,19 +126,21 @@ export function AccountLoginPanel() {
   const wechatReady =
     !!data?.loginAvailability.WECHAT ||
     !!(wechat?.appId && (wechat?.appSecret || data?.wechat.configured));
-  const loginMethods =
-    Form.useWatch("loginMethods", form) ?? data?.loginMethods ?? [];
-  const passwordLogin = loginMethods.includes("PASSWORD");
-  const emailRecovery =
-    passwordLogin && loginMethods.includes("EMAIL_CODE") && emailReady;
-  const smsRecovery =
-    passwordLogin && loginMethods.includes("SMS_CODE") && phoneReady;
+  const passwordResetMode: PasswordResetMode =
+    Form.useWatch("passwordResetMode", form) ??
+    data?.passwordResetMode ??
+    "OLD_PASSWORD";
+  const emailRecovery = passwordResetMode === "EMAIL" && emailReady;
+  const oldPasswordRecovery = passwordResetMode === "OLD_PASSWORD";
 
   useEffect(() => {
     if (!data) return;
     form.setFieldsValue({
       registerModes: data.registerModes,
-      loginMethods: data.loginMethods,
+      loginMode: data.loginMode,
+      passwordResetMode: data.passwordResetMode,
+      mailProtocol: data.mailProtocol,
+      resetLinkBase: data.resetLinkBase,
       smtp: {
         host: data.smtp.host,
         port: data.smtp.port ?? 465,
@@ -132,7 +168,10 @@ export function AccountLoginPanel() {
   const onSubmit = async (values: FormValues) => {
     const draft: AccountSettingsDraft = {
       registerModes: values.registerModes,
-      loginMethods: values.loginMethods,
+      loginMode: values.loginMode,
+      passwordResetMode: values.passwordResetMode,
+      mailProtocol: values.mailProtocol,
+      policy: { resetLinkBase: (values.resetLinkBase || "").trim() },
     };
     const s = values.smtp;
     if (s?.host && s?.user && s?.from) {
@@ -184,9 +223,10 @@ export function AccountLoginPanel() {
         titleBadge={<span className="text-12 muted">保存即生效</span>}
       >
         <Notice variant="info">
-          这里控制登录页与注册页展示哪些入口。邮箱通道未配置时，邮箱注册 /
-          邮箱验证码登录不可用； 手机通道未配置时，手机号注册 /
-          手机验证码登录不可用；微信参数未配置时，微信扫码不可用。
+          这里控制登录页与找回密码页展示哪些入口。登录方式为单选：平台管理员从手机验证码、
+          邮箱验证码、普通验证码（图形验证码）、无需验证码四种里选定一种供用户登录；
+          微信扫码作为独立入口，配置并启用后可同时展示。
+          密码重置方式同样单选：发送密码重置邮件（需配置 SMTP）或输入旧密码重置。
           敏感项加密保存，留空表示保留原值，只回显「已配置」。
         </Notice>
         <Form<FormValues>
@@ -220,35 +260,74 @@ export function AccountLoginPanel() {
           </section>
 
           <section style={{ marginBottom: 20 }}>
-            <strong style={{ fontSize: 13 }}>登录方式</strong>
+            <strong style={{ fontSize: 13 }}>登录方式（单选）</strong>
             <div className="text-12 muted" style={{ margin: "4px 0 8px" }}>
-              登录页只渲染勾选的方式；依赖未满足的方式自动禁用。
+              平台管理员从下面四种方式里选择一种，登录页只展示该方式；依赖未满足的方式自动禁用。
             </div>
             <Form.Item
-              name="loginMethods"
-              rules={[
-                { type: "array", min: 1, message: "至少保留一种登录方式" },
-              ]}
+              name="loginMode"
+              rules={[{ required: true, message: "请选择一种登录方式" }]}
               style={{ marginBottom: 0 }}
             >
-              <Checkbox.Group
-                options={LOGIN_OPTIONS.map((option) => ({
-                  ...option,
-                  disabled:
-                    (option.value === "EMAIL_CODE" && !emailReady) ||
-                    (option.value === "SMS_CODE" && !phoneReady) ||
-                    (option.value === "WECHAT" && !wechatReady),
-                }))}
-              />
+              <Radio.Group>
+                <Space direction="vertical" size={6}>
+                  {LOGIN_MODE_OPTIONS.map((option) => (
+                    <Radio
+                      key={option.value}
+                      value={option.value}
+                      disabled={
+                        (option.value === "EMAIL_CODE" && !emailReady) ||
+                        (option.value === "SMS_CODE" && !phoneReady)
+                      }
+                    >
+                      {option.label}
+                      <span className="text-12 muted" style={{ marginLeft: 8 }}>
+                        {option.hint}
+                      </span>
+                    </Radio>
+                  ))}
+                </Space>
+              </Radio.Group>
+            </Form.Item>
+            <Form.Item
+              name={["wechat", "enabled"]}
+              valuePropName="checked"
+              style={{ marginTop: 12, marginBottom: 0 }}
+            >
+              <Checkbox disabled={!wechatReady}>
+                同时展示「微信扫码登录」入口
+                {wechatReady ? "" : "（需先在下方配置微信参数）"}
+              </Checkbox>
             </Form.Item>
           </section>
 
           <section style={{ marginBottom: 20 }}>
-            <strong style={{ fontSize: 13 }}>找回密码 / 验证码设密</strong>
+            <strong style={{ fontSize: 13 }}>密码重置方式（单选）</strong>
             <div className="text-12 muted" style={{ margin: "4px 0 8px" }}>
-              与登录方式同源：未勾选「常规登录」时整体关闭；关闭邮箱 /
-              手机验证码会同步关闭对应找回入口。
+              平台管理员选择用户「忘记密码」时使用的方式；登录页的「忘记密码？」入口据此显示。
             </div>
+            <Form.Item
+              name="passwordResetMode"
+              rules={[{ required: true, message: "请选择一种密码重置方式" }]}
+              style={{ marginBottom: 8 }}
+            >
+              <Radio.Group>
+                <Space direction="vertical" size={6}>
+                  {PASSWORD_RESET_OPTIONS.map((option) => (
+                    <Radio
+                      key={option.value}
+                      value={option.value}
+                      disabled={option.value === "EMAIL" && !emailReady}
+                    >
+                      {option.label}
+                      <span className="text-12 muted" style={{ marginLeft: 8 }}>
+                        {option.hint}
+                      </span>
+                    </Radio>
+                  ))}
+                </Space>
+              </Radio.Group>
+            </Form.Item>
             <div
               style={{
                 display: "flex",
@@ -257,39 +336,43 @@ export function AccountLoginPanel() {
                 marginBottom: 8,
               }}
             >
-              <Tag color={passwordLogin ? "green" : "default"}>
-                {passwordLogin ? "常规登录已开启" : "常规登录未开启"}
-              </Tag>
               <Tag color={emailRecovery ? "green" : "default"}>
-                邮箱找回：{emailRecovery ? "可用" : "不可用"}
+                发送重置邮件：{emailRecovery ? "可用" : "不可用"}
               </Tag>
-              <Tag color={smsRecovery ? "green" : "default"}>
-                手机找回：{smsRecovery ? "可用" : "不可用"}
+              <Tag color={oldPasswordRecovery ? "green" : "default"}>
+                输入旧密码重置：{oldPasswordRecovery ? "可用" : "不可用"}
               </Tag>
             </div>
-            {!passwordLogin ? (
+            {passwordResetMode === "EMAIL" && !emailReady ? (
               <Notice variant="warn">
-                未勾选「常规登录（账号 +
-                密码）」：登录页不显示「忘记密码」，账号安全页也不能用验证码设置密码。
-              </Notice>
-            ) : !emailRecovery && !smsRecovery ? (
-              <Notice variant="warn">
-                当前没有可用的找回通道：登录页不显示「忘记密码」。请勾选邮箱 /
-                手机验证码登录并配好对应通道。
+                选择发送密码重置邮件前，请先配置下方邮箱（SMTP）。
               </Notice>
             ) : null}
           </section>
 
           <section style={{ marginBottom: 20 }}>
-            <strong style={{ fontSize: 13 }}>邮箱（SMTP）</strong>
+            <strong style={{ fontSize: 13 }}>平台服务邮箱（发信 SMTP）</strong>
             <div style={{ margin: "6px 0 10px" }}>
               <Tag color={data?.smtp.configured ? "green" : "default"}>
                 {data?.smtp.configured ? "已配置" : "未配置"}
               </Tag>
             </div>
+            <Form.Item name="mailProtocol" label="邮箱协议">
+              <Radio.Group
+                options={[
+                  { label: "SMTP（发信，重置邮件 / 验证码）", value: "SMTP" },
+                  { label: "POP3（收信预留）", value: "POP3" },
+                  { label: "IMAP（收信预留）", value: "IMAP" },
+                ]}
+              />
+            </Form.Item>
+            <div className="text-12 muted" style={{ marginBottom: 10 }}>
+              密码重置邮件与邮箱验证码通过 SMTP 发信；POP3 / IMAP 仅保存平台邮箱协议选择，
+              不影响发信（收信使用平台「AI 邮箱服务」里的各账号配置）。
+            </div>
             {!data?.smtp.configured ? (
               <Notice variant="warn">
-                尚未配置 SMTP：邮箱注册、邮箱验证码登录、邮箱找回密码均不可用。
+                尚未配置 SMTP：邮箱注册、邮箱验证码登录、发送密码重置邮件均不可用。
               </Notice>
             ) : null}
             <div
@@ -337,6 +420,22 @@ export function AccountLoginPanel() {
               <Input
                 placeholder="企业服务台 <no-reply@example.com>"
                 maxLength={200}
+              />
+            </Form.Item>
+            <Form.Item
+              name="resetLinkBase"
+              label="重置链接前缀（可选）"
+              extra="例如 https://www.example.com；留空时使用站点设置里的站点域名，都未配置时使用用户访问找回密码页时的当前域名。"
+              rules={[
+                {
+                  pattern: /^(https?:\/\/\S+)?$/,
+                  message: "请填写以 http:// 或 https:// 开头的站点地址",
+                },
+              ]}
+            >
+              <Input
+                placeholder="例如 https://www.example.com"
+                maxLength={300}
               />
             </Form.Item>
           </section>
@@ -444,14 +543,6 @@ export function AccountLoginPanel() {
                     ? "输入新的 AppSecret"
                     : "微信开放平台 AppSecret"
                 }
-              />
-            </Form.Item>
-            <Form.Item name={["wechat", "enabled"]} label="启用微信扫码登录">
-              <Radio.Group
-                options={[
-                  { label: "启用（登录页出现「微信扫码」入口）", value: true },
-                  { label: "不启用（不展示该入口）", value: false },
-                ]}
               />
             </Form.Item>
             <Form.Item

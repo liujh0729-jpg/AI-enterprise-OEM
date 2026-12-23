@@ -7,11 +7,13 @@ import {
   type AccountAgreements,
   type WechatProfileInput,
 } from './account.service';
+import * as bcrypt from 'bcryptjs';
 import {
   AccountSettingsService,
   type LoginMethod,
   type WechatSettings,
 } from './account-settings.service';
+import type { CaptchaService } from './captcha.service';
 import type { NotifyChannelService } from './notify-channel.service';
 import { stub } from '../../test/doubles';
 
@@ -47,6 +49,8 @@ const accountRow = (overrides: Record<string, unknown> = {}) => ({
 const settingsOf = (overrides: Record<string, unknown> = {}) =>
   stub<AccountSettingsService>({
     loginMethods: jest.fn(async () => ['PASSWORD'] as LoginMethod[]),
+    loginMode: jest.fn(async () => 'PASSWORD' as const),
+    passwordResetMode: jest.fn(async () => 'OLD_PASSWORD' as const),
     registerModes: jest.fn(async () => ['USERNAME']),
     channelAvailability: jest.fn(async () => ({
       USERNAME: true,
@@ -114,6 +118,7 @@ const makeAccount = (deps: {
   channels?: ReturnType<typeof channelsOf>;
   points?: { grantOnRegister: jest.Mock };
   agreements?: AccountAgreements;
+  captcha?: { assertValid: jest.Mock };
 }) =>
   new AccountService(
     deps.prisma ?? prismaOf(),
@@ -121,6 +126,7 @@ const makeAccount = (deps: {
     stub<NotifyChannelService>(deps.channels ?? channelsOf()),
     deps.points ? stub(deps.points) : undefined,
     deps.agreements,
+    deps.captcha ? stub<CaptchaService>(deps.captcha) : undefined,
   );
 
 // ---------- 设置服务：登录方式 / 微信 ----------
@@ -194,6 +200,161 @@ describe('账户设置：登录方式与微信', () => {
     expect(saved.appSecretCipher).not.toContain('secret-value');
     expect(settings.wechatSecret(saved)).toBe('secret-value');
     expect(await settings.wechatConfigured()).toBe(true);
+  });
+});
+
+describe('账户设置：单选登录方式与密码重置方式', () => {
+  it('默认主登录方式为普通密码登录，默认密码重置方式为旧密码重置', async () => {
+    const settings = new AccountSettingsService(settingsPrisma());
+    expect(await settings.loginMode()).toBe('PASSWORD');
+    expect(await settings.passwordResetMode()).toBe('OLD_PASSWORD');
+  });
+
+  it('保存登录方式时拒绝未配通道的验证码方式，并同步 loginMethods', async () => {
+    const settings = new AccountSettingsService(settingsPrisma());
+    await expect(
+      settings.saveLoginMode('EMAIL_CODE', {
+        PASSWORD: true,
+        EMAIL_CODE: false,
+        SMS_CODE: false,
+        WECHAT: false,
+      }),
+    ).rejects.toBeInstanceOf(BusinessException);
+    await settings.saveLoginMode('CAPTCHA', {
+      PASSWORD: true,
+      EMAIL_CODE: true,
+      SMS_CODE: true,
+      WECHAT: true,
+    });
+    expect(await settings.loginMode()).toBe('CAPTCHA');
+    expect(await settings.loginMethods()).toEqual(['PASSWORD']);
+  });
+
+  it('保存密码重置方式：邮件方式要求 SMTP 已配置', async () => {
+    const settings = new AccountSettingsService(settingsPrisma());
+    await expect(
+      settings.savePasswordResetMode('EMAIL', {
+        PASSWORD: true,
+        EMAIL_CODE: false,
+        SMS_CODE: false,
+        WECHAT: false,
+      }),
+    ).rejects.toBeInstanceOf(BusinessException);
+    await settings.saveSmtp({
+      host: 'smtp.example.com',
+      port: 465,
+      secure: true,
+      user: 'noreply@example.com',
+      from: 'noreply@example.com',
+      password: 'secret',
+    });
+    await settings.savePasswordResetMode('EMAIL', {
+      PASSWORD: true,
+      EMAIL_CODE: true,
+      SMS_CODE: false,
+      WECHAT: false,
+    });
+    expect(await settings.passwordResetMode()).toBe('EMAIL');
+    expect((await settings.passwordRecoveryAvailability()).EMAIL).toBe(true);
+  });
+});
+
+describe('普通验证码登录与旧密码重置', () => {
+  it('选择普通验证码登录时登录必须校验图形验证码', async () => {
+    const assertValid = jest.fn(async () => {
+      throw new BusinessException(ErrorCode.BAD_REQUEST, '图形验证码不正确');
+    });
+    const account = makeAccount({
+      settings: settingsOf({
+        loginMode: jest.fn(async () => 'CAPTCHA'),
+      }),
+      captcha: { assertValid },
+    });
+    await expect(
+      account.login(
+        'alice',
+        'secret123',
+        {},
+        { captchaId: 'id', captchaCode: '1234' },
+      ),
+    ).rejects.toThrow('图形验证码不正确');
+    expect(assertValid).toHaveBeenCalledWith('id', '1234');
+  });
+
+  it('非验证码登录模式不校验图形验证码', async () => {
+    const assertValid = jest.fn(async () => undefined);
+    const account = makeAccount({
+      settings: settingsOf({
+        loginMode: jest.fn(async () => 'PASSWORD'),
+      }),
+      captcha: { assertValid },
+      prisma: prismaOf({
+        account: {
+          findFirst: jest.fn(async () => accountRow()),
+          update: jest.fn(async () => accountRow()),
+        },
+      }),
+    });
+    await expect(account.login('alice', 'wrong', {})).rejects.toBeInstanceOf(
+      BusinessException,
+    );
+    expect(assertValid).not.toHaveBeenCalled();
+  });
+
+  it('旧密码重置：管理员未开启时拒绝', async () => {
+    const account = makeAccount({
+      settings: settingsOf({
+        passwordResetMode: jest.fn(async () => 'EMAIL'),
+      }),
+    });
+    await expect(
+      account.resetPasswordByOldPassword('alice', 'oldpass123', 'newpass123'),
+    ).rejects.toBeInstanceOf(BusinessException);
+  });
+
+  it('旧密码重置：旧密码正确时写入新密码并递增 tokenVersion', async () => {
+    const passwordHash = await bcrypt.hash('oldpass123', 4);
+    const update = jest.fn(async () => accountRow({ tokenVersion: 1 }));
+    const account = makeAccount({
+      settings: settingsOf({
+        passwordResetMode: jest.fn(async () => 'OLD_PASSWORD'),
+      }),
+      prisma: prismaOf({
+        account: {
+          findFirst: jest.fn(async () => accountRow({ passwordHash })),
+          update,
+        },
+      }),
+    });
+    await account.resetPasswordByOldPassword(
+      'alice',
+      'oldpass123',
+      'newpass123',
+    );
+    expect(update).toHaveBeenCalledWith({
+      where: { id: 1 },
+      data: expect.objectContaining({ tokenVersion: { increment: 1 } }),
+    });
+  });
+
+  it('旧密码重置：旧密码错误时拒绝且不改密', async () => {
+    const passwordHash = await bcrypt.hash('oldpass123', 4);
+    const update = jest.fn(async () => accountRow({ tokenVersion: 1 }));
+    const account = makeAccount({
+      settings: settingsOf({
+        passwordResetMode: jest.fn(async () => 'OLD_PASSWORD'),
+      }),
+      prisma: prismaOf({
+        account: {
+          findFirst: jest.fn(async () => accountRow({ passwordHash })),
+          update,
+        },
+      }),
+    });
+    await expect(
+      account.resetPasswordByOldPassword('alice', 'wrongpass', 'newpass123'),
+    ).rejects.toBeInstanceOf(BusinessException);
+    expect(update).not.toHaveBeenCalled();
   });
 });
 

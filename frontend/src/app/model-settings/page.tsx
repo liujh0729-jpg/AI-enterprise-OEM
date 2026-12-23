@@ -39,6 +39,7 @@ import {
 } from "@enterprise/contracts";
 import { contentApi } from "@/api/content";
 import { Notice, PageHero, Panel } from "@/components/ui/panel";
+import { useI18n } from "@/lib/i18n/i18n";
 
 type SlotDraft = { channelId: number; model: string };
 type Draft = Record<string, SlotDraft>;
@@ -68,6 +69,7 @@ export default function ModelSettingsPage() {
   const capabilities = useCapabilities();
   const aipddOff = aipddDisabled(capabilities);
   const { message } = App.useApp();
+  const { t } = useI18n();
   const [settings, setSettings] = useState<ContentSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -111,11 +113,11 @@ export default function ModelSettingsPage() {
       applySettings(result);
       setError("");
     } catch (caught) {
-      setError((caught as Error).message || "模型设置加载失败");
+      setError((caught as Error).message || t("模型设置加载失败"));
     } finally {
       setLoading(false);
     }
-  }, [applySettings]);
+  }, [applySettings, t]);
 
   const loadModels = useCallback(
     async (channelId: number, force = false) => {
@@ -129,13 +131,13 @@ export default function ModelSettingsPage() {
         setModels((prev) => ({ ...prev, [channelId]: [] }));
         setModelErrors((prev) => ({
           ...prev,
-          [channelId]: (caught as Error).message || "模型列表读取失败",
+          [channelId]: (caught as Error).message || t("模型列表读取失败"),
         }));
       } finally {
         setLoadingModels((prev) => ({ ...prev, [channelId]: false }));
       }
     },
-    [loadingModels, models],
+    [loadingModels, models, t],
   );
 
   useEffect(() => {
@@ -161,22 +163,22 @@ export default function ModelSettingsPage() {
           providerOfChannel(channel),
         );
         const reason = !supported
-          ? "平台管理员已关闭该算力渠道"
-          : channel.unavailableReason || "不可用";
+          ? t("平台管理员已关闭该算力渠道")
+          : channel.unavailableReason || t("不可用");
         return {
           value: channel.id,
           label:
             channel.id === 0
               ? "AIPDD"
               : channel.id === -1
-                ? "LocalAPI（本站模型广场，免 Key）"
+                ? t(CONTENT_CHANNEL_PROVIDER_LABELS.localapi)
                 : channel.available
                   ? channel.name
                   : `${channel.name}（${reason}）`,
           disabled: !channel.available,
         };
       }),
-    [settings],
+    [settings, t],
   );
 
   /** 平台管理员关闭的算力渠道不渲染在「渠道」卡片里（不显示、也选不到）。 */
@@ -212,10 +214,10 @@ export default function ModelSettingsPage() {
         },
       });
       if (result) applySettings(result);
-      message.success("已保存模型设置");
+      message.success(t("已保存模型设置"));
       window.dispatchEvent(new Event("access-setup:changed"));
     } catch (caught) {
-      message.error((caught as Error).message || "保存失败");
+      message.error((caught as Error).message || t("保存失败"));
     } finally {
       setSaving(false);
     }
@@ -231,7 +233,7 @@ export default function ModelSettingsPage() {
       return [
         {
           value: "aipdd" as ContentChannelProvider,
-          label: CONTENT_CHANNEL_PROVIDER_LABELS.aipdd,
+          label: t(CONTENT_CHANNEL_PROVIDER_LABELS.aipdd),
         },
       ];
     }
@@ -247,9 +249,9 @@ export default function ModelSettingsPage() {
     ];
     return values.map((value) => ({
       value,
-      label: CONTENT_CHANNEL_PROVIDER_LABELS[value],
+      label: t(CONTENT_CHANNEL_PROVIDER_LABELS[value]),
     }));
-  }, [editing, settings]);
+  }, [editing, settings, t]);
 
   const openChannelModal = (channel: ContentModelChannel | null) => {
     setEditing(channel);
@@ -348,12 +350,12 @@ export default function ModelSettingsPage() {
           asrApiKey: form.asrApiKey,
         },
       });
-      if (!result) throw new Error("连通测试没有返回结果");
+      if (!result) throw new Error(t("连通测试没有返回结果"));
       if (result.ok) message.success(result.message);
       else message.warning(result.message);
       if (editing?.id) await reload();
     } catch (caught) {
-      message.error((caught as Error).message || "连通测试失败");
+      message.error((caught as Error).message || t("连通测试失败"));
     } finally {
       setTesting(false);
     }
@@ -373,7 +375,7 @@ export default function ModelSettingsPage() {
         },
       });
       setModalOpen(false);
-      message.success("渠道已保存");
+      message.success(t("渠道已保存"));
       setModels({});
       // 保存后立刻用已落库的凭据校验一次：通过才会被允许选为默认模型
       if (saved?.id) {
@@ -382,17 +384,17 @@ export default function ModelSettingsPage() {
             body: { id: saved.id, provider: saved.provider },
           });
           if (checked?.ok) message.success(checked.message);
-          else message.warning(checked?.message || "连通校验未通过");
+          else message.warning(checked?.message || t("连通校验未通过"));
         } catch (caught) {
           message.warning(
-            (caught as Error).message || "连通校验未通过，渠道暂不可选",
+            (caught as Error).message || t("连通校验未通过，渠道暂不可选"),
           );
         }
       }
       await reload();
       window.dispatchEvent(new Event("access-setup:changed"));
     } catch (caught) {
-      message.error((caught as Error).message || "渠道保存失败");
+      message.error((caught as Error).message || t("渠道保存失败"));
     } finally {
       setSavingChannel(false);
     }
@@ -401,11 +403,11 @@ export default function ModelSettingsPage() {
   const removeChannel = async (channel: ContentModelChannel) => {
     try {
       await contentApi.removeChannel({ params: { id: String(channel.id) } });
-      message.success("渠道已删除");
+      message.success(t("渠道已删除"));
       setModels({});
       await reload();
     } catch (caught) {
-      message.error((caught as Error).message || "删除失败");
+      message.error((caught as Error).message || t("删除失败"));
     }
   };
 
@@ -439,13 +441,13 @@ export default function ModelSettingsPage() {
               void reload();
             }}
           >
-            刷新
+            {t("刷新")}
           </Button>
         }
       />
 
       {error ? (
-        <Notice variant="error">{`模型设置加载失败：${error}`}</Notice>
+        <Notice variant="error">{`${t("模型设置加载失败")}: ${error}`}</Notice>
       ) : null}
       {loading ? <Skeleton active paragraph={{ rows: 8 }} /> : null}
 
@@ -453,12 +455,12 @@ export default function ModelSettingsPage() {
         <>
           {!aipddOff && !aipdd?.configured ? (
             <Notice variant="info">
-              当前登录账号还没有 API Key，AIPDD 渠道暂时不可用。
+              {t("当前登录账号还没有 API Key，AIPDD 渠道暂时不可用。")}
               <Link href="/developer/keys">
                 {" "}
-                去「API Key 管理」生成一把 sk- Key
+                {t("去「API Key 管理」生成一把 sk- Key")}
               </Link>
-              ，回来刷新即可。
+              {t("，回来刷新即可。")}
             </Notice>
           ) : null}
 
@@ -466,8 +468,7 @@ export default function ModelSettingsPage() {
             title="渠道"
             titleExtra={
               <span className="text-12 muted">
-                AIPDD 使用当前账号的 API Key（在「API Key
-                管理」维护）；其余渠道的 Key 加密保存在本系统
+                {t("AIPDD 使用当前账号的 API Key（在「API Key 管理」维护）；其余渠道的 Key 加密保存在本系统")}
               </span>
             }
             extra={
@@ -476,7 +477,7 @@ export default function ModelSettingsPage() {
                   icon={<PlusOutlined aria-hidden />}
                   onClick={() => openChannelModal(null)}
                 >
-                  新增渠道
+                  {t("新增渠道")}
                 </Button>
               ) : null
             }
@@ -484,17 +485,14 @@ export default function ModelSettingsPage() {
             <div style={{ display: "grid", gap: 14 }}>
               {settings.policy.allowCustom ? null : (
                 <Notice variant="info">
-                  平台已关闭新增自定义 OpenAI
-                  兼容渠道，已有渠道仍可使用。你可以继续使用 AIPDD（
-                  <Link href="/developer/keys">管理 API Key</Link>
-                  ）或 LocalAPI；需要接入新的自建网关，请联系平台管理员开启。
+                  {t("平台已关闭新增自定义 OpenAI 兼容渠道，已有渠道仍可使用。你可以继续使用 AIPDD（")}
+                  <Link href="/developer/keys">{t("管理 API Key")}</Link>
+                  {t("）或 LocalAPI；需要接入新的自建网关，请联系平台管理员开启。")}
                 </Notice>
               )}
               {!aipddOff && !aipddSupported ? (
                 <Notice variant="warn">
-                  平台管理员已关闭 AIPDD 算力渠道，模型设置里暂时选不到
-                  AIPDD；「API Key 管理」里的 AIPDD Key
-                  仍可用于其它功能（如业务服务）。
+                  {t("平台管理员已关闭 AIPDD 算力渠道，模型设置里暂时选不到 AIPDD；「API Key 管理」里的 AIPDD Key 仍可用于其它功能（如业务服务）。")}
                 </Notice>
               ) : null}
               {aipddSupported ? (
@@ -511,17 +509,16 @@ export default function ModelSettingsPage() {
                     <span className="text-12">
                       {aipdd?.configured
                         ? `API Key ${aipdd.keyMasked}`
-                        : "当前账号未生成 API Key"}
+                        : t("当前账号未生成 API Key")}
                     </span>
                   </Space>
                   <div className="text-12 muted" style={{ marginTop: 6 }}>
-                    AIPDD 渠道：模型都从这里拉取，使用当前登录账号在「API Key
-                    管理」里的同源 API Key。
+                    {t("AIPDD 渠道：模型都从这里拉取，使用当前登录账号在「API Key 管理」里的同源 API Key。")}
                     {aipdd?.configured ? null : (
                       <>
                         {" "}
-                        <Link href="/developer/keys">去生成一把 sk- Key</Link>
-                        ，回来刷新即可；不需要为渠道单独配置。
+                        <Link href="/developer/keys">{t("去生成一把 sk- Key")}</Link>
+                        {t("，回来刷新即可；不需要为渠道单独配置。")}
                       </>
                     )}
                   </div>
@@ -538,12 +535,11 @@ export default function ModelSettingsPage() {
                 >
                   <Space size={8} wrap>
                     <Tag color="geekblue">LocalAPI</Tag>
-                    <span className="muted text-12">本站模型广场 · 免 Key</span>
-                    <Tag color="green">可直接选择</Tag>
+                    <span className="muted text-12">{t("本站模型广场 · 免 Key")}</span>
+                    <Tag color="green">{t("可直接选择")}</Tag>
                   </Space>
                   <div className="text-12 muted" style={{ marginTop: 6 }}>
-                    使用本站「模型广场」统一上架的模型，不需要你生成任何 API
-                    Key；每次调用按目录价扣积分，余额不足会被拒绝。
+                    {t("使用本站「模型广场」统一上架的模型，不需要你生成任何 API Key；每次调用按目录价扣积分，余额不足会被拒绝。")}
                   </div>
                 </div>
               ) : null}
@@ -567,29 +563,29 @@ export default function ModelSettingsPage() {
                   >
                     <Space size={8} wrap>
                       <Tag>
-                        {CONTENT_CHANNEL_PROVIDER_LABELS[channel.provider]}
+                        {t(CONTENT_CHANNEL_PROVIDER_LABELS[channel.provider])}
                       </Tag>
                       {channel.provider === "custom" &&
                       presetTypeOf(channel.preset) ? (
-                        <Tag color="blue">{presetTypeOf(channel.preset)}</Tag>
+                        <Tag color="blue">{t(presetTypeOf(channel.preset))}</Tag>
                       ) : null}
                       <span>{channel.name}</span>
                       <span className="muted text-12">{channel.baseUrl}</span>
                       <span className="text-12">
                         {channel.keyMasked
                           ? `Key ${channel.keyMasked}`
-                          : "未保存 Key"}
+                          : t("未保存 Key")}
                       </span>
                       {channel.verified ? (
-                        <Tag color="green">已校验</Tag>
+                        <Tag color="green">{t("已校验")}</Tag>
                       ) : (
-                        <Tag color="orange">未校验</Tag>
+                        <Tag color="orange">{t("未校验")}</Tag>
                       )}
                       {channel.provider === "volcengine" ? (
                         <span className="text-12">
                           {channel.asrKeyMasked
                             ? `ASR Key ${channel.asrKeyMasked}`
-                            : "ASR Key 未配置"}
+                            : t("ASR Key 未配置")}
                         </span>
                       ) : null}
                     </Space>
@@ -605,38 +601,38 @@ export default function ModelSettingsPage() {
                               },
                             });
                             if (!checked)
-                              throw new Error("连通测试没有返回结果");
+                              throw new Error(t("连通测试没有返回结果"));
                             if (checked.ok) message.success(checked.message);
                             else message.warning(checked.message);
                             await reload();
                           } catch (caught) {
                             message.error(
-                              (caught as Error).message || "连通测试失败",
+                              (caught as Error).message || t("连通测试失败"),
                             );
                           }
                         }}
                       >
-                        测试连通
+                        {t("测试连通")}
                       </Button>
                       <Button onClick={() => openChannelModal(channel)}>
-                        编辑
+                        {t("编辑")}
                       </Button>
                       <Popconfirm
-                        title="删除该渠道？"
-                        description="用到它的默认模型会被清空，需要重新选择"
-                        okText="删除"
-                        cancelText="取消"
+                        title={t("删除该渠道？")}
+                        description={t("用到它的默认模型会被清空，需要重新选择")}
+                        okText={t("删除")}
+                        cancelText={t("取消")}
                         onConfirm={() => void removeChannel(channel)}
                       >
                         <Button danger icon={<DeleteOutlined aria-hidden />}>
-                          删除
+                          {t("删除")}
                         </Button>
                       </Popconfirm>
                     </Space>
                   </div>
                   {channel.provider === "mediakit" ? (
                     <div className="text-12 muted" style={{ marginTop: 6 }}>
-                      {MEDIAKIT_HINT}
+                      {t(MEDIAKIT_HINT)}
                     </div>
                   ) : null}
                 </div>
@@ -644,7 +640,7 @@ export default function ModelSettingsPage() {
 
               {!customChannels.length ? (
                 <div className="text-12 muted">
-                  还没有自定义渠道。只有 AIPDD 一个渠道也能正常使用。
+                  {t("还没有自定义渠道。只有 AIPDD 一个渠道也能正常使用。")}
                 </div>
               ) : null}
             </div>
@@ -654,7 +650,7 @@ export default function ModelSettingsPage() {
             title="默认模型"
             titleExtra={
               <span className="text-12 muted">
-                缺哪一类，对应功能提交时会直接提示，不会替你猜一个模型
+                {t("缺哪一类，对应功能提交时会直接提示，不会替你猜一个模型")}
               </span>
             }
             extra={
@@ -668,7 +664,7 @@ export default function ModelSettingsPage() {
                     void loadModels(channelId, true);
                 }}
               >
-                刷新模型列表
+                {t("刷新模型列表")}
               </Button>
             }
           >
@@ -688,7 +684,7 @@ export default function ModelSettingsPage() {
                       alignItems: "center",
                     }}
                   >
-                    <span>{CONTENT_MEDIA_TYPE_LABELS[mediaType]}</span>
+                    <span>{t(CONTENT_MEDIA_TYPE_LABELS[mediaType])}</span>
                     <Select
                       value={slot.channelId}
                       options={channelOptions}
@@ -705,11 +701,11 @@ export default function ModelSettingsPage() {
                         value={slot.model || undefined}
                         placeholder={
                           loadingModels[slot.channelId]
-                            ? "正在读取模型列表…"
+                            ? t("正在读取模型列表…")
                             : channelError ||
                               (slot.channelId === -1
-                                ? "选择模型广场模型"
-                                : "选择默认模型")
+                                ? t("选择模型广场模型")
+                                : t("选择默认模型"))
                         }
                         loading={Boolean(loadingModels[slot.channelId])}
                         showSearch
@@ -717,21 +713,21 @@ export default function ModelSettingsPage() {
                         options={candidates.map((model) => ({
                           value: model.id,
                           label: model.vision
-                            ? `${model.id}（视觉）`
+                            ? `${model.id}${t("（视觉）")}`
                             : model.id,
                         }))}
                         notFoundContent={
                           channelError ? (
                             channelError
                           ) : loadingModels[slot.channelId] ? (
-                            "读取中…"
+                            t("读取中…")
                           ) : slot.channelId === -1 ? (
                             <span>
-                              本站模型广场还没有这一类型的已上架模型。
-                              <Link href="/model-plaza">去模型广场</Link>
+                              {t("本站模型广场还没有这一类型的已上架模型。")}
+                              <Link href="/model-plaza">{t("去模型广场")}</Link>
                             </span>
                           ) : (
-                            "该渠道没有这一类型的模型"
+                            t("该渠道没有这一类型的模型")
                           )
                         }
                         onChange={(model) =>
@@ -750,13 +746,13 @@ export default function ModelSettingsPage() {
                         value={slot.model || undefined}
                         placeholder={
                           channelError
-                            ? "该渠道读不到模型列表，直接填模型名"
-                            : "选择或直接填写模型名"
+                            ? t("该渠道读不到模型列表，直接填模型名")
+                            : t("选择或直接填写模型名")
                         }
                         options={candidates.map((model) => ({
                           value: model.id,
                           label: model.vision
-                            ? `${model.id}（视觉）`
+                            ? `${model.id}${t("（视觉）")}`
                             : model.id,
                         }))}
                         allowClear
@@ -786,7 +782,7 @@ export default function ModelSettingsPage() {
             }}
           >
             <span className="text-12 muted">
-              {dirty ? "有未保存的改动" : "改完点这里「保存设置」才生效"}
+              {dirty ? t("有未保存的改动") : t("改完点这里「保存设置」才生效")}
             </span>
             <Button
               type="primary"
@@ -795,7 +791,7 @@ export default function ModelSettingsPage() {
               loading={saving}
               onClick={() => void save()}
             >
-              保存设置
+              {t("保存设置")}
             </Button>
           </div>
         </>
@@ -803,9 +799,9 @@ export default function ModelSettingsPage() {
 
       <Modal
         open={modalOpen}
-        title={editing ? "编辑渠道" : "新增渠道"}
-        okText="保存"
-        cancelText="取消"
+        title={editing ? t("编辑渠道") : t("新增渠道")}
+        okText={t("保存")}
+        cancelText={t("取消")}
         confirmLoading={savingChannel}
         onOk={() => void saveChannel()}
         onCancel={() => setModalOpen(false)}
@@ -815,10 +811,10 @@ export default function ModelSettingsPage() {
             loading={testing}
             onClick={() => void testChannel()}
           >
-            测试连通
+            {t("测试连通")}
           </Button>,
           <Button key="cancel" onClick={() => setModalOpen(false)}>
-            取消
+            {t("取消")}
           </Button>,
           <Button
             key="ok"
@@ -826,14 +822,14 @@ export default function ModelSettingsPage() {
             loading={savingChannel}
             onClick={() => void saveChannel()}
           >
-            保存
+            {t("保存")}
           </Button>,
         ]}
       >
         <div style={{ display: "grid", gap: 14 }}>
           <div>
             <div className="text-12 muted" style={{ marginBottom: 6 }}>
-              渠道类型
+              {t("渠道类型")}
             </div>
             <Select
               style={{ width: "100%" }}
@@ -846,25 +842,25 @@ export default function ModelSettingsPage() {
           {form.provider === "custom" ? (
             <div>
               <div className="text-12 muted" style={{ marginBottom: 6 }}>
-                渠道预设
+                {t("渠道预设")}
               </div>
               <Select
                 style={{ width: "100%" }}
                 value={form.preset}
                 options={CONTENT_CHANNEL_PRESETS.map((value) => ({
                   value,
-                  label: CONTENT_CHANNEL_PRESET_LABELS[value],
+                  label: t(CONTENT_CHANNEL_PRESET_LABELS[value]),
                 }))}
                 onChange={(value: ContentChannelPreset) => pickPreset(value)}
               />
               <div className="text-12 muted" style={{ marginTop: 6 }}>
                 {form.preset === "anthropic"
-                  ? "Claude 走 Anthropic 原生协议（/messages + x-api-key），可选「文本」「视觉理解」两类默认模型"
-                  : "预设只决定默认地址与接口协议；换成自定义可接 NewAPI 等任意 OpenAI 兼容网关"}
+                  ? t("Claude 走 Anthropic 原生协议（/messages + x-api-key），可选「文本」「视觉理解」两类默认模型")
+                  : t("预设只决定默认地址与接口协议；换成自定义可接 NewAPI 等任意 OpenAI 兼容网关")}
                 <div style={{ marginTop: 4 }}>
-                  平台配置的兜底模型类型：
-                  {presetTypeOf(form.preset) || "未配置"}
-                  （仅在上游 /models 没有声明类型时使用）
+                  {t("平台配置的兜底模型类型：")}
+                  {t(presetTypeOf(form.preset)) || t("未配置")}
+                  {t("（仅在上游 /models 没有声明类型时使用）")}
                 </div>
               </div>
             </div>
@@ -872,16 +868,16 @@ export default function ModelSettingsPage() {
           {form.provider === "aipdd" ? null : (
             <div>
               <div className="text-12 muted" style={{ marginBottom: 6 }}>
-                渠道名称
+                {t("渠道名称")}
               </div>
               <Input
                 value={form.name}
                 placeholder={
                   form.provider === "mediakit"
-                    ? "火山 AI MediaKit"
+                    ? t("火山 AI MediaKit")
                     : form.provider === "volcengine"
-                      ? "火山引擎"
-                      : "例如：公司网关"
+                      ? t("火山引擎")
+                      : t("例如：公司网关")
                 }
                 onChange={(event) =>
                   setForm((prev) => ({ ...prev, name: event.target.value }))
@@ -892,7 +888,7 @@ export default function ModelSettingsPage() {
           {form.provider === "aipdd" ? null : (
             <div>
               <div className="text-12 muted" style={{ marginBottom: 6 }}>
-                渠道地址
+                {t("渠道地址")}
               </div>
               <Input
                 value={form.baseUrl}
@@ -912,14 +908,14 @@ export default function ModelSettingsPage() {
           {form.provider === "volcengine" ? (
             <div>
               <div className="text-12 muted" style={{ marginBottom: 6 }}>
-                豆包语音识别 Key（可选，与方舟 Key 不通用）
+                {t("豆包语音识别 Key（可选，与方舟 Key 不通用）")}
               </div>
               <Input.Password
                 value={form.asrApiKey}
                 placeholder={
                   editing?.asrKeyMasked
-                    ? `已保存 ${editing.asrKeyMasked}；留空＝不修改`
-                    : "豆包语音控制台「API Key 管理」里的 Key；不填则语音识别不可用"
+                    ? t("已保存 {key}；留空＝不修改").replace("{key}", editing.asrKeyMasked)
+                    : t("豆包语音控制台「API Key 管理」里的 Key；不填则语音识别不可用")
                 }
                 onChange={(event) =>
                   setForm((prev) => ({
@@ -939,8 +935,8 @@ export default function ModelSettingsPage() {
                 value={form.apiKey}
                 placeholder={
                   editing?.keyMasked
-                    ? "留空＝不修改已保存的 Key"
-                    : "填写渠道密钥"
+                    ? t("留空＝不修改已保存的 Key")
+                    : t("填写渠道密钥")
                 }
                 onChange={(event) =>
                   setForm((prev) => ({ ...prev, apiKey: event.target.value }))

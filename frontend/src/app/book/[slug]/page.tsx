@@ -86,9 +86,9 @@ export default function PublicBookingPage() {
   };
 
   return (
-    <div style={{ minHeight: "100vh", background: "#f5f5f5", padding: "48px 16px" }}>
+    <div style={{ minHeight: "100vh", background: "var(--bg)", padding: "48px 16px" }}>
       <div style={{ maxWidth: 760, margin: "0 auto" }}>
-        <div style={{ textAlign: "center", marginBottom: 20, fontSize: 13, color: "#8c8c8c" }}>
+        <div style={{ textAlign: "center", marginBottom: 20, fontSize: 13, color: "var(--text-3)" }}>
           {PRODUCT_NAME}
         </div>
 
@@ -199,7 +199,7 @@ export default function PublicBookingPage() {
           </Card>
         ) : null}
 
-        <div style={{ textAlign: "center", marginTop: 16, fontSize: 12, color: "#bfbfbf" }}>
+        <div style={{ textAlign: "center", marginTop: 16, fontSize: 12, color: "var(--text-4)" }}>
           由 {PRODUCT_NAME} 提供预约服务
         </div>
       </div>

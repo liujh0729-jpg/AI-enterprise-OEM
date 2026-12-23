@@ -27,6 +27,7 @@ import { useTaxSets,useTaxSet } from '@/query/tax';
 import { filterBoardTabs } from "@/lib/board-tabs";
 import { useSession } from "@/lib/session";
 import { useSiteBrand } from "@/lib/site-brand";
+import { useI18n } from "@/lib/i18n/i18n";
 import { isPersonalSubject } from "@/lib/subject";
 import { canPublishService } from "@/lib/provider-categories";
 import { MarketDemandTab } from "@/components/market-demand-tab";
@@ -55,6 +56,7 @@ import { ToolsTab } from "./_components/tools-tab";
 
 export default function TaxPage() {
   const { me } = useSession();
+  const { t } = useI18n();
   const [tab, setTab] = useState("tools");
   const [manageView, setManageView] = useState("materials");
   const [declId, setDeclId] = useState<number | null>(null);
@@ -124,23 +126,23 @@ export default function TaxPage() {
   }, [isEnterprise, canPublish]);
 
   const enterpriseTabs: HeroTab[] = [
-    { key: "tools", label: <><ToolOutlined aria-hidden /> 财税工具</> },
-    { key: "board", label: <><FileTextOutlined aria-hidden /> 报税工作台</> },
-    { key: "sets", label: <><FolderOpenOutlined aria-hidden /> 账套管理</> },
-    { key: "requests", label: <><UnorderedListOutlined aria-hidden /> 需求信息</> },
-    digitalMarketTab("财税服务商城"),
+    { key: "tools", label: <><ToolOutlined aria-hidden /> {t("财税工具")}</> },
+    { key: "board", label: <><FileTextOutlined aria-hidden /> {t("报税工作台")}</> },
+    { key: "sets", label: <><FolderOpenOutlined aria-hidden /> {t("账套管理")}</> },
+    { key: "requests", label: <><UnorderedListOutlined aria-hidden /> {t("需求信息")}</> },
+    digitalMarketTab(t("财税服务商城")),
     // 资源库页签恒排末尾（全站口径）：没有代理人库时，服务商库放最后
-    { key: "providers", label: <><BankOutlined aria-hidden /> 财税服务商</> },
+    { key: "providers", label: <><BankOutlined aria-hidden /> {t("财税服务商")}</> },
   ];
 
   const manageTabs: HeroTab[] = [
-    { key: "materials", label: <><DownloadOutlined aria-hidden /> 企业报税材料</> },
-    { key: "decls", label: <><CalendarOutlined aria-hidden /> 申报计划</> },
-    { key: "sets", label: <><FolderOpenOutlined aria-hidden /> 账套管理</>, count: setsQuery.data ? setTotal : undefined },
-    { key: "auto", label: <><ThunderboltOutlined aria-hidden /> 自动化能力</> },
-    { key: "requests", label: <><UnorderedListOutlined aria-hidden /> 需求信息</> },
-    digitalMarketTab("财税服务商城"),
-    ...(canPublish ? [serviceMarketTab("财税服务撮合")] : []),
+    { key: "materials", label: <><DownloadOutlined aria-hidden /> {t("企业报税材料")}</> },
+    { key: "decls", label: <><CalendarOutlined aria-hidden /> {t("申报计划")}</> },
+    { key: "sets", label: <><FolderOpenOutlined aria-hidden /> {t("账套管理")}</>, count: setsQuery.data ? setTotal : undefined },
+    { key: "auto", label: <><ThunderboltOutlined aria-hidden /> {t("自动化能力")}</> },
+    { key: "requests", label: <><UnorderedListOutlined aria-hidden /> {t("需求信息")}</> },
+    digitalMarketTab(t("财税服务商城")),
+    ...(canPublish ? [serviceMarketTab(t("财税服务撮合"))] : []),
   ];
 
   // 站点级「业务服务板块页签显隐」：被隐藏的页签不渲染；当前页签被隐藏时兜回第一个可见页签
@@ -178,10 +180,10 @@ export default function TaxPage() {
   const demandTab = (
     <MarketDemandTab
       domain="TAX"
-      label="财税服务商城"
+      label={t("财税服务商城")}
       icon={<FileTextOutlined aria-hidden />}
-      titlePlaceholder="例如：一般纳税人月度记账与申报"
-      descPlaceholder="纳税人类型、账套现状、期望服务范围与交付要求等"
+      titlePlaceholder={t("例如：一般纳税人月度记账与申报")}
+      descPlaceholder={t("纳税人类型、账套现状、期望服务范围与交付要求等")}
       canSubmit={!personalUser}
     />
   );
@@ -208,27 +210,28 @@ export default function TaxPage() {
 
       {personalUser ? (
         <Notice variant="warn">
-          以「个人」主体认证的用户可在这里浏览财税服务商名录、申请加入服务商、查看财税需求与回复；
-          <b>签约、报税申报、账套、发布财税需求</b>需以「企业」或「个体工商户」主体办理，可在「身份与资质」变更主体类型后重新提交认证。
+          {t("以「个人」主体认证的用户可在这里浏览财税服务商名录、申请加入服务商、查看财税需求与回复；")}
+          <b>{t("签约、报税申报、账套、发布财税需求")}</b>
+          {t("需以「企业」或「个体工商户」主体办理，可在「身份与资质」变更主体类型后重新提交认证。")}
         </Notice>
       ) : null}
 
       {dependencyError ? (
-        <Notice variant="warn">财税数据加载失败：{dependencyError.message} <Button onClick={() => {void load();}}>重试</Button></Notice>
+        <Notice variant="warn">{`${t("财税数据加载失败")}: ${dependencyError.message}`} <Button onClick={() => {void load();}}>{t("重试")}</Button></Notice>
       ) : dependencyPending ? (
-        <Notice variant="info">财税数据加载中…</Notice>
+        <Notice variant="info">{t("财税数据加载中…")}</Notice>
       ) : declId && !activeDecl ? (
         // demo tax-form.js：单号缺失/命中不到申报单时给出明确提示，而不是静默回落
         <Panel
           title="申报单"
           extra={
             <Button onClick={() => setDeclId(null)}>
-              ← 返回列表
+              {t("← 返回列表")}
             </Button>
           }
         >
           {detailQuery.isError ? (
-            <Notice variant="warn">{declMissing ? '申报单不存在或不在可见范围' : detailQuery.error.message} <Button onClick={() => {void detailQuery.refetch();}}>重试</Button></Notice>
+            <Notice variant="warn">{declMissing ? t("申报单不存在或不在可见范围") : detailQuery.error.message} <Button onClick={() => {void detailQuery.refetch();}}>{t("重试")}</Button></Notice>
           ) : (
             <EmptyState icon={<LoadingOutlined aria-hidden />} text="正在读取申报单…" />
           )}
@@ -268,11 +271,11 @@ export default function TaxPage() {
             title="账套详情"
             extra={
               <Button onClick={() => setSetId(null)}>
-                ← 返回列表
+                {t("← 返回列表")}
               </Button>
             }
           >
-            {setQuery.isError ? <Notice variant="error">{setQuery.error.message} <Button onClick={() => void setQuery.refetch()}>重试</Button></Notice> : <EmptyState icon={<LoadingOutlined aria-hidden />} text="账套加载中…" />}
+            {setQuery.isError ? <Notice variant="error">{setQuery.error.message} <Button onClick={() => void setQuery.refetch()}>{t("重试")}</Button></Notice> : <EmptyState icon={<LoadingOutlined aria-hidden />} text="账套加载中…" />}
           </Panel>
         )
       ) : isEnterprise ? (
@@ -294,7 +297,7 @@ export default function TaxPage() {
         ) : tab === "requests" ? (
           demandTab
         ) : tab === "digital-market" ? (
-          <BoardDigitalMarketTab domain="TAX" label="财税服务商城" />
+          <BoardDigitalMarketTab domain="TAX" label={t("财税服务商城")} />
         ) : tab === "providers" ? (
           <TaxProvidersTab
             providers={providers}
@@ -307,8 +310,8 @@ export default function TaxPage() {
         ) : (
           <>
             {/* 首页只显示已签约的财税服务商；服务商资源库在「🏦 财税服务商」页签 */}
-            {workspace.isError ? <Notice variant="warn">签约服务商加载失败：{workspace.error.message} <Button onClick={() => void workspace.refetch()}>重试</Button></Notice>
-            : workspace.isPending ? <Notice variant="info">正在加载签约服务商…</Notice> : <MyTaxProviderPanel
+            {workspace.isError ? <Notice variant="warn">{`${t("签约服务商加载失败")}: ${workspace.error.message}`} <Button onClick={() => void workspace.refetch()}>{t("重试")}</Button></Notice>
+            : workspace.isPending ? <Notice variant="info">{t("正在加载签约服务商…")}</Notice> : <MyTaxProviderPanel
               providers={providers}
               contracts={contracts}
               enterpriseId={enterpriseId}
@@ -323,7 +326,7 @@ export default function TaxPage() {
       ) : manageView === "requests" ? (
         demandTab
       ) : manageView === "digital-market" ? (
-        <BoardDigitalMarketTab domain="TAX" label="财税服务商城" />
+        <BoardDigitalMarketTab domain="TAX" label={t("财税服务商城")} />
       ) : manageView === "services" ? (
         <ServicePublishTab domain="TAX" platform />
       ) : (

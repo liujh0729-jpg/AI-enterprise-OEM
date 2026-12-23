@@ -376,3 +376,100 @@
     animation-iteration-count: 1 !important;
   }
 }
+
+/* 暗色模式：跟随系统 prefers-color-scheme，颜色复用 globals.css 的设计令牌 */
+@media screen and (prefers-color-scheme: dark) {
+  .page {
+    background: var(--bg);
+    color: var(--text-1);
+  }
+
+  .page::before,
+  .page::after {
+    border-color: rgba(148, 163, 184, 0.14);
+  }
+
+  .page::before {
+    box-shadow:
+      0 0 0 68px #0d1422,
+      0 0 0 69px #101a2b,
+      0 0 0 138px #0b1220;
+  }
+
+  .page::after {
+    box-shadow:
+      0 0 0 54px #0d1422,
+      0 0 0 55px #101a2b;
+  }
+
+  .skipLink {
+    background: var(--card);
+    color: var(--primary-strong);
+  }
+
+  .title {
+    color: var(--text-1);
+  }
+
+  .authSection :global(.ant-pro-form-login-desc) {
+    color: var(--text-3);
+  }
+
+  .authSection :global(.ant-input-affix-wrapper) {
+    background: var(--card);
+  }
+
+  .authSection :global(.ant-input-prefix) {
+    color: var(--text-3);
+  }
+
+  .authSection :global(.ant-input::placeholder) {
+    color: var(--text-4);
+  }
+
+  .wechatFrame {
+    background: var(--card);
+  }
+
+  .forgotLink {
+    color: var(--primary-strong);
+  }
+
+  .formNote,
+  .devEntry button,
+  .current p,
+  .footer,
+  .devDescription,
+  .accountMeta,
+  .accountGroup {
+    color: var(--text-3);
+  }
+
+  .currentAvatar {
+    background: var(--primary-soft);
+    color: var(--primary-strong);
+  }
+
+  .icpLink {
+    color: var(--text-3);
+  }
+
+  .icpLink:hover {
+    color: var(--primary-strong);
+  }
+
+  .account {
+    border-color: var(--border);
+    background: var(--card);
+    color: var(--text-1);
+  }
+
+  .account:hover {
+    border-color: var(--primary-light);
+    background: var(--primary-soft);
+  }
+
+  .submit {
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.35);
+  }
+}

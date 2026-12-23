@@ -5258,3 +5258,377 @@ body,
   word-break: break-word;
   font-size: 12px;
 }
+
+/* ==================== 暗色模式（跟随系统 prefers-color-scheme） ====================
+   仅作用于屏幕，打印仍走 @media print 的浅色版面。
+   画布 .cv-immersive / .cv-theme-dark 用独立的 --cv-* 令牌，这里不改写任何 --cv-* 变量
+   或 .cv-* 选择器，避免影响画布自己的明暗切换。 */
+@media screen and (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    /* 品牌蓝保持 #1677ff；文字/描边使用的派生色在暗底上提亮，保证可读 */
+    --primary: #1677ff;
+    --primary-strong: #69b1ff;
+    --primary-soft: #10263f;
+    --primary-light: #2f5f9e;
+    --secondary: #38bdf8;
+    --bg: #0b0f19;
+    --bg-muted: #111827;
+    --card: #151d2e;
+    --border: #263041;
+    --border-strong: #3b4a63;
+    --inverse: #07111f;
+    --text-1: #e6edf7;
+    --text-2: #c5cfdd;
+    --text-3: #94a3b8;
+    --text-4: #7c8aa3;
+    --success: #4ade80;
+    --success-soft: rgba(22, 163, 74, 0.18);
+    --danger: #f87171;
+    --danger-soft: rgba(220, 38, 38, 0.18);
+    --warning: #fbbf24;
+    --warning-soft: rgba(217, 119, 6, 0.18);
+    --info-soft: rgba(14, 165, 233, 0.14);
+    /* 兼容既有组件内联样式里的别名变量与浅色兜底值 */
+    --line: var(--border);
+    --border-color: var(--border);
+    --muted: var(--text-3);
+    --surface: var(--card);
+    --panel: var(--card);
+    --panel-soft: var(--bg-muted);
+    --bg-subtle: var(--bg-muted);
+    --bg-2: var(--bg-muted);
+    --bg-body: var(--card);
+    --error: var(--danger);
+    --warn-soft: var(--warning-soft);
+    --fill: var(--bg-muted);
+    --fill-2: var(--bg-muted);
+    --fill-quaternary: var(--bg-muted);
+    --brand: var(--primary);
+    --brand-soft: var(--primary-soft);
+    --brand-weak: var(--primary-soft);
+    --color-primary: var(--primary);
+    --color-success: var(--success);
+    --color-warning: var(--warning);
+    --ant-color-bg-layout: var(--bg);
+    --ant-color-bg-container: var(--card);
+    --ant-color-border: var(--border);
+    --ant-color-border-secondary: var(--border);
+    --ant-color-primary: var(--primary);
+    --ant-color-primary-bg: var(--primary-soft);
+    --ant-color-fill-quaternary: var(--bg-muted);
+  }
+
+  html,
+  body,
+  #enterprise-root {
+    background: var(--bg);
+    color: var(--text-1);
+  }
+
+  /* 工作台外壳 */
+  .wk-topbar {
+    background: rgba(11, 15, 25, 0.85);
+    border-bottom-color: var(--border);
+  }
+  .wk-topbar-right .ant-segmented-item:not(.ant-segmented-item-selected):hover,
+  .wk-topbar-right .ant-segmented-item-selected,
+  .wk-topbar-right .ant-segmented-thumb {
+    background: var(--card);
+  }
+  .wk-topbar-right .ant-segmented-item-selected,
+  .wk-topbar-right .ant-segmented-item:not(.ant-segmented-item-selected):hover {
+    color: var(--primary-strong);
+  }
+  .wk-sidebar .ant-menu-item-group-title { color: #8291a6; }
+  .wk-logo { border-bottom-color: rgba(255, 255, 255, 0.1); }
+  .workspace-identity .workspace-identity-trigger.ant-btn {
+    border-color: var(--border-strong);
+    background: var(--card);
+    color: var(--text-2);
+  }
+
+  /* 页头 / 面板 / 页签 */
+  .page-hero {
+    background: linear-gradient(118deg, #101b2f 0%, #111a2a 52%, var(--card) 100%);
+    border-color: var(--border);
+  }
+  .panel-head { background: linear-gradient(118deg, #131c2e 0%, var(--card) 60%); }
+  .panel,
+  .stat-card,
+  .tool-card,
+  .mp-card,
+  .conn-card { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); }
+  .tabs { background: rgba(21, 29, 46, 0.82); }
+  .pill-tab-count { background: rgba(255, 255, 255, 0.1); }
+  .shortcut-row:hover,
+  .notification-item:hover,
+  .bi-recent:hover,
+  .sns-topic:hover,
+  .sns-thread:hover { background: rgba(255, 255, 255, 0.05); }
+  .sns-thread.active { background: var(--primary-soft); border-color: var(--primary-light); }
+
+  /* 状态徽标 / 提示条 / 状态色 */
+  .badge-green { background: rgba(22, 163, 74, 0.18); color: #4ade80; border-color: rgba(74, 222, 128, 0.35); }
+  .badge-orange { background: rgba(217, 119, 6, 0.18); color: #fbbf24; border-color: rgba(251, 191, 36, 0.35); }
+  .badge-red { background: rgba(220, 38, 38, 0.18); color: #f87171; border-color: rgba(248, 113, 113, 0.38); }
+  .badge-sky { background: rgba(14, 165, 233, 0.16); color: #7dd3fc; border-color: rgba(56, 189, 248, 0.35); }
+  .badge-blue { background: var(--primary-soft); color: var(--primary-strong); border-color: var(--primary-light); }
+  .badge-violet { background: rgba(124, 58, 237, 0.22); color: #c4b5fd; border-color: rgba(167, 139, 250, 0.35); }
+  .badge-gray { background: var(--bg-muted); color: var(--text-3); border-color: var(--border); }
+
+  .notice-info { background: rgba(14, 165, 233, 0.14); color: #7dd3fc; border-color: rgba(56, 189, 248, 0.32); }
+  .notice-warn { background: rgba(217, 119, 6, 0.16); color: #fcd34d; border-color: rgba(251, 191, 36, 0.32); }
+  .notice-error { background: rgba(220, 38, 38, 0.16); color: #fca5a5; border-color: rgba(248, 113, 113, 0.34); }
+  .notice-success { background: rgba(22, 163, 74, 0.16); color: #86efac; border-color: rgba(74, 222, 128, 0.32); }
+
+  .exec-status-green { color: #4ade80; background: rgba(22, 163, 74, 0.18); }
+  .exec-status-orange { color: #fbbf24; background: rgba(217, 119, 6, 0.18); }
+  .exec-status-red { color: #f87171; background: rgba(220, 38, 38, 0.18); }
+  .exec-status-blue { color: #7dd3fc; background: rgba(14, 165, 233, 0.16); }
+  .exec-status-gray { color: var(--text-4); background: var(--bg-muted); }
+
+  .conn-avatar[data-accent="violet"] { background: rgba(124, 58, 237, 0.22); color: #c4b5fd; }
+  .conn-avatar[data-accent="teal"] { background: rgba(20, 184, 166, 0.18); color: #5eead4; }
+  .conn-avatar[data-accent="orange"] { background: rgba(249, 115, 22, 0.2); color: #fdba74; }
+  .points-tier-bonus { background: rgba(22, 163, 74, 0.18); color: #4ade80; }
+
+  .sns-unread { background: #e5484d; }
+  .sns-flag-pin { background: rgba(220, 38, 38, 0.2); color: #f87171; }
+  .sns-flag-feature { background: rgba(217, 119, 6, 0.2); color: #fbbf24; }
+  .sns-flag-tag { background: var(--primary-soft); color: var(--primary-strong); }
+  .sns-flag-role { background: rgba(22, 163, 74, 0.18); color: #4ade80; }
+  .sns-flag-match { background: rgba(249, 115, 22, 0.2); color: #fdba74; }
+  .sns-flag-reason { background: var(--bg-muted); color: var(--text-2); }
+  .sns-flag-source { background: var(--primary-soft); color: var(--primary-strong); }
+  .sns-flag-sync { background: rgba(22, 163, 74, 0.18); color: #4ade80; }
+
+  /* 白底卡片 / 输入框 / 弹层 → 暗色卡片底 */
+  .channel-bubble,
+  .channel-thread,
+  .tool-card,
+  .mp-card,
+  .identity-card,
+  .identity-pick,
+  .biz-card,
+  .todo-card,
+  .login-card,
+  .conn-pages button,
+  .m-select,
+  .m-input,
+  .m-textarea,
+  .m-stepper,
+  .m-stepper button,
+  .m-cartbar,
+  .m-sheet,
+  .m-refresh,
+  .m-chip,
+  .m-tabbar,
+  .data-table-kanban-card,
+  .sd-channel-card,
+  .embed-chat,
+  .embed-msg > div,
+  .embed-task,
+  .embed-material,
+  .crm-note,
+  .crm-todo,
+  .bi-dashboard-card,
+  .lowcode-card,
+  .lowcode-template,
+  .lowcode-palette-item,
+  .lowcode-canvas-node,
+  .lowcode-kanban-card,
+  .sns-card,
+  .sns-post,
+  .sns-request,
+  .sns-article,
+  .sns-listing,
+  .sns-profile-card,
+  .sns-profile-avatar,
+  .sns-resume-card,
+  .sns-msg.mine .sns-resume-card-icon,
+  .resume-doc {
+    background: var(--card);
+  }
+  .channel-thread-active { background: var(--primary-soft); border-color: var(--primary); }
+  .m-chip.is-active { background: var(--primary-soft); color: var(--primary-strong); }
+  .sns-resume-card { border-color: var(--primary-light); }
+  .sns-msg.mine .sns-resume-card { background: var(--primary-soft); }
+
+  /* 浅灰底面 → 暗色次级底面 */
+  .channel-system,
+  .data-table-kanban-col,
+  .sd-site-card,
+  .sd-site-icon,
+  .sd-code,
+  .embed-messages,
+  .bi-analysis,
+  .bi-sql pre,
+  .bi-bar-track,
+  .lowcode-kanban-col,
+  .sns-bubble,
+  .sns-topic-count,
+  .sns-profile-bio,
+  .sns-floor-badge,
+  .sns-tag,
+  .resume-shell,
+  .mp-card-official,
+  .mp-card-price,
+  .mp-chip {
+    background: var(--bg-muted);
+  }
+  .lowcode-canvas {
+    background-color: var(--bg-muted);
+    background-image: radial-gradient(rgba(148, 163, 184, 0.25) 1px, transparent 1px);
+  }
+  .lowcode-ai-fill,
+  .lowcode-canvas-palette {
+    background: var(--primary-soft);
+    border-color: var(--primary-light);
+  }
+  .embed-msg-ai > div {
+    background: var(--primary-soft);
+    border-color: var(--primary-light);
+    color: var(--text-1);
+  }
+  .embed-msg-system > div {
+    background: var(--warning-soft);
+    border-color: rgba(251, 191, 36, 0.32);
+    color: #fcd34d;
+  }
+  .sns-rules { background: var(--primary-soft); color: var(--text-2); }
+  .sns-profile-cover { background: linear-gradient(135deg, #0f5fd7 0%, #5b21b6 100%); }
+  .sns-cover { background: linear-gradient(135deg, #0f5fd7 0%, #2563eb 46%, #6d28d9 100%); }
+  .mp-card-sale .mp-card-price {
+    border-color: rgba(250, 84, 28, 0.38);
+    background: linear-gradient(180deg, rgba(250, 84, 28, 0.14) 0%, var(--card) 100%);
+  }
+  .mp-card-sale .mp-price-cell b,
+  .mp-price-now,
+  .sns-price { color: #fb923c; }
+
+  /* 细边框 / 分隔线 → 暗色边框 */
+  .embed-chat header,
+  .embed-chat footer,
+  .embed-msg > div,
+  .embed-task,
+  .embed-material,
+  .crm-note,
+  .crm-search-row,
+  .bi-recent,
+  .bi-component-row,
+  .bi-dashboard-card,
+  .lowcode-card,
+  .lowcode-settings-section,
+  .lowcode-field-rules,
+  .lowcode-flow-node,
+  .lowcode-node-props,
+  .lowcode-mini-kanban-item,
+  .lowcode-kanban-card,
+  .lowcode-template,
+  .lowcode-canvas,
+  .lowcode-canvas-node,
+  .lowcode-palette-item,
+  .sns-divider,
+  .sns-card,
+  .sns-card-foot,
+  .sns-post,
+  .sns-post-foot,
+  .sns-topic,
+  .sns-article-body,
+  .sns-floor,
+  .sns-listing,
+  .sns-listing-foot,
+  .sns-sync-row,
+  .resume-entry,
+  .resume-foot,
+  .resume-doc,
+  .data-table-kanban-card {
+    border-color: var(--border);
+  }
+  .lowcode-card-stats { border-top-color: var(--border); }
+  .sns-card.hoverable:hover,
+  .sns-post:hover,
+  .sns-listing:hover,
+  .lowcode-card:hover,
+  .lowcode-template:hover,
+  .crm-todo:hover,
+  .sd-channel-card:hover,
+  .lowcode-palette-item:hover { border-color: var(--primary-light); }
+  .lowcode-template.active,
+  .lowcode-canvas.editing,
+  .lowcode-canvas-node.selected { border-color: var(--primary); }
+  .lowcode-template.active { background: var(--primary-soft); }
+  .lowcode-card-icon,
+  .lowcode-canvas-handle { background: var(--primary-soft); color: var(--primary-strong); }
+  .lowcode-palette-item:hover { color: var(--primary-strong); }
+  .lowcode-canvas-remove { color: var(--danger); }
+  .sns-divider,
+  .sns-timeline::before { background: var(--border); }
+  .sns-timeline-item::before { background: var(--card); border-color: var(--primary-light); }
+  .sns-chat-head { border-bottom-color: var(--border); }
+  .sns-chat-reply { border-top-color: var(--border); }
+  .sns-sync-block { border-color: var(--border); }
+  .resume-toolbar {
+    background: rgba(21, 29, 46, 0.92);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  }
+
+  /* 硬编码的深色文字 → 暗色正文/次级文字 */
+  .notification-title,
+  .bi-metric-value,
+  .bi-bar-value,
+  .bi-recent,
+  .crm-todo b,
+  .lowcode-card-name,
+  .lowcode-kanban-head,
+  .sd-form-grid label,
+  .field-label { color: var(--text-2); }
+  .notification-title,
+  .bi-metric-value,
+  .bi-bar-value,
+  .crm-todo b,
+  .lowcode-card-name,
+  .lowcode-kanban-head { color: var(--text-1); }
+  .notification-body,
+  .sd-empty,
+  .sd-site-icon,
+  .embed-closed,
+  .embed-tip,
+  .crm-todo span,
+  .bi-result-head,
+  .bi-bar-label,
+  .lowcode-card-desc,
+  .lowcode-card-meta,
+  .lowcode-card-stats,
+  .lowcode-kanban-line,
+  .lowcode-kanban-empty,
+  .lowcode-node-props-grid label { color: var(--text-2); }
+  .notification-body,
+  .sd-empty,
+  .embed-closed,
+  .embed-tip,
+  .crm-todo span,
+  .bi-result-head,
+  .lowcode-card-meta,
+  .lowcode-card-stats,
+  .lowcode-kanban-empty { color: var(--text-3); }
+  .notification-time { color: var(--text-4); }
+
+  /* 品牌渐变上保留白字，暗色下加深渐变起点保证对比度 */
+  .m-head,
+  .pa-fab { background: linear-gradient(135deg, #0f5fd7 0%, #1677ff 100%); }
+
+  /* 暗底上的主色文字/链接统一用提亮后的品牌派生色，保证对比度 */
+  .tab-item.active,
+  .workspace-identity .workspace-identity-trigger.ant-btn:not(:disabled):hover,
+  .mp-card:hover .mp-card-name,
+  .sns-topic:hover .sns-topic-title,
+  .agent-link,
+  .sns-resume-card-cta,
+  .resume-entry-url,
+  .m-tab.is-active { color: var(--primary-strong); }
+
+  /* 登录页（CSS module 之外的旧版块，保持同步） */
+  .login-page { background: var(--bg); }
+}

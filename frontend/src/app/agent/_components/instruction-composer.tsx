@@ -3,9 +3,7 @@
 import type {
   BotDispatchTargetKind,
   ContentAgentConnector,
-  ContentAgentExpert,
   ContentAgentReference,
-  ContentAgentSkill,
 } from "@enterprise/contracts";
 import {
   ApiOutlined,
@@ -13,8 +11,6 @@ import {
   FileAddOutlined,
   PictureOutlined,
   PlusOutlined,
-  TeamOutlined,
-  ToolOutlined,
 } from "@ant-design/icons";
 import { App, Button, Checkbox, Input, Popover, Spin, Tag } from "antd";
 import type { CSSProperties } from "react";
@@ -47,33 +43,23 @@ const ROW_STYLE: CSSProperties = {
 
 /**
  * 定时任务的「每次执行的指令」输入区：样式照 Agent 的文本输入，
- * 「+」里选技能 / 专家 / 参考文件 / MCP 连接器 / Agent 群控任务，选中项在输入框上方以标签列出。
+ * 「+」里选参考文件 / MCP 连接器 / Agent 群控任务，选中项在输入框上方以标签列出。
  */
 export function InstructionComposer({
   value,
   onChange,
-  skillIds,
-  onSkillIds,
-  expertId,
-  onExpertId,
   connectorIds,
   onConnectorIds,
   references,
   onReferences,
   dispatchScope,
   onDispatchScope,
-  skills,
-  experts,
   connectors,
   loading,
   error,
 }: {
   value: string;
   onChange: (value: string) => void;
-  skillIds: number[];
-  onSkillIds: (ids: number[]) => void;
-  expertId: number;
-  onExpertId: (id: number) => void;
   connectorIds: number[];
   onConnectorIds: (ids: number[]) => void;
   references: ContentAgentReference[];
@@ -81,8 +67,6 @@ export function InstructionComposer({
   /** 到点这一轮允许 Agent 指挥的设备类型；空数组＝不开群控 */
   dispatchScope: BotDispatchTargetKind[];
   onDispatchScope: (scope: BotDispatchTargetKind[]) => void;
-  skills: ContentAgentSkill[];
-  experts: ContentAgentExpert[];
   connectors: ContentAgentConnector[];
   loading: boolean;
   error: string;
@@ -90,7 +74,7 @@ export function InstructionComposer({
   const { message } = App.useApp();
   const [open, setOpen] = useState(false);
   const [panel, setPanel] = useState<
-    "root" | "references" | "skills" | "experts" | "connectors" | "dispatch"
+    "root" | "references" | "connectors" | "dispatch"
   >("root");
   const [uploading, setUploading] = useState(false);
   const [assetOpen, setAssetOpen] = useState(false);
@@ -131,8 +115,6 @@ export function InstructionComposer({
     }
   };
 
-  const pickedSkills = skills.filter((item) => skillIds.includes(item.id));
-  const pickedExperts = experts.filter((item) => item.id === expertId);
   const pickedConnectors = connectors.filter((item) =>
     connectorIds.includes(item.id),
   );
@@ -140,28 +122,6 @@ export function InstructionComposer({
   const panelBody =
     panel === "root" ? (
       <div style={{ display: "grid", gap: 2, width: 280 }}>
-        <button
-          type="button"
-          style={ROW_STYLE}
-          onClick={() => setPanel("skills")}
-        >
-          <ToolOutlined aria-hidden />
-          <span>选择技能</span>
-          <span className="text-12 muted" style={{ marginLeft: "auto" }}>
-            {skillIds.length ? `已选 ${skillIds.length}` : "全部启用"}
-          </span>
-        </button>
-        <button
-          type="button"
-          style={ROW_STYLE}
-          onClick={() => setPanel("experts")}
-        >
-          <TeamOutlined aria-hidden />
-          <span>选择专家</span>
-          <span className="text-12 muted" style={{ marginLeft: "auto" }}>
-            {pickedExperts[0]?.name || "未选"}
-          </span>
-        </button>
         <button
           type="button"
           style={ROW_STYLE}
@@ -230,69 +190,6 @@ export function InstructionComposer({
         <span className="text-12 muted" style={{ padding: "2px 8px" }}>
           {`本轮已有 ${references.length} 个参考文件；按类型自动编号。`}
         </span>
-      </div>
-    ) : panel === "skills" ? (
-      <div style={{ display: "grid", gap: 8, width: 300 }}>
-        {loading ? <Spin size="small" /> : null}
-        {error ? (
-          <span className="text-12" style={{ color: "#d4380d" }}>
-            {error}
-          </span>
-        ) : null}
-        {!loading && !skills.length ? (
-          <span className="text-12 muted">
-            还没有技能：到 Agent「技能」页签上传 zip 技能包。
-          </span>
-        ) : null}
-        {skills.length ? (
-          <div style={{ display: "grid", gap: 4, maxHeight: 220, overflowY: "auto" }}>
-            {skills.map((item) => (
-              <Checkbox
-                key={item.id}
-                checked={skillIds.includes(item.id)}
-                disabled={!item.enabled}
-                onChange={(event) =>
-                  onSkillIds(toggle(skillIds, item.id, event.target.checked))
-                }
-              >
-                <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
-                  {item.name}
-                  {!item.enabled ? <Tag style={{ marginInlineEnd: 0 }}>已停用</Tag> : null}
-                </span>
-              </Checkbox>
-            ))}
-          </div>
-        ) : null}
-        <span className="text-12 muted">
-          勾选后每次执行只把这些技能交给模型；不勾＝全部启用中的技能。
-        </span>
-      </div>
-    ) : panel === "experts" ? (
-      <div style={{ display: "grid", gap: 4, width: 300, maxHeight: 260, overflowY: "auto" }}>
-        <button type="button" style={ROW_STYLE} onClick={() => onExpertId(0)}>
-          <TeamOutlined aria-hidden />
-          <span>不使用专家</span>
-          {expertId ? null : (
-            <span className="text-12 muted" style={{ marginLeft: "auto" }}>
-              当前
-            </span>
-          )}
-        </button>
-        {experts.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            style={ROW_STYLE}
-            onClick={() => onExpertId(item.id)}
-          >
-            <TeamOutlined aria-hidden />
-            <span>{item.name}</span>
-            <span className="text-12 muted" style={{ marginLeft: "auto" }}>
-              {item.id === expertId ? "当前" : `使用 ${item.useCount} 次`}
-            </span>
-          </button>
-        ))}
-        <span className="text-12 muted">选中后每次执行都按这位专家作答。</span>
       </div>
     ) : panel === "connectors" ? (
       <div style={{ display: "grid", gap: 8, width: 300 }}>
@@ -372,8 +269,6 @@ export function InstructionComposer({
         }}
       >
         {references.length ||
-        skillIds.length ||
-        expertId ||
         connectorIds.length ||
         dispatchScope.length ? (
           <div
@@ -396,29 +291,6 @@ export function InstructionComposer({
                 {`${item.label} · ${item.fileName}`}
               </Tag>
             ))}
-            {pickedSkills.map((item) => (
-              <Tag
-                key={`skill-${item.id}`}
-                closable
-                onClose={(event) => {
-                  event.preventDefault();
-                  onSkillIds(skillIds.filter((id) => id !== item.id));
-                }}
-              >
-                {`技能：${item.name}`}
-              </Tag>
-            ))}
-            {pickedExperts[0] ? (
-              <Tag
-                closable
-                onClose={(event) => {
-                  event.preventDefault();
-                  onExpertId(0);
-                }}
-              >
-                {`专家：${pickedExperts[0].name}`}
-              </Tag>
-            ) : null}
             {pickedConnectors.map((item) => (
               <Tag
                 key={`connector-${item.id}`}
@@ -449,7 +321,7 @@ export function InstructionComposer({
           value={value}
           autoSize={{ minRows: 4, maxRows: 10 }}
           maxLength={8000}
-          placeholder="到点时这段话会作为一轮对话内容发给 Agent；点 + 选技能 / 专家 / 参考文件 / MCP 连接器 / Agent 群控任务，Enter 只换行"
+          placeholder="到点时这段话会作为一轮对话内容发给 Agent；点 + 选参考文件 / MCP 连接器 / Agent 群控任务，Enter 只换行"
           onChange={(event) => onChange(event.target.value)}
         />
         <div
@@ -475,7 +347,7 @@ export function InstructionComposer({
               shape="circle"
               icon={<PlusOutlined aria-hidden />}
               loading={uploading}
-              aria-label="选技能、专家、参考文件、MCP 连接器或 Agent 群控任务"
+              aria-label="选参考文件、MCP 连接器或 Agent 群控任务"
             />
           </Popover>
           {panel !== "root" && open ? (

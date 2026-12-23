@@ -8,7 +8,7 @@
 |---|---|---|---|---|---|---|---|---|---|
 | `AgentDispatch_devices` | GET | `/enterprise/agent-dispatch/devices` | DEVICES | 读 | session(会话) |  | kind |  | data |
 | `AgentDispatch_scheduleStatus` | PATCH | `/enterprise/agent-dispatch/schedules/:id` | 定时任务状态 | 写 | session(会话) | id |  | status, kind | data |
-| `AgentDispatch_tasks` | GET | `/enterprise/agent-dispatch/tasks` | 任务 | 读 | session(会话) |  | type, source, status, page, pageSize |  | data |
+| `AgentDispatch_tasks` | GET | `/enterprise/agent-dispatch/tasks` | 任务 | 读 | session(会话) |  | type, kind, source, status, page, pageSize |  | data |
 | `AgentDispatch_taskDetail` | GET | `/enterprise/agent-dispatch/tasks/:id` | 任务详情 | 读 | session(会话) | id | type, kind |  | data |
 
 返回 `INDEX.md`。

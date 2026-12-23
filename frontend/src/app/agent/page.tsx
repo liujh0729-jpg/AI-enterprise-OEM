@@ -1,116 +1,35 @@
-"use client";
-
-import type { ContentAgentExpert } from "@enterprise/contracts";
-import { ConfigProvider } from "antd";
-import { useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
-import { PageHero } from "@/components/ui/panel";
-import { AgentAssistantTab } from "./_components/assistant-tab";
-import { AgentChatPanel } from "./_components/chat-panel";
-import { AgentConnectorsTab } from "./_components/connectors-tab";
-import { AgentDispatchTab } from "./_components/dispatch-tab";
-import { AgentExpertsTab } from "./_components/experts-tab";
-import { AgentPersonaTab } from "./_components/persona-tab";
-import { AgentSchedulesTab } from "./_components/schedules-tab";
-import { AgentSkillsTab } from "./_components/skills-tab";
-import { AgentWorkflowTab } from "./_components/workflow-tab";
-
-type View =
-  | "chat"
-  | "schedules"
-  | "assistant"
-  | "personas"
-  | "skills"
-  | "dispatch"
-  | "experts"
-  | "connectors"
-  | "workflow";
+import { redirect } from "next/navigation";
 
 /**
- * Agent（「工作台」栏目第一项 · 按登录账号归属）：
- * 与模型对话并直接产出图片/视频；产出的媒体自动进本账号的 AIPDD 数字资产。
- * 「定时任务」页签到点把任务指令交给 Agent 执行，结果落进任务专属会话。
- * 「助理」页签把企业微信/飞书/钉钉/QQ 等第三方消息通道接进来，远程发一句话就能指挥 Agent。
- * 长期记忆 / 资料库 / 操作记忆与「动作授权」已并入「知识库 → 记忆」，本页不再单开「记忆」页签；
- * 「MCP连接器」页签里除连接器外还挂着「可自动执行的动作」（授权闸）。
- * 「技能」页签的技能中心来自 SkillHub，装进本账号后模型按需读全文。
- * 「数字分身」页签按登录账号建多套风格与人设，对话里可选某个分身或交给「自动」按语义自选。
- * 「专家」页签是全站共用的角色库：一段指令生成专家，点卡片即用该专家开新对话。
- * 「Agent群控」页签只记 Agent 派发的任务台账，三类执行位都在内（AWBotDSH 主机 / AWBot 手机 / WorkBuddy 企业云）；
- * 清单、配对与令牌仍在「Agent-Bot」，这里只管看与点进去。
- * 「工作流」页签收编原独立的「工作流」菜单：可视化编排的清单 / 新建 / 运行记录都在这里，
- * 发布后的工作流可被 Agent 按 `wf__编号` 调用，故紧挨「MCP连接器」。
+ * 旧页签 → 新落点。原「Agent群控」页签已并入各执行位的「派单记录」子页签，
+ * 旧地址统一落到 AWBotDSH 主机的派单记录（不含全部三类时仍可再切换）。
  */
-export default function AgentPage() {
-  const [view, setView] = useState<View>("chat");
-  // 深链直达：/agent?tab=personas 定位到数字分身
-  const wantedTab = useSearchParams().get("tab") || "";
-  useEffect(() => {
-    const keys: View[] = ["chat", "schedules", "assistant", "personas", "skills", "dispatch", "experts", "connectors", "workflow"];
-    if (keys.includes(wantedTab as View)) setView(wantedTab as View);
-  }, [wantedTab]);
-  const [expertToUse, setExpertToUse] = useState<ContentAgentExpert | null>(
-    null,
-  );
-  /** 定时任务执行记录里「查看会话」：切到对话页签并打开那条结果会话。 */
-  const [conversationToOpen, setConversationToOpen] = useState<number | null>(
-    null,
-  );
+const LEGACY_TABS: Record<string, { tab: string; sub?: string }> = {
+  chat: { tab: "chat" },
+  schedules: { tab: "schedules" },
+  assistant: { tab: "assistant" },
+  dispatch: { tab: "bots", sub: "dispatch" },
+  connectors: { tab: "connectors" },
+  workflow: { tab: "workflow" },
+  bots: { tab: "bots" },
+  awbot: { tab: "awbot" },
+  cloud: { tab: "cloud" },
+  "ai-call": { tab: "ai-call" },
+  // 数字分身 / 技能 / 专家已下线，旧深链一律回落到对话
+  personas: { tab: "chat" },
+  skills: { tab: "chat" },
+  experts: { tab: "chat" },
+};
 
-  return (
-    <ConfigProvider button={{ autoInsertSpace: false }}>
-      <PageHero
-        title="Agent"
-        desc="把你的想法说清楚，Agent 会调用模型生成图片/视频、记住你的偏好、按你配置的技能办事，还能调用你接入的 MCP 工具，并把生成结果存进这个账号的数字资产；「定时任务」到点自动执行常用任务，「助理」让你在企微/飞书/钉钉/QQ 里远程发指令；想换说话方式，到「数字分身」里建多套风格与人设，对话里可选某个分身或交给「自动」按语义自选。「工作流」页签可视化编排自动化流程，发布后可按 wf__编号 被 Agent / MCP 调用。「Agent 群控」页签只记 Agent 派给主机 / 手机 / 企业云的任务台账；清单、配对与在线状态在「Agent-Bot」。模型与 Key 在「模型服务 → 模型设置」里配"
-        tabs={[
-          { key: "chat", label: "对话" },
-          { key: "schedules", label: "定时任务" },
-          { key: "assistant", label: "助理" },
-          { key: "personas", label: "数字分身" },
-          { key: "skills", label: "技能" },
-          { key: "dispatch", label: "Agent群控" },
-          { key: "experts", label: "专家" },
-          { key: "connectors", label: "MCP连接器" },
-          { key: "workflow", label: "工作流" },
-        ]}
-        activeTab={view}
-        onTabChange={(key) => setView(key as View)}
-      />
-
-      {view === "chat" ? (
-        <AgentChatPanel
-          expertToUse={expertToUse}
-          onExpertConsumed={() => setExpertToUse(null)}
-          conversationToOpen={conversationToOpen}
-          onConversationOpened={() => setConversationToOpen(null)}
-        />
-      ) : view === "schedules" ? (
-        <AgentSchedulesTab
-          onOpenConversation={(id) => {
-            setConversationToOpen(id);
-            setView("chat");
-          }}
-        />
-      ) : view === "assistant" ? (
-        <AgentAssistantTab />
-      ) : view === "personas" ? (
-        <AgentPersonaTab />
-      ) : view === "skills" ? (
-        <AgentSkillsTab />
-      ) : view === "dispatch" ? (
-        <AgentDispatchTab />
-      ) : view === "connectors" ? (
-        <AgentConnectorsTab />
-      ) : view === "workflow" ? (
-        <AgentWorkflowTab />
-      ) : (
-        <AgentExpertsTab
-          onUseExpert={(expert) => {
-            setExpertToUse(expert);
-            setView("chat");
-          }}
-        />
-      )}
-    </ConfigProvider>
-  );
+/** 旧地址「Agent」已并入 Agent-Bot：/agent-bot?tab=…，未带页签时落到对话。 */
+export default async function LegacyAgentPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const params = await searchParams;
+  const wanted = typeof params.tab === "string" ? params.tab : "";
+  const target = LEGACY_TABS[wanted] || { tab: "chat" };
+  const sub = target.sub ? `&sub=${target.sub}` : "";
+  redirect(`/agent-bot?tab=${target.tab}${sub}`);
 }

@@ -23,8 +23,6 @@ import {
   SendOutlined,
   SettingOutlined,
   StopOutlined,
-  TeamOutlined,
-  ToolOutlined,
 } from "@ant-design/icons";
 import {
   App,
@@ -51,12 +49,9 @@ import {
   MCP_TOOLS,
   type BotDispatchTargetKind,
   type ContentAgentConnector,
-  type ContentAgentExpert,
   type ContentAgentMessage,
   type ContentAgentMode,
   type ContentAgentReference,
-  type ContentAgentSkill,
-  type ContentAgentPersona,
   type ContentConversation,
   type ContentLibraryItem,
 } from "@enterprise/contracts";
@@ -82,12 +77,6 @@ import {
 } from "./dispatch-common";
 
 type ToolLine = { name: string; state: "running" | "ok" | "failed"; text?: string };
-/** 「自动」时模型会在首行标注本轮选的分身；拆出来单独显示成徽标，正文不重复。 */
-function splitPersonaMarker(content: string): { persona: string; body: string } {
-  const match = content.match(/^\s*【分身[：:]\s*([^】\n]{1,30})】\s*\n?/);
-  if (!match) return { persona: "", body: content };
-  return { persona: match[1].trim(), body: content.slice(match[0].length) };
-}
 type MediaItem = { kind: string; url: string };
 type UiMessage = {
   key: string;
@@ -266,16 +255,12 @@ function pickTurnResult(
 type AddPanel =
   | "root"
   | "references"
-  | "skills"
-  | "experts"
   | "library"
   | "connectors"
   | "dispatch";
 
 const ADD_PANEL_TITLES: Record<Exclude<AddPanel, "root">, string> = {
   references: "添加参考文件",
-  skills: "选择技能",
-  experts: "选择专家",
   library: "选择资料",
   connectors: "选择 MCP 连接器",
   dispatch: "Agent 群控任务",
@@ -383,27 +368,18 @@ function AddSubPanel({
  * Agent 对话：左侧会话列表 + 右侧消息流。
  * 流式事件来自后端 SSE（delta / tool_start / tool_end / notice / done / error）；
  * 生成结果同时已自动登记进 AIPDD 数字资产，媒体卡里给出地址。
- * `expertToUse` 来自「专家」页签：带专家新建会话并切过来，用完回调清空。
  * `conversationToOpen` 来自「定时任务」执行记录：直接打开那条任务的结果会话。
  */
 export function AgentChatPanel({
-  expertToUse,
-  onExpertConsumed,
   conversationToOpen,
   onConversationOpened,
 }: {
-  expertToUse?: ContentAgentExpert | null;
-  onExpertConsumed?: () => void;
   conversationToOpen?: number | null;
   onConversationOpened?: () => void;
 } = {}) {
   const { message } = App.useApp();
   const router = useRouter();
   const [conversations, setConversations] = useState<ContentConversation[]>([]);
-  const [personas, setPersonas] = useState<ContentAgentPersona[]>([]);
-  /** 多分身协作：2–3 个分身各起草一份、互相评审，最后由第一位汇总 */
-  const [collaborate, setCollaborate] = useState(false);
-  const [collaborateIds, setCollaborateIds] = useState<number[]>([]);
   const [activeId, setActiveId] = useState(0);
   const [messages, setMessages] = useState<UiMessage[]>([]);
   const [loading, setLoading] = useState(true);
@@ -441,19 +417,15 @@ export function AgentChatPanel({
   const [videoDuration, setVideoDuration] = useState(VIDEO_DURATION_DEFAULT);
   const [upscale, setUpscale] = useState(false);
   const [upscaleResolution, setUpscaleResolution] = useState(UPSCALE_RESOLUTIONS[0]);
-  // 「+」浮层：模型设置 / 添加参考文件 / 选择技能 / 选择专家（模型选择直接摆在输入框下方）
+  // 「+」浮层：模型设置 / 添加参考文件 / 选择资料（模型选择直接摆在输入框下方）
   const [addOpen, setAddOpen] = useState(false);
   const [addPanel, setAddPanel] = useState<AddPanel>("root");
   /** 从数字资产管理挑参考文件的弹窗 */
   const [assetPickerOpen, setAssetPickerOpen] = useState(false);
-  const [skills, setSkills] = useState<ContentAgentSkill[]>([]);
-  const [experts, setExperts] = useState<ContentAgentExpert[]>([]);
   const [library, setLibrary] = useState<ContentLibraryItem[]>([]);
   const [connectors, setConnectors] = useState<ContentAgentConnector[]>([]);
   const [auxLoading, setAuxLoading] = useState(false);
   const [auxError, setAuxError] = useState("");
-  /** 本轮勾选的技能；空＝全部启用中的技能 */
-  const [skillIds, setSkillIds] = useState<number[]>([]);
   /** 本轮指定的资料；空＝整库检索 */
   const [libraryIds, setLibraryIds] = useState<number[]>([]);
   /** 本轮引用的 MCP 连接器；空＝全部启用中的 */
@@ -462,7 +434,6 @@ export function AgentChatPanel({
   const [dispatchScope, setDispatchScope] = useState<BotDispatchTargetKind[]>([]);
   const scopeMemoryRef = useRef(new Map<number, BotDispatchTargetKind[]>());
   const prevActiveIdRef = useRef(0);
-  const [switchingExpert, setSwitchingExpert] = useState(false);
   const auxLoadedRef = useRef(false);
   const loadedModesRef = useRef(new Set<ContentAgentMode>());
   /** 气泡 key → 这一轮的服务端 runId 与本地断流控制器 */
@@ -676,24 +647,20 @@ export function AgentChatPanel({
     }
   };
 
-  /** 「+」浮层里的技能、专家与资料清单：第一次打开时取一次，取不到只影响这几个二级面板。 */
+  /** 「+」浮层里的资料与连接器清单：第一次打开时取一次，取不到只影响这几个二级面板。 */
   const loadAux = useCallback(async () => {
     setAuxLoading(true);
     try {
-      const [skillRows, expertRows, libraryRows, connectorRows] = await Promise.all([
-          contentApi.skills(),
-          contentApi.experts(),
+      const [libraryRows, connectorRows] = await Promise.all([
           contentApi.library(),
           contentApi.connectors(),
         ]);
-      setSkills(skillRows || []);
-      setExperts(expertRows || []);
       setLibrary(libraryRows || []);
       setConnectors(connectorRows || []);
       setAuxError("");
       auxLoadedRef.current = true;
     } catch (caught) {
-      setAuxError((caught as Error).message || "技能、专家与连接器清单读取失败");
+      setAuxError((caught as Error).message || "资料与连接器清单读取失败");
     } finally {
       setAuxLoading(false);
     }
@@ -703,70 +670,6 @@ export function AgentChatPanel({
     setAddOpen(open);
     setAddPanel("root");
     if (open && !auxLoadedRef.current && !auxLoading) void loadAux();
-  };
-
-  /** 数字分身清单：对话区平铺选择器用；0＝自动（按每轮语义自选）。 */
-  useEffect(() => {
-    void contentApi
-      .personas()
-      .then((rows) => setPersonas(rows || []))
-      .catch(() => setPersonas([]));
-  }, []);
-
-  /** 选择分身写进会话：之后每轮都按它沟通，直到用户再切；0＝自动。 */
-  const applyPersona = async (personaId: number) => {
-    try {
-      if (!activeId) {
-        const row = await contentApi.createConversation({ body: { personaId } });
-        if (!row) throw new Error("创建会话失败");
-        setConversations((prev) => [row, ...prev]);
-        setActiveId(row.id);
-        setMessages([]);
-      } else {
-        const row = await contentApi.updateConversation({
-          params: { id: String(activeId) },
-          body: { personaId },
-        });
-        if (!row) throw new Error("切换数字分身失败");
-        setConversations((prev) =>
-          prev.map((item) => (item.id === row.id ? row : item)),
-        );
-      }
-    } catch (caught) {
-      message.error((caught as Error).message || "切换数字分身失败");
-    }
-  };
-
-  /** 「+ → 选择专家」：整个会话按这位专家作答；0＝取消专家。还没有会话时先建一个。 */
-  const applyExpert = async (expertId: number) => {
-    if (switchingExpert) return;
-    setSwitchingExpert(true);
-    try {
-      if (!activeId) {
-        const row = await contentApi.createConversation({ body: { expertId } });
-        if (!row) throw new Error("创建会话失败");
-        setConversations((prev) => [row, ...prev]);
-        setActiveId(row.id);
-        setMessages([]);
-      } else {
-        const row = await contentApi.updateConversation({
-          params: { id: String(activeId) },
-          body: { expertId },
-        });
-        if (!row) throw new Error("切换专家失败");
-        setConversations((prev) =>
-          prev.map((item) => (item.id === row.id ? row : item)),
-        );
-      }
-      message.success(
-        expertId ? "已切换到这位专家，之后的回合都按专家身份作答" : "已取消专家，恢复普通对话",
-      );
-      setAddOpen(false);
-    } catch (caught) {
-      message.error((caught as Error).message || "切换专家失败");
-    } finally {
-      setSwitchingExpert(false);
-    }
   };
 
   /** 量「会话 + 对话」整行的位置与输入浮层高度：滚动、改窗口、输入区换行都要重新同步。 */
@@ -834,39 +737,6 @@ export function AgentChatPanel({
       message.error((caught as Error).message || "创建会话失败");
     }
   };
-
-  /** 从「专家」页签点卡片过来：用该专家开一个新会话并切到它。 */
-  useEffect(() => {
-    if (!expertToUse) return;
-    let alive = true;
-    void (async () => {
-      // 换专家就换会话：在跑的轮次全部断掉，免得结果落进切换后的会话里
-      for (const handle of runsRef.current.values()) handle.controller.abort();
-      runsRef.current.clear();
-      setRunningKeys([]);
-      try {
-        const row = await contentApi.createConversation({
-          body: { expertId: expertToUse.id },
-        });
-        if (!alive) return;
-        if (!row) throw new Error("创建会话失败");
-        setConversations((prev) => [row, ...prev]);
-        setActiveId(row.id);
-        setMessages([]);
-        setError("");
-      } catch (caught) {
-        if (alive) {
-          message.error((caught as Error).message || "创建会话失败");
-        }
-      } finally {
-        if (alive) onExpertConsumed?.();
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-    // 只响应「换了一位专家」；回调用最新引用即可，不必重跑
-  }, [expertToUse, onExpertConsumed, message]);
 
   // 有轮次在跑就每秒走一次表，让「已等待 N 秒」自己动——出图出片几分钟里可能收不到任何进度
   useEffect(() => {
@@ -1018,44 +888,9 @@ export function AgentChatPanel({
   const current = selections[mode];
   const currentModels = modelsByMode[mode];
   const modelsLoading = loadingModelMode === mode;
-  const currentExpertId = conversations.find((item) => item.id === activeId)?.expertId || 0;
-  const currentExpertName = conversations.find((item) => item.id === activeId)?.expertName || "";
-  const currentPersonaId =
-    conversations.find((item) => item.id === activeId)?.personaId || 0;
-  const currentPersonaName =
-    conversations.find((item) => item.id === activeId)?.personaName || "";
-  // 勾上协作时默认选前 3 个分身；分身被删后自动收敛
-  useEffect(() => {
-    if (!collaborate) return;
-    setCollaborateIds((prev) => {
-      const valid = prev
-        .filter((id) => personas.some((item) => item.id === id))
-        .slice(0, 3);
-      return valid.length >= 2 ? valid : personas.slice(0, 3).map((item) => item.id);
-    });
-  }, [collaborate, personas]);
-  // 换到绑了模型的分身时，把它的默认渠道/模型同步到文本选择器，界面与实际执行一致
-  const appliedPersonaRef = useRef(0);
-  useEffect(() => {
-    if (!currentPersonaId) {
-      appliedPersonaRef.current = 0;
-      return;
-    }
-    const row = personas.find((item) => item.id === currentPersonaId);
-    if (!row || appliedPersonaRef.current === row.id) return;
-    if (!row.channelId && !row.model) {
-      appliedPersonaRef.current = row.id;
-      return;
-    }
-    const channelId = row.channelId > 0 ? row.channelId : selections.text.channelId;
-    if (!channelId) return;
-    appliedPersonaRef.current = row.id;
-    void loadChannelModels("text", channelId, { channelId, model: row.model });
-  }, [currentPersonaId, personas, selections.text.channelId, loadChannelModels]);
-  const pickedSkills = skills.filter((skill) => skillIds.includes(skill.id));
   const pickedLibrary = library.filter((item) => libraryIds.includes(item.id));
 
-  /** 「+」浮层：一级菜单（Qoder 形态）+ 两个二级面板（选择技能 / 选择专家）。 */
+  /** 「+」浮层：一级菜单（Qoder 形态）+ 二级面板（参考文件 / 资料 / MCP 连接器 / Agent 群控任务）。 */
   const addMenu = (
     <div style={{ width: 300, padding: 2 }}>
       {addPanel === "root" ? (
@@ -1066,20 +901,6 @@ export function AgentChatPanel({
             meta={`${references.length} 个`}
             chevron
             onClick={() => setAddPanel("references")}
-          />
-          <AddRow
-            icon={<ToolOutlined aria-hidden />}
-            label="选择技能"
-            meta={skillIds.length ? `已选 ${skillIds.length}` : "全部启用"}
-            chevron
-            onClick={() => setAddPanel("skills")}
-          />
-          <AddRow
-            icon={<TeamOutlined aria-hidden />}
-            label="选择专家"
-            meta={currentExpertName || "未选"}
-            chevron
-            onClick={() => setAddPanel("experts")}
           />
           <AddRow
             icon={<ReadOutlined aria-hidden />}
@@ -1140,104 +961,6 @@ export function AgentChatPanel({
               />
               <span className="text-12 muted" style={{ padding: "2px 8px" }}>
                 {`本轮已有 ${references.length} 个参考文件；按类型自动编号，用 @ 在对话里调取。`}
-              </span>
-            </div>
-          ) : addPanel === "skills" ? (
-            <div style={{ display: "grid", gap: 8 }}>
-              {auxLoading ? <Spin size="small" /> : null}
-              {auxError ? (
-                <span className="text-12" style={{ color: "#d4380d" }}>
-                  {auxError}
-                </span>
-              ) : null}
-              {!auxLoading && !skills.length ? (
-                <span className="text-12 muted">
-                  还没有技能：到「技能」页签上传 zip 技能包后再来选。
-                </span>
-              ) : null}
-              {skills.length ? (
-                <div style={{ display: "grid", gap: 4, maxHeight: 220, overflowY: "auto" }}>
-                  {skills.map((skill) => (
-                    <Checkbox
-                      key={skill.id}
-                      checked={skillIds.includes(skill.id)}
-                      disabled={!skill.enabled}
-                      onChange={(event) =>
-                        setSkillIds((prev) =>
-                          event.target.checked
-                            ? [...prev, skill.id]
-                            : prev.filter((id) => id !== skill.id),
-                        )
-                      }
-                    >
-                      <span
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: 6,
-                          maxWidth: 218,
-                        }}
-                      >
-                        <span
-                          style={{
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap",
-                          }}
-                        >
-                          {skill.name}
-                        </span>
-                        {!skill.enabled ? <Tag style={{ marginInlineEnd: 0 }}>已停用</Tag> : null}
-                      </span>
-                    </Checkbox>
-                  ))}
-                </div>
-              ) : null}
-              <span className="text-12 muted">
-                勾选后本轮只把这些技能交给模型；不勾＝全部启用中的技能。
-              </span>
-              {skillIds.length ? (
-                <Button
-                  type="link"
-                  style={{ padding: 0, height: "auto", justifySelf: "start" }}
-                  onClick={() => setSkillIds([])}
-                >
-                  清空勾选
-                </Button>
-              ) : null}
-            </div>
-          ) : addPanel === "experts" ? (
-            <div style={{ display: "grid", gap: 8 }}>
-              {auxLoading || switchingExpert ? <Spin size="small" /> : null}
-              {auxError ? (
-                <span className="text-12" style={{ color: "#d4380d" }}>
-                  {auxError}
-                </span>
-              ) : null}
-              <div style={{ display: "grid", gap: 2, maxHeight: 220, overflowY: "auto" }}>
-                <AddRow
-                  icon={<TeamOutlined aria-hidden />}
-                  label="不使用专家"
-                  meta={currentExpertId ? undefined : "当前"}
-                  onClick={() => void applyExpert(0)}
-                />
-                {experts.map((expert) => (
-                  <AddRow
-                    key={expert.id}
-                    icon={<TeamOutlined aria-hidden />}
-                    label={expert.name}
-                    meta={expert.id === currentExpertId ? "当前" : `使用 ${expert.useCount} 次`}
-                    onClick={() => void applyExpert(expert.id)}
-                  />
-                ))}
-              </div>
-              {!auxLoading && !experts.length ? (
-                <span className="text-12 muted">
-                  还没有专家：到「专家」页签用一段话生成一个。
-                </span>
-              ) : null}
-              <span className="text-12 muted">
-                选中后整个会话都按这位专家作答；专家全站共用。
               </span>
             </div>
           ) : addPanel === "library" ? (
@@ -1429,16 +1152,10 @@ export function AgentChatPanel({
       return;
     }
     const turnReferences = references;
-    const turnSkillIds = skillIds;
     const turnLibraryIds = libraryIds;
     const turnConnectorIds = connectorIds;
     const turnDispatchScope = dispatchScope;
     const turnMode = mode;
-    // 只有文本模式支持协作；不足 2 个分身就当普通回合跑
-    const turnPersonaIds =
-      mode === "text" && collaborate && collaborateIds.length >= 2
-        ? collaborateIds.slice(0, 3)
-        : [];
     const turnTextChannel = selections.text.channelId;
     const turnTextModel = selections.text.model;
     const turnImageChannel = current.channelId;
@@ -1450,9 +1167,7 @@ export function AgentChatPanel({
     const turnVideoDuration = videoDuration;
     let conversationId = activeId;
     if (!conversationId) {
-      const row = await contentApi.createConversation({
-        body: { personaId: currentPersonaId },
-      });
+      const row = await contentApi.createConversation({ body: {} });
       if (!row) {
         message.error("创建会话失败");
         return;
@@ -1465,7 +1180,6 @@ export function AgentChatPanel({
     }
     setInput("");
     setReferences([]);
-    setSkillIds([]);
     setLibraryIds([]);
     setConnectorIds([]);
     setMention(null);
@@ -1533,12 +1247,9 @@ export function AgentChatPanel({
         imageSize: turnMode === "image" ? turnImageSize : undefined,
         videoResolution: turnMode === "video" ? turnVideoResolution || undefined : undefined,
         videoDuration: turnMode === "video" ? turnVideoDuration : undefined,
-        skillIds: turnSkillIds,
         libraryIds: turnLibraryIds,
         connectorIds: turnConnectorIds,
         dispatchScope: turnDispatchScope,
-        personaId: currentPersonaId,
-        personaIds: turnPersonaIds,
         onEvent: ({ event, data }) => {
             sawEvent = true;
             let payload: Record<string, unknown> = {};
@@ -1664,8 +1375,6 @@ export function AgentChatPanel({
     handle.controller.abort();
   };
 
-  const activeConversation = conversations.find((item) => item.id === activeId);
-
   const waitedLabel = (bubbleKey: string) => {
     const started = runStartedAt[bubbleKey];
     if (!started) return "生成中…";
@@ -1760,20 +1469,7 @@ export function AgentChatPanel({
             </Button>
           </>
         }
-        titleExtra={
-          activeConversation?.expertName || currentPersonaName ? (
-            <span className="text-12 muted">
-              {[
-                activeConversation?.expertName
-                  ? `当前专家：${activeConversation.expertName}`
-                  : "",
-                currentPersonaName ? `当前分身：${currentPersonaName}` : "",
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </span>
-          ) : undefined
-        }
+        titleExtra={undefined}
       >
         {error ? <Notice variant="error">{error}</Notice> : null}
         <div className="agent-thread">
@@ -1833,7 +1529,6 @@ export function AgentChatPanel({
             const files = item.media.filter(
               (media) => !["image", "video", "audio"].includes(media.kind),
             );
-            const personaMark = splitPersonaMarker(item.content);
 
             return (
               <article className="agent-turn agent-turn-agent" key={item.key}>
@@ -1860,14 +1555,9 @@ export function AgentChatPanel({
                     ) : null}
                   </div>
                   {referenceChips}
-                  {personaMark.persona ? (
-                    <div className="agent-turn-meta">
-                      <span className="agent-chip">{`分身：${personaMark.persona}`}</span>
-                    </div>
-                  ) : null}
-                  {personaMark.body ? (
+                  {item.content ? (
                     <div className="agent-bubble agent-bubble-agent">
-                      {renderRichText(personaMark.body)}
+                      {renderRichText(item.content)}
                     </div>
                   ) : running && !item.toolLines.length ? (
                     <div className="agent-bubble agent-bubble-agent">
@@ -1999,24 +1689,6 @@ export function AgentChatPanel({
               ))}
             </div>
           ) : null}
-          {pickedSkills.length ? (
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-              <span className="text-12 muted">本轮技能</span>
-              {pickedSkills.map((skill) => (
-                <Tag
-                  key={skill.id}
-                  closable
-                  closeIcon={<CloseOutlined aria-hidden />}
-                  onClose={(event) => {
-                    event.preventDefault();
-                    setSkillIds((prev) => prev.filter((id) => id !== skill.id));
-                  }}
-                >
-                  {skill.name}
-                </Tag>
-              ))}
-            </div>
-          ) : null}
           {pickedLibrary.length ? (
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
               <span className="text-12 muted">本轮资料</span>
@@ -2105,7 +1777,7 @@ export function AgentChatPanel({
               autoSize={{ minRows: 2, maxRows: 6 }}
               placeholder={
                 mode === "text"
-                  ? "说明你想做什么；下方选渠道和模型，点 + 选参考文件 / 资料 / 技能 / 专家 / MCP连接器 / Agent 群控任务；Enter 换行"
+                  ? "说明你想做什么；下方选渠道和模型，点 + 选参考文件 / 资料 / MCP连接器 / Agent 群控任务；Enter 换行"
                   : mode === "image"
                     ? "描述要生成的图片；输入 @ 调取参考图片；Enter 换行"
                     : "描述要生成的视频；输入 @ 调取参考图片/视频/音频；Enter 换行"
@@ -2198,58 +1870,9 @@ export function AgentChatPanel({
                 <Button
                   shape="circle"
                   icon={<PlusOutlined aria-hidden />}
-                  aria-label="添加参考文件、资料、技能、专家、MCP 连接器、Agent 群控任务或模型设置"
+                  aria-label="添加参考文件、资料、MCP 连接器、Agent 群控任务或模型设置"
                 />
               </Popover>
-            ) : null}
-            {personas.length ? (
-              <Select
-                style={{ width: 150 }}
-                prefix="分身"
-                value={currentPersonaId}
-                options={[
-                  { value: 0, label: "自动" },
-                  ...personas.map((item) => ({
-                    value: item.id,
-                    label: item.name,
-                  })),
-                ]}
-                onChange={(value: number) => void applyPersona(value)}
-              />
-            ) : null}
-            {personas.length >= 2 && mode === "text" ? (
-              <>
-                <span
-                  className="text-12 muted"
-                  style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
-                >
-                  多分身协作
-                  <Switch
-                    size="small"
-                    checked={collaborate}
-                    onChange={(value) => {
-                      setCollaborate(value);
-                      if (!value) setCollaborateIds([]);
-                    }}
-                  />
-                </span>
-                {collaborate ? (
-                  <Select
-                    mode="multiple"
-                    style={{ minWidth: 240 }}
-                    maxCount={3}
-                    value={collaborateIds}
-                    placeholder="选 2–3 个分身（第一位负责汇总）"
-                    options={personas.map((item) => ({
-                      value: item.id,
-                      label: item.name,
-                    }))}
-                    onChange={(values: number[]) =>
-                      setCollaborateIds(values.slice(0, 3))
-                    }
-                  />
-                ) : null}
-              </>
             ) : null}
             <Select
               style={{ width: 160 }}

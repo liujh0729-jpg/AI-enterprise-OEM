@@ -13,6 +13,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { BrandMeta, BrandShop } from "@enterprise/contracts";
 import { useBrandMeta, useBrandShops } from "@/query/brand-mall";
 import { ColumnSwitch, Notice, PageHero, Panel } from "@/components/ui/panel";
+import { useI18n } from "@/lib/i18n/i18n";
 import { BRAND_NAV, withShop, type BrandNavKey } from "./brand-common";
 import { ShopOnboarding } from "./shop-onboarding";
 import { ShopSwitcher } from "./shop-switcher";
@@ -58,8 +59,9 @@ export function BrandShell({
   extra?: ReactNode;
   children: ReactNode;
 }) {
+  const { t } = useI18n();
   return (
-    <Suspense fallback={<Panel title={title}>正在读取商城信息…</Panel>}>
+    <Suspense fallback={<Panel title={title}>{t("正在读取商城信息…")}</Panel>}>
       <ShellInner active={active} title={title} desc={desc} extra={extra}>
         {children}
       </ShellInner>
@@ -81,6 +83,7 @@ function ShellInner({
   children: ReactNode;
 }) {
   const router = useRouter();
+  const { t } = useI18n();
   const pathname = usePathname() || "/brand-mall";
   const params = useSearchParams();
   const shopsQuery = useBrandShops();
@@ -121,7 +124,7 @@ function ShellInner({
     return (
       <Panel title={title}>
         <Notice variant="error">
-          商城信息读取失败：{shopsQuery.error.message || "请稍后重试"}
+          {`${t("商城信息读取失败")}: ${shopsQuery.error.message || t("请稍后重试")}`}
         </Notice>
       </Panel>
     );
@@ -138,7 +141,7 @@ function ShellInner({
               icon={<ArrowLeftOutlined aria-hidden />}
               onClick={() => router.push("/site-builder")}
             >
-              返回工具总览
+              {t("返回工具总览")}
             </Button>
             {shops.length ? (
               <>
@@ -167,7 +170,7 @@ function ShellInner({
         >
           {metaQuery.isError ? (
             <Notice variant="warn">
-              商城选项读取失败：{metaQuery.error.message || "部分功能可能不可用"}
+              {`${t("商城选项读取失败")}: ${metaQuery.error.message || t("部分功能可能不可用")}`}
             </Notice>
           ) : null}
           {children}

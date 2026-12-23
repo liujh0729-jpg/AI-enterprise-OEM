@@ -4,6 +4,7 @@ import { Tag } from "antd";
 import type { ReactNode } from "react";
 import type { CardShopMeta } from "@enterprise/contracts";
 import { moneyCny } from "@/lib/money";
+import { useI18n } from "@/lib/i18n/i18n";
 
 /**
  * 卡密商城各页签共用的一层：状态标签、文案字典与金额。
@@ -108,7 +109,8 @@ export function StatusTag({
   kind: "site" | "goods" | "card" | "order" | "coupon" | "content";
   value: string;
 }) {
-  return <Tag color={TONE[value] ?? "default"}>{labelOf(meta, kind, value)}</Tag>;
+  const { t } = useI18n();
+  return <Tag color={TONE[value] ?? "default"}>{t(labelOf(meta, kind, value))}</Tag>;
 }
 
 /** 概览用的数字卡片：标题、主数字与一行辅助说明。 */
@@ -121,6 +123,7 @@ export function StatBlock({
   value: ReactNode;
   hint?: ReactNode;
 }) {
+  const { t } = useI18n();
   return (
     <div
       style={{
@@ -131,9 +134,9 @@ export function StatBlock({
         gap: 4,
       }}
     >
-      <span className="muted text-12">{title}</span>
+      <span className="muted text-12">{typeof title === "string" ? t(title) : title}</span>
       <strong style={{ fontSize: 22, lineHeight: 1.3 }}>{value}</strong>
-      {hint ? <span className="text-12 muted">{hint}</span> : null}
+      {hint ? <span className="text-12 muted">{typeof hint === "string" ? t(hint) : hint}</span> : null}
     </div>
   );
 }

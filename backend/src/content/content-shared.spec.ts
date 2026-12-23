@@ -1,4 +1,8 @@
-import { assertBaseUrl, classifyModel } from './content-shared';
+import {
+  assertBaseUrl,
+  assertMediaType,
+  classifyModel,
+} from './content-shared';
 
 describe('assertBaseUrl', () => {
   it('accepts an https public address', () => {
@@ -23,6 +27,14 @@ describe('assertBaseUrl', () => {
     expect(() => assertBaseUrl('https://169.254.169.254/v1', 'custom')).toThrow(
       /内网/,
     );
+  });
+});
+
+describe('assertMediaType', () => {
+  it('accepts threeD and rejects unknown media types', () => {
+    expect(assertMediaType('threeD')).toBe('threeD');
+    expect(assertMediaType('embedding')).toBe('embedding');
+    expect(() => assertMediaType('3d')).toThrow(/模型类型不被支持/);
   });
 });
 
@@ -52,6 +64,41 @@ describe('classifyModel', () => {
     for (const [id, kind] of cases) {
       expect(classifyModel({ id }).kind).toBe(kind);
     }
+  });
+
+  it('classifies 3D generation models into threeD without disturbing image / video', () => {
+    const cases: Array<[string, string]> = [
+      ['hy3d-2.1', 'threeD'],
+      ['hunyuan3d-2', 'threeD'],
+      ['tripo-v2', 'threeD'],
+      ['meshy-4', 'threeD'],
+      ['trellis-image-large', 'threeD'],
+      ['rodin-gen-1.5', 'threeD'],
+      ['stable-fast-3d', 'threeD'],
+      ['image-to-3d', 'threeD'],
+      ['seedream-4.0', 'image'],
+      ['seedance-1.0', 'video'],
+      ['kling-image-to-3d', 'threeD'],
+    ];
+    for (const [id, kind] of cases) {
+      expect(classifyModel({ id }).kind).toBe(kind);
+    }
+    // 上游 aipdd.kind 可能是 threeD / threed / 3d，统一归一成 threeD
+    for (const kind of [
+      'threeD',
+      'threed',
+      '3d',
+      'text-to-3d',
+      'image-to-3d',
+    ]) {
+      expect(
+        classifyModel({ id: 'whatever-model', aipdd: { kind } }).kind,
+      ).toBe('threeD');
+    }
+    // 没有可识别 kind 与 3D 名称的普通模型仍按文本模型处理
+    expect(
+      classifyModel({ id: 'whatever-model', aipdd: { kind: 'mystery' } }).kind,
+    ).toBe('text');
   });
 
   it('marks vision models from the name even without metadata', () => {

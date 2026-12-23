@@ -931,7 +931,13 @@ export class MediaTaskService {
           modelKey: row.modelKey,
           displayName: row.displayName || row.modelKey,
           category: row.category as
-            'video' | 'image' | 'audio' | 'text' | 'embedding' | 'other',
+            | 'video'
+            | 'image'
+            | 'audio'
+            | 'text'
+            | 'embedding'
+            | 'threeD'
+            | 'other',
           billingUnit: row.billingUnit as MediaMetering['unit'],
           metering: objectOf(row.metering),
           enabled: row.enabled,

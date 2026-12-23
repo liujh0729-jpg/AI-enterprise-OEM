@@ -1,3 +1,4 @@
+import type { BotDispatchTargetKind } from '@enterprise/contracts';
 import type { CurrentUser } from '../auth/current-user';
 import { AgentDispatchService } from './agent-dispatch.service';
 
@@ -26,6 +27,7 @@ export class AgentDispatchController {
   ) {
     return this.service.taskDetail(user, id, {
       type: query?.type as 'command' | 'schedule' | undefined,
+      kind: query?.kind as BotDispatchTargetKind | undefined,
     });
   }
 
@@ -36,6 +38,7 @@ export class AgentDispatchController {
   ) {
     return this.service.scheduleStatus(user, id, {
       status: body?.status as string | undefined,
+      kind: body?.kind as BotDispatchTargetKind | undefined,
     });
   }
 }

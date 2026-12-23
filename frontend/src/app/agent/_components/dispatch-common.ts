@@ -13,10 +13,10 @@ import {
 import { endpoint } from "@/api/endpoint";
 
 /**
- * Agent 群控页签的取数层：只取派单台账——三条通道（AWBotDSH 主机 / AWBot 手机 / WorkBuddy 企业云）
- * 的清单与在线状态都在「Agent-Bot」看，这里不复制一份（账号下可能挂几百台设备）。
- * 写侧派单在对话里由 Agent 发起（M3 内置工具），或在设备 / 企云页签手动下发；
- * 本页签只允许暂停/恢复 Agent 建的定时任务。
+ * 派单记录的取数层：只取派单台账——三条通道（AWBotDSH 主机 / AWBot 手机 / WorkBuddy 企业云）
+ * 的清单与在线状态都在「Agent-Bot」各通道页签看，这里不复制一份（账号下可能挂几百台设备）。
+ * 写侧派单在对话里由 Agent 发起（内置工具），或在设备 / 企云页签手动下发；
+ * 各通道页签的「派单记录」子页签按 kind 只看自己的记录，只允许暂停/恢复定时任务。
  * 后端 /enterprise/agent-dispatch/*（登录态信封，endpoint() 已剥壳）。
  */
 
@@ -47,6 +47,8 @@ export type DispatchTaskPage = {
 
 export type DispatchTaskQuery = {
   type?: BotDispatchTaskType;
+  /** 只取某一类执行通道的派单记录（主机 / 手机 / 企云各页签的「派单记录」）；不传＝全部三类。 */
+  kind?: BotDispatchTargetKind;
   source?: BotDispatchSource | "ALL";
   page?: number;
   pageSize?: number;
@@ -113,14 +115,11 @@ export function deviceChatPath(
   return `/agent-bot?tab=${tab}&sub=chat&hostId=${hostId}`;
 }
 
-export function devicePairingPath(clientKind: BotDispatchTargetKind) {
-  if (clientKind === "WORKBUDDY") return "/agent-bot?tab=cloud&sub=accounts";
-  return `/agent-bot?tab=${clientKind === "AWBOT" ? "awbot" : "bots"}`;
-}
-
-/** 企云已下发的会话平台中止不了，按钮只能说「停止跟踪」。 */
-export function isCloudRow(clientKind: BotDispatchTargetKind) {
-  return clientKind === "WORKBUDDY";
+/** 派单记录落点：三类执行位各自页签里的「派单记录」子页签。 */
+export function dispatchRecordsPath(clientKind: BotDispatchTargetKind) {
+  if (clientKind === "WORKBUDDY") return "/agent-bot?tab=cloud&sub=dispatch";
+  const tab = clientKind === "AWBOT" ? "awbot" : "bots";
+  return `/agent-bot?tab=${tab}&sub=dispatch`;
 }
 
 /** 本轮（或这个定时任务）允许 Agent 指挥的目标类型；空数组＝不开群控。 */

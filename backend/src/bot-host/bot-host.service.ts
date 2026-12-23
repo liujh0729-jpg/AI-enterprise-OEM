@@ -1794,6 +1794,8 @@ export class BotHostService {
       'video',
       'asr',
       'audio',
+      'embedding',
+      'threeD',
     ] as const;
     const defaultHits = await Promise.all(
       defaultCapabilities.map(async (capability) => ({
@@ -1974,6 +1976,7 @@ export class BotHostService {
       userId: host.userId,
       hostId: host.id,
       hostName: host.name,
+      clientKind: host.clientKind,
       commandCode: command.commandCode,
       title: command.title,
       kind: command.kind,
@@ -1993,6 +1996,7 @@ export class BotHostService {
     userId: string;
     hostId: number;
     hostName?: string;
+    clientKind?: BotClientKind;
     commandCode: string;
     title: string;
     kind: string;
@@ -2002,19 +2006,18 @@ export class BotHostService {
   }) {
     if (!this.terminalNotice) return;
     try {
-      const device =
-        input.hostName ||
-        (
-          await this.prisma.workbuddyHost.findUnique({
-            where: { id: input.hostId },
-            select: { name: true },
-          })
-        )?.name ||
-        '设备';
+      const host =
+        input.hostName && input.clientKind
+          ? { name: input.hostName, clientKind: input.clientKind }
+          : await this.prisma.workbuddyHost.findUnique({
+              where: { id: input.hostId },
+              select: { name: true, clientKind: true },
+            });
       const message = composeTerminalNotice({
         ...input,
-        target: device,
+        target: host?.name || '设备',
         channel: 'device',
+        targetKind: host?.clientKind === 'AWBOT' ? 'AWBOT' : 'DESKTOP',
       });
       if (!message) return;
       await this.terminalNotice(input.userId, message);

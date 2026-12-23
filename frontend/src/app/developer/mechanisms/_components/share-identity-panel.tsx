@@ -66,18 +66,23 @@ export function ShareIdentityPanel() {
 
   const loadPolicy = useCallback(async () => {
     const data = await mechanismsApi.assetSharePolicy();
+    // 策略表单挂在「附件共享策略」页签下，未切到该页签时 <Form> 尚未挂载，
+    // 此时调用 policyForm 会触发「useForm 未连接」告警；数据变化后由下方 effect 回填。
     setPolicy(data);
-    if (data) {
-      policyForm.setFieldsValue({
-        name: data.name,
-        defaultExpiresDays: data.defaultExpiresDays,
-        maxExpiresDays: data.maxExpiresDays,
-        requirePassword: data.requirePassword,
-        allowPublic: data.allowPublic,
-        allowedKinds: data.allowedKinds,
-      });
-    }
-  }, [policyForm]);
+  }, []);
+
+  // 等 Form 连上实例后再回填（与 gaps-promo / ecom-pdp-tab 同一写法）
+  useEffect(() => {
+    if (tab !== "policy" || !policy) return;
+    policyForm.setFieldsValue({
+      name: policy.name,
+      defaultExpiresDays: policy.defaultExpiresDays,
+      maxExpiresDays: policy.maxExpiresDays,
+      requirePassword: policy.requirePassword,
+      allowPublic: policy.allowPublic,
+      allowedKinds: policy.allowedKinds,
+    });
+  }, [tab, policy, policyForm]);
 
   useEffect(() => {
     void loadShares().catch((err) => message.error(mechError(err)));

@@ -17,6 +17,7 @@ import type { ApiEnv } from '../http/types';
 import type { Services } from '../http/services';
 import { AccountService, type LoginContext } from './account.service';
 import { AccountSettingsService } from './account-settings.service';
+import { CaptchaService } from './captcha.service';
 import { NotifyChannelService } from './notify-channel.service';
 import { AipddKeyService } from './aipdd-key.service';
 import type { IndustryService } from '../industry/industry.service';
@@ -30,6 +31,7 @@ import { exchangeWechatCode, fetchWechatProfile } from './wechat-oauth';
 export class AccountModule {
   readonly settings: AccountSettingsService;
   readonly channels: NotifyChannelService;
+  readonly captcha: CaptchaService;
   readonly account: AccountService;
   readonly aipdd: AipddKeyService;
   /** 注册页可选行业（平台管理员在「行业配置」维护）。 */
@@ -44,12 +46,14 @@ export class AccountModule {
     this.industry = services.industry;
     this.settings = new AccountSettingsService(services.prisma);
     this.channels = new NotifyChannelService(services.prisma, this.settings);
+    this.captcha = new CaptchaService(services.prisma, this.settings);
     this.account = new AccountService(
       services.prisma,
       this.settings,
       this.channels,
       services.points.ledger,
       services.gaps.terms,
+      this.captcha,
     );
     this.aipdd = new AipddKeyService(
       services.prisma,
@@ -220,9 +224,10 @@ export function registerAccountRoutes(
         availability,
         loginMethods: login.loginMethods,
         loginAvailability: login.loginAvailability,
+        loginMode: login.loginMode,
         passwordRecovery: login.passwordRecovery,
         wechat: login.wechat,
-        captchaRequired: false,
+        captchaRequired: login.captchaRequired,
         industries,
       }),
     );
@@ -276,6 +281,9 @@ export function registerAccountRoutes(
       .object({
         account: z.string().min(1).max(160),
         password: z.string().min(1).max(128),
+        /** 图形验证码：管理员选择「普通验证码登录」时必传。 */
+        captchaId: z.string().max(64).optional(),
+        captchaCode: z.string().max(16).optional(),
         /** 勾选「30 天内自动登录」：会话令牌延长为 30 天。 */
         remember: z.boolean().optional(),
       })
@@ -284,8 +292,15 @@ export function registerAccountRoutes(
       body.account,
       body.password,
       loginContext(c),
+      { captchaId: body.captchaId, captchaCode: body.captchaCode },
     );
     return c.json(writeSession(c, session, body.remember));
+  });
+
+  // 登录图形验证码（普通验证码登录）：返回 captchaId + SVG data URL
+  app.get('/api/auth/captcha', async (c) => {
+    rateLimit(clientIp(c));
+    return c.json(ok(await module.captcha.create()));
   });
 
   // 验证码登录：先发码，再用「邮箱/手机 + 验证码」换会话（与常规登录同收口）
@@ -475,17 +490,38 @@ export function registerAccountRoutes(
     return c.json(writeSession(c, session, body.remember));
   });
 
-  // 找回密码：三通道之二的自助入口（邮箱·短信）；管理员兜底走后台接口
+  // 找回密码：管理员选择「发送重置邮件」时向账号邮箱发一次性重置链接
   app.post('/api/auth/local/forgot', async (c) => {
     rateLimit(clientIp(c));
     const body = z
       .object({
-        channel: z.enum(['EMAIL', 'SMS']),
+        channel: z.enum(['EMAIL', 'SMS']).default('EMAIL'),
         target: z.string().min(3).max(160),
       })
       .parse(await c.req.json());
-    await module.account.requestPasswordReset(body.channel, body.target);
-    return c.json(ok({ sent: true }, '重置信息已发送'));
+    const resetMode = await module.settings.passwordResetMode();
+    if (resetMode !== 'EMAIL') {
+      throw new BusinessException(
+        ErrorCode.BAD_REQUEST,
+        '管理员未开启邮件重置密码方式',
+      );
+    }
+    if (body.channel !== 'EMAIL') {
+      throw new BusinessException(
+        ErrorCode.BAD_REQUEST,
+        '当前密码重置方式只支持发送重置邮件到邮箱',
+      );
+    }
+    const base =
+      (await module.settings.resetLinkBase()) ||
+      (await resolveSiteUrl(module.prisma)) ||
+      requestOrigin(c).replace(/\/$/, '');
+    await module.account.requestPasswordReset(
+      'EMAIL',
+      body.target.trim().toLowerCase(),
+      base,
+    );
+    return c.json(ok({ sent: true }, '重置邮件已发送，请查收邮箱'));
   });
 
   app.post('/api/auth/local/reset', async (c) => {
@@ -498,10 +534,35 @@ export function registerAccountRoutes(
         password: z.string().min(1).max(128),
       })
       .parse(await c.req.json());
+    const resetMode = await module.settings.passwordResetMode();
+    if (resetMode !== 'EMAIL') {
+      throw new BusinessException(
+        ErrorCode.BAD_REQUEST,
+        '管理员未开启邮件重置密码方式',
+      );
+    }
     await module.account.resetPassword(
       body.channel,
       body.target,
       body.code,
+      body.password,
+    );
+    return c.json(ok({ reset: true }, '密码已重置，请用新密码登录'));
+  });
+
+  // 未登录：输入账号 + 旧密码 + 新密码重置（管理员选择「输入旧密码重置」时开放）
+  app.post('/api/auth/local/reset-by-old-password', async (c) => {
+    rateLimit(clientIp(c));
+    const body = z
+      .object({
+        account: z.string().min(1).max(160),
+        oldPassword: z.string().min(1).max(128),
+        password: z.string().min(1).max(128),
+      })
+      .parse(await c.req.json());
+    await module.account.resetPasswordByOldPassword(
+      body.account,
+      body.oldPassword,
       body.password,
     );
     return c.json(ok({ reset: true }, '密码已重置，请用新密码登录'));
@@ -735,6 +796,11 @@ export function registerAccountBusinessRoutes(
         loginMethods: z
           .array(z.enum(['PASSWORD', 'EMAIL_CODE', 'SMS_CODE', 'WECHAT']))
           .optional(),
+        loginMode: z
+          .enum(['CAPTCHA', 'SMS_CODE', 'EMAIL_CODE', 'PASSWORD'])
+          .optional(),
+        passwordResetMode: z.enum(['EMAIL', 'OLD_PASSWORD']).optional(),
+        mailProtocol: z.enum(['SMTP', 'POP3', 'IMAP']).optional(),
         smtp: z
           .object({
             host: z.string(),
@@ -772,6 +838,8 @@ export function registerAccountBusinessRoutes(
           .optional(),
       })
       .parse(await c.req.json());
+    if (body.mailProtocol)
+      await module.settings.saveMailProtocol(body.mailProtocol);
     if (body.smtp) await module.settings.saveSmtp(body.smtp);
     if (body.sms) await module.settings.saveSms(body.sms);
     if (body.wechat) await module.settings.saveWechat(body.wechat);
@@ -782,9 +850,20 @@ export function registerAccountBusinessRoutes(
         await module.settings.channelAvailability(),
       );
     }
-    if (body.loginMethods) {
+    if (body.loginMode) {
+      await module.settings.saveLoginMode(
+        body.loginMode,
+        await module.settings.loginAvailability(),
+      );
+    } else if (body.loginMethods) {
       await module.settings.saveLoginMethods(
         body.loginMethods,
+        await module.settings.loginAvailability(),
+      );
+    }
+    if (body.passwordResetMode) {
+      await module.settings.savePasswordResetMode(
+        body.passwordResetMode,
         await module.settings.loginAvailability(),
       );
     }

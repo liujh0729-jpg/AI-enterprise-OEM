@@ -2,6 +2,7 @@
 
 import { Pagination } from "antd";
 import { useEffect, useRef, useState } from "react";
+import { useI18n } from "@/lib/i18n/i18n";
 
 /**
  * 游标列表的分页外壳（2026-11-09 用户口径：列表做分页，不要一直往下加载）。
@@ -76,6 +77,7 @@ export function TablePager({
   hasMore: boolean;
   onChange: (page: number) => void;
 }) {
+  const { t } = useI18n();
   if (loaded === 0 && !hasMore) return null;
   return (
     <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 14 }}>
@@ -84,7 +86,11 @@ export function TablePager({
         pageSize={pageSize}
         total={total}
         showSizeChanger={false}
-        showTotal={() => (hasMore ? `已加载 ${loaded} 条` : `共 ${loaded} 条`)}
+        showTotal={() =>
+          hasMore
+            ? t("已加载 {count} 条").replace("{count}", String(loaded))
+            : t("共 {count} 条").replace("{count}", String(loaded))
+        }
         onChange={onChange}
       />
     </div>

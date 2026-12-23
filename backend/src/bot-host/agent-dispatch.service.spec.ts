@@ -395,6 +395,49 @@ describe('AgentDispatchService.tasks', () => {
       agentConversationId: 43,
     });
   });
+
+  it('kind=DESKTOP 只保留桌面主机的派单记录', async () => {
+    const svc = service({
+      commands: [commandRow({ id: 41, hostId: 7 })],
+      schedules: [scheduleRow({ id: 7, hostId: 8 })],
+      cloudCommands: [cloudCommandRow({ id: 21 })],
+      cloudSchedules: [cloudScheduleRow({ id: 21 })],
+    });
+    const page = await svc.tasks(user, { kind: 'DESKTOP' });
+    expect(page.list.map((row) => `${row.clientKind}:${row.type}:${row.id}`)).toEqual([
+      'DESKTOP:command:41',
+    ]);
+    expect(page.total).toBe(1);
+  });
+
+  it('kind=AWBOT 只保留手机设备的派单记录', async () => {
+    const svc = service({
+      commands: [commandRow({ id: 41, hostId: 7 })],
+      schedules: [scheduleRow({ id: 7, hostId: 8 })],
+      cloudCommands: [cloudCommandRow({ id: 21 })],
+      cloudSchedules: [cloudScheduleRow({ id: 21 })],
+    });
+    const page = await svc.tasks(user, { kind: 'AWBOT' });
+    expect(page.list.map((row) => `${row.clientKind}:${row.type}:${row.id}`)).toEqual([
+      'AWBOT:schedule:7',
+    ]);
+    expect(page.total).toBe(1);
+  });
+
+  it('kind=WORKBUDDY 只保留企业云账号的派单记录', async () => {
+    const svc = service({
+      commands: [commandRow({ id: 41, hostId: 7 })],
+      schedules: [scheduleRow({ id: 7, hostId: 8 })],
+      cloudCommands: [cloudCommandRow({ id: 21, createdAt: new Date('2026-11-17T03:00:00.000Z') })],
+      cloudSchedules: [cloudScheduleRow({ id: 22, createdAt: new Date('2026-11-17T04:00:00.000Z') })],
+    });
+    const page = await svc.tasks(user, { kind: 'WORKBUDDY' });
+    expect(page.list.map((row) => `${row.clientKind}:${row.type}:${row.id}`)).toEqual([
+      'WORKBUDDY:schedule:22',
+      'WORKBUDDY:command:21',
+    ]);
+    expect(page.total).toBe(2);
+  });
 });
 
 describe('AgentDispatchService 台账四源合并（方案 §4.7 第 3 条）', () => {

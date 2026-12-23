@@ -67,7 +67,7 @@ export function ContentTab() {
 type SwiperDraft = DhSwiperInput & { id?: number };
 
 function SwiperSection() {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const [rows, setRows] = useState<DhSwiperRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [draft, setDraft] = useState<SwiperDraft | null>(null);
@@ -104,7 +104,7 @@ function SwiperSection() {
   };
 
   const remove = (row: DhSwiperRow) => {
-    Modal.confirm({
+    modal.confirm({
       title: "删除轮播",
       content: "确定删除这张轮播图？",
       okText: "删除",
@@ -256,7 +256,7 @@ function SwiperSection() {
 type ArticleDraft = DhArticleInput & { id?: number };
 
 function ArticleSection() {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const [type, setType] = useState<"" | ArticleType>("");
   const [draft, setDraft] = useState<ArticleDraft | null>(null);
   const [saving, setSaving] = useState(false);
@@ -286,7 +286,7 @@ function ArticleSection() {
   };
 
   const remove = (row: DhArticleRow) => {
-    Modal.confirm({
+    modal.confirm({
       title: "删除图文",
       content: `确定删除「${row.title}」？`,
       okText: "删除",
@@ -555,7 +555,7 @@ const EMPTY_POSTER: PosterDraft = {
 };
 
 function PosterSection() {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const [rows, setRows] = useState<DhPosterRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [draft, setDraft] = useState<PosterDraft | null>(null);
@@ -592,7 +592,7 @@ function PosterSection() {
   };
 
   const remove = (row: DhPosterRow) => {
-    Modal.confirm({
+    modal.confirm({
       title: "删除海报",
       content: `确定删除「${row.name || `#${row.id}`}」？`,
       okText: "删除",
@@ -803,7 +803,7 @@ function PosterSection() {
 type WriteTopicDraft = DhWriteTopicInput & { id?: number };
 
 function WriteTopicSection() {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const [kind, setKind] = useState<"" | WriteKind>("");
   const [rows, setRows] = useState<DhWriteTopicRow[]>([]);
   const [loading, setLoading] = useState(false);
@@ -841,7 +841,7 @@ function WriteTopicSection() {
   };
 
   const remove = (row: DhWriteTopicRow) => {
-    Modal.confirm({
+    modal.confirm({
       title: "删除模板",
       content: `确定删除「${row.title}」？`,
       okText: "删除",
