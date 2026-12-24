@@ -75,7 +75,7 @@ export function JobMedia({ job }: { job: ContentJob }) {
       </a>
     );
   }
-  if ((media === "video" || media === "music" || media === "audio") && (url || fallbackUrl)) {
+  if ((media === "video" || media === "music" || media === "audio" || media === "file") && (url || fallbackUrl)) {
     return (
       <a href={contentJobDownloadUrl(job.id)}>
         <Button size="small" icon={<DownloadOutlined />}>

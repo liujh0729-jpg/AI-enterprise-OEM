@@ -1036,7 +1036,6 @@
       return HIDDEN_FEATURE_IDS.indexOf(feature.id) < 0 && MERGED_FEATURE_IDS.indexOf(feature.id) < 0 && !feature.hidden
     })
     var groups = [
-      { key: 'newmedia', label: t('group.newmedia'), desc: t('group.newmediaDesc') },
       { key: 'acquisition', label: t('group.acquisition'), desc: t('group.acquisitionDesc') },
       { key: 'content', label: t('group.content'), desc: t('group.contentDesc') },
       { key: 'data', label: t('group.data'), desc: t('group.dataDesc') },
@@ -1923,48 +1922,51 @@
         getter: function () { return null }
       }
     }
+    // 字段按条件拼装：不能把 null 放进 fields（formFieldNodes 会读取 field.full 导致整页空白）。
+    var fields = []
+    if (knowledgeProjects.length === 0) fields.push(noticeNode())
+    if (enterprise.length === 0) {
+      fields.push({ name: 'enterpriseKbNotice', label: t('geo.enterpriseKb'), type: 'custom', full: true,
+        render: function () {
+          return h('div', { class: 'notice' },
+            h('div', { class: 'toolbar', style: 'margin:0' },
+              h('span', null, t('geo.noEnterpriseKbForTask')),
+              h('button', { class: 'btn small', type: 'button', onclick: function () { S.geoView = 'knowledge'; popDetail() } }, t('geo.goKbTab'))))
+        },
+        getter: function () { return null } })
+    }
+    fields.push(
+      { name: 'name', label: t('geo.taskName') + ' *', value: value.name || '', required: true, placeholder: t('geo.taskNamePlaceholder') },
+      { name: 'platforms', label: t('geo.platforms') + ' *', type: 'multiselect', value: value.platforms || [], options: (meta.platforms || []).map(function (item) { return { value: item, label: item } }) },
+      taskChannelField(row),
+      {
+        name: 'questionId', label: t('geo.taskQuestion') + ' *', type: 'select', required: true,
+        value: value.questionId || '',
+        options: questions.map(function (item) { return { value: item.id, label: item.type + '｜' + item.text } })
+      },
+      {
+        name: 'enterpriseKbId', label: t('geo.enterpriseKb') + ' *', type: 'select', required: true,
+        value: value.enterpriseKbId || '',
+        hint: kbHints.join('；'),
+        options: enterprise.length
+          ? kbOptions(enterprise)
+          : [{ value: '', label: t('geo.noEnterpriseKbForTask') }]
+      },
+      {
+        name: 'productKbId', label: t('geo.productKb'), type: 'select',
+        value: value.productKbId || '',
+        hint: kbHints.join('；'),
+        options: [{ value: '', label: t('common.none') }].concat(kbOptions(products))
+      },
+      { name: 'auto', label: t('geo.taskAuto'), type: 'checkbox', value: Boolean(value.auto), placeholder: t('geo.taskAutoHint') },
+      { name: 'cron', label: t('geo.taskRepeat'), type: 'select', value: value.cron || 'daily', options: [{ value: 'daily', label: t('geo.autoDaily') }, { value: 'weekly', label: t('geo.autoWeekly') }] },
+      { name: 'status', label: t('geo.taskStatus'), type: 'select', value: value.status || 'ACTIVE', options: [{ value: 'ACTIVE', label: t('geo.taskActive') }, { value: 'PAUSED', label: t('geo.taskPaused') }] }
+    )
     openForm({
       title: row ? t('common.edit') + ' · ' + row.name : t('geo.newTask'),
       submitText: t('common.save'),
       notice: t('geo.taskFormHint'),
-      fields: [
-        knowledgeProjects.length === 0 ? noticeNode() : null,
-        enterprise.length === 0
-          ? { name: 'enterpriseKbNotice', label: t('geo.enterpriseKb'), type: 'custom', full: true,
-            render: function () {
-              return h('div', { class: 'notice' },
-                h('div', { class: 'toolbar', style: 'margin:0' },
-                  h('span', null, t('geo.noEnterpriseKbForTask')),
-                  h('button', { class: 'btn small', type: 'button', onclick: function () { S.geoView = 'knowledge'; popDetail() } }, t('geo.goKbTab'))))
-            },
-            getter: function () { return null } }
-          : null,
-        { name: 'name', label: t('geo.taskName') + ' *', value: value.name || '', required: true, placeholder: t('geo.taskNamePlaceholder') },
-        { name: 'platforms', label: t('geo.platforms') + ' *', type: 'multiselect', value: value.platforms || [], options: (meta.platforms || []).map(function (item) { return { value: item, label: item } }) },
-        taskChannelField(row),
-        {
-          name: 'questionId', label: t('geo.taskQuestion') + ' *', type: 'select', required: true,
-          value: value.questionId || '',
-          options: questions.map(function (item) { return { value: item.id, label: item.type + '｜' + item.text } })
-        },
-        {
-          name: 'enterpriseKbId', label: t('geo.enterpriseKb') + ' *', type: 'select', required: true,
-          value: value.enterpriseKbId || '',
-          hint: kbHints.join('；'),
-          options: enterprise.length
-            ? kbOptions(enterprise)
-            : [{ value: '', label: t('geo.noEnterpriseKbForTask') }]
-        },
-        {
-          name: 'productKbId', label: t('geo.productKb'), type: 'select',
-          value: value.productKbId || '',
-          hint: kbHints.join('；'),
-          options: [{ value: '', label: t('common.none') }].concat(kbOptions(products))
-        },
-        { name: 'auto', label: t('geo.taskAuto'), type: 'checkbox', value: Boolean(value.auto), placeholder: t('geo.taskAutoHint') },
-        { name: 'cron', label: t('geo.taskRepeat'), type: 'select', value: value.cron || 'daily', options: [{ value: 'daily', label: t('geo.autoDaily') }, { value: 'weekly', label: t('geo.autoWeekly') }] },
-        { name: 'status', label: t('geo.taskStatus'), type: 'select', value: value.status || 'ACTIVE', options: [{ value: 'ACTIVE', label: t('geo.taskActive') }, { value: 'PAUSED', label: t('geo.taskPaused') }] }
-      ],
+      fields: fields,
       onSubmit: async function (values) {
         var channelSelection = values.channelSelection || { channels: {}, accounts: {} }
         var payload = {
@@ -3038,6 +3040,8 @@
   function formFieldNodes (fields, grid, getters, formId) {
     var values = {}
     ;(fields || []).forEach(function (field) {
+      // 调用方可能按条件在 fields 里放 null / false：直接跳过，不让一个空字段拖垮整页渲染。
+      if (!field || typeof field !== 'object') return
       var wrap = h('div', { class: 'field' + (field.full ? ' full' : '') })
       // collapsed：字段收进 <details>，作为「高级」入口，展开前不占版面。
       var host = wrap
@@ -3143,6 +3147,7 @@
     var values = {}
     var missing = false
     ;(fields || []).forEach(function (field) {
+      if (!field || typeof field !== 'object') return
       var value = getters[field.name] ? getters[field.name]() : ''
       if (field.required && (value === null || value === undefined || String(value).trim() === '')) missing = true
       values[field.name] = value

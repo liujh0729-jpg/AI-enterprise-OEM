@@ -577,7 +577,7 @@ export async function generateSceneImages(pipe: PipelineContext, options: MediaO
 }
 
 
-const REFERENCE_MAX_BYTES = 20 * 1024 * 1024
+const REFERENCE_MAX_BYTES = 10 * 1024 * 1024
 
 /**
  * 把资产库给的参考地址物化为本地文件，供需要 multipart 的图片接口使用。
@@ -594,14 +594,14 @@ async function materializeReferenceUrls(pipe: PipelineContext, urls: string[] | 
         const local = await localReferenceFile(pipe.workspaceDir, url, pipe.project.id)
         if (!local) throw new Error('本机参考素材不存在')
         const info = await stat(local.filePath)
-        if (info.size > REFERENCE_MAX_BYTES) throw new Error('参考文件超过 20MB')
+        if (info.size > REFERENCE_MAX_BYTES) throw new Error('参考文件超过 10MB')
         out.push(local.filePath)
         continue
       }
       const response = await fetch(url, { signal: AbortSignal.timeout(60_000) })
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       const bytes = Buffer.from(await response.arrayBuffer())
-      if (bytes.byteLength > REFERENCE_MAX_BYTES) throw new Error('参考文件超过 20MB')
+      if (bytes.byteLength > REFERENCE_MAX_BYTES) throw new Error('参考文件超过 10MB')
       const type = response.headers.get('content-type') || ''
       const ext = type.includes('png') ? '.png' : type.includes('jpeg') ? '.jpg' : type.includes('webp') ? '.webp' : type.includes('mp4') ? '.mp4' : '.bin'
       const dir = join(projectDir(pipe.workspaceDir, pipe.project.id), '.media-refs')
@@ -817,11 +817,13 @@ export async function generateVideos(pipe: PipelineContext, options: MediaOption
               firstFrameUrl = uploaded.publicUrl || uploaded.url
               pipe.log(`TOS 首帧已上传：${uploaded.key}`)
             } catch (error) {
-              pipe.log(`TOS 首帧上传失败，回退 data URL：${error instanceof Error ? error.message : String(error)}`)
+              pipe.log(`TOS 首帧上传失败：${error instanceof Error ? error.message : String(error)}`)
             }
           }
-          if (!firstFrameUrl && assets === undefined && settings.assetChannel !== 'tos') {
-            pipe.log(`首帧没有可用的云端资产来源，改用内联数据：${CLOUD_ASSET_SOURCE_HINT}`)
+          if (!firstFrameUrl) {
+            // AIPDD /v1/videos 只接受公网 https 的首帧地址，不接受本地文件或内联 data URL：
+            // 没有公网地址时不传首帧，只用提示词生成，并说明如何开启首帧。
+            pipe.log(`首帧没有可用的公网地址，本次只用提示词生成视频：${CLOUD_ASSET_SOURCE_HINT}`)
           }
         }
         const prompt = options.prompt || buildVideoPrompt(project, beat)
@@ -831,7 +833,6 @@ export async function generateVideos(pipe: PipelineContext, options: MediaOption
         const file = await generateVideoFile(pipe.ctx, {
           prompt,
           model,
-          ...(firstFrame ? { firstFramePath: firstFrame } : {}),
           ...(firstFrameUrl ? { firstFrameUrl } : {}),
           durationSec,
           ratio,

@@ -113,7 +113,7 @@ Web 客户端的界面由 `@deepseek-ai/dsh-client-ui-slots` 的槽位系统组�
 - `awbotdshLink`：当前平台配对档案的只读绑定视图，供本机插件读取设备绑定与平台账号来源，不各自解析 `link.json`。
 - `awbotdshPlatformModel`：平台“模型设置”渠道的同步。
 - `awbotdshPlatformAssets`：平台数字资产上传；数字资产面板的本地根目录、云端来源与 P2P 网络读写由 api-link 的数字资产服务承载（`src/assets/service.ts`）。
-- `awbotdshMediaApi` / `aipddMedia`：AIPDD 多模态媒体接口。
+- `awbotdshMediaApi` / `aipddMedia`：AIPDD 多模态媒体接口。`awbotdshMediaApi` 提供 `status`、`call`、`matrix` 与图片生成/编辑桥 `imageGenerate` / `imageEdit`（按官方 https://app.aipdd.work/docs 的图片异步任务路径 `/images/generations/{id}` 与 `/images/edits/{id}` 轮询）；`aipddMedia` 提供 `api`（请求内核与任务查询）、`volc`（MediaKit）与 `compute`（算力广场 / NewAPI）。
 - `p2pEnv`：环境级 P2P 配置（地址、端口、DHT 种子、磁盘配额）。
 - `configForms`：跨插件读取与写入设置命名空间。
 

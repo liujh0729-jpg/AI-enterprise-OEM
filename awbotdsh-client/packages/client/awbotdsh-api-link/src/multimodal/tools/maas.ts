@@ -1,4 +1,4 @@
-import { VOLC_ENDPOINTS, mediaUrlOfVolc, pollVolcTask, statusOfVolc, textOfVolc, uploadVolcMedia, volcJson } from '../volc/engine.js'
+import { VOLC_ENDPOINTS, mediaUrlOfVolc, pollVolcTask, statusOfVolc, taskIdOfVolc, textOfVolc, uploadVolcMedia, volcJson } from '../volc/engine.js'
 import { json, object, output, tool, waitOf } from '../toolkit.js'
 import { strOf } from '../toolkit.js'
 import type { Context } from '@deepseek-ai/cordis'
@@ -20,7 +20,7 @@ async function submitMaas(
     signal,
     timeoutMs: 180_000,
   })
-  const taskId = strOf(result.task_id).trim()
+  const taskId = taskIdOfVolc(result) ?? ''
   const response: Record<string, unknown> = {
     api,
     requestId: strOf(result.request_id),

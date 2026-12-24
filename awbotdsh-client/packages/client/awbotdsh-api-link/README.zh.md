@@ -15,7 +15,7 @@ AWBotDSH 平台接入插件：配对 AWBot 平台（配对码、账号登录、�
 - **账号与配对**：账号卡片绑定平台地址与配对码（或账号登录），会话与主机令牌存本机 0600 文件；左下角账户行显示已绑定身份与消息铃铛。
 - **手机与主机通道**：WebRTC 直连配对、手机任务下发与结果回报，并与宿主任务统一在同一张任务表。
 - **模型渠道**：把平台「模型设置」渠道同步为 DSH 模型供应商，Key 只进凭据库；MediaKit 作为可添加的可选提供商注册。
-- **多模态与 API 广场**：AIPDD 多模态与算力请求、媒体接口能力设置，以及每次调用的计费说明。
+- **多模态与 API 广场**：AIPDD 多模态与算力请求、媒体接口能力设置，以及每次调用的计费说明。接口事实以官方文档 https://app.aipdd.work/docs 为准：文本 `POST /v1/chat/completions`、`POST /v1/embeddings`、`POST /v1/systemone` 同步；`POST /v1/images/generations` 同步最多 4 张，异步任务在 `GET /v1/images/generations/{id}` 查询；`POST /v1/images/edits` 的异步任务在 `GET /v1/images/edits/{id}` 查询；`POST /v1/videos` 异步提交，在 `GET /v1/videos/{id}` 轮询到 `completed` 后读 `url`；`POST /v1/audio/speech` 同步（1–100 字符、固定 wav），`POST /v1/audio/speech/jobs`（必带 `Idempotency-Key`）异步提交，在 `GET /v1/audio/speech/jobs/{id}` 查询，预设音色见 `GET /v1/audio/speech/voices`；额度与调用记录见 `GET /v1/balance`、`GET /v1/logs`、`GET /v1/logs/{id}`。AIPDD 官方没有 3D 生成接口。
 - **MCP 网关**：通过本地 `/mcp` 端点把 DSH 工具暴露给外部 MCP 客户端。
 - **环境监测与资产**：运行时探测与一键安装、数字资产上传（本地 / 云端 / P2P）、插件包 P2P 取包与做种。
 - **浏览器与 RPA**：随包指纹浏览器档案、受管 Chrome 扩展（Automa 与 AIPDD）、内核管理、截图、Chrome 扩展桥接与 DOM/视觉统一 RPA 路由；档案、截图、设置与内核存 `$DSH_HOME/awbotdsh-browser`，不保存模型密钥。

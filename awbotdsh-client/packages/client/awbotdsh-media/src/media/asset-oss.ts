@@ -20,6 +20,15 @@ export type AssetChannel = 'local' | 'aliyun' | 'tencent' | 'tos' | 'platform'
 export interface PlatformAssets {
   upload(input: { path: string; filename?: string; name?: string; type?: string }): Promise<{ id: number; url: string }>
   status?(): Promise<{ storageReady: boolean; detail: string }>
+  /** 上传到当前生效的云端资产来源（平台云资产或用户绑定的 OSS），返回公网地址。 */
+  uploadCloud?(input: { path: string; filename?: string; name?: string; type?: string }): Promise<{
+    source: string
+    url: string
+    id?: number
+    key?: string
+  }>
+  /** 当前生效云端来源的就绪状态。 */
+  cloudStatus?(): Promise<{ ready: boolean; detail: string; source: string }>
 }
 
 /** 读取平台数字资产服务；未接入（未绑定平台的外壳）时为 undefined。 */
@@ -57,6 +66,65 @@ export async function requirePlatformAssets(ctx: Context): Promise<PlatformAsset
   })
   if (status.storageReady) return assets
   throw new Error(`${status.detail.trim() || '数字资产管理存储未就绪'}。${CLOUD_ASSET_SOURCE_HINT}`)
+}
+
+/**
+ * 当前生效的云端资产（平台云资产或绑定的 OSS）是否就绪；未接入或未就绪都返回 false，不抛错。
+ * 官方模型接口需要公网 URL 时，素材必须先经数字资产管理的云资产上传换取地址。
+ */
+export async function cloudAssetsReady(ctx: Context): Promise<boolean> {
+  const assets = platformAssetsOf(ctx)
+  if (assets === undefined) return false
+  if (assets.cloudStatus !== undefined) {
+    const status = await assets.cloudStatus().catch(() => undefined)
+    return status?.ready === true
+  }
+  return await platformAssetsReady(ctx)
+}
+
+/**
+ * 确认数字资产管理的云端资产就绪；未接入或未就绪时抛出可操作错误。
+ * 云资产来源由「数字资产管理 → 设置 → 云端来源」决定（平台云资产或绑定的 OSS）。
+ */
+export async function requireCloudAssets(ctx: Context): Promise<PlatformAssets> {
+  const assets = platformAssetsOf(ctx)
+  if (assets === undefined) throw new Error(DIGITAL_ASSETS_UNAVAILABLE)
+  if (assets.cloudStatus !== undefined) {
+    const status = await assets.cloudStatus().catch((error: unknown) => {
+      const detail = error instanceof Error ? error.message : String(error)
+      throw new Error(`数字资产云资产状态读取失败（${detail}）：请在插件管理中检查 awbotdsh-api-link 的账号绑定`)
+    })
+    if (status.ready) return assets
+    throw new Error(`${status.detail.trim() || '数字资产云资产未就绪'}。${CLOUD_ASSET_SOURCE_HINT}`)
+  }
+  return await requirePlatformAssets(ctx)
+}
+
+/**
+ * 把本机文件上传到数字资产管理的云资产，返回模型可读的公网地址。
+ *
+ * 官方模型接口需要公网 URL 时（图片 JSON `image/images`、视频 `image/images/metadata.content` 等），
+ * 这是唯一出口：服务提供 `uploadCloud` 时走当前生效的云端来源（平台云资产或绑定的 OSS），
+ * 否则退回平台数字资产的 `upload`。
+ * @param ctx - 宿主上下文。
+ * @param input - 本机文件路径与展示文件名。
+ * @returns 公网地址。
+ */
+export async function uploadCloudAsset(
+  ctx: Context,
+  input: { path: string; filename?: string; name?: string; type?: string },
+): Promise<string> {
+  const assets = await requireCloudAssets(ctx)
+  if (assets.uploadCloud !== undefined) {
+    const uploaded = await assets.uploadCloud(input)
+    const url = (uploaded?.url ?? '').trim()
+    if (!url) throw new Error('数字资产云资产上传没有返回公网地址：请检查数字资产管理 → 云端来源配置')
+    return url
+  }
+  const uploaded = await assets.upload(input)
+  const url = (uploaded?.url ?? '').trim()
+  if (!url) throw new Error('数字资产上传没有返回公网地址：请检查数字资产管理 → 云端来源配置')
+  return url
 }
 
 /** 资产外链预签名 URL 的默认有效期（秒）：24 小时，与旧版行为一致。 */

@@ -12,7 +12,7 @@ const state = {
       description: '11 平台矩阵工作台。',
       status: 'ready',
       tags: ['矩阵'],
-      group: 'newmedia',
+      group: 'acquisition',
     },
     {
       id: 'geo',
@@ -550,15 +550,16 @@ describe('marketing panel', () => {
     expect(document.body.textContent).toContain('营销工具')
     expect(document.body.textContent).toContain('GEO-AI引擎优化')
     expect(document.body.textContent).toContain('独立启动')
-    // 总览按平台四大分组排布；新媒体运营排在最前。
+    // 总览按平台四大分组排布；「获客与转化」排在最前，且「新媒体矩阵运营」是它的第一张卡片。
     expect(document.body.textContent).toContain('获客与转化')
     expect(document.body.textContent).toContain('内容与搜索增长')
     expect(document.body.textContent).toContain('数据与线索挖掘')
     expect(document.body.textContent).toContain('触达与客户运营')
-    expect(document.body.textContent).toContain('新媒体运营')
+    expect(document.body.textContent).not.toContain('新媒体运营')
     const groupOrder = Array.from(document.querySelectorAll('.group-title')).map(node => node.textContent)
-    expect(groupOrder.indexOf('新媒体运营')).toBe(0)
-    expect(groupOrder.indexOf('新媒体运营')).toBeLessThan(groupOrder.indexOf('内容与搜索增长'))
+    expect(groupOrder).toEqual(['获客与转化', '内容与搜索增长', '数据与线索挖掘', '触达与客户运营'])
+    const acquisitionCards = Array.from(document.querySelectorAll('.card-group[data-group="acquisition"] article.feature-card h3')).map(node => node.textContent)
+    expect(acquisitionCards[0]).toBe('新媒体矩阵运营')
 
     await openTool('GEO-AI引擎优化')
 

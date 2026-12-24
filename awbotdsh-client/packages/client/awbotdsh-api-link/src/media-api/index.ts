@@ -13,6 +13,7 @@ import type {} from '@deepseek-ai/dsh-credentials'
 import type {} from '@deepseek-ai/dsh-settings'
 import { createTransport } from './transport.ts'
 import { MediaApiService } from './service.ts'
+import { bridgeImageEdit, bridgeImageGenerate, type ImageEditInput, type ImageGenerateInput } from './image-bridge.ts'
 import { MEDIA_ROUTES } from './catalog.ts'
 import { discoveredTool, mediaTools } from './tools.ts'
 import type { MediaPreference } from './types.ts'
@@ -88,6 +89,8 @@ export async function apply(ctx: Context, config: MediaApiEntryConfig, entryId: 
     call: (tool: string, platform: unknown, operation: unknown, args: Record<string, unknown>, billing: unknown, signal: AbortSignal) =>
       service.call(tool, platform, operation, args, billing, signal),
     matrix: () => MEDIA_ROUTES.map(route => ({ platform: route.platform, operation: route.operation, path: route.path })),
+    imageGenerate: (input: ImageGenerateInput, signal: AbortSignal) => bridgeImageGenerate(ctx, input, signal),
+    imageEdit: (input: ImageEditInput, signal: AbortSignal) => bridgeImageEdit(ctx, input, signal),
   }))
   void service.plaza.sync(true).catch(() => undefined)
   for (const definition of mediaTools(service)) {

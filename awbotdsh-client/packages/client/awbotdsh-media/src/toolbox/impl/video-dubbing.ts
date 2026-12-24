@@ -3,13 +3,6 @@ import type { ToolRun } from '../run.js'
 import { optionalMediaGateway } from '../../media/gateway.js'
 import { flag, oneOf, text, uploads } from './shared.js'
 
-/** 网关 JSON 字段可能是任意值；只把字符串与数字当作文本，其余一律视为空，避免 `[object Object]`。 */
-function asText(value: unknown): string {
-  if (typeof value === 'string') return value
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
-  return ''
-}
-
 /**
  * Two-stage dubbing: extract the original lines for review first, then synthesize
  * the confirmed script with the uploaded reference audio and replace the source audio.
@@ -118,7 +111,7 @@ async function eraseSubtitles(run: ToolRun, video: { relative: string }): Promis
     signal: run.signal,
     timeoutMs: 180_000,
   })
-  const taskId = asText(submitted.task_id || '').trim()
+  const taskId = media.volc.taskIdOfVolc(submitted) ?? ''
   if (!taskId) {
     const direct = media.volc.mediaUrlOfVolc(submitted)
     if (direct !== undefined) return await run.download(direct, `dubbing-clean-${Date.now()}.mp4`)

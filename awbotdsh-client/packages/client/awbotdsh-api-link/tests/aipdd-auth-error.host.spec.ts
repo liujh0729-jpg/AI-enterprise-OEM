@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { chooseModel, listModels } from '../src/multimodal/gateway.ts'
-import { listComputeModels } from '../src/multimodal/compute/client.ts'
+import { listComputeModels, pollComputeTask, statusOf } from '../src/multimodal/compute/client.ts'
 import { responseError } from '../src/multimodal/toolkit.ts'
 import type { ComputeSourceConfig } from '../src/multimodal/compute/sources.ts'
 
@@ -76,5 +76,44 @@ describe('算力源授权失败提示', () => {
     const message = await listComputeModels(source, AbortSignal.timeout(5000)).catch((error: unknown) => String(error))
     expect(message).toContain('本系统算力广场 /models 未通过授权（HTTP 401）')
     expect(message).toContain('检查 本系统算力广场 的 Key 与接口地址')
+  })
+})
+
+describe('算力源任务轮询', () => {
+  const source: ComputeSourceConfig = {
+    id: 'newapi', label: 'NewAPI 算力网关', baseUrl: 'https://newapi.test/v1', key: 'sk-test', keyRefs: [],
+  }
+
+  function stubFetch(body: unknown): string[] {
+    const paths: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      paths.push(new URL(input).pathname)
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
+    }))
+    return paths
+  }
+
+  it('按 taskBasePath 轮询图片与视频任务，并识别大写成功状态', async () => {
+    const imagePaths = stubFetch({ id: 'img_1', status: 'SUCCEEDED', data: [{ url: 'https://cdn.example/img.png' }] })
+    const image = await pollComputeTask(source, 'img_1', AbortSignal.timeout(5000), 1000, 500, '/images/generations')
+    expect(imagePaths).toEqual(['/v1/images/generations/img_1'])
+    expect(image).toMatchObject({ status: 'succeeded', url: 'https://cdn.example/img.png' })
+    expect(statusOf(image.response)).toBe('succeeded')
+
+    const editPaths = stubFetch({ id: 'img_2', status: 'COMPLETED' })
+    const edited = await pollComputeTask(source, 'img_2', AbortSignal.timeout(5000), 1000, 500, '/images/edits')
+    expect(editPaths).toEqual(['/v1/images/edits/img_2'])
+    expect(edited.status).toBe('completed')
+
+    const videoPaths = stubFetch({ id: 'vid_1', status: 'completed', url: 'https://cdn.example/video.mp4' })
+    const video = await pollComputeTask(source, 'vid_1', AbortSignal.timeout(5000), 1000)
+    expect(videoPaths).toEqual(['/v1/videos/vid_1'])
+    expect(video).toMatchObject({ status: 'completed', url: 'https://cdn.example/video.mp4' })
+  })
+
+  it('失败任务同时带出 error.code 与 error.message', async () => {
+    stubFetch({ id: 'vid_2', status: 'FAILED', error: { code: 'upstream_error', message: '模型超时' } })
+    await expect(pollComputeTask(source, 'vid_2', AbortSignal.timeout(5000), 1000))
+      .rejects.toThrow('NewAPI 算力网关 任务 vid_2 failed：模型超时（upstream_error）')
   })
 })

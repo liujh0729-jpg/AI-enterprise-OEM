@@ -36,13 +36,14 @@ import type { TaskBoard } from './tasks/board.ts'
 import type { P2PEnvService } from './network/p2p.ts'
 import type { MediaApiService } from './media-api/service.ts'
 import type { MediaRoute } from './media-api/catalog.ts'
+import type { ImageBridgeResult, ImageEditInput, ImageGenerateInput } from './media-api/image-bridge.ts'
 import type { LocalComputeService } from './local-compute/service.ts'
 
 /** 入口配置（schema 与同形类型都在 `./config.ts`）：Cordis 按具名导出读取设置面。 */
 export { Config } from './config.ts'
 
 /**
- * 接口能力服务的对外面：与 `media-api` 装配时 `ctx.provide('awbotdshMediaApi', …)` 提供的三项一致。
+ * 接口能力服务的对外面：与 `media-api` 装配时 `ctx.provide('awbotdshMediaApi', …)` 提供的成员一致。
  *
  * 参数与返回值直接取自能力域的真实导出（`MediaApiService` 的方法、`MediaRoute` 的路由表），
  * 入口只拼 DI 面，不重写业务类型。
@@ -50,6 +51,10 @@ export { Config } from './config.ts'
 export interface MediaApiHostService extends Pick<MediaApiService, 'status' | 'call'> {
   /** 接口矩阵：平台 × 操作 × 相对路径，消费方据此判断本机支持哪些接口。 */
   matrix(): Array<Pick<MediaRoute, 'platform' | 'operation' | 'path'>>
+  /** 文生图：POST /images/generations，同步返回图片，异步任务按 /images/generations/{id} 轮询。 */
+  imageGenerate(input: ImageGenerateInput, signal: AbortSignal): Promise<ImageBridgeResult>
+  /** 图生图/修图：POST /images/edits，同步返回图片，异步任务按 /images/edits/{id} 轮询。 */
+  imageEdit(input: ImageEditInput, signal: AbortSignal): Promise<ImageBridgeResult>
 }
 
 /**

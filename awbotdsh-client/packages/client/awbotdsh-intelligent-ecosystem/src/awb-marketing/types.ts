@@ -31,8 +31,8 @@ export interface MarketingSettings {
   hub?: Record<string, unknown>
 }
 
-/** 功能分组：与平台营销工具页的业务动线一致；newmedia 是新媒体矩阵运营。 */
-export type MarketingGroupKey = 'newmedia' | 'acquisition' | 'content' | 'data' | 'touch'
+/** 功能分组：与平台营销工具页的业务动线一致；新媒体矩阵运营归入「获客与转化」并排在首位。 */
+export type MarketingGroupKey = 'acquisition' | 'content' | 'data' | 'touch'
 
 /** 营销功能项目录。 */
 export interface MarketingFeature {

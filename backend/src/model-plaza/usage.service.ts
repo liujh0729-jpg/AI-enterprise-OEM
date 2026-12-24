@@ -381,6 +381,22 @@ export class ModelUsageService {
     return row;
   }
 
+  /**
+   * 当前账号发起过的异步任务号（按端点过滤，如 `/videos`）。
+   * 上游 `/v1/videos` 列表是整个平台 Key 的账号级结果，对外网关据此只返回本账号的任务。
+   */
+  async taskIdsOfUser(userId: string, endpoint: string) {
+    const rows = await this.prisma.modelUsageLog.findMany({
+      where: {
+        userId,
+        endpoint,
+        refId: { not: '' },
+      },
+      select: { refId: true },
+    });
+    return Array.from(new Set(rows.map((row) => row.refId)));
+  }
+
   private logView(
     row: {
       id: number;

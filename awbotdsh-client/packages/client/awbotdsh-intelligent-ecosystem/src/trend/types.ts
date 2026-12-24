@@ -26,6 +26,14 @@ export interface TrendAipddMediaGateway {
       request: { json?: unknown; form?: FormData; signal: AbortSignal; timeoutMs?: number },
     ) => Promise<Response>
     unwrapEnvelope?: (value: unknown) => unknown
+    taskIdOf?: (value: unknown) => string | undefined
+    pollTask?: (
+      ctx: unknown,
+      basePath: string,
+      taskId: string,
+      signal: AbortSignal,
+      waitMs?: number,
+    ) => Promise<{ taskId: string; status: string; url?: string; body: unknown }>
   }
 }
 

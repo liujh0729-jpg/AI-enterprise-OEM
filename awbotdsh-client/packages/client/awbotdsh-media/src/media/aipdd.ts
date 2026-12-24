@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { MediaStatus } from '../types.js'
@@ -51,21 +51,6 @@ export function resolveMediaModel(ctx: Context, kind: 'image' | 'video' | 'audio
   const picked = pickHostModel(ctx, kind)
   if (picked) return picked
   throw new Error(missingModelError(kind))
-}
-
-function mimeOf(path: string): string {
-  const lower = path.toLowerCase()
-  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg'
-  if (lower.endsWith('.webp')) return 'image/webp'
-  if (lower.endsWith('.gif')) return 'image/gif'
-  if (lower.endsWith('.png')) return 'image/png'
-  return 'application/octet-stream'
-}
-
-async function fileDataUrl(path: string): Promise<string> {
-  const bytes = await readFile(path)
-  if (bytes.byteLength > 20 * 1024 * 1024) throw new Error(`参考图片超过 20MB：${path}`)
-  return `data:${mimeOf(path)};base64,${bytes.toString('base64')}`
 }
 
 function absoluteUrl(url: string, base: string): string {
@@ -122,11 +107,21 @@ async function pollToUrl(ctx: Context, path: string, taskId: string, signal: Abo
     if (polled.status && ['failed', 'error', 'cancelled', 'canceled', 'expired'].includes(polled.status)) {
       throw new Error(`AIPDD 任务 ${current} ${polled.status}`)
     }
+    // 成功终态但没有产物地址：任务不会再变，立即报告而不是空转到总超时。
+    if (polled.status && ['succeeded', 'success', 'completed'].includes(polled.status)) {
+      throw new Error(`AIPDD 任务 ${current} 已完成但没有返回产物地址：请稍后用 aipdd_task_status 或 aipdd_logs 核实`)
+    }
   }
   throw new Error(`AIPDD 任务 ${taskId} 超时，可稍后用 aipdd_task_status 继续查询`)
 }
 
-async function imageFromResult(ctx: Context, result: unknown, destWithoutExt: string, signal: AbortSignal): Promise<string> {
+async function imageFromResult(
+  ctx: Context,
+  result: unknown,
+  destWithoutExt: string,
+  signal: AbortSignal,
+  taskBasePath?: string,
+): Promise<string> {
   const api = requireMediaGateway(ctx).api
   const images = api.imageResults(result)
   const first = images[0]
@@ -142,7 +137,8 @@ async function imageFromResult(ctx: Context, result: unknown, destWithoutExt: st
   }
   const taskId = api.taskIdOf(result)
   if (!taskId) throw new Error(`AIPDD 图片响应没有图片或任务 ID：${Object.keys(result && typeof result === 'object' ? result : {}).join(', ')}`)
-  const url = await pollToUrl(ctx, api.AIPDD_ENDPOINTS.images, taskId, signal, 20 * 60 * 1000)
+  // 异步任务的查询路径随接口走：文生图查 /images/generations/{id}，图生图查 /images/edits/{id}。
+  const url = await pollToUrl(ctx, taskBasePath ?? api.AIPDD_ENDPOINTS.images, taskId, signal, 20 * 60 * 1000)
   const ext = extensionFrom('', url)
   return download(ctx, url, destWithoutExt + (ext === '.bin' ? '.png' : ext), signal)
 }
@@ -156,6 +152,19 @@ export interface ImageRequest {
   signal: AbortSignal
 }
 
+/** 网关超时 / 5xx 时用响应头 `X-Task-ID` 到调用详情查回图片；查不到返回 undefined。 */
+async function recoverImageFromLog(
+  ctx: Context,
+  error: unknown,
+  signal: AbortSignal,
+): Promise<unknown> {
+  const api = requireMediaGateway(ctx).api
+  if (typeof api.AipddHttpError !== 'function' || !(error instanceof api.AipddHttpError) || error.taskId === '') return undefined
+  const recovered = await api.recoverImagesByLogId(ctx, error.taskId, signal)
+  if (recovered === null || recovered.urls.length === 0) return undefined
+  return { data: recovered.urls.map(url => ({ url })) }
+}
+
 export async function generateImageFile(ctx: Context, request: ImageRequest): Promise<string> {
   const api = requireMediaGateway(ctx).api
   const references = (request.referencePaths || []).slice(0, 4)
@@ -163,37 +172,53 @@ export async function generateImageFile(ctx: Context, request: ImageRequest): Pr
   if (references.length > 0) {
     const form = new FormData()
     for (const path of references) {
-      const file = await api.readLocalFile(path, 20 * 1024 * 1024, '图片')
+      const file = await api.readLocalFile(path, 10 * 1024 * 1024, '图片')
       form.append('image', new Blob([new Uint8Array(file.bytes)], { type: file.mime }), file.name)
     }
     form.append('model', request.model)
     form.append('prompt', request.prompt)
     form.append('n', '1')
     if (request.size) form.append('size', request.size)
-    result = await api.apiJson(ctx, api.AIPDD_ENDPOINTS.imageEdits, {
-      form,
-      signal: request.signal,
-      timeoutMs: 5 * 60 * 1000,
-    })
+    try {
+      result = await api.apiJson(ctx, api.AIPDD_ENDPOINTS.imageEdits, {
+        form,
+        signal: request.signal,
+        timeoutMs: 5 * 60 * 1000,
+      })
+    } catch (error) {
+      result = await recoverImageFromLog(ctx, error, request.signal)
+      if (result === undefined) throw error
+    }
   } else {
-    result = await api.apiJson(ctx, api.AIPDD_ENDPOINTS.images, {
-      json: {
-        model: request.model,
-        prompt: request.prompt,
-        n: 1,
-        ...(request.size ? { size: request.size } : {}),
-      },
-      signal: request.signal,
-      timeoutMs: 5 * 60 * 1000,
-    })
+    try {
+      result = await api.apiJson(ctx, api.AIPDD_ENDPOINTS.images, {
+        json: {
+          model: request.model,
+          prompt: request.prompt,
+          n: 1,
+          ...(request.size ? { size: request.size } : {}),
+        },
+        signal: request.signal,
+        timeoutMs: 5 * 60 * 1000,
+      })
+    } catch (error) {
+      result = await recoverImageFromLog(ctx, error, request.signal)
+      if (result === undefined) throw error
+    }
   }
-  return imageFromResult(ctx, result, request.destWithoutExt, request.signal)
+  return imageFromResult(
+    ctx,
+    result,
+    request.destWithoutExt,
+    request.signal,
+    references.length > 0 ? api.AIPDD_ENDPOINTS.imageEdits : api.AIPDD_ENDPOINTS.images,
+  )
 }
 
 export interface VideoRequest {
   prompt: string
   model: string
-  firstFramePath?: string
+  /** 首帧公网 HTTPS URL；AIPDD /v1/videos 不接受本地文件或内联 data URL。 */
   firstFrameUrl?: string
   /** 资产库参考素材的公开 URL。 */
   referenceUrls?: string[]
@@ -206,23 +231,17 @@ export interface VideoRequest {
 
 export async function generateVideoFile(ctx: Context, request: VideoRequest): Promise<string> {
   const api = requireMediaGateway(ctx).api
-  const firstFrame = request.firstFrameUrl
-    ? request.firstFrameUrl
-    : request.firstFramePath ? await fileDataUrl(request.firstFramePath) : ''
+  // AIPDD /v1/videos（https://app.aipdd.work/docs/openai/videos-create/）：
+  // 首帧与参考图都只接受公网 https URL，不接受本地文件或内联 data URL。
+  const firstFrame = request.firstFrameUrl ?? ''
   const payload: Record<string, unknown> = {
     model: request.model,
     prompt: request.prompt,
-    duration: request.durationSec,
-    duration_seconds: request.durationSec,
-    ratio: request.ratio,
-    resolution: request.resolution,
-    video_resolution: request.resolution,
+    seconds: String(request.durationSec),
+    metadata: { ratio: request.ratio, resolution: request.resolution },
   }
-  if (firstFrame) payload.first_frame = firstFrame
-  if (request.referenceUrls && request.referenceUrls.length > 0) {
-    payload.reference_urls = request.referenceUrls
-    payload.references = request.referenceUrls
-  }
+  if (firstFrame) payload.image = firstFrame
+  if (request.referenceUrls && request.referenceUrls.length > 0) payload.images = request.referenceUrls
   const result = await api.apiJson(ctx, api.AIPDD_ENDPOINTS.videos, {
     json: payload,
     signal: request.signal,
@@ -245,13 +264,32 @@ export interface SpeechRequest {
   signal: AbortSignal
 }
 
+/** 官方 POST /v1/audio/speech 的 input 上限（Unicode 字符）；超过时走异步语音任务。 */
+const SPEECH_SYNC_MAX_CHARS = 100
+
 export async function synthesizeSpeechFile(ctx: Context, request: SpeechRequest): Promise<string> {
   const api = requireMediaGateway(ctx).api
+  // 官方文档（https://app.aipdd.work/docs/openai/speech/）：/audio/speech 的 input 为 1-100 字，
+  // response_format 当前固定为 wav；更长的文本走 POST /audio/speech/jobs 并轮询 GET /audio/speech/jobs/{id}。
+  if (request.input.length > SPEECH_SYNC_MAX_CHARS) {
+    const idempotencyKey = `awbotdsh-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+    const job = await api.apiJson(ctx, `${api.AIPDD_ENDPOINTS.speech}/jobs`, {
+      json: { model: request.model, input: request.input, voice: request.voice, language: 'ZH' },
+      headers: { 'Idempotency-Key': idempotencyKey },
+      signal: request.signal,
+      timeoutMs: 60_000,
+    })
+    const taskId = api.taskIdOf(job)
+    if (taskId === undefined) throw new Error('AIPDD 异步语音任务没有返回任务 id')
+    const polled = await api.pollTask(ctx, `${api.AIPDD_ENDPOINTS.speech}/jobs`, taskId, request.signal, 30 * 60 * 1000)
+    if (polled.url === undefined) throw new Error(`AIPDD 语音任务 ${taskId} 没有返回音频（${polled.status || '未知状态'}）`)
+    return download(ctx, polled.url, request.destWithoutExt + '.wav', request.signal)
+  }
   const response = await api.apiResponse(ctx, api.AIPDD_ENDPOINTS.speech, {
     json: {
       model: request.model,
       input: request.input,
-      response_format: request.format,
+      response_format: 'wav',
       ...(request.voice ? { voice: request.voice } : {}),
     },
     signal: request.signal,
@@ -264,18 +302,18 @@ export async function synthesizeSpeechFile(ctx: Context, request: SpeechRequest)
     const url = api.extractUrl(body)
     if (url) {
       const ext = extensionFrom('', url)
-      return download(ctx, url, request.destWithoutExt + (ext === '.bin' ? `.${request.format}` : ext), request.signal)
+      return download(ctx, url, request.destWithoutExt + (ext === '.bin' ? '.wav' : ext), request.signal)
     }
     const data = body && typeof body === 'object' ? body as Record<string, unknown> : {}
     const b64 = asText(data.audio || data.b64_json || data.base64 || '')
     if (!b64) throw new Error('AIPDD 语音响应没有音频地址或 base64')
-    const dest = request.destWithoutExt + `.${request.format}`
+    const dest = request.destWithoutExt + '.wav'
     await mkdir(dirname(dest), { recursive: true })
     await writeFile(dest, Buffer.from(b64, 'base64'))
     return dest
   }
   const ext = extensionFrom(contentType, '')
-  const dest = request.destWithoutExt + (ext === '.bin' ? `.${request.format}` : ext)
+  const dest = request.destWithoutExt + (ext === '.bin' ? '.wav' : ext)
   await mkdir(dirname(dest), { recursive: true })
   await writeFile(dest, Buffer.from(await response.arrayBuffer()))
   return dest

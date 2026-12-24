@@ -322,6 +322,25 @@ describe('TrendService', () => {
     await expect(noImage.derive({ mode: 'color' })).rejects.toThrow('请选择一个已采商品')
   })
 
+  it('derive: polls an asynchronous AIPDD image task instead of dropping the task id', async () => {
+    const md = '## 方向点评\n保留A字廓形\nPROMPT: 法式碎花连衣裙，白底棚拍'
+    const apiJson = vi.fn(async () => ({ id: 'img_100', status: 'QUEUED' }))
+    const pollTask = vi.fn(async () => ({
+      taskId: 'img_100', status: 'succeeded', url: 'https://img.example.com/polled.png', body: {},
+    }))
+    const aipddMedia: TrendAipddMediaGateway = {
+      api: { apiJson, taskIdOf: value => (value as { id?: string }).id, pollTask },
+    }
+    const service = new TrendService({ store: makeStore([product(1)]), llm: makeLlm(md), aipddMedia })
+    const result = await service.derive({ mode: 'color', productId: 1 })
+    expect(result.images).toEqual([{ url: 'https://img.example.com/polled.png' }])
+    expect(result.degraded).toBe(false)
+    expect(pollTask).toHaveBeenCalledTimes(1)
+    const call = pollTask.mock.calls[0] as unknown[]
+    expect(call[1]).toBe('/images/edits')
+    expect(call[2]).toBe('img_100')
+  })
+
   it('displayPlan: produces markdown and degrades when image generation fails', async () => {
     const md = '## 橱窗主题\n冬季法式\n## 货品组合\n连衣裙\nPROMPT: 冬季法式橱窗'
     const imageGenerate = vi.fn(async () => { throw new Error('quota exceeded') })

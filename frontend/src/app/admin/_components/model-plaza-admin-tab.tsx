@@ -91,6 +91,7 @@ type Overview = {
 const ENDPOINT_OPTIONS = [
   "/chat/completions",
   "/embeddings",
+  "/systemone",
   "/images/generations",
   "/images/edits",
   "/audio/speech",
@@ -102,12 +103,13 @@ const ENDPOINT_OPTIONS = [
 const ENDPOINT_LABEL: Record<string, string> = {
   "/chat/completions": "对话",
   "/embeddings": "向量",
+  "/systemone": "类型化决策",
   "/images/generations": "文生图",
   "/images/edits": "图像编辑",
   "/audio/speech": "语音合成",
   "/audio/transcriptions": "语音识别",
   "/videos": "视频",
-  "/3d/generations": "3D 生成",
+  "/3d/generations": "3D 生成（OEM 扩展）",
 };
 
 const SOURCE_LABEL: Record<string, string> = {

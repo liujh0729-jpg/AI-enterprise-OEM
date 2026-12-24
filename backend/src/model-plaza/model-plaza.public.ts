@@ -25,6 +25,7 @@ import {
   toChatPayload,
   toResponseObject,
 } from './model-plaza.responses';
+import { forwardedHeaders } from './relay.service';
 
 /**
  * 对外通道支持的 POST 路径（目录里登记端点用的同一套口径）。
@@ -35,17 +36,27 @@ const POST_PATHS = new Set([
   '/v1/chat/completions',
   '/v1/responses',
   '/v1/embeddings',
+  '/v1/systemone',
   '/v1/images/generations',
   '/v1/images/edits',
   '/v1/audio/speech',
+  '/v1/audio/speech/jobs',
   '/v1/audio/transcriptions',
   '/v1/videos',
+  // OEM 扩展端点：官方 AIPDD 文档当前未定义 /v1/3d/generations
   '/v1/3d/generations',
 ]);
 
-/** 异步任务回查：不重复计费，只按任务号找回上游。 */
+/**
+ * 异步任务回查：不重复计费，只按任务号找回上游。
+ * 覆盖 AIPDD 文档的全部异步任务查询：图片生成 / 图片编辑 / 视频 / 语音 / 语音任务
+ * / 异步转写（含 /content 下载）。
+ */
 const TASK_GET =
-  /^\/v1\/(videos|images\/edits|audio\/speech)\/([^/]+?)(\/content)?$/;
+  /^\/v1\/(videos|images\/generations|images\/edits|audio\/speech|audio\/speech\/jobs|audio\/transcriptions|3d\/generations)\/([^/]+?)(\/content)?$/;
+
+/** 取消/删除任务：AIPDD DELETE /v1/videos/{video_id}（MiniMax-H3 排队中可取消）。 */
+const TASK_DELETE = /^\/v1\/videos\/([^/]+)$/;
 
 type Principal = {
   userId: string;
@@ -98,6 +109,23 @@ function strings(value: unknown): string[] {
   return Array.isArray(value)
     ? value.map((item) => text(item)).filter(Boolean)
     : [];
+}
+
+/** 目录行 → AIPDD 元数据里的能力类型（kind），按端点推断并兼容 threeD。 */
+function aipddKindOf(row: { endpoints: unknown }): string {
+  const endpoints = strings(row.endpoints);
+  const has = (prefix: string) =>
+    endpoints.some((item) => item === prefix || item.startsWith(`${prefix}/`));
+  if (endpoints.some((item) => /^\/(images\/)?3d(\/|$)/i.test(item)))
+    return 'threeD';
+  if (has('/images/generations') || has('/images/edits')) return 'image';
+  if (has('/videos')) return 'video';
+  if (has('/audio/speech')) return 'audio';
+  if (has('/audio/transcriptions')) return 'asr';
+  if (has('/embeddings')) return 'embedding';
+  if (has('/systemone')) return 'decision';
+  if (has('/chat/completions')) return 'llm';
+  return 'other';
 }
 
 /**
@@ -305,13 +333,25 @@ export function registerModelPlazaPublic(
     return charged;
   };
 
-  /** 分档上下文：图像看 quality/size，视频看 resolution。 */
-  const tierOf = (payload: Record<string, unknown>) => ({
-    quality: typeof payload.quality === 'string' ? payload.quality : undefined,
-    size: typeof payload.size === 'string' ? payload.size : undefined,
-    resolution:
-      typeof payload.resolution === 'string' ? payload.resolution : undefined,
-  });
+  /** 分档上下文：图像看 quality/size，视频看 resolution/ratio（含 metadata 里的官方字段）。 */
+  const tierOf = (payload: Record<string, unknown>) => {
+    const metadata =
+      payload.metadata && typeof payload.metadata === 'object'
+        ? (payload.metadata as Record<string, unknown>)
+        : {};
+    const str = (...values: unknown[]) => {
+      for (const value of values) {
+        if (typeof value === 'string' && value.trim()) return value;
+      }
+      return undefined;
+    };
+    return {
+      quality: str(payload.quality),
+      size: str(payload.size),
+      resolution: str(payload.resolution, metadata.resolution),
+      ratio: str(payload.ratio, metadata.ratio),
+    };
+  };
 
   const imageCountOf = (payload: Record<string, unknown>) =>
     Math.max(1, Math.floor(Number(payload.n ?? 1) || 1));
@@ -334,8 +374,9 @@ export function registerModelPlazaPublic(
     payload: Record<string, unknown>;
     parsed: Record<string, unknown>;
     form: FormData | null;
+    billingUnit?: string;
   }): PlazaUsageInput => {
-    const { endpoint, payload, parsed, form } = input;
+    const { endpoint, payload, parsed, form, billingUnit } = input;
     const measured = normalizeUsage(parsed);
     if (endpoint === '/chat/completions') {
       return {
@@ -362,21 +403,47 @@ export function registerModelPlazaPublic(
           estimateTokens(JSON.stringify(payload.input ?? '')),
       };
     }
+    if (endpoint === '/systemone') {
+      // SystemOne 返回 usage.{input_tokens,output_tokens}；缺失时按 state 与 answers 粗估。
+      return {
+        promptTokens:
+          measured.promptTokens ||
+          estimateTokens(JSON.stringify(payload.state ?? '')),
+        completionTokens:
+          measured.completionTokens ||
+          estimateTokens(JSON.stringify(parsed.answers ?? '')),
+      };
+    }
     if (endpoint === '/images/generations' || endpoint === '/images/edits') {
+      const jsonReferences = Array.isArray(payload.images)
+        ? payload.images.length
+        : typeof payload.image === 'string' && payload.image.trim()
+          ? 1
+          : 0;
       return {
         quantity: imageCountOf(payload),
         tier: tierOf(payload),
         referenceImages:
-          endpoint === '/images/edits' && form
-            ? formFiles(form, 'image').length
+          endpoint === '/images/edits'
+            ? form
+              ? formFiles(form, 'image').length
+              : jsonReferences
             : 0,
       };
     }
     if (endpoint === '/videos') {
-      const duration = Number(payload.duration ?? parsed.duration ?? 0);
+      // 官方 /v1/videos 的时长字段是 seconds（duration 为别名）；两者与响应里的秒数都认。
+      const rawDuration =
+        payload.seconds ??
+        payload.duration ??
+        (payload.metadata as Record<string, unknown> | undefined)?.duration ??
+        parsed.seconds ??
+        parsed.duration ??
+        0;
+      const duration = Number(rawDuration);
       return {
         quantity: Number.isFinite(duration) && duration > 0 ? duration : 1,
-        tier: tierOf(payload),
+        tier: tierOf({ ...payload, ...parsed }),
       };
     }
     if (endpoint === '/audio/transcriptions') {
@@ -392,7 +459,17 @@ export function registerModelPlazaPublic(
               }),
       };
     }
-    // /audio/speech：上游按次；/3d/generations 同按次
+    if (endpoint === '/audio/speech/jobs' && billingUnit === 'character') {
+      // 官方：IndexTTS 2.5 按正文的 Unicode 字母和十进制数字计费
+      const inputText =
+        typeof payload.input === 'string'
+          ? payload.input
+          : JSON.stringify(payload.input ?? '');
+      const chars = inputText.replace(/[^\p{L}\p{N}]/gu, '').length;
+      return { quantity: chars > 0 ? chars : 1 };
+    }
+    // /audio/speech：上游按实际音频秒数计费，但同步响应为二进制音频，
+    // 网关拿不到时长，目录按次计费；/3d/generations 同按次。
     return { quantity: 1 };
   };
 
@@ -421,6 +498,12 @@ export function registerModelPlazaPublic(
     if (endpoint === '/embeddings') {
       return {
         promptTokens: estimateTokens(JSON.stringify(payload.input ?? '')),
+      };
+    }
+    if (endpoint === '/systemone') {
+      return {
+        promptTokens: estimateTokens(JSON.stringify(payload.state ?? '')),
+        completionTokens: 256,
       };
     }
     return usageOf({ endpoint, payload, parsed: {}, form });
@@ -556,7 +639,9 @@ export function registerModelPlazaPublic(
       );
     }
 
-    // GET /v1/models：只出已上架模型，字段对齐 OpenAI 的 list 形状
+    // GET /v1/models：只出已上架模型，字段对齐 OpenAI 的 list 形状，
+    // 同时附 AIPDD 文档的 aipdd 元数据（kind/endpoint/pricing/display_name），
+    // 让按 aipdd.kind 自动选择模型的客户端（如 AWBotDSH）能正确识别图片/视频/音频模型。
     if (method === 'GET' && path === '/v1/models') {
       const rows = await services.prisma.modelCatalog.findMany({
         where: { enabled: true },
@@ -574,7 +659,98 @@ export function registerModelPlazaPublic(
           billing_unit: row.billingUnit,
           discount_rate: Number(row.discountRate ?? 1),
           endpoints: strings(row.endpoints),
+          aipdd: {
+            kind: aipddKindOf(row),
+            endpoint: strings(row.endpoints),
+            display_name: row.displayName || row.modelKey,
+            modalities: (row.modalities as Record<string, unknown>) || {},
+          },
         })),
+      });
+    }
+
+    // DELETE /v1/videos/{video_id}：取消排队中的视频任务（MiniMax-H3），不重复计费
+    const deleteMatch = method === 'DELETE' ? TASK_DELETE.exec(path) : null;
+    if (deleteMatch) {
+      const taskId = deleteMatch[1];
+      const found = await plaza.usage.upstreamOfTask(principal.userId, taskId);
+      if (!found) {
+        return errorResponse(
+          404,
+          '任务不存在或不属于当前账号',
+          'invalid_request_error',
+          'task_not_found',
+        );
+      }
+      const credentials = await plaza.upstreams.credentials(found.upstreamId);
+      const response = await plaza.relay.forwardDelete(
+        credentials,
+        path.slice('/v1'.length),
+        { signal: c.req.raw.signal },
+      );
+      return new Response(response.text, {
+        status: response.status,
+        headers: {
+          'Content-Type':
+            response.contentType || 'application/json; charset=utf-8',
+          ...forwardedHeaders(response.headers),
+        },
+      });
+    }
+
+    // GET /v1/videos：视频任务列表（官方只读接口，不占调用次数与积分）。
+    // 上游列表是同账号全部 Key 的任务，这里只保留当前用户在 OEM 发起过的任务，避免多租户串数据。
+    if (method === 'GET' && path === '/v1/videos') {
+      const credentials = await plaza.upstreams.aipddCredentials();
+      const query = new URL(c.req.url).search;
+      const response = await plaza.relay.forwardGet(
+        credentials,
+        `/videos${query}`,
+        { signal: c.req.raw.signal },
+      );
+      const headers = {
+        'Content-Type':
+          response.contentType || 'application/json; charset=utf-8',
+        ...forwardedHeaders(response.headers),
+      };
+      if (!response.ok || response.contentType.includes('json') === false) {
+        return new Response(response.text, {
+          status: response.status,
+          headers,
+        });
+      }
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(response.text) as Record<string, unknown>;
+      } catch {
+        return new Response(response.text, {
+          status: response.status,
+          headers,
+        });
+      }
+      const data = Array.isArray(parsed.data)
+        ? (parsed.data as Record<string, unknown>[])
+        : null;
+      if (data && typeof plaza.usage.taskIdsOfUser === 'function') {
+        const owned = new Set(
+          await plaza.usage.taskIdsOfUser(principal.userId, '/videos'),
+        );
+        const filtered = data.filter((item) => owned.has(text(item?.id)));
+        if (filtered.length !== data.length) {
+          parsed.data = filtered;
+          parsed.first_id = filtered[0]?.id ?? null;
+          parsed.last_id = filtered[filtered.length - 1]?.id ?? null;
+          parsed.has_more =
+            Boolean(parsed.has_more) || data.length > filtered.length;
+          return new Response(JSON.stringify(parsed), {
+            status: response.status,
+            headers,
+          });
+        }
+      }
+      return new Response(response.text, {
+        status: response.status,
+        headers,
       });
     }
 
@@ -598,7 +774,11 @@ export function registerModelPlazaPublic(
       });
       return new Response(response.text, {
         status: response.status,
-        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        headers: {
+          'Content-Type':
+            response.contentType || 'application/json; charset=utf-8',
+          ...forwardedHeaders(response.headers),
+        },
       });
     }
 
@@ -659,7 +839,10 @@ export function registerModelPlazaPublic(
     const endpoint = isResponses
       ? '/chat/completions'
       : path.slice('/v1'.length);
-    if (!strings(row.endpoints).includes(endpoint)) {
+    // `/audio/speech/jobs` 是 `/audio/speech` 的异步任务变体，模型目录只登记 `/audio/speech`
+    const declaredEndpoint =
+      endpoint === '/audio/speech/jobs' ? '/audio/speech' : endpoint;
+    if (!strings(row.endpoints).includes(declaredEndpoint)) {
       return errorResponse(
         400,
         `模型 ${modelKey} 不支持 ${isResponses ? '/v1/responses（按 /chat/completions 处理）' : endpoint}，可用端点：${strings(row.endpoints).join('、') || '无'}`,
@@ -742,6 +925,12 @@ export function registerModelPlazaPublic(
     }
 
     const credentials = await plaza.upstreams.credentials(row.upstreamId);
+    // 上游 model id 与目录展示键可能不同（upstreamModelKey），转发时优先用上游键并回写进 payload
+    const upstreamModelKey = text(row.upstreamModelKey || row.modelKey).trim();
+    if (upstreamModelKey && upstreamModelKey !== modelKey) {
+      payload = { ...payload, model: upstreamModelKey };
+      if (form) form.set('model', upstreamModelKey);
+    }
     const requestId = randomUUID();
     const startedAt = Date.now();
 
@@ -892,9 +1081,25 @@ export function registerModelPlazaPublic(
       return new Response(stream, { status: 200, headers: sseHeaders() });
     }
 
-    // 其余（非流式对话 / 向量 / 图像 / 语音 / 视频提交）：JSON 与 multipart 分别透传
-    let upstreamResponse: { status: number; ok: boolean; text: string };
+    // 其余（非流式对话 / 向量 / 音频 / 图片 / 视频 / 语音任务）：JSON 与 multipart 分别透传
+    // 异步任务/媒体接口允许客户端带 Idempotency-Key（图片生成、编辑、语音任务），原样转发给上游；
+    // `/audio/speech/jobs` 的 Idempotency-Key 在官方文档里是必填，缺省时由网关补一个。
+    const idempotencyKey = c.req.header('idempotency-key') || '';
+    const effectiveIdempotencyKey =
+      idempotencyKey || (endpoint === '/audio/speech/jobs' ? randomUUID() : '');
+    const extraHeaders: Record<string, string> = effectiveIdempotencyKey
+      ? { 'Idempotency-Key': effectiveIdempotencyKey }
+      : {};
+    let upstreamResponse: {
+      status: number;
+      ok: boolean;
+      text: string;
+      headers: Headers;
+      contentType: string;
+    };
+    let upstreamBinary: Uint8Array | null = null;
     if (form) {
+      // multipart：/images/edits 的参考图、/audio/transcriptions 的文件
       const url = `${String(credentials.baseUrl).replace(/\/+$/, '')}${endpoint}`;
       try {
         const result = await httpRequest<string>(url, {
@@ -904,6 +1109,7 @@ export function registerModelPlazaPublic(
             ...(credentials.protocol === 'anthropic'
               ? { 'x-api-key': credentials.apiKey }
               : {}),
+            ...extraHeaders,
           },
           body: form,
           signal: c.req.raw.signal,
@@ -915,6 +1121,8 @@ export function registerModelPlazaPublic(
           status: result.status,
           ok: result.ok,
           text: result.data,
+          headers: result.headers,
+          contentType: result.headers.get('content-type') || '',
         };
       } catch (error) {
         if (error instanceof TransportError && error.kind === 'cancelled') {
@@ -932,12 +1140,39 @@ export function registerModelPlazaPublic(
           'upstream_failed',
         );
       }
+    } else if (endpoint === '/audio/speech') {
+      // 语音合成成功时上游返回二进制音频（AIPDD 官方固定 audio/wav），按字节读取才能原样回传；
+      // 失败或自定义网关回 JSON 时再从字节解回文本。
+      const binary = await plaza.relay.forwardBinary(
+        credentials,
+        endpoint,
+        payload,
+        {
+          signal: c.req.raw.signal,
+          timeoutMs: 300_000,
+          headers: extraHeaders,
+        },
+      );
+      if (binary.ok && binary.text === '') {
+        upstreamBinary = binary.bytes;
+      }
+      upstreamResponse = {
+        status: binary.status,
+        ok: binary.ok,
+        text: binary.text || '',
+        headers: binary.headers,
+        contentType: binary.contentType,
+      };
     } else {
       upstreamResponse = await plaza.relay.forwardJson(
         credentials,
         endpoint,
         payload,
-        { signal: c.req.raw.signal, timeoutMs: 300_000 },
+        {
+          signal: c.req.raw.signal,
+          timeoutMs: 300_000,
+          headers: extraHeaders,
+        },
       );
     }
 
@@ -964,37 +1199,101 @@ export function registerModelPlazaPublic(
       );
     }
 
+    const isJson =
+      upstreamBinary === null && upstreamResponse.contentType.includes('json');
     let parsed: Record<string, unknown> = {};
-    try {
-      parsed = JSON.parse(upstreamResponse.text) as Record<string, unknown>;
-    } catch {
-      parsed = {};
+    if (isJson) {
+      try {
+        parsed = JSON.parse(upstreamResponse.text) as Record<string, unknown>;
+      } catch {
+        parsed = {};
+      }
     }
-    // 异步任务：把上游任务号记进 refId，后续 GET 回查据此找回上游
-    const taskId = text(parsed.id || parsed.task_id || parsed.taskId).trim();
+    // 异步任务号：响应体 id / task_id / taskId，缺省时取 202 的 Location 末段，
+    // 再缺省取上游响应头 X-Task-ID（AIPDD 调用记录 ID，可用于调用详情核实）。
+    const locationPath = text(upstreamResponse.headers.get('location')).split(
+      /[?#]/,
+    )[0];
+    const locationId = locationPath.split('/').filter(Boolean).pop();
+    const taskId =
+      text(parsed.id || parsed.task_id || parsed.taskId).trim() ||
+      text(locationId).trim() ||
+      text(upstreamResponse.headers.get('x-task-id')).trim();
+    // X-Task-ID / X-Request-ID 响应头是调用方追踪与核实结果的唯一凭据：
+    // 既有值就原样回传，没有就补上本次 requestId / 任务号。
+    const traceHeaders: Record<string, string> = {
+      ...forwardedHeaders(upstreamResponse.headers),
+    };
+    if (!traceHeaders['x-task-id']) {
+      traceHeaders['x-task-id'] = taskId || requestId;
+    }
+    if (!traceHeaders['x-request-id']) {
+      traceHeaders['x-request-id'] = requestId;
+    }
+    // Responses 协议需要把 chat 响应改写成 response 对象；其余一律原样回传上游正文与状态码，
+    // 二进制音频（audio/wav）不能被包成 JSON，否则用户拿到的不是可播放文件。
+    if (isResponses) {
+      await settle({
+        principal,
+        row,
+        endpoint,
+        usage: usageOf({
+          endpoint,
+          payload,
+          parsed,
+          form,
+          billingUnit: row.billingUnit,
+        }),
+        isStream: false,
+        elapsedMs: Date.now() - startedAt,
+        requestId,
+        taskId: taskId && taskId !== requestId ? taskId : '',
+      });
+      return new Response(
+        JSON.stringify(
+          toResponseObject(parsed, {
+            model: row.modelKey,
+            id: `resp_${requestId.replace(/-/g, '')}`,
+          }),
+        ),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        },
+      );
+    }
     await settle({
       principal,
       row,
       endpoint,
-      usage: usageOf({ endpoint, payload, parsed, form }),
+      usage: usageOf({
+        endpoint,
+        payload,
+        parsed,
+        form,
+        billingUnit: row.billingUnit,
+      }),
       isStream: false,
       elapsedMs: Date.now() - startedAt,
       requestId,
       taskId: taskId && taskId !== requestId ? taskId : '',
     });
-    return new Response(
-      isResponses
-        ? JSON.stringify(
-            toResponseObject(parsed, {
-              model: row.modelKey,
-              id: `resp_${requestId.replace(/-/g, '')}`,
-            }),
-          )
-        : upstreamResponse.text,
-      {
-        status: 200,
-        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    if (upstreamBinary !== null) {
+      return new Response(upstreamBinary as BodyInit, {
+        status: upstreamResponse.status,
+        headers: {
+          'Content-Type': upstreamResponse.contentType || 'audio/wav',
+          ...traceHeaders,
+        },
+      });
+    }
+    return new Response(upstreamResponse.text, {
+      status: upstreamResponse.status,
+      headers: {
+        'Content-Type':
+          upstreamResponse.contentType || 'application/json; charset=utf-8',
+        ...traceHeaders,
       },
-    );
+    });
   });
 }

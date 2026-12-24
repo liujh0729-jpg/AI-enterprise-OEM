@@ -47,5 +47,6 @@ export function categoryOf(
   if (paths.some((item) => item.startsWith('/audio'))) return 'audio';
   if (paths.some((item) => item.startsWith('/embeddings'))) return 'embedding';
   if (paths.some((item) => item.startsWith('/chat'))) return 'text';
+  if (paths.some((item) => item.startsWith('/systemone'))) return 'text';
   return 'other';
 }

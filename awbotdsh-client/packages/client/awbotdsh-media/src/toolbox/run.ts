@@ -118,6 +118,64 @@ export interface ToolRunOptions {
 const DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000
 const FFMPEG_TIMEOUT_MS = 60 * 60 * 1000
 
+/** 官方 POST /v1/audio/speech 的 input 上限（Unicode 字符）；更长的文本走异步语音任务。 */
+const SPEECH_SYNC_MAX_CHARS = 100
+/** 官方 POST /v1/audio/speech/jobs 的 input 上限（Unicode 字符）。 */
+const SPEECH_JOB_MAX_CHARS = 2000
+
+/**
+ * 提交异步语音任务 POST /audio/speech/jobs（官方文档要求 Idempotency-Key），返回任务 id。
+ * 官方文档：https://app.aipdd.work/docs/openai/speech-jobs/
+ * @param api - AIPDD 网关客户端。
+ * @param model - 语音模型。
+ * @param input - 正文（1–2000 字）。
+ * @param voice - 预设音色 ID。
+ * @param signal - 取消信号。
+ * @returns 任务 id。
+ */
+async function submitSpeechJob(
+  ctx: Context,
+  api: AipddMediaService['api'],
+  model: string,
+  input: string,
+  voice: string | undefined,
+  signal: AbortSignal,
+): Promise<{ readonly taskId: string }> {
+  if (!voice) throw new Error('请提供音色 voice：可用 aipdd_speech_voices（设置 → 模型 → 音频）查看预设音色')
+  if (input.length > SPEECH_JOB_MAX_CHARS) {
+    throw new Error(`配音文本超过异步语音合成上限 ${SPEECH_JOB_MAX_CHARS} 字（当前 ${input.length} 字）：请拆成多段后重试`)
+  }
+  const key = `awbotdsh-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+  const body = await api.apiJson(ctx, `${api.AIPDD_ENDPOINTS.speech}/jobs`, {
+    json: { model, input, voice, language: 'ZH' },
+    headers: { 'Idempotency-Key': key },
+    signal,
+    timeoutMs: 60_000,
+  })
+  const taskId = api.taskIdOf(body)
+  if (taskId === undefined) throw new Error('异步语音任务没有返回任务 id')
+  return { taskId }
+}
+
+/**
+ * 轮询异步语音任务 GET /audio/speech/jobs/{id} 直到成功并返回 WAV 地址。
+ * @param ctx - 宿主上下文。
+ * @param api - AIPDD 网关客户端。
+ * @param taskId - 任务 id。
+ * @param signal - 取消信号。
+ * @returns 音频下载地址。
+ */
+async function pollToSpeechUrl(
+  ctx: Context,
+  api: AipddMediaService['api'],
+  taskId: string,
+  signal: AbortSignal,
+): Promise<string> {
+  const polled = await api.pollTask(ctx, `${api.AIPDD_ENDPOINTS.speech}/jobs`, taskId, signal, 30 * 60 * 1000)
+  if (polled.url === undefined) throw new Error(`语音任务 ${taskId} 没有返回音频（${polled.status || '未知状态'}）`)
+  return polled.url
+}
+
 function mimeOf(name: string): string {
   const ext = extname(name).toLowerCase()
   if (ext === '.png') return 'image/png'
@@ -482,6 +540,19 @@ export function createToolRun(options: ToolRunOptions): ToolRun {
     }
   }
 
+  /**
+   * AIPDD 网关超时 / 5xx 时，响应头 `X-Task-ID` 可经 `GET /v1/logs/{id}` 查回结果。
+   * 返回 `{ data: [{ url }] }` 与图片接口同形；没有可恢复的 id 或没查到则返回 undefined，
+   * 由调用方抛出原始错误。
+   */
+  async function recoverImageFromLog(error: unknown): Promise<unknown> {
+    const api = gateway().api
+    if (typeof api.AipddHttpError !== 'function' || !(error instanceof api.AipddHttpError) || error.taskId === '') return undefined
+    const recovered = await api.recoverImagesByLogId(ctx, error.taskId, signal)
+    if (recovered === null || recovered.urls.length === 0) return undefined
+    return { data: recovered.urls.map(url => ({ url })) }
+  }
+
   async function image(input: {
     prompt: string
     model?: string
@@ -504,18 +575,32 @@ export function createToolRun(options: ToolRunOptions): ToolRun {
       form.append('prompt', prompt)
       form.append('n', '1')
       if (input.size) form.append('size', input.size)
-      result = await api.apiJson(ctx, api.AIPDD_ENDPOINTS.imageEdits, { form, signal, timeoutMs: 300_000 })
+      try {
+        result = await api.apiJson(ctx, api.AIPDD_ENDPOINTS.imageEdits, { form, signal, timeoutMs: 300_000 })
+      } catch (error) {
+        result = await recoverImageFromLog(error)
+        if (result === undefined) throw error
+      }
     } else {
-      result = await api.apiJson(ctx, api.AIPDD_ENDPOINTS.images, {
-        json: { model, prompt, n: 1, ...(input.size ? { size: input.size } : {}) },
-        signal,
-        timeoutMs: 300_000,
-      })
+      try {
+        result = await api.apiJson(ctx, api.AIPDD_ENDPOINTS.images, {
+          json: { model, prompt, n: 1, ...(input.size ? { size: input.size } : {}) },
+          signal,
+          timeoutMs: 300_000,
+        })
+      } catch (error) {
+        result = await recoverImageFromLog(error)
+        if (result === undefined) throw error
+      }
     }
+    // 异步任务的查询路径随接口走：文生图查 /images/generations/{id}，图生图查 /images/edits/{id}。
+    const taskBasePath = input.images && input.images.length > 0
+      ? api.AIPDD_ENDPOINTS.imageEdits
+      : api.AIPDD_ENDPOINTS.images
     let images = api.imageResults(result)
     const taskId = api.taskIdOf(result)
     if (images.length === 0 && taskId !== undefined) {
-      const polled = await api.pollTask(ctx, api.AIPDD_ENDPOINTS.images, taskId, signal, 10 * 60 * 1000)
+      const polled = await api.pollTask(ctx, taskBasePath, taskId, signal, 10 * 60 * 1000)
       if (polled.url !== undefined) images = [{ url: polled.url }]
     }
     if (images.length === 0) throw new Error('图片生成没有返回可用产物')
@@ -542,18 +627,36 @@ export function createToolRun(options: ToolRunOptions): ToolRun {
     const prompt = input.prompt.trim()
     if (!prompt) throw new Error('请填写视频提示词')
     const model = pickModel('video', input.model)
+    // AIPDD /v1/videos 字段（见 https://app.aipdd.work/docs/openai/videos-create/）：
+    // seconds（与 duration 同义，只传其一）、metadata.resolution/ratio、
+    // 首帧 image / input_reference、参考图 images（公网 HTTPS URL 数组）；
+    // 官方 image/images/content 的地址只接受公网 HTTPS 或 asset://，不接受内联 data URL，
+    // 所以本机图片先落盘并上传为公网地址。
+    // 参考音频没有顶层字段，只能放在 metadata.content 的 audio_url 项（与 image/images 互斥）。
+    const imageUrl = input.image ? await publicUrl((await save(input.image.name, input.image.bytes)).relative) : ''
+    const metadata: Record<string, unknown> = {
+      ...(input.ratio ? { ratio: input.ratio } : {}),
+      ...(input.resolution ? { resolution: input.resolution } : {}),
+    }
+    if (input.audioUrl) {
+      metadata.content = [
+        ...(imageUrl ? [{ type: 'image_url', role: 'first_frame', image_url: { url: imageUrl } }] : []),
+        ...(input.referenceUrls ?? []).map(url => ({ type: 'image_url', role: 'reference_image', image_url: { url } })),
+        { type: 'audio_url', role: 'reference_audio', audio_url: { url: input.audioUrl } },
+      ]
+    }
     const result = await api.apiJson(ctx, api.AIPDD_ENDPOINTS.videos, {
       json: {
         model,
         prompt,
-        ...(input.duration === undefined ? {} : { duration: Math.max(1, Math.round(input.duration)) }),
-        ...(input.ratio ? { ratio: input.ratio } : {}),
-        ...(input.resolution ? { resolution: input.resolution } : {}),
-        ...(input.image ? { image_url: dataUrl(input.image.name, input.image.bytes) } : {}),
-        ...(input.audioUrl ? { audio_url: input.audioUrl } : {}),
-        ...(input.referenceUrls && input.referenceUrls.length > 0
-          ? { references: input.referenceUrls.map(url => ({ type: 'image', url })) }
-          : {}),
+        ...(input.duration === undefined ? {} : { seconds: String(Math.max(1, Math.round(input.duration))) }),
+        ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
+        ...(input.audioUrl
+          ? {}
+          : {
+              ...(imageUrl ? { image: imageUrl } : {}),
+              ...(input.referenceUrls && input.referenceUrls.length > 0 ? { images: input.referenceUrls } : {}),
+            }),
       },
       signal,
       timeoutMs: 300_000,
@@ -637,6 +740,11 @@ export function createToolRun(options: ToolRunOptions): ToolRun {
     }
     const url = service.api.extractUrl(body)
     if (url !== undefined) return await download(url, `music-${Date.now()}.${format}`)
+    // /music_generation 是自建扩展接口，官方文档没有定义它的异步查询路径：不猜路径，但把任务号带出来。
+    const taskId = asText(record.task_id || record.taskId || (data.task_id ?? '') || record.id).trim()
+    if (taskId) {
+      throw new Error(`音乐生成已提交为异步任务（任务 ${taskId}），但当前渠道没有返回音频地址：请稍后查看该渠道的任务记录，或换用同步返回音频的渠道`)
+    }
     throw new Error('音乐生成没有返回音频')
   }
 
@@ -652,13 +760,24 @@ export function createToolRun(options: ToolRunOptions): ToolRun {
     const text = input.text.trim()
     if (!text) throw new Error('请填写配音文本')
     const model = pickModel('audio', input.model)
-    const format = ['mp3', 'wav', 'opus', 'aac', 'flac'].includes(input.format ?? '') ? input.format : 'mp3'
+    // 官方文档（https://app.aipdd.work/docs/openai/speech/）：/audio/speech 的 input 为 1-100 个 Unicode 字符，
+    // response_format 当前固定为 wav；更长的文本走异步语音任务 POST /audio/speech/jobs（1-2000 字）。
+    // 音色：显式选择优先，其次创作设置的 ttsVoice；声音复刻类模型可用参考音频代替音色。
+    const voice = (input.voice ?? '').trim() || (options.settings.ttsVoice ?? '').trim()
+    if (!voice && !input.referenceAudioUrl) {
+      throw new Error('请提供音色 voice 或参考音频：可用 aipdd_speech_voices 查看预设音色，或在「设置 → 模型 → 音频」配置默认音色')
+    }
+    if (text.length > SPEECH_SYNC_MAX_CHARS) {
+      const job = await submitSpeechJob(ctx, api, model, text, voice || undefined, signal)
+      const url = await pollToSpeechUrl(ctx, api, job.taskId, signal)
+      return await download(url, `speech-${Date.now()}.wav`)
+    }
     const response = await api.apiResponse(ctx, api.AIPDD_ENDPOINTS.speech, {
       json: {
         model,
         input: text,
-        response_format: format,
-        ...(input.voice ? { voice: input.voice } : {}),
+        response_format: 'wav',
+        ...(voice ? { voice } : {}),
         // IndexTTS-style models require the reference clip as `audio`.
         ...(input.referenceAudioUrl ? { audio: input.referenceAudioUrl } : {}),
         ...(input.speed === undefined ? {} : { speed: input.speed }),
@@ -671,12 +790,12 @@ export function createToolRun(options: ToolRunOptions): ToolRun {
     if (type.includes('json')) {
       const body = api.unwrapEnvelope(JSON.parse(await response.text()) as unknown) as Record<string, unknown>
       const url = api.extractUrl(body)
-      if (url !== undefined) return await download(url, `speech-${Date.now()}.${format}`)
+      if (url !== undefined) return await download(url, `speech-${Date.now()}.wav`)
       const b64 = asText(body.audio || body.b64_json || body.base64)
-      if (b64) return await save(`speech-${Date.now()}.${format}`, Buffer.from(b64, 'base64'))
+      if (b64) return await save(`speech-${Date.now()}.wav`, Buffer.from(b64, 'base64'))
       throw new Error('语音合成返回里没有音频')
     }
-    return await save(`speech-${Date.now()}.${extensionOf('', type)}`, Buffer.from(await response.arrayBuffer()))
+    return await save(`speech-${Date.now()}.wav`, Buffer.from(await response.arrayBuffer()))
   }
 
   async function transcribe(input: { name: string; bytes: Buffer; model?: string; language?: string; prompt?: string; format?: 'json' | 'text' | 'srt' | 'vtt' }): Promise<{ text: string; raw?: unknown }> {
@@ -694,7 +813,16 @@ export function createToolRun(options: ToolRunOptions): ToolRun {
     if ((response.headers.get('content-type') || '').includes('json')) {
       const raw = JSON.parse(body) as unknown
       const value = api.unwrapEnvelope(raw) as Record<string, unknown>
-      return { text: asText(value.text).trim(), raw: value }
+      const text = asText(value.text || value.transcript).trim()
+      if (text) return { text, raw: value }
+      // 官方共享算力异步转写（funasr-c）：202 {id,status:"queued"}，
+      // 之后 GET /v1/audio/transcriptions/{id}，succeeded 时读取 text。
+      const taskId = asText(value.task_id || value.id).trim()
+      if (taskId && typeof api.pollTranscription === 'function') {
+        const polled = await api.pollTranscription(ctx, api.AIPDD_ENDPOINTS.transcriptions, taskId, signal, 30 * 60 * 1000)
+        return { text: polled.text.trim(), raw: polled.body }
+      }
+      return { text: '', raw: value }
     }
     return { text: body.trim() }
   }

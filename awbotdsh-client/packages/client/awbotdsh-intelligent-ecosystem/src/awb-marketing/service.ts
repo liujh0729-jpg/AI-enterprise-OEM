@@ -3371,26 +3371,27 @@ export class MarketingService {
     const bridge = this.mediaBridge()
     const prompt = asText(body.prompt).trim()
     if (!prompt) throw new Error('请填写图片提示词')
-    if (!bridge?.imageGenerate || !bridge.imageEdit) {
-      throw new Error('图片生成不可用：请安装并启用「接口能力」插件（awbotdsh-api-link），'
-        + '并在「设置 → 接口能力」确认平台已配对、开关已打开')
-    }
     const images = Array.isArray(body.images)
       ? body.images.flatMap(item => typeof item === 'string' && item.trim() ? [item.trim()] : []).slice(0, 4)
       : []
+    // 只检查本次实际要用的方法：纯文生图不应因缺 imageEdit 而整体不可用。
+    if (images.length > 0 ? !bridge?.imageEdit : !bridge?.imageGenerate) {
+      throw new Error('图片生成不可用：请安装并启用「接口能力」插件（awbotdsh-api-link），'
+        + '并在「设置 → 接口能力」确认平台已配对、开关已打开')
+    }
     const size = asText(body.size).trim()
     const model = asText(body.model).trim()
     const maskPath = asText(body.maskPath).trim()
     const count = Math.max(1, Math.min(4, Math.round(Number(body.count) || 1)))
     const signal = AbortSignal.timeout(300_000)
-    const result = images.length
-      ? await bridge.imageEdit({
+    const result = images.length > 0
+      ? await bridge!.imageEdit!({
         images, prompt, count,
         ...(maskPath ? { maskPath } : {}),
         ...(model ? { model } : {}),
         ...(size ? { size } : {}),
       }, signal)
-      : await bridge.imageGenerate({ prompt, count, ...(model ? { model } : {}), ...(size ? { size } : {}) }, signal)
+      : await bridge!.imageGenerate!({ prompt, count, ...(model ? { model } : {}), ...(size ? { size } : {}) }, signal)
     return { mode: images.length ? 'edit' : 'generate', ...result }
   }
 

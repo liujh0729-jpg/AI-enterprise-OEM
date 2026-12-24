@@ -26,6 +26,20 @@ const FAILURE_STATUSES = new Set([
 ]);
 const DONE_STATUSES = new Set(['completed', 'succeeded', 'success', 'done']);
 
+/**
+ * AIPDD 视频模型族：不同模型族在 POST /v1/videos 的参考素材字段互不相同
+ * （官方文档 https://app.aipdd.work/docs/openai/videos-create/ 及 guides 下的 Muse / Kling /
+ * HappyWan 页面）。按模型 ID 归族，避免把互斥字段同时发给同一模型。
+ */
+type VideoModelFamily = 'seedance' | 'happywan' | 'kling' | 'muse';
+function videoModelFamily(model: string): VideoModelFamily {
+  const id = String(model || '').toLowerCase();
+  if (id.includes('happywan')) return 'happywan';
+  if (id.includes('kling')) return 'kling';
+  if (id.includes('muse')) return 'muse';
+  return 'seedance';
+}
+
 /** 本轮用户选的模型（先选渠道再选模型）；没传就用「模型设置」的默认槽位。 */
 export type ModelOverride = { channelId: number; model: string };
 export type ModelOverrides = Partial<Record<ContentMediaType, ModelOverride>>;
@@ -113,14 +127,37 @@ function errorOf(task: Record<string, unknown>) {
 }
 
 function urlOf(task: Record<string, unknown>) {
-  for (const key of ['result_url', 'content_url', 'url', 'video_url']) {
+  for (const key of [
+    'result_url',
+    'content_url',
+    'url',
+    'video_url',
+    'audio_url',
+  ]) {
     const value = task[key];
     if (typeof value === 'string' && value.trim()) return value.trim();
   }
   const metadata = task.metadata;
   if (metadata && typeof metadata === 'object') {
-    for (const key of ['url', 'video_url']) {
+    for (const key of ['url', 'video_url', 'audio_url']) {
       const value = (metadata as Record<string, unknown>)[key];
+      if (typeof value === 'string' && value.trim()) return value.trim();
+    }
+  }
+  // AIPDD 图片任务结果在 data[].url（编辑与生成同形）；Seedance 查询成片在 content.video_url。
+  const data = task.data;
+  if (Array.isArray(data)) {
+    for (const item of data) {
+      if (item && typeof item === 'object') {
+        const value = (item as Record<string, unknown>).url;
+        if (typeof value === 'string' && value.trim()) return value.trim();
+      }
+    }
+  }
+  const content = task.content;
+  if (content && typeof content === 'object') {
+    for (const key of ['video_url', 'url']) {
+      const value = (content as Record<string, unknown>)[key];
       if (typeof value === 'string' && value.trim()) return value.trim();
     }
   }
@@ -517,18 +554,22 @@ export class ContentMediaService {
       overrides?.video,
     );
     const model = String(input.model || '').trim() || slot.model;
-    // AIPDD `/v1/videos` 的正式字段是 duration_seconds / video_resolution；
-    // 旧字段 duration / resolution 仍一并带上，兼容只认旧名的自定义兼容网关。
+    // AIPDD 官方 /v1/videos：
+    // - 时长字段是 seconds（duration 是同义别名，两者只传其一）；
+    // - HappyWan / Kling 4.5 / Muse 的 resolution / ratio 在顶层；
+    //   Seedance 读 metadata.resolution / metadata.ratio。
     const payload: Record<string, unknown> = { model, prompt: input.prompt };
-    if (input.duration) {
-      payload.duration = input.duration;
-      payload.duration_seconds = input.duration;
+    if (input.duration) payload.seconds = input.duration;
+    const family = videoModelFamily(model);
+    if (family === 'seedance') {
+      const metadata: Record<string, unknown> = {};
+      if (input.resolution) metadata.resolution = input.resolution;
+      if (input.ratio) metadata.ratio = input.ratio;
+      if (Object.keys(metadata).length) payload.metadata = metadata;
+    } else {
+      if (input.resolution) payload.resolution = input.resolution;
+      if (input.ratio) payload.ratio = input.ratio;
     }
-    if (input.resolution) {
-      payload.resolution = input.resolution;
-      payload.video_resolution = input.resolution;
-    }
-    if (input.ratio) payload.ratio = input.ratio;
     const base = this.baseOf(slot);
     let submitUrl = `${base}/videos`;
     let body: unknown;
@@ -742,19 +783,18 @@ export class ContentMediaService {
     const payload: Record<string, unknown> = {
       model: slot.model,
       prompt: input.prompt,
-      references: input.references,
     };
-    if (input.duration) {
-      payload.duration = input.duration;
-      payload.duration_seconds = input.duration;
-    }
+    if (input.duration) payload.seconds = input.duration;
     if (input.ratio) payload.ratio = input.ratio;
-    if (input.resolution) {
-      payload.resolution = input.resolution;
-      payload.video_resolution = input.resolution;
-    }
-    // 参考素材按 AIPDD 契约分槽下发：图片 → image_urls、视频 → video_urls、音频 → audio_urls；
-    // 首帧 / 尾帧走专用槽，已放进 first_frame / last_frame 的图不重复进 image_urls。
+    if (input.resolution) payload.resolution = input.resolution;
+    // 按模型族组装参考素材字段。
+    // AIPDD 官方 /docs/openai/videos-create/ 的约束：
+    // - 通用/Seedance 路径：首帧 `input_reference` 或 `image`、参考图 `images`、
+    //   多模态参考 `metadata.content`，三者互斥（不能同时下发）；
+    // - HappyWan：`content` 数组（type/role），编辑/延长用 omni_reference_task_type；
+    // - Kling 4.5：顶层 `first_frame` / `last_frame`，不支持普通参考素材；
+    // - Muse Video 2.0：`referenceImages` / `referenceVideos` / `referenceAudios`，不支持指定首尾帧。
+    const family = videoModelFamily(slot.model);
     const frameUrls = new Set(
       [input.firstFrame, input.lastFrame].filter(
         (url): url is string => typeof url === 'string' && url !== '',
@@ -769,11 +809,123 @@ export class ContentMediaService {
     const audioUrls = input.references
       .filter((item) => item.type === 'audio')
       .map((item) => item.url);
-    if (imageUrls.length) payload.image_urls = imageUrls;
-    if (videoUrls.length) payload.video_urls = videoUrls;
-    if (audioUrls.length) payload.audio_urls = audioUrls;
-    if (input.firstFrame) payload.first_frame = input.firstFrame;
-    if (input.lastFrame) payload.last_frame = input.lastFrame;
+    if (family === 'kling') {
+      if (input.firstFrame) payload.first_frame = input.firstFrame;
+      if (input.lastFrame) payload.last_frame = input.lastFrame;
+    } else if (family === 'muse') {
+      // 官方文档：Muse Video 2.0 暂不支持指定首尾帧，只支持多素材参考
+      if (input.firstFrame || input.lastFrame) {
+        throw new BusinessException(
+          ErrorCode.BAD_REQUEST,
+          'Muse Video 2.0 不支持指定首帧 / 尾帧：请改为普通参考图，或不传首尾帧',
+        );
+      }
+      if (imageUrls.length) payload.referenceImages = imageUrls;
+      if (videoUrls.length) payload.referenceVideos = videoUrls;
+      if (audioUrls.length) payload.referenceAudios = audioUrls;
+    } else if (family === 'happywan') {
+      const content: Record<string, unknown>[] = [];
+      if (readText(input.prompt).trim()) {
+        content.push({ type: 'text', text: input.prompt });
+      }
+      if (input.firstFrame) {
+        content.push({
+          type: 'image_url',
+          role: 'first_frame',
+          image_url: { url: input.firstFrame },
+        });
+      }
+      if (input.lastFrame) {
+        content.push({
+          type: 'image_url',
+          role: 'last_frame',
+          image_url: { url: input.lastFrame },
+        });
+      }
+      for (const url of imageUrls) {
+        content.push({
+          type: 'image_url',
+          role: 'reference_image',
+          image_url: { url },
+        });
+      }
+      for (const url of videoUrls) {
+        content.push({
+          type: 'video_url',
+          role: 'reference_video',
+          video_url: { url },
+        });
+      }
+      for (const url of audioUrls) {
+        content.push({
+          type: 'audio_url',
+          role: 'reference_audio',
+          audio_url: { url },
+        });
+      }
+      if (content.length) payload.content = content;
+      // HappyWan 不传 prompt，只认 content 里的文本项
+      delete payload.prompt;
+    } else {
+      // Seedance / 通用 OpenAI 兼容网关
+      const content: Record<string, unknown>[] = [];
+      if (input.firstFrame) {
+        content.push({
+          type: 'image_url',
+          role: 'first_frame',
+          image_url: { url: input.firstFrame },
+        });
+      }
+      if (input.lastFrame) {
+        content.push({
+          type: 'image_url',
+          role: 'last_frame',
+          image_url: { url: input.lastFrame },
+        });
+      }
+      for (const url of imageUrls) {
+        content.push({
+          type: 'image_url',
+          role: 'reference_image',
+          image_url: { url },
+        });
+      }
+      for (const url of videoUrls) {
+        content.push({
+          type: 'video_url',
+          role: 'reference_video',
+          video_url: { url },
+        });
+      }
+      for (const url of audioUrls) {
+        content.push({
+          type: 'audio_url',
+          role: 'reference_audio',
+          audio_url: { url },
+        });
+      }
+      // 官方 Seedance 路径：metadata.content 与 input_reference/images 互斥。
+      // 含视频/音频参考或首尾帧时走 metadata.content；只有普通参考图时用 images。
+      const needsMetadataContent =
+        videoUrls.length > 0 ||
+        audioUrls.length > 0 ||
+        Boolean(input.firstFrame) ||
+        Boolean(input.lastFrame);
+      if (needsMetadataContent && content.length) {
+        payload.metadata = { content };
+      } else if (imageUrls.length) {
+        payload.images = imageUrls;
+      }
+      // 没有多模态参考、只传首帧时，使用 input_reference / image 快捷字段
+      if (
+        !needsMetadataContent &&
+        input.firstFrame &&
+        !input.lastFrame &&
+        imageUrls.length === 0
+      ) {
+        payload.input_reference = input.firstFrame;
+      }
+    }
     let submitUrl = `${base}/videos`;
     let body: unknown;
     try {
@@ -836,8 +988,12 @@ export class ContentMediaService {
     };
   }
 
-  /** 图片编辑（修图/去水印/参考出图）：OpenAI 兼容的 images/edits（multipart）。
-   *  多张参考图按 `image[]` 重复提交；单张沿用 `image`（老网关只认这个字段）。 */
+  /**
+   * 图片编辑（修图/去水印/参考出图）：OpenAI 兼容的 images/edits（multipart）。
+   * 官方文档：multipart 只收 `image`（单个二进制文件，上限 10 MiB）；多张参考图走 `images`（URL 数组，
+   * 或 JSON 请求里的 `images`）。因此单图上传 `image`，多图改用 JSON `images` 数组，
+   * 不再使用非标准的 `image[]`。
+   */
   async editImage(
     user: CurrentUser,
     token: string | undefined,
@@ -867,32 +1023,50 @@ export class ContentMediaService {
     if (!sources.length) {
       throw new BusinessException(ErrorCode.BAD_REQUEST, '没有可用的参考图片');
     }
-    const form = new FormData();
-    form.append('model', slot.model);
-    form.append('prompt', input.prompt);
-    form.append('n', '1');
-    if (input.size) form.append('size', input.size);
-    for (const [index, source] of sources.entries()) {
-      const bytes = await downloadMediaBytes(source);
+    let requestBody: FormData | Record<string, unknown>;
+    if (sources.length === 1) {
+      // 单张参考图：官方 multipart 只收 `image` 二进制
+      const bytes = await downloadMediaBytes(sources[0]);
       const buffer = new ArrayBuffer(bytes.byteLength);
       new Uint8Array(buffer).set(bytes);
-      const filename = `reference-${index + 1}.png`;
-      form.append(
-        sources.length > 1 ? 'image[]' : 'image',
-        new Blob([buffer]),
-        filename,
-      );
+      const form = new FormData();
+      form.append('model', slot.model);
+      form.append('prompt', input.prompt);
+      form.append('n', '1');
+      if (input.size) form.append('size', input.size);
+      form.append('image', new Blob([buffer]), 'reference-1.png');
+      requestBody = form;
+    } else {
+      // 多张参考图：官方 JSON 的 `images`（URL 数组，按顺序传参考图）
+      requestBody = {
+        model: slot.model,
+        prompt: input.prompt,
+        n: 1,
+        ...(input.size ? { size: input.size } : {}),
+        images: sources,
+      };
     }
     let response;
     try {
-      response = await httpRequest<string>(`${base}/images/edits`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${slot.apiKey}` },
-        body: form,
-        timeoutMs: SUBMIT_TIMEOUT_MS,
-        readAs: 'text',
-        operation: 'content:imageEdit',
-      });
+      if (requestBody instanceof FormData) {
+        response = await httpRequest<string>(`${base}/images/edits`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${slot.apiKey}` },
+          body: requestBody,
+          timeoutMs: SUBMIT_TIMEOUT_MS,
+          readAs: 'text',
+          operation: 'content:imageEdit',
+        });
+      } else {
+        response = await httpRequest<string>(`${base}/images/edits`, {
+          method: 'POST',
+          headers: this.authHeaders(slot),
+          body: JSON.stringify(requestBody),
+          timeoutMs: SUBMIT_TIMEOUT_MS,
+          readAs: 'text',
+          operation: 'content:imageEdit',
+        });
+      }
     } catch (error) {
       if (error instanceof TransportError) {
         throw new BusinessException(
@@ -930,9 +1104,9 @@ export class ContentMediaService {
           '图片编辑没有返回图片或任务编号',
         );
       }
-      // AIPDD 的图片任务统一在 /images/generations/{id} 回查（编辑任务同样如此）。
+      // 官方文档：查询编辑任务 GET /v1/images/edits/{id}（不是 /images/generations/{id}）
       url = await this.poll(
-        `${base}/images/generations/${taskId}`,
+        `${base}/images/edits/${taskId}`,
         slot,
         IMAGE_POLL_INTERVAL_MS,
         IMAGE_MAX_POLLS,
@@ -958,7 +1132,11 @@ export class ContentMediaService {
     };
   }
 
-  /** 语音合成：响应可能是二进制音频，也可能是 JSON 直链。 */
+  /**
+   * 语音合成：/v1/audio/speech 同步返回二进制音频（AIPDD 文档固定为 `audio/wav`，单声道 24kHz PCM16，
+   * input 上限 100 字符，voice 必填）。自定义网关可返回 JSON 直链。
+   * 上游 200 之外也可能是异步 JSON（带任务 id），按 Content-Type 区分并轮询任务号。
+   */
   async speech(
     user: CurrentUser,
     token: string | undefined,
@@ -973,7 +1151,16 @@ export class ContentMediaService {
       overrides?.audio,
     );
     const base = this.baseOf(slot);
-    const format = input.format === 'wav' ? 'wav' : 'mp3';
+    const format = 'wav';
+    if (
+      !String(input.voice || '').trim() &&
+      (slot.provider === 'aipdd' || /app\.aipdd\.work/i.test(base))
+    ) {
+      throw new BusinessException(
+        ErrorCode.BAD_REQUEST,
+        'AIPDD 语音合成必须提供音色（voice），请先查询预设音色并填写音色 ID',
+      );
+    }
     const payload: Record<string, unknown> = {
       model: slot.model,
       input: input.text,
@@ -1010,10 +1197,44 @@ export class ContentMediaService {
     const contentType = response.headers.get('content-type') || '';
     let url = '';
     let localAsset: LocalMediaAsset | null = null;
-    if (contentType.includes('application/json')) {
+    // 官方成功响应是二进制 WAV（RIFF 头），JSON 只可能是错误/异步任务/自定义网关直链；
+    // 不只看 Content-Type，避免上游漏写 application/json 时把 JSON 当成音频落盘。
+    const looksLikeJson =
+      contentType.includes('json') ||
+      (response.data.length > 0 && response.data[0] === 0x7b);
+    if (looksLikeJson) {
       const text = new TextDecoder().decode(response.data);
-      const node = unwrap(JSON.parse(text) as unknown);
+      let node: Record<string, unknown> = {};
+      try {
+        node = unwrap(JSON.parse(text) as unknown);
+      } catch {
+        node = {};
+      }
       url = urlOf(node);
+      if (!url) {
+        const taskId = readText(node.task_id || node.id).trim();
+        if (taskId) {
+          url = await this.poll(
+            `${base}/audio/speech/jobs/${taskId}`,
+            slot,
+            IMAGE_POLL_INTERVAL_MS,
+            IMAGE_MAX_POLLS,
+            'content:speechPoll',
+            control,
+            taskId,
+          );
+        } else if (node.error || node.message) {
+          throw new BusinessException(
+            ErrorCode.SERVICE_UNAVAILABLE,
+            `语音合成失败：${upstreamReason(text)}`,
+          );
+        } else {
+          throw new BusinessException(
+            ErrorCode.SERVICE_UNAVAILABLE,
+            `语音合成没有返回音频或任务编号：${upstreamReason(text)}`,
+          );
+        }
+      }
     }
     if (!url) {
       localAsset = await this.putLocalBytes(
@@ -1106,11 +1327,24 @@ export class ContentMediaService {
       );
     }
     let text = '';
+    let parsedNode: Record<string, unknown> | null = null;
     try {
-      const node = unwrap(JSON.parse(response.data) as unknown);
-      text = readText(node.text || node.transcript).trim();
+      parsedNode = unwrap(JSON.parse(response.data) as unknown);
+      text = readText(parsedNode.text || parsedNode.transcript).trim();
     } catch {
       text = response.data.trim();
+    }
+    // 异步转写（文档：funasr-c 等共享算力模型返回 HTTP 202 `{id,status:"queued"}`，
+    // 用 `GET /v1/audio/transcriptions/{id}` 轮询，状态 succeeded 时读取 text）。
+    if (!text && parsedNode) {
+      const taskId = readText(parsedNode.id || parsedNode.task_id).trim();
+      if (taskId) {
+        text = await this.pollTranscription(
+          `${base}/audio/transcriptions/${taskId}`,
+          slot,
+          taskId,
+        );
+      }
     }
     if (!text) {
       throw new BusinessException(
@@ -1121,7 +1355,139 @@ export class ContentMediaService {
     return { text };
   }
 
-  /** 音乐生成：任务式，成功回音频直链。 */
+  /** 异步转写轮询：成功返回 text；失败抛出可诊断原因。 */
+  private async pollTranscription(
+    url: string,
+    slot: GatewaySlot,
+    taskId: string,
+    control?: JobControl,
+  ): Promise<string> {
+    control?.onAccepted?.(taskId);
+    for (let index = 0; index < IMAGE_MAX_POLLS; index += 1) {
+      control?.signal?.throwIfAborted?.();
+      await sleep(IMAGE_POLL_INTERVAL_MS, control?.signal);
+      control?.onProgress?.(
+        Math.min(90, 20 + Math.round((index / IMAGE_MAX_POLLS) * 70)),
+      );
+      let response;
+      try {
+        response = await httpRequest<string>(url, {
+          headers: this.authHeaders(slot),
+          timeoutMs: 30_000,
+          readAs: 'text',
+          operation: 'content:transcribePoll',
+          signal: control?.signal,
+        });
+      } catch (error) {
+        if (error instanceof TransportError && error.kind === 'cancelled') {
+          throw new BusinessException(ErrorCode.BAD_REQUEST, '生成已中断');
+        }
+        continue;
+      }
+      if (!response.ok) continue;
+      let node: Record<string, unknown> = {};
+      try {
+        node = unwrap(JSON.parse(response.data) as unknown);
+      } catch {
+        continue;
+      }
+      const text = readText(node.text || node.transcript).trim();
+      if (text) return text;
+      const status = statusOf(node);
+      if (FAILURE_STATUSES.has(status)) {
+        const detail = errorOf(node);
+        throw new BusinessException(
+          ErrorCode.SERVICE_UNAVAILABLE,
+          `语音识别失败${detail ? `：${detail.slice(0, 300)}` : ''}（任务 ${taskId}${status ? `，上游状态 ${status}` : ''}）`,
+        );
+      }
+    }
+    throw new BusinessException(
+      ErrorCode.SERVICE_UNAVAILABLE,
+      `语音识别任务超时未完成，请稍后在任务里重试（任务 ${taskId}）`,
+    );
+  }
+
+  /**
+   * 3D 生成（OEM 扩展）：POST /3d/generations，同步返回产物地址或异步任务号，
+   * 异步时按任务号轮询 `/3d/generations/{id}`。
+   * 官方 AIPDD 文档（https://app.aipdd.work/docs/）当前未定义 3D 接口，
+   * 只有自建/扩展渠道声明该端点时才可用。
+   */
+  async generate3D(
+    user: CurrentUser,
+    token: string | undefined,
+    input: { prompt: string; image?: string; size?: string; model?: string },
+    overrides?: ModelOverrides,
+    control?: JobControl,
+  ) {
+    const slot = await this.settings.resolveTarget(
+      user,
+      'threeD',
+      token,
+      overrides?.threeD,
+    );
+    if (slot.provider === 'aipdd') {
+      throw new BusinessException(
+        ErrorCode.BAD_REQUEST,
+        '官方 AIPDD 文档（https://app.aipdd.work/docs/）当前未定义 3D 生成端点：请在「模型设置 → 3D 模型」选择自建/自定义 3D 渠道，或通过模型广场 LocalAPI 配置声明了 /3d/generations 的上游渠道',
+      );
+    }
+    const model = String(input.model || '').trim() || slot.model;
+    const base = this.baseOf(slot);
+    const submitUrl = `${base}/3d/generations`;
+    const payload: Record<string, unknown> = {
+      model,
+      prompt: input.prompt,
+    };
+    if (input.image) payload.image = input.image;
+    if (input.size) payload.size = input.size;
+    const body = await this.post(
+      submitUrl,
+      slot,
+      payload,
+      'content:3d',
+      control?.signal,
+    );
+    const node = unwrap(body);
+    let url = urlOf(node);
+    if (!url) {
+      const taskId = readText(node.task_id || node.id).trim();
+      if (!taskId) {
+        throw new BusinessException(
+          ErrorCode.SERVICE_UNAVAILABLE,
+          '3D 生成没有返回结果地址或任务编号',
+        );
+      }
+      url = await this.poll(
+        `${submitUrl}/${taskId}`,
+        slot,
+        IMAGE_POLL_INTERVAL_MS,
+        VIDEO_MAX_POLLS,
+        'content:3dPoll',
+        control,
+        taskId,
+      );
+    }
+    const asset = await this.registerDeliverable(control, user, {
+      url,
+      kind: 'file',
+      name: `3D-${Date.now()}.glb`,
+    });
+    const finalUrl = asset.ok ? asset.url : url;
+    return {
+      url: finalUrl,
+      assetId: asset.assetId,
+      assetNote: asset.ok ? '' : asset.message,
+    };
+  }
+
+  /**
+   * 音乐生成：任务式，成功回音频直链。
+   * 官方 AIPDD 文档（https://app.aipdd.work/docs/）没有音乐生成端点，
+   * `/music/generations` 只适用于自建 OpenAI 兼容音乐渠道；AIPDD / LocalAPI 渠道直接给出明确提示，
+   * 避免发到不存在的路径后只得到 404。
+   */
   async music(
     user: CurrentUser,
     token: string | undefined,
@@ -1135,6 +1501,12 @@ export class ContentMediaService {
       token,
       overrides?.music,
     );
+    if (slot.provider === 'aipdd' || slot.provider === 'localapi') {
+      throw new BusinessException(
+        ErrorCode.BAD_REQUEST,
+        'AIPDD 官方接口（https://app.aipdd.work/docs/）当前没有音乐生成端点：请在「模型设置 → 音乐」选择自建 OpenAI 兼容音乐渠道（custom），或改用语音合成 / 视频创作',
+      );
+    }
     const base = this.baseOf(slot);
     const payload: Record<string, unknown> = {
       model: slot.model,
@@ -1143,7 +1515,6 @@ export class ContentMediaService {
     if (input.lyrics) payload.lyrics = input.lyrics;
     if (input.duration) {
       payload.duration = input.duration;
-      payload.duration_seconds = input.duration;
     }
     const body = await this.post(
       `${base}/music/generations`,

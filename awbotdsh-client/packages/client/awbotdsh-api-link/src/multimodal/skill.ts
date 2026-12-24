@@ -49,14 +49,19 @@ NewAPI 是自建 OpenAI 兼容聚合网关，接口与算力广场同形：'/v1/
 ### AIPDD 原生接口
 
 - aipdd_chat：文本对话、写作、摘要、分类、媒体结果后处理，POST /chat/completions。
-- aipdd_image_generate：文生图，POST /images/generations。
-- aipdd_image_edit：图生图、局部重绘、参考图改图，POST /images/edits。
-- aipdd_video_generate：文生视频，POST /videos。
-- aipdd_audio_speech：TTS 配音，POST /audio/speech。
-- aipdd_transcribe：ASR 转写与字幕初稿，POST /audio/transcriptions。
+- aipdd_image_generate：文生图，POST /images/generations（同步返回 data[].url；异步模型返回 task 对象，waitMs 默认 120000 自动轮询，0 只提交）。异步任务按 id 查询 GET /images/generations/{id}。
+- aipdd_image_edit：图生图、局部重绘、参考图改图，POST /images/edits（multipart 传本机图片）；异步任务按 id 查询 GET /images/edits/{id}（与生成任务不是同一路径）。
+- aipdd_video_generate：文生视频，POST /videos（异步；waitMs 默认 180000 轮询 GET /videos/{id}，0 只提交，返回 taskId）。
+- aipdd_audio_speech：TTS 配音，POST /audio/speech（同步；input 1–100 字符、voice 必填、固定返回 wav 单声道 24kHz；超过 100 字改用 aipdd_speech_job）。
+- aipdd_transcribe：ASR 转写与字幕初稿，POST /audio/transcriptions（普通转写模型同步返回 text；共享算力 funasr-c 返回 202 任务 id，会自动轮询 GET /audio/transcriptions/{id}）。
 - aipdd_embeddings：文本向量，POST /embeddings，最多 64 条。
 - aipdd_systemone：决策/判定/路由，POST /systemone。
-- aipdd_task_status：查图片或视频异步任务。
+- aipdd_task_status：按 id 查 AIPDD 异步任务——kind=image 查 GET /images/generations/{taskId}，kind=image-edit 查 GET /images/edits/{taskId}，kind=video 查 GET /videos/{taskId}，kind=transcription 查 GET /audio/transcriptions/{taskId}（异步转写如 funasr-c）。
+- aipdd_balance：查 Key 额度与账户余额，GET /balance（返回 data.key 与 data.account，金额为 {currency, amount} 对象，CNY 十进制字符串，不限额 Key 的 remaining 为 null）。
+- aipdd_logs：查调用日志 GET /logs 与单次调用详情 GET /logs/{id}（传 id）。超时/5xx 后核实上游是否已生成时用。
+- aipdd_video_list：分页查 /videos 视频任务历史 GET /videos。
+- aipdd_speech_voices：查 IndexTTS 2.5 预设音色 GET /audio/speech/voices。
+- aipdd_speech_job：异步语音合成任务，POST /audio/speech/jobs（action=create，必带 Idempotency-Key）与 GET /audio/speech/jobs/{id}（action=query）；input 1–2000 字。
 
 ### MediaKit 常用命名工具
 
@@ -102,14 +107,16 @@ NewAPI 是自建 OpenAI 兼容聚合网关，接口与算力广场同形：'/v1/
 - 命名工具和 volc_mediakit_call 的 video/audio/image 都接受本机绝对路径或 http(s)/mediakit://、vod://、tos:// 地址。
 - 本机路径会自动上传并换成 MediaKit 引用，不需要先调用 volc_mediakit_upload。
 - 一个端点需要多段素材时，把额外素材写进 options 的官方字段，不要把多个路径塞进同一个参数。
-- 图像编辑（aipdd_image_edit）只接受本机图片路径，最多 4 张，可另传 maskPath。
+- 图像编辑（aipdd_image_edit）：官方 multipart 只接收一个 image 文件（images 里传一张本机绝对路径，可另传 maskPath）；多张参考图用 imageUrls 传公网 HTTPS 地址数组（JSON images 字段），两者不能混用。
 
 ## 异步任务
 
+- AIPDD 图片/视频/语音/转写任务的查询路径各不相同：文生图 GET /images/generations/{id}、图片编辑 GET /images/edits/{id}、视频 GET /videos/{id}、异步语音 GET /audio/speech/jobs/{id}、异步转写 GET /audio/transcriptions/{id}。拿到 taskId 后用 aipdd_task_status（kind=image/image-edit/video/transcription）或 aipdd_speech_job（action=query）查询。
+- aipdd_image_generate / aipdd_image_edit 的 waitMs 默认 120000，aipdd_video_generate 默认 180000；传 0 只提交并返回 taskId，之后再按 id 查询。
 - 所有 MediaKit 与 Seedance 提交默认 waitMs=0，只返回 taskId，不阻塞。
 - 需要当场拿结果时传 waitMs：短视频增强 300000-600000，切片/分析 600000，生成视频 300000 左右。
-- 已有 taskId 时用 volc_mediakit_task 或 volc_ark_video_task 继续查，不要重复提交。
-- 汇报时区分“已提交”“处理中”“已完成”；只有拿到 mediaUrl/videoUrl 才能说产物可用。
+- 已有 taskId 时用 aipdd_task_status、aipdd_speech_job、volc_mediakit_task 或 volc_ark_video_task 继续查，不要重复提交。
+- 汇报时区分“已提交”“处理中”“已完成”；只有拿到 mediaUrl/videoUrl/url/images 才能说产物可用。
 
 ## 结果口径
 
@@ -134,8 +141,8 @@ NewAPI 是自建 OpenAI 兼容聚合网关，接口与算力广场同形：'/v1/
 - 算力广场只有 sk-：说明 AIPDD Key 不是广场 Key，广场需要 ek_ 或 LocalAPI 的 lk_；AIPDD 请走 aipdd_* 工具。
 - NewAPI 未配置：提示设置 NEWAPI_BASE_URL 与 NEWAPI_API_KEY，Base 可填网关根地址或已带 /v1 的地址。
 - 401/403：密钥无效或无该模型权限，不要反复重试同一请求。
-- 402：本系统积分不足或超出额度，不要换 NewAPI 偷偷重试，直接告诉用户充值或换模型。
+- 402：AIPDD 是账户可用资金或 Key 额度不足（本系统算力广场是积分不足），不要换另一套接口偷偷重试，直接告诉用户充值、调整限额或换模型。
 - 端点未知：回到 volc_mediakit_catalog 搜索，不要猜 slug。
 - 参数报错：打开条目 docUrl 核对字段；options 原样透传，工具不会自动纠正官方字段名。
-- 本机文件不存在或超过大小限制：先确认路径与大小；图片编辑单图 20MB，ASR 100MB。
+- 本机文件不存在或超过大小限制：先确认路径与大小；图片编辑单图 10MB，ASR 100MB。
 `

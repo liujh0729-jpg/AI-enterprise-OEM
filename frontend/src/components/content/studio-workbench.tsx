@@ -314,6 +314,10 @@ export function ResultGrid({
                   </a>
                 ) : media === "video" && url ? (
                   <video src={url} controls style={{ width: "100%" }} />
+                ) : media === "file" && url ? (
+                  <a href={url} target="_blank" rel="noreferrer" style={{ display: "block", padding: 10 }} className="text-12">
+                    打开生成文件
+                  </a>
                 ) : url ? (
                   <audio src={url} controls style={{ width: "100%", margin: 6 }} />
                 ) : (

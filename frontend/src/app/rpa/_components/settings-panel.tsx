@@ -236,9 +236,9 @@ export function SettingsPanel() {
           </div>
         </Form.Item>
         <Form.Item label="服务地址">
-          <Input readOnly value={llm?.baseUrl || "https://api.aipdd.work/v1"} />
+          <Input readOnly value={llm?.baseUrl || "https://app.aipdd.work/v1"} />
           <div className="text-12 muted" style={{ marginTop: 4 }}>
-            AIPDD 文字模型的 API 地址，固定为 https://api.aipdd.work/v1
+            AIPDD 文字模型的 API 地址，固定为 https://app.aipdd.work/v1（官方文档：https://app.aipdd.work/docs/）
           </div>
         </Form.Item>
         <Form.Item label="API Key">

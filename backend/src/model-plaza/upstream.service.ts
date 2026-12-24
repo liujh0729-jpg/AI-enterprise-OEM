@@ -23,6 +23,7 @@ const DISCOVER_TIMEOUT_MS = 20000;
 export const PLAZA_ENDPOINTS = [
   '/chat/completions',
   '/embeddings',
+  '/systemone',
   '/images/generations',
   '/images/edits',
   '/audio/speech',
@@ -509,10 +510,15 @@ export class ModelUpstreamService {
       // 上游显式声明 3D 端点（/3d、/images/3d 等）时，分类按 3D 模型处理，
       // 避免只靠模型名推断漏掉自定义命名的 3D 模型。
       const declared3D = classified.endpoints.some(is3DEndpoint);
-      const endpoints = endpointsOf(
-        declared3D ? 'threeD' : classified.kind,
-        classified.endpoints,
-      );
+      // 官方 /v1/models 不返回 aipdd 元数据，决策模型（systemone）按模型名识别，
+      // 补上官方端点 /systemone，避免被当成普通对话模型只能调 /chat/completions。
+      const decisionModel = /systemone|decision/i.test(classified.id);
+      const endpoints = decisionModel
+        ? ['/systemone']
+        : endpointsOf(
+            declared3D ? 'threeD' : classified.kind,
+            classified.endpoints,
+          );
       models.push({
         modelKey: classified.id,
         kind: classified.kind,

@@ -133,7 +133,8 @@ export async function volcJson(ctx: Context, path: string, options: VolcRequest)
 }
 
 export function taskIdOfVolc(value: unknown): string | undefined {
-  const id = strOf(recordOf(value).task_id).trim()
+  const body = recordOf(value)
+  const id = strOf(body.task_id || recordOf(body.result).task_id).trim()
   return id || undefined
 }
 
@@ -220,6 +221,10 @@ export async function pollVolcTask(
     if (found !== undefined) return { status: status || 'completed', videoUrl: found, mediaUrl: found, response }
     if (['failed', 'cancelled', 'canceled', 'expired'].includes(status)) {
       throw new Error(`火山 MediaKit 任务 ${taskId} ${status}${volcTaskError(response) ? `：${volcTaskError(response)}` : ''}`)
+    }
+    // 成功终态但没有产物地址：任务不会再变，直接返回让调用方给出「完成但没有产物」的可行动错误。
+    if (['succeeded', 'success', 'completed'].includes(status)) {
+      return { status, response }
     }
     if (Date.now() >= deadline) return { status: status || 'processing', response }
     await sleep(Math.min(intervalMs, Math.max(500, deadline - Date.now())), signal)

@@ -111,7 +111,7 @@ StyleWork 从工作区根目录的 `.workhub/env.json` 读配置（`packages/too
   - 模型：`src/llm.ts` 的 `LlmRunner`（`catalog()`、`selection()`、`complete({system,user,maxTokens,signal})`、`json(...)`），只走宿主模型网关，不保存密钥；
   - 网页搜索/抓取：`ctx.web` 的 `fetch({url}, signal)` 与 `search({query, maxResults}, signal)`（`src/collect.ts` 的 `CollectDeps.web`）；
   - AIPDD API 市场媒体接口：`ctx.get('awbotdshMediaApi')`（`call(tool, platform, operation, args, billing, signal)`、`status()`、`matrix()`；`media_search` / `media_post` / `media_account_posts` / `media_comments` / `media_status`，覆盖小红书 / 抖音 / 微信公众号）；
-  - AIPDD 多模态与算力：`ctx.get('aipddMedia')`（`api` 网关 `/chat/completions`、`/images/generations`、`/images/edits` 等；`compute` 算力广场/NewAPI；`volc`）；`ctx.get('awbotdshMediaApi')` 的 `imageGenerate` / `imageEdit`（若宿主提供）；
+  - AIPDD 多模态与算力：`ctx.get('aipddMedia')`（`api` 网关 `/chat/completions`、`/images/generations`、`/images/edits` 等；`compute` 算力广场/NewAPI；`volc`）；`ctx.get('awbotdshMediaApi')` 的 `imageGenerate` / `imageEdit`（awbotdsh-api-link 提供，按官方异步任务路径轮询，见 `src/media-api/image-bridge.ts`）；
   - 知识库：`ctx.get('awbotdshKnowledge')`；数字资产：`ctx.get('awbotdshPlatformAssets')`；环境监测：`ctx.get('awbotdshEnv')`；
   - AIPDD API Key 统一凭据：`AIPDD_API_KEY`（`awbotdsh-api-link` 的 `src/keys/aipdd-key.ts`；`/api/platform/link/key-status|key-save|key-test|key-clear` 读写；模型 provider `aipdd`、供需服务、AIPDD 多模态、小世界 AIworkin 共用；数据采集 → 采集设置已有界面）。
 

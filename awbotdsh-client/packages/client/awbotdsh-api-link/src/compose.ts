@@ -282,11 +282,6 @@ export async function apply(ctx: Context, digitalAssets?: Volatile<DigitalAssets
     describe: () => readModelDefaults(),
   } satisfies ModelDefaultsService))
 
-  ctx.effect(() => ctx.provide('awbotdshPlatformAssets', {
-    upload: (input: { path: string; filename?: string; name?: string; type?: string }) => store.uploadAsset(input),
-    status: () => store.assetStatus(),
-  } satisfies PlatformAssetService))
-
   ctx.inject(['settings', 'credentials'], (child: Context) => {
     pluginCtx = child
     void store.syncModelChannels(true)
@@ -332,6 +327,22 @@ export async function apply(ctx: Context, digitalAssets?: Volatile<DigitalAssets
     assetsService.init()
     ctx.effect(() => () => { assetsService.dispose() })
   }
+
+  ctx.effect(() => ctx.provide('awbotdshPlatformAssets', {
+    upload: (input: { path: string; filename?: string; name?: string; type?: string }) => store.uploadAsset(input),
+    status: () => store.assetStatus(),
+    // 当前生效的云端资产来源（平台云资产或用户绑定的 OSS）：官方接口需要公网 URL 时统一从这里上传。
+    uploadCloud: async (input: { path: string; filename?: string; name?: string; type?: string }) => {
+      if (assetsService !== undefined) return await assetsService.uploadFile(input.path)
+      const uploaded = await store.uploadAsset(input)
+      return { source: 'platform', id: uploaded.id, url: uploaded.url }
+    },
+    cloudStatus: async () => {
+      if (assetsService !== undefined) return await assetsService.cloudStatus()
+      const status = await store.assetStatus()
+      return { ready: status.storageReady, detail: status.detail, source: 'platform' }
+    },
+  } satisfies PlatformAssetService))
 
   const pluginPackages = createPluginPackageService(ctx, {
     p2pEnabled: () => assetsSource?.get().p2pEnabled === true,

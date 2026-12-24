@@ -261,7 +261,9 @@ export function MarketView({ onBack, token = '' }: { onBack: () => void; token?:
               onClick: () => { void download(card.id) },
             }, busyId === card.id ? '下载中…' : '下载到 ComfyUI')))))
         : h('div', { style: { padding: '24px 0', textAlign: 'center', opacity: .7 } },
-          query ? `没有匹配「${query}」的工作流。` : '这个分类下暂时没有内容。'),
+          query
+            ? `没有匹配「${query}」的工作流。`
+            : source === 'cloud' ? '云端还没有保存过工作流。' : '这个分类下暂时没有内容。'),
     pages > 1 ? h('nav', { 'aria-label': '分页', style: { display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 8 } },
       h('button', { type: 'button', style: controlStyle, disabled: page <= 1, onClick: () => setPage(page - 1) }, '上一页'),
       h('span', { style: { fontSize: 12, opacity: .75 } }, `${page} / ${pages}`),

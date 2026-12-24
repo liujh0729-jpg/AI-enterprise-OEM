@@ -65,6 +65,7 @@ type JobRow = {
 
 /** 老行没有 media 列时按工具推断，列表分组不至于全落在「其它」。 */
 function mediaOfTool(tool: string) {
+  if (tool === 'threeD') return 'file';
   const produces = CONTENT_TOOLS[tool]?.produces;
   if (produces === 'image') return 'image';
   if (produces === 'video') return 'video';
@@ -255,6 +256,7 @@ function extOf(media: string) {
   if (media === 'image') return 'png';
   if (media === 'video') return 'mp4';
   if (media === 'music' || media === 'audio') return 'mp3';
+  if (media === 'file') return 'glb';
   return 'bin';
 }
 
@@ -927,6 +929,19 @@ export class ContentJobService {
               text: str('text'),
               voice: str('voice') || undefined,
               format: str('format') || undefined,
+            },
+            models,
+            control,
+          ),
+        );
+      case 'threeD':
+        return mediaStep(
+          this.media.generate3D(
+            user,
+            token,
+            {
+              prompt: str('prompt'),
+              image: str('image') || undefined,
             },
             models,
             control,

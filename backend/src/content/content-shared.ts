@@ -15,7 +15,7 @@ import { assertOutboundUrlSync } from '../http/outbound-guard';
 export function aipddBaseUrl() {
   return (
     String(process.env.GEO_LLM_BASE_URL || '').trim() ||
-    'https://api.aipdd.work/v1'
+    'https://app.aipdd.work/v1'
   ).replace(/\/+$/, '');
 }
 

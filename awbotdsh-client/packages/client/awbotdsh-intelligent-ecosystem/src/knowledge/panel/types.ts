@@ -70,6 +70,8 @@ export interface ImportJobRow {
   skipped: Array<{ path: string; reason: string }>
   error?: string
   finishedAt?: string
+  importType?: string
+  importProject?: string
 }
 /** 自动召回设置回显面。 */
 export interface RecallOptionsView {

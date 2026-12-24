@@ -13,6 +13,12 @@ import { recordOf, strOf } from '../core/json.ts'
 export interface ImageResult {
   readonly url?: string
   readonly b64?: string
+  /** 文档 200 响应里附带的输出尺寸（如 `1024x1024`）。 */
+  readonly size?: string
+  /** 文档 200 响应里附带的资产 id。 */
+  readonly assetId?: string
+  /** 文档 200 响应里附带的下载地址过期时间。 */
+  readonly expiresAt?: string
 }
 
 export function imageResults(value: unknown): ImageResult[] {
@@ -30,8 +36,16 @@ export function imageResults(value: unknown): ImageResult[] {
     const item = recordOf(entry)
     const url = strOf(item.url || item.image_url).trim()
     const b64 = strOf(item.b64_json || item.b64 || item.base64).trim()
-    if (/^https?:\/\//i.test(url)) results.push({ url })
-    else if (b64) results.push({ b64 })
+    const size = strOf(item.size).trim()
+    const assetId = strOf(item.asset_id || item.assetId).trim()
+    const expiresAt = strOf(item.expires_at || item.expiresAt).trim()
+    const extra = {
+      ...(size ? { size } : {}),
+      ...(assetId ? { assetId } : {}),
+      ...(expiresAt ? { expiresAt } : {}),
+    }
+    if (/^https?:\/\//i.test(url)) results.push({ url, ...extra })
+    else if (b64) results.push({ b64, ...extra })
   }
   return results
 }
@@ -47,9 +61,27 @@ export function taskStatusOf(value: unknown): string {
   return strOf(body.status || body.state || body.phase).trim().toLowerCase()
 }
 
+/**
+ * 任务状态是否已经不会再变。覆盖 AIPDD 图片任务（SUCCEEDED/FAILED 等大写）、
+ * 视频任务（completed/failed）、语音任务（succeeded/failed/cancelled/unknown）与调用日志。
+ */
+export function isTerminalAipddStatus(value: unknown): boolean {
+  const status = taskStatusOf(value)
+  return ['completed', 'succeeded', 'success', 'failed', 'error', 'cancelled', 'canceled', 'expired', 'unknown'].includes(status)
+}
+
+/**
+ * 任务失败原因：文档里 video / speech job / log 的 error 是 `{ code, message }` 对象，
+ * 图片任务的 error 可能是字符串；都读成一句可展示的文本。
+ */
 export function errorOfTask(value: unknown): string {
   const body = recordOf(value)
-  return strOf(body.error || body.message || body.reason).trim().slice(0, 400)
+  const nested = recordOf(body.error)
+  const code = strOf(nested.code).trim()
+  const message = strOf(nested.message).trim()
+  const text = strOf(body.error || body.message || body.reason).trim()
+  const joined = message && code ? `${message}（${code}）` : message || code || text
+  return joined.slice(0, 400)
 }
 
 export function outputsDir(): string {

@@ -65,6 +65,39 @@ function relayFailure(error: unknown): BusinessException {
 }
 
 /**
+ * 上游响应摘要：除正文外保留状态码、响应头与内容类型，
+ * 异步任务需要据此把 202、Location、Retry-After、X-Task-ID 与二进制音频原样回给客户端。
+ */
+export type RelayResponse = {
+  status: number;
+  ok: boolean;
+  text: string;
+  headers: Headers;
+  contentType: string;
+};
+
+const FORWARDED_HEADERS = [
+  'location',
+  'retry-after',
+  'x-task-id',
+  'x-request-id',
+  'x-uniapi-accounting',
+] as const;
+
+/**
+ * 从上游响应头里挑出需要回传给客户端的那几项：
+ * 异步受理的 Location / Retry-After、调用追踪 X-Task-ID / X-Request-ID 与结算标记。
+ */
+export function forwardedHeaders(headers: Headers): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const name of FORWARDED_HEADERS) {
+    const value = headers.get(name);
+    if (value) out[name] = value;
+  }
+  return out;
+}
+
+/**
  * 广场转发内核：把请求原样转给上游渠道并回传上游响应。
  * 计量与扣分不在这里做（由调用方按 usage 结算），这里只负责「带凭据转发」。
  */
@@ -74,14 +107,21 @@ export class ModelRelayService {
     credentials: RelayCredentials,
     path: string,
     payload: unknown,
-    options: { signal?: AbortSignal; timeoutMs?: number } = {},
-  ): Promise<{ status: number; ok: boolean; text: string }> {
+    options: {
+      signal?: AbortSignal;
+      timeoutMs?: number;
+      headers?: Record<string, string>;
+    } = {},
+  ): Promise<RelayResponse> {
     try {
       const result = await httpRequest<string>(
         relayUrl(credentials.baseUrl, path),
         {
           method: 'POST',
-          headers: authHeaders(credentials),
+          headers: {
+            ...authHeaders(credentials),
+            ...(options.headers || {}),
+          },
           body: JSON.stringify(payload ?? {}),
           signal: options.signal,
           timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
@@ -89,7 +129,50 @@ export class ModelRelayService {
           operation: 'model-plaza:relay',
         },
       );
-      return { status: result.status, ok: result.ok, text: result.data };
+      return {
+        status: result.status,
+        ok: result.ok,
+        text: result.data,
+        headers: result.headers,
+        contentType: result.headers.get('content-type') || '',
+      };
+    } catch (error) {
+      throw relayFailure(error);
+    }
+  }
+
+  /** DELETE 转发（取消排队中的视频等任务）；与 GET 一样不做计量。 */
+  async forwardDelete(
+    credentials: RelayCredentials,
+    path: string,
+    options: {
+      signal?: AbortSignal;
+      timeoutMs?: number;
+      headers?: Record<string, string>;
+    } = {},
+  ): Promise<RelayResponse> {
+    try {
+      const result = await httpRequest<string>(
+        relayUrl(credentials.baseUrl, path),
+        {
+          method: 'DELETE',
+          headers: {
+            ...authHeaders(credentials),
+            ...(options.headers || {}),
+          },
+          signal: options.signal,
+          timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+          readAs: 'text',
+          operation: 'model-plaza:relay-delete',
+        },
+      );
+      return {
+        status: result.status,
+        ok: result.ok,
+        text: result.data,
+        headers: result.headers,
+        contentType: result.headers.get('content-type') || '',
+      };
     } catch (error) {
       throw relayFailure(error);
     }
@@ -154,49 +237,70 @@ export class ModelRelayService {
     }
   }
 
-  /** GET 转发（异步任务回查：视频 / 图像编辑 / 语音合成）。 */
+  /** GET 转发（模型列表、异步任务回查、视频列表）；不做计量。 */
   async forwardGet(
     credentials: RelayCredentials,
     path: string,
-    options: { signal?: AbortSignal; timeoutMs?: number } = {},
-  ): Promise<{ status: number; ok: boolean; text: string }> {
+    options: {
+      signal?: AbortSignal;
+      timeoutMs?: number;
+      headers?: Record<string, string>;
+    } = {},
+  ): Promise<RelayResponse> {
     try {
       const result = await httpRequest<string>(
         relayUrl(credentials.baseUrl, path),
         {
           method: 'GET',
-          headers: authHeaders(credentials),
+          headers: {
+            ...authHeaders(credentials),
+            ...(options.headers || {}),
+          },
           signal: options.signal,
           timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
           readAs: 'text',
           operation: 'model-plaza:relay-get',
         },
       );
-      return { status: result.status, ok: result.ok, text: result.data };
+      return {
+        status: result.status,
+        ok: result.ok,
+        text: result.data,
+        headers: result.headers,
+        contentType: result.headers.get('content-type') || '',
+      };
     } catch (error) {
       throw relayFailure(error);
     }
   }
 
-  /** 二进制转发（语音合成 / 图片下载），用于站内试用把结果落成资产。 */
+  /** 二进制转发（语音合成 / 图片下载），用于站内试用把结果落成资产，也供对外网关原样回传音频流。 */
   async forwardBinary(
     credentials: RelayCredentials,
     path: string,
     payload: unknown,
-    options: { signal?: AbortSignal; timeoutMs?: number } = {},
+    options: {
+      signal?: AbortSignal;
+      timeoutMs?: number;
+      headers?: Record<string, string>;
+    } = {},
   ): Promise<{
     status: number;
     ok: boolean;
     contentType: string;
     bytes: Uint8Array;
     text: string;
+    headers: Headers;
   }> {
     try {
       const result = await httpRequest<Uint8Array>(
         relayUrl(credentials.baseUrl, path),
         {
           method: 'POST',
-          headers: authHeaders(credentials),
+          headers: {
+            ...authHeaders(credentials),
+            ...(options.headers || {}),
+          },
           body: JSON.stringify(payload ?? {}),
           signal: options.signal,
           timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
@@ -212,6 +316,7 @@ export class ModelRelayService {
           contentType,
           bytes: new Uint8Array(),
           text: new TextDecoder().decode(result.data),
+          headers: result.headers,
         };
       }
       return {
@@ -220,6 +325,7 @@ export class ModelRelayService {
         contentType,
         bytes: result.data,
         text: '',
+        headers: result.headers,
       };
     } catch (error) {
       throw relayFailure(error);

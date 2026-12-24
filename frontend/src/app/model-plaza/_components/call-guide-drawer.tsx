@@ -32,13 +32,14 @@ const LANGUAGE_ITEMS = [
 const ENDPOINT_LABEL: Record<string, string> = {
   "/chat/completions": "对话",
   "/embeddings": "向量",
+  "/systemone": "类型化决策",
   "/images/generations": "文生图",
   "/images/edits": "图像编辑",
   "/audio/speech": "语音合成",
   "/audio/transcriptions": "语音识别",
   "/videos": "视频",
-  "/3d/generations": "3D 生成",
-  "/media/tasks": "媒体任务",
+  "/3d/generations": "3D 生成（OEM 扩展）",
+  "/media/tasks": "媒体任务（OEM 扩展）",
 };
 
 type Snippet = Record<Language, string>;
@@ -56,6 +57,26 @@ function json(value: unknown) {
 }
 
 /** 各能力的请求示例：SDK 走 OpenAI 官方客户端，多模态/异步任务走 fetch。 */
+/** 各端点补充说明：异步接口讲清同步 200 与异步 202（任务 id + Location + Retry-After）及查询地址。 */
+const ENDPOINT_NOTE: Record<string, string> = {
+  "/images/generations":
+    "同步返回 200（{model, created, data:[{url, size, asset_id, expires_at}]）；返回 202 表示异步受理（{id:\"img_...\", status: SUBMITTING|QUEUED|IN_PROGRESS|SUCCEEDED|FAILED|UNKNOWN, data:[{url?, asset_id?}], created, billing_unit, actual_quantity}），按响应头 Location 或 GET {base}/images/generations/{id} 轮询。",
+  "/images/edits":
+    "支持 JSON（image / images URL）或 multipart 单张二进制 image；同步返回 200，返回 202 时按 Location 或 GET {base}/images/edits/{id} 轮询。",
+  "/audio/speech":
+    "input 1～100 个 Unicode 字符，voice 必填，response_format 当前固定为 wav（单声道 24 kHz PCM16）；成功响应是 audio/wav 二进制音频流。需要长文本时用异步任务：POST /v1/audio/speech/jobs（必带 Idempotency-Key），再 GET /v1/audio/speech/jobs/{id} 查询 WAV 地址。",
+  "/audio/transcriptions":
+    "上传单声道 PCM16 WAV；同步模型返回 200 {text}；funasr-c 异步返回 202 {id, status:\"queued\"}，再 GET /v1/audio/transcriptions/{id} 查询（queued / running / checking / succeeded / failed / expired）。",
+  "/videos":
+    "异步提交返回 200 视频对象（id、object:\"video\"、status: queued|in_progress|completed|failed、url 等），查询 GET /v1/videos/{id}、列表 GET /v1/videos、取消 DELETE /v1/videos/{id}。时长字段为 seconds（duration 为别名，只传其一），支持顶层 resolution / ratio / size；Seedance 用 metadata.resolution / metadata.ratio / metadata.content，首帧 input_reference 或 image，参考图 images，Kling 用 first_frame / last_frame。",
+  "/systemone":
+    "POST /v1/systemone，请求体 {model, state, questions}，响应 {model, answers, usage:{input_tokens, output_tokens}}。",
+  "/3d/generations":
+    "本站 OEM 自定义扩展端点，官方 AIPDD 文档未定义。",
+  "/media/tasks":
+    "本站 OEM 自定义扩展（火山 MediaKit / 方舟 / 豆包语音工具）。提交后返回任务 id，轮询 GET {base}/media/tasks/{id}；站内模型是同步执行，按预估 → 提交 → 轮询展示。",
+};
+
 function buildSnippets(baseUrl: string, model: string, endpoint: string): Snippet {
   const key = "$MODEL_PLAZA_API_KEY";
   const url = `${baseUrl}${endpoint}`;
@@ -317,15 +338,15 @@ console.log(await resp.json());`,
     const payload = {
       model,
       input: "你好，欢迎使用模型广场。",
-      voice: "alloy",
-      response_format: "mp3",
+      voice: "zh_female_cancan_mars_bigtts",
+      response_format: "wav",
     };
     return {
       curl: `curl ${url} \\
   -H "Authorization: Bearer ${key}" \\
   -H "Content-Type: application/json" \\
   -d '${json(payload)}' \\
-  --output speech.mp3`,
+  --output speech.wav`,
       python: `from openai import OpenAI
 
 client = OpenAI(base_url="${baseUrl}", api_key="${key}")
@@ -333,9 +354,10 @@ client = OpenAI(base_url="${baseUrl}", api_key="${key}")
 resp = client.audio.speech.create(
     model="${model}",
     input="你好，欢迎使用模型广场。",
-    voice="alloy",
+    voice="zh_female_cancan_mars_bigtts",
+    response_format="wav",
 )
-resp.write_to_file("speech.mp3")`,
+resp.write_to_file("speech.wav")`,
       typescript: `import OpenAI from "openai";
 import { writeFileSync } from "node:fs";
 
@@ -347,9 +369,10 @@ const client = new OpenAI({
 const speech = await client.audio.speech.create({
   model: "${model}",
   input: "你好，欢迎使用模型广场。",
-  voice: "alloy",
+  voice: "zh_female_cancan_mars_bigtts",
+  response_format: "wav",
 });
-writeFileSync("speech.mp3", Buffer.from(await speech.arrayBuffer()));`,
+writeFileSync("speech.wav", Buffer.from(await speech.arrayBuffer()));`,
       javascript: `const OpenAI = require("openai");
 const { writeFileSync } = require("node:fs");
 
@@ -361,9 +384,10 @@ const client = new OpenAI({
 const speech = await client.audio.speech.create({
   model: "${model}",
   input: "你好，欢迎使用模型广场。",
-  voice: "alloy",
+  voice: "zh_female_cancan_mars_bigtts",
+  response_format: "wav",
 });
-writeFileSync("speech.mp3", Buffer.from(await speech.arrayBuffer()));`,
+writeFileSync("speech.wav", Buffer.from(await speech.arrayBuffer()));`,
     };
   }
 
@@ -372,13 +396,13 @@ writeFileSync("speech.mp3", Buffer.from(await speech.arrayBuffer()));`,
       curl: `curl ${url} \\
   -H "Authorization: Bearer ${key}" \\
   -F "model=${model}" \\
-  -F "file=@speech.mp3" \\
+  -F "file=@speech.wav" \\
   -F "language=zh"`,
       python: `from openai import OpenAI
 
 client = OpenAI(base_url="${baseUrl}", api_key="${key}")
 
-with open("speech.mp3", "rb") as audio:
+with open("speech.wav", "rb") as audio:
     resp = client.audio.transcriptions.create(
         model="${model}",
         file=audio,
@@ -389,7 +413,7 @@ print(resp.text)`,
 
 const form = new FormData();
 form.append("model", "${model}");
-form.append("file", new Blob([await readFile("speech.mp3")]), "speech.mp3");
+form.append("file", new Blob([await readFile("speech.wav")]), "speech.wav");
 form.append("language", "zh");
 
 const resp = await globalThis.fetch("${url}", {
@@ -402,13 +426,61 @@ console.log(await resp.json());`,
 
 const form = new FormData();
 form.append("model", "${model}");
-form.append("file", new Blob([await readFile("speech.mp3")]), "speech.mp3");
+form.append("file", new Blob([await readFile("speech.wav")]), "speech.wav");
 form.append("language", "zh");
 
 const resp = await globalThis.fetch("${url}", {
   method: "POST",
   headers: { Authorization: \`Bearer \${process.env.MODEL_PLAZA_API_KEY}\` },
   body: form,
+});
+console.log(await resp.json());`,
+    };
+  }
+
+  if (endpoint === "/systemone") {
+    const payload = {
+      model,
+      state: { message: "退款申请：订单金额有误" },
+      questions: {
+        billing: { type: "noul", instructions: "是否与账单有关？" },
+        department: {
+          type: "choice",
+          instructions: "应转交哪个部门？",
+          options: ["billing", "shipping"],
+        },
+        priority: { type: "score", instructions: "紧急程度打分（0-10）" },
+      },
+    };
+    return {
+      curl: `curl ${url} \\
+  -H "Authorization: Bearer ${key}" \\
+  -H "Content-Type: application/json" \\
+  -d '${json(payload)}'`,
+      python: `import requests
+
+resp = requests.post(
+    "${url}",
+    headers={"Authorization": "Bearer ${key}"},
+    json=${indent(json(payload), 4)},
+)
+print(resp.json())`,
+      typescript: `const resp = await globalThis.fetch("${url}", {
+  method: "POST",
+  headers: {
+    Authorization: \`Bearer \${process.env.MODEL_PLAZA_API_KEY}\`,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify(${indent(json(payload), 2)}),
+});
+console.log(await resp.json());`,
+      javascript: `const resp = await globalThis.fetch("${url}", {
+  method: "POST",
+  headers: {
+    Authorization: \`Bearer \${process.env.MODEL_PLAZA_API_KEY}\`,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify(${indent(json(payload), 2)}),
 });
 console.log(await resp.json());`,
     };
@@ -457,7 +529,7 @@ console.log(await resp.json());`,
   const payload = {
     model,
     prompt: "镜头缓慢推进，雨后的城市霓虹倒影",
-    duration: 5,
+    seconds: 5,
     size: "1280x720",
   };
   return {
@@ -824,9 +896,14 @@ export function CallGuideDrawer({
               {snippets[language]}
             </pre>
             <div className="text-12 muted" style={{ marginTop: 6 }}>
-              把 <span className="mono">$MODEL_PLAZA_API_KEY</span> 换成「API Key 管理」里签发的 sk- Key；
+              把 <span className="mono">$MODEL_PLAZA_API_KEY</span> 换成「API Key 管理」里签发的 ek_ Key；
               所有示例都走本站 OpenAI 兼容网关，按目录价扣积分。
             </div>
+            {ENDPOINT_NOTE[activeEndpoint] ? (
+              <div className="text-12 muted" style={{ marginTop: 6 }}>
+                {ENDPOINT_NOTE[activeEndpoint].replaceAll("{base}", baseUrl)}
+              </div>
+            ) : null}
           </div>
 
           <div>

@@ -501,4 +501,68 @@ describe('剪映风格剪辑器回归用例', () => {
     // 每次提交都带 documentId 'vcedit-1'
     expect(ctx.calls.filter(call => call.action === 'save').every(call => call.documentId === 'vcedit-1')).toBe(true)
   })
+
+  it('空轨道的「＋ 添加素材」按轨道类型添加导入素材：音频轨只加音频，视频轨只加视频/图片，绝不把视频塞进音频轨', async () => {
+    // 打开一个只有图片片段、音频轨与视频轨都为空轨道的文档，让两轨都出现「＋ 添加素材」按钮
+    const emptyTracksDoc = initialDocument()
+    emptyTracksDoc.clips = [] as never
+    ctx.runtimeWindow.EditorBridge = { pending: { type: 'open', document: emptyTracksDoc } }
+    ctx.dp.render()
+    await settle()
+    expect(document.querySelectorAll('.sc-clip')).toHaveLength(0)
+    expect(document.querySelector('.sc-lane-add[data-track="audio-1"]')).not.toBeNull()
+    expect(document.querySelector('.sc-lane-add[data-track="video-1"]')).not.toBeNull()
+
+    // 导入一个视频和一个音频（只进左侧素材列表，不落到时间线）
+    click('[data-act="editor:importMedia"]')
+    const paths = document.querySelector('#dp-import-paths') as HTMLTextAreaElement | null
+    expect(paths).not.toBeNull()
+    paths!.value = 'C:\\media\\a.mp4\nC:\\media\\b.mp3'
+    click('#dp-import-modal .actions .btn.primary')
+    await settle()
+    expect(document.querySelectorAll('.sc-clip')).toHaveLength(0)
+
+    // 音频轨的「＋」：只应加 b.mp3（音频），trackId 为 audio-1
+    const audioAdd = document.querySelector('.sc-lane-add[data-track="audio-1"]') as HTMLElement | null
+    expect(audioAdd).not.toBeNull()
+    audioAdd!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+    await settle()
+    let last = ctx.saved[ctx.saved.length - 1]!
+    expect(last.clips).toHaveLength(1)
+    expect(last.clips[0]).toMatchObject({ name: 'b.mp3', kind: 'audio', trackId: 'audio-1' })
+
+    // 视频轨的「＋」：只应加 a.mp4（视频），trackId 为 video-1
+    const videoAdd = document.querySelector('.sc-lane-add[data-track="video-1"]') as HTMLElement | null
+    expect(videoAdd).not.toBeNull()
+    videoAdd!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+    await settle()
+    last = ctx.saved[ctx.saved.length - 1]!
+    expect(last.clips).toHaveLength(2)
+    expect(last.clips.find(clip => clip.trackId === 'video-1')).toMatchObject({ name: 'a.mp4', kind: 'video' })
+    // 音频轨上只有音频片段
+    expect(last.clips.filter(clip => clip.trackId === 'audio-1').every(clip => clip.kind === 'audio')).toBe(true)
+  })
+
+  it('没有匹配轨道类型的导入素材时给出可操作提示，不会把视频塞进音频轨', async () => {
+    const emptyTracksDoc = initialDocument()
+    emptyTracksDoc.clips = [] as never
+    ctx.runtimeWindow.EditorBridge = { pending: { type: 'open', document: emptyTracksDoc } }
+    ctx.dp.render()
+    await settle()
+    // 只导入一个视频
+    click('[data-act="editor:importMedia"]')
+    const paths = document.querySelector('#dp-import-paths') as HTMLTextAreaElement | null
+    paths!.value = 'C:\\media\\a.mp4'
+    click('#dp-import-modal .actions .btn.primary')
+    await settle()
+    const savedBefore = ctx.saved.length
+    const audioAdd = document.querySelector('.sc-lane-add[data-track="audio-1"]') as HTMLElement | null
+    expect(audioAdd).not.toBeNull()
+    audioAdd!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+    await settle()
+    // 没有新增保存（没有把视频加到音频轨）
+    expect(ctx.saved.length).toBe(savedBefore)
+    const errorNode = document.querySelector('.jy-ed-toast.is-error')
+    expect(errorNode?.textContent).toContain('还没有可放到该轨道的导入素材')
+  })
 })

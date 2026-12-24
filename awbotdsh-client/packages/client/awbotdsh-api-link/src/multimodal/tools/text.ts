@@ -117,11 +117,13 @@ export function textAipddTools(ctx: Context): ToolDefinition[] {
     }),
     tool({
       name: 'aipdd_systemone',
-      description: 'AIPDD 决策模型，POST /systemone：输入 input 文本、messages 或自定义 payload，返回原始 response。用于路由、判定、打标等结构化决策；模型省略时自动选择 decision 模型。',
+      description: 'AIPDD 类型化决策模型，POST /systemone：按文档传 `state`（上下文，字符串/对象/数组）与 `questions`（问题名 → { type: "choice"|"noul"|"score", instructions, criteria? }，最多 32 个），返回 answers。用于路由、判定、打标；不支持图片、流式或多选。模型省略时自动选择 decision 模型。',
       parameters: {
-        input: { type: 'string', description: '输入文本' },
-        messages: { type: 'array', items: { type: 'object', additionalProperties: true }, description: '可选消息数组' },
-        payload: { type: 'object', additionalProperties: true, description: '可选上游附加字段' },
+        input: { type: 'string', description: '上下文文本（会作为 state 发送）' },
+        messages: { type: 'array', items: { type: 'object', additionalProperties: true }, description: '可选消息数组（会作为 state 发送）' },
+        state: { type: 'object', additionalProperties: true, description: '决策上下文（state）：对象或数组；与 input/messages 二选一' },
+        questions: { type: 'object', additionalProperties: true, description: '问题集合：键为问题名，值为 { type: "choice"|"noul"|"score", instructions?, criteria? }' },
+        payload: { type: 'object', additionalProperties: true, description: '可选上游附加字段（会原样并入请求体）' },
         model: { type: 'string', description: '决策模型；省略时自动选择' },
       },
       output,
@@ -130,12 +132,32 @@ export function textAipddTools(ctx: Context): ToolDefinition[] {
         const payload = object(args.payload)
         const messages = array(args.messages)
         const input = strOf(args.input).trim()
-        if (!input && messages.length === 0 && Object.keys(payload).length === 0) {
-          throw new Error('请提供 input、messages 或 payload')
+        const explicitState = args.state
+        const hasState = explicitState !== undefined && explicitState !== null
+          && (typeof explicitState === 'string' || (typeof explicitState === 'object' && (!Array.isArray(explicitState) || explicitState.length > 0)))
+        if (!hasState && !input && messages.length === 0 && Object.keys(payload).length === 0) {
+          throw new Error('请提供 state（或 input / messages）作为决策上下文')
         }
-        const body: Record<string, unknown> = { ...payload, model }
-        if (messages.length > 0) body.messages = messages
-        else if (input) body.input = input
+        const state: unknown = hasState
+          ? explicitState
+          : messages.length > 0
+            ? messages
+            : input
+        // 文档契约：questions 是 dict（键为问题名），值可为对象或裸字符串。
+        const rawQuestions = args.questions ?? payload.questions
+        const questions: Record<string, unknown> = {}
+        if (rawQuestions !== null && typeof rawQuestions === 'object' && !Array.isArray(rawQuestions)) {
+          for (const [name, value] of Object.entries(rawQuestions as Record<string, unknown>)) {
+            if (value !== null && typeof value === 'object' && !Array.isArray(value)) questions[name] = value
+            else if (typeof value === 'string' && value.trim()) questions[name] = { type: 'noul', instructions: value.trim() }
+          }
+        }
+        // 旧调用方只给了上下文：补一个默认的 noul 问题，保证请求符合文档契约而不是 400。
+        if (Object.keys(questions).length === 0) {
+          questions.decision = { type: 'noul', instructions: '根据上下文判断并回答' }
+        }
+        const { questions: _ignoredQuestions, ...restPayload } = payload
+        const body: Record<string, unknown> = { ...restPayload, model, state, questions }
         const result = await apiJson(ctx, AIPDD_ENDPOINTS.systemone, {
           json: body,
           signal: exec.signal,

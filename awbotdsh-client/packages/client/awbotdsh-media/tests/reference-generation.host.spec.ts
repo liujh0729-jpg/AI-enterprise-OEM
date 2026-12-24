@@ -213,8 +213,9 @@ describe('媒体生成的参考素材', () => {
     expect(uploads).toHaveLength(1)
     expect(uploads[0]?.path.replace(/\\/g, '/').endsWith('references/local.png')).toBe(true)
     const videoCall = calls.find(call => call.path === 'videos')
-    const payload = (videoCall?.options.json ?? {}) as { reference_urls?: string[] }
-    expect(payload.reference_urls).toEqual([
+    // AIPDD /v1/videos 的参考图字段是 images（公网 https URL 数组）。
+    const payload = (videoCall?.options.json ?? {}) as { images?: string[] }
+    expect(payload.images).toEqual([
       'https://cdn.example.com/public.png',
       'https://cdn.example.com/digital/3.png',
     ])

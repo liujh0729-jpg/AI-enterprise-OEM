@@ -69,12 +69,13 @@ const SOURCE_LABEL: Record<MpSource, string> = { IN_APP: "站内试用", API: "�
 const ENDPOINT_LABEL: Record<string, string> = {
   "/chat/completions": "对话",
   "/embeddings": "向量",
+  "/systemone": "类型化决策",
   "/images/generations": "文生图",
   "/images/edits": "图像编辑",
   "/audio/speech": "语音合成",
   "/audio/transcriptions": "语音识别",
   "/videos": "视频",
-  "/3d/generations": "3D 生成",
+  "/3d/generations": "3D 生成（OEM 扩展）",
 };
 const CATEGORY_LABEL: Record<string, string> = {
   text: "文本",
@@ -744,7 +745,7 @@ export default function ModelPlazaPage() {
           title="接入方式"
           titleExtra={
             <span className="text-12 muted">
-              完全兼容 OpenAI SDK：把 baseURL 指向这里，Key 用「API Key 管理」里签发的 sk- Key
+              完全兼容 OpenAI SDK：把 baseURL 指向这里，Key 用「API Key 管理」里签发的 ek_ Key
             </span>
           }
         >

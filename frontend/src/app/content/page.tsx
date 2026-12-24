@@ -135,6 +135,7 @@ export default function ContentPage() {
   const [pdpKey, setPdpKey] = useState<"" | "ecom-pdp" | "domestic-pdp">("");
   const [dramaOpen, setDramaOpen] = useState(false);
   const [mediaKitReady, setMediaKitReady] = useState<boolean | null>(null);
+  const [customChannelReady, setCustomChannelReady] = useState<boolean | null>(null);
 
   const tools = useMemo(() => Object.values(CONTENT_TOOLS), []);
   const active = activeKey ? CONTENT_TOOLS[activeKey] : null;
@@ -157,11 +158,23 @@ export default function ContentPage() {
         setMediaKitReady(
           Boolean(settings?.channels.some((channel) => channel.provider === "mediakit")),
         );
+        setCustomChannelReady(
+          Boolean(settings?.channels.some((channel) => channel.provider === "custom")),
+        );
       })
-      .catch(() => setMediaKitReady(null));
+      .catch(() => {
+        setMediaKitReady(null);
+        setCustomChannelReady(null);
+      });
   }, []);
 
-  const visibleTools = tools.filter((tool) => !tool.hidden && !(tool.mediaKit && mediaKitReady === false));
+  const visibleTools = tools.filter(
+    (tool) =>
+      !tool.hidden &&
+      !(tool.mediaKit && mediaKitReady === false) &&
+      // AIPDD 官方没有音乐生成端点：只有配置了自建 OpenAI 兼容渠道才展示音乐创作
+      !(tool.key === "music" && customChannelReady === false),
+  );
 
   return (
     <div>
@@ -189,6 +202,11 @@ export default function ContentPage() {
           {mediaKitReady === false ? (
             <Notice variant="info">
               视频超分与去水印走火山 AI MediaKit：在「模型设置」里加一个 MediaKit 渠道并填 Key 后，这两张卡片就会出现。
+            </Notice>
+          ) : null}
+          {customChannelReady === false ? (
+            <Notice variant="info">
+              AIPDD 官方接口当前没有音乐生成端点：需要音乐创作时，请在「模型设置」添加自建 OpenAI 兼容音乐渠道后刷新。
             </Notice>
           ) : null}
           <ToolCardGrid>

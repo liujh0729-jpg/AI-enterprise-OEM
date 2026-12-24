@@ -1138,26 +1138,27 @@ export const CONTENT_TOOLS: Record<string, ContentTool> = {
   tts: {
     key: "tts",
     label: "语音合成",
-    description: "把文字读成音频。走「语音合成」默认模型。",
+    description:
+      "把文字读成音频。走「语音合成」默认模型；AIPDD 官方网关输出固定为单声道 24kHz PCM16 WAV，最长 100 字符。",
     produces: "audio",
     slots: ["audio"],
     async: true,
     fields: [
-      { key: "text", label: "要读的文字", type: "textarea", required: true },
+      { key: "text", label: "要读的文字（AIPDD 最长 100 字符）", type: "textarea", required: true },
       {
         key: "voice",
-        label: "声线（可选）",
+        label: "声线（AIPDD 必填：预设音色 ID）",
         type: "text",
-        placeholder: "模型支持的声线名，留空用默认",
+        placeholder: "模型支持的声线名 / 预设音色 ID",
       },
       {
         key: "format",
         label: "格式",
         type: "select",
-        defaultValue: "mp3",
+        defaultValue: "wav",
         options: [
-          { value: "mp3", label: "mp3" },
           { value: "wav", label: "wav" },
+          { value: "mp3", label: "mp3（仅自定义网关支持）" },
         ],
       },
     ],
@@ -1254,6 +1255,30 @@ export const CONTENT_TOOLS: Record<string, ContentTool> = {
         type: "media",
         mediaKind: "video",
         required: true,
+      },
+    ],
+  },
+  threeD: {
+    key: "threeD",
+    label: "3D 生成（OEM 扩展）",
+    description:
+      "根据提示词或参考图生成 3D 模型。走「3D 模型」默认模型，调用 OEM 扩展端点 /3d/generations（官方 AIPDD 文档当前未定义 3D 接口）；提交后按任务号轮询结果。",
+    produces: "image",
+    slots: ["threeD"],
+    async: true,
+    fields: [
+      {
+        key: "prompt",
+        label: "提示词",
+        type: "textarea",
+        required: true,
+        placeholder: "主体、风格、材质，例如：低多边形风格的橘猫",
+      },
+      {
+        key: "image",
+        label: "参考图（可选）",
+        type: "media",
+        mediaKind: "image",
       },
     ],
   },

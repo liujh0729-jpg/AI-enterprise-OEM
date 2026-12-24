@@ -10,10 +10,23 @@ import type { AccountStore } from '../account/store.ts'
 import { recordOf, stringOf } from '../core/json.ts'
 import { apiRoot } from '../core/platform-url.ts'
 
-/** Platform-backed asset capability exposed to other Host plugins. */
+/**
+ * 数字资产云资产能力，暴露给其它 Host 插件。
+ *
+ * - `upload` / `status`：平台数字资产台账（需要平台返回的资产 id 时用）；
+ * - `uploadCloud` / `cloudStatus`：当前生效的云端资产来源（平台云资产或用户绑定的 OSS）。
+ *   官方模型接口需要公网 URL 时，素材必须经这里上传换取公网地址。
+ */
 export interface PlatformAssetService {
   upload(input: { path: string; filename?: string; name?: string; type?: string }): Promise<{ id: number; url: string }>
   status(): Promise<{ storageReady: boolean; detail: string }>
+  uploadCloud?(input: { path: string; filename?: string; name?: string; type?: string }): Promise<{
+    source: string
+    url: string
+    id?: number
+    key?: string
+  }>
+  cloudStatus?(): Promise<{ ready: boolean; detail: string; source: string }>
 }
 
 function assetKindOf(filename: string): 'image' | 'video' | 'audio' | 'file' {

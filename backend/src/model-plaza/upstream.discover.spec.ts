@@ -113,4 +113,32 @@ describe('ModelUpstreamService 拉取 3D 模型', () => {
       billingUnit: 'call',
     });
   });
+
+  it('决策模型（systemone / decision）识别为 /systemone 端点', async () => {
+    mockHttp.mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: JSON.stringify({
+        data: [
+          { id: 'systemone-decision' },
+          { id: 'jev-1.13' },
+          { id: 'ap-deepseek-v4-flash' },
+        ],
+      }),
+    });
+    const service = new ModelUpstreamService(stub<PrismaService>({}));
+    const models = await service.discover(
+      'https://upstream.example.com/v1',
+      'sk-test',
+      'openai',
+    );
+    const byKey = new Map(models.map((item) => [item.modelKey, item]));
+    expect(byKey.get('systemone-decision')).toMatchObject({
+      endpoints: ['/systemone'],
+    });
+    // 未命中 systemone/decision 的模型仍按 kind 默认 /chat/completions
+    expect(byKey.get('ap-deepseek-v4-flash')).toMatchObject({
+      endpoints: ['/chat/completions'],
+    });
+  });
 });

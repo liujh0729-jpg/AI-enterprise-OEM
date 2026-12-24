@@ -142,6 +142,10 @@ export async function pollArkVideo(
     if (['failed', 'cancelled', 'canceled', 'expired'].includes(status)) {
       throw new Error(`Seedance 任务 ${taskId} ${status}${arkTaskError(response) ? `：${arkTaskError(response)}` : ''}`)
     }
+    // 成功终态但没有产物地址：任务不会再变，直接返回让调用方给出「完成但没有产物」的可行动错误。
+    if (['succeeded', 'success', 'completed'].includes(status)) {
+      return { status, response }
+    }
     if (Date.now() >= deadline) return { status: status || 'running', response }
     await sleep(Math.min(intervalMs, Math.max(500, deadline - Date.now())), signal)
   } while (true)

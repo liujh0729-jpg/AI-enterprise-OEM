@@ -44,6 +44,7 @@ export const MEDIA_LABEL: Record<string, string> = {
   music: "音乐",
   audio: "音频",
   text: "文本",
+  file: "3D / 文件",
 };
 
 /** 上游没声明档位（自定义渠道）时的兜底尺寸。 */

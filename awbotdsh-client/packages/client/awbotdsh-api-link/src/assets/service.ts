@@ -7,7 +7,7 @@
  * OSS 的 AccessKeySecret 只进本机凭据库，设置里只存 AccessKeyId 与引用。
  * P2P 网络（搜索与下载别人的资产）由用户显式开通后才可用。
  */
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir, readFile, stat } from 'node:fs/promises'
 import { basename, join, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { credentialRef, resolveCredentialRef } from '@deepseek-ai/dsh-credentials'
@@ -416,6 +416,62 @@ export class AssetsService {
     const key = objectKey(config.prefix, uniqueName(name))
     const result = await putObject(config, filePath, key)
     return { target: source, key: result.key, url: result.url }
+  }
+
+  /**
+   * 上传任意受信任的宿主本机文件到当前生效的云端资产来源（平台云资产或用户绑定的 OSS），
+   * 返回模型可读的公网地址。
+   *
+   * 与 {@link upload} 的区别：不要求文件位于「数字资产 → 本地根文件夹」内，供其它插件在调用
+   * 需要公网 URL 的官方模型接口前上传生成素材使用。
+   * @param filePath - 待上传的绝对路径。
+   * @param target - 目标来源；省略时用当前生效来源。
+   * @returns 公网地址、来源与云端标识。
+   */
+  async uploadFile(
+    filePath: string,
+    target?: unknown,
+  ): Promise<{ source: CloudSource; url: string; id?: number; key?: string }> {
+    const absolute = resolve(strOf(filePath).trim())
+    const info = await stat(absolute).catch(() => null)
+    if (!info?.isFile()) throw new Error(`要上传的文件不存在：${absolute}`)
+    const source = target === undefined || target === null || target === ''
+      ? this.cache.cloudSource
+      : this.pickSource(target)
+    const name = basename(absolute)
+    if (source === 'platform') {
+      const result = await this.platform.upload({ path: absolute, filename: name })
+      return { source, id: result.id, url: result.url }
+    }
+    const config = await this.s3ConfigOf(source)
+    const key = objectKey(config.prefix, uniqueName(name))
+    const result = await putObject(config, absolute, key)
+    return { source, key: result.key, url: result.url }
+  }
+
+  /**
+   * 当前生效云端来源的就绪状态：平台来源看绑定与平台存储状态，绑定 OSS 来源看配置是否完整。
+   * @returns `ready`、说明与当前来源。
+   */
+  async cloudStatus(): Promise<{ ready: boolean; detail: string; source: CloudSource }> {
+    const source = this.cache.cloudSource
+    if (source === 'platform') {
+      if (!this.platform.ready()) {
+        return { ready: false, detail: '还没有绑定平台账号：请先在「设置 → 账号与余额」完成设备绑定，或在数字资产管理里切换为绑定的 OSS 来源', source }
+      }
+      return { ready: true, detail: '平台数字资产已就绪', source }
+    }
+    try {
+      const config = await this.s3ConfigOf(source)
+      if (!config.bucket) throw new Error('请先在「数字资产 → 设置」里填写 OSS 存储桶')
+      return { ready: true, detail: `已绑定 ${S3_PROVIDERS[source].endpoint.replace('{region}', config.region)} 的云端资产（${config.bucket}）`, source }
+    } catch (error) {
+      return {
+        ready: false,
+        detail: `绑定的 OSS 云资产未配置完整：${error instanceof Error ? error.message : String(error)}`,
+        source,
+      }
+    }
   }
 
   /**

@@ -396,6 +396,33 @@
   background: repeating-linear-gradient(90deg, #0e81b3 0 1px, transparent 1px 3px);
   opacity: 1;
 }
+/* 视频素材占位：胶片帧条；草稿占位：分栏缩略图。与蓝色音频波形明显区分。 */
+.jy-ed-media-video {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 64%;
+  background:
+    repeating-linear-gradient(90deg, rgba(255,255,255,.14) 0 2px, transparent 2px 10px),
+    linear-gradient(180deg, #2c2d31, #18181a);
+  border-top: 1px solid rgba(255,255,255,.12);
+}
+.jy-ed-media-draft {
+  position: absolute; inset: 0;
+  background-color: #26272b;
+  background-image:
+    linear-gradient(180deg, transparent 0 60%, rgba(0,0,0,.5) 60% 100%),
+    repeating-linear-gradient(0deg, rgba(255,255,255,.08) 0 1px, transparent 1px 6px),
+    repeating-linear-gradient(90deg, rgba(255,255,255,.08) 0 1px, transparent 1px 6px);
+}
+.jy-ed-media-kind {
+  position: absolute; left: 4px; bottom: 4px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, .62);
+  color: #fff;
+  font-size: 10px;
+  line-height: 15px;
+}
+.jy-ed-media-kind.is-audio { background: rgba(14, 129, 179, .85); }
+.jy-ed-media-kind.is-draft { background: rgba(60, 60, 66, .9); }
 .jy-ed-media-duration { position: absolute; right: 5px; top: 5px; color: #fff; font-size: 11px; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px rgba(0,0,0,.6); }
 .jy-ed-media-added {
   position: absolute; left: 4px; top: 4px;

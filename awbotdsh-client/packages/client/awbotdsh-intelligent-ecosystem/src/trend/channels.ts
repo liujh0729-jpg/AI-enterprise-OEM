@@ -233,12 +233,22 @@ export async function generateImages(
         n: Math.max(1, Math.min(4, Math.round(input.count ?? 1))),
         ...(input.size ? { size: input.size } : {}),
         ...(input.model ? { model: input.model } : {}),
-        ...(reference.length ? { image: reference.slice(0, 4) } : {}),
+        // 官方文档：JSON 形式的 /images/edits 里 image 是单个 URI，多张参考图用 images 数组。
+        ...(reference.length ? { images: reference.slice(0, 4) } : {}),
       },
       signal,
       timeoutMs: 180_000,
     })
-    const images = extractImages(reply)
+    let images = extractImages(reply)
+    if (!images.length) {
+      // 官方文档：AIPDD 异步图片模型返回任务对象（id/task_id + status），异步图片任务在提交路径后追加 id 查询
+      // （GET /images/generations/{id} 或 GET /images/edits/{id}）。拿到 taskId 时轮询到出图，不丢掉已计费的任务。
+      const taskId = typeof api.taskIdOf === 'function' ? api.taskIdOf(reply) : undefined
+      if (taskId && typeof api.pollTask === 'function') {
+        const polled = await api.pollTask(channels.ctx, path, taskId, signal, 180_000)
+        if (polled.url) images = [{ url: polled.url }]
+      }
+    }
     if (!images.length) return { images: [], degraded: true, reason: '生图接口没有返回图片：请稍后重试或换用其它图片模型' }
     return { images, degraded: false }
   } catch (error) {

@@ -157,12 +157,15 @@ export class KnowledgeService {
       if(!title)throw new Error('请填写知识名称')
       const body=typeof input.body==='string'?input.body:''
       const typeOf=(value:unknown):Entry['type']=>['note','method','pitfall','project'].includes(text(value))?text(value) as Entry['type']:'note'
+      const type=typeOf(input.type)
+      const project=text(input.project).trim()
+      if(type==='project'&&!project)throw new Error('类型为「项目」时必须选择具体项目')
       const tags=Array.isArray(input.tags)?input.tags.map(tag=>text(tag).trim()).filter(Boolean)
         :text(input.tags).split(/[,，]/).map(tag=>tag.trim()).filter(Boolean)
       const now=new Date().toISOString()
       const entry:Entry={
-        id:randomUUID(),title,type:typeOf(input.type),tags:[...new Set(tags)].slice(0,12),
-        project:text(input.project).trim(),createdAt:now,updatedAt:now,
+        id:randomUUID(),title,type,tags:[...new Set(tags)].slice(0,12),
+        project,createdAt:now,updatedAt:now,
         sourceSession:'manual',sourceTitle:'手动新增',sourceSeqs:[],snapshotHash:'',generatedHash:hash(body),
         archived:false,verification:'手工录入',body,file:'',schemaVersion:2,
         visibility:text(input.visibility)==='public'?'public':'private',

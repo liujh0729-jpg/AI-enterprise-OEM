@@ -131,14 +131,52 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse)
   if (normalized === '/plaza/v1/images/generations') {  send(response, 200, { data: [{ url: 'https://cdn.example/plaza.png' }] }); return }
   if (normalized === '/newapi/v1/embeddings') {  send(response, 200, { data: [{ embedding: [0.5, 0.6] }] }); return }
   if (normalized === '/newapi/v1/rerank') {  send(response, 200, { results: [{ index: 0, relevance_score: 0.9 }] }); return }
-  if (normalized === '/newapi/v1/videos') {  send(response, 200, { task_id: 'newapi-video-1', status: 'queued' }); return }
+  if (normalized === '/newapi/v1/videos') {
+    if (body.toString('utf8').includes('失败视频')) {
+      send(response, 200, { id: 'failed-video', object: 'video', status: 'queued' }); return
+    }
+    send(response, 200, { task_id: 'newapi-video-1', status: 'queued' }); return
+  }
   if (normalized === '/newapi/v1/videos/newapi-video-1') {  send(response, 200, { task_id: 'newapi-video-1', status: 'completed', video_url: 'https://cdn.example/newapi.mp4' }); return }
+  if (normalized === '/newapi/v1/videos/failed-video') {
+    send(response, 200, { id: 'failed-video', object: 'video', status: 'failed', error: { code: 'upstream_error', message: '模型超时' } }); return
+  }
+  if (normalized === '/plaza/v1/audio/speech') {
+    response.writeHead(200, { 'content-type': 'audio/wav' })
+    response.end(Buffer.from('plaza-wav'))
+    return
+  }
+  if (normalized === '/newapi/v1/images/generations') {
+    send(response, 202, { id: 'img-gen-async', model: 'flux-test', status: 'QUEUED', created: 1766500000, billing_unit: 'image', actual_quantity: 1 }); return
+  }
+  if (normalized === '/newapi/v1/images/generations/img-gen-async') {
+    send(response, 200, { id: 'img-gen-async', status: 'SUCCEEDED', data: [{ url: 'https://cdn.example/async-gen.png' }] }); return
+  }
+  if (normalized === '/newapi/v1/images/edits') {
+    // JSON 的 images 数组（公网参考图）同步返回；multipart 本机文件返回 202 异步任务。
+    if (body.toString('utf8').includes('"images"')) {
+      send(response, 200, { data: [{ url: 'https://cdn.example/newapi-edit.png' }] }); return
+    }
+    send(response, 202, { id: 'img-edit-async', model: 'flux-test', status: 'QUEUED', created: 1766500000, billing_unit: 'image', actual_quantity: 1 }); return
+  }
+  if (normalized === '/newapi/v1/images/edits/img-edit-async') {
+    send(response, 200, { id: 'img-edit-async', status: 'SUCCEEDED', data: [{ url: 'https://cdn.example/async-edit.png' }] }); return
+  }
   if (normalized === '/newapi/v1/audio/speech') {
     response.writeHead(200, { 'content-type': 'audio/mpeg' })
     response.end(Buffer.from('newapi-mp3'))
     return
   }
   if (normalized === '/newapi/v1/audio/transcriptions') {  send(response, 200, { text: 'NewAPI 识别结果' }); return }
+  if (normalized === '/plaza/v1/audio/transcriptions') {
+    if (body.includes('async-transcribe')) {
+      send(response, 202, { id: 'cmp_plaza_1', status: 'queued' }); return
+    }
+    send(response, 200, { text: '算力广场识别结果' }); return
+  }
+  if (normalized === '/plaza/v1/audio/transcriptions/cmp_plaza_1') {
+    send(response, 200, { id: 'cmp_plaza_1', status: 'succeeded', text: '算力广场异步识别结果' }); return
+  }
   if (normalized === '/tools/enhance-video' || normalized === '/tools/segment-scenes') {
     send(response, 200, { success: true, task_id: 'enhance-1', request_id: 'request-1' }); return
   }
@@ -312,6 +350,15 @@ describe('Volcengine MediaKit enhancement tools', () => {
     expect(newapi).toMatchObject({ source: 'newapi', model: 'gpt-test', text: 'NewAPI 回答' })
     const image = await run('compute_image_generate', { source: 'plaza', prompt: '一只猫' })
     expect(image).toMatchObject({ source: 'plaza', model: 'flux-test', images: [{ url: 'https://cdn.example/plaza.png' }] })
+    // 仅传公网 imageUrls 时不需要 images，走 JSON 的 images 数组。
+    const edited = await run('compute_image_edit', {
+      source: 'newapi',
+      prompt: '改成水彩',
+      imageUrls: ['https://cdn.example/ref.png'],
+    })
+    expect(edited).toMatchObject({ source: 'newapi', images: [{ url: 'https://cdn.example/newapi-edit.png' }] })
+    const editRequest = requests.filter(request => request.path === '/newapi/v1/images/edits').at(-1)
+    expect(jsonOf(editRequest!.body.toString())).toMatchObject({ prompt: '改成水彩', images: ['https://cdn.example/ref.png'] })
     const embed = await run('compute_embeddings', { source: 'newapi', text: '向量' })
     expect(embed.vectors).toEqual([[0.5, 0.6]])
     const speech = await run('compute_audio_speech', { source: 'newapi', input: '你好' })
@@ -321,6 +368,14 @@ describe('Volcengine MediaKit enhancement tools', () => {
     const asr = await run('compute_transcribe', { source: 'newapi', path: audio })
     expect(asr.response).toEqual({ text: 'NewAPI 识别结果' })
     expect(requests.filter(request => request.path.startsWith('/plaza/v1/')).every(request => request.authorization === 'Bearer ek_test')).toBe(true)
+  })
+
+  it('polls asynchronous compute transcription tasks on the plaza', async () => {
+    const audio = join(home, 'async-transcribe.wav')
+    await writeFile(audio, Buffer.from('audio'))
+    const asr = await run('compute_transcribe', { source: 'plaza', path: audio, waitMs: 5000 })
+    expect(asr).toMatchObject({ source: 'plaza', taskId: 'cmp_plaza_1', status: 'succeeded', text: '算力广场异步识别结果' })
+    expect(requests.some(request => request.path === '/plaza/v1/audio/transcriptions/cmp_plaza_1')).toBe(true)
   })
 
   it('reuses the awbotdsh-link platform grant for the compute square', async () => {
@@ -359,6 +414,73 @@ describe('Volcengine MediaKit enhancement tools', () => {
     expect(video).toMatchObject({ source: 'newapi', model: 'sora-test', taskId: 'newapi-video-1', status: 'completed', videoUrl: 'https://cdn.example/newapi.mp4' })
     const rerank = await run('compute_request', { source: 'newapi', path: '/rerank', body: { query: 'a', documents: ['b'] } })
     expect(rerank.response).toEqual({ results: [{ index: 0, relevance_score: 0.9 }] })
+  })
+
+  it('sends documented speech fields: wav default and voice required on plaza', async () => {
+    const plaza = await run('compute_audio_speech', { source: 'plaza', input: '你好', voice: 'zh_female_cancan' })
+    expect((await readFile(strOf(plaza.path))).toString()).toBe('plaza-wav')
+    const plazaBody = jsonOf(requests.filter(request => request.path === '/plaza/v1/audio/speech').at(-1)!.body.toString())
+    expect(plazaBody).toMatchObject({ model: 'tts-test', input: '你好', voice: 'zh_female_cancan', response_format: 'wav' })
+    expect(plazaBody.format).toBeUndefined()
+
+    const before = requests.filter(request => request.path === '/plaza/v1/audio/speech').length
+    await expect(run('compute_audio_speech', { source: 'plaza', input: '你好' })).rejects.toThrow(/voice/)
+    expect(requests.filter(request => request.path === '/plaza/v1/audio/speech')).toHaveLength(before)
+
+    // NewAPI 同样默认 wav，显式传 format 时按传入值发送。
+    const speech = await run('compute_audio_speech', { source: 'newapi', input: '你好' })
+    expect((await readFile(strOf(speech.path))).toString()).toBe('newapi-mp3')
+    const newapiBody = jsonOf(requests.filter(request => request.path === '/newapi/v1/audio/speech').at(-1)!.body.toString())
+    expect(newapiBody).toMatchObject({ response_format: 'wav' })
+    expect(newapiBody.voice).toBeUndefined()
+
+    await run('compute_audio_speech', { source: 'newapi', input: '你好', format: 'mp3' })
+    const mp3Body = jsonOf(requests.filter(request => request.path === '/newapi/v1/audio/speech').at(-1)!.body.toString())
+    expect(mp3Body.response_format).toBe('mp3')
+  })
+
+  it('sends documented video fields: seconds, top-level resolution/ratio, metadata and image', async () => {
+    const video = await run('compute_video_generate', {
+      source: 'newapi',
+      prompt: '海边日落',
+      model: 'sora-test',
+      duration: 8,
+      resolution: '1080p',
+      ratio: '16:9',
+      imageUrl: 'https://cdn.example/frame.png',
+    })
+    expect(video).toMatchObject({ taskId: 'newapi-video-1', status: 'queued' })
+    const payload = jsonOf(requests.filter(request => request.path === '/newapi/v1/videos').at(-1)!.body.toString())
+    expect(payload).toMatchObject({
+      model: 'sora-test',
+      prompt: '海边日落',
+      seconds: '8',
+      resolution: '1080p',
+      ratio: '16:9',
+      image: 'https://cdn.example/frame.png',
+      metadata: { resolution: '1080p', ratio: '16:9' },
+    })
+    expect(payload).not.toHaveProperty('duration')
+    expect(payload).not.toHaveProperty('image_url')
+  })
+
+  it('polls async image tasks at their own base paths', async () => {
+    const generated = await run('compute_image_generate', { source: 'newapi', model: 'flux-test', prompt: '一只猫', waitMs: 5000 })
+    expect(generated).toMatchObject({ taskId: 'img-gen-async', status: 'succeeded', images: [{ url: 'https://cdn.example/async-gen.png' }] })
+    expect(requests.some(request => request.path === '/newapi/v1/images/generations/img-gen-async')).toBe(true)
+    expect(requests.some(request => request.path === '/newapi/v1/videos/img-gen-async')).toBe(false)
+
+    const source = join(home, 'source.png')
+    await writeFile(source, Buffer.from('png'))
+    const edited = await run('compute_image_edit', { source: 'newapi', model: 'flux-test', images: [source], prompt: '改成水彩', waitMs: 5000 })
+    expect(edited).toMatchObject({ taskId: 'img-edit-async', status: 'succeeded', images: [{ url: 'https://cdn.example/async-edit.png' }] })
+    expect(requests.some(request => request.path === '/newapi/v1/images/edits/img-edit-async')).toBe(true)
+    expect(requests.some(request => request.path === '/newapi/v1/videos/img-edit-async')).toBe(false)
+  })
+
+  it('includes error code and message when a polled video task fails', async () => {
+    await expect(run('compute_video_generate', { source: 'newapi', prompt: '失败视频', model: 'sora-test', waitMs: 5000 }))
+      .rejects.toThrow(/模型超时（upstream_error）/)
   })
 
   it('self heals transient read requests across compute, MediaKit and Ark', async () => {

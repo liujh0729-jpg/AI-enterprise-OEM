@@ -39,13 +39,6 @@ export interface EnhanceRequest {
   waitMs?: number
 }
 
-/** 网关 JSON 字段可能是任意值；只把字符串与数字当作文本，其余一律视为空，避免 `[object Object]`。 */
-function asText(value: unknown): string {
-  if (typeof value === 'string') return value
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
-  return ''
-}
-
 /** 把本机成片交给火山 MediaKit 增强，产物下载回本地项目目录。 */
 export async function enhanceVideoFile(ctx: Context, request: EnhanceRequest): Promise<string> {
   const api = requireMediaGateway(ctx).volc
@@ -62,7 +55,7 @@ export async function enhanceVideoFile(ctx: Context, request: EnhanceRequest): P
     signal: request.signal,
     timeoutMs: 120_000,
   })
-  const taskId = asText(submitted.task_id || '')
+  const taskId = api.taskIdOfVolc(submitted) ?? ''
   if (!taskId) throw new Error('火山 MediaKit 没有返回 task_id')
   const polled = await api.pollVolcTask(ctx, taskId, request.signal, request.waitMs ?? 20 * 60 * 1000)
   const url = polled.videoUrl

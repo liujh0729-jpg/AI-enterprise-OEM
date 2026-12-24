@@ -21,6 +21,13 @@ interface MediaGateway {
       request: { json?: unknown; form?: FormData; signal: AbortSignal; timeoutMs?: number },
     ) => Promise<unknown>
     unwrapEnvelope?: (value: unknown) => unknown
+    pollTranscription?: (
+      ctx: Context,
+      basePath: string,
+      taskId: string,
+      signal: AbortSignal,
+      waitMs?: number,
+    ) => Promise<{ status: string; text: string; body: unknown }>
     AIPDD_ENDPOINTS?: Record<string, string>
   }
 }
@@ -145,15 +152,23 @@ export async function readMediaText (ctx: Context, input: MediaTextInput): Promi
   form.append('model', model)
   if (input.language) form.append('language', input.language)
   form.append('response_format', 'json')
-  const response = await api.apiResponse(ctx, '/audio/transcriptions', { form, signal, timeoutMs: 60 * 60 * 1000 })
+  const response = await api.apiResponse(ctx, '/audio/transcriptions', { form, signal, timeoutMs: 30 * 60 * 1000 })
   const body = await response.text()
   if (!response.ok) throw new Error(`语音识别失败（HTTP ${response.status}）：${body.slice(0, 200)}`)
   if ((response.headers.get('content-type') ?? '').includes('json')) {
     const parsed = JSON.parse(body) as unknown
     const value = (api.unwrapEnvelope ? api.unwrapEnvelope(parsed) : parsed) as Record<string, unknown>
     const text = typeof value.text === 'string' ? value.text.trim() : ''
-    if (!text) throw new Error('语音识别没有返回文本：请确认素材里有清晰人声，或换用其它识别模型')
-    return text
+    if (text) return text
+    // 官方共享算力异步转写（funasr-c）：202 {id,status:"queued"}，
+    // 之后 GET /v1/audio/transcriptions/{id}，succeeded 时读取 text。
+    const taskId = typeof value.task_id === 'string' ? value.task_id.trim() : typeof value.id === 'string' ? value.id.trim() : ''
+    if (taskId && typeof api.pollTranscription === 'function') {
+      const polled = await api.pollTranscription(ctx, api.AIPDD_ENDPOINTS?.transcriptions ?? '/audio/transcriptions', taskId, signal)
+      const polledText = polled.text.trim()
+      if (polledText) return polledText
+    }
+    throw new Error('语音识别没有返回文本：请确认素材里有清晰人声，或换用其它识别模型')
   }
   const text = body.trim()
   if (!text) throw new Error('语音识别没有返回文本：请确认素材里有清晰人声')

@@ -8,6 +8,7 @@ import { aiChat } from '../ai/ai-gateway';
 import { type ChatMessage } from '../geo/geo-llm.client';
 import { httpRequest, TransportError } from '../http/transport';
 import { ModelKeyService } from '../aiworkin/model-key.service';
+import { aipddBaseUrl } from '../content/content-shared';
 import {
   MAX_TASKS_PER_PLAN,
   normalizePlanSpec,
@@ -16,8 +17,7 @@ import {
   type PlanSpec,
 } from './workbuddy-shared';
 
-/** AIPDD 文字模型服务地址：与 RPA 写脚本同一通道，共用「API Key 管理」里那把 Key。 */
-const AIPDD_BASE_URL = 'https://api.aipdd.work/v1';
+/** AIPDD 文字模型服务地址：与 RPA 写脚本同一通道，统一取 aipddBaseUrl()（官方 https://app.aipdd.work/v1）。 */
 const MODELS_TIMEOUT_MS = 20000;
 /** 澄清是对话式改稿，一轮给 120s 足够。 */
 const CLARIFY_TIMEOUT_MS = 120000;
@@ -38,7 +38,7 @@ export class WorkbuddyLlmService {
 
   /** 测试专用：套件里指向本地桩，真实部署不会设置这个变量。 */
   private baseUrl() {
-    return String(process.env.GEO_LLM_BASE_URL || '').trim() || AIPDD_BASE_URL;
+    return String(process.env.GEO_LLM_BASE_URL || '').trim() || aipddBaseUrl();
   }
 
   async setting(user: CurrentUser, token?: string) {

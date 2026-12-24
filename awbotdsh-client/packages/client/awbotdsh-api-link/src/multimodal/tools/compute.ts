@@ -9,6 +9,7 @@ import {
   computeResponse,
   listComputeModels,
   pollComputeTask,
+  pollComputeTranscription,
   statusOf,
   taskIdOf,
   textOfChat,
@@ -62,15 +63,30 @@ async function requireResponse(source: ComputeSourceConfig, path: string, respon
   throw new Error(`${source.label} ${path} 失败（HTTP ${response.status}）${text.trim().slice(0, 400) ? `：${text.trim().slice(0, 400)}` : ''}`)
 }
 
-async function generatedImages(source: ComputeSourceConfig, model: string, result: unknown): Promise<Record<string, unknown>> {
+async function generatedImages(
+  source: ComputeSourceConfig,
+  model: string,
+  result: unknown,
+  taskBasePath: string,
+  waitMs: number,
+  signal: AbortSignal,
+): Promise<Record<string, unknown>> {
   const images = await materializeImages(result)
   if (images.length > 0) return { source: source.id, model, images }
   const taskId = taskIdOf(result)
+  if (!taskId) return { source: source.id, model, response: result }
+  if (waitMs <= 0) {
+    return { source: source.id, model, taskId, status: statusOf(result) || 'submitted', response: result }
+  }
+  // 官方文档：异步图片任务在提交接口后追加 id 查询（/images/generations/{id} 或 /images/edits/{id}）。
+  const polled = await pollComputeTask(source, taskId, signal, waitMs, 5_000, taskBasePath)
   return {
     source: source.id,
     model,
-    ...(taskId ? { taskId, status: statusOf(result) || 'submitted' } : {}),
-    response: result,
+    taskId,
+    status: polled.status,
+    ...(polled.url === undefined ? {} : { images: [{ url: polled.url }] }),
+    response: polled.response,
   }
 }
 
@@ -182,7 +198,7 @@ export function computeTools(ctx: Context): ToolDefinition[] {
     }),
     tool({
       name: 'compute_image_generate',
-      description: '通过本系统算力广场（source=plaza）或 NewAPI（source=newapi）调用 OpenAI 兼容 /images/generations 生成图片。支持 prompt、model、size、count(1-4)、responseFormat 与 options；返回图片 URL，base64 自动落成本机文件。算力广场按张计费。',
+      description: '通过本系统算力广场（source=plaza）或 NewAPI（source=newapi）调用 OpenAI 兼容 /images/generations 生成图片。支持 prompt、model、size、count(1-4)、responseFormat 与 options；同步返回图片 URL，base64 自动落成本机文件；异步任务返回 taskId，waitMs>0 时按 /images/generations/{taskId} 轮询到出图（默认 0 只提交）。算力广场按张计费。',
       parameters: {
         source: { type: 'string', enum: ['plaza', 'newapi'], description: '算力源；省略时优先本系统算力广场' },
         prompt: { type: 'string', required: true, description: '图片提示词' },
@@ -191,6 +207,7 @@ export function computeTools(ctx: Context): ToolDefinition[] {
         count: { type: 'number', description: '生成数量 1-4' },
         responseFormat: { type: 'string', enum: ['url', 'b64_json'], description: '返回 URL 或 base64' },
         options: { type: 'object', additionalProperties: true, description: '其余图片接口字段，例如 quality、style' },
+        waitMs: { type: 'number', description: '异步图片任务最长等待毫秒，默认 0 只提交并返回 taskId' },
       },
       output,
       async execute(args: Record<string, unknown>, exec: { signal: AbortSignal }) {
@@ -210,79 +227,116 @@ export function computeTools(ctx: Context): ToolDefinition[] {
           signal: exec.signal,
           timeoutMs: 300_000,
         })
-        return json(await generatedImages(source, model, result))
+        return json(await generatedImages(source, model, result, '/images/generations', waitOf(args.waitMs, 0), exec.signal))
       },
     }),
     tool({
       name: 'compute_image_edit',
-      description: '通过本系统算力广场（source=plaza）或 NewAPI（source=newapi）调用 OpenAI 兼容 /images/edits 做图生图、参考图改图和局部重绘。传 1-4 张本机图片、提示词，可加蒙版、尺寸、数量和 options；返回图片 URL 或本机文件。算力广场按张计费。',
+      description: '通过本系统算力广场（source=plaza）或 NewAPI（source=newapi）调用 OpenAI 兼容 /images/edits 做图生图、参考图改图和局部重绘。官方 multipart 只接收一个 image 二进制文件（本机路径传 images 里的唯一一张）；多张参考图用 imageUrls 公网 HTTPS 地址数组走 JSON images。支持 mask（仅单图 multipart）、尺寸、数量和 options；同步返回图片 URL 或本机文件；异步任务返回 taskId，waitMs>0 时按 /images/edits/{taskId} 轮询（默认 0 只提交）。算力广场按张计费。',
       parameters: {
         source: { type: 'string', enum: ['plaza', 'newapi'], description: '算力源；省略时优先本系统算力广场' },
-        images: { type: 'array', items: { type: 'string' }, required: true, description: '本机图片绝对路径，1-4 张' },
+        images: { type: 'array', items: { type: 'string' }, description: '本机图片绝对路径（官方 multipart 只允许 1 张）；多参考图请改用 imageUrls；images 与 imageUrls 至少提供一个' },
+        imageUrls: { type: 'array', items: { type: 'string' }, description: '可选：公网 HTTPS 参考图地址数组（JSON images 字段）' },
         prompt: { type: 'string', required: true, description: '编辑提示词' },
-        maskPath: { type: 'string', description: '可选蒙版图片绝对路径' },
+        maskPath: { type: 'string', description: '可选蒙版图片绝对路径（仅单图 multipart 时可用）' },
         model: { type: 'string', description: '图片模型；省略时自动选择' },
         size: { type: 'string', description: '输出尺寸' },
         count: { type: 'number', description: '生成数量 1-4' },
         responseFormat: { type: 'string', enum: ['url', 'b64_json'], description: '返回 URL 或 base64' },
         options: { type: 'object', additionalProperties: true, description: '其余图片编辑接口字段' },
+        waitMs: { type: 'number', description: '异步图片任务最长等待毫秒，默认 0 只提交并返回 taskId' },
       },
       output,
       async execute(args: Record<string, unknown>, exec: { signal: AbortSignal }) {
         const source = await sourceOf(ctx, args.source)
-        const paths = array(args.images).map(value => strOf(value)).filter(Boolean).slice(0, 4)
-        if (paths.length === 0) throw new Error('请提供至少一张本机图片')
+        const paths = array(args.images).map(value => strOf(value)).filter(Boolean)
+        const imageUrls = array(args.imageUrls).map(value => strOf(value)).filter(Boolean)
+        if (paths.length === 0 && imageUrls.length === 0) throw new Error('请提供至少一张图片（images 本机路径或 imageUrls 公网地址）')
+        if (paths.length > 1) {
+          throw new Error('官方 /images/edits 的 multipart 只接收一个 image 文件：请只传一张本机图片，多张参考图请用 imageUrls 传公网 HTTPS 地址')
+        }
+        if (paths.length === 1 && imageUrls.length > 0) {
+          throw new Error('本地图片与 imageUrls 不能混用：multipart 的 image 是单个文件，JSON 的 images 是 URL 数组')
+        }
         const prompt = strOf(args.prompt).trim()
         if (!prompt) throw new Error('请提供 prompt')
         const model = await chooseComputeModel(source, 'image', args.model, exec.signal, '/images/edits')
-        const form = new FormData()
-        for (const path of paths) {
-          const file = await readLocalFile(path, 20 * 1024 * 1024, '图片')
+        const count = Math.max(1, Math.min(4, Math.round(numberOr(args.count, 1))))
+        const size = args.size ? strOf(args.size) : ''
+        const responseFormat = args.responseFormat ? strOf(args.responseFormat) : ''
+        let result: unknown
+        if (imageUrls.length > 0) {
+          if (args.maskPath) {
+            throw new Error('mask 只支持 multipart 单图模式：传公网 imageUrls 时不能传 maskPath')
+          }
+          result = await computeJson(source, '/images/edits', {
+            json: {
+              ...object(args.options),
+              model,
+              prompt,
+              n: count,
+              ...(size ? { size } : {}),
+              ...(responseFormat ? { response_format: responseFormat } : {}),
+              images: imageUrls,
+            },
+            signal: exec.signal,
+            timeoutMs: 300_000,
+          })
+        } else {
+          const file = await readLocalFile(paths[0], 10 * 1024 * 1024, '图片')
+          const form = new FormData()
           form.append('image', new Blob([arrayBufferOf(file.bytes)], { type: file.mime }), file.name)
+          if (args.maskPath) {
+            const mask = await readLocalFile(args.maskPath, 10 * 1024 * 1024, '蒙版')
+            form.append('mask', new Blob([arrayBufferOf(mask.bytes)], { type: mask.mime }), mask.name)
+          }
+          for (const [key, value] of Object.entries(object(args.options))) {
+            if (['model', 'prompt', 'n', 'size', 'response_format', 'image', 'mask', 'images'].includes(key)) continue
+            if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') form.append(key, String(value))
+          }
+          form.append('model', model)
+          form.append('prompt', prompt)
+          form.append('n', String(count))
+          if (size) form.append('size', size)
+          if (responseFormat) form.append('response_format', responseFormat)
+          result = await computeJson(source, '/images/edits', { form, signal: exec.signal, timeoutMs: 300_000 })
         }
-        if (args.maskPath) {
-          const mask = await readLocalFile(args.maskPath, 20 * 1024 * 1024, '蒙版')
-          form.append('mask', new Blob([arrayBufferOf(mask.bytes)], { type: mask.mime }), mask.name)
-        }
-        for (const [key, value] of Object.entries(object(args.options))) {
-          if (['model', 'prompt', 'n', 'size', 'response_format', 'image', 'mask'].includes(key)) continue
-          if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') form.append(key, String(value))
-        }
-        form.append('model', model)
-        form.append('prompt', prompt)
-        form.append('n', String(Math.max(1, Math.min(4, Math.round(numberOr(args.count, 1))))))
-        if (args.size) form.append('size', strOf(args.size))
-        if (args.responseFormat) form.append('response_format', strOf(args.responseFormat))
-        const result = await computeJson(source, '/images/edits', { form, signal: exec.signal, timeoutMs: 300_000 })
-        return json(await generatedImages(source, model, result))
+        return json(await generatedImages(source, model, result, '/images/edits', waitOf(args.waitMs, 0), exec.signal))
       },
     }),
     tool({
       name: 'compute_audio_speech',
-      description: '通过本系统算力广场（source=plaza）或 NewAPI（source=newapi）调用 /audio/speech 做 TTS 语音合成。支持文本、音色、格式和语速；返回音频 URL，二进制响应直接落成本机音频文件。算力广场按次计费。',
+      description: '通过本系统算力广场（source=plaza）或 NewAPI（source=newapi）调用 /audio/speech 做 TTS 语音合成。支持文本、音色、格式和语速；返回音频 URL，二进制响应直接落成本机音频文件。默认 response_format=wav；算力广场复用 AIPDD 官方接口，input（1-100 字符）与 voice 必填、输出固定为 WAV。算力广场按次计费。',
       parameters: {
         source: { type: 'string', enum: ['plaza', 'newapi'], description: '算力源；省略时优先本系统算力广场' },
-        input: { type: 'string', required: true, description: '要合成的文本' },
+        input: { type: 'string', required: true, description: '要合成的文本（AIPDD / 算力广场上限 100 字符）' },
         model: { type: 'string', description: 'TTS 模型；省略时自动选择' },
-        voice: { type: 'string', description: '音色 ID' },
-        format: { type: 'string', description: 'mp3/wav/opus/aac/flac，默认 mp3' },
+        voice: { type: 'string', description: '音色 ID（算力广场复用 AIPDD 官方接口时必填）' },
+        format: { type: 'string', description: 'mp3/wav/opus/aac/flac，默认 wav（AIPDD 固定 WAV）' },
         speed: { type: 'number', description: '语速' },
         options: { type: 'object', additionalProperties: true, description: '其余语音合成字段' },
+        waitMs: { type: 'number', description: '兼容网关返回异步语音任务时的最长等待毫秒，默认 0 只提交并返回 taskId' },
       },
       output,
       async execute(args: Record<string, unknown>, exec: { signal: AbortSignal }) {
         const source = await sourceOf(ctx, args.source)
         const input = strOf(args.input).trim()
         if (!input) throw new Error('请提供 input')
+        const voice = strOf(args.voice).trim()
+        // 官方文档：AIPDD /audio/speech（算力广场复用）voice 必填；其它兼容网关允许省略。
+        if (!voice && source.id === 'plaza') {
+          throw new Error('请提供 voice（音色 ID）：算力广场复用 AIPDD 官方 /audio/speech，voice 为必填字段')
+        }
         const model = await chooseComputeModel(source, 'audio', args.model, exec.signal, '/audio/speech')
-        const format = audioExtension(strOf(args.format) || 'mp3')
+        // 官方文档：AIPDD /audio/speech 的 response_format 当前固定为 wav；其它兼容网关允许显式指定，仍默认 wav。
+        const format = audioExtension(strOf(args.format) || 'wav')
         const response = await requireResponse(source, '/audio/speech', await computeResponse(source, '/audio/speech', {
           json: {
             ...object(args.options),
             model,
             input,
             response_format: format,
-            ...(args.voice ? { voice: strOf(args.voice) } : {}),
+            ...(voice ? { voice } : {}),
             ...(args.speed === undefined ? {} : { speed: numberOr(args.speed, 1) }),
           },
           signal: exec.signal,
@@ -296,7 +350,18 @@ export function computeTools(ctx: Context): ToolDefinition[] {
           const data = object(body)
           const b64 = strOf(data.audio || data.b64_json || data.base64)
           if (b64) return json({ source: source.id, model, path: await saveGeneratedBase64(b64, format) })
-          return json({ source: source.id, model, response: body })
+          // 兼容网关可能返回异步语音任务（{id/task_id, status}）：waitMs>0 时按 /audio/speech/{id} 轮询，
+          // 否则明确返回 taskId，不把已计费任务当成无结果。
+          const taskId = taskIdOf(body)
+          if (taskId === undefined) return json({ source: source.id, model, response: body })
+          const waitMs = waitOf(args.waitMs, 0)
+          if (waitMs <= 0) {
+            return json({ source: source.id, model, taskId, status: statusOf(body) || 'submitted', response: body })
+          }
+          const polled = await pollComputeTask(source, taskId, exec.signal, waitMs, 5_000, '/audio/speech')
+          const polledUrl = polled.url
+          if (polledUrl !== undefined) return json({ source: source.id, model, taskId, status: polled.status, url: polledUrl })
+          return json({ source: source.id, model, taskId, status: polled.status, response: polled.response })
         }
         const bytes = new Uint8Array(await response.arrayBuffer())
         const path = await saveGeneratedBytes(bytes, contentTypeExtension(contentType))
@@ -305,7 +370,7 @@ export function computeTools(ctx: Context): ToolDefinition[] {
     }),
     tool({
       name: 'compute_transcribe',
-      description: '通过本系统算力广场（source=plaza）或 NewAPI（source=newapi）调用 /audio/transcriptions 做 ASR 转写和字幕初稿。读取本机音频或视频（上限 100MB），支持语言、提示和 json/text/srt/vtt 输出；返回 text 或原始 response。',
+      description: '通过本系统算力广场（source=plaza）或 NewAPI（source=newapi）调用 /audio/transcriptions 做 ASR 转写和字幕初稿。读取本机音频或视频（上限 100MB），支持语言、提示和 json/text/srt/vtt 输出；同步返回 text；异步任务（如 funasr-c 返回 202 {id,status}）在 waitMs>0 时按 /audio/transcriptions/{id} 轮询取 text。',
       parameters: {
         source: { type: 'string', enum: ['plaza', 'newapi'], description: '算力源；省略时优先本系统算力广场' },
         path: { type: 'string', required: true, description: '本机音视频绝对路径' },
@@ -314,6 +379,7 @@ export function computeTools(ctx: Context): ToolDefinition[] {
         prompt: { type: 'string', description: '转写提示' },
         responseFormat: { type: 'string', description: 'json/text/srt/vtt，默认 json' },
         options: { type: 'object', additionalProperties: true, description: '其余转写字段，例如 temperature' },
+        waitMs: { type: 'number', description: '异步转写最长等待毫秒，默认 300000；0 只提交' },
       },
       output,
       async execute(args: Record<string, unknown>, exec: { signal: AbortSignal }) {
@@ -338,7 +404,26 @@ export function computeTools(ctx: Context): ToolDefinition[] {
         const contentType = strOf(response.headers.get('content-type'))
         const text = await response.text()
         if (!contentType.includes('json')) return json({ source: source.id, model, text: text.trim() })
-        return json({ source: source.id, model, response: JSON.parse(text) as unknown })
+        const body = JSON.parse(text) as unknown
+        const record = object(body)
+        const directText = strOf(record.text || record.transcript).trim()
+        if (directText) return json({ source: source.id, model, text: directText, response: body })
+        // 官方共享算力异步转写：202 {id,status:"queued"}，
+        // 之后 GET /audio/transcriptions/{id}，succeeded 时读取 text。
+        const taskId = strOf(record.task_id || record.id).trim()
+        const waitMs = waitOf(args.waitMs, 300_000)
+        if (taskId && waitMs > 0) {
+          const polled = await pollComputeTranscription(source, taskId, exec.signal, waitMs)
+          return json({
+            source: source.id,
+            model,
+            taskId,
+            status: polled.status,
+            ...(polled.text ? { text: polled.text } : {}),
+            response: polled.response,
+          })
+        }
+        return json({ source: source.id, model, ...(taskId ? { taskId } : {}), response: body })
       },
     }),
     tool({
@@ -368,16 +453,16 @@ export function computeTools(ctx: Context): ToolDefinition[] {
     }),
     tool({
       name: 'compute_video_generate',
-      description: '通过本系统算力广场（source=plaza）或 NewAPI（source=newapi）调用 OpenAI 兼容 /videos 视频生成：支持 prompt、model、duration、resolution、ratio、参考图 URL 和 options，返回 video_url 或 taskId。waitMs>0 时按 /videos/{taskId} 轮询到出片；算力广场按秒计费。',
+      description: '通过本系统算力广场（source=plaza）或 NewAPI（source=newapi）调用 OpenAI 兼容 /videos 视频生成：支持 prompt、model、duration（发送为文档字段 seconds）、resolution、ratio、首帧参考图 URL 和 options，返回 video_url 或 taskId。字段按官方文档发送：seconds 与顶层 resolution/ratio，并在 metadata 里同时带 resolution/ratio（Seedance 等读 metadata）；imageUrl 发送为首帧 image（不发送未文档化的 image_url）。waitMs>0 时按 /videos/{taskId} 轮询到出片；算力广场按秒计费。',
       parameters: {
         source: { type: 'string', enum: ['plaza', 'newapi'], description: '算力源；省略时优先本系统算力广场' },
         prompt: { type: 'string', required: true, description: '视频提示词' },
         model: { type: 'string', description: '视频模型；省略时自动选择' },
-        duration: { type: 'number', description: '时长秒' },
-        resolution: { type: 'string', description: '如 720p、1080p' },
-        ratio: { type: 'string', description: '如 16:9、9:16' },
-        imageUrl: { type: 'string', description: '参考图公网 URL（不接收本机路径）' },
-        options: { type: 'object', additionalProperties: true, description: '其余视频接口字段' },
+        duration: { type: 'number', description: '时长秒（4-60，发送为文档字段 seconds）' },
+        resolution: { type: 'string', description: '如 720p、1080p（同时写入 metadata.resolution）' },
+        ratio: { type: 'string', description: '如 16:9、9:16（同时写入 metadata.ratio）' },
+        imageUrl: { type: 'string', description: '首帧参考图公网 URL（文档字段 image，不接收本机路径）' },
+        options: { type: 'object', additionalProperties: true, description: '其余视频接口字段，例如 generate_audio、watermark、seed' },
         waitMs: { type: 'number', description: '轮询等待毫秒，默认 0 只提交' },
       },
       output,
@@ -386,15 +471,37 @@ export function computeTools(ctx: Context): ToolDefinition[] {
         const prompt = strOf(args.prompt).trim()
         if (!prompt) throw new Error('请提供 prompt')
         const model = await chooseComputeModel(source, 'video', args.model, exec.signal, '/videos')
+        const options = object(args.options)
+        const resolution = strOf(args.resolution).trim()
+        const ratio = strOf(args.ratio).trim()
+        const imageUrl = strOf(args.imageUrl).trim()
+        let seconds: string | undefined
+        if (args.duration !== undefined) {
+          const duration = Math.round(numberOr(args.duration, 5))
+          if (duration < 4 || duration > 60) {
+            throw new Error(`duration 需为 4-60 的整数秒（官方文档 /videos 的 seconds 范围），当前为 ${duration}`)
+          }
+          seconds = String(duration)
+        }
+        // 官方文档：seconds 与 duration 同义、只传其一；顶层 resolution/ratio 是 HappyWan/Kling/Muse 的官方字段，
+        // Seedance 读 metadata.resolution/ratio，故两者都写；image 是首帧快捷字段，与 metadata.content 互斥。
+        const metadata: Record<string, unknown> = {
+          ...object(options.metadata),
+          ...(resolution ? { resolution } : {}),
+          ...(ratio ? { ratio } : {}),
+        }
+        const rest: Record<string, unknown> = { ...options }
+        delete rest.duration
         const result = await computeJson(source, '/videos', {
           json: {
-            ...object(args.options),
+            ...rest,
             model,
             prompt,
-            ...(args.duration === undefined ? {} : { duration: Math.max(1, Math.round(numberOr(args.duration, 5))) }),
-            ...(args.resolution ? { resolution: strOf(args.resolution) } : {}),
-            ...(args.ratio ? { ratio: strOf(args.ratio) } : {}),
-            ...(args.imageUrl ? { image_url: strOf(args.imageUrl) } : {}),
+            ...(seconds === undefined ? {} : { seconds }),
+            ...(resolution ? { resolution } : {}),
+            ...(ratio ? { ratio } : {}),
+            ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
+            ...(imageUrl && metadata.content === undefined ? { image: imageUrl } : {}),
           },
           signal: exec.signal,
           timeoutMs: 180_000,

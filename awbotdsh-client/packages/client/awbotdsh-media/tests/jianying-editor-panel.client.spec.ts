@@ -291,4 +291,64 @@ describe('剪映风格剪辑界面面板', () => {
     click('[data-jy="deleted-toggle"]')
     expect(document.querySelector('.jy-deleted-item')?.textContent).toContain('7月28日')
   })
+
+  it('左侧素材卡片按类型区分样式：草稿不是音频波形、不可拖进时间线，导入的视频/音频分别用视频/波形占位', async () => {
+    // 打开导入弹窗，粘贴一个视频和一个音频路径
+    click('[data-act="editor:importMedia"]')
+    const paths = document.querySelector('#dp-import-paths') as HTMLTextAreaElement
+    paths.value = 'C:\\media\\a.mp4\nC:\\media\\b.mp3'
+    click('#dp-import-modal .actions .btn.primary')
+    await flush()
+    await flush()
+    const cardBy = (selector: string) => document.querySelector(selector) as HTMLElement | null
+    const draftCard = cardBy('.jy-ed-media-card[data-media-source="draft"]')
+    expect(draftCard).not.toBeNull()
+    // 草稿：不再用蓝色波形，徽标为草稿，且不可拖拽
+    expect(draftCard!.querySelector('.jy-ed-media-wave')).toBeNull()
+    expect(draftCard!.querySelector('.jy-ed-media-draft')).not.toBeNull()
+    expect(draftCard!.querySelector('.jy-ed-media-kind')?.textContent).toBe('草稿')
+    expect(draftCard!.getAttribute('draggable')).toBe('false')
+    // 导入的视频和音频：视频用视频占位，音频才用波形占位
+    const importCards = [...document.querySelectorAll('.jy-ed-media-card[data-media-source="import"]')]
+    const videoCard = importCards.find(node => node.getAttribute('data-kind') === 'video')
+    const audioCard = importCards.find(node => node.getAttribute('data-kind') === 'audio')
+    expect(videoCard?.querySelector('.jy-ed-media-video')).not.toBeNull()
+    expect(videoCard?.querySelector('.jy-ed-media-wave')).toBeNull()
+    expect(audioCard?.querySelector('.jy-ed-media-wave')).not.toBeNull()
+    expect(videoCard?.getAttribute('draggable')).toBe('true')
+    expect(audioCard?.getAttribute('draggable')).toBe('true')
+  })
+
+  it('点击草稿卡片是打开草稿工程（fromDraft），不会把草稿当成视频片段插入时间线', async () => {
+    const savesBefore = ctx.api.mock.calls.filter(call => call[0] === '/aipddcut/editor' && (call[1] as { action?: string } | undefined)?.action === 'save').length
+    const clipsBefore = document.querySelectorAll('.sc-clip').length
+    click('.jy-ed-media-card[data-media-source="draft"]')
+    // 当前时间线已有片段：先弹确认框，确认后才读取草稿工程
+    expect(document.querySelector('#dp-confirm-modal')).not.toBeNull()
+    expect(ctx.api).not.toHaveBeenCalledWith('/aipddcut/editor', { action: 'fromDraft', draftId: '7月28日' })
+    ;(document.querySelector('#dp-confirm-modal .actions .btn.danger') as HTMLElement).click()
+    await vi.waitFor(() => expect(ctx.api).toHaveBeenCalledWith('/aipddcut/editor', {
+      action: 'fromDraft',
+      draftId: '7月28日',
+    }))
+    await flush()
+    await flush()
+    const savesAfter = ctx.api.mock.calls.filter(call => call[0] === '/aipddcut/editor' && (call[1] as { action?: string } | undefined)?.action === 'save').length
+    expect(savesAfter).toBe(savesBefore)
+    expect(document.querySelectorAll('.sc-clip')).toHaveLength(clipsBefore)
+  })
+
+  /** 暂停按钮真实点击链路：按下与松开之间插一个 100ms 的播放 tick，按钮里的 <svg> 必须是同一节点。 */
+  it('播放中点击播放按钮可以暂停（tick 不会替换按钮内的 svg 节点导致 click 丢失）', async () => {
+    const button = () => document.querySelector('[data-act="editor:togglePlay"]') as HTMLElement
+    click('[data-act="editor:togglePlay"]')
+    expect(button().getAttribute('title')).toBe('暂停')
+    const svg = button().querySelector('svg')
+    expect(svg).not.toBeNull()
+    // 等至少一个 tick（100ms）后再松开
+    await new Promise(resolve => setTimeout(resolve, 150))
+    expect(button().querySelector('svg')).toBe(svg)
+    button().dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+    expect(button().getAttribute('title')).toBe('播放')
+  })
 })

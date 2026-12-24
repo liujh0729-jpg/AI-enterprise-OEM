@@ -12,7 +12,7 @@ const baseState = {
       description: '11 平台矩阵工作台。',
       status: 'ready',
       tags: ['矩阵'],
-      group: 'newmedia',
+      group: 'acquisition',
     },
   ],
   settings: { parserSelection: null, modelBindings: {} },

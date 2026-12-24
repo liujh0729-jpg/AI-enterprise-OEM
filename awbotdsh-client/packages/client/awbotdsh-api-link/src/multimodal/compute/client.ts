@@ -39,8 +39,12 @@ function endpointPath(raw: string): string {
 function errorDetail(text: string): string {
   try {
     const parsed = recordOf(JSON.parse(text))
-    const detail = recordOf(parsed.error).message || parsed.message || parsed.error
-    return strOf(detail).slice(0, 400)
+    // 官方文档：video / speech job / log 的 error 是 `{ code, message }` 对象，code 与 message 都要保留。
+    const nested = recordOf(parsed.error)
+    const code = strOf(nested.code).trim()
+    const message = strOf(nested.message || parsed.message).trim()
+    const detail = message && code ? `${message}（${code}）` : message || code || strOf(parsed.error)
+    return detail.slice(0, 400)
   } catch {
     return text.trim().slice(0, 400)
   }
@@ -280,17 +284,52 @@ export async function pollComputeTask(
   signal: AbortSignal,
   waitMs: number,
   intervalMs = 5_000,
+  basePath = '/videos',
 ): Promise<{ status: string; url?: string; response: unknown }> {
   const deadline = Date.now() + Math.max(0, waitMs)
+  const url = `${basePath}/${encodeURIComponent(taskId)}`
   do {
-    const response = await computeJson(source, `/videos/${encodeURIComponent(taskId)}`, { method: 'GET', signal, timeoutMs: 45_000 })
+    const response = await computeJson(source, url, { method: 'GET', signal, timeoutMs: 45_000 })
+    // 官方文档：图片任务状态为大写（SUBMITTING/QUEUED/IN_PROGRESS/SUCCEEDED/FAILED/UNKNOWN），视频为小写，统一小写比较与返回。
     const status = statusOf(response)
     const found = urlOf(response)
     if (found !== undefined) return { status: status || 'completed', url: found, response }
-    if (['failed', 'error', 'cancelled', 'canceled', 'expired'].includes(status)) {
-      throw new Error(`${source.label} 任务 ${taskId} ${status}${errorDetail(JSON.stringify(response)) ? `：${errorDetail(JSON.stringify(response))}` : ''}`)
+    if (status === 'succeeded' || status === 'success' || status === 'completed') {
+      return { status, response }
+    }
+    if (['failed', 'error', 'cancelled', 'canceled', 'expired', 'unknown'].includes(status)) {
+      const detail = errorDetail(JSON.stringify(response))
+      throw new Error(`${source.label} 任务 ${taskId} ${status}${detail ? `：${detail}` : ''}`)
     }
     if (Date.now() >= deadline) return { status: status || 'processing', response }
+    await sleep(Math.min(intervalMs, Math.max(500, deadline - Date.now())), signal)
+  } while (true)
+}
+
+/**
+ * Poll an asynchronous transcription task (official docs: funasr-c returns HTTP 202
+ * `{id,status:"queued"}`, query `GET /v1/audio/transcriptions/{id}`, read `text` when succeeded).
+ */
+export async function pollComputeTranscription(
+  source: ComputeSourceConfig,
+  taskId: string,
+  signal: AbortSignal,
+  waitMs: number,
+  intervalMs = 3_000,
+): Promise<{ status: string; text: string; response: unknown }> {
+  const deadline = Date.now() + Math.max(0, waitMs)
+  const url = `/audio/transcriptions/${encodeURIComponent(taskId)}`
+  do {
+    const response = await computeJson(source, url, { method: 'GET', signal, timeoutMs: 45_000 })
+    const record = recordOf(response)
+    const text = strOf(record.text || record.transcript).trim()
+    const status = statusOf(response) || (text ? 'succeeded' : 'processing')
+    if (text) return { status, text, response }
+    if (['failed', 'error', 'cancelled', 'canceled', 'expired'].includes(status)) {
+      const detail = errorDetail(JSON.stringify(response))
+      throw new Error(`${source.label} 转写任务 ${taskId} ${status}${detail ? `：${detail}` : ''}`)
+    }
+    if (Date.now() >= deadline) return { status: status || 'processing', text: '', response }
     await sleep(Math.min(intervalMs, Math.max(500, deadline - Date.now())), signal)
   } while (true)
 }

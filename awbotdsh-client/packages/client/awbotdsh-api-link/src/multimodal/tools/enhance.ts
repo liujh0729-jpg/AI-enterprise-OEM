@@ -1,5 +1,5 @@
 import { VOLC_MEDIA_CATALOG } from '../volc/catalog.js'
-import { VOLC_ENDPOINTS, hasVolcKey, mediaUrlOfVolc, pollVolcTask, queryVolcTask, statusOfVolc, textOfVolc, uploadVolcVideo, volcBaseUrl, volcJson } from '../volc/engine.js'
+import { VOLC_ENDPOINTS, hasVolcKey, mediaUrlOfVolc, pollVolcTask, queryVolcTask, statusOfVolc, taskIdOfVolc, textOfVolc, uploadVolcVideo, volcBaseUrl, volcJson } from '../volc/engine.js'
 import { json, numberOr, object, output, tool, waitOf } from '../toolkit.js'
 import { strOf } from '../toolkit.js'
 import type { Context } from '@deepseek-ai/cordis'
@@ -30,7 +30,7 @@ function bodyWithVideo(videoUrl: string, entries: ReadonlyArray<[string, unknown
 
 function submitSummary(result: Record<string, unknown>, prepared: { videoUrl: string; uploaded: boolean }): Record<string, unknown> {
   return {
-    taskId: strOf(result.task_id),
+    taskId: taskIdOfVolc(result) ?? '',
     requestId: strOf(result.request_id),
     status: 'submitted',
     videoUrl: prepared.videoUrl,
@@ -140,7 +140,7 @@ export function enhancementTools(ctx: Context): ToolDefinition[] {
         const summary = submitSummary(result, prepared)
         const waitMs = waitOf(args.waitMs, 0)
         if (waitMs <= 0) return json(summary)
-        const taskId = strOf(result.task_id)
+        const taskId = taskIdOfVolc(result)
         if (!taskId) throw new Error('MediaKit 没有返回 task_id')
         const polled = await pollVolcTask(ctx, taskId, exec.signal, waitMs)
         return json({
@@ -181,7 +181,7 @@ export function enhancementTools(ctx: Context): ToolDefinition[] {
         const summary = submitSummary(result, prepared)
         const waitMs = waitOf(args.waitMs, 0)
         if (waitMs <= 0) return json(summary)
-        const taskId = strOf(result.task_id)
+        const taskId = taskIdOfVolc(result)
         if (!taskId) throw new Error('MediaKit 没有返回 task_id')
         const polled = await pollVolcTask(ctx, taskId, exec.signal, waitMs)
         return json({

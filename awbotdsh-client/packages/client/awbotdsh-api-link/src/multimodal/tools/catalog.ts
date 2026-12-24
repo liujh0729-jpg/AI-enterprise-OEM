@@ -1,5 +1,5 @@
 import { VOLC_MEDIA_CATALOG, type VolcMediaEndpoint } from '../volc/catalog.js'
-import { mediaUrlOfVolc, pollVolcTask, statusOfVolc, uploadVolcMedia, volcJson } from '../volc/engine.js'
+import { mediaUrlOfVolc, pollVolcTask, statusOfVolc, taskIdOfVolc, uploadVolcMedia, volcJson } from '../volc/engine.js'
 import { json, numberOr, object, output, tool, waitOf } from '../toolkit.js'
 import { strOf } from '../toolkit.js'
 import type { Context } from '@deepseek-ai/cordis'
@@ -84,7 +84,7 @@ async function callEndpoint(
     body[field] = prepared.mediaUrl
   }
   const result = await volcJson(ctx, entry.path, { json: body, signal, timeoutMs: 180_000 })
-  const taskId = strOf(result.task_id).trim()
+  const taskId = taskIdOfVolc(result) ?? ''
   const response: Record<string, unknown> = {
     endpoint: entry.slug,
     title: entry.title,

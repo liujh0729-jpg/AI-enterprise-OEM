@@ -51,9 +51,8 @@ export const COLLECT_ITEM_GAP_MS = 500
 export const COLLECT_ASK_MAX_TOKENS = 3000
 export const COLLECT_PARSE_MAX_TOKENS = 1200
 
-/** 功能分组：与平台营销工具页一致；新媒体运营排在最前。 */
+/** 功能分组：与平台营销工具页一致；新媒体矩阵运营归入「获客与转化」并排在首位。 */
 export const MARKETING_GROUPS: ReadonlyArray<{ key: MarketingGroupKey; label: string; desc: string }> = [
-  { key: 'newmedia', label: '新媒体运营', desc: '多平台账号矩阵、矩阵群发与私信运营（采集与监控已迁至智慧分析的数据采集）' },
   { key: 'acquisition', label: '获客与转化', desc: '找线索、加客户、把咨询变成商机' },
   { key: 'content', label: '内容与搜索增长', desc: '写作、分发、SEO / GEO 与营销技能' },
   { key: 'data', label: '数据与线索挖掘', desc: '按条件批量取数，结果沉淀为线索' },
@@ -86,7 +85,7 @@ export const MARKETING_FEATURES: readonly MarketingFeature[] = [
     description: '11 平台账号矩阵、增长预警、文案提取与 AI 拆解、矩阵群发与私信、任务队列、风控、通知与 MCP；达人建联作为子功能，需配置 AIPDD API Key。采集与监控（首页推荐流、关键词采集、采集方案、主页作品监控、评论监控、弹幕监控）已迁至智慧分析的数据采集。',
     status: 'ready',
     tags: ['账号矩阵', '多平台采集', '矩阵群发', '达人建联'],
-    group: 'newmedia',
+    group: 'acquisition',
   },
   {
     id: 'geo',

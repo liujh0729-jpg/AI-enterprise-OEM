@@ -4,15 +4,18 @@ import { MARKETING_FEATURES, MARKETING_GROUPS, SELF_MEDIA_FEATURE_IDS, SELF_MEDI
 const byId = (id: string) => MARKETING_FEATURES.find(feature => feature.id === id)
 
 describe('marketing feature catalog', () => {
-  it('keeps the business groups with new media operations first', () => {
-    expect(MARKETING_GROUPS.map(group => group.key)).toEqual(['newmedia', 'acquisition', 'content', 'data', 'touch'])
+  it('keeps the business groups with acquisition first', () => {
+    expect(MARKETING_GROUPS.map(group => group.key)).toEqual(['acquisition', 'content', 'data', 'touch'])
     expect(MARKETING_FEATURES.every(feature => MARKETING_GROUPS.some(group => group.key === feature.group))).toBe(true)
   })
 
-  it('removes the standalone creator card from the home list', () => {
+  it('removes the standalone creator card from the home list and puts the matrix hub first in acquisition', () => {
     // 达人建联已并入「新媒体矩阵运营」子功能：目录项保留但标记 hidden。
     expect(byId('kol')).toMatchObject({ hidden: true })
-    expect(byId('creator-hub')).toMatchObject({ group: 'newmedia' })
+    expect(byId('creator-hub')).toMatchObject({ group: 'acquisition' })
+    // 新媒体矩阵运营是「获客与转化」分组的第一项。
+    const acquisition = MARKETING_FEATURES.filter(feature => feature.group === 'acquisition')
+    expect(acquisition[0]?.id).toBe('creator-hub')
   })
 
   it('lists the skill library once, inside content growth', () => {

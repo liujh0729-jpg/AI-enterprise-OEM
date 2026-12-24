@@ -1,3 +1,4 @@
+import { accountAipddTools } from './account.js'
 import { arkTools } from './ark.js'
 import { catalogTools } from './catalog.js'
 import { computeTools } from './compute.js'
@@ -13,6 +14,7 @@ export function aipddTools(ctx: Context): ToolDefinition[] {
   return [
     ...textAipddTools(ctx),
     ...mediaAipddTools(ctx),
+    ...accountAipddTools(ctx),
     ...enhancementTools(ctx),
     ...catalogTools(ctx),
     ...maasTools(ctx),
